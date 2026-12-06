@@ -62,6 +62,23 @@ public static class StandardUserPlant {
             });
         }
     }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ProfileInfo { public int Size; public int Flags; public string UserName; public string ProfilePath; public string DefaultPath; public string ServerName; public string PolicyPath; public IntPtr Profile; }
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LoadUserProfile(SafeAccessTokenHandle token, ref ProfileInfo info);
+    [DllImport("userenv.dll", SetLastError = true)]
+    static extern bool UnloadUserProfile(SafeAccessTokenHandle token, IntPtr profile);
+    public sealed class LoadedProfile : IDisposable {
+        internal SafeAccessTokenHandle Token; internal IntPtr Handle;
+        public void Dispose() { if (Token == null) return; UnloadUserProfile(Token, Handle); Token.Dispose(); Token = null; }
+    }
+    public static LoadedProfile LoadProfile(string user, string password) {
+        SafeAccessTokenHandle token;
+        if (!LogonUser(user, ".", password, 2, 0, out token)) throw new Win32Exception();
+        ProfileInfo info = new ProfileInfo { Size = Marshal.SizeOf(typeof(ProfileInfo)), Flags = 1, UserName = user };
+        if (!LoadUserProfile(token, ref info)) { Win32Exception error = new Win32Exception(); token.Dispose(); throw error; }
+        return new LoadedProfile { Token = token, Handle = info.Profile };
+    }
 }
 '@
 function Plant([string]$Path,[byte[]]$Content=$null){[StandardUserPlant]::Plant($user,$password,$Path,$Content)}
@@ -73,7 +90,7 @@ function New-Marker([string]$Name){
     return $path
 }
 function Ran([string]$Marker){if(Test-Path -LiteralPath ($Marker+'.txt')){[IO.File]::ReadAllText($Marker+'.txt')}else{''}}
-function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$SuspendFails,[string]$HostFrom=$hostDir,[string]$MarkerKey='',[string]$Scheduler=''){
+function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$SuspendFails,[switch]$ResumeFails,[string]$HostFrom=$hostDir,[string]$MarkerKey='',[string]$Scheduler=''){
     $stage=Join-Path $work ('stage-'+$Version)
     if($MarkerKey -and -not (Test-Path -LiteralPath $hookHost)){
         & dotnet.exe publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o $hookHost -p:UseSharedCompilation=false -p:GovernorTestHooks=true|Out-Host
@@ -91,7 +108,7 @@ function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$Suspend
     New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
     Copy-Item -LiteralPath $appMarker -Destination (Join-Path $stage 'app\RooIndustries.OptimizationSuite.App.exe')
     if($Governor){Copy-Item -Path (Join-Path $From 'backend\scripts\*') -Destination (Join-Path $stage 'backend\scripts') -Recurse -Force}
-    else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`n"+$(if($SuspendFails){"if(`$Action -eq 'Suspend'){exit 1}`r`n"})+"if(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
+    else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`n"+$(if($SuspendFails){"if(`$Action -eq 'Suspend'){exit 1}`r`n"})+$(if($ResumeFails){"if(`$Action -eq 'Resume'){exit 1}`r`n"})+"if(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
     [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
     $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
     $arguments=@('/Q',('/DAppVersion='+$Version),('/DAppNumericVersion='+$Version+'.0'),('/DGovernorSetupHash='+(& $hash 'backend\scripts\Invoke-GovernorSetup.ps1')),('/DGovernorSetupCommonHash='+(& $hash 'backend\scripts\BrandCompatibility.Common.ps1')),('/DProcessStopHash='+(& $hash 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName=setup-'+$Version))+@(if($MarkerKey){'/DFixtureMarkerKey='+$MarkerKey})+@(if($Scheduler){'/DTaskScheduler='+$Scheduler})+@(Join-Path $From 'tools\release\RooIndustries.OptimizationSuite.iss')
@@ -225,6 +242,33 @@ function Start-Worker([string]$App){
     return [pscustomobject]@{task=$sync.data.taskName;process=@(Worker-Of $App)}
 }
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
+function Secure-For([string]$Root,[string]$Sid,[string]$Label){
+    $secured=(@((@{schemaVersion=1;policyRoot=$Root;userSid=$Sid;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
+    if($secured.status -ne 'completed'){throw ('The '+$Label+' of another Windows user was not secured: '+$secured.error.message)}
+}
+function Register-Timer([string]$Old,[string]$Sid,[string]$Data){
+    Secure-For $Data $Sid 'data folder'
+    $operations=Join-Path $Data 'operations'
+    New-Item -ItemType Directory -Force -Path $operations|Out-Null
+    $acl=Get-Acl -LiteralPath $operations;$acl.SetSecurityDescriptorSddlForm((Get-Acl -LiteralPath $Data).Sddl);Set-Acl -LiteralPath $operations -AclObject $acl
+    $folder=Join-Path $operations 'windows-timer'
+    New-Item -ItemType Directory -Force -Path $folder|Out-Null
+    $startup=Join-Path $folder 'startup.ps1'
+    [IO.File]::WriteAllText($startup,("& '"+$Old+"\backend\bin\optimizer\Optimizer.Host.exe' '--timer-autostart' '"+$folder+"'`nexit `$LASTEXITCODE`n"))
+    $name='RooIndustries.Timer.'+(Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($Sid)))).Hash.Substring(0,16)
+    $system=[Environment]::SystemDirectory
+    $action=New-ScheduledTaskAction -Execute (Join-Path $system 'conhost.exe') -Argument ('--headless "'+(Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe')+'" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$startup+'"')
+    $script:tasks+=$name
+    Register-ScheduledTask -TaskName $name -TaskPath '\' -Description 'Roo Industries timer request at Windows sign-in' -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $Sid -LogonType Interactive -RunLevel Limited) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Settings (New-ScheduledTaskSettingsSet) -Force|Out-Null
+    $scheduler=New-Object -ComObject Schedule.Service;$scheduler.Connect()
+    $registered=$scheduler.GetFolder('\').GetTask($name)
+    Add-Type -AssemblyName System.Xml.Linq
+    $xml=[Xml.Linq.XDocument]::Parse($registered.Xml);$ns=$xml.Root.Name.NamespaceName
+    $settings=$xml.Root.Element([Xml.Linq.XName]::Get('Settings',$ns));if($settings -and $settings.Element([Xml.Linq.XName]::Get('Enabled',$ns))){$settings.Element([Xml.Linq.XName]::Get('Enabled',$ns)).Remove()}
+    $definition=(Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($xml.ToString([Xml.Linq.SaveOptions]::DisableFormatting)+"`n"+$registered.GetSecurityDescriptor(7))))).Hash
+    [IO.File]::WriteAllText((Join-Path $folder 'startup.json'),(@{owner=@{machine=$env:COMPUTERNAME;userSid=$Sid};taskName=$name;phase='created';definitionHash=$definition;scriptHash=(Get-FileHash -LiteralPath $startup).Hash}|ConvertTo-Json -Compress))
+    return [pscustomobject]@{name=$name;startup=$startup;receipt=(Join-Path $folder 'startup.json')}
+}
 function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
     $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
     if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
@@ -247,12 +291,13 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     finally {$script:RooIndustriesScriptsRoot=$scripts}
     $script:tasks+=$protected
     Register-ScheduledTask -TaskName $protected -Description ('Roo Industries protected game session | '+$me+' | '+$session) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
-    $other=(Get-LocalUser -Name $user).SID.Value
-    $otherRoot=Join-Path $work ('other-rules-'+$Mode)
-    New-Item -ItemType Directory -Force -Path $otherRoot|Out-Null
-    $secured=(@((@{schemaVersion=1;policyRoot=$otherRoot;userSid=$other;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
-    if($secured.status -ne 'completed'){throw ('The rules folder of another Windows user was not secured: '+$secured.error.message)}
+    if(-not $script:profile){$script:profile=[StandardUserPlant]::LoadProfile($user,$password)}
+    $other=$script:other=(Get-LocalUser -Name $user).SID.Value
+    $local=Join-Path (Get-CimInstance Win32_UserProfile -Filter ("SID='"+$other+"'")).LocalPath 'AppData\Local'
+    $otherRoot=Join-Path $local ('roo-industries-rules-'+$Mode)
+    Secure-For $otherRoot $other 'rules folder'
     $otherTask=Register-Governor $Old $other $otherRoot
+    $timer=Register-Timer $Old $other (Join-Path $local 'RooIndustriesOptimizationSuite')
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
     $record=Join-Path $Old 'backend\state\game-tune-sessions\old-session.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
@@ -288,6 +333,8 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
         Check ($now -and $now.State -ne 'Disabled' -and @($now.Actions).Count -eq 1 -and $action.Execute -ieq (Join-Path $env:SystemRoot 'System32\conhost.exe') -and $action.Arguments -like ('*"'+$default+'\backend\scripts\Start-RooIndustriesHelper.cmd" " ?'+$family.program+'*') -and $action.WorkingDirectory -ieq $family.folder -and ([Security.Principal.NTAccount]$now.Principal.UserId).Translate([Security.Principal.SecurityIdentifier]).Value -eq $family.sid -and $shown -notlike ('*'+$Old+'\*')) ('The '+$Mode+' upgrade from '+$Label+' replaces task '+$family.name+' with one that starts the new folder''s program, enabled, as the same user') $shown
     }
     Check ((Get-Content -LiteralPath $request -Raw|ConvertFrom-Json).repoRoot -ieq $default) ('The '+$Mode+' upgrade from '+$Label+' points the protected session request at the new folder') (Get-Content -LiteralPath $request -Raw)
+    $startup=[IO.File]::ReadAllText($timer.startup)
+    Check ($startup -like ('*'+$default+'\backend\bin\optimizer\*') -and $startup -notlike ('*'+$Old+'\*') -and (Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json).scriptHash -eq (Get-FileHash -LiteralPath $timer.startup).Hash -and $run.log -like ('*Timer startup: refreshed: timer startup '+$timer.name+'*')) ('The '+$Mode+' upgrade from '+$Label+' points the timer startup of another Windows user at the new folder') ($startup+' '+(($run.log -split "`n"|Where-Object {$_ -like '*Timer startup*'}) -join ' '))
     $uninstall=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
     Check ($uninstall.UninstallString -like ('"'+$default+'\unins*.exe"*') -and $uninstall.QuietUninstallString -like ('"'+$default+'\unins*.exe"*') -and $run.log -like ('*The old uninstaller '+$Old+'\unins000.exe stays*')) ('The '+$Mode+' upgrade from '+$Label+' points the uninstall entry only at the new folder and logs the old uninstaller') ($uninstall.UninstallString+' | '+$uninstall.QuietUninstallString)
     Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
@@ -296,7 +343,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     Assert-Admin $default ('Moved install '+$Label)
     Unregister-ScheduledTask -TaskName $protected -Confirm:$false
     Uninstall $default
-    foreach($name in $task,$saved,$otherTask){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -Confirm:$false}}
+    foreach($name in $task,$saved,$otherTask,$timer.name){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -Confirm:$false}}
 }
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
@@ -776,12 +823,20 @@ try {
     try {$run=Install $govSetup $refused 'refused-retry'} finally {$lock.Dispose()}
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.1') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-    Check ($run.log -like '*Setup did not finish the move*' -and $run.log -like ('*Task '+$task+' still starts a program from '+$refused+'*') -and $now.State -eq 'Disabled' -and @($now.Actions)[0].Arguments -like ('*'+$refused+'\*') -and @(Worker-Of $default).Count -eq 0) 'A move whose task replacement fails partway leaves the old task disabled at the old folder and does not finish' (Governor-Lines $run)
+    Check ($run.log -like '*Setup did not finish the move*' -and $run.log -like ('*Task '+$task+' still starts a program from '+$refused+'*') -and $now.State -eq 'Disabled' -and @($now.Actions)[0].Arguments -like ('*'+$refused+'\*') -and @(Worker-Of $default).Count -eq 0 -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -ieq $refused) 'A move whose task replacement fails partway leaves the old task disabled at the old folder and does not finish' (Governor-Lines $run)
     $run=Install $govSetup $default 'refused-replace'
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup replaces the tasks that still start programs from '+$refused+'*') -and $now.State -ne 'Disabled' -and @($now.Actions)[0].Arguments -like ('*"'+$default+'\backend\scripts\*') -and @($now.Actions)[0].Arguments -notlike ('*'+$refused+'\*') -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'A retry after a failed task replacement replaces the old task from the new folder and finishes the move' ([string]$run.exit+' '+(Governor-Lines $run))
     Uninstall $default
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+    $unfinished=Join-Path $parent 'unfinished'
+    Open-Folder $unfinished
+    $run=Install $oldSetup $unfinished 'unfinished-older'
+    if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    $run=Install (Stage $Source '0.10.3' -ResumeFails) $unfinished 'unfinished-move'
+    $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
+    Uninstall $default
+    Check ($run.log -like '*Setup did not finish the move*' -and $moved -ieq $unfinished -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'Uninstalling an install whose move did not finish forgets the folder it moved from' ([string]$run.exit+' '+$moved)
     $failSetup=Stage $Source '0.10.2' -SuspendFails
     $stopped=Join-Path $parent 'stopped'
     $run=Install $newSetup $stopped 'stopped-install'
@@ -801,10 +856,15 @@ try {
     foreach($worker in @(Workers ($parent+'\'))){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
     foreach($app in @($default)+@(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue|ForEach-Object FullName)){try {Uninstall $app} catch {$errors.Add($_)}}
+    if($script:profile){try {$script:profile.Dispose()} catch {$errors.Add($_)}}
+    if($script:other){
+        try {Get-CimInstance Win32_UserProfile -Filter ("SID='"+$script:other+"'")|Remove-CimInstance} catch {$errors.Add($_)}
+        try {$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true);if($key){try {foreach($name in @($key.GetValueNames()|Where-Object {$key.GetValue($_) -ceq $script:other})){$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}} finally {$key.Dispose()}}} catch {$errors.Add($_)}
+    }
     try {if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}} catch {$errors.Add($_)}
     foreach($folder in $parent,$parity,$work,$default,(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
 }
 if($errors.Count){throw $errors[0]}
-Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $default) -and -not @($script:keys|Where-Object {Test-Path -LiteralPath ('HKLM:\'+$_)}).Count) 'The test removes its standard user, installs, folders and fixture keys'
+Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not ($script:other -and (Get-CimInstance Win32_UserProfile -Filter ("SID='"+$script:other+"'"))) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $default) -and -not @($script:keys|Where-Object {Test-Path -LiteralPath ('HKLM:\'+$_)}).Count) 'The test removes its standard user, its profile, installs, folders and fixture keys'
 if($script:Failed -gt 0){throw ($script:Failed.ToString()+' install folder checks failed')}
 exit 0
