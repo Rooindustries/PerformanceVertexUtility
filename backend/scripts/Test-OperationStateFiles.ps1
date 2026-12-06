@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-operation-state-'+[Guid]::NewGuid().ToString('N'))
-$writer=$null;$holder=$null;$watcher=$null
+$writer=$null;$holder=$null;$watcher=$null;$staging=$null
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $path=Join-Path $root 'state.json'
@@ -141,6 +141,18 @@ try {
     Remove-Item -LiteralPath Function:\Start-Sleep
     $waited=$outcome -eq 'acquired' -and $script:waits -eq 1
     Assert $waited ('A lock released while another process still has its file open waits for the release: '+$outcome)
+    $removed=Join-Path $root 'removed.json'
+    Write-RooIndustriesOperationJson @{value=1} $removed
+    $finished=Join-Path $root ((Get-RooIndustriesTemporaryPrefix $removed)+'0123abcd.tmp')
+    [IO.File]::WriteAllText($finished,'{"value":2}')
+    [IO.File]::SetLastWriteTimeUtc($finished,[DateTime]::UtcNow.AddMinutes(-1))
+    $staging=New-RooIndustriesTemporaryFile $removed
+    $bytes=[Text.Encoding]::UTF8.GetBytes('{"value":3}');$staging.Stream.Write($bytes,0,$bytes.Length);$staging.Stream.Flush()
+    Remove-RooIndustriesOperationJson $removed
+    $kept=[IO.File]::Exists($staging.Name)
+    $staging.Dispose();$staging=$null
+    $again=try{[string](Read-RooIndustriesOperationJson $removed).data.value}catch{$failure=$_.Exception;if($failure.InnerException){$failure=$failure.InnerException};$failure.GetType().Name}
+    Assert (-not [IO.File]::Exists($finished) -and $kept -and $again -eq 'FileNotFoundException') ('A record PowerShell deletes takes its finished staged copy with it, keeps a copy still being written, and is not read again: '+$again)
     $name='Zo'+[char]0xEB
     $named=Join-Path $root 'named.json'
     Write-RooIndustriesOperationJson @{name=$name} $named
@@ -151,7 +163,7 @@ try {
     throw
 } finally {
     if($writer){$writer.Dispose()}
-    foreach($handle in $holder,$watcher){if($handle){$handle.Dispose()}}
+    foreach($handle in $holder,$watcher,$staging){if($handle){$handle.Dispose()}}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path -LiteralPath $root)) 'Operation-state validation removes its fixture'
