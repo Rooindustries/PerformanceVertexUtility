@@ -288,15 +288,47 @@ public sealed class BugReportService
         var logs = Directory.Exists(_logFolder)
             ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).ToArray()
             : Array.Empty<FileInfo>();
-        foreach (var log in logs)
+        foreach (var log in logs.Take(1)) AddLog(zip, log, ref remaining);
+        AddGovernorLogs(zip, ref remaining);
+        foreach (var log in logs.Skip(1)) AddLog(zip, log, ref remaining);
+    }
+
+    private void AddLog(ZipArchive zip, FileInfo log, ref long remaining)
+    {
+        if (remaining <= 0) return;
+        var bytes = Encoding.UTF8.GetBytes(_redactor.Redact(ReadTail(log.FullName, remaining)));
+        if (bytes.LongLength > remaining) bytes = bytes[^(int)remaining..];
+        AddBytes(zip, "logs/" + log.Name, bytes, ref remaining);
+    }
+
+    private void AddGovernorLogs(ZipArchive zip, ref long remaining)
+    {
+        var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
+        var notes = new StringBuilder();
+        foreach (var log in new[] { governor, governor + ".1" })
         {
-            if (remaining <= 0) break;
-            var bytes = Encoding.UTF8.GetBytes(_redactor.Redact(ReadTail(log.FullName, remaining)));
-            if (bytes.LongLength > remaining) bytes = bytes[^(int)remaining..];
-            var entry = zip.CreateEntry("logs/" + log.Name, CompressionLevel.Optimal);
-            using (var output = entry.Open()) output.Write(bytes, 0, bytes.Length);
-            remaining -= bytes.LongLength;
+            if (remaining <= 0) return;
+            var name = Path.GetFileName(log);
+            try
+            {
+                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(ReadTail(log, remaining));
+                if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+                AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+            }
         }
+        var note = Encoding.UTF8.GetBytes(notes.ToString());
+        if (note.Length > 0 && note.LongLength <= remaining) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+    }
+
+    private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using (var output = entry.Open()) output.Write(bytes, 0, bytes.Length);
+        remaining -= bytes.LongLength;
     }
 
     private string SpecsJson(IReadOnlyList<BugSpec> specs)

@@ -1,19 +1,16 @@
 #nullable enable
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 
 namespace RooIndustries.Optimizer;
 
 public sealed partial class ProcessPolicyHost
 {
-    private static readonly JsonSerializerOptions CheckJson = new(OperationFiles.Json) { WriteIndented = false };
     private readonly Dictionary<string, Launch> _launches = new(StringComparer.Ordinal);
     private long _check, _checkStarted, _previousCheckStarted;
     private TimeSpan _checkProcessor;
 
     private sealed record Launch(long Check, long Started, long PreviousStarted, TimeSpan Processor);
-    private sealed record Refusal(int Attempt, long Scheduled, long Due);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
@@ -49,24 +46,12 @@ public sealed partial class ProcessPolicyHost
 
     private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, long started, List<string> applied)
     {
-        var refused = new Dictionary<string, Refusal>(StringComparer.Ordinal);
+        var refused = new Dictionary<string, GovernorRefusal>(StringComparer.Ordinal);
         foreach (var (field, key) in fields)
             if (_retries.TryGetValue(key, out var retry) && retry.Check == _check)
                 refused[field] = new(retry.Attempt + 1, retry.Scheduled, retry.RetryAt);
         var launch = _launches[Key(identity)];
-        var check = new
-        {
-            identity.ProcessId,
-            Created = identity.CreationTimeFileTimeUtc,
-            Check = _check,
-            FirstCheck = launch.Check,
-            FirstCheckStarted = launch.Started,
-            BeforeFirstCheckStarted = launch.PreviousStarted,
-            Applied = applied,
-            Refused = refused,
-            Started = started,
-            ProcessorSeconds = (ProcessorTime() - launch.Processor).TotalSeconds,
-        };
-        GovernorLog.Write(_store.Root, "Checked a matching process: " + JsonSerializer.Serialize(check, CheckJson));
+        GovernorLog.Write(_store.Root, new GovernorCheck(identity.ProcessId, identity.CreationTimeFileTimeUtc, _check, launch.Check, launch.Started, launch.PreviousStarted,
+            applied.ToArray(), refused, started, (ProcessorTime() - launch.Processor).TotalSeconds));
     }
 }

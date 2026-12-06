@@ -245,6 +245,13 @@ try
         case "policy-summary":
             data = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).Summary();
             break;
+#if GOVERNOR_TEST_HOOKS
+        case "governor-log-read":
+            var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
+            var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path => GovernorLog.Records(File.ReadAllText(path))).ToArray();
+            data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut) };
+            break;
+#endif
         case "policy-secure":
             RequireConfirmation(request);
             var securedRoot = Require(request.PolicyRoot, "policy root");
