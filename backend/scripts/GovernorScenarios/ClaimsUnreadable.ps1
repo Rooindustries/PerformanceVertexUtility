@@ -366,7 +366,7 @@ function Get-OwnershipCause($Record){
     if($Record.kind -ne 'Could not read the saved rules'){return $Record.kind+' '+$Record.data.rules}
     $parts=@()
     foreach($name in @('folder','hostState')){if($Record.data.PSObject.Properties[$name]){$parts+=$name+' '+$Record.data.$name.exception}}
-    return (@($parts)+@('previews '+$Record.data.previews,'ruleFiles '+$Record.data.ruleFiles)) -join ', '
+    return (@($parts)+@(('previews '+$Record.data.previews),('ruleFiles '+$Record.data.ruleFiles))) -join ', '
 }
 
 function Test-ScenarioClaimsOwnershipLogCauses {
@@ -411,6 +411,7 @@ $counts+=Step @() $true
 [IO.File]::WriteAllText($hostPath,$noPreview)
 $counts+=Step @($locked)
 $counts+=Step @($locked,$hostPath)
+[IO.File]::Delete($hostPath)
 [IO.File]::WriteAllText($resultPath,(@{counts=$counts;files=@((Split-Path $locked -Leaf),(Split-Path $damaged -Leaf))}|ConvertTo-Json -Compress))
 '@
     $result=Invoke-ClaimsChild $body

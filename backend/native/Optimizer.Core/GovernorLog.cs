@@ -84,7 +84,7 @@ public static class GovernorLog
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
     };
 
-    public static readonly IReadOnlyDictionary<Type, string> Kinds = new Dictionary<Type, string>
+    private static readonly Dictionary<Type, string> Kinds = new()
     {
         [typeof(GovernorCheck)] = "Checked a matching process",
         [typeof(GovernorAdoption)] = "Kept saved rules after a PC name change",
