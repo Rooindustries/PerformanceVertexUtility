@@ -62,7 +62,7 @@ public static class PowerPlanControl
             var intent = new PowerPlanReceipt(OperationOwner.Current(), target.Id, "creating", wanted, Guid.Parse(before.Value.GetProperty("original").GetString()!));
             OperationFiles.Write(target.Receipt, intent);
             try { PowerSchemes.Duplicate(Template, target.Id); }
-            catch { if (!PowerSchemes.Schemes().Contains(target.Id)) File.Delete(target.Receipt); throw; }
+            catch { if (!PowerSchemes.Schemes().Contains(target.Id)) OperationFiles.Delete<PowerPlanReceipt>(target.Receipt); throw; }
             var actual = PowerSchemes.Fingerprint(target.Id);
             OperationFiles.Write(target.Receipt, intent with { Phase = "created", Fingerprint = actual });
             if (actual != wanted) throw new IOException("The duplicate power scheme differs from the reviewed template; its ownership receipt was retained.");
@@ -74,7 +74,7 @@ public static class PowerPlanControl
         {
             var receipt = Receipt(target.Receipt, target.Id);
             if (receipt?.Phase != "created" || PowerSchemes.Fingerprint(target.Id) != receipt.Fingerprint) throw new InvalidDataException("The owned power scheme has outside changes and was retained.");
-            PowerSchemes.Delete(target.Id); File.Delete(target.Receipt);
+            PowerSchemes.Delete(target.Id); OperationFiles.Delete<PowerPlanReceipt>(target.Receipt);
         }
     }
 }

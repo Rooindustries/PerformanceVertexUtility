@@ -143,6 +143,18 @@ public static class OperationFiles
         return false;
     }
 
+    public static void Delete<T>(string path, string? keepAt = null)
+    {
+        var full = Path.GetFullPath(path);
+        Func<byte[], bool> accept = bytes => Accepts<T>(bytes, null);
+        if (keepAt is not null) Recover(full, TimeSpan.Zero, accept);
+        foreach (var staged in Complete(full, TimeSpan.Zero, accept, ReadAndDelete, FileShare.Read))
+            using (staged)
+                if (!SetFileInformationByHandle(staged.SafeFileHandle, DispositionInfo, [1], 1)) Fail();
+        if (keepAt is not null) File.Move(full, keepAt);
+        else if (File.Exists(full)) File.Delete(full);
+    }
+
     private static IEnumerable<FileStream> Complete(string path, TimeSpan age, Func<byte[], bool> accept, uint access, FileShare share)
     {
         foreach (var candidate in Temporaries(path).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
@@ -331,9 +343,10 @@ public static class OperationFiles
 #endif
         for (var attempt = 0; ; attempt++)
         {
+            FileStream? staged = null;
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (accept is not null && Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault() is { } staged) { return staged; }
+            catch (FileNotFoundException) when (attempt < 41 && accept is not null && ((staged = Complete(path, TimeSpan.FromSeconds(5), accept, ReadOnly, FileShare.ReadWrite | FileShare.Delete).FirstOrDefault()) is not null || File.Exists(path))) { if (staged is not null) return staged; }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
                 throw new FileNotFoundException(Finishing, path, error);
