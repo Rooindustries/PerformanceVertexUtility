@@ -109,29 +109,51 @@ function New-Scheduler {
     Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class RooIndustriesScheduler { public static int Main(string[] args) { string line = string.Join(" ", System.Array.ConvertAll(args, a => a.Contains(" ") ? "\"" + a + "\"" : a)); string rule = @"'+$path+'.fail"; if (System.IO.File.Exists(rule) && line.StartsWith(System.IO.File.ReadAllText(rule), System.StringComparison.Ordinal)) return 1; var start = new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(System.Environment.SystemDirectory, "schtasks.exe"), line) { UseShellExecute = false }; using (var child = System.Diagnostics.Process.Start(start)) { child.WaitForExit(); return child.ExitCode; } } }')
     return $path
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class WizardWindow {
+    delegate bool EnumProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    public static string Step() {
+        IntPtr form = FindWindow("TWizardForm", null);
+        if (form == IntPtr.Zero || !IsWindowVisible(form)) return "no visible wizard";
+        List<string> seen = new List<string>();
+        IntPtr target = IntPtr.Zero;
+        EnumChildWindows(form, (window, data) => {
+            if (!IsWindowVisible(window)) return true;
+            StringBuilder text = new StringBuilder(256), kind = new StringBuilder(256);
+            GetWindowText(window, text, 256);
+            GetClassName(window, kind, 256);
+            string name = text.ToString().Replace("&", "");
+            bool enabled = IsWindowEnabled(window);
+            seen.Add(kind + ":" + name + (enabled ? "" : " (disabled)"));
+            if (target == IntPtr.Zero && enabled && (name.StartsWith("Next") || name.StartsWith("Install") || name.StartsWith("Finish"))) target = window;
+            return true;
+        }, IntPtr.Zero);
+        if (target != IntPtr.Zero) PostMessage(target, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+        return string.Join(", ", seen) + (target == IntPtr.Zero ? "" : " -> clicked");
+    }
+}
+'@
 function Step-Wizard($Process,[string]$Log){
-    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-    $element=[Windows.Automation.AutomationElement]
     $deadline=[DateTime]::UtcNow.AddMinutes(3)
     $seen=''
-    try {
-        while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
-            Start-Sleep -Milliseconds 500
-            $seen='windows: '+((@($element::RootElement.FindAll('Children',[Windows.Automation.Condition]::TrueCondition))|ForEach-Object {$_.Current.ClassName+'/'+$_.Current.Name+'/'+$_.Current.ProcessId+'/'+$_.Current.IsOffscreen}) -join ', ')
-            $window=$element::RootElement.FindFirst('Children',[Windows.Automation.PropertyCondition]::new($element::ClassNameProperty,'TWizardForm'))
-            if(-not $window -or $window.Current.IsOffscreen){continue}
-            $controls=@($window.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition))
-            $seen+='; wizard: '+(($controls|Where-Object {$_.Current.ControlType -in [Windows.Automation.ControlType]::Button,[Windows.Automation.ControlType]::CheckBox}|ForEach-Object {$_.Current.Name+'('+$_.Current.IsEnabled+')'}) -join ', ')
-            foreach($box in @($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::CheckBox -and $_.Current.IsEnabled})){
-                $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                if($toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
-            }
-            $button=@($controls|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and $_.Current.Name -match '^&?(Next|Install|Finish)'})|Select-Object -First 1
-            if($button){$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
-        }
-    } catch {$seen+='; '+$_.Exception.Message}
+    while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
+        Start-Sleep -Seconds 1
+        $seen=[WizardWindow]::Step()
+        if($seen -like '*-> clicked'){Start-Sleep -Seconds 2}
+    }
+    foreach($guide in @(Get-CimInstance Win32_Process -Filter "Name='notepad.exe'"|Where-Object {[string]$_.CommandLine -like '*README-BETA.txt*'})){Stop-Process -Id $guide.ProcessId -Force -ErrorAction SilentlyContinue}
     if(-not $Process.HasExited){
-        $seen+='; processes: '+((@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$Process.Id))+@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$Process.Id))|ForEach-Object {$p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue;$_.Name+' cpu '+$p.TotalProcessorTime.TotalSeconds+' threads '+((@($p.Threads)|ForEach-Object {[string]$_.ThreadState+'/'+$(if([string]$_.ThreadState -eq 'Wait'){[string]$_.WaitReason})}) -join ',')}) -join ' | ')
         & taskkill.exe /PID $Process.Id /T /F|Out-Null
         throw ('The wizard did not finish; last seen '+$seen+'; setup log ends '+((@((Read-Log $Log) -split "`n")|Select-Object -Last 12) -join ' '))
     }
@@ -210,7 +232,12 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
     $data=Get-RooIndustriesLocalDataRoot
     $kept=@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"})
-    if($Mode -ne 'wizard'){$open=Start-Process -FilePath (Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--hold' -PassThru;$script:held+=$open;Start-Sleep -Seconds 2}
+    if($Mode -ne 'wizard'){
+        $oldApp=Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe'
+        Copy-Item -LiteralPath $windowMarker -Destination $oldApp -Force
+        $open=Start-Process -FilePath $oldApp -PassThru;$script:held+=$open
+        $deadline=[DateTime]::UtcNow.AddSeconds(10);do {Start-Sleep -Milliseconds 200;$open.Refresh()}while($open.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
+    }
     $ran=Ran $appMarker
     $acl=(Get-Acl -LiteralPath $Old).Sddl
     $before=Snapshot $Old
@@ -221,7 +248,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
         $deadline=[DateTime]::UtcNow.AddSeconds(10)
         do {Start-Sleep -Milliseconds 500;$started=@((Ran $appMarker).Substring($ran.Length) -split "`r`n"|Where-Object {$_})}while($started.Count -lt $expected -and [DateTime]::UtcNow -lt $deadline)
         $new=@($started|Where-Object {$_ -like ('* from '+$default+'\app\')})
-        Check ($open.WaitForExit(10000) -and $new.Count -eq $started.Count -and $new.Count -eq $expected) ('The '+$Mode+' upgrade closes the old app that was open in '+$Label+' and starts only the new one') ([string]$open.HasExited+' '+($started -join '; '))
+        Check ($open.WaitForExit(10000) -and $run.log -notlike '*Closed the app running without a window*' -and $new.Count -eq $started.Count -and $new.Count -eq $expected) ('The '+$Mode+' upgrade closes the old app that was open in '+$Label+' and starts only the new one') ([string]$open.HasExited+' '+($started -join '; '))
     }
     Check ($run.log -like ('*Setup dropped '+$record+' unread*') -and -not (Test-Path -LiteralPath (Join-Path $default 'backend\state\game-tune-sessions'))) ('The '+$Mode+' upgrade drops the old session records of the install '+$Label+' and names them') (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
     $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
@@ -334,6 +361,8 @@ try {
     $flipHost=Join-Path $work 'flip-host'
     New-Item -ItemType Directory -Path $flipHost|Out-Null
     Add-Type -OutputAssembly (Join-Path $flipHost 'Optimizer.Host.exe') -OutputType ConsoleApplication -TypeDefinition 'public static class RooIndustriesFlipHost { public static int Main(string[] args) { bool protect = args.Length > 3; System.IO.File.WriteAllText(args[2], protect ? "pass\n" : args[1] + " changed after its first check"); return protect ? 0 : 1; } }'
+    $windowMarker=Join-Path $work 'RooIndustriesWindowMarker.exe'
+    Add-Type -OutputAssembly $windowMarker -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms -TypeDefinition ('public static class RooIndustriesWindowMarker { public static void Main(string[] args) { System.IO.File.AppendAllText(@"'+$windowMarker+'.txt", "ran " + string.Join(" ", args) + "\r\n"); System.Windows.Forms.Application.Run(new System.Windows.Forms.Form { Text = "Old app" }); } }')
     $silentHost=Join-Path $work 'silent-host'
     New-Item -ItemType Directory -Path $silentHost|Out-Null
     Copy-Item -LiteralPath (New-Marker 'RooIndustriesSilentHost') -Destination (Join-Path $silentHost 'Optimizer.Host.exe')
