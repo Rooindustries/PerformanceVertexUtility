@@ -1148,6 +1148,20 @@ static class LaunchProfileChecks
                 }
                 finally { exitedRelease.Set(); exitedHolder.Join(); }
                 await Until(() => Task.FromResult(!Schtasks("/Query", "/TN", TaskName(exited.SessionRoot)).Output.Contains("Running", StringComparison.Ordinal)), "The ended worker's sign-in task still shows as running.");
+                var limitedOut = Path.Combine(root, "limited-status.txt");
+                var limitedCommand = string.Concat(Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(name => name.StartsWith("ROO_INDUSTRIES_", StringComparison.Ordinal))
+                    .Select(name => "$env:" + name + "=" + RooIndustriesPowerShellText.Literal(Environment.GetEnvironmentVariable(name)!) + ";"))
+                    + "$text=(& " + RooIndustriesPowerShellText.Literal(Path.Combine(repo, "backend", "scripts", "Invoke-ProtectedGameSession.ps1")) + " -Action Status -SessionRoot " + RooIndustriesPowerShellText.Literal(exited.SessionRoot) + " 2>&1|Out-String);"
+                    + "[IO.File]::WriteAllText(" + RooIndustriesPowerShellText.Literal(limitedOut + ".tmp") + ",$text);[IO.File]::Move(" + RooIndustriesPowerShellText.Literal(limitedOut + ".tmp") + "," + RooIndustriesPowerShellText.Literal(limitedOut) + ")";
+                using (var runas = RooIndustriesJobChild.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(Environment.SystemDirectory, "conhost.exe") +
+                    " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(limitedCommand)) + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                    runas.Finish(60000, "runas");
+                await Until(() => Task.FromResult(File.Exists(limitedOut)), "The status read without administrator rights did not finish.");
+                var limitedText = File.ReadAllText(limitedOut);
+                Console.WriteLine(JsonSerializer.Serialize(new { exitedLimited = limitedText.Trim(), exitedLimitedTask = TaskExists(exited.SessionRoot) }));
+                var limitedWorker = JsonDocument.Parse(limitedText).RootElement.GetProperty("data").GetProperty("worker");
+                Check(limitedWorker.GetProperty("hostRunning").ValueKind == JsonValueKind.False && limitedWorker.GetProperty("state").ValueKind == JsonValueKind.Null,
+                    "Read without administrator rights, a start whose worker ended reads as given up even when that read can't remove its sign-in task");
                 var exitedStatus = await App().ReadGameSessionAsync(exited.SessionRoot);
                 Console.WriteLine(JsonSerializer.Serialize(new { exitedRunning = exitedStatus.HostRunning, exitedTask = TaskExists(exited.SessionRoot) }));
                 Check(exitedStatus.HostRunning == false && GameSessionDisplay.Restored(exitedStatus) && !TaskExists(exited.SessionRoot) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
