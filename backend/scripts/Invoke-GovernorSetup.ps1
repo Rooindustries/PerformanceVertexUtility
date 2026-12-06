@@ -117,9 +117,12 @@ function Get-Sid([string]$Account){
     if($full){try {return [Security.Principal.NTAccount]::new($Account).Translate([Security.Principal.SecurityIdentifier]).Value} catch {return ''}}
     $user=Get-CurrentUser
     if($Account -and $user.sid -and ($Account -ieq $user.name -or $Account -ieq @($user.name -split '\\')[-1])){return $user.sid}
-    $name=@($Account -split '\\')[-1]
+    $parts=@($Account -split '\\')
+    $name=$parts[-1]
     if(-not $name){return ''}
-    foreach($found in @(Get-CimInstance Win32_UserAccount -Filter ("Name='"+$name.Replace('\','\\').Replace("'","\'")+"'") -ErrorAction SilentlyContinue)){
+    $filter="Name='"+$name.Replace("'","\'")+"'"
+    if($parts.Count -eq 2){$filter+=" AND Domain='"+$parts[0].Replace("'","\'")+"'"}
+    foreach($found in @(Get-CimInstance Win32_UserAccount -Filter $filter -ErrorAction SilentlyContinue)){
         if($Account -ieq $found.Name -or $Account -ieq ($found.Domain+'\'+$found.Name)){return [string]$found.SID}
     }
     return ''
