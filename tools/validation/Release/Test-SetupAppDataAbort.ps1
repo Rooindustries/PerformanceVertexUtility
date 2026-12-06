@@ -171,7 +171,13 @@ $wrapper
         $hive=Join-Path $work ($(if($case -eq 'valid'){'redirect-string'}else{$case})+'-setup-users.hive')
         $caseRoot=Join-Path $cases $case;New-RooIndustriesProtectedFolder $caseRoot;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
-        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
+        $relaunch=''
+        if($case -ne 'valid'){
+            $marker=Join-Path $caseRoot 'relaunched.txt';New-Item -ItemType Directory -Path (Join-Path $app 'app')|Out-Null
+            Add-Type -OutputAssembly (Join-Path $app 'app\RooIndustries.OptimizationSuite.App.exe') -OutputType ConsoleApplication -TypeDefinition ('public static class Relaunch'+($case -replace '\W')+' { public static void Main() { System.IO.File.WriteAllText(@"'+$marker+'", "started"); } }')
+            $relaunch=' /ROORELAUNCH=1'
+        }
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'+$relaunch))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
         try{
             $root=[pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}
@@ -188,6 +194,11 @@ $wrapper
             $exit=$child.ExitCode
         }
         finally{$child.Dispose()}
+        if($relaunch){
+            Start-Sleep -Seconds 3
+            foreach($left in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue|Where-Object {$_.Name -like 'SetupEventProof.*' -and $_.ProcessId -ne $PID})){Stop-Process -Id $left.ProcessId -Force -ErrorAction SilentlyContinue}
+            Check (-not (Test-Path -LiteralPath $marker)) ($case+' with the silent update switch never starts the app') $marker
+        }
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'));$calls=[IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt'));$payload=[IO.File]::ReadAllText($file)
         [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit+"`ncalls="+$calls+"`npayload="+$payload,[Text.UTF8Encoding]::new($false))
         if($case -eq 'valid'){
