@@ -14,6 +14,7 @@ MASK = {
     'cs': re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|(?:@\$?|\$@)"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)+\''),
     'iss': re.compile(r"//[^\n]*|\{[^}]*\}|\(\*[\s\S]*?\*\)|'(?:[^']|'')*'"),
 }
+GENERIC = re.compile(r'(\w\s*)(<[\w\s,.?\[\]]*>)')
 HERE_STRING = re.compile(r"@(['\"])\r?\n([\s\S]*?)\r?\n\1@")
 WRITE_MODE = re.compile(r'''(?:FileMode(?:\.|\]::)|['"])(?:Create|CreateNew|OpenOrCreate|Append|Truncate)\b|(?:FileAccess(?:\.|\]::)|['"])(?:Read)?Write\b|(?<![.\w:'"])\w*Write\w*''', re.I)
 ZIP_MODE = re.compile(r'''(?:ZipArchiveMode(?:\.|\]::)|['"])(?:Create|Update)\b''', re.I)
@@ -25,24 +26,39 @@ CMDLETS = {
     'Invoke-WebRequest': (('OutFile',), None), 'Invoke-RestMethod': (('OutFile',), None), 'Start-BitsTransfer': (('Destination',), 1),
     'Start-Process': (('RedirectStandardOutput', 'RedirectStandardError'), None),
 }
+ALIASES = {'Set-Content': 'sc', 'Add-Content': 'ac', 'Export-Csv': 'epcsv', 'Copy-Item': 'copy|cp|cpi', 'Move-Item': 'move|mv|mi', 'Rename-Item': 'ren|rni', 'New-Item': 'ni',
+           'Tee-Object': 'tee', 'Invoke-WebRequest': 'iwr|wget|curl', 'Invoke-RestMethod': 'irm', 'Start-Process': 'start|saps'}
 SWITCHES = {'force', 'recurse', 'append', 'noclobber', 'nonewline', 'passthru', 'whatif', 'confirm', 'container', 'asbytestream', 'raw', 'update', 'wait', 'nonewwindow'}
 CALLS = {
     'ps': [(re.compile(r'\[(?:System\.)?IO\.File\]::(WriteAll\w*|AppendAll\w*|Create\w*|AppendText|Copy|Move|Replace|OpenWrite|Open)\s*\(', re.I), '[IO.File]::{}', {'copy': 1, 'move': 1, 'replace': 1}, {'open': WRITE_MODE}),
            (re.compile(r'\[(?:System\.)?IO\.(FileStream|StreamWriter)\]::new\s*\(', re.I), '[IO.{}]::new', {}, {'filestream': WRITE_MODE}),
            (re.compile(r'\[(?:System\.)?IO\.Compression\.ZipFile(?:Extensions)?\]::(CreateFromDirectory|ExtractToDirectory|ExtractToFile|Open)\s*\(', re.I), '[ZipFile]::{}', {'createfromdirectory': 1, 'extracttodirectory': 1, 'extracttofile': 1}, {'open': ZIP_MODE}),
-           (re.compile(r'\.(ExtractToFile|ExtractToDirectory)\s*\(', re.I), '.{}', {}, {})],
+           (re.compile(r'\[(?:System\.)?IO\.Directory\]::(Move)\s*\(', re.I), '[IO.Directory]::{}', {'move': 1}, {}),
+           (re.compile(r'\.(ExtractToFile|ExtractToDirectory|CopyTo|MoveTo)\s*\(', re.I), '.{}', {}, {})],
     'cs': [(re.compile(r'(?<![\w.])(?:System\.IO\.|IO\.)?File\.(WriteAll\w*|AppendAll\w*|Create\w*|AppendText|Copy|Move|Replace|OpenWrite|OpenHandle|Open)\s*\('), 'File.{}', {'Copy': 1, 'Move': 1, 'Replace': 1}, {'Open': WRITE_MODE, 'OpenHandle': WRITE_MODE}),
            (re.compile(r'\bnew\s+(?:System\.IO\.)?(FileStream|StreamWriter|ZipArchive)\s*\('), 'new {}', {}, {'FileStream': WRITE_MODE, 'ZipArchive': ZIP_MODE}),
            (re.compile(r'(?<![\w.])(CreateFile\w*)\s*\('), '{}', {}, {'*': WRITE_MODE}),
            (re.compile(r'\bZipFile\.(CreateFromDirectory|ExtractToDirectory|Open)\s*\('), 'ZipFile.{}', {'CreateFromDirectory': 1, 'ExtractToDirectory': 1}, {'Open': ZIP_MODE}),
-           (re.compile(r'\.(ExtractToFile|ExtractToDirectory)\s*\('), '.{}', {}, {})],
+           (re.compile(r'(?<![\w.])(?:System\.IO\.|IO\.)?Directory\.(Move)\s*\('), 'Directory.{}', {'Move': 1}, {}),
+           (re.compile(r'\.(ExtractToFile|ExtractToDirectory|CopyTo|MoveTo)\s*\('), '.{}', {}, {})],
     'iss': [(re.compile(r'(?<!\w)(SaveStringToFile|SaveStringsToFile|SaveStringsToUTF8File|FileCopy|RenameFile)\s*\(', re.I), '{}', {'filecopy': 1, 'renamefile': 1}, {})],
 }
 CS_KEYWORDS = {'if', 'for', 'foreach', 'while', 'switch', 'catch', 'using', 'lock', 'fixed', 'return', 'new', 'when', 'nameof', 'typeof', 'sizeof', 'default', 'base', 'this', 'await', 'throw', 'else', 'in', 'is', 'as', 'checked', 'unchecked', 'stackalloc'}
 
 
+def blank(text):
+    return re.sub(r'[^\n]', ' ', text)
+
+
+def literal(text):
+    return text[0] + blank(text[1:-1]) + text[-1] if text[0] in '\'"@$' else blank(text)
+
+
 def mask(text, lang):
-    return MASK[lang].sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
+    masked, previous = MASK[lang].sub(lambda m: literal(m.group(0)), text), None
+    while lang == 'cs' and masked != previous:
+        previous, masked = masked, GENERIC.sub(lambda m: m.group(1) + blank(m.group(2)), masked)
+    return masked
 
 
 def close(masked, i):
@@ -96,14 +112,17 @@ def tokens(masked, start, end):
 
 
 class Unit:
-    def __init__(self, path, lang, text, masked):
-        self.path, self.lang, self.text, self.masked, self.defs = path, lang, text, masked, []
+    def __init__(self, path, lang, text, line=0):
+        self.path, self.lang, self.text, self.masked, self.line, self.defs = path, lang, text, mask(text, lang), line, []
         self.word = (lambda s: s.lower()) if lang != 'cs' else (lambda s: s)
 
     def variables(self, span):
-        expr = self.masked[span[0]:span[1]]
-        found = re.findall(r'\$(?:\w+:)?(\w+)', expr) if self.lang == 'ps' else re.findall(r'(?<![.\w])([A-Za-z_]\w*)', expr)
-        return {self.word(v) for v in found}
+        text, expr = self.text[span[0]:span[1]], self.masked[span[0]:span[1]]
+        if self.lang == 'ps':
+            return {v.lower() for v in re.findall(r'\$(?:\w+:)?(\w+)', text)}
+        if self.lang == 'cs':
+            expr += ' ' + ' '.join(re.findall(r'\{([^{}]*)\}', text))
+        return {self.word(v) for v in re.findall(r'(?<![.\w])([A-Za-z_]\w*)', expr)}
 
     def enclosing(self, position):
         inside = [d for d in self.defs if d.start <= position < d.end]
@@ -169,7 +188,7 @@ def definitions(unit):
             unit.defs.append(Def(unit, m.group(1), '', params, m.start(1), brace, end))
     elif unit.lang == 'cs':
         classes = [(m.start(), m.group(1)) for m in re.finditer(r'\b(?:class|struct|record|interface)\s+(\w+)', masked)]
-        for m in re.finditer(r'(?<![\w.])([A-Za-z_]\w*)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\s*\(', masked):
+        for m in re.finditer(r'(?<![\w.])([A-Za-z_]\w*)\s*\(', masked):
             if m.group(1) in CS_KEYWORDS or re.search(r'\bnew\s+$', masked[max(0, m.start() - 12):m.start()]):
                 continue
             header_end = close(masked, m.end() - 1)
@@ -188,8 +207,8 @@ def definitions(unit):
             unit.defs.append(Def(unit, m.group(1), '', parameters(unit, m.end(), header_end) if m.group(2) else [], m.start(1), header_end, end))
 
 
-def bind(unit, start, names, positional, switches):
-    if unit.lang != 'ps':
+def bind(unit, start, names, positional, switches, method=True):
+    if method or unit.lang != 'ps':
         end = close(unit.masked, start)
         spans = split(unit.masked, start + 1, end, ',')
         named = [s for s in spans if re.match(r'\s*\w+\s*:(?!:)', unit.masked[s[0]:s[1]])]
@@ -227,22 +246,23 @@ def primitives(unit):
             mode = modes.get(key) or modes.get('*')
             if mode and not mode.search(unit.text[opener:close(masked, opener)]):
                 continue
+            args = split(masked, opener + 1, close(masked, opener), ',')
+            if key.lower() in ('copyto', 'moveto') and len(args) > 1 and not re.match(r'\$?(?:true|false)\b|overwrite\s*:', unit.text[args[1][0]:], re.I):
+                continue
             found.append((m.start(), label.format(api), bind(unit, opener, (), dest.get(key, 0), set())))
     if unit.lang == 'ps':
         for name, (names, positional) in CMDLETS.items():
-            for m in re.finditer(r'(?<![\w$.-])' + name + r'(?![\w-])', masked, re.I):
+            alias = r'|(?:^|(?<=[;|{(=&]))[ \t]*(?:' + ALIASES[name] + ')' if name in ALIASES else ''
+            for m in re.finditer(r'(?:(?<![\w$.-])' + name + alias + r')(?![\w.:-]|\s*=)', masked, re.I | re.M):
                 if name == 'New-Item' and re.search(r'-(?:ItemType|Type)\s+\W*(?:Directory|Junction|SymbolicLink|HardLink)', masked[m.end():statement_end(masked, m.end(), ';\n|')] + unit.text[m.end():statement_end(masked, m.end(), ';\n|')], re.I):
                     continue
-                span = bind(unit, m.end(), names, positional, SWITCHES)
+                span = bind(unit, m.end(), names, positional, SWITCHES, False)
                 if span or positional is not None:
                     found.append((m.start(), name, span))
         for m in re.finditer(r'(?<![>=<])(?:[1-6*](?=>))?>>?(?![>&=])', masked):
             span = (tokens(masked, m.end(), statement_end(masked, m.end(), ';\n|')) or [None])[0]
             if span and not re.fullmatch(r'\$null', unit.text[span[0]:span[1]], re.I):
                 found.append((m.start(), 'redirect ' + m.group(0).strip(), span))
-        for here in HERE_STRING.finditer(unit.text):
-            inner = Unit(unit.path, 'cs', here.group(2), mask(here.group(2), 'cs'))
-            found += [(here.start(2) + at, label, span and (here.start(2) + span[0], here.start(2) + span[1])) for at, label, span in primitives(inner)]
     return found
 
 
@@ -256,18 +276,22 @@ def collect(root):
         if relative and SCOPE.match(relative) and not EXCLUDED.search(relative) and (root / relative).is_file():
             text = (root / relative).read_text(encoding='utf-8-sig', errors='replace')
             lang = {'ps1': 'ps'}.get(relative.rsplit('.', 1)[1], relative.rsplit('.', 1)[1])
-            unit = Unit(relative, lang, text, mask(text, lang))
-            definitions(unit)
-            units.append(unit)
+            units.append(Unit(relative, lang, text))
+            if lang == 'ps':
+                units += [Unit(relative, 'cs', h.group(2), text.count('\n', 0, h.start(2))) for h in HERE_STRING.finditer(text)]
+    for unit in units:
+        definitions(unit)
     return units
 
 
 def call_sites(units, d):
-    name, sites = re.escape(d.name), []
+    name, owner, sites = re.escape(d.name), re.escape(d.owner), []
     for unit in units:
-        if unit.lang != d.unit.lang:
+        if unit.lang == 'ps' and d.unit.lang == 'cs' and d.unit.path.endswith('.ps1'):
+            pattern = r'\[(?:[\w.]+\.)?' + owner + r'\]::' + ('new' if d.name == d.owner else name) + r'\s*\('
+        elif unit.lang != d.unit.lang:
             continue
-        if unit.lang == 'ps':
+        elif unit.lang == 'ps':
             if unit is not d.unit and any(o.name.lower() == d.name.lower() for o in unit.defs):
                 continue
             pattern = r'(?<![\w$.-])' + name + r'(?![\w-])'
@@ -275,14 +299,22 @@ def call_sites(units, d):
             pattern = r'(?<!\w)' + name + r'\s*\('
         elif d.name == d.owner:
             pattern = r'\bnew\s+(?:\w+\.)*' + name + r'\s*\('
-        elif unit is d.unit:
-            pattern = r'(?<![\w.])(?:' + re.escape(d.owner) + r'\.)?' + name + r'\s*(?:<[^<>()]*>)?\s*\('
         else:
-            pattern = r'(?<![\w.])' + re.escape(d.owner) + r'\.' + name + r'\s*(?:<[^<>()]*>)?\s*\('
+            pattern = (r'(?<![\w.])(?:' + owner + r'\.)?' if unit is d.unit else r'(?<![\w.])' + owner + r'\.') + name + r'\s*\('
         for m in re.finditer(pattern, unit.masked, re.I if unit.lang != 'cs' else 0):
             if not any(o.at == m.end() - len(m.group(0).lstrip()) or o.at == m.start() for o in unit.defs):
-                sites.append((unit, m.start(), m.end() - 1 if unit.lang != 'ps' else m.end()))
+                method = unit.lang != 'ps' or d.unit.lang == 'cs'
+                sites.append((unit, m.start(), m.end() - 1 if method else m.end(), method))
     return sites
+
+
+def writer(unit, at, span):
+    d = unit.enclosing(at)
+    index = d and d.destination(span)
+    if d is not None and index is None and unit.lang == 'cs':
+        ctor = next((c for c in unit.defs if c.name == c.owner == d.owner and c.destination(span) is not None), None)
+        return (ctor, ctor.destination(span)) if ctor else (d, None)
+    return d, index
 
 
 def sinks(units):
@@ -290,26 +322,26 @@ def sinks(units):
     found, writers, sites = direct, {}, {}
     while True:
         for unit, at, label, span in found:
-            d = unit.enclosing(at)
-            index = d and d.destination(span)
-            if index is not None and d is not None:
+            d, index = writer(unit, at, span)
+            if index is not None:
                 writers.setdefault(d, set()).add(index)
         calls = []
         for d, indexes in writers.items():
             if d not in sites:
                 sites[d] = call_sites(units, d)
-            for unit, at, opener in sites[d]:
+            for unit, at, opener, method in sites[d]:
                 for index in sorted(indexes):
-                    calls.append((unit, at, d.name, bind(unit, opener, (d.params[index],), index, d.switches)))
+                    calls.append((unit, at, d.name, bind(unit, opener, (d.params[index],), index, d.switches, method)))
         if len(direct) + len(calls) == len(found):
             break
         found = direct + calls
     listed = []
     for unit, at, label, span in found:
-        d = unit.enclosing(at)
-        if d is not None and d.destination(span) is not None and sites.get(d):
+        d, index = writer(unit, at, span)
+        if index is not None and sites.get(d):
             continue
-        listed.append({'file': unit.path, 'line': unit.text.count('\n', 0, at) + 1, 'function': d.name if d else '', 'sink': label,
+        d = unit.enclosing(at)
+        listed.append({'file': unit.path, 'line': unit.line + unit.text.count('\n', 0, at) + 1, 'function': d.name if d else '', 'sink': label,
                        'target': ' '.join(unit.text[span[0]:span[1]].split()) if span else ''})
     return listed
 
@@ -334,25 +366,34 @@ def check(root):
 
 
 def negative_controls():
-    script = 'backend/scripts/Get-Example.ps1'
+    script, native = 'backend/scripts/Get-Example.ps1', 'backend/native/Example.cs'
     direct = "param([string]$OutputPath)\nSet-Content -LiteralPath $OutputPath -Value 'x'\n"
     wrapped = "function Save-Example([string]$Path) { $full = [IO.Path]::GetFullPath($Path); Set-Content -LiteralPath $full -Value 'x' }\nSave-Example -Path $OutputPath\n"
+    added = ("function New-Example([string]$Path) {\nAdd-Type -TypeDefinition @'\npublic class Ex { readonly string target; Ex(string path) { target = path; }"
+             " public static Ex Create(string path) { return new Ex(path); } public void Publish() { File.Move(\"t\", target); } }\n'@\n[Ex]::Create($Path).Publish() }\nNew-Example -Path $OutputPath\n")
     entry = {'file': script, 'function': '', 'sink': 'Set-Content', 'target': '$OutputPath', 'kind': 'report', 'route': 'example'}
     cases = {
-        'unlisted direct write': (direct, [], f'{script}:2:'),
-        'unlisted write behind a wrapper': (wrapped, [], f'{script}:2: (top level) writes a file through Save-Example'),
-        'listed write': (direct, [entry], None),
-        'stale entry': ("Get-Item .\n", [entry], f'{INVENTORY}: stale'),
-        'entry without a route': (direct, [dict(entry, route=' ')], f'{INVENTORY}: {script}'),
+        'unlisted direct write': ({script: direct}, [], f'{script}:2:'),
+        'unlisted write behind a wrapper': ({script: wrapped}, [], f'{script}:2: (top level) writes a file through Save-Example'),
+        'listed write': ({script: direct}, [entry], None),
+        'stale entry': ({script: "Get-Item .\n"}, [entry], f'{INVENTORY}: stale'),
+        'entry without a route': ({script: direct}, [dict(entry, route=' ')], f'{INVENTORY}: {script}'),
+        'write alias': ({script: "cp $Source $OutputPath\nsc.exe stop x\n"}, [], f'{script}:1: (top level) writes a file through Copy-Item to $OutputPath'),
+        '.NET call arguments': ({script: "function Save-Example([string]$Text) { [IO.File]::WriteAllText($Fixed, $Text) }\nSave-Example -Text $x\n"}, [],
+                                f'{script}:1: Save-Example writes a file through [IO.File]::WriteAllText to $Fixed'),
+        'Add-Type class behind a wrapper': ({script: added}, [], f'{script}:6: (top level) writes a file through New-Example to $OutputPath'),
+        'generic parameter list': ({native: 'class A { static void Save(Func<byte[], bool> accept, string path) { File.WriteAllText(path, ""); }\nvoid Run() { Save(b => true, OutputPath); } }\n'}, [],
+                                   f'{native}:2: Run writes a file through Save to OutputPath'),
+        'directory and file info moves': ({native: 'class A { void Run() { Directory.Move(a, OutputPath); new FileInfo(a).CopyTo(b, 0); } }\n'}, [],
+                                          f'{native}:1: Run writes a file through Directory.Move to OutputPath'),
     }
     results = {}
-    for label, (source, inventory, expected) in cases.items():
+    for label, (files, inventory, expected) in cases.items():
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / script).parent.mkdir(parents=True)
-            (root / script).write_text(source, encoding='utf-8')
-            (root / INVENTORY).parent.mkdir(parents=True)
-            (root / INVENTORY).write_text(json.dumps(inventory), encoding='utf-8')
+            for path, source in {**files, INVENTORY: json.dumps(inventory)}.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(source, encoding='utf-8')
             failures = check(root)
             results[label] = not failures if expected is None else len(failures) == 1 and failures[0].startswith(expected)
     return results
