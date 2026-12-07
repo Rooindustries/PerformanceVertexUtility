@@ -140,10 +140,16 @@ public sealed class ProtectedSessions
     {
         try
         {
-            using var folder = OperationsFolder.LeaseContaining(root);
-            using var lease = RecoveryLease(Path.Combine(Path.GetFullPath(root), "worker"));
-            Step("removal");
-            ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
+            PolicyRootLease? folder = null;
+            FileStream? lease = null;
+            try { folder = OperationsFolder.LeaseContaining(root); lease = RecoveryLease(Path.Combine(Path.GetFullPath(root), "worker")); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException && (error.HResult & 0xffff) is not (32 or 33)) { folder?.Dispose(); folder = null; }
+            using (folder)
+            using (lease)
+            {
+                Step("removal");
+                ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }

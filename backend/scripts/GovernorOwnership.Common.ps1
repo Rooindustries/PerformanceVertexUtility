@@ -47,14 +47,15 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
 }
 
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
-    $root='\\?\'+(Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules')
+    $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
     if(-not (Test-Path -LiteralPath $root -PathType Container)){return}
     try {
-        $spool=$root+'\logs\spool'
+        $spool=$root+'\logs\s'
         New-Item -ItemType Directory -Path $spool -Force|Out-Null
-        $name=(New-Guid).Guid -replace '-'
-        Set-Content -LiteralPath ($spool+'\'+$name+'.tmp') -Value (('{0:o}' -f [DateTime]::UtcNow)+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)) -NoNewline -Encoding UTF8 -ErrorAction Stop
-        Rename-Item -LiteralPath ($spool+'\'+$name+'.tmp') -NewName ($name+'.record') -ErrorAction Stop
+        $name=((New-Guid).Guid -split '-')[0]
+        New-Item -ItemType File -Path ($spool+'\'+$name+'.t') -ErrorAction Stop|Out-Null
+        Set-Content -LiteralPath ($spool+'\'+$name+'.t') -Value (('{0:o}' -f [DateTime]::UtcNow)+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)) -NoNewline -Encoding UTF8 -ErrorAction Stop
+        Rename-Item -LiteralPath ($spool+'\'+$name+'.t') -NewName ($name+'.r') -ErrorAction Stop
     } catch {Write-Verbose $_.Exception.Message}
 }
 
