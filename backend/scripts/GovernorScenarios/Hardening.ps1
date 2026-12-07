@@ -242,7 +242,7 @@ function Test-ScenarioRuleFileDamagedLogged {
     $journal=Join-Path $operation 'journal.json'
     Core 'process-preview' @{processId=$probe.Id;controls=@{memoryPriority=3};outputPath=$preview}|Out-Null
     $applied=Core 'process-apply' @{previewPath=$preview;reviewHash=(Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash;journalPath=$journal}
-    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
+    $text=if(Test-Path -LiteralPath $log){Read-RooIndustriesSharedText $log}else{''}
     Note 'damagedRuleLog' ([ordered]@{status=$applied.status;log=$text})
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'memoryPriority') -eq 3) 'Apply once on an app no readable rule owns still works while one rule file is damaged'
     $logged=Read-GovernorRecords

@@ -6,6 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+. (Join-Path $root 'backend\scripts\BrandCompatibility.Common.ps1')
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $candidate = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'; $DotNetPath = if (Test-Path $candidate) { $candidate } else { (Get-Command dotnet.exe -ErrorAction Stop).Source } }
 if ([string]::IsNullOrWhiteSpace($OutRoot)) { $OutRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-page-ui-' + $Label) }
 if (Test-Path -LiteralPath $OutRoot) { throw "Evidence folder already exists: $OutRoot" }
@@ -174,7 +175,7 @@ function Wait-Load {
     Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load settings' 60)
 }
 function Wait-Written {
-    [void](Wait-For { @(Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\journal.json') -ErrorAction SilentlyContinue | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json).status -ne 'importing' }).Count } 'the fixture write to finish')
+    [void](Wait-For { @(Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\journal.json') -ErrorAction SilentlyContinue | Where-Object { (Read-RooIndustriesSharedText $_.FullName | ConvertFrom-Json).status -ne 'importing' }).Count } 'the fixture write to finish')
 }
 function Get-Calls([string]$Kind) {
     $log = Join-Path $package 'calls.log'

@@ -195,7 +195,7 @@ function Version{(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVers
 function UpdateFiles{@(if(Test-HarnessPath $updates){Get-HarnessTree $updates -FilesOnly|Where-Object {Test-HarnessVisiblePath $_ $updates}|ForEach-Object {@{path=$_.FullName;bytes=$_.Length;sha256=(Get-HarnessFileSha256 $_.LongPath)}}})}
 function ProcessStarts{Receive-ProcessTrace;@(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce -and $_.identity.processName -match '(?i)RooIndustries|Optimizer\.|ProcessGovernor|powershell|setup'}|ForEach-Object {@{pid=$_.identity.processId;parentPid=$_.identity.parentProcessId;image=$_.identity.processName;time=$_.identity.timeCreatedFileTimeUtc;eventNonce=$_.identity.eventNonce}})}
 function Readback{
- $settings=if(Test-HarnessPath (Join-Path $data 'settings.json')){[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $data 'settings.json')))|ConvertFrom-Json}else{$null}
+ $settings=if(Test-HarnessPath (Join-Path $data 'settings.json')){Read-HarnessText (Join-Path $data 'settings.json')|ConvertFrom-Json}else{$null}
  @{installedVersion=Version;runningPid=if($script:app){$script:app.Id}else{$null};runningImage=if($script:app){$script:app.Path}else{$null};runningProductVersion=if($script:app){(Get-HarnessItem $script:app.Path).VersionInfo.ProductVersion}else{$null};installedProductVersion=(Get-HarnessItem $exe).VersionInfo.ProductVersion;settings=$settings;status=if($script:window -and (ById 'UpdateStatusText')){StatusText}else{$null};texts=if($script:window){@(Texts)}else{@()};files=@(UpdateFiles);processStarts=@(ProcessStarts);helpers=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -like ($install+'\*') -or $script:app -and $_.ParentProcessId -eq $script:app.Id}|Select-Object ProcessId,ParentProcessId,ExecutablePath);governor=(Core 'policy-status' @{policyRoot=(Join-Path $data 'process-rules')});governorTasks=@(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.ProcessRules\.'}|Select-Object TaskName,TaskPath,State,@{n='enabled';e={$_.Settings.Enabled}},@{n='userId';e={$_.Principal.UserId}});utc=[DateTime]::UtcNow.ToString('o')}
 }
 function CapturePreservation{
@@ -212,7 +212,7 @@ function Preserved($Snapshot=$null){
  $seed=if($Snapshot){$Snapshot}else{Read-HarnessLatestResult 'preservation.json' 'seed'}
  $changed=@($seed.files|Where-Object {-not[IO.File]::Exists((Get-HarnessLongPath $_.path)) -or (Get-HarnessFileSha256 $_.path) -cne $_.sha256})
  if($changed.Count){throw ('Preserved files changed: '+($changed.path -join ', '))}
- $settings=[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $data 'settings.json')))|ConvertFrom-Json
+ $settings=Read-HarnessText (Join-Path $data 'settings.json')|ConvertFrom-Json
  if($settings.themeId -ne $seed.themeId){throw 'Theme did not survive the upgrade'}
  $before=if($Snapshot){@{governor=@{hostRunning=$Snapshot.hostRunning}}}else{Read-HarnessLatestResult 'before.json' 'seed'}
  $governor=Core 'policy-status' @{policyRoot=(Join-Path $data 'process-rules')}
@@ -317,12 +317,12 @@ try{
    if($Scenario -eq 'manual-timeout'){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($ManualRetry){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($Scenario -eq 'settings-readonly'){
-    $settingsOriginal=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath));$settingsAttributes=[IO.File]::GetAttributes((Get-HarnessLongPath $settingsPath))
+    $settingsOriginal=Read-HarnessBytes $settingsPath;$settingsAttributes=[IO.File]::GetAttributes((Get-HarnessLongPath $settingsPath))
     [IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),($settingsAttributes -bor [IO.FileAttributes]::ReadOnly))
     $toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);$previous=[string]$toggle.Current.ToggleState;$toggle.Toggle()
     WaitStatus "Couldn't save this setting: *" 15|Out-Null
     WaitFor {[string](ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq $previous} 15 'toggle previous value'|Out-Null
-    if($script:app.HasExited -or [Convert]::ToBase64String([IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))) -cne [Convert]::ToBase64String($settingsOriginal)){throw 'Read-only setting crashed the app or changed its bytes'}
+    if($script:app.HasExited -or [Convert]::ToBase64String((Read-HarnessBytes $settingsPath)) -cne [Convert]::ToBase64String($settingsOriginal)){throw 'Read-only setting crashed the app or changed its bytes'}
     Save 'readonly.json' @{previousToggle=$previous;currentToggle=[string](ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState;pid=$script:app.Id;alive=(-not$script:app.HasExited);bytesUnchanged=$true};Shot 'readonly-error'
     Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 40 'Home after settings error'|Out-Null;Settings
    }
@@ -330,7 +330,7 @@ try{
     $toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
     $theme=ById 'ThemePicker';$theme.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Activate (WaitFor {ByName 'Blackout Gold'} 15 'gold theme');Start-Sleep 1;Attach;Settings
-    if(([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $data 'settings.json')))|ConvertFrom-Json).downloadUpdatesAutomatically -ne '0'){throw 'Theme change overwrote automatic download preference'}
+    if((Read-HarnessText (Join-Path $data 'settings.json')|ConvertFrom-Json).downloadUpdatesAutomatically -ne '0'){throw 'Theme change overwrote automatic download preference'}
     $theme=ById 'ThemePicker';$theme.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Activate (WaitFor {ByName 'Blue'} 15 'blue theme');Start-Sleep 1;Attach;Settings
    }

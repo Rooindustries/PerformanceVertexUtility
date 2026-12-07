@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Name,[string]$Click='',[string]$Page='Games',[int]$SettleSeconds=6)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../LoadTimes/CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '../../../backend/scripts/BrandCompatibility.Common.ps1')
 $script:AppReceipt=$null
 $ProgressPreference='SilentlyContinue'
 $W=Join-Path ([IO.Path]::GetTempPath()) 'roo-industries-governor-ui'
@@ -70,5 +71,5 @@ try {
 } catch { Log ('ERROR '+($_|Out-String)) ; try {Shot ($Name+'-error')} catch {} }
 finally {
     try {Stop-GovernorCaptureApp} catch {Log ('CLEANUP NEEDED: '+$_.Exception.Message)}
-    Get-Content -LiteralPath $log
+    Read-RooIndustriesSharedText $log
 }

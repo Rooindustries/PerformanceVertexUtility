@@ -284,7 +284,7 @@ function Preservation{
  $rows=@($baseline.files|ForEach-Object {$exists=[IO.File]::Exists((Get-HarnessLongPath $_.path));@{path=$_.path;expected=$_.sha256;observed=if($exists){(Get-HarnessFileSha256 $_.path)}else{$null};match=($exists -and (Get-HarnessFileSha256 $_.path) -ieq $_.sha256)}})
  Save 'preservation-readback.json' $rows
  Check 'tester preservation hashes' @{files=$rows.Count;mismatches=@($rows|Where-Object {-not$_.match})} (@($rows|Where-Object {-not$_.match}).Count -eq 0) 'preservation-readback.json'
- $settings=[IO.File]::ReadAllText((Get-HarnessLongPath $settingsPath))|ConvertFrom-Json
+ $settings=Read-HarnessText $settingsPath|ConvertFrom-Json
  Check 'theme and settings kept' $settings ($settings.themeId -eq $baseline.themeId -and $settings.simpleMode -eq $baseline.simpleMode -and $settings.downloadUpdatesAutomatically -eq $baseline.automaticDownloads)
 }
 function Payload{
@@ -495,7 +495,7 @@ try{
    if(-not$setup -or $setup.Identity.creationTimeFileTimeUtc -cne $handoff.setupCreationTimeFileTimeUtc){throw 'Candidate setup does not belong to the owned handoff probe'}
    $script:setupReceipts.Add($setup);Save 'handoff-observed.json' $handoff
    $pendingPath=Join-Path $updates 'pending-install.json';Register-HarnessFile $pendingPath 'candidate-pending-install' 'invocation'|Out-Null
-   $pending=[IO.File]::ReadAllText((Get-HarnessLongPath $pendingPath))|ConvertFrom-Json;Save 'pending-install-observed.json' $pending
+   $pending=Read-HarnessText $pendingPath|ConvertFrom-Json;Save 'pending-install-observed.json' $pending
    $fields=@($pending.PSObject.Properties.Name|Sort-Object)
    Check 'pending record has exact shipped fields and values' $pending (($fields -join ',') -ceq 'fromVersion,logPath,startedAtUtc,toVersion' -and $pending.fromVersion -ceq $OldVersion -and $pending.toVersion -ceq $release.payload.version -and $pending.logPath -ceq $handoff.pending.LogPath)
    Check 'stand-in uses exact pending schema and installer launch' $handoff ($handoff.pending.FromVersion -eq $OldVersion -and $handoff.pending.ToVersion -eq $release.payload.version -and $handoff.Arguments -ceq ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="'+$handoff.pending.LogPath+'" /ROORELAUNCH=1 /ROOWAITPID='+$oldApp.Identity.pid) -and -not$handoff.UseShellExecute)
@@ -553,7 +553,7 @@ try{
    $prior=$script:app.Id;Click 'UpdateInstallButton'
    WaitFor {ByName 'Install'} 30 'Install confirmation'|Out-Null;Shot 'install-confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install');Bind-UpdateSetup $script:owned $download.path
    $until=[DateTime]::UtcNow.AddMinutes(5)
-   while([DateTime]::UtcNow -lt $until){CollectStarts;$pending=Join-Path $updates 'pending-install.json';if(Test-HarnessPath $pending){try{Save 'pending-install-observed.json' ([IO.File]::ReadAllText((Get-HarnessLongPath $pending))|ConvertFrom-Json)}catch{}};if($script:app.HasExited -and (Version) -eq $release.payload.version){break};Start-Sleep -Milliseconds 100}
+   while([DateTime]::UtcNow -lt $until){CollectStarts;$pending=Join-Path $updates 'pending-install.json';if(Test-HarnessPath $pending){try{Save 'pending-install-observed.json' (Read-HarnessText $pending|ConvertFrom-Json)}catch{}};if($script:app.HasExited -and (Version) -eq $release.payload.version){break};Start-Sleep -Milliseconds 100}
    Check 'alpha exits for silent setup' @{pid=$prior;exited=$script:app.HasExited} $script:app.HasExited
    $script:app=$null;$script:owned=$null;$script:window=$null;$script:launchAfter=$script:installPressed;$script:appLogCursor=Get-ShippedLogCursor $logPath;Attach;Settings
    $updated=WaitStatus ('Updated to version '+$release.payload.version) 100;Shot 'updated-banner'

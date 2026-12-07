@@ -80,7 +80,7 @@ function Test-ScenarioReassert {
     Worker $RestoreAction|Out-Null
     if($RetryDenied){
         $blocked=@(Get-Open $probe.Id|Where-Object {$_.field -eq 'cpuPriority'})
-        $blockedJournal=Get-Content -LiteralPath $blocked[0].journalPath -Raw|ConvertFrom-Json
+        $blockedJournal=Read-RooIndustriesSharedText $blocked[0].journalPath|ConvertFrom-Json
         Assert ($blocked.Count -eq 1 -and $blocked[0].errorKind -eq 'denied' -and $blockedJournal.status -ne 'restored' -and @($blockedJournal.changes|Where-Object {$_.status -eq 'leftAsSet'}).Count -eq 0) 'The stepped-back field stays open on a failed read instead of claiming leftAsSet'
         $null=Wait-Until {$started.Elapsed.TotalSeconds -ge 37} 40 250
         Core 'policy-run' @{durationSeconds=0}|Out-Null
@@ -91,7 +91,7 @@ function Test-ScenarioReassert {
     $closed=@(Get-Records $probe.Id|Where-Object {$_.field -eq 'cpuPriority'})
     Note 'closedSteppedBack' $closed
     Assert ($closed.Count -eq 1 -and $closed[0].status -eq 'restored' -and $closed[0].errorKind -eq 'leftAsSet' -and $closed[0].error -eq 'Left as another program set it.') 'The stepped-back governor record is closed with the reason it was left alone'
-    $journal=Get-Content -LiteralPath $closed[0].journalPath -Raw|ConvertFrom-Json
+    $journal=Read-RooIndustriesSharedText $closed[0].journalPath|ConvertFrom-Json
     Note 'closedSteppedBackJournal' $journal
     Assert ($journal.status -eq 'restored' -and $journal.changes.Count -eq 1 -and $journal.changes[0].status -eq 'leftAsSet' -and $journal.changes[0].error -eq 'Left as another program set it.') 'The stepped-back recovery journal is closed without claiming the original was restored'
 }
@@ -445,7 +445,7 @@ function Test-ScenarioTickError {
 function Get-GovernorRuns([string]$Request){
     $folder=Join-Path (Split-Path $Request -Parent) 'governor-runs'
     return @(Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -ErrorAction SilentlyContinue|ForEach-Object {
-        $run=Get-Content -LiteralPath $_.FullName -Raw|ConvertFrom-Json
+        $run=Read-RooIndustriesSharedText $_.FullName|ConvertFrom-Json
         $run|Add-Member started ([DateTime]::FromFileTimeUtc([int64]$run.processStartFileTimeUtc))
         $run
     })

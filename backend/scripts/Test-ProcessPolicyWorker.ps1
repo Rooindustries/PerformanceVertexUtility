@@ -42,7 +42,7 @@ function Core([string]$CoreAction,[hashtable]$Values=@{},[string]$Folder=$policy
 function Get-GovernorChecks([Diagnostics.Process]$Process){
     $log=Join-Path $policyRoot 'logs\governor.log'
     $created=$Process.StartTime.ToFileTimeUtc()
-    $lines=if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}else{@()}
+    $lines=if(Test-Path -LiteralPath $log){(Read-RooIndustriesSharedText $log) -split "`r?`n"}else{@()}
     $records=@($lines|ForEach-Object {if($_ -match '^\S+ Checked a matching process: (\{.*\})$'){$Matches[1]|ConvertFrom-Json}})
     return @($records|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created}|Sort-Object {[int64]$_.check})
 }
@@ -567,7 +567,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
             try{$written=[IO.File]::GetLastWriteTimeUtc($path)}catch{continue}
             if($written -lt $since -or $known[$path] -eq $written.Ticks){continue}
             $known[$path]=$written.Ticks
-            try{$text=[IO.File]::ReadAllText($path)}catch{continue}
+            try{$text=Read-RooIndustriesSharedText $path}catch{continue}
             if($text -notmatch 'policyRoot'){continue}
             $seen.Add($path)
             try{[IO.File]::WriteAllText($path,$text.Replace('"paused":false','"paused":true').Replace('"paused": false','"paused": true'));$rewritten.Add($path);$known[$path]=[IO.File]::GetLastWriteTimeUtc($path).Ticks}catch{}

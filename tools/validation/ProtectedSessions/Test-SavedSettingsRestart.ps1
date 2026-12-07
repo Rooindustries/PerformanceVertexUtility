@@ -99,7 +99,7 @@ function Open-AppWindow{
 }
 function SignInStart{@(Get-ScheduledTask -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -and $_.Description -ieq ('Performance Vertex Utility saved launch settings | '+$owner+' | '+$operations)})}
 function Profiles{@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations,'launch-profile-*')})}
-function State([string]$Root){$file=Join-Path $Root 'state.json';if([IO.File]::Exists($file)){[IO.File]::ReadAllText($file)|ConvertFrom-Json}}
+function State([string]$Root){$file=Join-Path $Root 'state.json';if([IO.File]::Exists($file)){Read-RooIndustriesSharedText $file|ConvertFrom-Json}}
 $status='fail'
 try{
  if($Phase -eq 'Save'){

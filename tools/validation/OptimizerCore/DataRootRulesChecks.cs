@@ -195,7 +195,7 @@ static partial class DataFolderChecks
 
     private static int WorkerId(string state)
     {
-        try { using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(state, "session.json"))); return document.RootElement.GetProperty("processId").GetInt32(); }
+        try { using var document = JsonDocument.Parse(OperationFiles.ReadAllBytes(Path.Combine(state, "session.json"))); return document.RootElement.GetProperty("processId").GetInt32(); }
         catch (Exception error) when (error is IOException or JsonException or KeyNotFoundException or UnauthorizedAccessException) { return 0; }
     }
 

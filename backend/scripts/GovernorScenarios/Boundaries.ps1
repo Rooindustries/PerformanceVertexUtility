@@ -421,11 +421,11 @@ function Test-ScenarioGovernorLog {
     $log=Join-Path $script:policyRoot 'logs\governor.log'
     $beside=Join-Path $script:policyParent 'logs\governor.log'
     $hold=[IO.FileStream]::new((Join-Path $script:policyRoot 'host.json'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
-    $failed={(Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*A governor check failed*'}
+    $failed={(Test-Path -LiteralPath $log) -and (Read-RooIndustriesSharedText $log) -like '*A governor check failed*'}
     try {$second=Start-Probe $path;$null=Wait-Until $failed 8 100} finally {$hold.Dispose()}
     Note 'locations' ([ordered]@{insideRulesFolder=(Test-Path -LiteralPath $log);besideRulesFolder=(Test-Path -LiteralPath $beside)})
     Assert ((Test-Path -LiteralPath $log) -and -not (Test-Path -LiteralPath $beside)) 'The governor log is written inside the protected rules folder, not beside it'
-    $text=[IO.File]::ReadAllText($log)
+    $text=Read-RooIndustriesSharedText $log
     Note 'firstEntry' ($text -split "`n"|Select-Object -First 1)
     Assert ($text -like '*A governor check failed and will be retried*') 'A failed governor check is written to the log'
     $logged=Read-GovernorRecords
@@ -456,5 +456,5 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
     $rotated=$log+'.1'
     Note 'rotation' ([ordered]@{seeded=$seeded;rotatedLength=$(if(Test-Path -LiteralPath $rotated){(Get-Item -LiteralPath $rotated).Length});liveLength=(Get-Item -LiteralPath $log).Length})
     Assert ((Test-Path -LiteralPath $rotated) -and (Get-Item -LiteralPath $rotated).Length -ge $seeded -and (Get-Item -LiteralPath $log).Length -lt 4096) 'A log over 256 KB is moved aside and a fresh one started, so the log stays capped'
-    Assert (([IO.File]::ReadAllText($log)) -like '*Skipped a game session*') 'The fresh log holds the new entry'
+    Assert ((Read-RooIndustriesSharedText $log) -like '*Skipped a game session*') 'The fresh log holds the new entry'
 }

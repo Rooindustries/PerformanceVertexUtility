@@ -74,7 +74,7 @@ function Invoke-Host([string]$Command,[hashtable]$Request){
     if($LASTEXITCODE -ne 0){throw ('Host '+$Command+' failed: '+($output -join ' '))}
 }
 function Read-FixtureValue([string]$KeySuffix,[string]$Name){
-    $document=Get-Content -LiteralPath $fixture -Raw -Encoding UTF8|ConvertFrom-Json
+    $document=Read-RooIndustriesSharedText $fixture|ConvertFrom-Json
     foreach($key in $document.keys.PSObject.Properties){
         if(-not $key.Value.nativeKey.EndsWith($KeySuffix,[StringComparison]::OrdinalIgnoreCase)){continue}
         $value=$key.Value.values.PSObject.Properties[$Name.ToUpperInvariant()]

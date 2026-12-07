@@ -153,7 +153,7 @@ function Wait-ReliabilitySessionChanged {
                 Select-Object -First 1
             if ($sessionFile) {
                 try {
-                    $session = Get-Content -LiteralPath $sessionFile.FullName -Raw | ConvertFrom-Json
+                    $session = Read-RooIndustriesSharedText $sessionFile.FullName | ConvertFrom-Json
                     $changed = @($session.changedItems | Where-Object { [int]$_.processId -eq $ProcessId }) | Select-Object -First 1
                     if ($changed) {
                         return [pscustomobject]@{

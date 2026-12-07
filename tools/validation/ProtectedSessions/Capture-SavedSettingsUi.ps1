@@ -138,7 +138,7 @@ function AppWindow([int]$Id){$A::RootElement.FindFirst($TS::Children,[Windows.Au
 function ProfileState{
  $saved=@([IO.Directory]::GetDirectories($operations,'launch-profile-*')|Where-Object {$before -notcontains $_})
  if($saved.Count -ne 1){return $null}
- $file=Join-Path $saved[0] 'state.json';if([IO.File]::Exists($file)){[IO.File]::ReadAllText($file)|ConvertFrom-Json}
+ $file=Join-Path $saved[0] 'state.json';if([IO.File]::Exists($file)){Read-RooIndustriesSharedText $file|ConvertFrom-Json}
 }
 function Next-Launcher([string]$Name){
  # Close the running launcher, open a new one and wait until the saved settings turned on for it, with their launch priorities.

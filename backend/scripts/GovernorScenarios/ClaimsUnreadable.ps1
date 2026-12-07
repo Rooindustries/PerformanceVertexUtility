@@ -224,7 +224,7 @@ function Test-ScenarioClaimsGameBackupFirst {
     [IO.Directory]::CreateDirectory($sessions)|Out-Null
     [IO.File]::WriteAllText((Join-Path $sessions 'test-pause-ms.txt'),'60000')
     $child=Start-ClaimsChild '$scriptsRoot=$hookScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;hookScripts=$hookScripts}
-    $recorded={$file=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0];$json=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json;if($json.restorable -eq $true -and $json.backupManifestPath){$json}}
+    $recorded={$file=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0];$json=Read-RooIndustriesSharedText $file.FullName|ConvertFrom-Json;if($json.restorable -eq $true -and $json.backupManifestPath){$json}}
     $ready=Wait-Until {$null -ne (& $recorded)} 90 100
     Note 'secondsToRecordedSession' $ready
     $cpuAtRecord=Read-Field $probe 'cpuPriority'
@@ -327,7 +327,7 @@ $unmatched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$freeId) -E
     Note 'matchedGame' @{skipped=@($matched.skippedItems|ForEach-Object {$_.reason})}
     Assert ((Read-Field $setup.probe 'cpuPriority') -eq $before -and @($matched.skippedItems|Where-Object {$_.reason -like '*Managed by the governor*'}).Count -gt 0) 'Game priority still leaves an app an enabled rule matches alone and reports Managed by the governor'
     $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
-    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
+    $text=if(Test-Path -LiteralPath $log){Read-RooIndustriesSharedText $log}else{''}
     Note 'governorLog' $text
     $logged=Read-GovernorRecords $script:claimsRules
     Assert (@(Get-GovernorRecords $logged 'Could not read the saved rules'|Where-Object {$_.PSObject.Properties['hostState'] -and $_.hostState.win32Error -in @(32,33)}).Count -gt 0) 'The locked host.json is logged as a host state sharing violation'
@@ -391,7 +391,7 @@ function Step([string[]]$Hold,[bool]$Deny=$false){
     $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::MinValue
     $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::MinValue
     $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
-    $before=if(Test-Path -LiteralPath $log){@([IO.File]::ReadAllLines($log)).Count}else{0}
+    $before=if(Test-Path -LiteralPath $log){@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '').Count}else{0}
     $streams=@($Hold|ForEach-Object {[IO.File]::Open($_,'Open','Read','None')})
     $folder=[IO.DirectoryInfo]::new($rules)
     $denial=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ListDirectory','Deny')
@@ -402,7 +402,7 @@ function Step([string[]]$Hold,[bool]$Deny=$false){
         foreach($stream in $streams){$stream.Dispose()}
         if($Deny){[void]$acl.RemoveAccessRule($denial);$folder.SetAccessControl($acl)}
     }
-    return @([IO.File]::ReadAllLines($log)).Count-$before
+    return @((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '').Count-$before
 }
 $counts=@()
 $counts+=Step @($locked)
@@ -493,9 +493,9 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
         } finally {[IO.File]::Delete($pause)}
         $result=Wait-ClaimsChild $child
         $read=Core 'governor-log-read' @{} $script:claimsRules
-        $lines=@([IO.File]::ReadAllLines($log))
+        $lines=@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '')
         Note ('twoWriters'+$first) ([ordered]@{log=$lines;rotatedBytes=([IO.FileInfo]::new($log+'.1')).Length;appWaited=(Test-Path -LiteralPath $busy);mapped=$result.mapped})
-        Assert ([IO.File]::ReadAllText($log+'.1') -ceq $seeded) ('With the '+$first+' writer first, two writers meeting a full log rotate it once and the previous log is kept whole')
+        Assert ((Read-RooIndustriesSharedText ($log+'.1')) -ceq $seeded) ('With the '+$first+' writer first, two writers meeting a full log rotate it once and the previous log is kept whole')
         $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
         Assert ($kinds.Count -eq 2 -and $kinds[0] -ceq 'Kept saved rules after a PC name change: {"keptRules":7,"discardedWorkerState":false}' -and
             $kinds[1] -ceq 'Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}' -and $read.leftOut -eq 0) ('With the '+$first+' writer first, the writer that waited for the busy log still adds its record next to the other one')
@@ -525,16 +525,16 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
     $report=[IO.FileStream]::new($log+'.1','Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     $other=[IO.FileStream]::new($log,'Open','Read','ReadWrite')
     try {Invoke-ClaimsChild $body @{rules='2'}|Out-Null} finally {$report.Dispose();$other.Dispose()}
-    $kept=[IO.File]::Exists($log+'.1') -and [IO.File]::ReadAllText($log+'.1') -ceq $previous
-    $active=[IO.File]::ReadAllText($log)
-    $lines=@([IO.File]::ReadAllLines($log))
+    $kept=[IO.File]::Exists($log+'.1') -and (Read-RooIndustriesSharedText ($log+'.1')) -ceq $previous
+    $active=Read-RooIndustriesSharedText $log
+    $lines=@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '')
     Note 'rotationBlocked' ([ordered]@{rotatedKept=$kept;activeLines=$lines.Count;last=$lines[-1]})
     Assert $kept 'A rotation that cannot finish while a report reads the previous governor log keeps the previous log whole'
     Assert ($active.StartsWith($seeded) -and $lines.Count -eq 2401 -and $lines[-1].Substring(29) -ceq (& $written 2)) 'The active governor log keeps every record when its rotation cannot finish, the new one included'
     Invoke-ClaimsChild $body @{rules='3'}|Out-Null
-    $rotated=@([IO.File]::ReadAllLines($log+'.1'))
-    $lines=@([IO.File]::ReadAllLines($log))
-    Assert ([IO.File]::ReadAllText($log+'.1').StartsWith($seeded) -and $rotated.Count -eq 2401 -and $rotated[-1].Substring(29) -ceq (& $written 2) -and $lines.Count -eq 1 -and $lines[0].Substring(29) -ceq (& $written 3)) 'The next write rotates the governor log once nothing holds it, and no record is lost'
+    $rotated=@((Read-RooIndustriesSharedText ($log+'.1')) -split "`r?`n" -ne '')
+    $lines=@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '')
+    Assert ((Read-RooIndustriesSharedText ($log+'.1')).StartsWith($seeded) -and $rotated.Count -eq 2401 -and $rotated[-1].Substring(29) -ceq (& $written 2) -and $lines.Count -eq 1 -and $lines[0].Substring(29) -ceq (& $written 3)) 'The next write rotates the governor log once nothing holds it, and no record is lost'
     $writer=[IO.FileStream]::new($log,'Open','ReadWrite',([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
     try {$read=try {Core 'governor-log-read' @{} $script:claimsRules} catch {$null}} finally {$writer.Dispose()}
     Assert ($read -and @($read.records).Count -eq 2402 -and $read.leftOut -eq 0) 'The test log reader reads both governor logs while a writer holds the active log'

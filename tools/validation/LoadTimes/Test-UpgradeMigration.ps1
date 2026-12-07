@@ -48,6 +48,7 @@ $hostExe = Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe'
 $system = [Environment]::GetFolderPath('System')
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
 $script:MigrationProbe = $null
 $script:MigrationProbeIdentity = $null
 $script:MigrationFile = $null
@@ -80,9 +81,9 @@ function Timer-Registration($Task, [string]$ControlRoot) {
 }
 function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [DateTime]$StartedAfter, [ValidateSet('worker','autostart')][string]$LaunchKind = 'worker') {
     $taskReceipt = Timer-Registration $Task $ControlRoot
-    $state = Get-Content -LiteralPath $SessionPath -Raw | ConvertFrom-Json
+    $state = Read-RooIndustriesSharedText $SessionPath | ConvertFrom-Json
     $launchPath = Join-Path $(if ($LaunchKind -ceq 'autostart') { Split-Path $SessionPath -Parent } else { $ControlRoot }) 'launch.json'
-    $launch = Get-Content -LiteralPath $launchPath -Raw | ConvertFrom-Json
+    $launch = Read-RooIndustriesSharedText $launchPath | ConvertFrom-Json
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
     if ($launch.owner.machine -ine $env:COMPUTERNAME -or $launch.owner.userSid -cne $sid -or $launch.root -ine $ControlRoot -or $launch.assemblyPath -ine $assembly -or $launch.assemblyHash -ine (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash -or
@@ -95,7 +96,8 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
     try {
         $owned = New-OwnedProcess $process
         if ($owned.Identity.creationTimeFileTimeUtc -cne [string]$state.creationTime -or $owned.Identity.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical($hostExe) -or $process.StartTime.ToUniversalTime() -lt $StartedAfter) { throw 'Timer worker native identity differs from its session receipt; retained.' }
-        [pscustomobject]@{task=$taskReceipt;process=$owned.Identity;sessionPath=$SessionPath;sessionSha256=(Get-FileHash -LiteralPath $SessionPath -Algorithm SHA256).Hash}
+        $stream=Open-RooIndustriesSharedRead $SessionPath;try{$sessionSha256=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash}finally{$stream.Dispose()}
+        [pscustomobject]@{task=$taskReceipt;process=$owned.Identity;sessionPath=$SessionPath;sessionSha256=$sessionSha256}
     } finally { $process.Dispose() }
 }
 function Expected-TimerStartup([string]$ControlRoot) {
@@ -510,7 +512,7 @@ try {
         [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
         if (Test-Path -LiteralPath $timerSession) {
-            $priorTimerState = Get-Content -LiteralPath $timerSession -Raw | ConvertFrom-Json
+            $priorTimerState = Read-RooIndustriesSharedText $timerSession | ConvertFrom-Json
             if ($priorTimerState.acquired -and -not $priorTimerState.released -and (Get-Process -Id $priorTimerState.processId -ErrorAction SilentlyContinue)) {
                 $priorTimer = Timer-Ownership $timerTasks[0] $timerControl $timerSession ([DateTime]::MinValue)
                 Stop-OwnedProcessIdentity $priorTimer.process
@@ -532,7 +534,7 @@ try {
             Check ($sharedStartup.Count -eq 0) 'no other profile claims the upgraded timer-startup before the timer profile undo' ('otherClaims=' + $sharedStartup.Count)
             if ($sharedStartup.Count -gt 0) { throw 'The timer-startup is shared with another profile; refusing a restore that cannot stop it.' }
             Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech'
-            $timerReleased = Get-Content -LiteralPath $timerSession -Raw | ConvertFrom-Json
+            $timerReleased = Read-RooIndustriesSharedText $timerSession | ConvertFrom-Json
             Check ($timerProcess.WaitForExit(30000) -and $timerReleased.released -and $null -ne $timerReleased.releaseStatus -and $timerReleased.releaseStatus -ge 0 -and $timerReleased.creationTime -ceq $timerOutput.process.creationTimeFileTimeUtc -and $null -eq $timerReleased.error) 'the existing timer profile cleanup stops the exact sign-in worker and confirms its native release' ('pid=' + $timerOutput.process.pid + ' released=' + $timerReleased.released + ' releaseStatus=' + $timerReleased.releaseStatus)
             Check (@(Get-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path -ErrorAction SilentlyContinue).Count -eq 0) 'the timer profile cleanup removes the exact upgraded sign-in task' $timerTaskReceipt.name
         } finally { $timerProcess.Dispose() }

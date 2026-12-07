@@ -63,9 +63,9 @@ try {
    Activate (ById 'ProcessCoresExpander');Toggle 'ProcessHardAffinity';SetValue 'ProcessAffinityMask' '0xFFF'
    $before=Read $target;Save 'before.json' $before;InvokeId 'ProcessPreview';WaitFor {(ById 'ProcessApply').Current.IsEnabled} 60 'review';Shot 'review'
    $previewFile=Get-ChildItem (Join-Path (Get-RooIndustriesLocalDataRoot) 'operations') -Filter preview.json -Recurse|Where-Object {$_.Directory.Name -like 'process-*' -and $_.CreationTimeUtc -gt $app.StartTime.ToUniversalTime()}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1
-   $preview=Get-Content -Raw $previewFile.FullName|ConvertFrom-Json;Save 'verified-review.json' $preview
+   $preview=Read-RooIndustriesSharedText $previewFile.FullName|ConvertFrom-Json;Save 'verified-review.json' $preview
    if($preview.identity.processId -ne $target.Id -or $preview.desired.cpuPriority -ne 'High' -or $preview.desired.ioPriority -ne 3 -or $preview.desired.affinity.mask -ne '0xFFF'){throw 'Review does not match the owned PID and exact requested controls'}
-   InvokeId 'ProcessApply';WaitFor {(ById 'ProcessRestore').Current.IsEnabled} 60 'applied'|Out-Null;$immediate=(ById 'ProcessDetail').Current.Name;Save 'immediate-result-detail.json' $immediate;Shot 'immediate-result';Start-Sleep 10;Shot 'partial-result';$later=(ById 'ProcessDetail').Current.Name;Save 'later-result-detail.json' $later;Save 'apply-journal.json' (Get-Content -Raw (Join-Path $previewFile.DirectoryName 'journal.json')|ConvertFrom-Json);$after=Read $target;Save 'after.json' $after
+   InvokeId 'ProcessApply';WaitFor {(ById 'ProcessRestore').Current.IsEnabled} 60 'applied'|Out-Null;$immediate=(ById 'ProcessDetail').Current.Name;Save 'immediate-result-detail.json' $immediate;Shot 'immediate-result';Start-Sleep 10;Shot 'partial-result';$later=(ById 'ProcessDetail').Current.Name;Save 'later-result-detail.json' $later;Save 'apply-journal.json' (Read-RooIndustriesSharedText (Join-Path $previewFile.DirectoryName 'journal.json')|ConvertFrom-Json);$after=Read $target;Save 'after.json' $after
    Save 'result-display-check.json' @{immediate=$immediate;afterTenSeconds=$later;immediateNamesControls=($immediate -match 'CPU priority:' -and $immediate -match 'Disk priority:' -and $immediate -match 'CPU cores:');retained=($immediate -ceq $later)}
    if($immediate -cne $later -or $later -notmatch 'CPU priority:.*not changed' -or $later -notmatch 'Disk priority:.*set to' -or $later -notmatch 'CPU cores:.*set to'){throw 'Per-control result was hidden or misreported'}
    if($after.priorityClass -ne 'Normal' -or $after.ioPriority -ne 3 -or $after.affinityMask -ne 4095){throw 'Apply once did not retain Normal CPU and change I/O + affinity'}
@@ -113,7 +113,7 @@ try {
    $names=@(Options $combo|ForEach-Object {$_.Current.Name});Save 'presets.json' $names
    Choose $combo 'Lower background apps'
    Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'lower review'|Out-Null;Shot 'lower-review'
-   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'lower recovery saved'|Out-Null;$profileRecoveryOwned=Get-Content -Raw $recoveryPath|ConvertFrom-Json
+   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'lower recovery saved'|Out-Null;$profileRecoveryOwned=Read-RooIndustriesSharedText $recoveryPath|ConvertFrom-Json
    WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'pending Apply disabled'|Out-Null
    Save 'lower-after.json' (Read $backgroundFixture);Shot 'lower-pending'
    if($Scenario -eq 'recovery-ui'){
@@ -140,7 +140,7 @@ try {
    WaitFor {-not(Test-Path $recoveryPath) -and (Button 'Apply').Current.IsEnabled} 90 'lower restored'|Out-Null
    $restored=Read $backgroundFixture;Save 'lower-restored.json' $restored;foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){if([string]$before.$field -cne [string]$restored.$field){throw ('UI lower restore differs: '+$field)}}
    Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'placement review'|Out-Null;Shot 'placement-review'
-   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'placement recovery saved'|Out-Null;$profileRecoveryOwned=Get-Content -Raw $recoveryPath|ConvertFrom-Json
+   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'placement recovery saved'|Out-Null;$profileRecoveryOwned=Read-RooIndustriesSharedText $recoveryPath|ConvertFrom-Json
    WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'placement pending'|Out-Null;Shot 'placement-applied'
    Save 'placement-after.json' (Read $backgroundFixture)
    Activate (WaitFor {$button=ProcessButton 'Restore';if($button.Current.IsEnabled){$button}} 45 'placement Restore enabled')
@@ -152,7 +152,7 @@ try {
    $recoveryPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'settings\process-profile-recovery.json'
    if(Test-Path $recoveryPath){throw 'An earlier process restore is pending; preserve it before the fixture'}
    [IO.File]::WriteAllText($recoveryPath,'{truncated recovery')
-   $before=(Get-FileHash $recoveryPath).Hash
+   $stream=Open-RooIndustriesSharedRead $recoveryPath;try{$before=(Get-FileHash -InputStream $stream).Hash}finally{$stream.Dispose()}
    $prior=@(Get-ChildItem (Split-Path $recoveryPath -Parent) -Filter 'process-profile-recovery.json.invalid-*'|ForEach-Object FullName)
    Nav 'Games';InvokeId 'BackgroundTab'
    WaitFor {-not(Test-Path $recoveryPath) -and (Button 'Apply').Current.IsEnabled} 90 'invalid pointer releases UI Apply'|Out-Null
@@ -171,7 +171,7 @@ try {
   }
   'services' {
    if(-not$ServiceRunningId){$ServiceRunningId='windows.4e3841a2d61ce3f9'}
-   $choicesPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'settings\windows-choices.json';if(Test-Path $choicesPath){$choicesBytes=[IO.File]::ReadAllBytes($choicesPath)}
+   $choicesPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'settings\windows-choices.json';if(Test-Path $choicesPath){$stream=Open-RooIndustriesSharedRead $choicesPath;try{$copy=[IO.MemoryStream]::new();$stream.CopyTo($copy);$choicesBytes=$copy.ToArray()}finally{$stream.Dispose()}}
    $serviceBefore=@(Get-CimInstance Win32_Service -Filter "Name LIKE 'PrintWorkflowUserSvc%'"|Select-Object Name,State,StartMode,ProcessId);Save 'service-before.json' $serviceBefore
    Nav 'Windows tweaks';WaitFor {(ById 'WindowsTweaksRefresh').Current.IsEnabled} 180 'Windows settings loaded'|Out-Null
    $advanced=ByName 'Show advanced options';$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()

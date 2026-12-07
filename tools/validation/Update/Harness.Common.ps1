@@ -86,8 +86,11 @@ function Get-HarnessTree([string]$Root,[switch]$FilesOnly,[ValidateRange(1,21474
   }
  }
 }
+function Open-HarnessSharedRead([string]$Path){[IO.FileStream]::new((Get-HarnessLongPath $Path),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite, Delete')}
+function Read-HarnessText([string]$Path){$reader=[IO.StreamReader]::new((Open-HarnessSharedRead $Path),[Text.Encoding]::UTF8);try{$reader.ReadToEnd()}finally{$reader.Dispose()}}
+function Read-HarnessBytes([string]$Path){$stream=Open-HarnessSharedRead $Path;try{$copy=[IO.MemoryStream]::new();$stream.CopyTo($copy);return ,$copy.ToArray()}finally{$stream.Dispose()}}
 function Get-HarnessFileSha256([string]$Path){
- $stream=[IO.File]::OpenRead((Get-HarnessLongPath $Path));$sha=[Security.Cryptography.SHA256]::Create()
+ $stream=Open-HarnessSharedRead $Path;$sha=[Security.Cryptography.SHA256]::Create()
  try{return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}finally{$sha.Dispose();$stream.Dispose()}
 }
 function Test-HarnessVisiblePath($Item,[string]$Root){
@@ -701,11 +704,11 @@ function Remove-ShippedFirewall([string]$Name,[string]$Nonce,[bool]$Created){
  if(-not$Created){return};$entry=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'firewall' -and $_.identity.name -ceq $Name -and $_.identity.nonce -ceq $Nonce -and $_.state -eq 'active'})
  if($entry.Count -ne 1){throw 'Firewall rule is not in this creation ledger; retained.'};Remove-HarnessEntry $entry[0]
 }
-function Get-ShippedLogCursor([string]$Path){$text=if(Test-HarnessPath $Path){[IO.File]::ReadAllText((Get-HarnessLongPath $Path))}else{''};return @{path=$Path;prefix=$text;length=$text.Length}}
+function Get-ShippedLogCursor([string]$Path){$text=if(Test-HarnessPath $Path){Read-HarnessText $Path}else{''};return @{path=$Path;prefix=$text;length=$text.Length}}
 function Read-ShippedLog($Cursor){
- $text=if(Test-HarnessPath $Cursor.path){[IO.File]::ReadAllText((Get-HarnessLongPath $Cursor.path))}else{''}
+ $text=if(Test-HarnessPath $Cursor.path){Read-HarnessText $Cursor.path}else{''}
  if($text.Length -ge $Cursor.length -and $text.StartsWith($Cursor.prefix,[StringComparison]::Ordinal)){return $text.Substring($Cursor.length)}
- $old=if(Test-HarnessPath ($Cursor.path+'.old')){[IO.File]::ReadAllText((Get-HarnessLongPath ($Cursor.path+'.old')))}else{''}
+ $old=if(Test-HarnessPath ($Cursor.path+'.old')){Read-HarnessText ($Cursor.path+'.old')}else{''}
  if($Cursor.length -and -not$old.StartsWith($Cursor.prefix,[StringComparison]::Ordinal)){throw 'App-log history rotated more than once; keep evidence and rerun in a fresh window.'};return $old.Substring($Cursor.length)+$text
 }
 function Test-ShippedRequestTimeout([string]$Text,[double]$Seconds){return $Text -ceq "Couldn't check for updates. The request timed out." -and $Seconds -ge 18 -and $Seconds -le 30}

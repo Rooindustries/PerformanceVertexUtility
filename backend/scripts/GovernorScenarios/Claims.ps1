@@ -906,7 +906,7 @@ $two=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$processId) -Exec
     Note 'ownershipCalls' $result
     Assert (@($result.first).Count -eq 8 -and $result.firstMs -ge 700 -and $result.firstMs -lt 2000) 'A host state that stays unreadable for the whole retry window fails closed for an app a saved rule matches, after under two seconds'
     $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
-    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
+    $text=if(Test-Path -LiteralPath $log){Read-RooIndustriesSharedText $log}else{''}
     Note 'governorLog' $text
     $logged=Read-GovernorRecords $script:claimsRules
     $unread=@(Get-GovernorRecords $logged 'Could not read the saved rules')
@@ -1166,7 +1166,7 @@ function Test-ScenarioClaimsDamagedRuleFile {
     Note 'cpuSelectionWhileDamaged' $applied
     Assert ($applied.status -eq 'applied') 'CPU selection still works for that app'
     $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
-    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
+    $text=if(Test-Path -LiteralPath $log){Read-RooIndustriesSharedText $log}else{''}
     $logged=Read-GovernorRecords $script:claimsRules
     Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|Where-Object {$_.rules -eq 1}).Count -gt 0) 'The skipped file is counted'
     Assert-GovernorLogSafe $logged @($script:claimsData,(Split-Path $damaged -Leaf))

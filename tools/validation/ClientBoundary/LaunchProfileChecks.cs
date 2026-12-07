@@ -961,7 +961,7 @@ static class LaunchProfileChecks
                 Check(Schtasks("/Create", "/TN", TaskName(left.SessionRoot), "/XML", leftTask).Exit == 0, "Its sign-in task is put back, as if it fired before Stop removed it");
                 Schtasks("/Run", "/TN", TaskName(left.SessionRoot));
                 await Until(() => Task.FromResult(!TaskExists(left.SessionRoot) || File.Exists(Path.Combine(left.SessionRoot, "session.json"))), "The cancelled start's sign-in task neither finished nor armed.");
-                var lateError = File.Exists(Path.Combine(left.SessionRoot, "worker-error.json")) ? File.ReadAllText(Path.Combine(left.SessionRoot, "worker-error.json")) : "";
+                var lateError = File.Exists(Path.Combine(left.SessionRoot, "worker-error.json")) ? OperationFiles.ReadAllText(Path.Combine(left.SessionRoot, "worker-error.json")) : "";
                 Check(!File.Exists(Path.Combine(left.SessionRoot, "session.json")) && lateError.Contains("cancelled", StringComparison.Ordinal) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
                     "A worker that runs after the cancel changes nothing, even though its launcher is still open");
 
@@ -1020,7 +1020,7 @@ static class LaunchProfileChecks
                     "A start whose worker already gave up counts as finished, though its sign-in task couldn't be removed");
                 Schtasks("/Run", "/TN", TaskName(failed.SessionRoot));
                 await Until(() => Task.FromResult(!TaskExists(failed.SessionRoot) || File.Exists(Path.Combine(failed.SessionRoot, "session.json"))), "The finished start's sign-in task neither finished nor armed.");
-                Check(!File.Exists(Path.Combine(failed.SessionRoot, "session.json")) && File.ReadAllText(Path.Combine(failed.SessionRoot, "worker-error.json")).Contains("already stopped", StringComparison.Ordinal) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
+                Check(!File.Exists(Path.Combine(failed.SessionRoot, "session.json")) && OperationFiles.ReadAllText(Path.Combine(failed.SessionRoot, "worker-error.json")).Contains("already stopped", StringComparison.Ordinal) && NoLaunchPolicy() && Affinity(leftLauncher) == original,
                     "Its sign-in task then changes nothing, even though its launcher is still open");
 
                 var raceReview = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);

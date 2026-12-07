@@ -6,6 +6,7 @@ if($DotNetPath){
  $env:DOTNET_ROOT_X64=$env:DOTNET_ROOT
 }
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,System.Windows.Forms
 Add-Type @'
 using System;using System.Runtime.InteropServices;
@@ -147,7 +148,7 @@ try{
   try{if($journal -and [IO.File]::Exists($journal)){$restoredJournal=HostCall 'process-restore' @{journalPath=$journal;acceptEarlierVersion=$true};if($restoredJournal.status -notin @('restored','expired')){throw ('The saved one-time change was not restored: '+$restoredJournal.status)}};$journalRestored=$true}
   finally{
    try{if(-not$journalRestored -and $fixture){Stop-OwnedProcess $fixture;$fixture=$null}
-    if($gameSession -and $gameSession.restorable -and [IO.File]::Exists($gameSession.sessionPath) -and ([IO.File]::ReadAllText($gameSession.sessionPath)|ConvertFrom-Json).restorable){$stopped=& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $AppRoot 'backend\scripts\Stop-GameTuneSession.ps1') -SessionId $gameSession.sessionId -SessionPath $gameSession.sessionPath -BackupPath $gameSession.backupManifestPath -ConfirmApply;$code=$LASTEXITCODE;$closed=try{($stopped -join "`n")|ConvertFrom-Json}catch{$null};if($code -or $null -eq $closed -or $closed.restorable -ne $false){throw ('Game priority cleanup left its session open: '+($stopped -join ' '))}}}
+    if($gameSession -and $gameSession.restorable -and [IO.File]::Exists($gameSession.sessionPath) -and (Read-RooIndustriesSharedText $gameSession.sessionPath|ConvertFrom-Json).restorable){$stopped=& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $AppRoot 'backend\scripts\Stop-GameTuneSession.ps1') -SessionId $gameSession.sessionId -SessionPath $gameSession.sessionPath -BackupPath $gameSession.backupManifestPath -ConfirmApply;$code=$LASTEXITCODE;$closed=try{($stopped -join "`n")|ConvertFrom-Json}catch{$null};if($code -or $null -eq $closed -or $closed.restorable -ne $false){throw ('Game priority cleanup left its session open: '+($stopped -join ' '))}}}
    finally{
     try{if($fixture){Stop-OwnedProcess $fixture}}
     finally{if($journalRestored -and $operation -and [IO.Directory]::Exists($operation)){Remove-Item -LiteralPath $operation -Recurse -Force}}

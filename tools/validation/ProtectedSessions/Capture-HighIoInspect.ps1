@@ -212,7 +212,7 @@ try{
  $explorerWindow=WaitFor {$h=[RooIndustriesInspectCapture]::Window([int]$explorer.Identity.pid,'PROCEXPLORER');if($h -ne [IntPtr]::Zero){$h}} 30 'Process Explorer'
  [RooIndustriesInspectCapture]::ShowWindow($explorerWindow,3)|Out-Null
  Note 'started';try{$evidence.processExplorer.columns=ExplorerColumns}catch{$evidence.processExplorer.columnsError=$_.Exception.Message;Tree ($A::FromHandle($explorerWindow)) 'process-explorer-tree.json'}
- function LogLines{$read=@();if(Test-Path -LiteralPath $log){$stream=[IO.FileStream]::new($log,'Open','Read','ReadWrite');try{$read=@([IO.StreamReader]::new($stream).ReadToEnd() -split "`r?`n")}finally{$stream.Dispose()}};return ,$read}
+ function LogLines{$read=@();if(Test-Path -LiteralPath $log){$read=@((Read-HarnessText $log) -split "`r?`n")};return ,$read}
  $seen=0
  while($true){
   $lines=LogLines

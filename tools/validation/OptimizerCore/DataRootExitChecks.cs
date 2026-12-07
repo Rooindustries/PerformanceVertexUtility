@@ -298,7 +298,7 @@ static partial class DataFolderChecks
                     if (id != ending.Id) return;
                     if (fails)
                     {
-                        var state = JsonSerializer.Deserialize<TimerWorkerState>(File.ReadAllText(goneState), OperationFiles.Json)!;
+                        var state = JsonSerializer.Deserialize<TimerWorkerState>(OperationFiles.ReadAllText(goneState), OperationFiles.Json)!;
                         File.WriteAllText(goneState, JsonSerializer.Serialize(state with { ReleaseStatus = unchecked((int)0xC0000245), Error = "release refused by the fake worker" }, OperationFiles.Json));
                     }
                     ending.Kill();

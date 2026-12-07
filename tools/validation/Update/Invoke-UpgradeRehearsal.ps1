@@ -251,7 +251,7 @@ try{
  $setup=WaitFor {@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -ieq $candidate}|ForEach-Object {Test-OwnedDescendant ([int]$_.ProcessId) -Ancestor $oldApp -PassThru})|Select-Object -First 1} 30 'owned update setup'
  $script:setupReceipts.Add($setup)
  $pendingPath=Join-Path $updates 'pending-install.json'
- $pending=[IO.File]::ReadAllText((Get-HarnessLongPath $pendingPath))|ConvertFrom-Json;Save 'pending-install-observed.json' $pending
+ $pending=Read-HarnessText $pendingPath|ConvertFrom-Json;Save 'pending-install-observed.json' $pending
  Check 'real updater pending record matches both versions' $pending ($pending.fromVersion -ceq $OldVersion -and $pending.toVersion -ceq $NewVersion -and $pending.logPath -ieq (Join-Path $updates ('install-'+$NewVersion+'.log')))
  if(-not$script:app.WaitForExit(30000)){throw 'Owned app did not close for update.'}
  $script:owned=$null;$script:app=$null;$script:window=$null;$script:launchAfter=$script:installPressed

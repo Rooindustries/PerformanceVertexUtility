@@ -98,7 +98,7 @@ function ProcessState{Nav 'Games';[ordered]@{status=Text 'ProcessStatus';review=
 function Priority{[string](Get-Process -Id $fixture.Identity.pid).PriorityClass}
 function Same($before,$after){($before|ConvertTo-Json -Depth 5 -Compress) -ceq ($after|ConvertTo-Json -Depth 5 -Compress)}
 function AccentKeys([string]$label,[string]$when,[string]$theme){
- $path=Get-HarnessLongPath $keysFile;$lines=@(if([IO.File]::Exists($path)){[IO.File]::ReadAllLines($path)})
+ $lines=@(if([IO.File]::Exists((Get-HarnessLongPath $keysFile))){(Read-HarnessText $keysFile) -split "`r?`n" -ne ''})
  $last=if($lines.Count -gt $script:keysSeen){$lines[-1] -split "`t"}else{@('none','none','')};$script:keysSeen=$lines.Count
  $found=@($last[2] -split ','|Where-Object {$_ -like 'SystemAccentColor*'}|Sort-Object);$want=@($(if($theme -eq 'black-gold'){$goldKeys})|Sort-Object)
  Check $label ($last[0] -eq $when -and $last[1] -eq $theme -and ($found -join ',') -ceq ($want -join ',')) @{when=$last[0];theme=$last[1];accentKeys=$found}
