@@ -56,7 +56,7 @@ public sealed record PolicyIssue(string RuleId, int? ProcessId, string? Executab
     public string? Field { get; init; }
 }
 
-public sealed record PolicyDiagnostics(int Instances, int Watched, int Retries, int Gates, int RuleChecks, int Hashes, long ProcessOpens, long HashAttempts, long OwnerLookups);
+public sealed record PolicyDiagnostics(int Instances, int Watched, int Retries, int Gates, int RuleChecks, int Hashes, long ProcessOpens, long HashAttempts, long HashReads, long OwnerLookups);
 public sealed record PolicyHeartbeat(RunningProcess Host, long Tick, long ProgressTick, string? BootId, DateTime AtUtc, PolicyDiagnostics? Diagnostics);
 public sealed record PolicyWorkerStatus(PolicyHostState? State, bool? HostRunning, string? Error);
 public sealed record PolicyStopRequest(OperationOwner Owner, RunningProcess Host);
@@ -559,7 +559,7 @@ public sealed partial class ProcessPolicyHost
     private readonly Dictionary<string, string[]> _fields = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string?> _imagePaths = new(StringComparer.Ordinal);
     private int _enabledRules = -1, _unreadableRules;
-    private long _processOpens, _hashAttempts, _ownerLookups;
+    private long _processOpens, _hashAttempts, _hashReads, _ownerLookups;
     private readonly Dictionary<string, string> _owners = new(StringComparer.Ordinal);
     private long _progress = Monotonic();
     private PolicyDiagnostics? _diagnostics;
@@ -851,7 +851,7 @@ public sealed partial class ProcessPolicyHost
         Forget(processes);
         _enabledRules = enabled.Length;
         _state.Status = "running";
-        _diagnostics = new(_state.Instances.Count, _watched.Count, _retries.Count, _gates.Count, _ruleChecks.Count, _hashes.Count, _processOpens, _hashAttempts, _ownerLookups);
+        _diagnostics = new(_state.Instances.Count, _watched.Count, _retries.Count, _gates.Count, _ruleChecks.Count, _hashes.Count, _processOpens, _hashAttempts, _hashReads, _ownerLookups);
         Save();
         return _state;
     }
@@ -1189,6 +1189,7 @@ public sealed partial class ProcessPolicyHost
         if (_hashes.TryGetValue(key, out var hash)) return hash;
         if (_hashes.Count >= 64) _hashes.Clear();
         Progress();
+        _hashReads++;
         hash = OperationFiles.HashFile(path, Progress);
         Progress();
         return _hashes[key] = hash;
