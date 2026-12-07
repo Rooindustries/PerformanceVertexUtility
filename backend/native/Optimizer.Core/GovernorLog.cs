@@ -282,6 +282,11 @@ public static class GovernorLog
 #endif
         try
         {
+            if (NativeFiles.Probe(path + ".1") != NativeFiles.Presence.Missing)
+            {
+                using var archive = NativeFiles.OpenFile(path + ".1");
+                if (NativeFiles.Info(archive).Links != 1 || !PolicyRootSecurity.AdministratorOnlyEntry(archive, path + ".1", false)) return false;
+            }
             File.Move(path, path + ".1", true);
             return true;
         }
