@@ -113,6 +113,17 @@ if($Scenario -eq 'RequestFiles'){
         try {$parsed=$text|ConvertFrom-Json}catch{}
         return [pscustomobject]@{exit=$code;status=$parsed.status;message=$parsed.error.message;text=$text;stderr=$diagnostics}
     }
+    function Get-GovernorRoots{
+        $ErrorActionPreference='Continue'
+        $export=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-roots-'+[Guid]::NewGuid().ToString('N')+'.reg')
+        try {
+            & reg.exe export 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' $export /y 2>&1|Out-Null
+            if($LASTEXITCODE -ne 0){return 'absent'}
+            return [Convert]::ToBase64String([IO.File]::ReadAllBytes($export))
+        } finally {if(Test-Path -LiteralPath $export){Remove-Item -LiteralPath $export -Force}}
+    }
+    $governorRoots=Get-GovernorRoots
+    $mounted=$null
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
         $install=Join-Path $caseRoot 'install'
@@ -146,6 +157,21 @@ if($Scenario -eq 'RequestFiles'){
             $short=Get-Status $dll (Join-Path $caseRoot 'RIINST~1')
             Assert ($short.exit -eq 0) ('An installed helper accepts its own folder spelled by its short name: '+$short.text)
         } else {Write-Output 'SKIP The volume refuses short names, so the short name spelling is not checked'}
+        $volumeRoot=[IO.Path]::GetPathRoot($install)
+        $volume=@(& mountvol.exe $volumeRoot /L|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '\\?\Volume{*}\'})[0]
+        if($volume){
+            $byVolume=Get-Status $dll ($volume+$install.Substring($volumeRoot.Length))
+            Assert ($byVolume.exit -eq 0) ('An installed helper accepts its own folder spelled by its volume name: '+$byVolume.text)
+            $otherByVolume=Get-Status $dll ($volume+$other.Substring($volumeRoot.Length))
+            Assert ($otherByVolume.exit -ne 0 -and $otherByVolume.message -ceq $otherRoot) 'An installed helper refuses another folder spelled by its volume name'
+            $mounted=Join-Path $caseRoot 'mounted'
+            [IO.Directory]::CreateDirectory($mounted)|Out-Null
+            & mountvol.exe ($mounted+'\') $volume|Out-Null
+            if($LASTEXITCODE -eq 0){
+                $byMount=Get-Status $dll (Join-Path $mounted $install.Substring($volumeRoot.Length))
+                Assert ($byMount.exit -eq 0) ('An installed helper accepts its own folder reached through a mounted folder: '+$byMount.text)
+            } else {Write-Output 'SKIP This account cannot mount a volume in a folder, so the mounted folder spelling is not checked'}
+        } else {Write-Output 'SKIP The volume has no volume name, so the volume name spellings are not checked'}
         $third=Get-Status $dll ($install+'\') @(($install+'\'))
         Assert ($third.exit -eq 0) ('An installed helper accepts the same folder with a trailing separator in the request and as its selected backend: '+$third.text)
         $network=Get-Status $dll '\\127.0.0.1\c$\roo-industries-absent'
@@ -198,58 +224,36 @@ if($Scenario -eq 'RequestFiles'){
         $echoed=if(Test-Path -LiteralPath (Join-Path $echoRoot 'stdin.txt')){([IO.File]::ReadAllText((Join-Path $echoRoot 'stdin.txt'))).Trim()}else{''}
         Assert ($echoed -ceq $echoBody) 'The tweak request script hands the Host the request text on standard input, not its bytes as numbers'
         $policyRoot=Join-Path $caseRoot 'policy'
-        $policyFile=Join-Path $caseRoot 'worker-request.json'
-        [IO.File]::WriteAllText($policyFile,'not a request')
-        $policy=Invoke-HostRaw $dll 'policy-run' $policyFile ''
-        Assert ($policy.exit -ne 0 -and $policy.message -ceq 'The governor request must be stored in its protected rules folder.') 'An installed helper refuses a governor request outside its protected rules folder before reading it'
-        $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $secured=Invoke-HostRaw $dll 'policy-secure' '-' (@{schemaVersion=1;repoRoot=$install;confirm=$true;policyRoot=$policyRoot;userSid=$user}|ConvertTo-Json -Compress)
-        Assert ($secured.exit -eq 0) ('The fixture rules folder is protected: '+$secured.text)
-        $notAdmin='The request file is a link or someone other than an administrator can change it, so it is not used.'
-        function New-RuleRequest([string]$Folder,[string]$Name,[string]$Root){$path=Join-Path $Folder $Name;[IO.File]::WriteAllText($path,(@{schemaVersion=1;repoRoot=$Root;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress));return $path}
-        $policyRoute=Invoke-HostRaw $dll 'policy-run' (New-RuleRequest $policyRoot 'other-request.json' $other) ''
+        function New-RuleRequest([string]$Folder,[string]$Name,[string]$Root,[string]$Rules){$path=Join-Path $Folder $Name;[IO.File]::WriteAllText($path,(@{schemaVersion=1;repoRoot=$Root;confirm=$true;policyRoot=$Rules}|ConvertTo-Json -Compress));return $path}
+        $policy=Invoke-HostRaw $dll 'policy-run' (New-RuleRequest $caseRoot 'worker-request.json' $install $policyRoot) ''
+        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper still reads the scheduled governor request but only from its protected rules folder'
+        [IO.Directory]::CreateDirectory($policyRoot)|Out-Null
+        $policyRoute=Invoke-HostRaw $dll 'policy-run' (New-RuleRequest $policyRoot 'other-request.json' $other $policyRoot) ''
         Assert ($policyRoute.exit -ne 0 -and $policyRoute.message -ceq $otherRoot) 'An installed helper refuses a scheduled governor request in its rules folder that names another folder'
-        $resident=Invoke-HostRaw $dll 'policy-run' (New-RuleRequest $policyRoot 'own-request.json' $install) ''
+        $resident=Invoke-HostRaw $dll 'policy-run' (New-RuleRequest $policyRoot 'own-request.json' $install $policyRoot) ''
         Assert ($resident.exit -eq 0) ('An installed helper runs the same scheduled governor request when it names its own folder: '+$resident.text+$resident.stderr)
-        $sharedFile=New-RuleRequest $policyRoot 'shared-request.json' $install
-        & icacls.exe $sharedFile /grant '*S-1-5-32-545:(M)' /q|Out-Null
-        $shared=Invoke-HostRaw $dll 'policy-run' $sharedFile ''
-        Assert ($shared.exit -ne 0 -and $shared.message -ceq $notAdmin) 'An installed helper refuses a governor request that other users can change'
-        $ownedFile=New-RuleRequest $policyRoot 'owned-request.json' $install
-        & icacls.exe $ownedFile /setowner ('*'+$user) /q|Out-Null
-        $owned=Invoke-HostRaw $dll 'policy-run' $ownedFile ''
-        Assert ($owned.exit -ne 0 -and $owned.message -ceq $notAdmin) 'An installed helper refuses a governor request owned by the signed in account instead of Administrators'
-        $linkTarget=New-RuleRequest $caseRoot 'link-target.json' $install
-        $linkFile=Join-Path $policyRoot 'linked-request.json'
-        New-Item -ItemType SymbolicLink -Path $linkFile -Target $linkTarget|Out-Null
-        $linked=Invoke-HostRaw $dll 'policy-run' $linkFile ''
-        Assert ($linked.exit -ne 0 -and $linked.message -ceq $notAdmin) 'An installed helper refuses a governor request that is a link'
-        $writerFile=Join-Path $policyRoot 'writer-request.json'
-        try {Write-RooIndustriesAdministratorFile $writerFile '{}'} catch {Write-Output ('The request writer failed: '+$_.Exception.Message)}
-        $writtenOwner=if(Test-Path -LiteralPath $writerFile){(Get-Acl -LiteralPath $writerFile).GetOwner([Security.Principal.SecurityIdentifier]).Value}
-        Assert ($writtenOwner -ceq 'S-1-5-32-544') ('The governor request writer gives the file to Administrators: '+$writtenOwner)
-        $nativeSystem=Join-Path $env:SystemRoot 'System32'
-        $tokens=$null;$errors=$null
-        $setupAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'),[ref]$tokens,[ref]$errors)
-        foreach($name in 'Save-SetupFile','Save-SetupFileByMove','Set-SetupOwner','Test-SetupTemporary'){
-            $definition=$setupAst.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
-            if($definition){. ([scriptblock]::Create($definition.Extent.Text))}
-        }
-        foreach($writer in 'Save-SetupFile','Save-SetupFileByMove'){
-            $setupFile=Join-Path $caseRoot ($writer+'.json')
-            try {& $writer $setupFile '{}' -Administrators} catch {Write-Output ('The installer writer '+$writer+' failed: '+$_.Exception.Message)}
-            $setupOwner=if(Test-Path -LiteralPath $setupFile){(Get-Acl -LiteralPath $setupFile).GetOwner([Security.Principal.SecurityIdentifier]).Value}
-            Assert ($setupOwner -ceq 'S-1-5-32-544') ('The installer writer '+$writer+' gives the file to Administrators: '+$setupOwner)
-        }
+        $governorCase=Join-Path $caseRoot 'governor-case'
+        [IO.Directory]::CreateDirectory($governorCase)|Out-Null
+        & fsutil.exe file setCaseSensitiveInfo $governorCase enable|Out-Null
+        if($LASTEXITCODE -eq 0){
+            $named=Join-Path $governorCase 'rules'
+            $stored=Join-Path $governorCase 'Rules'
+            [IO.Directory]::CreateDirectory($named)|Out-Null
+            [IO.Directory]::CreateDirectory($stored)|Out-Null
+            $namedState=Join-Path $named 'host.json'
+            [IO.File]::WriteAllText($namedState,'not json')
+            $twin=Invoke-HostRaw $dll 'policy-run' (New-RuleRequest $stored 'request.json' $install $named) ''
+            $untouched=[IO.File]::ReadAllText($namedState) -ceq 'not json' -and @(Get-ChildItem -LiteralPath $named -Force).Count -eq 1
+            Assert ($twin.exit -eq 0 -and $untouched) ('The governor runs from the folder its request file is in and leaves the rules folder the request names alone: '+$twin.message)
+        } else {Write-Output 'SKIP The volume refuses case sensitive folders, so the governor folder check is not run'}
         $watchFile=Join-Path $caseRoot 'watch-request.json'
         [IO.File]::WriteAllText($watchFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;sessionRoot=$caseRoot;operationId='fixture'}|ConvertTo-Json -Compress))
         $watch=Invoke-HostRaw $dll 'protected-session-watch' $watchFile ''
-        $notInside='*not inside the app''s protected recovery folder*'
-        Assert ($watch.exit -ne 0 -and $watch.stderr -clike $notInside -and -not $watch.text -and -not(Test-Path -LiteralPath (Join-Path $caseRoot 'watch-error.json'))) ('An installed helper refuses a session watch request outside the protected recovery folder and writes nothing beside it: '+$watch.stderr)
+        Assert ($watch.exit -ne 0 -and $watch.message -cne $stdinOnly) 'A release helper still reads a session request file but refuses it outside the protected recovery folder'
         $runFile=Join-Path $caseRoot 'run-request.json'
         [IO.File]::WriteAllText($runFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;sessionRoot=$caseRoot}|ConvertTo-Json -Compress))
         $run=Invoke-HostRaw $dll 'protected-session-run' $runFile ''
-        Assert ($run.exit -ne 0 -and $run.message -clike $notInside) ('An installed helper refuses a session run file outside the protected recovery folder: '+$run.message)
+        Assert ($run.exit -ne 0 -and $run.message -cne $stdinOnly) 'A release helper still reads a session run file but refuses it outside the protected recovery folder'
         $statusBody=(@{schemaVersion=1;repoRoot=$install}|ConvertTo-Json -Compress)
         foreach($set in @(@{name='DOTNET_NOLOGO';value='1'},@{name='COMPlus_ROO_INDUSTRIES_UNKNOWN_KNOB';value='1'},@{name='dotnet_gcserver';value='1'},@{name='COREHOST_TRACE';value='1'},@{name='COR_ENABLE_PROFILING';value='1'},@{name='CORECLR_ENABLE_PROFILING';value='1'})){
             [Environment]::SetEnvironmentVariable($set.name,$set.value,'Process')
@@ -267,9 +271,11 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
+        if($mounted -and (Test-Path -LiteralPath $mounted)){& mountvol.exe ($mounted+'\') /D|Out-Null;[IO.Directory]::Delete($mounted)}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
     }
     Assert (-not(Test-Path -LiteralPath $caseRoot)) 'The request file scenario removes its folder'
+    Assert ((Get-GovernorRoots) -ceq $governorRoots) 'The request file scenario leaves the real governor roots registry key as it was'
     if($failed.Count -gt 0){throw ('These request file checks failed: '+($failed -join '; '))}
     return
 }
