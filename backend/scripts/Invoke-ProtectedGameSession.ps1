@@ -195,7 +195,8 @@ if($Action -eq 'Start'){
     $workerExe=Join-Path $HostDirectory 'session\RooIndustries.SessionHost.exe'
     if(-not(Test-Path -LiteralPath $workerExe)){throw 'The app''s background session program is missing, so nothing was changed. Reinstall the app, then try again.'}
     $requestPath=Join-Path $SessionRoot 'worker-request.json'
-    $execute=New-RooIndustriesElevatedTaskAction $workerExe @('run',$requestPath) (Split-Path $workerExe -Parent)
+    $startId=[Guid]::NewGuid().ToString('N')
+    $execute=New-RooIndustriesElevatedTaskAction $workerExe @('run',$requestPath,$startId) (Split-Path $workerExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $owner -LogonType Interactive -RunLevel Highest
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 6
     # A start that ends early never deletes files it didn't create: it removes the folder only if it made it, and in a folder that
@@ -205,7 +206,7 @@ if($Action -eq 'Start'){
     try{
         # The sign-in task exists before the request does: session status reads a request whose task is gone as a start that ended.
         Register-ScheduledTask -TaskName $taskName -Description $description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $owner) -Force|Out-Null
-        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        Write-RooIndustriesOperationJson @{schemaVersion=1;startId=$startId;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true} $requestPath
         Start-ScheduledTask -TaskName $taskName
     }catch{
         $reason=$_.Exception.Message
@@ -234,6 +235,7 @@ if($Action -eq 'Start'){
         # Not running with nothing saved means the start ended: its worker gave up, with or without saying why, and can't run again.
         if($status.hostRunning -eq $false){
             $failure=if(Test-Path -LiteralPath $failurePath -PathType Leaf){try{Read-RooIndustriesSharedText $failurePath|ConvertFrom-Json}catch{$null}}else{$null}
+            if($failure -and $failure.startId -cne $startId){$failure=$null}
             if(-not $status.state){
                 $wait=[Diagnostics.Stopwatch]::StartNew()
                 while((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Running' -and $wait.Elapsed.TotalSeconds -lt 15){Start-Sleep -Milliseconds 200}

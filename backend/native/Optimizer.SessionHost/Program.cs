@@ -5,11 +5,12 @@ using RooIndustries.Optimizer;
 
 string? root = null;
 var recorded = false;
+var startId = args is ["run", _, var named] ? named : null;
 try
 {
     RuntimeEnvironment.RequireClean();
     RuntimeEnvironment.Establish();
-    if (args.Length != 2 || args[0] is not ("run" or "watch")) throw new ArgumentException("Provide run/watch and a request file.");
+    if (args is not (["run", _] or ["run", _, _] or ["watch", _])) throw new ArgumentException("Provide run/watch and a request file.");
     using var requestLease = OperationsFolder.LeaseContaining(args[1]);
     var request = OperationFiles.Read<SessionRequest>(args[1]);
     if (request.SchemaVersion != 1 || !request.Confirm || !Path.IsPathFullyQualified(request.SessionRoot)) throw new InvalidDataException("Incomplete confirmed session request.");
@@ -29,7 +30,7 @@ try
                 var recovered = engine.Recover(root, stale.Preview.OperationId);
                 OperationFiles.Write(Path.Combine(root, "recovery-result.json"), recovered);
                 if (!ProtectedSessions.IsRestored(recovered)) Environment.ExitCode = 1;
-                else RemoveTask(root);
+                else ProtectedSessions.RemoveStartTask(root, startId);
             }
         }
         else
@@ -43,14 +44,14 @@ try
                     RuntimeEnvironment.Apply(start);
                     start.ArgumentList.Add("watch"); start.ArgumentList.Add(path);
                     using var watcher = Process.Start(start) ?? throw new InvalidOperationException("The recovery watcher did not start.");
-                }, CancellationToken.None);
+                }, CancellationToken.None, start: startId);
             OperationFiles.Write(Path.Combine(root, "worker-result.json"), result);
             if (result.Status == "recoveryRequired") Environment.ExitCode = 1;
         }
     }
     catch (Exception error)
     {
-        try { ProtectedSessions.SaveFailure(Path.Combine(root, args[0] == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }); recorded = true; }
+        try { ProtectedSessions.SaveFailure(Path.Combine(root, args[0] == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString(), startId }); recorded = true; }
         catch { }
         throw;
     }
@@ -58,9 +59,9 @@ try
 catch (Exception error)
 {
     if (!recorded) Console.Error.WriteLine(error.Message);
-    var request = args is [_, var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetFullPath(requestPath) : null;
+    var request = args is [_, var requestPath, ..] && Path.IsPathFullyQualified(requestPath) ? Path.GetFullPath(requestPath) : null;
     var startRoot = root ?? Path.GetDirectoryName(request);
-    if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
+    if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) ProtectedSessions.RemoveStartTask(startRoot, startId);
     if (!recorded && request is not null && startRoot is not null) LogUnrecorded(request, startRoot, error);
     Environment.ExitCode = 1;
 }
@@ -75,15 +76,6 @@ static void LogUnrecorded(string request, string root, Exception error)
     catch { }
 }
 
-static void RemoveTask(string root)
-{
-    var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe")) { UseShellExecute = false, CreateNoWindow = true };
-    RuntimeEnvironment.Apply(start);
-    foreach (var argument in new[] { "/Delete", "/TN", ProtectedSessions.StartTaskName(root), "/F" }) start.ArgumentList.Add(argument);
-    using var schtasks = Process.Start(start);
-    schtasks?.WaitForExit(30000);
-}
-
 sealed record SessionRequest
 {
     public required int SchemaVersion { get; init; }
@@ -93,4 +85,5 @@ sealed record SessionRequest
     public string? PreviewPath { get; init; }
     public string? ReviewHash { get; init; }
     public string? OperationId { get; init; }
+    public string? StartId { get; init; }
 }
