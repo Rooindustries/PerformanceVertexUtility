@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Text;
 using RooIndustries.Optimizer;
 
+var located = false;
 try
 {
 #if GOVERNOR_TEST_HOOKS
@@ -12,19 +13,24 @@ try
     if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
     if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
     RuntimeEnvironment.RequireClean();
-    RuntimeEnvironment.Establish();
     if (args.Length < 2) throw new ArgumentException("Provide an action and request JSON path.");
     var action = args[0];
     var fromInput = args[1] == "-";
     if (!fromInput && RuntimeEnvironment.Release && action is not ("policy-run" or "protected-session-run" or "protected-session-watch"))
         throw new InvalidDataException("Requests must be passed on standard input.");
-    using var requestLease = !fromInput && action is "protected-session-run" or "protected-session-watch" ? OperationsFolder.LeaseContaining(args[1]) : null;
+    if (!fromInput) RuntimeEnvironment.RequireProtectedRequest(args[1], action == "policy-run");
+    located = true;
     var requestBytes = fromInput ? ReadInput() : OperationFiles.ReadAllBytes(args[1]);
+    RuntimeEnvironment.OwnRoot(OperationFiles.Deserialize<HostRequest>(requestBytes).RepoRoot);
+    RuntimeEnvironment.Establish();
+    using var requestLease = !fromInput && action is "protected-session-run" or "protected-session-watch" ? OperationsFolder.LeaseContaining(args[1]) : null;
+    if (requestLease is not null) requestBytes = OperationFiles.ReadAllBytes(args[1]);
     var request = OperationFiles.Deserialize<HostRequest>(requestBytes);
     request = request with { RepoRoot = RuntimeEnvironment.OwnRoot(request.RepoRoot) };
+    if (RuntimeEnvironment.Release && request.FixturePath is not null) throw new InvalidDataException("An installed helper does not use test fixture files.");
     if (!fromInput && (action is "rule-save" or "rule-delete" or "policy-pause" or "policy-secure" or "policy-adopt" or "policy-stop" or "operations-secure" or "data-secure" || action == "policy-run" && request.DurationSeconds is not null))
         throw new InvalidDataException("Governor and recovery-folder requests must be passed on standard input.");
-    if (args.Length > 2 && !string.Equals(Path.GetFullPath(request.RepoRoot), Path.GetFullPath(args[2]), StringComparison.OrdinalIgnoreCase))
+    if (args.Length > 2 && !string.Equals(Path.GetFullPath(request.RepoRoot), Path.GetFullPath(RuntimeEnvironment.OwnRoot(args[2])), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Request repository differs from the selected application backend.");
     if (request.SchemaVersion != 1) throw new InvalidDataException("Unsupported optimizer request version.");
 #if GOVERNOR_TEST_HOOKS
@@ -343,6 +349,7 @@ try
 catch (Exception error)
 {
     if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = error.GetType().Name, message = error.Message } }, OperationFiles.Json));
+    else if (located && args is [_, var watchRequest, ..] && watchRequest != "-") OperationFiles.WriteNote(watchRequest, "watch-error.json", error);
     Environment.ExitCode = 1;
 }
 

@@ -182,22 +182,35 @@ public static class RuntimeEnvironment
         return path;
     }
 
-    private static string InstallFolder()
+    private static readonly Lazy<string> Installed = new(() =>
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        var directory = new DirectoryInfo(NativeFiles.OwnImageFolder());
         var optimizer = directory.Name.Equals("session", StringComparison.OrdinalIgnoreCase) ? directory.Parent : directory;
         if (optimizer?.Name.Equals("optimizer", StringComparison.OrdinalIgnoreCase) == true && optimizer.Parent?.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) == true && optimizer.Parent.Parent?.Name.Equals("backend", StringComparison.OrdinalIgnoreCase) == true)
             return optimizer.Parent.Parent.Parent!.FullName;
         return directory.Name.Equals("app", StringComparison.OrdinalIgnoreCase) ? directory.Parent!.FullName : directory.FullName;
-    }
+    });
+
+    private static string InstallFolder() => Installed.Value;
+
+    public const string OtherRoot = "The request names a folder other than this helper's installation folder.";
 
     public static string OwnRoot(string requested)
     {
         if (!Release) return requested;
         var own = InstallFolder();
-        if (!string.Equals(PolicyRootSecurity.CanonicalPath(requested), PolicyRootSecurity.CanonicalPath(own), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The request names a folder other than this helper's installation folder.");
+        if (NativeFiles.DirectoryIdentity(requested) is not { } identity || identity != NativeFiles.DirectoryIdentity(own)) throw new InvalidDataException(OtherRoot);
         return own;
+    }
+
+    public static void RequireProtectedRequest(string path, bool rules)
+    {
+        if (!Release) return;
+        if (!rules) OperationsFolder.ContainingRoot(path);
+        else if (PolicyRootSecurity.Problem(Path.GetDirectoryName(PolicyRootSecurity.Normalize(path))!, ProtectedFolder.Rules, deep: false) is not null)
+            throw new UnauthorizedAccessException("The governor request must be stored in its protected rules folder.");
+        if (!PolicyRootSecurity.AdministratorOnlyEntry(path, false))
+            throw new UnauthorizedAccessException("The request file is a link or someone other than an administrator can change it, so it is not used.");
     }
 
     public static string OwnershipReviewExecutable()

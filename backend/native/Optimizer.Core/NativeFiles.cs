@@ -120,6 +120,33 @@ internal static class NativeFiles
         return length == 0 || length >= buffer.Capacity ? null : buffer.ToString();
     }
 
+    public static (ulong Volume, Guid Id)? DirectoryIdentity(string path)
+    {
+        var links = 0;
+        try
+        {
+            var (_, handle) = Walk(path, ref links);
+            using (handle)
+                return handle is not null && Info(handle).IsDirectory && GetFileInformationByHandleEx(handle, 18, out FileIdInformation id, (uint)Marshal.SizeOf<FileIdInformation>()) ? (id.Volume, id.Id) : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidDataException) { return null; }
+    }
+
+    public static string OwnImageFolder()
+    {
+        var image = Environment.ProcessPath ?? throw new InvalidOperationException("This program could not find its own file.");
+        if (string.Equals(Path.GetFileNameWithoutExtension(image), "dotnet", StringComparison.OrdinalIgnoreCase)) image = typeof(NativeFiles).Assembly.Location;
+        else
+        {
+            var buffer = new StringBuilder(32768);
+            var size = (uint)buffer.Capacity;
+            if (!QueryFullProcessImageName(GetCurrentProcess(), 0, buffer, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            image = buffer.ToString();
+        }
+        using var handle = OpenTarget(image);
+        return Path.GetDirectoryName(Normalize(FinalPath(handle) ?? throw new IOException("This program could not name its own file.")))!;
+    }
+
     public static bool Inside(string? path, string folder)
         => path is not null && path.Length > folder.Length + 1 && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && path[folder.Length] == Path.DirectorySeparatorChar;
 
@@ -394,6 +421,9 @@ internal static class NativeFiles
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdInformation { public ulong Volume; public Guid Id; }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct BasicInformation { public long Creation, Access, Write, Change; public uint Attributes; }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -417,6 +447,12 @@ internal static class NativeFiles
     private static extern bool DeviceIoControl(SafeFileHandle handle, uint control, IntPtr input, uint inputLength, byte[] output, uint outputLength, out uint returned, IntPtr overlapped);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, IntPtr buffer, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out FileIdInformation information, uint size);
+    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint size);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]

@@ -100,6 +100,12 @@ public static class OperationFiles
         file.Publish(replace);
     }
 
+    public static void WriteNote(string requestPath, string name, Exception error)
+    {
+        try { WriteBytes(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(requestPath))!, name), JsonSerializer.SerializeToUtf8Bytes(new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}" }, Json), replace: false); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or ArgumentException) { }
+    }
+
     public static string TemporaryPrefix(string path) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant())))[..16] + ".";
 
