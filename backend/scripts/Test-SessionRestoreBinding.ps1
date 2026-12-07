@@ -186,6 +186,17 @@ try {
             $aliasResult = Invoke-InProcess $run[0] $run[2]
             Add-RouteCheck "$($run[0]) refuses $($run[1]) that is another spelling of its folder's name" (Test-Refused $aliasResult) ($null -ne $aliasResult -and $aliasResult.status -ne 'failed') "went ahead with $($aliasResult.status) $($aliasResult.sessionPath)"
         }
+        $linkTarget = New-SessionFixture (Join-Path $tempRoot "link-target-$($route.Folder)") $route.Kind 'link-session' 'link-profile'
+        New-Item -ItemType Junction -Path (Join-Path $statusRoot "$($route.Folder)\link-session") -Target (Split-Path $linkTarget.SessionPath -Parent) | Out-Null
+        $recordTarget = New-SessionFixture (Join-Path $tempRoot "record-target-$($route.Folder)") $route.Kind 'record-session' 'record-profile'
+        $recordFolder = New-Item -ItemType Directory -Path (Join-Path $statusRoot "$($route.Folder)\record-session") -Force
+        New-Item -ItemType SymbolicLink -Path (Join-Path $recordFolder.FullName 'session.json') -Target $recordTarget.SessionPath | Out-Null
+        foreach ($link in @(@($linkTarget, 'a session folder that is a junction to another folder'), @($recordTarget, 'a session record that is a symbolic link to another file'))) {
+            $linkBytes = Get-Bytes $link[0].SessionPath
+            $linkStatus = Invoke-InProcess $route.Status @{ SessionId = $link[0].SessionId; StateRoot = $statusRoot }
+            $linkStop = Invoke-InProcess $route.Stop @{ SessionId = $link[0].SessionId; StateRoot = $statusRoot; ConfirmApply = $true }
+            Add-RouteCheck "$($route.Status) and a confirmed $($route.Stop) refuse $($link[1]) and leave its target as it was" ((Test-Refused $linkStatus) -and (Test-Refused $linkStop)) ($linkStatus.status -eq 'restorable' -or (Get-Bytes $link[0].SessionPath) -cne $linkBytes) "read the session behind the link ($($linkStatus.status)) or rewrote it"
+        }
         if ($route.Stop -eq 'Stop-ProcessPolicySession.ps1') {
             foreach ($pair in @(@('policy-pair', 'sessionId', 'other-policy', 'another session id'), @('policy-profile-pair', 'profileId', "policy-pair-profile$([char]0xAD)", 'a profile id that differs only by an ignorable character'))) {
                 $paired = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind $pair[0] 'policy-pair-profile'

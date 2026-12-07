@@ -47,10 +47,15 @@ $aliasParent=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-alias-'+[Guid
 try{
     $aliasFolder=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'alias-session') -Force
     $shortName=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($aliasFolder.FullName).ShortName
+    $elsewhere=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'elsewhere') -Force
+    Set-Content -LiteralPath (Join-Path $elsewhere.FullName 'record.json') -Value '{}' -Encoding UTF8
+    New-Item -ItemType Junction -Path (Join-Path $aliasParent 'link-session') -Target $elsewhere.FullName|Out-Null
+    New-Item -ItemType SymbolicLink -Path (Join-Path $aliasParent 'link-record.json') -Target (Join-Path $elsewhere.FullName 'record.json')|Out-Null
 }catch{Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue;throw}
 $aliasRules=[ordered]@{
     'its own name'=@('alias-session')
     'is another spelling of a folder with a different name'=@('ALIAS-SESSION','Alias-Session')+@($shortName|Where-Object{$_ -cne 'alias-session'})
+    'names a link to another place'=@('link-session','link-record.json')
 }
 if($shortName -ceq 'alias-session'){Write-Output 'NOT RUN The id rule: an 8.3 short name, because this volume gives folders no short names'}
 $lines=@("[Threading.Thread]::CurrentThread.CurrentCulture='tr-TR'","`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")+$functions

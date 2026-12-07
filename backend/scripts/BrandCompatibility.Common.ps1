@@ -57,7 +57,9 @@ function Assert-RooIndustriesPathSegment([string]$Value,[string]$Name) {
 function Join-RooIndustriesPathSegment([string]$Parent,[string]$Value,[string]$Name,[int]$Reserve=30) {
     $path=Join-Path $Parent (Assert-RooIndustriesPathSegment $Value $Name)
     if($path.Length+$Reserve -gt 259){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' makes a path longer than Windows allows, so it was not used as a folder name.')}
-    if((Test-Path -LiteralPath $path) -and -not @(Get-ChildItem -LiteralPath $Parent -Filter $Value -Force|Where-Object{[string]::CompareOrdinal($_.Name,$Value) -eq 0}).Count){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' is another spelling of a folder with a different name, so it was not used as a folder name.')}
+    $entry=@(Get-ChildItem -LiteralPath $Parent -Filter $Value -Force -ErrorAction SilentlyContinue|Where-Object{[string]::CompareOrdinal($_.Name,$Value) -eq 0})
+    if((Test-Path -LiteralPath $path) -and -not $entry.Count){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' is another spelling of a folder with a different name, so it was not used as a folder name.')}
+    if(@($entry|Where-Object{[int]$_.Attributes -band 1024}).Count){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' names a link to another place, so it was not used as a folder name.')}
     return $path
 }
 

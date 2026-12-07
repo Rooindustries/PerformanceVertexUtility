@@ -73,7 +73,7 @@ function Resolve-RooIndustriesGameTuneSessionFile {
     }
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     if ($SessionId.Length -gt 0) {
-        return Join-Path (Get-RooIndustriesGameTuneSessionDirectory $resolvedStateRoot $SessionId) 'session.json'
+        return Join-RooIndustriesPathSegment (Get-RooIndustriesGameTuneSessionDirectory $resolvedStateRoot $SessionId) 'session.json' 'The Game Tune session record' 0
     }
     return Get-RooIndustriesGameTuneLatestSessionFile $resolvedStateRoot
 }
