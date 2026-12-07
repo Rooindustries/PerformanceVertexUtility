@@ -6,7 +6,7 @@ using RooIndustries.Optimizer;
 string? root = null;
 try
 {
-    if (RuntimeEnvironment.Release) RuntimeEnvironment.SelfLaunch();
+    if (RuntimeEnvironment.Release) RuntimeEnvironment.AssertBundled(Environment.ProcessPath!);
     RuntimeEnvironment.RequireClean();
     RuntimeEnvironment.Establish();
     if (args.Length != 2 || args[0] is not ("run" or "watch")) throw new ArgumentException("Provide run/watch and a request file.");
@@ -42,6 +42,7 @@ try
                 RuntimeEnvironment.Apply(start);
                 if (entry is not null) start.ArgumentList.Add(entry);
                 start.ArgumentList.Add("watch"); start.ArgumentList.Add(path);
+                RuntimeEnvironment.BeforeStart(executable, "watch");
                 using var watcher = Process.Start(start) ?? throw new InvalidOperationException("The recovery watcher did not start.");
             }, CancellationToken.None);
         OperationFiles.Write(Path.Combine(root, "worker-result.json"), result);

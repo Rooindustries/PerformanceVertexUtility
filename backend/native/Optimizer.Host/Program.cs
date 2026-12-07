@@ -6,7 +6,7 @@ using RooIndustries.Optimizer;
 
 try
 {
-    if (RuntimeEnvironment.Release) RuntimeEnvironment.SelfLaunch();
+    if (RuntimeEnvironment.Release) RuntimeEnvironment.AssertBundled(Environment.ProcessPath!);
 #if GOVERNOR_TEST_HOOKS
     if (args is ["--timer-worker" or "--timer-autostart", var timerPath] && TestStorage.DataTree is not null) TestStorage.UnlinkedTree(timerPath);
 #endif
@@ -37,7 +37,6 @@ try
         TestStorage.AllowAppFile(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
     }
     if (request.FixturePath is not null) CustomTweaks.UseCustomSettingsFixture(request.FixturePath);
-    RuntimeEnvironment.ChildLaunchFault = request.ChildLaunchFault;
 #endif
     if (request.Progress == true && action is "data-secure" or "operations-secure" or "policy-secure")
     {
@@ -375,6 +374,7 @@ static void StartProtectedWatch(string repoRoot, string root, string operationId
     RuntimeEnvironment.Apply(start);
     if (entry is not null) start.ArgumentList.Add(entry);
     start.ArgumentList.Add("protected-session-watch"); start.ArgumentList.Add(path);
+    RuntimeEnvironment.BeforeStart(executable, "watch");
     using var watcher = Process.Start(start) ?? throw new InvalidOperationException("The recovery watcher did not start.");
 }
 
@@ -493,9 +493,6 @@ sealed record HostRequest
     public required int SchemaVersion { get; init; }
     public required string RepoRoot { get; init; }
     public string? FixturePath { get; init; }
-#if GOVERNOR_TEST_HOOKS
-    public string? ChildLaunchFault { get; init; }
-#endif
     public string? CustomSettingsPath { get; init; }
     public string? SelectedFilePath { get; init; }
     public bool? AllowFreshRestorePoint { get; init; }
