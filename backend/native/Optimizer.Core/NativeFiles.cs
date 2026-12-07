@@ -122,20 +122,19 @@ internal static class NativeFiles
 
     public static (ulong Volume, Guid Id)? DirectoryIdentity(string path)
     {
-        var links = 0;
         try
         {
-            var (_, handle) = Walk(path, ref links);
-            using (handle)
-                return handle is not null && Info(handle).IsDirectory && GetFileInformationByHandleEx(handle, 18, out FileIdInformation id, (uint)Marshal.SizeOf<FileIdInformation>()) ? (id.Volume, id.Id) : null;
+            using var handle = OpenTarget(path);
+            return Info(handle).IsDirectory && GetFileInformationByHandleEx(handle, 18, out FileIdInformation id, (uint)Marshal.SizeOf<FileIdInformation>()) ? (id.Volume, id.Id) : null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidDataException) { return null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
     }
 
     public static string OwnImageFolder()
     {
-        using var handle = OpenTarget(typeof(NativeFiles).Assembly.Location);
-        return Path.GetDirectoryName(Normalize(FinalPath(handle) ?? throw new IOException("This program could not name its own file.")))!;
+        var location = typeof(NativeFiles).Assembly.Location;
+        using var handle = OpenTarget(location);
+        return Path.GetDirectoryName(FinalPath(handle) is { } final ? Normalize(final) : location)!;
     }
 
     public static bool Inside(string? path, string folder)
@@ -286,10 +285,10 @@ internal static class NativeFiles
         path = path.Replace('/', '\\');
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\??\", StringComparison.Ordinal)) path = path[4..];
         if (path.Contains('\0')) return (PathWalk.Unknown, null);
-        var device = path.Length > 44 && path.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase) && path[44] == '\\' && Guid.TryParseExact(path[6..44], "B", out _) ? 44 : 2;
-        var (state, root) = LocalRoot(path, device);
+        var (state, root) = LocalRoot(path);
         if (root is null) return (state, null);
-        return WalkLocal(root, Path.GetFullPath(@"C:\" + path[(device + 1)..])[3..], ref links, directory);
+        path = Path.GetFullPath(path);
+        return WalkLocal(root, path[3..], ref links, directory);
     }
 
     private static (PathWalk Walk, SafeFileHandle? Handle) WalkLocal(string root, string relative, ref int links, bool directory)
@@ -348,12 +347,12 @@ internal static class NativeFiles
         return (new string(MemoryMarshal.Cast<byte, char>(data.AsSpan(start + offset, count))), flags == 1);
     }
 
-    private static (PathWalk Walk, string? Root) LocalRoot(string path, int name)
+    private static (PathWalk Walk, string? Root) LocalRoot(string path)
     {
         if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return (PathWalk.OffComputer, null);
-        if (name == 2 && (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\')) return (PathWalk.Unknown, null);
+        if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\') return (PathWalk.Unknown, null);
         var device = new StringBuilder(32768);
-        if (QueryDosDevice(path[..name], device, (uint)device.Capacity) == 0) return (PathWalk.Unknown, null);
+        if (QueryDosDevice(path[..2], device, (uint)device.Capacity) == 0) return (PathWalk.Unknown, null);
         var mapping = device.ToString();
         const string local = @"\Device\HarddiskVolume";
         if (!mapping.StartsWith(local, StringComparison.OrdinalIgnoreCase) || mapping.Length == local.Length || !mapping[local.Length..].All(char.IsAsciiDigit)) return (PathWalk.Unknown, null);

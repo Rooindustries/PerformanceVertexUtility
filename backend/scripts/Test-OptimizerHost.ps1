@@ -123,7 +123,7 @@ if($Scenario -eq 'RequestFiles'){
         } finally {if(Test-Path -LiteralPath $export){Remove-Item -LiteralPath $export -Force}}
     }
     $governorRoots=Get-GovernorRoots
-    $mounted=$null
+    $undo=[Collections.Generic.List[scriptblock]]::new()
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
         $install=Join-Path $caseRoot 'install'
@@ -152,26 +152,84 @@ if($Scenario -eq 'RequestFiles'){
             $seen=Get-Status $dll $spelling.path
             Assert ($seen.exit -eq 0) ('An installed helper accepts its own folder spelled '+$spelling.name+': '+$seen.text)
         }
+        function Assert-Spelling([string]$Name,[string]$HostDll,[string]$Own,[string]$Another){
+            $seen=Get-Status $HostDll $Own
+            Assert ($seen.exit -eq 0) ('An installed helper accepts its own folder '+$Name+': '+$seen.text)
+            $refused=Get-Status $HostDll $Another
+            Assert ($refused.exit -ne 0 -and $refused.message -ceq $otherRoot) ('An installed helper refuses another folder '+$Name+': '+$refused.text)
+        }
+        function Get-FreeDrive{return ([string]@([char[]]'PQRSTUVWXYZ'|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[0])+':'}
+        function New-Drive([string]$Target){
+            $drive=Get-FreeDrive
+            & subst.exe $drive $Target|Out-Null
+            if($LASTEXITCODE -ne 0){return $null}
+            $undo.Insert(0,{& subst.exe $drive /D|Out-Null;$LASTEXITCODE -eq 0}.GetNewClosure())
+            return $drive+'\'
+        }
+        function New-Share([string]$Target){
+            $name='roo-industries-'+[Guid]::NewGuid().ToString('N').Substring(0,12)
+            try {New-SmbShare -Name $name -Path $Target -ErrorAction Stop|Out-Null} catch {return $null}
+            $undo.Insert(0,{Remove-SmbShare -Name $name -Force -ErrorAction Stop;-not(Get-SmbShare -Name $name -ErrorAction SilentlyContinue)}.GetNewClosure())
+            return '\\localhost\'+$name
+        }
+        $period='\\?\'+$install+'.'
+        [IO.Directory]::CreateDirectory($period)|Out-Null
+        $dotted=Get-Status $dll $period
+        Assert ($dotted.exit -ne 0 -and $dotted.message -ceq $otherRoot) ('An installed helper refuses a folder whose extended name adds a trailing period to its own: '+$dotted.text)
+        [IO.Directory]::Delete($period)
         & fsutil.exe file setshortname $install 'RIINST~1'|Out-Null
-        if($LASTEXITCODE -eq 0){
-            $short=Get-Status $dll (Join-Path $caseRoot 'RIINST~1')
-            Assert ($short.exit -eq 0) ('An installed helper accepts its own folder spelled by its short name: '+$short.text)
-        } else {Write-Output 'SKIP The volume refuses short names, so the short name spelling is not checked'}
+        $ownShort=$LASTEXITCODE
+        & fsutil.exe file setshortname $other 'RIOTHR~1'|Out-Null
+        if($ownShort -eq 0 -and $LASTEXITCODE -eq 0){Assert-Spelling 'spelled by its short name' $dll (Join-Path $caseRoot 'RIINST~1') (Join-Path $caseRoot 'RIOTHR~1')}
+        else {Write-Output 'SKIP The volume refuses short names, so the short name spelling is not checked'}
+        $ownDrive=New-Drive $install
+        $otherDrive=New-Drive $other
+        if($ownDrive -and $otherDrive){Assert-Spelling 'through a substituted drive' $dll $ownDrive $otherDrive}
+        else {Write-Output 'SKIP This account cannot substitute a drive, so the substituted drive spelling is not checked'}
+        $ownShare=New-Share $install
+        $otherShare=New-Share $other
+        if($ownShare -and $otherShare){Assert-Spelling 'through a share on this computer' $dll $ownShare $otherShare}
+        else {Write-Output 'SKIP This account cannot share a folder, so the local share spelling is not checked'}
         $volumeRoot=[IO.Path]::GetPathRoot($install)
         $volume=@(& mountvol.exe $volumeRoot /L|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '\\?\Volume{*}\'})[0]
         if($volume){
-            $byVolume=Get-Status $dll ($volume+$install.Substring($volumeRoot.Length))
-            Assert ($byVolume.exit -eq 0) ('An installed helper accepts its own folder spelled by its volume name: '+$byVolume.text)
-            $otherByVolume=Get-Status $dll ($volume+$other.Substring($volumeRoot.Length))
-            Assert ($otherByVolume.exit -ne 0 -and $otherByVolume.message -ceq $otherRoot) 'An installed helper refuses another folder spelled by its volume name'
+            Assert-Spelling 'spelled by its volume name' $dll ($volume+$install.Substring($volumeRoot.Length)) ($volume+$other.Substring($volumeRoot.Length))
             $mounted=Join-Path $caseRoot 'mounted'
             [IO.Directory]::CreateDirectory($mounted)|Out-Null
             & mountvol.exe ($mounted+'\') $volume|Out-Null
             if($LASTEXITCODE -eq 0){
-                $byMount=Get-Status $dll (Join-Path $mounted $install.Substring($volumeRoot.Length))
-                Assert ($byMount.exit -eq 0) ('An installed helper accepts its own folder reached through a mounted folder: '+$byMount.text)
+                $undo.Insert(0,{& mountvol.exe ($mounted+'\') /D|Out-Null;$LASTEXITCODE -eq 0}.GetNewClosure())
+                Assert-Spelling 'reached through a mounted folder' $dll (Join-Path $mounted $install.Substring($volumeRoot.Length)) (Join-Path $mounted $other.Substring($volumeRoot.Length))
             } else {Write-Output 'SKIP This account cannot mount a volume in a folder, so the mounted folder spelling is not checked'}
         } else {Write-Output 'SKIP The volume has no volume name, so the volume name spellings are not checked'}
+        $disk=Join-Path $caseRoot 'volume.vhdx'
+        $diskFolder=Join-Path $caseRoot 'volume'
+        $diskScript=Join-Path $caseRoot 'diskpart.txt'
+        [IO.Directory]::CreateDirectory($diskFolder)|Out-Null
+        [IO.File]::WriteAllLines($diskScript,[string[]]@('create vdisk file="'+$disk+'" maximum=64 type=expandable','select vdisk file="'+$disk+'"','attach vdisk','create partition primary','format fs=ntfs quick label=RooFixture','remove all noerr','assign mount="'+$diskFolder+'"'))
+        & diskpart.exe /s $diskScript|Out-Null
+        if(Test-Path -LiteralPath $disk){$undo.Insert(0,{Dismount-DiskImage -ImagePath $disk -ErrorAction Stop|Out-Null;-not(Get-DiskImage -ImagePath $disk).Attached}.GetNewClosure())}
+        $diskVolume=@(& mountvol.exe ($diskFolder+'\') /L|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '\\?\Volume{*}\'})[0]
+        if($diskVolume){
+            $undo.Insert(0,{& mountvol.exe ($diskFolder+'\') /D|Out-Null;$LASTEXITCODE -eq 0}.GetNewClosure())
+            Assert (-not(Get-CimInstance Win32_Volume|Where-Object {$_.DeviceID -eq $diskVolume}).DriveLetter) 'The fixture volume has no drive letter, only its mounted folder'
+            Copy-Item -LiteralPath $install -Destination (Join-Path $diskFolder 'install') -Recurse
+            Copy-Item -LiteralPath $other -Destination (Join-Path $diskFolder 'other') -Recurse
+            $diskDll=Join-Path $diskFolder 'install\backend\bin\optimizer\Optimizer.Host.dll'
+            Assert-Spelling 'when it is installed on a volume reached only through a mounted folder' $diskDll (Join-Path $diskFolder 'install') (Join-Path $diskFolder 'other')
+            Assert-Spelling 'on a volume reached only through a mounted folder, spelled by its volume name' $diskDll ($diskVolume+'install') $install
+            $diskDrive=Get-FreeDrive
+            & mountvol.exe ($diskDrive+'\') $diskVolume|Out-Null
+            if($LASTEXITCODE -eq 0){
+                $undo.Insert(0,{& mountvol.exe ($diskDrive+'\') /D|Out-Null;$LASTEXITCODE -eq 0}.GetNewClosure())
+                & fsutil.exe 8dot3name set $diskDrive 0|Out-Null
+                & fsutil.exe file setshortname (Join-Path $diskFolder 'install') 'RIVOLI~1'|Out-Null
+                $ownShort=$LASTEXITCODE
+                & fsutil.exe file setshortname (Join-Path $diskFolder 'other') 'RIVOLO~1'|Out-Null
+                if($ownShort -eq 0 -and $LASTEXITCODE -eq 0){Assert-Spelling 'spelled by its short name on another drive' $diskDll ($diskDrive+'\RIVOLI~1') ($diskDrive+'\RIVOLO~1')}
+                else {Write-Output 'SKIP The fixture volume refuses short names, so the short name on another drive is not checked'}
+            } else {Write-Output 'SKIP This account cannot give the fixture volume a drive letter, so the short name on another drive is not checked'}
+        } else {Write-Output 'SKIP This account cannot attach a virtual disk, so the letterless volume spellings are not checked'}
         $third=Get-Status $dll ($install+'\') @(($install+'\'))
         Assert ($third.exit -eq 0) ('An installed helper accepts the same folder with a trailing separator in the request and as its selected backend: '+$third.text)
         $network=Get-Status $dll '\\127.0.0.1\c$\roo-industries-absent'
@@ -271,7 +329,8 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
-        if($mounted -and (Test-Path -LiteralPath $mounted)){& mountvol.exe ($mounted+'\') /D|Out-Null;[IO.Directory]::Delete($mounted)}
+        $stuck=@($undo|Where-Object {try {-not(& $_)} catch {$true}})
+        if($stuck.Count -gt 0){throw ('A drive, share, mount or disk the request file scenario made could not be undone, so its folder is left in place: '+$caseRoot)}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
     }
     Assert (-not(Test-Path -LiteralPath $caseRoot)) 'The request file scenario removes its folder'
