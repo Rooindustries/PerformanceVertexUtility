@@ -320,7 +320,10 @@ try{
 }
 catch{Add-Result 'fixture' @('The check stopped: '+$_.Exception.Message)}
 finally{
-    foreach($session in @($live)){Stop-Real $session|Out-Null}
+    foreach($session in $live.ToArray()){$failed=Stop-Real $session;if($failed){Add-Result 'fixture-cleanup' $failed}}
+    foreach($name in $tasks){Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue}
+    $workerExe=Join-Path $Frame 'bin\session\RooIndustries.SessionHost.exe'
+    foreach($worker in @(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.SessionHost.exe'"|Where-Object {$_.ExecutablePath -ieq $workerExe})){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     foreach($process in $children){if(-not $process.HasExited){try{$process.Kill()}catch{}}}
     foreach($name in $tasks){Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue}
     Restore-RooIndustriesEnvironment $savedEnvironment
