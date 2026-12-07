@@ -32,7 +32,7 @@ $rules=[ordered]@{
     'holds a character Windows does not allow in a name'=@(('a'+[char]0+'b'),('a'+[char]9+'b'),'a<b','a>b','a"b','a|b','a?b','a*b')
     'starts with a space'=@(' session',' x.json')
     'ends in a dot or space'=@('.','..','session.','.. ','session ')
-    'is a Windows device name'=@('NUL','con.json','nul .json','CON..txt','CONOUT$','LPT1',('COM'+[char]0xB9))
+    'is a Windows device name'=@('NUL','con.json','nul .json','CON..txt','CONOUT$','LPT1','conin$','con','lpt1',('COM'+[char]0xB9))
     'is longer than a Windows name can be'=@(('n'*256),('n'*300))
 }
 $pathRules=[ordered]@{
@@ -43,9 +43,19 @@ $guidRules=[ordered]@{
     'a generated guid'=@($guid)
     'is not an id the app generated'=@($guid.ToUpperInvariant(),('{'+$guid+'}'),(' '+$guid),($guid+[char]10),$guid.Substring(1),'game-session')
 }
-$lines=@("`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")+$functions
+$aliasParent=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-alias-'+[Guid]::NewGuid().ToString('N'))
+try{
+    $aliasFolder=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'alias-session') -Force
+    $shortName=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($aliasFolder.FullName).ShortName
+}catch{Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue;throw}
+$aliasRules=[ordered]@{
+    'its own name'=@('alias-session')
+    'is another spelling of a folder with a different name'=@('ALIAS-SESSION','Alias-Session')+@($shortName|Where-Object{$_ -cne 'alias-session'})
+}
+if($shortName -ceq 'alias-session'){Write-Output 'NOT RUN The id rule: an 8.3 short name, because this volume gives folders no short names'}
+$lines=@("[Threading.Thread]::CurrentThread.CurrentCulture='tr-TR'","`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")+$functions
 $expected=@()
-foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a generated id'},@{rules=$pathRules;check="Join-RooIndustriesPathSegment 'C:\$('p'*200)'";ok='a path that fits'},@{rules=$guidRules;check='Assert-RooIndustriesGuidSegment';ok='a generated guid'})){
+foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a generated id'},@{rules=$pathRules;check="Join-RooIndustriesPathSegment 'C:\$('p'*200)'";ok='a path that fits'},@{rules=$guidRules;check='Assert-RooIndustriesGuidSegment';ok='a generated guid'},@{rules=$aliasRules;check="Join-RooIndustriesPathSegment '$aliasParent'";ok='its own name'})){
     foreach($rule in $set.rules.Keys){
         foreach($value in $set.rules[$rule]){
             $literal='(-join [char[]]@('+(@([int[]][char[]]$value) -join ',')+'))'
@@ -59,9 +69,9 @@ $probe=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-segment-'+[Guid]::N
 try{
     Set-Content -LiteralPath $probe -Value $lines -Encoding UTF8
     $out=@(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $probe)
-}finally{Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue}
+}finally{Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue;Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue}
 $failed=@()
-foreach($rule in @($rules.Keys)+@($pathRules.Keys)+@($guidRules.Keys)){
+foreach($rule in @($rules.Keys)+@($pathRules.Keys)+@($guidRules.Keys)+@($aliasRules.Keys)){
     $bad=@(for($i=0;$i -lt $expected.Count;$i++){if($expected[$i].StartsWith($rule+'|') -and [string]$out[$i] -cne $expected[$i]){[string]$out[$i]}})
     if($bad.Count -gt 0){$failed+=$rule;Write-Output ('FAIL The id rule '+$rule+': '+($bad -join '; '))}else{Write-Output ('PASS The id rule: '+$rule)}
 }

@@ -56,6 +56,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $stateRoot = Join-Path $repoRoot 'backend\state'
 $stateBefore = if (Test-Path -LiteralPath $stateRoot) { @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse).Count } else { 0 }
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-session-binding-' + [guid]::NewGuid().ToString('N'))
+$unmarkedRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-unmarked-' + [guid]::NewGuid().ToString('N'))
 $fixture = $null
 try {
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
@@ -173,6 +174,29 @@ try {
             $alias = Invoke-InProcess $route.Status @{ SessionId = $form[0]; StateRoot = $statusRoot }
             Add-RouteCheck "$($route.Status) refuses a folder whose saved session has $($form[1])" (Test-Mismatch $alias) ($alias.status -eq 'restorable' -and $alias.sessionId -ceq 'latest-session') "returned another session's record $($alias.sessionPath)"
         }
+        $aliasRecord = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind 'alias-session' 'alias-profile'
+        foreach ($path in $aliasRecord.SessionPath, $aliasRecord.BackupPath) {
+            $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            $record.sessionId = 'ALIAS-SESSION'
+            Write-Json $path $record
+        }
+        $aliasRuns = @(@($route.Status, 'a supplied session id', @{ SessionId = 'ALIAS-SESSION'; StateRoot = $statusRoot }), @($route.Stop, 'a supplied session id', @{ SessionId = 'ALIAS-SESSION'; StateRoot = $statusRoot }))
+        if ($route.Stop -ne 'Stop-ProcessPolicySession.ps1') { $aliasRuns += , @($route.Stop, 'the session id its backup saved', @{ BackupPath = $aliasRecord.BackupPath; StateRoot = $statusRoot }) }
+        foreach ($run in $aliasRuns) {
+            $aliasResult = Invoke-InProcess $run[0] $run[2]
+            Add-RouteCheck "$($run[0]) refuses $($run[1]) that is another spelling of its folder's name" (Test-Refused $aliasResult) ($null -ne $aliasResult -and $aliasResult.status -ne 'failed') "went ahead with $($aliasResult.status) $($aliasResult.sessionPath)"
+        }
+        if ($route.Stop -eq 'Stop-ProcessPolicySession.ps1') {
+            foreach ($pair in @(@('policy-pair', 'sessionId', 'other-policy', 'another session id'), @('policy-profile-pair', 'profileId', "policy-pair-profile$([char]0xAD)", 'a profile id that differs only by an ignorable character'))) {
+                $paired = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind $pair[0] 'policy-pair-profile'
+                $pairBackup = Get-Content -LiteralPath $paired.BackupPath -Raw | ConvertFrom-Json
+                $pairBackup.($pair[1]) = $pair[2]
+                Write-Json $paired.BackupPath $pairBackup
+                $pairBytes = Get-Bytes $paired.SessionPath
+                $pairStop = Invoke-InProcess $route.Stop @{ SessionId = $pair[0]; StateRoot = $statusRoot }
+                Add-RouteCheck "$($route.Stop) refuses a backup its session names that holds $($pair[3])" ((Test-Mismatch $pairStop) -and (Get-Bytes $paired.SessionPath) -ceq $pairBytes) ($null -ne $pairStop -and $pairStop.status -ne 'failed') "went ahead with $($pairStop.status) $($pairStop.backupManifestPath)"
+            }
+        }
     }
 
     $global:RooIndustriesSwap = @{ Path = ''; At = 0; Seen = 0; Decoy = ''; Join = ''; Joined = '' }
@@ -239,11 +263,19 @@ try {
         Write-Json $path $record
     }
     $badBytes = (Get-Bytes $bad.SessionPath) + (Get-Bytes $bad.BackupPath)
+    $global:RooIndustriesReads = @{ Path = [IO.Path]::GetFullPath($bad.SessionPath); Seen = 0 }
+    function global:Convert-Path {
+        if ("$($args[-1])" -eq $global:RooIndustriesReads.Path) { $global:RooIndustriesReads.Seen++ }
+        Microsoft.PowerShell.Management\Convert-Path @args
+    }
     $scan = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = $recoverRoot; RecoverInterrupted = $true }
+    Remove-Item -LiteralPath Function:\Convert-Path -Force
+    $badReads = $global:RooIndustriesReads.Seen
+    Remove-Variable -Name RooIndustriesReads -Scope Global
     $badChanged = (Get-Bytes $bad.SessionPath) + (Get-Bytes $bad.BackupPath) -cne $badBytes
     $named = @($scan.errors | Where-Object { [string]$_.message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Test-SamePath ([string]$_.target) $bad.SessionPath) }).Count -eq 1
     $goodRecovered = -not (Get-Content -LiteralPath $good.SessionPath -Raw | ConvertFrom-Json).restorable
-    Add-RouteCheck 'Game Tune recovery scan names a session whose saved id is not one folder name, leaves it as it was and still recovers the others' ($named -and $goodRecovered -and -not $badChanged) $badChanged "changed the refused session or its backup; named=$named recovered=$goodRecovered"
+    Add-RouteCheck 'Game Tune recovery scan names a session whose saved id is not one folder name before it rereads it, leaves it as it was and still recovers the others' ($named -and $goodRecovered -and -not $badChanged -and $badReads -eq 1) ($badChanged -or $badReads -gt 1) "changed the refused session or its backup or read it again; reads=$badReads named=$named recovered=$goodRecovered"
 
     New-RooIndustriesFixtureFolder $tempRoot
     $fixtureExe = Join-Path $tempRoot 'RooStateIdFixture.exe'
@@ -287,10 +319,11 @@ try {
     $softWritten = Test-Path -LiteralPath $softBackup
     Add-RouteCheck 'profile apply refuses a journal generation that differs only by a character a linguistic comparison ignores' ($bySoft.Message -clike '*no longer current*' -and -not $softWritten -and $bySoft.Priority -eq 'Normal') ($softWritten -or $bySoft.Priority -ne 'Normal') "went ahead: backup written=$softWritten priority $($bySoft.Priority)"
 
-    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'), @('cleanup-name-long', 'fixture-good', ('n' * 256)), @('cleanup-path-long', 'fixture-good', ('q' * 200)), @('cleanup-manifest-long', 'a', 'b'), @('cleanup-existing', 'fixture-a', 'fixture-b'))) {
+    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'), @('cleanup-name-long', 'fixture-good', ('n' * 256)), @('cleanup-path-long', 'fixture-good', ('q' * 200)), @('cleanup-manifest-long', 'a', 'b'), @('cleanup-existing', 'fixture-a', 'fixture-b'), @('cleanup-name-before-read', '---', 'fixture-good'))) {
         $cleanupRoot = Join-Path $tempRoot $case[0]
         $backupRoot = Join-Path $cleanupRoot '_roo-cleanup-backup'
         if ($case[0] -eq 'cleanup-manifest-long') { $backupRoot = Join-Path $cleanupRoot ('m' * (244 - $cleanupRoot.Length)) }
+        if ($case[0] -eq 'cleanup-name-before-read') { $backupRoot = Join-Path $unmarkedRoot 'b' }
         if ($case[0] -eq 'cleanup-existing') { New-Item -ItemType Directory -Path (Join-Path $backupRoot 'fixture-a') -Force | Out-Null }
         $items = @(foreach ($index in 1, 2) {
             $target = Join-Path $cleanupRoot "leftover-$index.txt"
@@ -332,7 +365,7 @@ try {
     Set-Content -LiteralPath $ignorableBoundary -Encoding ASCII -Value @('@echo off', 'more > "%~dp0%2.request"', 'if "%2"=="protected-session-check" goto check', 'echo {"status":"failed","error":{"message":"NATIVE_BOUNDARY_REACHED"}}', 'exit /b 1', ':check', "echo {""status"":""completed"",""data"":{""operationId"":""$canonical\u00ad""}}")
     Write-Json $protectedPreview ([pscustomobject]@{ operationId = $canonical })
     $ignorable = Invoke-ProtectedStart $protectedPreview $ignorableBoundary
-    Add-RouteCheck 'protected Start refuses a checked preview id that differs only by an ignorable character' ($ignorable.Message -clike 'STATE_ID_MISMATCH:*') ($null -ne $ignorable.Request -and $ignorable.Message -notlike 'STATE_ID_MISMATCH:*') "went on past the native check: $($ignorable.Message)"
+    Add-RouteCheck 'protected Start refuses a checked preview id that differs only by an ignorable character' ($ignorable.Message -clike 'STATE_ID_MISMATCH:*') (Test-Path -LiteralPath (Join-Path $protectedHost 'operations-secure.request')) "went on to operations-secure: $($ignorable.Message)"
     $processFolder = Join-Path $tempRoot 'protected-process'
     $shellFolder = Join-Path $tempRoot 'protected-shell'
     Write-Json (Join-Path $processFolder 'preview.json') ([pscustomobject]@{ operationId = $canonical })
@@ -349,6 +382,8 @@ try {
     Add-Check ($relative.Message -ceq 'NATIVE_BOUNDARY_REACHED' -and (Test-SamePath ([string]$relative.Request.previewPath) (Join-Path $processFolder 'preview.json'))) 'protected Start reads and sends one preview path for a relative path' "protected Start read one preview and sent another: $($relative.Message) $($relative.Request.previewPath)"
 } finally {
     if (Test-Path -LiteralPath Function:\Test-Path) { Remove-Item -LiteralPath Function:\Test-Path -Force }
+    if (Test-Path -LiteralPath Function:\Convert-Path) { Remove-Item -LiteralPath Function:\Convert-Path -Force }
+    if (Test-Path -LiteralPath $unmarkedRoot) { Remove-Item -LiteralPath $unmarkedRoot -Recurse -Force }
     if ($fixture -and -not $fixture.HasExited) { $fixture.Kill(); [void]$fixture.WaitForExit(5000) }
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
