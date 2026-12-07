@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/ProcessControlEngine.cs b/backend/native/Optimizer.Core/ProcessControlEngine.cs
+index 1b84236ab..b673a7215 100644
+--- a/backend/native/Optimizer.Core/ProcessControlEngine.cs
++++ b/backend/native/Optimizer.Core/ProcessControlEngine.cs
+@@ -464,7 +464,7 @@ public sealed class ProcessControlEngine
+                 var ids = value.Deserialize<uint[]>() ?? throw new InvalidDataException("Missing CPU Set IDs.").WithReason(GovernorReason.NoCpuSets);
+                 if (ids.Distinct().Count() != ids.Length) throw new InvalidDataException("Duplicate CPU Set ID.").WithReason(GovernorReason.RepeatedCpuSet);
+                 break;
+-            case "ioPriority": if (value.GetInt32() is < 0 or > 3) throw new InvalidDataException("I/O priority is outside the supported range.").WithReason(GovernorReason.IoPriorityRange); break;
++            case "ioPriority": if (value.GetInt32() is < 0 or > 3) throw new InvalidDataException("I/O priority is outside the supported range."); break;
+             case "gpuPriority": if (value.GetInt32() is < 0 or > 5) throw new InvalidDataException("Invalid GPU priority.").WithReason(GovernorReason.GpuPriorityRange); break;
+             case "memoryPriority": if (value.GetInt32() is < 1 or > 5) throw new InvalidDataException("Invalid memory priority.").WithReason(GovernorReason.MemoryPriorityRange); break;
+             case "executionQoS": _ = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Missing QoS state.").WithReason(GovernorReason.NoQosState); break;

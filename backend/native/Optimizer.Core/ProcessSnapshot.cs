@@ -24,7 +24,7 @@ public static class ProcessSnapshot
                     size = Math.Max(size * 2, (int)needed + (1 << 16));
                     continue;
                 }
-                if (status != 0) throw new InvalidOperationException("NtQuerySystemInformation(SystemProcessInformation) failed with NTSTATUS 0x" + status.ToString("X8", CultureInfo.InvariantCulture) + ".");
+                if (status != 0) throw new InvalidOperationException("NtQuerySystemInformation(SystemProcessInformation) failed with NTSTATUS 0x" + status.ToString("X8", CultureInfo.InvariantCulture) + ".").WithReason(GovernorReason.SnapshotFailed);
                 var found = new Dictionary<int, SnapshotProcess>();
                 var offset = 0;
                 while (true)

@@ -23,8 +23,13 @@ public enum GovernorDoubt { NotComplete, UnknownSetting, NoProcess, NoSessionSta
 public enum GovernorReason
 {
     UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus, NoUserSid, EmptyDocument, DuplicateMember, NameMismatch,
-    IncompleteRule, OpaqueCpuSets, NoAffinityTopology, RealtimePriority, NoQosState, UnknownPowerBits, DefaultWithSelector, UnknownSelection, NoSelectionTopology,
-    NoProcessors, RepeatedProcessor, ProcessorsWithoutLogical, SelectionPlacement, NoEnabledState,
+    IncompleteRule, OpaqueCpuSets, NoAffinityTopology, RealtimeCpuPriority, RealtimeGpuPriority, NoQosState, UnknownPowerBits, DefaultWithSelector, UnknownSelection,
+    NoSelectionTopology, NoProcessors, RepeatedProcessor, ProcessorsWithoutLogical, SelectionPlacement, NoEnabledState, InvalidCpuPriority, NoAffinity, ZeroAffinity,
+    NoCpuSets, RepeatedCpuSet, IoPriorityRange, GpuPriorityRange, MemoryPriorityRange, StillFinishing, ReviewedBytesChanged, IncompleteSessionState, SessionSourceChanged,
+    NoSessionIdentity, IncompleteSessionPreview, UnknownSessionControl, UnsupportedGameImage, LauncherDefaultsDisagree, LauncherDefaultsChanged, IdentityChanged,
+    NoLaunchFileName, LaunchIoPriorityRange, LaunchMemoryPriorityRange, NoAffinityEvidence, AffinityOutsideGroup, LauncherPathEscaped, NoGameIdentity,
+    IncompleteGameFields, UnreviewedControl, OriginalUnknown, NoApplyReadback, RecoveryPathEscaped, StatusDisagrees, SnapshotFailed,
+    TemporaryReplaced, PrivilegeNotRestored,
 }
 
 public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null, GovernorReason? Reason = null)
@@ -44,6 +49,9 @@ public sealed record GovernorFailure(GovernorException Exception, int HResult, i
     internal bool Valid => Exception == GovernorException.Win32Exception
         ? Win32Error is not null
         : Win32Error == ((HResult >> 16 & 0xFFFF) == 0x8007 ? HResult & 0xFFFF : null);
+
+    internal static bool Counted(int count, GovernorFailure[]? failures) => failures is not null && (count == 0 ? failures.Length == 0
+        : failures.Length > 0 && count >= failures.Length && failures.All(failure => failure is { Valid: true }) && failures.Distinct().Count() == failures.Length);
 }
 
 public abstract record GovernorRecord
@@ -82,7 +90,7 @@ public sealed record GovernorSkippedSession(string RuleId, GovernorFailure Failu
 
 public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures) : GovernorRecord
 {
-    internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length;
+    internal override bool Valid => Rules > 0 && GovernorFailure.Counted(Rules, Failures);
 }
 
 public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
@@ -95,9 +103,11 @@ public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failu
     internal override bool Valid => RetrySeconds is 1 or 2 or 4 or 8 or 16 && Failure is { Valid: true };
 }
 
-public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, GovernorFailure? Folder, GovernorFailure? HostState, int Previews, int RuleFiles) : GovernorRecord
+public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, GovernorFailure? Folder, GovernorFailure? HostState, int Previews, GovernorFailure[] PreviewFailures,
+    int RuleFiles, GovernorFailure[] RuleFileFailures) : GovernorRecord
 {
     internal override bool Valid => Attempts > 0 && ElapsedMs >= 0 && Previews >= 0 && RuleFiles >= 0 && Folder is null or { Valid: true } && HostState is null or { Valid: true }
+        && GovernorFailure.Counted(Previews, PreviewFailures) && GovernorFailure.Counted(RuleFiles, RuleFileFailures)
         && (Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0);
 }
 

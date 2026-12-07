@@ -254,6 +254,44 @@ function Test-ScenarioDamagedFileReasons {
     Assert-GovernorLogSafe $logged @($script:policyParent,$member,'Reason rule')
 }
 
+function Test-ScenarioRuleValueReasons {
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorValueFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $path=Copy-Probe 'RooIndustriesGovernorValueRule.exe' 'values'
+    foreach($controls in @(@{cpuPriority='Fastest'},@{ioPriority=9},@{executionQoS=$null},@{cpuPriority='Realtime'},@{gpuPriority=5})){
+        $rule=New-Rule $path $controls 'Value rule'
+        $rule.revision=[Guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllText((Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')),($rule|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+    }
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorValueSecond.exe' 'second') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $logged=Read-GovernorRecords
+    $reasons=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|ForEach-Object {(@($_.failures|ForEach-Object {$_.reason}|Sort-Object) -join ',')})
+    Note 'ruleValueReasons' ([ordered]@{reasons=$reasons;log=$logged.text})
+    Assert ($reasons.Count -gt 0 -and @($reasons|Where-Object {$_ -cne 'InvalidCpuPriority,IoPriorityRange,NoQosState,RealtimeCpuPriority,RealtimeGpuPriority'}).Count -eq 0) 'Saved rules refused for an unknown CPU priority, an I/O priority out of range, a missing QoS state, real-time CPU and real-time GPU are logged as five failures, each with its own reason code'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'Value rule')
+}
+
+function Test-ScenarioSessionReasons {
+    $context=New-GameContext
+    $session=New-GameSession $context
+    $preview=[IO.File]::ReadAllText($session.file)
+    $unknown=([regex]'"controls":\s*\{').Replace($preview,'"controls": {"unknownControl": 1, ',1)
+    $cases=@(@($preview,'',$session.hash),@($unknown,$session.file,$session.hash),@($preview,$session.file,('0'*64)))
+    foreach($case in $cases){
+        $root=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session')
+        [IO.Directory]::CreateDirectory($root)|Out-Null
+        $state='{"schemaVersion":1,"preview":'+$case[0]+',"previewPath":'+(ConvertTo-Json $case[1])+',"reviewHash":"'+$case[2]+'","host":{"processId":4,"creationTimeFileTimeUtc":"1","executablePath":"C:\\Windows\\notepad.exe"},'+
+            '"status":"stopped","registryStatus":"unchanged","jobStatus":"none","desiredAffinity":{"group":0,"mask":"1"},"launcherJournal":null,"games":[],"errors":[],"updatedAtUtc":"2026-12-07T10:00:00Z"}'
+        [IO.File]::WriteAllText((Join-Path $root 'session.json'),$state,[Text.UTF8Encoding]::new($false))
+    }
+    $unrelated=New-Rule (Copy-Probe 'RooIndustriesGovernorSessionReasons.exe' 'unrelated') @{cpuPriority='AboveNormal'} 'Session reason rule'
+    Save-Rule $unrelated|Out-Null
+    $logged=Read-GovernorRecords
+    $reasons=(@(Get-GovernorRecords $logged 'Skipped a game session that could not be read'|Where-Object {$_.ruleId -ceq $unrelated.ruleId}|ForEach-Object {$_.failure.reason}|Sort-Object) -join ',')
+    Note 'sessionReasons' ([ordered]@{reasons=$reasons;log=$logged.text})
+    Assert ($reasons -ceq 'IncompleteSessionState,ReviewedBytesChanged,UnknownSessionControl') 'Game sessions with incomplete recovery state, an unknown control and changed reviewed bytes are logged with three different reason codes'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'Session reason rule')
+}
+
 function Test-ScenarioRuleFileDamagedThenLocked {
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorLockedValid.exe' 'valid') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $rules=Join-Path $script:policyRoot 'rules'

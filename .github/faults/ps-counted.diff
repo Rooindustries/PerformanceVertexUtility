@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/GovernorOwnership.Common.ps1 b/backend/scripts/GovernorOwnership.Common.ps1
+index b9e0c33dc..99332936f 100644
+--- a/backend/scripts/GovernorOwnership.Common.ps1
++++ b/backend/scripts/GovernorOwnership.Common.ps1
+@@ -290,7 +290,7 @@ function Get-RooIndustriesGovernorOwnership {
+                         else {
+                             $preview=Read-RooIndustriesGovernorJson ([string]$instance.previewPath) $budget $clock $true
+                             if($preview.state -eq 'read'){$fields=@($preview.data.desired.PSObject.Properties|ForEach-Object {$_.Name})}
+-                            else {$fields=$script:RooIndustriesGovernorAllControls;$unknown++;Add-RooIndustriesGovernorFailure $unknownFailures $preview.failure}
++                            else {$fields=$script:RooIndustriesGovernorAllControls;$unknown++}
+                         }
+                         $instances.Add([pscustomobject]@{processId=[int]$instance.process.processId;creationTimeFileTimeUtc=[string]$instance.process.creationTimeFileTimeUtc;controls=$fields})
+                     }
