@@ -330,13 +330,14 @@ public sealed class BugReportService
     private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
     {
         var length = stream.Length;
-        if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+        var cut = length > remaining;
+        if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
         if (remaining <= 0) return [];
-        var bytes = new byte[Math.Min(length, remaining)];
+        var bytes = new byte[cut ? remaining + 1 : length];
         stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
-        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
-        var text = reader.ReadToEnd();
-        if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
+        var read = stream.ReadAtLeast(bytes, bytes.Length, false);
+        var newline = cut ? Array.IndexOf(bytes, (byte)'\n', 0, read) : -1;
+        var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, read - newline - 1);
         var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
         if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
         return Encoding.UTF8.GetBytes(records);
