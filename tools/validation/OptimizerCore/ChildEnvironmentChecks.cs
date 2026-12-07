@@ -471,7 +471,7 @@ static class ChildEnvironmentChecks
     {
         foreach (var (build, refuses) in new[] { ("hooks", true), ("stamped", false) })
         {
-            var binaries = Path.Combine(builds, build);
+            var binaries = Path.Combine(builds, build, "backend", "bin", "optimizer");
             var deps = Path.Combine(binaries, "Optimizer.Host.deps.json");
             var before = OperationFiles.HashFile(deps);
             var root = Temporary("child-launch");

@@ -110,6 +110,7 @@ static class ChildEnvironmentChecks
 
     static async Task AppHost(string mode)
     {
+        if (mode != "dev") throw new InvalidOperationException("The release app to Host arm runs in AppSweepUi against the staged app, not inside ClientBoundary.");
         var root = Temporary("app-host");
         var hostDirectory = Path.Combine(root, "backend", "bin", "optimizer");
         Directory.CreateDirectory(Path.Combine(root, "backend", "samples"));
