@@ -55,6 +55,21 @@ static class TreeDeleteChecks
             check(File.Exists(Path.Combine(kept, "a", "x.txt")) && !File.Exists(Path.Combine(kept, "a", "y.txt")) && !Directory.Exists(Path.Combine(kept, "b")) && !File.Exists(Path.Combine(kept, "c.txt")),
                 "A kept entry and its folders stay while everything else in the tree goes");
 
+            var unreadable = Tree(root, "unreadable");
+            AliasOwnershipChecks.Junction(Path.Combine(unreadable, "a", "link"), canary);
+            DenyReading(Path.Combine(unreadable, "c.txt"), link: false);
+            DenyReading(Path.Combine(unreadable, "a", "link"), link: true);
+            FileLease.DeleteTree(unreadable);
+            check(!Directory.Exists(unreadable) && Intact(), "A file and a link that deny reading their contents are still removed, and the link target is kept");
+
+            var held = Tree(root, "held");
+            var heldIdentity = FileLease.IdentityOf(held);
+            using (FileLease.Hold(held, heldIdentity))
+                check(Refused(() => Directory.Move(held, held + "-aside")) && Directory.Exists(held), "A held folder cannot be moved aside");
+            Directory.Move(held, held + "-aside");
+            Directory.CreateDirectory(held);
+            check(Refused(() => FileLease.Hold(held, heldIdentity).Dispose()), "Holding a folder replaced after its identity was recorded is refused");
+
             foreach (var keep in new Func<string, bool>?[] { null, relative => relative is "a" or @"a\x.txt" })
             {
                 var orders = 0;
@@ -111,6 +126,13 @@ static class TreeDeleteChecks
         File.WriteAllText(Path.Combine(tree, "b", "z.txt"), "z");
         File.WriteAllText(Path.Combine(tree, "c.txt"), "c");
         return tree;
+    }
+
+    private static void DenyReading(string path, bool link)
+    {
+        using var icacls = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("icacls.exe", "\"" + path + "\" /deny *S-1-5-32-544:(RD)" + (link ? " /L" : "")) { UseShellExecute = false, CreateNoWindow = true })!;
+        icacls.WaitForExit();
+        if (icacls.ExitCode != 0) throw new InvalidOperationException("The fixture could not deny reading " + path);
     }
 
     private static bool Refused(Action delete)
