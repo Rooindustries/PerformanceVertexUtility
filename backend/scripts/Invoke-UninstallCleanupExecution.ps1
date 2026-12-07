@@ -10,9 +10,9 @@ param(
     [switch]$OfficialUninstallCommandApproved,
     [switch]$CleanupDeletionManifestApproved
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
-$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 
 function ConvertFrom-RooIndustriesExecutionJsonOutput {

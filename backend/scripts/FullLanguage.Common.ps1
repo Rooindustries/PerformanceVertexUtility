@@ -1,1 +1,1 @@
-if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'}
+if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){$ErrorActionPreference='Stop';throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'}

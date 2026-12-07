@@ -6,9 +6,9 @@ param(
     [string]$OutputPath = '',
     [switch]$ConfirmApply
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
-$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
 $script:GameTuneAlreadyClosed = 'This app was already closed or restarted. Its settings ended with it, so nothing remains to restore.'
 

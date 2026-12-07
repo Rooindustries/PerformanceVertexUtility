@@ -16,6 +16,27 @@ function Get-Arguments([string]$Path){
         '-'+$parameter.Name.VariablePath.UserPath+' '+(Quote $value)
     }
 }
+function Invoke-Entry([string]$Path,[string]$Label,[string[]]$Arguments,[bool]$WithOutput,[bool]$Constrained,[string]$Expected){
+    $case=Join-Path $work ([guid]::NewGuid().ToString('N'))
+    foreach($folder in 'temp','local','roaming','out'){[void][IO.Directory]::CreateDirectory((Join-Path $case $folder))}
+    $call=@('&',(Quote $Path))+$Arguments
+    if($WithOutput){$call+=@('-OutputPath',(Quote (Join-Path $case 'out\result.json')))}
+    $mode=if($Constrained){"`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'; "}else{''}
+    $command='Set-Location -LiteralPath '+(Quote $case)+"; Set-StrictMode -Version Latest; `$ErrorActionPreference='SilentlyContinue'; "+$mode+($call -join ' ')
+    $env:TEMP=Join-Path $case 'temp';$env:TMP=$env:TEMP
+    $env:LOCALAPPDATA=Join-Path $case 'local';$env:APPDATA=Join-Path $case 'roaming'
+    $errors=Join-Path $work ([guid]::NewGuid().ToString('N')+'.err')
+    try{$output=@(& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>$errors});$code=$LASTEXITCODE}
+    finally{foreach($key in @($saved.Keys)){[Environment]::SetEnvironmentVariable($key,$saved[$key])}}
+    $stderr=[IO.File]::ReadAllText($errors)
+    $written=@(Get-ChildItem -LiteralPath $case -Recurse -Force -File|ForEach-Object {$_.FullName.Substring($case.Length)})
+    if($code -ne 0 -and $stderr.Contains($Expected) -and -not ($output -join '').Trim() -and -not $written.Count){
+        Write-Output ('PASS '+$Label+' stops before its body and writes nothing')
+    }else{
+        $failures.Add($Label+': exit '+$code+', wrote '+($written -join ',')+', stderr '+$stderr.Trim())
+        Write-Output ('FAIL '+$Label)
+    }
+}
 $saved=@{}
 foreach($name in 'TEMP','TMP','LOCALAPPDATA','APPDATA'){$saved[$name]=[Environment]::GetEnvironmentVariable($name)}
 try{
@@ -23,33 +44,22 @@ try{
     $names+=@('Start-ProcessPolicySession','Stop-ProcessPolicySession','Get-ProcessPolicyAuditHistory','Get-ProcessPolicySessionStatus')|ForEach-Object {$_+'.ps1'}
     $names+=@('Invoke-StutterOptimizationExecutor','Invoke-UninstallCleanupExecution')|ForEach-Object {$_+'.ps1'}
     if($names.Count -lt 40){throw ('Only '+$names.Count+' shipped entry scripts were found')}
+    $lone=$null
     foreach($name in $names){
         $path=Join-Path $root ('backend\scripts\'+$name)
         $tree=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$null)
         $arguments=@(Get-Arguments $path)
         $outputs=@($false)
-        if(@($tree.ParamBlock.Parameters|Where-Object {$_.Name.VariablePath.UserPath -eq 'OutputPath'}).Count){$outputs+=$true}
+        if(@($tree.ParamBlock.Parameters|Where-Object {$_.Name.VariablePath.UserPath -eq 'OutputPath'}).Count){$outputs+=$true;if(-not $lone){$lone=@{Name=$name;Arguments=$arguments}}}
         foreach($withOutput in $outputs){
-            $case=Join-Path $work ([guid]::NewGuid().ToString('N'))
-            foreach($folder in 'temp','local','roaming','out'){[void][IO.Directory]::CreateDirectory((Join-Path $case $folder))}
-            $call=@('&',(Quote $path))+$arguments
-            if($withOutput){$call+=@('-OutputPath',(Quote (Join-Path $case 'out\result.json')))}
-            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'; "+($call -join ' ')
-            $env:TEMP=Join-Path $case 'temp';$env:TMP=$env:TEMP
-            $env:LOCALAPPDATA=Join-Path $case 'local';$env:APPDATA=Join-Path $case 'roaming'
-            $errors=Join-Path $work ([guid]::NewGuid().ToString('N')+'.err')
-            try{$output=@(& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>$errors});$code=$LASTEXITCODE}
-            finally{foreach($key in @($saved.Keys)){[Environment]::SetEnvironmentVariable($key,$saved[$key])}}
-            $stderr=[IO.File]::ReadAllText($errors)
-            $written=@(Get-ChildItem -LiteralPath $case -Recurse -Force -File|ForEach-Object {$_.FullName.Substring($case.Length)})
-            $label=$name+$(if($withOutput){' with OutputPath'}else{''})
-            if($code -ne 0 -and $stderr.Contains('FULL_LANGUAGE_REQUIRED') -and -not ($output -join '').Trim() -and -not $written.Count){
-                Write-Output ('PASS '+$label+' refuses in Constrained Language and writes nothing')
-            }else{
-                $failures.Add($label+': exit '+$code+', wrote '+($written -join ',')+', stderr '+$stderr.Trim())
-                Write-Output ('FAIL '+$label)
-            }
+            Invoke-Entry $path ($name+$(if($withOutput){' with OutputPath'}else{''})+' in Constrained Language') $arguments $withOutput $true 'FULL_LANGUAGE_REQUIRED'
         }
+    }
+    $folder=Join-Path $work 'without-guard'
+    [void][IO.Directory]::CreateDirectory($folder)
+    Copy-Item -LiteralPath (Join-Path $root ('backend\scripts\'+$lone.Name)) -Destination $folder
+    foreach($constrained in $true,$false){
+        Invoke-Entry (Join-Path $folder $lone.Name) ($lone.Name+' without its guard file in '+$(if($constrained){'Constrained'}else{'Full'})+' Language') $lone.Arguments $true $constrained 'CommandNotFoundException'
     }
 }finally{
     foreach($key in @($saved.Keys)){[Environment]::SetEnvironmentVariable($key,$saved[$key])}

@@ -9,8 +9,8 @@ param(
     [string]$OutputPath='',
     [switch]$ConfirmApply
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
-$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CpuSets.Common.ps1')
 $result=[pscustomobject]@{
     schemaVersion=1; actionId='performance.cpuSets.'+$Action.ToLowerInvariant(); status='failed'; dryRun=$true

@@ -3,8 +3,8 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Apply','Restore')][string]$Action,
     [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply, [switch]$AllowFixtureExecution
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
-$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 try {

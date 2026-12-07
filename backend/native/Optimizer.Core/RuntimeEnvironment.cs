@@ -76,7 +76,10 @@ public static class RuntimeEnvironment
                 PowerShellLiteral(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH") ?? Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"))) + "; " : "")
         + (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LANGUAGE_MODE") is { Length: > 0 } mode ? "$ExecutionContext.SessionState.LanguageMode=" + PowerShellLiteral(mode) + "; " : "")
 #endif
-        + "if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'}; ";
+        + FullLanguageGuard + "; ";
+
+    private static readonly string FullLanguageGuard = new StreamReader(typeof(RuntimeEnvironment).Assembly.GetManifestResourceStream("Optimizer.Core.FullLanguage.ps1")
+        ?? throw new FileNotFoundException("The PowerShell language guard is missing.")).ReadToEnd().Trim();
 
     private static readonly Regex SingleQuotes = new("['\u2018\u2019\u201A\u201B]", RegexOptions.CultureInvariant);
     private static readonly Regex ParameterName = new(@"^-[A-Za-z][A-Za-z0-9]*\z", RegexOptions.CultureInvariant);
@@ -90,8 +93,10 @@ public static class RuntimeEnvironment
             if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
                 throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
         for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
-        var names = Enumerable.Range(0, values.Count).Select(index => "$env:" + ValuePrefix + index).ToArray();
-        return "$rooIndustriesValues=@(" + string.Join(",", names.Select(name => "[string]" + name)) + "); " + string.Concat(names.Select(name => name + "=$null; ")) + body;
+        start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return "$rooIndustriesValues=@(for($rooIndustriesIndex=0;$rooIndustriesIndex -lt [int]$env:" + ValuePrefix + "COUNT;$rooIndustriesIndex++){" +
+            "[string][Environment]::GetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex); [Environment]::SetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex,[NullString]::Value)}); " +
+            "$env:" + ValuePrefix + "COUNT=$null; " + body;
     }
 
     public static string PowerShellScript(ProcessStartInfo start, string script, IEnumerable<(string Name, object Value)> parameters)
@@ -122,7 +127,7 @@ public static class RuntimeEnvironment
 
     // Runs a script so that its terminating error reaches the caller as the plain message on the error stream. Windows
     // PowerShell would write it as a CLIXML block, wrapped at the console width, and the app could only say something went wrong.
-    public static string PowerShellCall(string invocation) => "try{" + invocation + "}catch{if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){throw};[Console]::Error.WriteLine($_.Exception.Message);exit 1}";
+    public static string PowerShellCall(string invocation) => "try{" + invocation + "}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}";
 
     private static readonly Lazy<string> TokenProfile = new(() =>
     {

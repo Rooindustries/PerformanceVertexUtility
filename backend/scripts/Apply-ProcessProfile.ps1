@@ -8,9 +8,9 @@ param(
     [string]$RecoveryGeneration = '',
     [switch]$ConfirmApply
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
-$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
 function Get-LiveProcessIdentity {

@@ -1,5 +1,5 @@
-. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
 function Read-Spec {
     param([scriptblock]$Block)

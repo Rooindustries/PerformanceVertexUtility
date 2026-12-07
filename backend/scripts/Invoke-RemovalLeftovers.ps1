@@ -8,8 +8,8 @@ param(
     [string]$FixtureDataRoot='', [string]$FixtureMarkerKey='',
     [string]$FixtureUninstallKey='', [switch]$AllowFixtureExecution
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
-$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
 $scratch=$null

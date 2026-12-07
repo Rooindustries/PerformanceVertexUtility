@@ -4,9 +4,9 @@ param(
     [string]$StateRoot = '',
     [string]$OutputPath = ''
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
-$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1')
 
 try {

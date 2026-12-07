@@ -77,6 +77,7 @@ function Test-PowerShellControls {
 $script:FullLanguageRoutes = @('Invoke-GovernorSetup.ps1')
 
 function Get-LanguageGuardFailures([string]$Root) {
+    $stop = "`$ErrorActionPreference = 'Stop'"
     $guard = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
     foreach ($name in @(Get-Content -LiteralPath (Join-Path $Root 'tools/release/shipped-scripts.txt') | ForEach-Object { $_.Trim() } | Where-Object { $_ -like '*.ps1' })) {
         $relative = 'backend/scripts/' + $name
@@ -84,11 +85,11 @@ function Get-LanguageGuardFailures([string]$Root) {
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $relative), [ref]$tokens, [ref]$parseErrors)
         $loads = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -eq 'FullLanguage.Common.ps1' }, $true)
-        $first = @(@($ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock) | Where-Object { $_ } | ForEach-Object { $_.Statements } | Select-Object -First 1)
+        $first = @(@($ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock) | Where-Object { $_ } | ForEach-Object { $_.Statements } | Select-Object -First 2)
         if ($name -like '*.Common.ps1' -or $script:FullLanguageRoutes -contains $name) {
             if ($loads) { '{0}:{1}: LanguageGuard: only entry scripts load FullLanguage.Common.ps1; a common file or a Constrained Language route that loads it refuses the routes built for that mode.' -f $relative, $loads.Extent.StartLineNumber }
-        } elseif (-not $first.Count -or $first[0].Extent.Text -cne $guard) {
-            '{0}:{1}: LanguageGuard: a shipped entry script loads FullLanguage.Common.ps1 as its first statement, or is listed in FullLanguageRoutes.' -f $relative, $(if ($first.Count) { $first[0].Extent.StartLineNumber } else { 1 })
+        } elseif ($first.Count -lt 2 -or $first[0].Extent.Text -cne $stop -or $first[1].Extent.Text -cne $guard) {
+            '{0}:{1}: LanguageGuard: a shipped entry script starts with $ErrorActionPreference = ''Stop'' and then loads FullLanguage.Common.ps1, or is listed in FullLanguageRoutes.' -f $relative, $(if ($first.Count) { $first[0].Extent.StartLineNumber } else { 1 })
         }
     }
 }
@@ -97,7 +98,8 @@ function Test-LanguageGuardControls {
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('language-guard-check-' + [Guid]::NewGuid().ToString('N'))
     $guard = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
     $cases = @(
-        @{ File = 'Guarded.ps1'; Source = "param([string]`$OutputPath)`n$guard`n`$ErrorActionPreference = 'Stop'"; Expected = $null },
+        @{ File = 'Guarded.ps1'; Source = "param([string]`$OutputPath)`n`$ErrorActionPreference = 'Stop'`n$guard"; Expected = $null },
+        @{ File = 'GuardFirst.ps1'; Source = "param([string]`$OutputPath)`n$guard`n`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/GuardFirst.ps1:2: LanguageGuard: *' },
         @{ File = 'Bare.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/Bare.ps1:1: LanguageGuard: *' },
         @{ File = 'Late.ps1'; Source = "param([string]`$OutputPath)`n[Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)`n$guard"; Expected = 'backend/scripts/Late.ps1:2: LanguageGuard: *' },
         @{ File = 'Loads.Common.ps1'; Source = $guard; Expected = 'backend/scripts/Loads.Common.ps1:1: LanguageGuard: *' },

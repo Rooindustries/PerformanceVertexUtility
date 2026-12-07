@@ -9,9 +9,9 @@ param(
     [string]$BudgetProfilePath = '',
     [string]$OutputPath = ''
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
-$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
 
 try {

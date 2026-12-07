@@ -5,9 +5,9 @@ param(
     [string]$OutputPath = '',
     [switch]$RecoverInterrupted
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
-$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
 
 try {

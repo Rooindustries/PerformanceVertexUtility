@@ -19,9 +19,9 @@ param(
     [switch]$AllowDisposableFixtureApply,
     [switch]$AllowRealSystemExecution
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
-$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
 

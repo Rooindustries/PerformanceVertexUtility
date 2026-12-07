@@ -6,8 +6,8 @@ param(
     [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,
     [switch]$ConfirmApply
 )
+$ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
-$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
