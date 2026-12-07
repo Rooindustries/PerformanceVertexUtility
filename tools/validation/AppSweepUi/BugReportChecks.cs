@@ -1560,7 +1560,7 @@ static class BugReportChecks
                 check(Entry(zip, "governor/governor.log") == newest && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log.1 was not found.\n",
                     "A governor log cut exactly where its newest record starts keeps that whole record");
 
-            var spool = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(governor)!, "s")).FullName;
+            var spool = Path.GetDirectoryName(governor)!;
             File.WriteAllText(Path.Combine(logs, "app.log"), "");
             File.WriteAllText(governor, current[0] + "\r\n");
             var storedAt = new FileInfo(governor).Length;
@@ -1571,7 +1571,7 @@ static class BugReportChecks
             using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
                 check(Entry(zip, "governor/governor.log") == Lines(current.Take(2), "\r\n") && Entry(zip, "governor/spool") == Lines(current.Skip(2).Take(2)),
                     "A bug report carries each spooled governor record that is not in the log yet once, and leaves out one already stored");
-            Directory.Delete(spool, true);
+            foreach (var entry in Directory.GetFiles(spool).Where(entry => entry.EndsWith(".taking", StringComparison.Ordinal) || entry.EndsWith(".r", StringComparison.Ordinal))) File.Delete(entry);
 
             var failing = new FailOnceStream();
             var broken = new ZipArchive(failing, ZipArchiveMode.Create, true);

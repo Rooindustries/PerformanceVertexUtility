@@ -461,39 +461,38 @@ function Test-ScenarioClaimsLogTwoWriters {
     $log=Join-Path $logs 'governor.log'
     $pause=Join-Path $logs 'rotate-pause.request'
     $busy=Join-Path $logs 'write-busy.signal'
-    $seeded='2026-12-07T10:00:00.0000000Z Skipped damaged saved rules while checking which process settings the governor manages: {"rules":9,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'+"`r`n"
-    $seeded=$seeded*2400
-    $body=@'
+    $kind='Skipped damaged saved rules while checking which process settings the governor manages: '
+    $text={param($Rules) $kind+'{"rules":'+$Rules+',"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'}
+    $seeded=('2026-12-07T10:00:00.0000000Z '+(& $text 9)+"`r`n")*2400
+    $writer=@'
+$output=@((@{schemaVersion=1;repoRoot=$repo;policyRoot=$rulesRoot;confirm=$true}|ConvertTo-Json -Compress)|& $dotnet $hostDll 'governor-log-write' '-') -join "`n"
+[IO.File]::WriteAllText($resultPath,(@{exit=$LASTEXITCODE;output=$output}|ConvertTo-Json -Compress))
+'@
+    $producer=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
-[IO.File]::WriteAllText($readyPath,'')
-$clock=[Diagnostics.Stopwatch]::StartNew()
-while($first -ceq 'App' -and (Test-Path -LiteralPath $pausePath) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 5}
-Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=2;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
+Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=3;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
 $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketException]::new(10061)|ForEach-Object {ConvertTo-RooIndustriesGovernorFailure $_})
 [IO.File]::WriteAllText($resultPath,(@{exceptions=$script:RooIndustriesGovernorLogExceptions;reasons=$script:RooIndustriesGovernorLogReasons;mapped=$mapped}|ConvertTo-Json -Compress -Depth 4))
 '@
-    foreach($first in @('App','PowerShell')){
-        [IO.File]::WriteAllText($log,$seeded)
-        [IO.File]::WriteAllText($log+'.1','2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n")
-        if(Test-Path -LiteralPath $busy){[IO.File]::Delete($busy)}
-        [IO.File]::WriteAllText($pause,'1000')
-        $ready=Join-Path $script:scenarioRoot ('ready-'+[Guid]::NewGuid().ToString('N'))
-        $child=Start-ClaimsChild $body @{readyPath=$ready;pausePath=$pause;first=$first}
-        try {
-            $clock=[Diagnostics.Stopwatch]::StartNew()
-            while($(if($first -ceq 'App'){-not (Test-Path -LiteralPath $ready)}else{Test-Path -LiteralPath $pause})){if($clock.Elapsed.TotalSeconds -gt 120){throw 'The PowerShell writer did not start.'};Start-Sleep -Milliseconds 10}
-            Core 'governor-log-write' @{} $script:claimsRules|Out-Null
-        } finally {[IO.File]::Delete($pause)}
-        $result=Wait-ClaimsChild $child
-        $read=Core 'governor-log-read' @{} $script:claimsRules
-        $lines=@([IO.File]::ReadAllLines($log))
-        Note ('twoWriters'+$first) ([ordered]@{log=$lines;rotatedBytes=([IO.FileInfo]::new($log+'.1')).Length;appWaited=(Test-Path -LiteralPath $busy);mapped=$result.mapped})
-        Assert ([IO.File]::ReadAllText($log+'.1') -ceq $seeded) ('With the '+$first+' writer first, two writers meeting a full log rotate it once and the previous log is kept whole')
-        $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
-        Assert ($kinds.Count -eq 2 -and $kinds[0] -ceq 'Kept saved rules after a PC name change: {"keptRules":7,"discardedWorkerState":false}' -and
-            $kinds[1] -ceq 'Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}' -and $read.leftOut -eq 0) ('With the '+$first+' writer first, the writer that waited for the busy log still adds its record next to the other one')
-        if($first -ceq 'PowerShell'){Assert (Test-Path -LiteralPath $busy) 'The app writer found the log busy while the PowerShell writer held it'}
-    }
+    [IO.File]::WriteAllText($log,$seeded)
+    [IO.File]::WriteAllText($log+'.1','2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n")
+    if(Test-Path -LiteralPath $busy){[IO.File]::Delete($busy)}
+    [IO.File]::WriteAllText($pause,'60000')
+    $first=Start-ClaimsChild $writer @{dotnet=$DotNetPath;hostDll=(Join-Path $hostDirectory 'Optimizer.Host.dll');repo=$repoRoot;rulesRoot=$script:claimsRules}
+    try {
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while(Test-Path -LiteralPath $pause){if($clock.Elapsed.TotalSeconds -gt 120){throw 'The first log writer did not reach its rotation.'};Start-Sleep -Milliseconds 10}
+        $result=Invoke-ClaimsChild $producer @{rulesRoot=$script:claimsRules}
+        Core 'governor-log-write' @{message=('2026-12-07T10:00:00.0000000Z '+(& $text 2))} $script:claimsRules|Out-Null
+    } finally {if(Test-Path -LiteralPath $pause){[IO.File]::Delete($pause)}}
+    $firstResult=Wait-ClaimsChild $first
+    $read=Core 'governor-log-read' @{} $script:claimsRules
+    $lines=@([IO.File]::ReadAllLines($log))
+    Note 'twoWriters' ([ordered]@{first=$firstResult;log=$lines;rotatedBytes=([IO.FileInfo]::new($log+'.1')).Length;secondWaited=(Test-Path -LiteralPath $busy);mapped=$result.mapped})
+    Assert (Test-Path -LiteralPath $busy) 'The second log writer found the log busy while the first one held it to rotate'
+    Assert ($firstResult.exit -eq 0 -and [IO.File]::ReadAllText($log+'.1') -ceq $seeded) 'Two log writers meeting a full log rotate it once and the previous log is kept whole'
+    $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
+    Assert ($kinds.Count -eq 3 -and $kinds[0] -ceq 'Kept saved rules after a PC name change: {"keptRules":7,"discardedWorkerState":false}' -and $kinds[1] -ceq (& $text 2) -and $kinds[2] -ceq (& $text 3) -and $read.leftOut -eq 0) 'The writer that waited for the busy log still adds its record, and a script record spooled meanwhile is stored once'
     Assert ((@($result.exceptions) -join ',') -ceq (@($read.exceptions) -join ',')) 'The PowerShell writer and the app use the same list of failure types'
     Assert ((@($result.reasons) -join ',') -ceq (@($read.reasons) -join ',')) 'The PowerShell writer and the app use the same list of reason codes'
     Assert ((@($result.mapped|ForEach-Object {[string]$_.exception+' '+$_.win32Error}) -join ',') -ceq 'OperationCanceledException ,Win32Exception 10061') 'A failure type the list does not name is logged as its nearest listed type'
@@ -501,7 +500,6 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
 
 function Test-ScenarioClaimsLogRotationKeepsPrevious {
     Initialize-ClaimsRedirect
-    $scriptsRoot=New-ClaimsScriptFixture (New-ClaimsRepo) $false
     $logs=Join-Path $script:claimsRules 'logs'
     [IO.Directory]::CreateDirectory($logs)|Out-Null
     $log=Join-Path $logs 'governor.log'
@@ -510,22 +508,17 @@ function Test-ScenarioClaimsLogRotationKeepsPrevious {
     $previous='2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n"
     [IO.File]::WriteAllText($log,$seeded)
     [IO.File]::WriteAllText($log+'.1',$previous)
-    $body=@'
-. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
-Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=[int]$rules;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
-[IO.File]::WriteAllText($resultPath,'{}')
-'@
     $written={param($Rules) $kind+'{"rules":'+$Rules+',"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'}
     $report=[IO.FileStream]::new($log+'.1','Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     $other=[IO.FileStream]::new($log,'Open','Read','ReadWrite')
-    try {Invoke-ClaimsChild $body @{rules='2'}|Out-Null} finally {$report.Dispose();$other.Dispose()}
+    try {Core 'governor-log-write' @{message=('2026-12-07T10:00:00.0000000Z '+(& $written 2))} $script:claimsRules|Out-Null} finally {$report.Dispose();$other.Dispose()}
     $kept=[IO.File]::Exists($log+'.1') -and [IO.File]::ReadAllText($log+'.1') -ceq $previous
     $active=[IO.File]::ReadAllText($log)
     $lines=@([IO.File]::ReadAllLines($log))
     Note 'rotationBlocked' ([ordered]@{rotatedKept=$kept;activeLines=$lines.Count;last=$lines[-1]})
     Assert $kept 'A rotation that cannot finish while a report reads the previous governor log keeps the previous log whole'
     Assert ($active.StartsWith($seeded) -and $lines.Count -eq 2401 -and $lines[-1].Substring(29) -ceq (& $written 2)) 'The active governor log keeps every record when its rotation cannot finish, the new one included'
-    Invoke-ClaimsChild $body @{rules='3'}|Out-Null
+    Core 'governor-log-write' @{message=('2026-12-07T10:00:00.0000000Z '+(& $written 3))} $script:claimsRules|Out-Null
     $rotated=@([IO.File]::ReadAllLines($log+'.1'))
     $lines=@([IO.File]::ReadAllLines($log))
     Assert ([IO.File]::ReadAllText($log+'.1').StartsWith($seeded) -and $rotated.Count -eq 2401 -and $rotated[-1].Substring(29) -ceq (& $written 2) -and $lines.Count -eq 1 -and $lines[0].Substring(29) -ceq (& $written 3)) 'The next write rotates the governor log once nothing holds it, and no record is lost'
@@ -538,78 +531,85 @@ function Test-ScenarioClaimsLogSpool {
     Initialize-ClaimsRedirect
     $scriptsRoot=New-ClaimsScriptFixture (New-ClaimsRepo) $false
     $logs=Join-Path $script:claimsRules 'logs'
-    $spool=Join-Path $logs 'spool'
+    [IO.Directory]::CreateDirectory($logs)|Out-Null
     $log=Join-Path $logs 'governor.log'
     $kind='Skipped damaged saved rules while checking which process settings the governor manages: '
     $text={param($Rules) $kind+'{"rules":'+$Rules+',"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'}
     $line={param($Rules) '2026-12-07T10:00:00.0000000Z '+(& $text $Rules)}
-    $count={param($Rules) @(@($log,($log+'.1'))|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {[IO.File]::ReadAllLines($_)}|Where-Object {$_.Length -gt 29 -and $_.Substring(29) -ceq (& $text $Rules)}).Count}
-    $spooled={@(if(Test-Path -LiteralPath $spool){[IO.Directory]::GetFiles($spool)})}
-    $seed={param($Name,$Rules) $path=Join-Path $spool $Name;[IO.File]::WriteAllText($path,(& $line $Rules),[Text.UTF8Encoding]::new($false));$path}
-    $name={param($Stamp,[char]$Letter,$Tail='.record') '20261207T10000000000'+$Stamp+'-'+([string]$Letter*32)+$Tail}
-    $ingest={Core 'governor-log' @{} $script:claimsRules|Out-Null}
+    $count={param($Rules,$Folder=$logs) @(@((Join-Path $Folder 'governor.log'),(Join-Path $Folder 'governor.log.1'))|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {[IO.File]::ReadAllLines($_)}|Where-Object {$_.Length -gt 29 -and $_.Substring(29) -ceq (& $text $Rules)}).Count}
+    $spooled={param($Folder=$logs) @([IO.Directory]::GetFiles($Folder)|Where-Object {$_.EndsWith('.r') -or $_.EndsWith('.taking')})}
+    $seed={param($Name,$Rules) $path=Join-Path $logs $Name;[IO.File]::WriteAllText($path,(& $line $Rules),[Text.UTF8Encoding]::new($false));$path}
+    $ingest={Core 'governor-log-write' @{} $script:claimsRules|Out-Null}
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
-if($dotnet){$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet}
-$clock=[Diagnostics.Stopwatch]::StartNew()
-Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=[int]$rules;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
-[IO.File]::WriteAllText($resultPath,(@{seconds=$clock.Elapsed.TotalSeconds}|ConvertTo-Json -Compress))
+if($names){$script:drawn=@($names -split ',');function New-Guid {$next=$script:drawn[0];if($script:drawn.Count -gt 1){$script:drawn=@($script:drawn|Select-Object -Skip 1)};[pscustomobject]@{Guid=$next+'-0'}}}
+$warnings=@(Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=[int]$rules;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})}) 3>&1|ForEach-Object {[string]$_})
+[IO.File]::WriteAllText($resultPath,(@{warnings=$warnings}|ConvertTo-Json -Compress))
 '@
 
-    Invoke-ClaimsChild $body @{rules='21';dotnet=(Join-Path $scriptsRoot 'missing\dotnet.exe')}|Out-Null
-    $waiting=@(& $spooled).Count
+    $result=Invoke-ClaimsChild $body @{rules='21';rulesRoot=$script:claimsRules}
+    $waiting=@(& $spooled)
     & $ingest
-    Note 'spoolHostMissing' ([ordered]@{waiting=$waiting;stored=(& $count 21);left=@(& $spooled).Count})
-    Assert ($waiting -eq 1 -and (& $count 21) -eq 1 -and @(& $spooled).Count -eq 0) 'A script''s record waits in the spool when the app''s log writer cannot start, and the writer''s next run stores it once'
+    Note 'spoolWaits' ([ordered]@{warnings=$result.warnings;waiting=$waiting;stored=(& $count 21);left=@(& $spooled).Count})
+    Assert (@($result.warnings).Count -eq 0 -and $waiting.Count -eq 1 -and $waiting[0] -match '\\[0-9a-f]{8}\.r$' -and (& $count 21) -eq 1 -and @(& $spooled).Count -eq 0) 'A script saves its record in the spool and returns without starting the app''s log writer, and the writer''s next run stores it once'
 
-    $stall=Join-Path (Split-Path $scriptsRoot -Parent) 'bin\optimizer\stall-input.request'
-    [IO.File]::WriteAllText($stall,'')
+    $claimed=Join-Path $logs 'aaaaaaaa.t'
+    [IO.File]::WriteAllText($claimed,'planted')
+    $other=& $seed 'bbbbbbbb.r' 82
     try {
-        $child=Start-ClaimsChild $body @{rules='22'}
-        $returned=$child.job.TryFinish(60000)
-        if(-not $returned){try {$child.job.Stop('The script waited on a log writer that never read its request.')} catch {}}
-    } finally {[IO.File]::Delete($stall)}
-    $waiting=@(& $spooled).Count
-    & $ingest
-    Note 'spoolHostStalled' ([ordered]@{returned=$returned;waiting=$waiting;stored=(& $count 22)})
-    Assert ($returned -and $waiting -eq 1 -and (& $count 22) -eq 1) 'A script returns within its time limit when the app''s log writer never reads the request, and the record waits in the spool until the writer stores it'
+        $result=Invoke-ClaimsChild $body @{rules='81';rulesRoot=$script:claimsRules;names='aaaaaaaa,bbbbbbbb,cccccccc'}
+        $drawn=Join-Path $logs 'cccccccc.r'
+        $kept=[IO.File]::ReadAllText($claimed) -ceq 'planted' -and [IO.File]::ReadAllText($other) -ceq (& $line 82) -and -not (Test-Path -LiteralPath (Join-Path $logs 'bbbbbbbb.t'))
+        $saved=(Test-Path -LiteralPath $drawn) -and [IO.File]::ReadAllText($drawn).Substring(29) -ceq (& $text 81)
+        & $ingest
+        Note 'spoolNameTaken' ([ordered]@{warnings=$result.warnings;kept=$kept;saved=$saved;stored=(& $count 81);other=(& $count 82)})
+        Assert (@($result.warnings).Count -eq 0 -and $kept -and $saved -and (& $count 81) -eq 1 -and (& $count 82) -eq 1 -and @(& $spooled).Count -eq 0) 'A script that draws spool names already taken draws again, keeps the files that hold them, and its record is stored once'
+        [IO.File]::Delete($claimed)
+        [IO.File]::WriteAllText($claimed,'planted')
+        $result=Invoke-ClaimsChild $body @{rules='83';rulesRoot=$script:claimsRules;names='aaaaaaaa'}
+        Note 'spoolNamesSpent' ([ordered]@{warnings=$result.warnings;left=@(& $spooled).Count})
+        Assert ((@($result.warnings) -join "`n") -ceq 'The governor record was not saved: Every spool name drawn for the governor record was taken.' -and @(& $spooled).Count -eq 0 -and [IO.File]::ReadAllText($claimed) -ceq 'planted') 'A script that finds every spool name it draws taken says so, returns, and leaves the existing files alone'
+    } finally {[IO.File]::Delete($claimed)}
 
-    $folder=Get-Item -LiteralPath $spool
+    $folder=Get-Item -LiteralPath $logs
     $rights=$folder.GetAccessControl()
     $open=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow')
     $rights.AddAccessRule($open);$folder.SetAccessControl($rights)
+    $planted=$null
     try {
-        Invoke-ClaimsChild $body @{rules='23'}|Out-Null
-        $written=@(& $spooled).Count
-        Assert ($written -eq 0 -and (& $count 23) -eq 0) 'A script writes nothing into a spool folder a standard user can change'
-        $planted=& $seed (& $name '00' 'a') 24
-        & $ingest
-        Assert ((& $count 24) -eq 0 -and (Test-Path -LiteralPath $planted)) 'The app''s log writer takes nothing from a spool folder a standard user can change'
+        $planted=& $seed 'aaaaaaaa.r' 24
+        try {& $ingest} catch {}
+        Assert ((& $count 24) -eq 0 -and (Test-Path -LiteralPath $planted) -and [IO.File]::ReadAllText($planted) -ceq (& $line 24)) 'The app''s log writer takes nothing from a log folder a standard user can change and leaves the file there'
     } finally {
         [void]$rights.RemoveAccessRule($open);$folder.SetAccessControl($rights)
-        foreach($file in @(& $spooled)){[IO.File]::Delete($file)}
+        if($planted){[IO.File]::Delete($planted)}
     }
 
-    $stops=[ordered]@{taken='after it marked the record as being stored';torn='partway through storing the record';stored='after it stored the record and before it removed it from the spool'}
+    $request=Join-Path $logs 'spool-stop.request'
+    $stops=[ordered]@{'taken:0'='after it marked the record as being stored';'torn:0'='before it stored any byte';'torn:1'='after one byte of the record';'torn:-2'='after the record and before its line ending';'torn:-1'='between the two characters of the line ending';'torn:len'='after the whole line, before it was flushed';'stored:0'='after it stored the record and before it removed it from the spool'}
     $rules=30
-    foreach($step in $stops.Keys){
+    foreach($stop in $stops.Keys){
         $rules++
-        & $seed (& $name '00' 'b') $rules|Out-Null
-        $request=Join-Path $logs 'spool-stop.request'
-        [IO.File]::WriteAllText($request,$step)
+        Invoke-ClaimsChild $body @{rules=[string]$rules;rulesRoot=$script:claimsRules}|Out-Null
+        $length=[Text.Encoding]::UTF8.GetByteCount([IO.File]::ReadAllText(@(& $spooled)[0]))+2
+        $step,$at=$stop -split ':'
+        $bytes=if($at -ceq 'len'){$length}elseif([int]$at -lt 0){$length+[int]$at}else{[int]$at}
+        [IO.File]::WriteAllText($request,$step+':'+$bytes)
         try {& $ingest} catch {}
         $stopped=-not (Test-Path -LiteralPath $request)
         & $ingest
-        Note ('spoolStopped'+$step) ([ordered]@{stopped=$stopped;stored=(& $count $rules);left=@(& $spooled).Count})
-        Assert ($stopped -and (& $count $rules) -eq 1 -and @(& $spooled).Count -eq 0) ('A log writer stopped '+$stops[$step]+' leaves exactly one copy once a writer runs again')
+        Note ('spoolStopped '+$stop) ([ordered]@{bytes=$bytes;length=$length;stopped=$stopped;stored=(& $count $rules);left=@(& $spooled).Count})
+        Assert ($stopped -and (& $count $rules) -eq 1 -and @(& $spooled).Count -eq 0) ('A log writer stopped '+$stops[$stop]+' leaves exactly one copy once a writer runs again')
     }
 
-    & $seed (& $name '00' 'c') 41|Out-Null
-    & $seed (& $name '00' 'd') 41|Out-Null
+    $children=@(foreach($index in 1,2){Start-ClaimsChild $body @{rules='41';rulesRoot=$script:claimsRules}})
+    foreach($child in $children){Wait-ClaimsChild $child|Out-Null}
+    $waiting=@(& $spooled).Count
     & $ingest
-    Assert ((& $count 41) -eq 2 -and @(& $spooled).Count -eq 0) 'Two scripts that spool the same record at the same moment leave two records'
+    Note 'spoolTwoScripts' ([ordered]@{waiting=$waiting;stored=(& $count 41)})
+    Assert ($waiting -eq 2 -and (& $count 41) -eq 2 -and @(& $spooled).Count -eq 0) 'Two scripts that spool the same record at the same moment leave two records'
 
-    $held=& $seed (& $name '00' 'e') 51
+    $held=& $seed 'eeeeeeee.r' 51
     $busy=Join-Path $logs 'write-busy.signal'
     if(Test-Path -LiteralPath $busy){[IO.File]::Delete($busy)}
     $reader=[IO.FileStream]::new($held,'Open','Read','Read')
@@ -618,8 +618,8 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
     Note 'spoolHeld' $whileHeld
     Assert ($whileHeld.own -eq 1 -and $whileHeld.spooled -eq 0 -and -not $whileHeld.busy -and (& $count 51) -eq 1 -and @(& $spooled).Count -eq 0) 'A log writer stores its own record without waiting while a report reads a spooled record, and stores that record once the report closes it'
 
-    $taking=& $seed (& $name '09' 'f' ('.'+([IO.FileInfo]::new($log)).Length+'.taking')) 61
-    & $seed (& $name '01' 'g') 61|Out-Null
+    $taking=& $seed ('ffffffff.'+([IO.FileInfo]::new($log)).Length+'.taking') 61
+    & $seed 'gggggggg.r' 61|Out-Null
     $reader=[IO.FileStream]::new($taking,'Open','Read','Read')
     try {& $ingest;$whileHeld=(& $count 61)} finally {$reader.Dispose()}
     & $ingest
@@ -630,11 +630,33 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
     [IO.File]::WriteAllText($log+'.1',"previous`r`n")
     $at=([IO.FileInfo]::new($log)).Length
     [IO.File]::AppendAllText($log,(& $line 71)+"`r`n")
-    $taking=& $seed (& $name '00' 'h' ('.'+$at+'.taking')) 71
+    $taking=& $seed ('hhhhhhhh.'+$at+'.taking') 71
     $reader=[IO.FileStream]::new($taking,'Open','Read','Read')
     try {Core 'governor-log-write' @{message=(& $line 72)} $script:claimsRules|Out-Null} finally {$reader.Dispose()}
     $kept=[IO.File]::ReadAllText($log+'.1') -ceq "previous`r`n"
     & $ingest
     Note 'spoolHeldRotation' ([ordered]@{previousKept=$kept;left=@(& $spooled).Count})
     Assert $kept 'A full governor log is not moved aside while a report reads a spooled record whose store is unconfirmed'
+
+    $quote={param($Value) "'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value)+"'"}
+    $constrained=Join-Path $script:scenarioRoot ('constrained-'+[Guid]::NewGuid().ToString('N')+'.ps1')
+    [IO.File]::WriteAllText($constrained,("`$ErrorActionPreference='Stop'`r`n`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'`r`n. "+(& $quote (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1'))+"`r`nWrite-RooIndustriesGovernorOwnershipLog "+(& $quote $script:claimsRules)+" 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=91;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})`r`n`$ExecutionContext.SessionState.LanguageMode`r`n"),[Text.UTF8Encoding]::new($true))
+    $output=@(& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $constrained|ForEach-Object {[string]$_})
+    $exit=$LASTEXITCODE
+    $waiting=@(& $spooled).Count
+    & $ingest
+    Note 'spoolConstrained' ([ordered]@{exit=$exit;output=$output;waiting=$waiting;stored=(& $count 91)})
+    Assert ($exit -eq 0 -and ($output -join "`n") -ceq 'ConstrainedLanguage' -and $waiting -eq 1 -and (& $count 91) -eq 1 -and @(& $spooled).Count -eq 0) 'A script in Constrained Language saves its record in the spool with no error, and the app''s log writer stores it once'
+
+    $deep=$script:claimsData
+    if($deep.Length -ge 226){throw 'The claims fixture folder leaves no room for the long-path record.'}
+    while($deep.Length -lt 227){$rest=226-$deep.Length;$deep+='\'+('p'*$(if($rest -le 200){$rest}else{100}))}
+    $longRoot=$deep+'\process-rules'
+    if(($longRoot+'\logs\governor.log').Length -ne 259){throw 'The long-path fixture does not match the longest governor log path.'}
+    [IO.Directory]::CreateDirectory($longRoot)|Out-Null
+    $result=Invoke-ClaimsChild $body @{rules='95';rulesRoot=$longRoot}
+    $waiting=@(& $spooled (Join-Path $longRoot 'logs'))
+    Core 'governor-log-write' @{} $longRoot|Out-Null
+    Note 'spoolLongPath' ([ordered]@{warnings=$result.warnings;waiting=$waiting;stored=(& $count 95 (Join-Path $longRoot 'logs'))})
+    Assert (@($result.warnings).Count -eq 0 -and $waiting.Count -eq 1 -and (& $count 95 (Join-Path $longRoot 'logs')) -eq 1 -and @(& $spooled (Join-Path $longRoot 'logs')).Count -eq 0) 'A script saves its record in the spool when the governor log path is as long as Windows PowerShell allows, and the app''s log writer stores it once'
 }
