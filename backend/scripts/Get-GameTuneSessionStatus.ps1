@@ -61,7 +61,10 @@ try {
     foreach ($record in @($sessions | Sort-Object started -Descending)) {
         $before = [string](Get-RooIndustriesPropertyValue $record.data 'sessionStatus' '')
         $restorable = [bool](Get-RooIndustriesPropertyValue $record.data 'restorable' $false)
-        if ($RecoverInterrupted) { $record.data = Repair-RooIndustriesInterruptedGameTuneSession $record.data $record.path }
+        if ($RecoverInterrupted) {
+            try { $record.data = Repair-RooIndustriesInterruptedGameTuneSession $record.data $record.path }
+            catch { if ($null -ne $selectedId) { throw }; $scanErrors.Add((New-RooIndustriesIssue 'GAME_TUNE_STATUS_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $record.path $false 'Check the saved session before restoring.' $null)) | Out-Null; $sessions.Remove($record) | Out-Null; continue }
+        }
         if ($before -ne [string]$record.data.sessionStatus -or $restorable -ne [bool]$record.data.restorable) { $recoveryPerformed = $true }
     }
     $selected = $sessions | Sort-Object @{ Expression = {

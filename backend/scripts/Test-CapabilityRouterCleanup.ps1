@@ -606,6 +606,11 @@ exit 0
     }
 
     Add-Check ((Get-Content -LiteralPath $outsideSentinel -Raw).Trim() -eq 'outside payload') 'Outside sentinel is intact before cleanup fixture apply' 'Outside sentinel changed before cleanup fixture apply'
+    $earlierRollbackBytes = [System.IO.File]::ReadAllBytes($rollbackManifestPath)
+    $occupiedApplyResult = Invoke-Router @('-CapabilityId', 'cleanup-uninstall.cleanup-deletion-plan', '-Action', 'apply', '-ConfirmApply', '-FixtureRoot', $cleanupRoot, '-UtilitiesRoot', $utilitiesRoot)
+    Add-Check ($occupiedApplyResult.exitCode -ne 0) 'Cleanup apply over an earlier rollback record is refused' 'Cleanup apply over an earlier rollback record was not refused'
+    Add-Check ((Test-Path -LiteralPath $folderTarget) -and (Test-Path -LiteralPath $fileTarget)) 'Refused cleanup apply kept both fixture targets' 'Refused cleanup apply removed a fixture target'
+    Add-Check ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($rollbackManifestPath)) -ceq [Convert]::ToBase64String($earlierRollbackBytes)) 'Refused cleanup apply kept the earlier rollback record byte for byte' 'Refused cleanup apply changed the earlier rollback record'
     Remove-Item -LiteralPath $rollbackManifestPath -Force
 
     $cleanupApplyResult = Invoke-Router @('-CapabilityId', 'cleanup-uninstall.cleanup-deletion-plan', '-Action', 'apply', '-ConfirmApply', '-FixtureRoot', $cleanupRoot, '-UtilitiesRoot', $utilitiesRoot)
