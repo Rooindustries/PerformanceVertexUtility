@@ -28,7 +28,7 @@ $pages='Home','Games','Remove apps','Graphics drivers','Memory','Windows tweaks'
 $goldKeys='SystemAccentColor','SystemAccentColorLight1','SystemAccentColorLight2','SystemAccentColorLight3','SystemAccentColorDark1','SystemAccentColorDark2','SystemAccentColorDark3'
 $themes=@([ordered]@{id='roo-industries-blue';name='Blue';short='blue'},[ordered]@{id='black-gold';name='Blackout Gold';short='gold'})
 $keysFile=Join-Path $evidence 'theme-keys.tsv';$script:keysSeen=0
-$script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$settingsBytes=$null;$settingsTouched=$false;$pickId=$null
+$script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$settingsBytes=$null;$settingsTouched=$false;$pickId=$null;$failureRecord=$null
 $switches=[Collections.Generic.List[object]]::new();$operations=$null;$operationsBefore=$null;$pointerBytes=$null;$fixturePath=$null;$applied=$null;$review=$null;$video=$null;$opsReport=$null
 
 function Say([string]$text){[Console]::Out.WriteLine($text)}
@@ -230,7 +230,7 @@ try{
   $short=($shot.pass -split '-')[1];$fresh=@($shots|Where-Object {$_.pass -eq 'fresh-'+$short -and $_.page -eq $shot.page})[0];$foreign=if($short -eq 'gold'){'blue'}else{'gold'}
   Check ('No '+$foreign+' accent left on '+$shot.page+' after '+$shot.pass) ($fresh -and $shot[$foreign] -le $fresh[$foreign]+200) @{switched=$shot[$foreign];fresh=$(if($fresh){$fresh[$foreign]})}
  }
-}catch{$failure=Scrub ($_|Out-String);Say ('ERROR '+$failure)}
+}catch{$failure=Scrub ($_|Out-String);Say ('ERROR '+$failure);$failureRecord=$_}
 finally{
  $cleanup=[Collections.Generic.List[string]]::new()
  if($recorder){try{$recorder.Dispose();$video=[ordered]@{folder='video-frames';frames=$recorder.Count;wallSeconds=$recorder.Seconds;fps=15}}catch{$cleanup.Add($_.Exception.Message)}}
@@ -239,8 +239,8 @@ finally{
  try{if($null -ne $operationsBefore){$opsReport=CleanOperations;if($opsReport.kept.Count){$cleanup.Add('Operations: kept what this run could not prove it made: '+($opsReport.kept -join ', '))}}}catch{$cleanup.Add('Operations: '+$_.Exception.Message)}
  try{if($settingsTouched){$path=Get-HarnessLongPath $settingsPath;if($settingsBytes){[IO.File]::WriteAllBytes($path,$settingsBytes)}elseif([IO.File]::Exists($path)){[IO.File]::Delete($path)}}}catch{$cleanup.Add('Settings: '+$_.Exception.Message)}
  $passed=-not$failure -and -not$cleanup.Count -and $checks.Count -and -not@($checks|Where-Object {-not$_.passed}).Count
- $late=$null
- try{Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;operations=$opsReport;failure=$failure;cleanupErrors=$cleanup})|Out-Null}catch{if($passed){$late=$_};$passed=$false}
- try{$passed=(Complete-HarnessInvocation $(if($passed){'pass'}else{'fail'}) -Cleanup) -eq 'pass'}catch{if($passed){$late=$_};$passed=$false}
- Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($passed){'pass'}else{'fail'});evidence=$evidence;checks=$checks.Count;failed=@($checks|Where-Object {-not$_.passed}).Count}|Out-Null;if($late){throw $late}
+ Invoke-HarnessFinish $failureRecord @(
+  {param($f) if((Complete-HarnessInvocation $(if($passed -and -not$f){'pass'}else{'fail'}) -Cleanup) -ne 'pass'){$script:passed=$false}},
+  {param($f) Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed -and -not$f){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;operations=$opsReport;failure=$(if($script:failure){$script:failure}elseif($f){Scrub ($f|Out-String)});cleanupErrors=$cleanup})|Out-Null},
+  {param($f) Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($passed -and -not$f){'pass'}else{'fail'});evidence=$evidence;checks=$checks.Count;failed=@($checks|Where-Object {-not$_.passed}).Count}|Out-Null})
 }

@@ -233,11 +233,11 @@ try{
  if($script:window){try{Raise $false}catch{}}
  try{CloseApp}catch{Check ('Cleanup error: '+$_.Exception.Message) $false $_.ScriptStackTrace}
  Remove-Item -LiteralPath $flag -ErrorAction SilentlyContinue
- $failed=@($checks|Where-Object {-not$_.passed}).Count;$late=$null
- try{[IO.File]::WriteAllText((Join-Path $out 'results.json'),(ConvertTo-Json @{label=$Label;checks=$checks;failed=$failed} -Depth 8),[Text.UTF8Encoding]::new($false))}catch{if(-not$failed){$late=$_}}
- try{Compress-Archive -Path (Join-Path $out '*') -DestinationPath (Join-Path $OutRoot ($Label+'.zip'))}catch{if(-not$failed -and -not$late){$late=$_}}
+ $failed=@($checks|Where-Object {-not$_.passed}).Count;$failure=$null
  Write-Output ('Completed '+$checks.Count+' checks, '+$failed+' failed.')
- try{Complete-HarnessInvocation $(if($failed -or $late){'fail'}else{'pass'}) -Cleanup|Out-Null}catch{if(-not$failed -and -not$late){$late=$_}}
- if($late){throw $late}
+ if($failed){$failure=[Management.Automation.ErrorRecord]::new([Exception]::new([string]$failed+' update banner checks failed.'),'UpdateBannerChecks','NotSpecified',$null)}
+ Invoke-HarnessFinish $failure @(
+  {param($f) if((Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup) -ne 'pass' -and -not$f){throw 'The harness invocation completed as fail.'}},
+  {param($f) [IO.File]::WriteAllText((Join-Path $out 'results.json'),(ConvertTo-Json @{label=$Label;status=$(if($f){'fail'}else{'pass'});error=$(if($f){$f.Exception.Message});checks=$checks;failed=$failed} -Depth 8),[Text.UTF8Encoding]::new($false))},
+  {Compress-Archive -Path (Join-Path $out '*') -DestinationPath (Join-Path $OutRoot ($Label+'.zip'))})
 }
-if($failed){throw ([string]$failed+' update banner checks failed.')}

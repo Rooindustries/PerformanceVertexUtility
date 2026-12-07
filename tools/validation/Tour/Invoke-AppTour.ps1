@@ -72,10 +72,11 @@ function Action([string]$Kind,[string]$Selector,$Element=$null,[double]$Value=0)
  }
  if($target.Current.ProcessId -ne $script:window.Current.ProcessId -or -not(Test-OwnedDescendant ([int]$target.Current.ProcessId))){throw 'Target is not owned by this app'}
  $ready=[Diagnostics.Stopwatch]::StartNew()
- if($target.Current.IsOffscreen -or -not$target.Current.IsEnabled){try{WaitFor {-not$target.Current.IsOffscreen -and $target.Current.IsEnabled} 30 ('allowed target ready: '+$Kind+' '+$Selector)|Out-Null}catch{Write-HarnessResult $directory 'refused-action.json' @{timeUtc=[DateTime]::UtcNow.ToString('o');kind=$Kind;selector=$Selector;id=$target.Current.AutomationId;name=$target.Current.Name;pattern=$patternName;enabled=$target.Current.IsEnabled;offscreen=$target.Current.IsOffscreen;mouseClick=$false;invoked=$false;result='refused';reason=$_.Exception.Message}|Out-Null;throw}}
+ if($target.Current.IsOffscreen -or -not$target.Current.IsEnabled){try{WaitFor {-not$target.Current.IsOffscreen -and $target.Current.IsEnabled} 30 ('allowed target ready: '+$Kind+' '+$Selector)|Out-Null}catch{Invoke-HarnessFinish $_ @({param($f) Write-HarnessResult $directory 'refused-action.json' @{timeUtc=[DateTime]::UtcNow.ToString('o');kind=$Kind;selector=$Selector;id=$target.Current.AutomationId;name=$target.Current.Name;pattern=$patternName;enabled=$target.Current.IsEnabled;offscreen=$target.Current.IsOffscreen;mouseClick=$false;invoked=$false;result='refused';reason=$f.Exception.Message}|Out-Null})}}
  $ready.Stop()
  $bounds=$target.Current.BoundingRectangle
  $record=@{timeUtc=[DateTime]::UtcNow.ToString('o');kind=$Kind;selector=$Selector;id=$target.Current.AutomationId;name=$target.Current.Name;parentId=$parent.Current.AutomationId;parentName=$parent.Current.Name;parentRuntimeId=($parent.GetRuntimeId() -join ',');runtimeId=($target.GetRuntimeId() -join ',');pattern=$patternName;readyWaitSeconds=$ready.Elapsed.TotalSeconds;bounds=$bounds.ToString();mouseClick=$false;result='failed'}
+ $actionError=$null
  try{
   [RooIndustriesTour.Desktop]::Move([int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2))
   $record.cursor=[RooIndustriesTour.Desktop]::Position()
@@ -87,9 +88,9 @@ function Action([string]$Kind,[string]$Selector,$Element=$null,[double]$Value=0)
    'ScrollPattern.SetScrollPercent' {$p=$target.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern);$from=$p.Current.VerticalScrollPercent;$record.before=$from;$record.requested=$Value;for($i=1;$i -le 12;$i++){$p.SetScrollPercent(-1,($from+($Value-$from)*$i/12));Start-Sleep -Milliseconds 80};$record.after=$p.Current.VerticalScrollPercent}
   }
   $record.result='success'
- }catch{$record.error=$_.Exception.Message;throw}finally{
+ }catch{$record.error=$_.Exception.Message;$actionError=$_}finally{
   $script:actions.Add($record)
-  Write-HarnessResult $directory 'action.json' $record|Out-Null
+  Invoke-HarnessFinish $actionError @({Write-HarnessResult $directory 'action.json' $record|Out-Null})
  }
  Start-Sleep -Milliseconds 250
 }
@@ -148,7 +149,7 @@ function CapturePass([string]$value){
   else{CapturePage $slug;if($name -eq 'Tools'){Action firmware 'OpenFirmware';Start-Sleep -Seconds 3;CapturePage 'bios';Action back ([string][char]0x2190+' Tools');Start-Sleep -Seconds 2}}
  }
 }
-$status='fail';$tourMovie=$null
+$status='fail';$tourMovie=$null;$failure=$null
 try{
  $display=(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1').DisplayVersion
  if($display -cne $ExpectedVersion -or (Get-HarnessItem $exe).VersionInfo.ProductVersion.TrimEnd(' ') -cne $ExpectedVersion){throw 'Candidate version differs after install'}
@@ -158,20 +159,18 @@ try{
  $tourFrames=Join-Path $directory 'tour-frames';New-HarnessDirectory $tourFrames 'tour-video-frames'|Out-Null;$script:recorder=[RooIndustriesTour.Recorder]::new((Get-HarnessLongPath $tourFrames));AttachWindow $win;Nav Settings
  $originalSimple=(FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On
  $originalTheme=(FindId 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name
+ $captureError=$null
  try{foreach($requestedPass in $Passes){Simple ($requestedPass -eq 'A');if($requestedPass -eq 'C'){Theme 'Blackout Gold'};CapturePass $requestedPass}}
- finally{Theme $originalTheme;Simple $originalSimple}
+ catch{$captureError=$_}finally{Invoke-HarnessFinish $captureError @({Theme $originalTheme},{Simple $originalSimple})}
  $script:recorder.Dispose();$tourMovie=@{folder=$tourFrames;frames=$script:recorder.Count;skippedTicks=$script:recorder.Skipped;wallSeconds=$script:recorder.Seconds;fps=15};$script:recorder=$null
  $script:missing.Add(@{state='BIOS inventory/session states';reason='Loading a firmware package/session, review or restart is outside the read-only tour.'})
  $script:missing.Add(@{state='Operation-dependent dialogs and results';reason='Apply, restore, remove, restart, download, report submission and tweak/game/process setting controls are forbidden.'})
  $actionsPath=Write-HarnessResult $directory 'actions.json' @{actions=@($script:actions)}
  $receipt=@{status='pass';nonce=$nonce;passes=$Passes;version=$display;originalTheme=$originalTheme;originalSimple=$originalSimple;appearanceRestored=$true;app=$script:app.Identity;screens=@($script:shots);actions=@($script:actions);actionLog=@{path=$actionsPath;sha256=Get-HarnessFileSha256 $actionsPath};notCaptured=@($script:missing);movies=@{tour=$tourMovie}}
  $status='pass'
-}finally{
- $cleanupError=$null;$passed=$status -eq 'pass'
- if($script:recorder){try{$script:recorder.Dispose();$tourMovie=@{folder=$tourFrames;frames=$script:recorder.Count;skippedTicks=$script:recorder.Skipped;wallSeconds=$script:recorder.Seconds;fps=15}}catch{$cleanupError=$_;$status='fail'};$script:recorder=$null}
- try{Receive-ProcessTrace -Drain;foreach($entry in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce})){if(Get-Process -Id $entry.identity.processId -ErrorAction SilentlyContinue){Test-OwnedDescendant ([int]$entry.identity.processId)|Out-Null}}}catch{if(-not$cleanupError){$cleanupError=$_};$status='fail'}
- if($status -eq 'pass'){try{Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}catch{$cleanupError=$_;$status='fail'}}
- if($status -ne 'pass'){try{Write-HarnessResult $OutRoot 'failure.json' @{status='fail';version=$display;originalTheme=$originalTheme;originalSimple=$originalSimple;screens=@($script:shots);actions=@($script:actions);notCaptured=@($script:missing);movies=@{tour=$tourMovie}}|Out-Null}catch{if(-not$cleanupError){$cleanupError=$_}}}
- try{Complete-HarnessInvocation $status -Cleanup|Out-Null}catch{if(-not$cleanupError){$cleanupError=$_}}
- if($cleanupError -and $passed){throw $cleanupError}
-}
+}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @(
+ {if($script:recorder){$r=$script:recorder;$script:recorder=$null;$r.Dispose();$script:tourMovie=@{folder=$tourFrames;frames=$r.Count;skippedTicks=$r.Skipped;wallSeconds=$r.Seconds;fps=15}}},
+ {Receive-ProcessTrace -Drain;foreach($entry in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce})){if(Get-Process -Id $entry.identity.processId -ErrorAction SilentlyContinue){Test-OwnedDescendant ([int]$entry.identity.processId)|Out-Null}}},
+ {param($f) if((Complete-HarnessInvocation $(if($f -or $status -ne 'pass'){'fail'}else{'pass'}) -Cleanup) -ne 'pass' -and -not$f -and $status -eq 'pass'){throw 'The harness invocation completed as fail.'}},
+ {param($f) if(-not$f -and $status -eq 'pass'){Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}},
+ {param($f) if($f -or $status -ne 'pass'){Write-HarnessResult $OutRoot 'failure.json' @{status='fail';version=$display;originalTheme=$originalTheme;originalSimple=$originalSimple;screens=@($script:shots);actions=@($script:actions);notCaptured=@($script:missing);movies=@{tour=$tourMovie}}|Out-Null}})}
