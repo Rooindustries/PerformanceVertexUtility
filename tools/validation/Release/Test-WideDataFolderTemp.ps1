@@ -234,11 +234,11 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
 }catch{
     Check $false 'The check ran to the end' $_.Exception.Message
 }finally{
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)
-    if($claimed){Clear-Shared}
-    if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
-    if(Test-Path -LiteralPath $task){Remove-Item -LiteralPath $task -Recurse -Force}
+    try{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}catch{Check $false 'The check removed its scheduled task' $_.Exception.Message}
+    try{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)}catch{Check $false 'The check removed its registry key' $_.Exception.Message}
+    try{if($claimed){Clear-Shared}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
+    try{if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
+    try{if(Test-Path -LiteralPath $task){Remove-Item -LiteralPath $task -Recurse -Force}}catch{Check $false 'The check removed its task folder' $_.Exception.Message}
     $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){'scheduled task'}))|Where-Object {$_}
     Check (-not $left.Count) 'The check removed its data folder, registry key, scheduled task and shared folder' ($left -join ', ')
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8

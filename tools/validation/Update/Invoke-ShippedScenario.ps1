@@ -668,11 +668,11 @@ try{
  foreach($fixture in $script:fixtures){try{Stop-HarnessProcess $fixture}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
  try{StopApp}catch{$script:cleanupErrors.Add($_.Exception.Message)}
  if($script:governorStarted -and (Test-HarnessPath $hostExe)){
-  try{Governor 'Pause'|Out-Null;WaitFor {-not(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 40 'owned governor stops'|Out-Null}catch{$script:cleanupErrors.Add($_.Exception.Message);Save 'governor-cleanup-error.json' @{error=$_.Exception.Message}}
+  try{Governor 'Pause'|Out-Null;WaitFor {-not(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 40 'owned governor stops'|Out-Null}catch{$script:cleanupErrors.Add($_.Exception.Message);try{Save 'governor-cleanup-error.json' @{error=$_.Exception.Message}}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
  }
  foreach($process in @($script:setupReceipts)+@($script:extraProcesses)){try{Stop-HarnessProcess $process}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
  if($Part -eq 'p5' -and $script:freshP5Installed){try{RestoreFreshP5Installation}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
- Save 'process-starts.json' @(ProcessStarts)
+ try{Save 'process-starts.json' @(ProcessStarts)}catch{$script:cleanupErrors.Add($_.Exception.Message)}
  if($script:defender){
   try{
    $defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender
