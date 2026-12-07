@@ -46,17 +46,30 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
     $Failures[($failure|ConvertTo-Json -Compress)]=$failure
 }
 
-function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
-    $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
-    if(-not (Test-Path -LiteralPath $root -PathType Container)){return}
+function Write-RooIndustriesGovernorOwnershipLog([string]$Root,[string]$Kind,$Record) {
     try {
-        $spool=$root+'\logs\s'
+        if(-not (Test-Path -LiteralPath $Root -PathType Container)){return}
+        $spool=$Root+'\logs'
         New-Item -ItemType Directory -Path $spool -Force|Out-Null
-        $name=((New-Guid).Guid -split '-')[0]
-        New-Item -ItemType File -Path ($spool+'\'+$name+'.t') -ErrorAction Stop|Out-Null
-        Set-Content -LiteralPath ($spool+'\'+$name+'.t') -Value (('{0:o}' -f [DateTime]::UtcNow)+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)) -NoNewline -Encoding UTF8 -ErrorAction Stop
-        Rename-Item -LiteralPath ($spool+'\'+$name+'.t') -NewName ($name+'.r') -ErrorAction Stop
-    } catch {Write-Verbose $_.Exception.Message}
+        $temp=$null
+        for($try=0;$try -lt 8;$try++){
+            $name=((New-Guid).Guid -split '-')[0]
+            $target=$null
+            try {
+                if(-not $temp){
+                    $target=$spool+'\'+$name+'.t'
+                    New-Item -ItemType File -Path $target -ErrorAction Stop|Out-Null
+                    $temp=$target
+                    $target=$null
+                    Set-Content -LiteralPath $temp -Value (('{0:o}' -f [DateTime]::UtcNow)+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)) -NoNewline -Encoding UTF8 -ErrorAction Stop
+                }
+                $target=$spool+'\'+$name+'.r'
+                Rename-Item -LiteralPath $temp -NewName ($name+'.r') -ErrorAction Stop
+                return
+            } catch {if(-not $target -or -not (Test-Path -LiteralPath $target)){throw}}
+        }
+        throw 'Every spool name drawn for the governor record was taken.'
+    } catch {Write-Warning ('The governor record was not saved: '+$_.Exception.Message)}
 }
 
 function Read-RooIndustriesGovernorJson {
@@ -299,13 +312,13 @@ function Get-RooIndustriesGovernorOwnership {
             $record.previewFailures=@($unknownFailures.Values)
             $record.ruleFiles=$unreadable
             $record.ruleFileFailures=@($unreadableFailures.Values)
-            Write-RooIndustriesGovernorOwnershipLog 'Could not read the saved rules' $record}
+            Write-RooIndustriesGovernorOwnershipLog $root 'Could not read the saved rules' $record}
     }
     if($damaged -gt 0){
         $sinceDamaged=([DateTime]::UtcNow-$script:RooIndustriesGovernorDamagedLoggedAtUtc).TotalSeconds
         if($sinceDamaged -lt 0 -or $sinceDamaged -ge 60){
             $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow
-            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})}
+            Write-RooIndustriesGovernorOwnershipLog $root 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})}
     }
     if($failed){return $ownership}
     $script:RooIndustriesGovernorOwnership=$ownership

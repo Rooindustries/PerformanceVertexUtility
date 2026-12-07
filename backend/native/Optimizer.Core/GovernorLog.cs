@@ -239,8 +239,7 @@ public static class GovernorLog
                 {
                     using var log = Open(path);
                     if (log is null) return;
-                    var entries = Entries(folder, out var spool) ?? [];
-                    using var pinnedSpool = spool;
+                    var entries = Entries(folder) ?? [];
                     var held = false;
                     foreach (var entry in entries.Where(entry => entry.EndsWith(".taking", StringComparison.Ordinal))) held |= Take(log, entry) is null;
                     if (!written && log.Length > Limit && !held && Rotated(log, path)) continue;
@@ -286,22 +285,14 @@ public static class GovernorLog
 
     private static bool Checked(SafeFileHandle file, string path) => NativeFiles.Info(file).Links == 1 && PolicyRootSecurity.AdministratorOnlyEntry(file, path, false);
 
-    private static string[]? Entries(string logs, out SafeFileHandle? pinned)
+    private static string[]? Entries(string logs)
     {
-        var spool = Path.Combine(logs, "s");
-        pinned = null;
         try
         {
-            if (NativeFiles.Probe(spool) == NativeFiles.Presence.Missing) return [];
-            pinned = NativeFiles.PinDirectory(spool);
-            if (PolicyRootSecurity.AdministratorOnlyEntry(pinned, spool, true))
-                return Directory.GetFiles(spool).Where(entry => entry.EndsWith(".taking", StringComparison.Ordinal) || entry.EndsWith(".r", StringComparison.Ordinal))
-                    .Order(StringComparer.Ordinal).ToArray();
+            return Directory.GetFiles(logs).Where(entry => entry.EndsWith(".taking", StringComparison.Ordinal) || entry.EndsWith(".r", StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal).ToArray();
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        pinned?.Dispose();
-        pinned = null;
-        return null;
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static bool? Take(FileStream log, string path)
@@ -394,8 +385,7 @@ public static class GovernorLog
                 for (var vanished = true; vanished;)
                 {
                     vanished = false;
-                    var entries = Entries(logFolder, out var spool) ?? throw new UnauthorizedAccessException("The governor log spool is not trusted.");
-                    using var pinned = spool;
+                    var entries = Entries(logFolder) ?? throw new UnauthorizedAccessException("The governor log folder could not be listed.");
                     foreach (var entry in entries.Where(entry => !_held.Any(held => held.Name == Path.GetFileName(entry).Split('.')[0])))
                     {
                         SafeFileHandle? file = null;
@@ -443,7 +433,8 @@ public static class GovernorLog
         if (File.Exists(pause) && int.TryParse(File.ReadAllText(pause), out var held) && held > 0)
         {
             File.Delete(pause);
-            Thread.Sleep(Math.Min(held, 60000));
+            var busy = Path.Combine(Path.GetDirectoryName(path)!, "write-busy.signal");
+            for (var clock = Stopwatch.StartNew(); !File.Exists(busy) && clock.ElapsedMilliseconds < Math.Min(held, 60000);) Thread.Sleep(10);
         }
 #endif
         try
