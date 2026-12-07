@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Invoke-NvidiaNipExecutor.ps1 b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+index 48af554f9..698f99893 100644
+--- a/backend/scripts/Invoke-NvidiaNipExecutor.ps1
++++ b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+@@ -103,7 +103,7 @@ try {
+     if ($Operation -eq 'Restore' -and $requestedOutputPath -and $RollbackManifestPath) {
+         try {
+             $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)) 'exportPath' '')
+-            $inheritedExportTaken = $inheritedExport -and (Get-RooIndustriesPathKey $inheritedExport) -eq (Get-RooIndustriesPathKey $requestedOutputPath)
++            $inheritedExportTaken = $inheritedExport -and (Resolve-RooIndustriesPath $inheritedExport $inheritedExport).TrimEnd('\', '/').ToUpperInvariant() -eq (Resolve-RooIndustriesPath $requestedOutputPath $requestedOutputPath).TrimEnd('\', '/').ToUpperInvariant()
+         } catch {}
+     }
+     if ($inheritedExportTaken) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }

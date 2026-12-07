@@ -1,0 +1,14 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index 7ba71238d..bdba65905 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -14,8 +14,7 @@ function Assert-RooIndustriesDistinctOperationPaths {
+ 
+ function Get-RooIndustriesPathKey([string]$Path) {
+     $provider = $null; $drive = $null
+-    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+-    if ($provider.Name -ne 'FileSystem') { return $provider.Name + '::' + $full }
++    $full = [IO.Path]::GetFullPath($Path)
+     Add-RooIndustriesTemporaryFileType
+     $tail = ''
+     for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) {

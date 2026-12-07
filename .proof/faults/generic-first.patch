@@ -1,0 +1,14 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index 7ba71238d..2cdf98525 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -59,8 +59,8 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
+             $provider = $null; $drive = $null
+             $report.full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+             if ($provider.Name -ne 'FileSystem') { $report.refusal = 'The report path must be a file system path: ' + $Path }
+-            elseif ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+             elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
++            elseif ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+         } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }
+         $script:RooIndustriesReport = $report
+     }

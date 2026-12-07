@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index 7ba71238d..fce41797e 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -57,7 +57,7 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
+         $report = [pscustomobject]@{ path = $Path; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }
+         try {
+             $provider = $null; $drive = $null
+-            $report.full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
++            $report.full = [IO.Path]::GetFullPath($Path); $provider = [pscustomobject]@{ Name = 'FileSystem' }
+             if ($provider.Name -ne 'FileSystem') { $report.refusal = 'The report path must be a file system path: ' + $Path }
+             elseif ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+             elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }

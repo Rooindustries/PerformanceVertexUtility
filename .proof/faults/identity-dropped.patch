@@ -1,0 +1,12 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index 7ba71238d..9c6e14ef7 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -16,6 +16,7 @@ function Get-RooIndustriesPathKey([string]$Path) {
+     $provider = $null; $drive = $null
+     $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+     if ($provider.Name -ne 'FileSystem') { return $provider.Name + '::' + $full }
++    return $full.ToUpperInvariant()
+     Add-RooIndustriesTemporaryFileType
+     $tail = ''
+     for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) {

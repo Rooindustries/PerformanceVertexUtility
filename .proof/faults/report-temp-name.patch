@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/OperationFiles.cs b/backend/native/Optimizer.Core/OperationFiles.cs
+index cd1c509fb..d106a06ad 100644
+--- a/backend/native/Optimizer.Core/OperationFiles.cs
++++ b/backend/native/Optimizer.Core/OperationFiles.cs
+@@ -110,7 +110,7 @@ public static class OperationFiles
+         TestStorage.Data(path);
+ #endif
+         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+-        using var file = new TemporaryFile(path, replace ? ".tmp" : ReportTemporary);
++        using var file = new TemporaryFile(path, ".tmp");
+         file.Stream.Write(bytes);
+         file.Stream.Flush(flushToDisk: true);
+ #if GOVERNOR_TEST_HOOKS

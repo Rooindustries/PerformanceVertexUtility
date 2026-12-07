@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index f837b6afc..5f15defa6 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -56,7 +56,7 @@ function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth =
+         if ($report.refusal) { throw $report.refusal }
+         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($report.full)) | Out-Null
+         $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+-        $file = New-RooIndustriesTemporaryFile $report.full '.report.tmp'
++        $file = New-RooIndustriesTemporaryFile $report.full '.tmp'
+         try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish($false) } finally { $file.Dispose() }
+     } catch { Exit-RooIndustriesReport ('Nothing was written to the report path ' + $Path + ': ' + $_.Exception.Message) $Value }
+     return $json

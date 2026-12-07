@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index 7ba71238d..d10b087e4 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -47,7 +47,7 @@ function Exit-RooIndustriesReport([string]$Message, [object]$Report = $null, [st
+     $failure = [ordered]@{ schemaVersion = 1; status = 'failed'; errors = @([pscustomobject]@{ code = $Code; message = $Message }) }
+     if ($null -ne $Report) { $failure.report = $Report }
+     [pscustomobject]$failure | ConvertTo-Json -Depth 34
+-    exit 1
++    if ($null -ne $Report) { exit 1 }
+ }
+ 
+ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protected = $null) {
