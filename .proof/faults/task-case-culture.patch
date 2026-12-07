@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/BrandCompatibility.Common.ps1 b/backend/scripts/BrandCompatibility.Common.ps1
+index cee1df76a..2e942653d 100644
+--- a/backend/scripts/BrandCompatibility.Common.ps1
++++ b/backend/scripts/BrandCompatibility.Common.ps1
+@@ -16,7 +16,7 @@ function Find-RooIndustriesCompatibleTask {
+     $expected=if($task.TaskName -ceq $Name){$Description}else{$LegacyDescription}
+     $actual=[string]$task.Description
+     $at=$expected.LastIndexOf(' | ')+3
+-    if(-not ($actual.StartsWith($expected.Substring(0,$at),[StringComparison]::Ordinal) -and [string]::Equals($actual.Substring($at),$expected.Substring($at),[StringComparison]::OrdinalIgnoreCase))){throw 'The worker task belongs to another user or state folder.'}
++    if(-not ($actual.StartsWith($expected.Substring(0,$at),[StringComparison]::Ordinal) -and $actual.Substring($at) -ieq $expected.Substring($at))){throw 'The worker task belongs to another user or state folder.'}
+     return $task
+ }
+ 

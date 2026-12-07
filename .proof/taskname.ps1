@@ -14,13 +14,25 @@ $cases=[ordered]@{
     'setup-recorded'=[IO.Path]::GetFullPath($app.Replace('/','\'))
 }
 try {$cases['scripts-data-root']=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'} catch {Write-Output ('TASKNAME scripts-data-root unavailable: '+$_.Exception.Message)}
-$different=0
-foreach($name in $cases.Keys){
-    $old=[IO.Path]::GetFullPath($cases[$name])
-    try {$new=Resolve-RooIndustriesPath $cases[$name]} catch {$new='ERROR '+$_.Exception.Message}
-    $same=$new -ceq $old
-    if(-not $same){$different++}
-    Write-Output ('TASKNAME '+$name+' same='+$same+' hashSame='+($new.ToUpperInvariant() -ceq $old.ToUpperInvariant())+' input='+$cases[$name]+' old='+$old+' new='+$new)
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+function Identity([string]$Root){
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try {$suffix=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($sid+'|'+$Root.ToUpperInvariant())))).Replace('-','').Substring(0,20)} finally {$hash.Dispose()}
+    return @{root=$Root;name='RooIndustriesOptimizationSuite.ProcessRules.'+$suffix;legacy=$script:RooIndustriesLegacyIdentity.policyTask+$suffix;description='Roo Industries process rules | '+$sid+' | '+$Root;legacyDescription=$script:RooIndustriesLegacyIdentity.policyDescription+$sid+' | '+$Root}
 }
-Write-Output ('TASKNAME different '+$different)
-exit $different
+$failed=0
+foreach($case in $cases.Keys){
+    $old=Identity ([IO.Path]::GetFullPath($cases[$case]))
+    $new=Identity (Resolve-RooIndustriesPath $cases[$case])
+    if(Get-ScheduledTask -TaskName $old.name,$old.legacy -ErrorAction SilentlyContinue){throw ('A task named '+$old.name+' already exists on this PC')}
+    Register-ScheduledTask -TaskName $old.name -Description $old.description -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0') -Settings (New-ScheduledTaskSettingsSet -Disable)|Out-Null
+    try {
+        try {$task=Find-RooIndustriesCompatibleTask $new.name $new.legacy $new.description $new.legacyDescription;$found=[string]($null -ne $task -and $task.TaskName -ceq $old.name)}
+        catch {$found='refused ('+$_.Exception.Message+')'}
+    } finally {Unregister-ScheduledTask -TaskName $old.name -Confirm:$false}
+    $sameName=$new.name -ceq $old.name
+    if(-not $sameName -or $found -ne 'True'){$failed++}
+    Write-Output ('TASKNAME '+$case+' nameSame='+$sameName+' foundAsOurs='+$found+' descriptionSame='+($new.description -ceq $old.description)+' input='+$cases[$case]+' old='+$old.root+' new='+$new.root)
+}
+Write-Output ('TASKNAME failed '+$failed)
+exit $failed
