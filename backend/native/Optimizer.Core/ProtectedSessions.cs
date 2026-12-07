@@ -693,26 +693,26 @@ public sealed class ProtectedSessions
     {
         if (plan.Owner is null || plan.Launcher is null || plan.Controls is null || plan.OriginalAffinity is null || plan.OriginalLaunchSettings?.Values is null ||
             string.IsNullOrWhiteSpace(plan.GamePath) || plan.GameHash is not { Length: 64 } || plan.LauncherHash is not { Length: 64 } || plan.TopologyHash is not { Length: 64 })
-            throw new InvalidDataException("Required session identity or original state is missing.");
+            throw new InvalidDataException("Required session identity or original state is missing.").WithReason(GovernorReason.NoSessionIdentity);
         plan.Owner.Verify();
         if (plan.SchemaVersion != 1 || !Guid.TryParseExact(plan.OperationId, "N", out _) || !plan.AcceptLauncherScope || !Path.IsPathFullyQualified(plan.GamePath) || plan.Controls.Count == 0)
-            throw new InvalidDataException("Incomplete protected-session preview.");
+            throw new InvalidDataException("Incomplete protected-session preview.").WithReason(GovernorReason.IncompleteSessionPreview);
         foreach (var pair in plan.Controls)
         {
-            if (!StartupFields.Concat(NativeFields).Append("affinity").Contains(pair.Key)) throw new InvalidDataException("Unknown protected-session control.");
+            if (!StartupFields.Concat(NativeFields).Append("affinity").Contains(pair.Key)) throw new InvalidDataException("Unknown protected-session control.").WithReason(GovernorReason.UnknownSessionControl);
             ProcessControlEngine.ValidateValue(pair.Key, pair.Value);
         }
-        if (plan.GameLength <= 0 || plan.GameModifiedAtUtc == default || plan.Controls.TryGetValue("gpuPriority", out var gpu) && gpu.GetInt32() == 5)
-            throw new InvalidDataException("Unsupported game image or GPU priority.");
+        if (plan.GameLength <= 0 || plan.GameModifiedAtUtc == default) throw new InvalidDataException("Unsupported game image or GPU priority.").WithReason(GovernorReason.UnsupportedGameImage);
+        if (plan.Controls.TryGetValue("gpuPriority", out var gpu) && gpu.GetInt32() == 5) throw new InvalidDataException("Unsupported game image or GPU priority.").WithReason(GovernorReason.RealtimeGpuPriority);
         var launcherFields = LauncherDefaults(plan.Controls);
         if (launcherFields.Count == 0 && plan.LauncherChanges is not null || launcherFields.Count != 0 && plan.LauncherChanges is null)
-            throw new InvalidDataException("Launcher defaults disagree with the reviewed game controls.");
+            throw new InvalidDataException("Launcher defaults disagree with the reviewed game controls.").WithReason(GovernorReason.LauncherDefaultsDisagree);
         if (plan.LauncherChanges is { } launcher)
         {
             plan.Launcher.Verify(launcher.Identity); launcher.Owner.Verify();
             if (launcher.TopologyHash != plan.TopologyHash || launcher.Desired.Count != launcherFields.Count || launcherFields.Any(pair =>
                 !launcher.Desired.TryGetValue(pair.Key, out var requested) || !ProcessTarget.Equivalent(pair.Key, pair.Value, requested)))
-                throw new InvalidDataException("Launcher defaults were changed independently of the reviewed game policy.");
+                throw new InvalidDataException("Launcher defaults were changed independently of the reviewed game policy.").WithReason(GovernorReason.LauncherDefaultsChanged);
         }
         _ = new LaunchPriorities(plan.GamePath, LaunchControls(plan.Controls));
         ValidateAffinity(plan.OriginalAffinity, plan.OriginalAffinity);
@@ -720,10 +720,10 @@ public sealed class ProtectedSessions
     private static ProtectedSessionState ReadState(string root)
     {
         var state = OperationFiles.Read<ProtectedSessionState>(StatePath(root));
-        if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.");
+        if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.").WithReason(GovernorReason.IncompleteSessionState);
         ValidatePlan(state.Preview);
         var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash);
-        if (state.SchemaVersion != 1 || JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.");
+        if (state.SchemaVersion != 1 || JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.").WithReason(GovernorReason.SessionSourceChanged);
         ValidateState(root, state);
         return state;
     }
@@ -732,30 +732,30 @@ public sealed class ProtectedSessions
     {
         var plan = state.Preview;
         if (state.LauncherJournal is not null && !string.Equals(Path.GetFullPath(state.LauncherJournal), Path.Combine(Path.GetFullPath(root), "launcher-journal.json"), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Launcher recovery path escaped this session.");
+            throw new InvalidDataException("Launcher recovery path escaped this session.").WithReason(GovernorReason.LauncherPathEscaped);
         foreach (var game in state.Games)
         {
-            if (game.Identity is null || game.Fields is null) throw new InvalidDataException("Game recovery identity is missing.");
+            if (game.Identity is null || game.Fields is null) throw new InvalidDataException("Game recovery identity is missing.").WithReason(GovernorReason.NoGameIdentity);
             if (!string.Equals(game.Identity.ExecutablePath, plan.GamePath, StringComparison.OrdinalIgnoreCase) ||
                 game.Fields.Select(field => field.Name).Distinct().Count() != plan.Controls.Count || game.Fields.Count != plan.Controls.Count)
-                throw new InvalidDataException("Game recovery fields or identity are incomplete.");
+                throw new InvalidDataException("Game recovery fields or identity are incomplete.").WithReason(GovernorReason.IncompleteGameFields);
             foreach (var field in game.Fields)
             {
-                if (!plan.Controls.ContainsKey(field.Name)) throw new InvalidDataException("An unreviewed game control was added.");
+                if (!plan.Controls.ContainsKey(field.Name)) throw new InvalidDataException("An unreviewed game control was added.").WithReason(GovernorReason.UnreviewedControl);
                 var route = Route(field.Name, plan.Controls[field.Name]);
                 var expectedPath = Path.Combine(Path.GetFullPath(root), "games", game.Identity.ProcessId + "-" + game.Identity.CreationTimeFileTimeUtc, field.Name, "journal.json");
                 if (field.Status == "applied")
                 {
                     var expected = field.Name == "affinity" ? Value(state.DesiredAffinity) : plan.Controls[field.Name];
                     if (field.Observed is null || !field.Observed.Known || !ProcessTarget.Equivalent(field.Name, field.Observed.Require(), expected))
-                        throw new InvalidDataException("An applied control lacks matching independent readback.");
+                        throw new InvalidDataException("An applied control lacks matching independent readback.").WithReason(GovernorReason.NoApplyReadback);
                 }
                 if (field.Route != route || field.JournalPath is not null && (route == "job" || !string.Equals(Path.GetFullPath(field.JournalPath), expectedPath, StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidDataException("A recovery control or path escaped the reviewed game session.");
+                    throw new InvalidDataException("A recovery control or path escaped the reviewed game session.").WithReason(GovernorReason.RecoveryPathEscaped);
             }
         }
         ValidateAffinity(state.DesiredAffinity, plan.OriginalAffinity);
-        if (state.Status == "active" && (state.Games.All(game => game.Exited) || state.Games.Where(game => !game.Exited).Any(game => game.Fields.Any(field => field.Status != "applied")))) throw new InvalidDataException("Active session status disagrees with its control evidence.");
+        if (state.Status == "active" && (state.Games.All(game => game.Exited) || state.Games.Where(game => !game.Exited).Any(game => game.Fields.Any(field => field.Status != "applied")))) throw new InvalidDataException("Active session status disagrees with its control evidence.").WithReason(GovernorReason.StatusDisagrees);
     }
     private static void CheckWatch(string root, ProtectedSessionState state)
     {
@@ -830,9 +830,9 @@ public sealed class ProtectedSessions
     }
     private static void ValidateAffinity(AffinityState value, AffinityState original)
     {
-        if (value is null || original is null || string.IsNullOrWhiteSpace(value.Mask) || string.IsNullOrWhiteSpace(original.Mask)) throw new InvalidDataException("Affinity evidence is missing.");
+        if (value is null || original is null || string.IsNullOrWhiteSpace(value.Mask) || string.IsNullOrWhiteSpace(original.Mask)) throw new InvalidDataException("Affinity evidence is missing.").WithReason(GovernorReason.NoAffinityEvidence);
         var mask = ProcessTarget.ParseMask(value.Mask); var allowed = ProcessTarget.ParseMask(original.Mask);
-        if (value.Group != original.Group || mask == 0 || (mask & ~allowed) != 0) throw new InvalidDataException("Affinity must be a nonempty subset of the launcher's reviewed processor group.");
+        if (value.Group != original.Group || mask == 0 || (mask & ~allowed) != 0) throw new InvalidDataException("Affinity must be a nonempty subset of the launcher's reviewed processor group.").WithReason(GovernorReason.AffinityOutsideGroup);
     }
     private static Mutex ImageMutex(string gamePath) => new(false, BrandCompatibility.LaunchMutexPrefix + OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(gamePath).ToUpperInvariant())));
     private static void AcquireImage(Mutex mutex, bool recovering)
