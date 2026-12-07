@@ -65,13 +65,15 @@ jobs:
           - shard: governor-2
             arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
           - shard: suites-1
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 0 -BuildFrontend
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 0 -BuildFrontend
           - shard: suites-2
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 1
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 1
           - shard: suites-3
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 2
           - shard: suites-4
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 3
+          - shard: suites-5
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 4
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

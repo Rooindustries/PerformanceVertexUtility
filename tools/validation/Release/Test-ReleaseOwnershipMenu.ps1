@@ -8,6 +8,8 @@ function Check([bool]$Passed,[string]$Name,[string]$Detail=''){
     $(if($Passed){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail
 }
 . (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
+$stateParent='Software\RooIndustriesTweakTests';$parentExisted=Test-Path -LiteralPath ('HKCU:\'+$stateParent)
+$stateKey=$stateParent+'\'+[Guid]::NewGuid().ToString('N')
 $fixtureRoot=New-RooIndustriesProtectedFixtureRoot
 try {
 $install=Join-Path $fixtureRoot 'Roo Industries fixture install'
@@ -24,12 +26,12 @@ $catalog.incompatible=@()
 $ui=Join-Path $install 'app\RooIndustries.OptimizationSuite.App.exe'
 New-Item -ItemType Directory -Path (Split-Path $ui) -Force|Out-Null
 Copy-Item -LiteralPath (Join-Path $PSHOME 'powershell.exe') -Destination $ui
-$dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
+$dotnet=(Get-Command dotnet.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
 $programSource=Join-Path $Source 'backend\native\Optimizer.Host\Program.cs'
 $program=[IO.File]::ReadAllText($programSource)
 $seam='request.FixturePath is null ? new RegistryTweakStore() :'
 if([regex]::Matches($program,[regex]::Escape($seam)).Count -ne 1){throw 'The Host fixture state seam changed.'}
-$statePath='Software\RooIndustriesTweakTests\'+[Guid]::NewGuid().ToString('N')+'\Recovery'
+$statePath=$stateKey+'\Recovery'
 $program=$program.Replace($seam,('request.FixturePath is null ? new RegistryTweakStore(new RegistryAddress("CurrentUser", "Registry64", @"'+$statePath+'", "value", "State")) :'))
 $fixtureProgram=Join-Path $OutDir 'FixtureProgram.cs'
 [IO.File]::WriteAllText($fixtureProgram,$program,[Text.UTF8Encoding]::new($false))
@@ -90,7 +92,11 @@ foreach($mode in @('present','writable','linked','damaged','missing')){
     }
 }
 Move-Item -LiteralPath ($ui+'.held') -Destination $ui
-} finally {Remove-RooIndustriesProtectedFixtureRoot $fixtureRoot}
+} finally {
+    Remove-Item -LiteralPath ('HKCU:\'+$stateKey) -Recurse -Force -ErrorAction SilentlyContinue
+    if(-not$parentExisted -and (Test-Path -LiteralPath ('HKCU:\'+$stateParent))){$left=Get-Item -LiteralPath ('HKCU:\'+$stateParent);if($left.SubKeyCount -eq 0 -and $left.ValueCount -eq 0){Remove-Item -LiteralPath ('HKCU:\'+$stateParent) -Force}}
+    Remove-RooIndustriesProtectedFixtureRoot $fixtureRoot
+}
 $passed=@($checks|Where-Object {-not $_.passed}).Count -eq 0
 [pscustomobject]@{passed=$passed;checks=$checks.ToArray();source=$Source;install=$install;hostProgramSha256=(Get-FileHash -LiteralPath $programSource).Hash;fixtureProgramSha256=(Get-FileHash -LiteralPath $fixtureProgram).Hash;isolatedStatePath=$statePath}|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 exit [int](-not $passed)
