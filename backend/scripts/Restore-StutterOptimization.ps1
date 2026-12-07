@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
+    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath')
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath

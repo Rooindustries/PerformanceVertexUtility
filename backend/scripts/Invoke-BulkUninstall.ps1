@@ -31,8 +31,8 @@ $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
 try {
+    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath','FixtureClaimRoot')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
-    $JournalPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($JournalPath)
     $outputSafe=$true
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {

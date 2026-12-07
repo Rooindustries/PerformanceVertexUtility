@@ -96,6 +96,7 @@ try {
     $requestedOutputPath = $OutputPath
     Open-RooIndustriesReport $requestedOutputPath -Later
     $OutputPath = ''
+    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath','RollbackManifestPath','MockNvpiShimPath')
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $requestedOutputPath)
     $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
     if (@($requestedPaths | Select-Object -Unique).Count -ne $requestedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
@@ -128,7 +129,7 @@ try {
                 -not [string]::IsNullOrWhiteSpace($manifestExportPath) -and
                 ([string]::IsNullOrWhiteSpace($ExportPath) -or (Resolve-RooIndustriesPath $ExportPath $ExportPath) -ceq (Resolve-RooIndustriesPath $manifestExportPath $manifestExportPath))
             )
-            if ([string]::IsNullOrWhiteSpace($ExportPath)) { $ExportPath = $manifestExportPath }
+            if ([string]::IsNullOrWhiteSpace($ExportPath) -and $manifestExportPath) { $ExportPath = Resolve-RooIndustriesPath $manifestExportPath }
             $rollbackExportPresent = $rollbackManifestBound -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $manifestExportPath $manifestExportPath))
         }
     }

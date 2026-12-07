@@ -113,6 +113,7 @@ function Get-OfficialCommandPreview {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('InventoryPath','ProtectedAppsPath','PolicyPath')
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog $ProtectedAppsPath

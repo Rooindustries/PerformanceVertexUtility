@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
+    Resolve-RooIndustriesCallerPaths @('SessionPath','StateRoot')
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {

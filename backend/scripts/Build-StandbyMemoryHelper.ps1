@@ -31,6 +31,7 @@ function Test-PathInsideTemp {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('SourcePath','HelperOutputPath')
     if ([string]::IsNullOrWhiteSpace($SourcePath)) {
         $SourcePath = Join-Path $PSScriptRoot '..\native\StandbyMemoryHelper\RooIndustriesStandbyMemoryHelper.cs'
     }

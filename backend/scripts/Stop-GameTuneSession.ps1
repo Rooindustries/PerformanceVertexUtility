@@ -159,6 +159,7 @@ function New-GameTuneRestorePreview {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('SessionPath','BackupPath','StateRoot')
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null
     $resolvedSessionPath = $null

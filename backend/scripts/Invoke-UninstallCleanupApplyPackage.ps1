@@ -154,6 +154,7 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','ExactTargetAllowlist','BackupRoot','DataRoot','RollbackManifestPath','FixtureRoot')
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data

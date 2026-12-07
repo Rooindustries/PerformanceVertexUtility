@@ -55,6 +55,7 @@ $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
 try {
+    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath')
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }

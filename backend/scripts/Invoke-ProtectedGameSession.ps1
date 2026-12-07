@@ -5,9 +5,10 @@ param(
     [string]$HostDirectory='', [string]$DotNetPath='', [string]$AppPath='', [switch]$AcceptLauncherScope, [switch]$AcceptEarlierVersion, [switch]$ConfirmApply
 )
 $ErrorActionPreference='Stop'
-$dotNetOverride=$DotNetPath
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if($Action -eq 'Preview'){Open-RooIndustriesReport $PreviewPath}
+Resolve-RooIndustriesCallerPaths @('SessionRoot','PreviewPath','OperationsRoot','GamePath','ControlsPath','HostDirectory','DotNetPath','AppPath')
+$dotNetOverride=$DotNetPath
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
 $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'

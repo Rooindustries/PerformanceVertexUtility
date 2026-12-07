@@ -21,6 +21,14 @@ function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
     return [IO.Path]::GetFullPath($full)
 }
 
+function Resolve-RooIndustriesCallerPaths([string[]]$Names) {
+    foreach ($name in $Names) {
+        $variable = Get-Variable -Name $name -Scope 1
+        if ($variable.Value -is [array]) { $variable.Value = [string[]]@($variable.Value | ForEach-Object { Resolve-RooIndustriesPath $_ }) }
+        elseif (-not [string]::IsNullOrWhiteSpace($variable.Value)) { $variable.Value = Resolve-RooIndustriesPath $variable.Value }
+    }
+}
+
 function Get-RooIndustriesPathKey([string]$Path) {
     $full = Resolve-RooIndustriesPath $Path
     Add-RooIndustriesTemporaryFileType

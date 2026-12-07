@@ -15,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
+    Resolve-RooIndustriesCallerPaths @('PolicyRoot','HostExecutable','ReadyPath','BudgetProfilePath')
     if ($SampleDurationSeconds -lt 1) { $SampleDurationSeconds = 1 }
     if ($SampleDurationSeconds -gt 300) { $SampleDurationSeconds = 300 }
     if ($PollIntervalMilliseconds -lt 250) { $PollIntervalMilliseconds = 250 }

@@ -684,7 +684,7 @@ function New-RooIndustriesLeftoverItem {
 }
 function Assert-RooIndustriesBulkFixtureRoot {
     param([string]$Root)
-    $full=[IO.Path]::GetFullPath($Root)
+    $full=Resolve-RooIndustriesPath $Root
     if (-not (Test-RooIndustriesFixturePath $full -Recurse)) {
         throw 'Fixture execution requires a marked test fixture folder beneath the user temp folder, without reparse paths.'
     }

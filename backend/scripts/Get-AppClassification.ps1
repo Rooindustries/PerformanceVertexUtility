@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
+    Resolve-RooIndustriesCallerPaths @('InventoryPath','ProtectedAppsPath','PolicyPath')
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog $ProtectedAppsPath

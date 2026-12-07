@@ -97,6 +97,7 @@ function Get-StandbyHelperBuildPlan {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ShaderCacheRoot','BackupRoot','ServiceShimPath')
     $realRequested = [bool]$AllowRealSystemExecution
     $requiresRealFlag = ($OptimizationId -in @('timer-resolution','power-plan') -or (-not [string]::IsNullOrWhiteSpace($ServiceShimPath)) -or ($OptimizationId -eq 'shader-cache-cleanup' -and [bool]$ConfirmApply))
     $gates = @(

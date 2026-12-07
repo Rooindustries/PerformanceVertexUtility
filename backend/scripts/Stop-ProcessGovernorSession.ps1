@@ -148,6 +148,7 @@ function New-GovernorRestorePreview {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('SessionPath','BackupPath','StateRoot')
     $session = $null
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {

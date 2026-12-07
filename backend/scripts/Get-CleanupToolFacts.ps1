@@ -15,10 +15,10 @@ function Get-CleanupToolUtcStamp {
 function Resolve-CleanupToolUtilitiesRoot {
     param([string]$Root)
     if (-not [string]::IsNullOrWhiteSpace($Root)) {
-        return [System.IO.Path]::GetFullPath($Root)
+        return Resolve-RooIndustriesPath $Root
     }
     if (-not [string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) {
-        return [System.IO.Path]::GetFullPath($env:ROO_INDUSTRIES_UTILITIES_ROOT)
+        return Resolve-RooIndustriesPath $env:ROO_INDUSTRIES_UTILITIES_ROOT
     }
     return [System.IO.Path]::GetFullPath((Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Utilities'))
 }

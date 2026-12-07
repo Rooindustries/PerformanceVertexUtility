@@ -78,6 +78,7 @@ function Test-RunnerPathInsideTemp {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','CancellationSignalPath','ExactTargetAllowlist','RollbackManifestPath')
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')

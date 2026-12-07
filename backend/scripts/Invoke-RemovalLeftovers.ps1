@@ -15,6 +15,7 @@ $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Act
 $scratch=$null
 $outputSafe=$false
 try {
+    Resolve-RooIndustriesCallerPaths @('QueueJournalPath','ReviewPath','FixtureDataRoot')
     $outputSafe=$OutputPath -and (Get-RooIndustriesPathKey $OutputPath) -notin @(@($QueueJournalPath,$ReviewPath)|Where-Object {$_}|ForEach-Object {Get-RooIndustriesPathKey $_})
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey

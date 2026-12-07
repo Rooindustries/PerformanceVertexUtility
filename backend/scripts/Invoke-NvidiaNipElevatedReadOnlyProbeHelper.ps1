@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 Open-RooIndustriesReport $OutputPath
+Resolve-RooIndustriesCallerPaths @('NvpiExecutablePath','ExportPath')
 
 # This helper is intentionally a normal script: the caller decides whether to
 # launch it from an elevated host. It keeps the read-only NVPI probe path exact.
@@ -15,6 +16,6 @@ Open-RooIndustriesReport $OutputPath
     -NvpiExecutablePath $NvpiExecutablePath `
     -ExportPath $ExportPath `
     -TimeoutSeconds $TimeoutSeconds `
-    -OutputPath $OutputPath `
+    -OutputPath $RooIndustriesReport.full `
     -AllowReadOnlyNvpiProbe
 if (-not $?) { exit $LASTEXITCODE }

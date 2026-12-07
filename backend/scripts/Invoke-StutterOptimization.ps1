@@ -24,6 +24,7 @@ $rollbackManifestPath = $null
 $resolvedBackupRoot = $null
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ShaderCacheRoot','BackupRoot','ServiceShimPath')
     if ($OptimizationId -ne 'shader-cache-cleanup' -or [bool]$AllowRealSystemExecution) {
         $realParams = @{
             OptimizationId = $OptimizationId
@@ -31,7 +32,7 @@ try {
             TimerDurationMilliseconds = $TimerDurationMilliseconds
             TimeoutSeconds = $TimeoutSeconds
         }
-        if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $realParams['OutputPath'] = $OutputPath }
+        if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $realParams['OutputPath'] = $RooIndustriesReport.full }
         if (-not [string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $realParams['ShaderCacheRoot'] = $ShaderCacheRoot }
         if (-not [string]::IsNullOrWhiteSpace($BackupRoot)) { $realParams['BackupRoot'] = $BackupRoot }
         if (@(Get-RooIndustriesArray $ServiceName).Count -gt 0) { $realParams['ServiceName'] = @(Get-RooIndustriesArray $ServiceName) }
