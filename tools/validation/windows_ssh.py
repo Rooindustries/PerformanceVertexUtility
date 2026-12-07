@@ -255,7 +255,7 @@ def upload_frame(host: str, machine: str, directory: str, include_frontend: bool
            parent: str | None = None):
     if not re.fullmatch(r'roo-industries-[a-z0-9-]{1,70}', directory):
         raise ValueError('Use a roo-industries- prefixed source frame name.')
-    if not parent or parent.rstrip('\\/').lower() != r'C:\RooBuild'.lower():
+    if not parent or parent.rstrip('\\/') != r'C:\RooBuild':
         raise ValueError(r'Harness frames are staged directly under C:\RooBuild.')
     contents = snapshot_files(include_frontend)
     root = Path(__file__).resolve().parents[2]
