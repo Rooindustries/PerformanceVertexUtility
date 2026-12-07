@@ -321,7 +321,7 @@ public sealed class BugReportService
     private static (string Name, byte[] Records, string Notes) ReadGovernorLog((string Name, byte[] Tail, Exception? Error) log, long remaining)
     {
         var (name, tail, error) = log;
-        if (error is not null) return (name, [], name + (error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n"));
+        if (error is not null) return (name, [], name + (error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : error is TimeoutException ? " was busy and skipped.\n" : " could not be read.\n"));
         var notes = new StringBuilder();
         var cut = tail.LongLength > remaining;
         if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");

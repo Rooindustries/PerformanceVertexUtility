@@ -208,61 +208,97 @@ public static class GovernorLog
         return (kept.ToString(), leftOut);
     }
 
-    public const string EarlierChanged = "governor.log.1: the earlier log changed during collection; older part left out.";
+    public const string EarlierChanged = "governor.log.1: the earlier log changed or was busy during collection; older part left out.";
+    public const long ReadLimit = 8 * 1024 * 1024;
+    private static readonly TimeSpan Busy = TimeSpan.FromSeconds(3);
 
     public static (bool Whole, List<(string Name, byte[] Tail, Exception? Error)> Logs) ReadPair(string path, long room)
     {
         var name = Path.GetFileName(path);
-        var logs = new List<(string, byte[], Exception?)>();
+        room = Math.Clamp(room, 0, ReadLimit);
+        var clock = Stopwatch.StartNew();
         for (var attempt = 1; attempt <= 3; attempt++)
         {
-            using var active = Open(path, out var activeError);
-            var activeAtSnapshot = Sample(active, activeError);
-            using (var earlier = Open(path + ".1", out var earlierError))
+            var active = Open(path, clock);
+            using var activeStream = active.Stream;
+            (string, byte[], Exception?) older;
+            var earlier = Open(path + ".1", clock);
+            using (earlier.Stream)
             {
-                if (!Same(path, active, activeError) || !Same(path + ".1", earlier, earlierError)) continue;
-                logs.Add(Tail(name + ".1", Sample(earlier, earlierError), room));
+                if (!Same(path, active, clock) || !Same(path + ".1", earlier, clock)
+                    || active.Stream is { } activeHeld && earlier.Stream is { } earlierHeld && NativeFiles.Identity(activeHeld.SafeFileHandle) == NativeFiles.Identity(earlierHeld.SafeFileHandle)) continue;
+                older = Tail(name + ".1", earlier, room, clock);
             }
-            logs.Add(Tail(name, activeAtSnapshot, room));
-            return (true, logs);
+            var newer = Tail(name, active, room, clock);
+            if (Usable(older.Item3) && Usable(newer.Item3)) return (true, [older, newer]);
         }
-        using var fresh = Open(path, out var freshError);
-        logs.Add(Tail(name, Sample(fresh, freshError), room));
-        return (false, logs);
+        clock.Restart();
+        var fresh = Open(path, clock);
+        using (fresh.Stream) return (false, [Tail(name, fresh, room, clock)]);
     }
 
-    private static FileStream? Open(string path, out Exception? error)
+    private static T? Bounded<T>(Func<T> work, Action<T> late, Stopwatch clock, out Exception? error)
     {
-        error = null;
-        try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-        catch (Exception caught) when (caught is IOException or UnauthorizedAccessException) { error = caught; return null; }
+        error = new TimeoutException();
+        var left = Busy - clock.Elapsed;
+        if (left <= TimeSpan.Zero) return default;
+        var task = Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            if (task.Wait(left))
+            {
+                error = null;
+                return task.Result;
+            }
+        }
+        catch (AggregateException caught)
+        {
+            error = caught.InnerException;
+            return default;
+        }
+        task.ContinueWith(done => late(done.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
+        return default;
     }
 
-    private static bool Same(string path, FileStream? held, Exception? heldError)
+    private static (FileStream? Stream, long Length, Exception? Error) Open(string path, Stopwatch clock)
     {
-        using var now = Open(path, out var nowError);
-        if (held is null || now is null) return Missing(heldError) && Missing(nowError);
-        return NativeFiles.Identity(held.SafeFileHandle) is { } identity && NativeFiles.Identity(now.SafeFileHandle) == identity;
+        var (stream, length) = Bounded<(FileStream?, long)>(() =>
+        {
+            var opened = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            try { return (opened, opened.Length); }
+            catch
+            {
+                opened.Dispose();
+                throw;
+            }
+        }, late => late.Item1?.Dispose(), clock, out var error);
+        return (stream, length, error);
+    }
+
+    private static bool Same(string path, (FileStream? Stream, long Length, Exception? Error) held, Stopwatch clock)
+    {
+        var now = Open(path, clock);
+        using (now.Stream)
+        {
+            if (held.Stream is null || now.Stream is null) return Missing(held.Error) && Missing(now.Error);
+            return NativeFiles.Identity(held.Stream.SafeFileHandle) is { } identity && NativeFiles.Identity(now.Stream.SafeFileHandle) == identity;
+        }
     }
 
     private static bool Missing(Exception? error) => error is FileNotFoundException or DirectoryNotFoundException;
 
-    private static (FileStream?, long, Exception?) Sample(FileStream? stream, Exception? error)
-    {
-        try { return (stream, stream?.Length ?? 0, error); }
-        catch (IOException caught) { return (null, 0, caught); }
-    }
+    private static bool Usable(Exception? error) => error is null || Missing(error);
 
-    private static (string, byte[], Exception?) Tail(string name, (FileStream? Stream, long Length, Exception? Error) log, long room)
+    private static (string, byte[], Exception?) Tail(string name, (FileStream? Stream, long Length, Exception? Error) log, long room, Stopwatch clock)
     {
-        if (log.Stream is null) return (name, [], log.Error);
-        try
+        if (log.Stream is not { } stream) return (name, [], log.Error);
+        var tail = Bounded(() =>
         {
-            var tail = new byte[Math.Min(log.Length, Math.Max(room, 0))];
-            log.Stream.Seek(log.Length - tail.LongLength, SeekOrigin.Begin);
-            return (name, tail[..log.Stream.ReadAtLeast(tail, tail.Length, false)], null);
-        }
-        catch (Exception caught) when (caught is IOException or UnauthorizedAccessException) { return (name, [], caught); }
+            var bytes = new byte[Math.Min(log.Length, room)];
+            stream.Seek(log.Length - bytes.LongLength, SeekOrigin.Begin);
+            return bytes[..stream.ReadAtLeast(bytes, bytes.Length, false)];
+        }, static _ => { }, clock, out var error);
+        return (name, tail ?? [], error);
     }
 
     public static void Write(string policyRoot, GovernorRecord record)
