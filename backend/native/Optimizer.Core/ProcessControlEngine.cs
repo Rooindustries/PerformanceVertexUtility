@@ -454,22 +454,22 @@ public sealed class ProcessControlEngine
         switch (name)
         {
             case "cpuPriority":
-                if (value.GetString() is not ("Idle" or "BelowNormal" or "Normal" or "AboveNormal" or "High" or "Realtime")) throw new InvalidDataException("Invalid CPU priority.");
+                if (value.GetString() is not ("Idle" or "BelowNormal" or "Normal" or "AboveNormal" or "High" or "Realtime")) throw new InvalidDataException("Invalid CPU priority.").WithReason(GovernorReason.InvalidCpuPriority);
                 break;
             case "affinity":
-                var affinity = value.Deserialize<AffinityState>(OperationFiles.Json) ?? throw new InvalidDataException("Missing affinity.");
-                if (string.IsNullOrWhiteSpace(affinity.Mask) || ProcessTarget.ParseMask(affinity.Mask) == 0) throw new InvalidDataException("Affinity mask must be nonzero.");
+                var affinity = value.Deserialize<AffinityState>(OperationFiles.Json) ?? throw new InvalidDataException("Missing affinity.").WithReason(GovernorReason.NoAffinity);
+                if (string.IsNullOrWhiteSpace(affinity.Mask) || ProcessTarget.ParseMask(affinity.Mask) == 0) throw new InvalidDataException("Affinity mask must be nonzero.").WithReason(GovernorReason.ZeroAffinity);
                 break;
             case "cpuSets":
-                var ids = value.Deserialize<uint[]>() ?? throw new InvalidDataException("Missing CPU Set IDs.");
-                if (ids.Distinct().Count() != ids.Length) throw new InvalidDataException("Duplicate CPU Set ID.");
+                var ids = value.Deserialize<uint[]>() ?? throw new InvalidDataException("Missing CPU Set IDs.").WithReason(GovernorReason.NoCpuSets);
+                if (ids.Distinct().Count() != ids.Length) throw new InvalidDataException("Duplicate CPU Set ID.").WithReason(GovernorReason.RepeatedCpuSet);
                 break;
-            case "ioPriority": if (value.GetInt32() is < 0 or > 3) throw new InvalidDataException("I/O priority is outside the supported range."); break;
-            case "gpuPriority": if (value.GetInt32() is < 0 or > 5) throw new InvalidDataException("Invalid GPU priority."); break;
-            case "memoryPriority": if (value.GetInt32() is < 1 or > 5) throw new InvalidDataException("Invalid memory priority."); break;
-            case "executionQoS": _ = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Missing QoS state."); break;
+            case "ioPriority": if (value.GetInt32() is < 0 or > 3) throw new InvalidDataException("I/O priority is outside the supported range.").WithReason(GovernorReason.IoPriorityRange); break;
+            case "gpuPriority": if (value.GetInt32() is < 0 or > 5) throw new InvalidDataException("Invalid GPU priority.").WithReason(GovernorReason.GpuPriorityRange); break;
+            case "memoryPriority": if (value.GetInt32() is < 1 or > 5) throw new InvalidDataException("Invalid memory priority.").WithReason(GovernorReason.MemoryPriorityRange); break;
+            case "executionQoS": _ = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Missing QoS state.").WithReason(GovernorReason.NoQosState); break;
             case "priorityBoost": _ = value.GetBoolean(); break;
-            default: throw new InvalidDataException("Unknown process control.");
+            default: throw new InvalidDataException("Unknown process control.").WithReason(GovernorReason.UnknownControl);
         }
     }
 

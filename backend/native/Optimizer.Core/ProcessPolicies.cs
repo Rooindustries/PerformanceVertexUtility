@@ -493,7 +493,7 @@ public sealed class ProcessPolicyStore
 
     private static void RequireSavable(string name, JsonElement value)
     {
-        if (UnsavableReason(name, value) is { } reason) throw new InvalidDataException(reason).WithReason(GovernorReason.RealtimePriority);
+        if (UnsavableReason(name, value) is { } reason) throw new InvalidDataException(reason).WithReason(name == "cpuPriority" ? GovernorReason.RealtimeCpuPriority : GovernorReason.RealtimeGpuPriority);
         switch (name)
         {
             case "executionQoS":

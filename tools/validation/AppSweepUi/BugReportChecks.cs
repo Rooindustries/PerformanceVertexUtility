@@ -1400,7 +1400,7 @@ static class BugReportChecks
             new GovernorDamagedRules(2, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.EmptyDocument), new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.DuplicateMember)]),
             new GovernorStartFailed(new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.UnsupportedVersion)),
             new GovernorCheckFailed(2, new(GovernorException.Win32Exception, unchecked((int)0x80004005), 5)),
-            new GovernorOwnershipUnread(3, 812, failure, failure, 1, 2),
+            new GovernorOwnershipUnread(3, 812, failure, failure, 1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.EmptyDocument)], 2, [failure, new(GovernorException.UnauthorizedAccessException, unchecked((int)0x80070005), 5)]),
             new GovernorDamagedRulesSkipped(1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.NoEnabledState)]),
             new GovernorCheck(4243, "133456789012345679", 9, 9, 133456789012330000, 133456789012340000, [], [], 1600, 0),
         ];

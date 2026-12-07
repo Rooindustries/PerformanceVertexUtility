@@ -366,7 +366,11 @@ function Get-OwnershipCause($Record){
     if($Record.kind -ne 'Could not read the saved rules'){return $Record.kind+' '+$Record.data.rules}
     $parts=@()
     foreach($name in @('folder','hostState')){if($Record.data.PSObject.Properties[$name]){$parts+=$name+' '+$Record.data.$name.exception}}
-    return (@($parts)+@(('previews '+$Record.data.previews),('ruleFiles '+$Record.data.ruleFiles))) -join ', '
+    foreach($name in @('previews','ruleFiles')){
+        $failures=@($Record.data.($name.TrimEnd('s')+'Failures')|ForEach-Object {' '+$_.exception+'/'+$_.win32Error+'/'+$_.reason})
+        $parts+=$name+' '+$Record.data.$name+($failures -join '')
+    }
+    return $parts -join ', '
 }
 
 function Test-ScenarioClaimsOwnershipLogCauses {
@@ -414,7 +418,19 @@ $counts+=Step @($locked,$hostPath)
 [IO.File]::WriteAllText($hostPath,'null')
 [IO.File]::WriteAllText($damaged,'null')
 $counts+=Step @()
+[IO.File]::Delete($damaged)
+$previewPath=Join-Path $root 'damaged-preview.json'
+[IO.File]::WriteAllText($hostPath,$noPreview.Replace('missing-preview.json','damaged-preview.json'))
+foreach($text in @('null','{"desired":')){
+    [IO.File]::WriteAllText($previewPath,$text)
+    $counts+=Step @()
+}
 [IO.File]::Delete($hostPath)
+$file=[IO.FileInfo]::new($locked)
+$fileAcl=$file.GetAccessControl()
+$fileDenial=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ReadData','Deny')
+$fileAcl.AddAccessRule($fileDenial);$file.SetAccessControl($fileAcl)
+try {$counts+=Step @()} finally {[void]$fileAcl.RemoveAccessRule($fileDenial);$file.SetAccessControl($fileAcl)}
 [IO.File]::WriteAllText($resultPath,(@{counts=$counts;files=@((Split-Path $locked -Leaf),(Split-Path $damaged -Leaf))}|ConvertTo-Json -Compress))
 '@
     $result=Invoke-ClaimsChild $body
@@ -422,12 +438,16 @@ $counts+=Step @()
     $causes=@($logged.records|ForEach-Object {Get-OwnershipCause $_})
     Note 'ownershipLogCauses' ([ordered]@{counts=$result.counts;causes=$causes;log=$logged.text})
     $skipped='Skipped damaged saved rules while checking which process settings the governor manages 1'
-    $expected=@('previews 0, ruleFiles 1','previews 1, ruleFiles 0','hostState IOException, previews 0, ruleFiles 0','folder UnauthorizedAccessException, previews 0, ruleFiles 0',
-        'previews 1, ruleFiles 1',$skipped,'hostState IOException, previews 0, ruleFiles 1',$skipped,'hostState InvalidDataException, previews 0, ruleFiles 0',$skipped)
-    Assert ((@($result.counts) -join ',') -eq '1,1,1,1,2,2,2') 'Each ownership read writes one record for its read failures, and one more for a damaged rule in the same read'
-    Assert (($causes -join ' | ') -eq ($expected -join ' | ')) 'The record names each cause on its own: an unreadable rule file, an unreadable process record, an unreadable host state and an unreadable rules folder, alone and together'
+    $held='ruleFiles 1 IOException/32/'
+    $missing='previews 1 FileNotFoundException/2/'
+    $expected=@(('previews 0, '+$held),($missing+', ruleFiles 0'),'hostState IOException, previews 0, ruleFiles 0','folder UnauthorizedAccessException, previews 0, ruleFiles 0',
+        ($missing+', '+$held),$skipped,('hostState IOException, previews 0, '+$held),$skipped,'hostState InvalidDataException, previews 0, ruleFiles 0',$skipped)
+    Assert ((@($result.counts) -join ',') -eq '1,1,1,1,2,2,2,1,1,1') 'Each ownership read writes one record for its read failures, and one more for a damaged rule in the same read'
+    Assert (($causes[0..9] -join ' | ') -eq ($expected -join ' | ')) 'The record names each cause on its own: an unreadable rule file, an unreadable process record, an unreadable host state and an unreadable rules folder, alone and together'
     $records=@($logged.records)
-    Assert ($records.Count -ge 2 -and $records[-2].data.hostState.reason -ceq 'EmptyDocument' -and (@($records[-1].data.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'EmptyDocument') 'A host state and a rule file holding no JSON value are logged with that reason code'
+    Assert ($records.Count -ge 13 -and $records[8].data.hostState.reason -ceq 'EmptyDocument' -and (@($records[9].data.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'EmptyDocument') 'A host state and a rule file holding no JSON value are logged with that reason code'
+    Assert ($causes.Count -eq 13 -and $causes[10] -ceq 'previews 1 InvalidDataException//EmptyDocument, ruleFiles 0' -and $causes[11] -clike 'previews 1 */*/, ruleFiles 0' -and $causes[11] -cne $causes[10]) 'A damaged process record preview is logged with its reason, and a cut one with its own failure type'
+    Assert ($causes[12] -ceq 'previews 0, ruleFiles 1 UnauthorizedAccessException/5/') 'A rule file the user may not read is logged with its access error, apart from a rule file another program holds'
     Assert-GovernorLogSafe $logged (@($script:claimsData)+@($result.files))
 }
 

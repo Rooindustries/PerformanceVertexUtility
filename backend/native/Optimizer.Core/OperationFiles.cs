@@ -44,7 +44,7 @@ public static class OperationFiles
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         if (expectedHash is not null && !string.Equals(Hash(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Reviewed operation bytes changed. Create a new preview.");
+            throw new InvalidDataException("Reviewed operation bytes changed. Create a new preview.").WithReason(GovernorReason.ReviewedBytesChanged);
         return Deserialize<T>(bytes);
     }
 
@@ -220,7 +220,7 @@ public static class OperationFiles
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
-            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.");
+            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
             try
             {
                 if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
@@ -327,7 +327,7 @@ public static class OperationFiles
             catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
-                throw new FileNotFoundException(Finishing, path, error);
+                throw new FileNotFoundException(Finishing, path, error).WithReason(GovernorReason.StillFinishing);
             }
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
         }
