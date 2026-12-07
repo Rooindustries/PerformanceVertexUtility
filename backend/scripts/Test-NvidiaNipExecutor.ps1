@@ -546,6 +546,14 @@ exit 0
             if ($refused -and $kept) { Add-Pass $label } else { Add-Failure ($label + ' (later commands: ' + ($laterWork.commands -join ', ') + ')') }
         }
     }
+    $laterWork.commands = @()
+    $later = Set-PSBreakpoint -Command Read-RooIndustriesNvidiaNipCatalog, Get-RooIndustriesNvidiaNipProfile, Invoke-NvidiaExecutorCommand, Write-NvidiaRollbackManifest -Action { $laterWork.commands += $_.Command }
+    $caught = ''; $out = @(); $global:LASTEXITCODE = 0
+    try { $out = @(& $executorScript @selected @mock -Operation Restore -ConfirmApply -UserApproved -RollbackManifestPath $legacyManifestPath -OutputPath 'Env:\nvidia-report.json' 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint -Breakpoint $later }
+    $refusal = $null
+    try { $refusal = (@($out | Where-Object { $_ -is [string] }) -join "`n") | ConvertFrom-Json } catch {}
+    $label = 'Invoke-NvidiaNipExecutor.ps1 answers an output path outside the file system as a report it cannot write, before any work'
+    if ($caught -eq '' -and $LASTEXITCODE -eq 1 -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN' -and $refusal.errors[0].message -like '*must be a file system path*' -and $laterWork.commands.Count -eq 0) { Add-Pass $label } else { Add-Failure ($label + ': ' + $caught + ' ' + ($out -join ' ')) }
     $legacyRestore = ConvertFrom-ScriptJson (& $executorScript @selected @mock -Operation Restore `
         -RollbackManifestPath $legacyManifestPath -ConfirmApply -UserApproved)
     $unknownMetadata = ConvertFrom-ScriptJson (& $restoreScript @selected -RollbackManifestPath $unknownManifestPath)
