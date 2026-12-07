@@ -67,6 +67,7 @@ public sealed partial class ProcessPolicyHost
             Refused = refused,
             Seen = launch.Seen,
             Started = started,
+            Finished = Now,
             ProcessorSeconds = (ProcessorTime() - launch.Processor).TotalSeconds,
         };
         GovernorLog.Write(_store.Root, "Checked a matching process: " + JsonSerializer.Serialize(check, CheckJson));
