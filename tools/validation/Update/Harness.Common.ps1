@@ -246,8 +246,8 @@ function Start-ProcessTrace($Anchor=$null){
 function Receive-ProcessTrace([switch]$Drain){
  $trace=$script:Harness.Trace
  if(-not$trace){return}
- if($trace.Receiver.Error){throw ('Process-start trace failed: '+$trace.Receiver.Error)}
  if($Drain){$trace.Receiver.Drain()}
+ if($trace.Receiver.Error){throw ('Process-start trace failed: '+$trace.Receiver.Error)}
  $batch=@($trace.Receiver.Pending())
  if(-not$batch.Count){return}
  Invoke-HarnessLedger {param($ledger)

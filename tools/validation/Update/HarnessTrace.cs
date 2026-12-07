@@ -100,7 +100,7 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         Marshal.WriteInt32(properties, 0, PropertiesSize);
         Marshal.WriteInt32(properties, 40, 2);
         Marshal.WriteInt32(properties, 44, 0x20000);
-        Marshal.WriteInt32(properties, 64, 0x100);
+        Marshal.WriteInt32(properties, 64, 0x100 | 0x10000000);
         Marshal.WriteInt32(properties, 68, 1);
         Marshal.WriteInt32(properties, 116, 120);
         return properties;
@@ -227,6 +227,7 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
                 if (DateTime.UtcNow >= deadline) throw new TimeoutException("The process trace did not deliver its drain marker within 30 seconds.");
                 Monitor.Wait(gate, 100);
             }
+        if (error != null) throw new InvalidOperationException("Process-start trace failed: " + error);
     }
     public void Stop()
     {
