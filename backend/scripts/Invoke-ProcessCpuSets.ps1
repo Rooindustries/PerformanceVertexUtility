@@ -21,6 +21,7 @@ $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
+    if ($JournalPath) { Assert-RooIndustriesReportNotControl @(($JournalPath+'.lock')) }
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
     if ($Action -eq 'Status') {
@@ -37,7 +38,6 @@ try {
         $result.status='preview'
     } else {
         if ([string]::IsNullOrWhiteSpace($JournalPath)) { throw 'JournalPath is required for apply and restore.' }
-        $JournalPath=Resolve-RooIndustriesPath $JournalPath
         $result.journalPath=$JournalPath
         if ($Action -eq 'Apply') {
             if (-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Apply requires a reviewed preview and its SHA-256.' }

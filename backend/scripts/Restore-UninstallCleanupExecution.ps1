@@ -61,7 +61,8 @@ try {
     }
     if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
-    $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
+    $manifestPath = $RollbackManifestPath
+    Assert-RooIndustriesReportNotControl @($manifestPath, ($manifestPath + '.lock'))
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)

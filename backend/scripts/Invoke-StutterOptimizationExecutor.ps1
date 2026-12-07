@@ -74,6 +74,7 @@ function Add-StutterMockStep {
 }
 
 try {
+    if ($RollbackManifestPath) { $RollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath; Assert-RooIndustriesReportNotControl @($RollbackManifestPath) }
     $mockMode = ($ExecutorMode -eq 'Mock')
     $fixtureMode = ($ExecutorMode -eq 'Fixture')
     $realMode = ($ExecutorMode -eq 'Real')
@@ -198,7 +199,7 @@ try {
     }
     $resolvedRollbackManifestPath = $null
     if ($canExecute -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
-        $resolvedRollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
+        $resolvedRollbackManifestPath = $RollbackManifestPath
         Ensure-RooIndustriesDirectory (Split-Path $resolvedRollbackManifestPath -Parent)
         Write-RooIndustriesOperationJson $rollbackManifest $resolvedRollbackManifestPath
     }

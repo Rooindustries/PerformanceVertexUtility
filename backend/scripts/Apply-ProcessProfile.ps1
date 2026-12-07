@@ -129,6 +129,7 @@ try {
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
         $RecoveryJournal = Resolve-RooIndustriesPath $RecoveryJournal
+        Assert-RooIndustriesReportNotControl @($RecoveryJournal, ($RecoveryJournal + '.lock'))
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
         if (-not [IO.File]::Exists($RecoveryJournal)) { throw 'The app already closed this apply. Nothing was changed.' }
         $journal = (Read-RooIndustriesOperationJson $RecoveryJournal).data

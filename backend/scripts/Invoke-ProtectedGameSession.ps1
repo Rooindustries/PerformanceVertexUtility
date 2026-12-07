@@ -16,7 +16,6 @@ if(-not(Test-Path -LiteralPath $hostDll)){throw 'Build-OptimizerHost.ps1 must bu
 $hostArgs=@($hostDll)
 if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path $HostDirectory 'hostpolicy.dll'))){$DotNetPath=Join-Path $HostDirectory 'Optimizer.Host.exe';$hostArgs=@()}
 if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $HostDirectory}
-$DotNetPath=(Resolve-RooIndustriesPath $DotNetPath)
 if($Action -notin @('Preview','Status') -and -not $ConfirmApply){throw 'Review the protected-session operation before using -ConfirmApply.'}
 function Test-Restored($Worker){return $Worker -and $Worker.restored -eq $true}
 # A worker removes its own task after a start that ended, so a task that is already gone counts as removed.
@@ -96,7 +95,7 @@ function Get-TaskUserSid([string]$User){
 }
 if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
     if(-not $OperationsRoot){$OperationsRoot=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'}
-    $start=Get-SavedSettingsStart ((Resolve-RooIndustriesPath $OperationsRoot).TrimEnd('\','/'))
+    $start=Get-SavedSettingsStart $OperationsRoot.TrimEnd('\','/')
     $existing=Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue
     if($Action -eq 'WatchAtSignIn'){
         if(-not $AppPath){throw 'Provide the app program that starts at sign-in.'}
@@ -119,7 +118,7 @@ if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
 }
 if($Action -eq 'RemoveAll'){
     if(-not $OperationsRoot){$OperationsRoot=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'}
-    $OperationsRoot=(Resolve-RooIndustriesPath $OperationsRoot).TrimEnd('\','/')
+    $OperationsRoot=$OperationsRoot.TrimEnd('\','/')
     $results=@();$failed=$false;$kept=@()
     # The app goes first, so nothing turns saved launch settings on again while their sessions are put back.
     $start=Get-SavedSettingsStart $OperationsRoot
@@ -184,7 +183,6 @@ if($Action -eq 'RemoveAll'){
     return
 }
 if(-not $SessionRoot){throw 'Provide the session directory returned by Start.'}
-$SessionRoot=(Resolve-RooIndustriesPath $SessionRoot)
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $sha=[Security.Cryptography.SHA256]::Create()
 try{$suffix=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($SessionRoot.ToLowerInvariant())))).Replace('-','').Substring(0,16)}finally{$sha.Dispose()}

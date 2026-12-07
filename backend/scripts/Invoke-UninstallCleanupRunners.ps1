@@ -79,6 +79,7 @@ function Test-RunnerPathInsideTemp {
 
 try {
     Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','CancellationSignalPath','ExactTargetAllowlist','RollbackManifestPath')
+    Assert-RooIndustriesReportNotControl @($RollbackManifestPath, $CancellationSignalPath)
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
@@ -208,7 +209,7 @@ try {
     }
     $resolvedRollbackManifestPath = $null
     if ($canExecute -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
-        $resolvedRollbackManifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
+        $resolvedRollbackManifestPath = $RollbackManifestPath
         Ensure-RooIndustriesUninstallDirectory (Split-Path $resolvedRollbackManifestPath -Parent)
         Write-RooIndustriesOperationJson $rollbackManifest $resolvedRollbackManifestPath
     }

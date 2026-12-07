@@ -52,9 +52,8 @@ try {
             $cacheFolder = $resolvedRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
             Join-Path (Split-Path $cacheFolder -Parent) ((Split-Path $cacheFolder -Leaf) + '.shader-cache-backup-' + [guid]::NewGuid().ToString('N'))
         }
-    } else {
-        (Resolve-RooIndustriesPath $BackupRoot)
-    }
+    } else { $BackupRoot }
+    if ($resolvedBackupRoot) { Assert-RooIndustriesReportNotControl @((Join-Path $resolvedBackupRoot 'shader-cache-rollback-manifest.json')) }
     $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
     if ($AllowDisposableFixtureApply) {
         $rootIsFixture = Test-RooIndustriesFixturePath $resolvedRoot -Recurse

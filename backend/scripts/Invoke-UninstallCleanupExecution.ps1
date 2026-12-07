@@ -148,6 +148,7 @@ try {
     } else {
         [System.IO.Path]::GetFullPath($BackupRoot)
     }
+    if ($resolvedBackupRoot) { Assert-RooIndustriesReportNotControl @((Join-Path $resolvedBackupRoot 'rollback-manifest.json')) }
 
     $rootEvidence = [pscustomobject]@{ fixtureRoot = $resolvedFixtureRoot }
     if ($AllowDisposableFixtureApply) {

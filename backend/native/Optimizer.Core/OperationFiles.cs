@@ -87,12 +87,14 @@ public static class OperationFiles
 
     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
 
-    public static void RequireNew(string path)
+    public static string RequireNew(string path)
     {
+        path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
-        if (Path.Exists(path)) throw new ReportNotWrittenException("Something is already saved at the output path, so nothing was changed: " + Path.GetFullPath(path), null, null);
+        if (Path.Exists(path)) throw new ReportNotWrittenException("Something is already saved at the output path, so nothing was changed: " + path, null, null);
+        return path;
     }
 
     public static void WriteReport<T>(string path, T value) where T : notnull => WriteReport(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), value);

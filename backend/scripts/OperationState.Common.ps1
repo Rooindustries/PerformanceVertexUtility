@@ -88,6 +88,13 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
     if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal $null $report.code }
 }
 
+function Assert-RooIndustriesReportNotControl([string[]]$Paths) {
+    $report = $script:RooIndustriesReport
+    if ($null -eq $report -or -not $report.full) { return }
+    $controls = @($Paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
+    if ($controls -ccontains (Get-RooIndustriesPathKey $report.full)) { Exit-RooIndustriesReport ('This run keeps track of its work in the file at the report path, so it stopped before changing anything: ' + $report.full) }
+}
+
 function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 32) {
     $json = $Value | ConvertTo-Json -Depth $Depth
     if ([string]::IsNullOrWhiteSpace($Path)) { return $json }

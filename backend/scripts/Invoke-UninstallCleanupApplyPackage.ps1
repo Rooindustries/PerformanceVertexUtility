@@ -190,8 +190,10 @@ try {
     $exactTargetsApproved = if (@($fileFolderItems).Count -eq 0) { $hasOfficialCommand -and $null -ne $itemsProperty -and $itemsProperty.Value -is [array] } else { Test-ApplyPackageTargetAllowlist $fileFolderItems $ExactTargetAllowlist }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
         Join-Path $(if ($DataRoot) { $DataRoot } else { Get-RooIndustriesLocalDataRoot -Protected }) ('cleanup-backups\' + [guid]::NewGuid().ToString('N'))
-    } else { (Resolve-RooIndustriesPath $BackupRoot) }
-    $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { (Resolve-RooIndustriesPath $RollbackManifestPath) }
+    } else { $BackupRoot }
+    $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { $RollbackManifestPath }
+    $claimPath = if ($ConfirmApply -and $hasOfficialCommand) { Get-RooIndustriesBulkClaimPath ([pscustomobject]@{ appId = $appId }) $claimRoot }
+    Assert-RooIndustriesReportNotControl @($resolvedRollbackManifestPath, ($resolvedRollbackManifestPath + '.lock'), $claimPath, $(if ($claimPath) { $claimPath + '.lock' }))
     $replayingSavedRun = $false
     if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
         try {
@@ -277,7 +279,6 @@ try {
             $journal.status = 'prepared'
             Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
             if ($hasOfficialCommand) {
-                $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{ appId = $appId }) $claimRoot
                 try { $claimLease = Lock-RooIndustriesOperation $claimPath } catch [IO.IOException] { throw 'Another removal of this app is running right now. Let it finish, then try again.' }
                 try {
                     if (Test-Path -LiteralPath $claimPath) {

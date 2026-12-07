@@ -97,21 +97,26 @@ try {
     Open-RooIndustriesReport $requestedOutputPath -Later
     $OutputPath = ''
     $pathFailure = Resolve-RooIndustriesCallerPaths @('ExportPath','RollbackManifestPath') -Later
-    Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full)
-    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath $RooIndustriesReport.full ($Operation -eq 'Restore')
+    $restoring = $Operation -eq 'Restore' -and $RollbackManifestPath -and (Test-Path -LiteralPath $RollbackManifestPath)
+    $saved = Read-RooIndustriesNvidiaRollbackManifest $(if ($restoring) { $RollbackManifestPath })
+    Assert-NvidiaPathsWithoutReparsePoint @($RooIndustriesReport.full)
+    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath $RooIndustriesReport.full $saved.exportPath
     Open-RooIndustriesReport $requestedOutputPath
     if ($pathFailure) { throw $pathFailure }
+    Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath)
+    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath
+    if ($saved.failure) { throw $saved.failure }
     Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','MockNvpiShimPath')
     $persistedRollbackManifest = $null
     $resolvedRequestedRollbackManifestPath = $null
     $rollbackManifestBound = $false
     $rollbackExportPresent = $false
     if ($Operation -eq 'Restore' -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
-        $resolvedRequestedRollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
-        if (Test-Path -LiteralPath $resolvedRequestedRollbackManifestPath) {
-            $persistedRollbackManifest = Read-RooIndustriesJsonFile $resolvedRequestedRollbackManifestPath
+        $resolvedRequestedRollbackManifestPath = $RollbackManifestPath
+        if ($restoring) {
+            $persistedRollbackManifest = $saved.manifest
             $catalogProfile = Get-RooIndustriesNvidiaNipProfile (Read-RooIndustriesNvidiaNipCatalog $CatalogPath) $ProfileId
-            $manifestExportPath = [string](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'exportPath' '')
+            $manifestExportPath = $saved.exportPath
             $savedProfileId = [string](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'profileId' '')
             $rollbackManifestBound = (
                 [string](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'actionId' '') -ceq 'drivers.nvidiaNip.rollbackManifest' -and
@@ -120,10 +125,10 @@ try {
                 [bool](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'rollbackSupported' $false) -and
                 [bool](Get-RooIndustriesPropertyValue $persistedRollbackManifest 'exportCompleted' $false) -and
                 -not [string]::IsNullOrWhiteSpace($manifestExportPath) -and
-                ([string]::IsNullOrWhiteSpace($ExportPath) -or (Resolve-RooIndustriesPath $ExportPath $ExportPath) -ceq (Resolve-RooIndustriesPath $manifestExportPath $manifestExportPath))
+                ([string]::IsNullOrWhiteSpace($ExportPath) -or $ExportPath -ceq $manifestExportPath)
             )
-            if ([string]::IsNullOrWhiteSpace($ExportPath) -and $manifestExportPath) { $ExportPath = Resolve-RooIndustriesPath $manifestExportPath }
-            $rollbackExportPresent = $rollbackManifestBound -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $manifestExportPath $manifestExportPath))
+            if ([string]::IsNullOrWhiteSpace($ExportPath)) { $ExportPath = $manifestExportPath }
+            $rollbackExportPresent = $rollbackManifestBound -and (Test-Path -LiteralPath $manifestExportPath)
         }
     }
 
@@ -137,14 +142,14 @@ try {
 
     $commands = Get-RooIndustriesPropertyValue $preview 'commands' $null
     $rollbackManifest = if ($Operation -eq 'Restore' -and $null -ne $persistedRollbackManifest) { $persistedRollbackManifest } else { Get-RooIndustriesPropertyValue $preview 'rollbackManifest' $null }
-    $manifestExportReference = [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '')
+    $manifestExportReference = if ($restoring) { $saved.exportPath } else { [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '') }
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $manifestExportReference, $RollbackManifestPath, $RooIndustriesReport.full)
     $exportPaths = @(@($ExportPath, $manifestExportReference) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ } | Select-Object -Unique)
     $resolvedPaths = @($exportPaths) + @(@($RollbackManifestPath, $RooIndustriesReport.full) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
     if (@($resolvedPaths | Select-Object -Unique).Count -ne $resolvedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
     $OutputPath = $requestedOutputPath
     if ($Operation -eq 'Restore') {
-        $effectiveRestoreExportPath = if ([string]::IsNullOrWhiteSpace($ExportPath)) { [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '') } else { $ExportPath }
+        $effectiveRestoreExportPath = if ([string]::IsNullOrWhiteSpace($ExportPath)) { $manifestExportReference } else { $ExportPath }
         $restorePreview = (& (Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1') `
             -ProfileId $ProfileId `
             -CatalogPath $CatalogPath `

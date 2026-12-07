@@ -19,10 +19,13 @@ $OutputPath = ''
 
 try {
     $pathFailure = Resolve-RooIndustriesCallerPaths @('RollbackManifestPath','ExportPath') -Later
-    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath $RooIndustriesReport.full $true
+    $saved = Read-RooIndustriesNvidiaRollbackManifest $RollbackManifestPath
+    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath $RooIndustriesReport.full $saved.exportPath
     Open-RooIndustriesReport $requestedOutputPath
     $OutputPath = $requestedOutputPath
     if ($pathFailure) { throw $pathFailure }
+    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath
+    if ($saved.failure) { throw $saved.failure }
     Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath')
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
@@ -30,8 +33,8 @@ try {
     $manifest = $null
     $manifestBound = $false
     if (-not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
-        $manifest = Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)
-        $manifestExportPath = [string](Get-RooIndustriesPropertyValue $manifest 'exportPath' '')
+        $manifest = $saved.manifest
+        $manifestExportPath = $saved.exportPath
         $savedProfileId = [string](Get-RooIndustriesPropertyValue $manifest 'profileId' '')
         $manifestBound = (
             [string](Get-RooIndustriesPropertyValue $manifest 'actionId' '') -ceq 'drivers.nvidiaNip.rollbackManifest' -and
@@ -40,14 +43,14 @@ try {
             [bool](Get-RooIndustriesPropertyValue $manifest 'rollbackSupported' $false) -and
             [bool](Get-RooIndustriesPropertyValue $manifest 'exportCompleted' $false) -and
             -not [string]::IsNullOrWhiteSpace($manifestExportPath) -and
-            ([string]::IsNullOrWhiteSpace($ExportPath) -or (Resolve-RooIndustriesPath $ExportPath $ExportPath) -ceq (Resolve-RooIndustriesPath $manifestExportPath $manifestExportPath))
+            ([string]::IsNullOrWhiteSpace($ExportPath) -or $ExportPath -ceq $manifestExportPath)
         )
-        if ([string]::IsNullOrWhiteSpace($ExportPath) -and $manifestExportPath) { $ExportPath = Resolve-RooIndustriesPath $manifestExportPath }
+        if ([string]::IsNullOrWhiteSpace($ExportPath)) { $ExportPath = $manifestExportPath }
     }
     if ([string]::IsNullOrWhiteSpace($NvpiExecutablePath)) {
         $NvpiExecutablePath = [string](Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $catalog 'toolAsset' $null) 'archivePath' 'Utilities\Other\NVPI\nvidiaProfileInspector.exe')
     }
-    $exportPresent = $manifestBound -and -not [string]::IsNullOrWhiteSpace($ExportPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $ExportPath $ExportPath))
+    $exportPresent = $manifestBound -and -not [string]::IsNullOrWhiteSpace($ExportPath) -and (Test-Path -LiteralPath $ExportPath)
 
     $hardware = Get-RooIndustriesNvidiaHardwareEvidence $HardwareInventoryPath
     $restoreCommand = New-RooIndustriesNvidiaNipCommand -Operation 'import' -ExecutablePath $NvpiExecutablePath -ProfileName $profileName -NipPath $ExportPath -ExportPath $ExportPath

@@ -17,13 +17,17 @@ try {
         return
     }
     $request=(Read-RooIndustriesOperationJson $RequestPath).data
-    $pathFailure=$null
-    foreach($name in @('inputPath','journalPath','inventoryPath','fixtureRoot')){if($request.$name -is [string] -and $request.$name){
-        try{$request.$name=Resolve-RooIndustriesPath $request.$name}catch{if(-not $pathFailure){$pathFailure=$_};$request.$name=''}
-    }}
-    Open-RooIndustriesReport ([string]$request.outputPath) -Protected $(if($Feature -eq 'BulkUninstall' -and $Action -ne 'Preview'){Get-RooIndustriesQueueControls ([string]$request.journalPath)})
-    if($pathFailure){throw $pathFailure}
     if($request.schemaVersion -ne 1){throw 'Optimizer request schemaVersion must be 1.'}
+    $queue=$Feature -eq 'BulkUninstall' -and $Action -ne 'Preview'
+    $pathFailure=$null
+    if($queue -and $request.journalPath -is [string] -and $request.journalPath){
+        try{$request.journalPath=Resolve-RooIndustriesPath $request.journalPath}catch{$pathFailure=$_;$request.journalPath=''}
+    }
+    Open-RooIndustriesReport ([string]$request.outputPath) -Protected $(if($queue){Get-RooIndustriesQueueControls ([string]$request.journalPath)})
+    if($pathFailure){throw $pathFailure}
+    foreach($name in @('inputPath','journalPath','inventoryPath','fixtureRoot')){if($request.$name -is [string] -and $request.$name -and -not($queue -and $name -eq 'journalPath')){
+        $request.$name=Resolve-RooIndustriesPath $request.$name
+    }}
     foreach($name in @('resetDefault','quiet','manualReviewApproved','allowFixtureExecution')) {
         $property=$request.PSObject.Properties[$name]
         if($null -ne $property -and $property.Value -isnot [bool]){throw "Request field $name must be a JSON boolean."}

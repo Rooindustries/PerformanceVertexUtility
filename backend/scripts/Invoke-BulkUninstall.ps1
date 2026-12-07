@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
-$pathFailure=Resolve-RooIndustriesCallerPaths @('JournalPath','InputPath','FixtureClaimRoot') -Later
+$pathFailure=Resolve-RooIndustriesCallerPaths @('JournalPath') -Later
 Open-RooIndustriesReport $OutputPath -Protected (Get-RooIndustriesQueueControls $JournalPath)
 function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     $root=[string]$Plan.fixtureRoot
@@ -33,6 +33,7 @@ $attemptsBefore=$null
 $outputSafe=$false
 try {
     if($pathFailure){throw $pathFailure}
+    Resolve-RooIndustriesCallerPaths @('InputPath','FixtureClaimRoot')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
     $cancelPath=$JournalPath+'.cancel'
@@ -56,6 +57,7 @@ try {
     }
     if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
     elseif($uninstallKey){throw 'A fixture uninstall key needs a fixture claim folder.'}
+    if($ConfirmApply -and $Action -in @('Apply','Reconcile','Dismiss')){Assert-RooIndustriesReportNotControl @($plan.entries|ForEach-Object {$claim=Get-RooIndustriesBulkClaimPath $_ $claimRoot;$claim;$claim+'.lock'})}
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}
     elseif($Action -eq 'Cancel') {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}
