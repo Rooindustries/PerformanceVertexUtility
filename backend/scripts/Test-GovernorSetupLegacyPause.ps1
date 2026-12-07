@@ -15,6 +15,7 @@ $id=[Guid]::NewGuid().ToString('N').Substring(0,19).ToUpperInvariant()
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $app=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-legacy-'+$id)
+$setupFolder=$app+'-governor'
 $script=Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
 $cases=@(
     @{label='plain';task=(('RooIndustriesOptimizationSuite' -replace 'Industries','')+'.ProcessRules.'+$id)+'A';root=(Join-Path $local ('RooIndustriesDataFix-setup-'+$id+'-a'));link=$false},
@@ -64,7 +65,6 @@ public static class FakeHost {
         }
         Register-ScheduledTask -TaskName $case.task @definition|Out-Null
     }
-    $setupFolder=Join-Path $app 'setup'
     [IO.Directory]::CreateDirectory($setupFolder)|Out-Null
     $previous=$ErrorActionPreference;$ErrorActionPreference='Continue'
     try{$output=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Action Suspend -AppRoot $app -StatePath (Join-Path $setupFolder 'governor-suspended.json') -LogPath (Join-Path $setupFolder 'governor-setup.log') -SetupProcessId $PID 2>&1)}finally{$ErrorActionPreference=$previous}
@@ -92,8 +92,8 @@ public static class FakeHost {
         if(Test-Path -LiteralPath $policy){if((Get-Item -LiteralPath $policy -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){cmd.exe /c rmdir ('"'+$policy+'"')|Out-Null}}
         foreach($path in @($case.root,($case.root+'-target'))){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
     }
-    if(Test-Path -LiteralPath $app){Remove-Item -LiteralPath $app -Recurse -Force}
+    foreach($folder in $app,$setupFolder){if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}
 }
-Check (-not(Test-Path -LiteralPath $app) -and @(Get-ScheduledTask -TaskName ('*'+$id+'*') -ErrorAction SilentlyContinue).Count -eq 0 -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'The scenario removes its tasks, setup recovery task, helper and folders'
+Check (-not(Test-Path -LiteralPath $app) -and -not(Test-Path -LiteralPath $setupFolder) -and @(Get-ScheduledTask -TaskName ('*'+$id+'*') -ErrorAction SilentlyContinue).Count -eq 0 -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'The scenario removes its tasks, setup recovery task, helper and folders'
 $watchdogGate.ReleaseMutex()
 if($script:Failed -gt 0){throw ($script:Failed.ToString()+' governor setup checks failed')}
