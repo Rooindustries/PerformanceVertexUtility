@@ -240,15 +240,18 @@ public class RooIndustriesBulkFixture {
     Assert ($overwrite.status -eq 'failed' -and (Get-FileHash $case.planPath).Hash -eq $a.ReviewSha256 -and -not(Test-Path $case.counter)) 'An output collision cannot destroy the reviewed bulk plan or launch a command'
     $controlRequest=Join-Path $case.directory 'control-request.json'
     New-PSDrive -Name BulkControl -PSProvider FileSystem -Root (Split-Path $a.JournalPath)|Out-Null
+    $controlLink=Join-Path $root 'control-link';New-Item -ItemType Junction -Path $controlLink -Target (Split-Path $a.JournalPath)|Out-Null
     try {foreach($occupied in $false,$true){foreach($control in '.cancel','.lock'){
         $controlPath=$a.JournalPath+$control
-        $alias='BulkControl:\'+(Split-Path $controlPath -Leaf)
+        $alias='BulkControl:\'+(Split-Path $controlPath -Leaf);$linked=Join-Path $controlLink (Split-Path $controlPath -Leaf)
         if($occupied){[IO.File]::WriteAllText($controlPath,'queue control')}
         try {
             foreach($route in @(
                 @{name='direct Apply';output=$controlPath;run={& $runScript @a -OutputPath $route.output}},
                 @{name='direct Status through a drive alias';output=$alias;run={& $runScript -Action Status -JournalPath $a.JournalPath -OutputPath $route.output}},
+                @{name='direct Status through a directory junction';output=$linked;run={& $runScript -Action Status -JournalPath $a.JournalPath -OutputPath $route.output}},
                 @{name='dispatched Apply';output=$controlPath},
+                @{name='dispatched Apply through a directory junction';output=$linked},
                 @{name='dispatched Apply through a drive alias';output=$alias})){
                 if(-not $route.run){
                     Write-RooIndustriesOperationJson @{schemaVersion=1;inputPath=$a.InputPath;reviewSha256=$a.ReviewSha256;journalPath=$a.JournalPath;outputPath=$route.output} $controlRequest
@@ -259,7 +262,7 @@ public class RooIndustriesBulkFixture {
                 Assert ($controlOutput.status -eq 'failed' -and $controlOutput.errors[0].code -eq 'BULK_OPERATION_REJECTED' -and $controlOutput.errors[0].message -eq 'OutputPath cannot replace queue control files.' -and $kept -and -not(Test-Path $case.counter)) "An output path cannot replace the queue $control file through $($route.name), occupied: $occupied"
             }
         } finally {if($occupied){Remove-Item -LiteralPath $controlPath -Force}}
-    }}} finally {Remove-PSDrive BulkControl}
+    }}} finally {Remove-PSDrive BulkControl;[IO.Directory]::Delete($controlLink)}
     $lease=Lock-RooIndustriesOperation $a.JournalPath
     try{$busy=Read-Result (& $runScript @a)}finally{$lease.Dispose()}
     Assert ($busy.status -eq 'failed' -and -not(Test-Path $case.counter)) 'Concurrent queue invocation cannot dispatch through an occupied journal lease'

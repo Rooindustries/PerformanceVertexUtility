@@ -6,10 +6,29 @@ function Assert-RooIndustriesDistinctOperationPaths {
     $seen=@{}
     foreach($path in $Paths){
         if([string]::IsNullOrWhiteSpace($path)){continue}
-        $full=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+        $full=Get-RooIndustriesPathKey $path
         if($seen.ContainsKey($full)){throw 'Reviewed inputs, output files and journals must use separate paths.'}
         $seen[$full]=$true
     }
+}
+
+function Get-RooIndustriesPathKey([string]$Path) {
+    $provider = $null; $drive = $null
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    if ($provider.Name -ne 'FileSystem') { return $provider.Name + '::' + $full }
+    Add-RooIndustriesTemporaryFileType
+    $tail = ''
+    for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) {
+        $identity = [RooIndustriesTemporaryFile]::Identity($at)
+        if ($identity) { return $identity + $tail.ToUpperInvariant() }
+        $tail = '\' + [IO.Path]::GetFileName($at) + $tail
+    }
+    return $full.ToUpperInvariant()
+}
+
+function Get-RooIndustriesQueueControls([string]$JournalPath) {
+    if (-not $JournalPath) { return $null }
+    return [pscustomobject]@{ code = 'BULK_OPERATION_REJECTED'; message = 'OutputPath cannot replace queue control files.'; paths = @(($JournalPath + '.cancel'), ($JournalPath + '.lock')) }
 }
 
 function Write-RooIndustriesOperationJson {
@@ -24,27 +43,28 @@ function Write-RooIndustriesOperationJson {
     } finally { $file.Dispose() }
 }
 
-function Exit-RooIndustriesReport([string]$Message, [object]$Report = $null) {
-    $failure = [ordered]@{ schemaVersion = 1; status = 'failed'; errors = @([pscustomobject]@{ code = 'REPORT_NOT_WRITTEN'; message = $Message }) }
+function Exit-RooIndustriesReport([string]$Message, [object]$Report = $null, [string]$Code = 'REPORT_NOT_WRITTEN') {
+    $failure = [ordered]@{ schemaVersion = 1; status = 'failed'; errors = @([pscustomobject]@{ code = $Code; message = $Message }) }
     if ($null -ne $Report) { $failure.report = $Report }
     [pscustomobject]$failure | ConvertTo-Json -Depth 34
     exit 1
 }
 
-function Open-RooIndustriesReport([string]$Path, [switch]$Later) {
+function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protected = $null) {
     if ([string]::IsNullOrWhiteSpace($Path)) { $script:RooIndustriesReport = $null; return }
     $report = $script:RooIndustriesReport
     if ($null -eq $report -or $report.path -cne $Path) {
-        $report = [pscustomobject]@{ path = $Path; full = ''; refusal = '' }
+        $report = [pscustomobject]@{ path = $Path; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }
         try {
             $provider = $null; $drive = $null
             $report.full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
             if ($provider.Name -ne 'FileSystem') { $report.refusal = 'The report path must be a file system path: ' + $Path }
+            elseif ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
             elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
         } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }
         $script:RooIndustriesReport = $report
     }
-    if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal }
+    if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal $null $report.code }
 }
 
 function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 32) {

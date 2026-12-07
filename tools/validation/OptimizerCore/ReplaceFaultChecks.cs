@@ -35,27 +35,25 @@ static class ReplaceFaultChecks
             File.Delete(stranger);
 #if GOVERNOR_TEST_HOOKS
             var reportBytes = JsonSerializer.SerializeToUtf8Bytes(new Snapshot(7, "report"), OperationFiles.Json);
-            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No writer executable.")) { UseShellExecute = false };
+            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No writer executable.")) { UseShellExecute = false, RedirectStandardError = true };
             start.ArgumentList.Add("--interrupted-report-child");
             start.ArgumentList.Add(path);
             start.Environment["ROO_INDUSTRIES_TEST_REPORT_PAUSE_MS"] = "30000";
-            string[] left = [];
-            var exitedFirst = false;
+            var paused = false;
             using (var child = Process.Start(start) ?? throw new InvalidOperationException("No writer started."))
             {
                 try
                 {
-                    var deadline = DateTime.UtcNow.AddSeconds(60);
-                    while (!child.HasExited && DateTime.UtcNow < deadline &&
-                        !(left = Directory.GetFiles(root, OperationFiles.TemporaryPrefix(path) + "*")).Any(file => new FileInfo(file).Length == reportBytes.Length)) Thread.Sleep(20);
-                    exitedFirst = child.HasExited;
+                    var signal = child.StandardError.ReadLineAsync();
+                    paused = signal.Wait(TimeSpan.FromSeconds(60)) && signal.Result == "report paused after flush" && !child.HasExited;
                 }
                 finally { if (!child.HasExited) child.Kill(); child.WaitForExit(); }
             }
+            var left = Directory.GetFiles(root, OperationFiles.TemporaryPrefix(path) + "*");
             foreach (var file in left) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(-30));
             lost = null;
             try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
-            check(!exitedFirst && left.Length == 1 && lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(left[0]).SequenceEqual(reportBytes),
+            check(paused && left.Length == 1 && lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(left[0]).SequenceEqual(reportBytes),
                 "A report whose writer was killed after its flush and before its rename is never taken as the missing operation file: " + lost?.Message);
             foreach (var file in left) File.Delete(file);
 #endif

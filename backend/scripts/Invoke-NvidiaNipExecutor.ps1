@@ -76,7 +76,7 @@ function Assert-NvidiaPathsWithoutReparsePoint {
     param([string[]]$Paths)
     foreach ($path in @($Paths)) {
         if ([string]::IsNullOrWhiteSpace($path)) { continue }
-        $fullPath = Resolve-RooIndustriesPath $path $path
+        $fullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
         $item = $null
         try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
         catch [System.Management.Automation.ItemNotFoundException] {}
@@ -97,13 +97,13 @@ try {
     Open-RooIndustriesReport $requestedOutputPath -Later
     $OutputPath = ''
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $requestedOutputPath)
-    $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() })
+    $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
     if (@($requestedPaths | Select-Object -Unique).Count -ne $requestedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
     $inheritedExportTaken = $false
     if ($Operation -eq 'Restore' -and $requestedOutputPath -and $RollbackManifestPath) {
         try {
             $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)) 'exportPath' '')
-            $inheritedExportTaken = $inheritedExport -and (Resolve-RooIndustriesPath $inheritedExport $inheritedExport).TrimEnd('\', '/').ToUpperInvariant() -eq (Resolve-RooIndustriesPath $requestedOutputPath $requestedOutputPath).TrimEnd('\', '/').ToUpperInvariant()
+            $inheritedExportTaken = $inheritedExport -and (Get-RooIndustriesPathKey $inheritedExport) -eq (Get-RooIndustriesPathKey $requestedOutputPath)
         } catch {}
     }
     if ($inheritedExportTaken) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
@@ -145,8 +145,8 @@ try {
     $rollbackManifest = if ($Operation -eq 'Restore' -and $null -ne $persistedRollbackManifest) { $persistedRollbackManifest } else { Get-RooIndustriesPropertyValue $preview 'rollbackManifest' $null }
     $manifestExportReference = [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '')
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $manifestExportReference, $RollbackManifestPath, $requestedOutputPath)
-    $exportPaths = @(@($ExportPath, $manifestExportReference) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() } | Select-Object -Unique)
-    $resolvedPaths = @($exportPaths) + @(@($RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() })
+    $exportPaths = @(@($ExportPath, $manifestExportReference) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ } | Select-Object -Unique)
+    $resolvedPaths = @($exportPaths) + @(@($RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
     if (@($resolvedPaths | Select-Object -Unique).Count -ne $resolvedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
     $OutputPath = $requestedOutputPath
     if ($Operation -eq 'Restore') {

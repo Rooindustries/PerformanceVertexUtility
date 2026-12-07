@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
-Open-RooIndustriesReport $OutputPath -Later
+Open-RooIndustriesReport $OutputPath -Protected (Get-RooIndustriesQueueControls $JournalPath)
 function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     $root=[string]$Plan.fixtureRoot
     $key=[string]$Plan.fixtureUninstallKey
@@ -33,8 +33,6 @@ $outputSafe=$false
 try {
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
     $JournalPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($JournalPath)
-    if($OutputPath -and $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) -in @(($JournalPath+'.cancel'),($JournalPath+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
-    Open-RooIndustriesReport $OutputPath
     $outputSafe=$true
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {
