@@ -144,7 +144,7 @@ function Get-GovernorSources {
         $xml=@(Invoke-Schtasks /Query /TN $name /XML) -join "`n"
         if($script:SchtasksExit -ne 0 -or -not $xml){Write-Log ('Task Scheduler could not describe '+$name+', so setup leaves it alone');continue}
         $definition=Join-Path (Join-Path $nativeSystem 'Tasks') $name.TrimStart('\')
-        try {$stored=Get-Content -LiteralPath $definition -Raw -ErrorAction Stop;if($stored){$xml=$stored}} catch {}
+        try {$stored=Read-SetupCopy $definition;if($stored){$xml=$stored}} catch {}
         $info=if($xml -match '(?s)<RegistrationInfo>.*?</RegistrationInfo>'){$Matches[0]}else{''}
         $description=if($info -match '(?s)<Description>(.*?)</Description>'){ConvertFrom-XmlText $Matches[1]}else{''}
         $principal=if($xml -match '(?s)<Principals>.*?</Principals>'){$Matches[0]}else{''}

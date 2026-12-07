@@ -27,18 +27,22 @@ static class SharedReadChecks
             Console.WriteLine((detail == "" ? "ORDER PASS " : "ORDER FAIL ") + name + (detail == "" ? "" : ": " + detail));
             outcomes.Add((detail == "", name));
         }
-        (string File, string Review, string Journal) Reviewed(string label)
+        (string Folder, string File, string Review, string Journal) Reviewed(string label)
         {
-            var folder = Path.Combine(root, label);
+            var folder = FileLease.NormalizePath(Path.Combine(root, label));
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, "leftover.bin");
             File.WriteAllBytes(file, [1, 2, 3, 4]);
             var review = Path.Combine(root, label + "-review.json");
-            OperationFiles.Write(review, new FileCleanupEngine(() => authority).Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
-            return (FileLease.NormalizePath(file), review, Path.Combine(root, label + "-journal.json"));
+            OperationFiles.Write(review, new FileCleanupEngine(() => authority).Preview(authority.AppId, authority.ProviderIdentityHash, [folder], true));
+            return (folder, file, review, Path.Combine(root, label + "-journal.json"));
         }
-        string Applied(FileCleanupJournal? journal, string file)
-            => journal?.Status == "applied" && !File.Exists(file) ? "" : "apply=" + journal?.Status + " kept=" + File.Exists(file) + " error=" + journal?.Entries.FirstOrDefault(entry => entry.Error is not null)?.Error;
+        string Applied(string journalPath, string folder, string file)
+        {
+            var journal = File.Exists(journalPath) ? OperationFiles.Read<FileCleanupJournal>(journalPath) : null;
+            return journal?.Status == "applied" && !File.Exists(file) && !Directory.Exists(folder) ? ""
+                : "apply=" + journal?.Status + " file=" + File.Exists(file) + " folder=" + Directory.Exists(folder) + " error=" + journal?.Entries.FirstOrDefault(entry => entry.Error is not null)?.Error;
+        }
         (ControlAddress Address, TweakControlRead Before, System.Text.Json.JsonElement Desired) Hosts(string label)
         {
             var path = Path.Combine(root, label + "-hosts");
@@ -66,32 +70,33 @@ static class SharedReadChecks
         {
             Order("A cleanup preview of a file whose reviewed delete handle is open captures it, and the apply still removes it", () =>
             {
-                var (file, review, journal) = Reviewed("apply-first");
+                var (folder, file, review, journal) = Reviewed("apply-first");
                 var armed = false; var calls = 0;
                 Exception? previewError = null;
                 var engine = new FileCleanupEngine(() =>
                 {
                     if (armed && ++calls == 2)
-                        try { new FileCleanupEngine(() => authority).Preview(authority.AppId, authority.ProviderIdentityHash, [file], true); }
+                        try { new FileCleanupEngine(() => authority).Preview(authority.AppId, authority.ProviderIdentityHash, [folder], true); }
                         catch (Exception error) { previewError = error; }
                     return authority;
                 });
                 armed = true;
-                var result = engine.Apply(review, OperationFiles.HashFile(review), journal);
-                return calls >= 2 && previewError is null ? Applied(result, file) : "preview=" + previewError?.Message + " " + Applied(result, file);
+                engine.Apply(review, OperationFiles.HashFile(review), journal);
+                return calls >= 2 && previewError is null ? Applied(journal, folder, file) : "preview=" + previewError?.Message + " " + Applied(journal, folder, file);
             });
-            Order("A reviewed cleanup applied while another preview holds the same file open removes it", () =>
+            Order("A reviewed cleanup applied while another preview holds a file in its folder open removes the file and the folder before the preview closes", () =>
             {
-                var (file, review, journal) = Reviewed("preview-first");
-                FileCleanupJournal? result = null;
+                var (folder, file, review, journal) = Reviewed("preview-first");
+                string? held = null;
                 capturing.SetValue(null, (Action<string>)(path =>
                 {
-                    if (!string.Equals(path, file, StringComparison.OrdinalIgnoreCase) || result is not null) return;
-                    result = new FileCleanupEngine(() => authority).Apply(review, OperationFiles.HashFile(review), journal);
+                    if (!string.Equals(path, file, StringComparison.OrdinalIgnoreCase) || held is not null) return;
+                    try { new FileCleanupEngine(() => authority).Apply(review, OperationFiles.HashFile(review), journal); held = Applied(journal, folder, file); }
+                    catch (Exception error) { held = "apply threw " + error.Message; }
                 }));
-                try { new FileCleanupEngine(() => authority).Preview(authority.AppId, authority.ProviderIdentityHash, [file], true); }
+                try { new FileCleanupEngine(() => authority).Preview(authority.AppId, authority.ProviderIdentityHash, [folder], true); }
                 catch (Exception error) { Console.WriteLine("Preview after the delete: " + error.Message); }
-                return Applied(result, file);
+                return held ?? "the preview never held the file";
             });
             Order("A hosts status read while the product writes the hosts file reads it, and the write completes", () =>
             {
@@ -118,6 +123,20 @@ static class SharedReadChecks
                 }));
                 HostsControl.Read(address);
                 return wrote && ControlValues.Equal(HostsControl.Read(address).Value, desired) ? "" : "write=" + (writeError?.Message ?? "not reached");
+            });
+            Order("A hosts undo during a held hosts status read restores the earlier hosts file", () =>
+            {
+                var (address, before, desired) = Hosts("undo-held");
+                HostsControl.Write(before, desired);
+                Exception? undoError = null; var undone = false;
+                leaseHeld.SetValue(null, (Action<bool>)(writing =>
+                {
+                    if (writing) return;
+                    leaseHeld.SetValue(null, null);
+                    try { HostsControl.Rollback(new ControlMutation(before, desired)); undone = true; } catch (Exception error) { undoError = error; }
+                }));
+                HostsControl.Read(address);
+                return undone && ControlValues.Equal(HostsControl.Read(address).Value, before.Value) ? "" : "undo=" + (undoError?.Message ?? "not reached");
             });
             Order("Removing an old session folder while the session list holds its launch profile marker open removes the whole folder", () =>
             {
