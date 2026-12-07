@@ -71,7 +71,7 @@ static void LogUnrecorded(string request, string root, Exception error)
     try
     {
         var store = new ProcessPolicyStore(ProcessPolicyStore.RootFor(request));
-        GovernorLog.Write(store.Root, new GovernorSessionStopped(ProtectedSessions.StartTaskName(root), GovernorFailure.Of(error)));
+        GovernorLog.Write(store.Root, new GovernorSessionStopped(ProtectedSessions.StartTaskName(root), error.GetType().Name, GovernorFailure.Of(error, inner: false)));
     }
     catch { }
 }

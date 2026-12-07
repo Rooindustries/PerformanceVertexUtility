@@ -306,6 +306,7 @@ public sealed class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
+        using var spool = new RooIndustries.Optimizer.GovernorLog.Spool(Path.GetDirectoryName(governor)!);
         foreach (var log in new[] { governor, governor + ".1" })
         {
             var name = Path.GetFileName(log);
@@ -322,12 +323,15 @@ public sealed class BugReportService
             }
             if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
         }
+        var spooled = ReadGovernorLog(new MemoryStream(Encoding.UTF8.GetBytes(spool.Records)), "spool", notes, remaining);
+        if (spooled.Length > 0) AddBytes(zip, "governor/spool", spooled, ref remaining);
+        if (spool.Unread > 0) notes.Append("spool: ").Append(spool.Unread).Append(" records could not be read.\n");
         remaining += GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
 
-    private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
+    private static byte[] ReadGovernorLog(Stream stream, string name, StringBuilder notes, long remaining)
     {
         var length = stream.Length;
         var cut = length > remaining;

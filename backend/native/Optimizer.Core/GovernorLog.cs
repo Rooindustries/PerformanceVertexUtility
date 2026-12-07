@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimizer;
 
@@ -34,12 +35,12 @@ public enum GovernorReason
 
 public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null, GovernorReason? Reason = null)
 {
-    public static GovernorFailure Of(Exception error)
+    public static GovernorFailure Of(Exception error, bool inner = true)
     {
         GovernorReason? reason = null;
         for (var tagged = error; tagged is not null && reason is null; tagged = tagged.InnerException) reason = tagged.Data[nameof(GovernorReason)] as GovernorReason?;
-        for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
-            if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
+        for (var cause = inner ? error.InnerException : null; cause is not null; cause = cause.InnerException)
+            if (cause is IOException or UnauthorizedAccessException or Win32Exception) error = cause;
         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
         var type = error.GetType();
         while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
@@ -132,9 +133,10 @@ public sealed record GovernorSessionConflict(string RuleId, string[] Controls, G
         && Controls.Distinct().Count() == Controls.Length && Failure is null or { Valid: true };
 }
 
-public sealed record GovernorSessionStopped(string Task, GovernorFailure Failure) : GovernorRecord
+public sealed record GovernorSessionStopped(string Task, string Type, GovernorFailure Failure) : GovernorRecord
 {
-    internal override bool Valid => ProtectedSessions.IsStartTaskName(Task) && Failure is { Valid: true };
+    internal override bool Valid => ProtectedSessions.IsStartTaskName(Task) && Type is { Length: > 0 and <= 128 } && Type.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '`')
+        && Failure is { Valid: true };
 }
 
 public static class GovernorLog
@@ -214,7 +216,11 @@ public static class GovernorLog
         return (kept.ToString(), leftOut);
     }
 
-    public static void Write(string policyRoot, GovernorRecord record)
+    public static void Write(string policyRoot, GovernorRecord record) => Store(policyRoot, record);
+
+    public static void Ingest(string policyRoot) => Store(policyRoot, null);
+
+    private static void Store(string policyRoot, GovernorRecord? record)
     {
         try
         {
@@ -235,15 +241,17 @@ public static class GovernorLog
                 {
                     using var log = Open(path);
                     if (log is null) return;
-                    if (log.Length > Limit && Rotated(path)) continue;
-                    var lead = "";
-                    if (log.Length > 0)
-                    {
-                        log.Position = log.Length - 1;
-                        if (log.ReadByte() != '\n') lead = Environment.NewLine;
-                    }
-                    log.Position = log.Length;
-                    log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
+                    using var spool = SpoolFolder(folder);
+                    var entries = spool is null ? [] : Directory.GetFiles(Path.Combine(folder, "spool"))
+                        .Where(entry => entry.EndsWith(".taking", StringComparison.Ordinal) || entry.EndsWith(".record", StringComparison.Ordinal))
+                        .OrderBy(entry => entry.EndsWith(".record", StringComparison.Ordinal)).ThenBy(entry => entry, StringComparer.Ordinal).ToArray();
+                    var next = 0;
+                    while (next < entries.Length && entries[next].EndsWith(".taking", StringComparison.Ordinal) && Take(log, entries[next])) next++;
+                    if (log.Length > Limit && (next == entries.Length || entries[next].EndsWith(".record", StringComparison.Ordinal)) && Rotated(path)) continue;
+                    while (next < entries.Length && Take(log, entries[next])) next++;
+                    if (record is null) return;
+                    End(log);
+                    log.Write(Encoding.UTF8.GetBytes(Line(record, DateTime.UtcNow) + Environment.NewLine));
                     return;
                 }
                 catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait)
@@ -268,6 +276,141 @@ public static class GovernorLog
         catch { handle.Dispose(); throw; }
         handle.Dispose();
         return null;
+    }
+
+    private static SafeFileHandle? SpoolFolder(string folder)
+    {
+        var spool = Path.Combine(folder, "spool");
+        try
+        {
+            if (NativeFiles.Probe(spool) == NativeFiles.Presence.Missing) return null;
+            var pinned = NativeFiles.PinDirectory(spool);
+            if (PolicyRootSecurity.AdministratorOnlyEntry(pinned, spool, true)) return pinned;
+            pinned.Dispose();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    private static bool Take(FileStream log, string path)
+    {
+        try
+        {
+            using var file = NativeFiles.OpenSpooled(path);
+            var line = NativeFiles.Info(file).Links == 1 && PolicyRootSecurity.AdministratorOnlyEntry(file, path, false) ? Spooled(file) : null;
+            if (line is null) return NativeFiles.DeleteHandle(file);
+            var bytes = Encoding.UTF8.GetBytes(line + Environment.NewLine);
+            var name = Path.GetFileName(path).Split('.');
+            if (name.Length == 3 && long.TryParse(name[1], NumberStyles.None, CultureInfo.InvariantCulture, out var at) && Stored(log, at, bytes)) return NativeFiles.DeleteHandle(file);
+            var taking = Path.Combine(Path.GetDirectoryName(path)!, name[0] + "." + End(log).ToString(CultureInfo.InvariantCulture) + ".taking");
+            if (taking != path && !OperationFiles.Rename(file, taking, OperationFiles.RenameInfo, 0)) return false;
+#if GOVERNOR_TEST_HOOKS
+            Stop(path, log, "taken", []);
+            Stop(path, log, "torn", bytes[..(bytes.Length / 2)]);
+#endif
+            log.Write(bytes);
+            log.Flush(true);
+#if GOVERNOR_TEST_HOOKS
+            Stop(path, log, "stored", []);
+#endif
+            return NativeFiles.DeleteHandle(file);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    private static void Stop(string path, FileStream log, string step, byte[] part)
+    {
+        var request = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(path))!, "spool-stop.request");
+        if (!File.Exists(request) || File.ReadAllText(request) != step) return;
+        File.Delete(request);
+        log.Write(part);
+        log.Flush(true);
+        Environment.Exit(3);
+    }
+#endif
+
+    private static string? Spooled(SafeFileHandle file)
+    {
+        var length = NativeFiles.Info(file).Length;
+        if (length > 64 * 1024) return null;
+        var bytes = new byte[length];
+        if (RandomAccess.Read(file, bytes, 0) != length) return null;
+        var line = Encoding.UTF8.GetString(bytes);
+        return Parse(line) is null ? null : line;
+    }
+
+    private static long End(FileStream log)
+    {
+        if (log.Length > 0)
+        {
+            log.Position = log.Length - 1;
+            if (log.ReadByte() != '\n') log.Write(Encoding.UTF8.GetBytes(Environment.NewLine));
+        }
+        return log.Position = log.Length;
+    }
+
+    private static bool Stored(Stream log, long at, byte[] bytes)
+    {
+        if (at < 0 || at > log.Length - bytes.Length) return false;
+        var found = new byte[bytes.Length];
+        log.Position = at;
+        return log.ReadAtLeast(found, found.Length, false) == found.Length && found.AsSpan().SequenceEqual(bytes);
+    }
+
+    public sealed class Spool : IDisposable
+    {
+        private readonly List<FileStream> _held = [];
+        public string Records { get; }
+        public int Unread { get; }
+
+        public Spool(string logFolder)
+        {
+            string[] entries;
+            try
+            {
+                entries = Directory.GetFiles(Path.Combine(logFolder, "spool"))
+                    .Where(entry => entry.EndsWith(".record", StringComparison.Ordinal) || entry.EndsWith(".taking", StringComparison.Ordinal))
+                    .OrderBy(entry => Path.GetFileName(entry), StringComparer.Ordinal).ToArray();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { entries = []; }
+            var records = new StringBuilder();
+            FileStream? active = null;
+            try
+            {
+                var clock = Stopwatch.StartNew();
+                foreach (var entry in entries)
+                {
+                    FileStream? file = null;
+                    while (file is null)
+                    {
+                        try { file = new FileStream(entry, FileMode.Open, FileAccess.Read, FileShare.Read); }
+                        catch (IOException error) when (error.HResult is SharingViolation && clock.Elapsed < BusyWait) { Thread.Sleep(20); }
+                        catch (FileNotFoundException) { break; }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Unread++; break; }
+                    }
+                    if (file is null) continue;
+                    _held.Add(file);
+                    if (file.Length > 64 * 1024) continue;
+                    var line = new StreamReader(file, new UTF8Encoding(false)).ReadToEnd();
+                    var name = Path.GetFileName(entry).Split('.');
+                    if (name.Length == 3 && long.TryParse(name[1], NumberStyles.None, CultureInfo.InvariantCulture, out var at))
+                    {
+                        try { active ??= new FileStream(Path.Combine(logFolder, "governor.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                        if (active is not null && Stored(active, at, Encoding.UTF8.GetBytes(line + Environment.NewLine))) continue;
+                    }
+                    records.Append(line).Append('\n');
+                }
+            }
+            finally { active?.Dispose(); }
+            Records = records.ToString();
+        }
+
+        public void Dispose()
+        {
+            foreach (var file in _held) file.Dispose();
+        }
     }
 
     private static bool Rotated(string path)

@@ -19,6 +19,9 @@ try
     if (!fromInput && RuntimeEnvironment.Release && action is not ("policy-run" or "protected-session-run" or "protected-session-watch"))
         throw new InvalidDataException("Requests must be passed on standard input.");
     using var requestLease = !fromInput && action is "protected-session-run" or "protected-session-watch" ? OperationsFolder.LeaseContaining(args[1]) : null;
+#if GOVERNOR_TEST_HOOKS
+    if (File.Exists(Path.Combine(AppContext.BaseDirectory, "stall-input.request"))) Thread.Sleep(Timeout.Infinite);
+#endif
     var requestBytes = fromInput ? ReadInput() : OperationFiles.ReadAllBytes(args[1]);
     var request = OperationFiles.Deserialize<HostRequest>(requestBytes);
     if (!fromInput && (action is "rule-save" or "rule-delete" or "policy-pause" or "policy-secure" or "policy-adopt" or "policy-stop" or "operations-secure" or "data-secure" || action == "policy-run" && request.DurationSeconds is not null))
@@ -246,7 +249,7 @@ try
             data = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).Summary();
             break;
         case "governor-log":
-            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), GovernorLog.Parse(Require(request.Message, "message")) ?? throw new InvalidDataException("The governor log line is not a governor record."));
+            GovernorLog.Ingest(Require(request.PolicyRoot, "policy root"));
             data = new { };
             break;
 #if GOVERNOR_TEST_HOOKS
@@ -261,7 +264,8 @@ try
                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
             break;
         case "governor-log-write":
-            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), new GovernorAdoption(7, false));
+            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), request.Message is { } governorLine
+                ? GovernorLog.Parse(governorLine) ?? throw new InvalidDataException("The governor log line is not a governor record.") : new GovernorAdoption(7, false));
             data = new { };
             break;
 #endif

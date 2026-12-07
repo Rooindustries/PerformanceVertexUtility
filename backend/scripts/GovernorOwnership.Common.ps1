@@ -46,18 +46,142 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
     $Failures[($failure|ConvertTo-Json -Compress)]=$failure
 }
 
+$script:RooIndustriesGovernorSpool=@'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesGovernorSpool
+{
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, uint[] information);
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint length, uint flags);
+    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetLongPathName(string path, StringBuilder longPath, uint length);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[] descriptor, uint length, out uint needed);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool WriteFile(SafeFileHandle handle, byte[] bytes, int count, out int written, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool FlushFileBuffers(SafeFileHandle handle);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] information, int length);
+
+    const uint Pin = 0x1 | 0x80 | 0x20000 | 0x100000, Create = 0x40000000 | 0x80 | 0x10000 | 0x20000 | 0x100000;
+    const int WriteRights = 0xD0156 | 0x10000000 | 0x40000000;
+    static readonly string[] TrustedSids = { "S-1-5-32-544", "S-1-5-18", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" };
+
+    public static bool Write(string root, string name, string line)
+    {
+        try
+        {
+            if (!Directory.Exists(root)) return false;
+            var logs = Path.Combine(root, "logs");
+            var spool = Path.Combine(logs, "spool");
+            using (var pinnedRoot = Open(root, Pin, 3, 0x02200000, 3))
+            {
+                if (!Safe(pinnedRoot, root, true)) return false;
+                Directory.CreateDirectory(logs);
+                using (var pinnedLogs = Open(logs, Pin, 3, 0x02200000, 3))
+                {
+                    if (!Safe(pinnedLogs, logs, true)) return false;
+                    Directory.CreateDirectory(spool);
+                    using (var pinned = Open(spool, Pin, 3, 0x02200000, 3))
+                    {
+                        if (!Safe(pinned, spool, true)) return false;
+                        var path = Path.Combine(spool, name + ".record");
+                        using (var file = Open(path, Create, 0, 0x00200000, 1))
+                        {
+                            var bytes = new UTF8Encoding(false).GetBytes(line);
+                            int written;
+                            if (Safe(file, path, false) && WriteFile(file, bytes, bytes.Length, out written, IntPtr.Zero) && written == bytes.Length && FlushFileBuffers(file)) return true;
+                            SetFileInformationByHandle(file, 4, new byte[] { 1 }, 1);
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    static SafeFileHandle Open(string path, uint access, uint share, uint flags, uint disposition)
+    {
+        var handle = CreateFile(path, access, share, IntPtr.Zero, disposition, flags, IntPtr.Zero);
+        if (!handle.IsInvalid) return handle;
+        var code = Marshal.GetLastWin32Error();
+        handle.Dispose();
+        throw new IOException("The governor log spool could not be opened.", unchecked((int)0x80070000) | code);
+    }
+
+    static bool Safe(SafeFileHandle handle, string path, bool directory)
+    {
+        var info = new uint[13];
+        if (!GetFileInformationByHandle(handle, info) || (info[0] & 0x400) != 0 || ((info[0] & 0x10) != 0) != directory || !directory && info[10] != 1) return false;
+        var final = new StringBuilder(1024);
+        var named = new StringBuilder(1024);
+        var finalLength = GetFinalPathNameByHandle(handle, final, 1024, 0);
+        var namedLength = GetLongPathName(path, named, 1024);
+        var opened = final.ToString();
+        if (opened.StartsWith(@"\\?\", StringComparison.Ordinal) && !opened.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) opened = opened.Substring(4);
+        var expected = namedLength == 0 || namedLength >= 1024 ? path : named.ToString();
+        if (finalLength == 0 || finalLength >= 1024 || !string.Equals(opened.TrimEnd('\\'), expected.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return false;
+        uint needed;
+        GetKernelObjectSecurity(handle, 7, null, 0, out needed);
+        if (needed == 0 || needed > 1 << 20) return false;
+        var descriptor = new byte[needed];
+        if (!GetKernelObjectSecurity(handle, 7, descriptor, needed, out needed)) return false;
+        FileSystemSecurity security = directory ? (FileSystemSecurity)new DirectorySecurity() : new FileSecurity();
+        security.SetSecurityDescriptorBinaryForm(descriptor);
+        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return false;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow || Trusted(rule.IdentityReference)) continue;
+            if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0 && rule.IdentityReference.Value == "S-1-3-0") continue;
+            if (((int)rule.FileSystemRights & WriteRights) != 0) return false;
+        }
+        return true;
+    }
+
+    static bool Trusted(IdentityReference owner)
+    {
+        return owner != null && Array.IndexOf(TrustedSids, owner.Value) >= 0;
+    }
+}
+'@
+
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
+    $now=[DateTime]::UtcNow
+    if(-not ('RooIndustriesGovernorSpool' -as [type])){Add-Type -TypeDefinition $script:RooIndustriesGovernorSpool}
+    $line=$now.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)
+    if(-not [RooIndustriesGovernorSpool]::Write($root,$now.ToString('yyyyMMddTHHmmssfffffff')+'-'+[Guid]::NewGuid().ToString('N'),$line)){return}
     try {
         $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
         $hostDirectory=Join-Path $repo 'backend\bin\optimizer'
-        $command=Join-Path $hostDirectory 'Optimizer.Host.exe';$hostArgs=@()
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $hostDirectory 'Optimizer.Host.exe'),'governor-log -')
         if(-not (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll'))){
-            $command=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{Get-RooIndustriesDevelopmentDotNet $hostDirectory}
-            $hostArgs=@(Join-Path $hostDirectory 'Optimizer.Host.dll')
+            $start.FileName=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{Get-RooIndustriesDevelopmentDotNet $hostDirectory}
+            $start.Arguments='"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" governor-log -'
         }
-        $OutputEncoding=[Text.UTF8Encoding]::new($false)
-        (@{schemaVersion=1;repoRoot=$repo;policyRoot=$root;message=[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)}|ConvertTo-Json -Compress)|& $command @hostArgs 'governor-log' '-'|Out-Null
+        $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $process=[Diagnostics.Process]::Start($start)
+        try {
+            [void]$process.StandardOutput.ReadToEndAsync()
+            $bytes=[Text.UTF8Encoding]::new($false).GetBytes((@{schemaVersion=1;repoRoot=$repo;policyRoot=$root}|ConvertTo-Json -Compress))
+            $stdin=$process.StandardInput.BaseStream
+            $sent=$stdin.BeginWrite($bytes,0,$bytes.Length,$null,$null)
+            if($sent.AsyncWaitHandle.WaitOne(10000)){$stdin.EndWrite($sent);$stdin.Close()}
+            if(-not $process.WaitForExit([Math]::Max(0,10000-$clock.ElapsedMilliseconds))){$process.Kill()}
+        } finally {$process.Dispose()}
     } catch {Write-Verbose $_.Exception.Message}
 }
 
