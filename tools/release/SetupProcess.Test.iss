@@ -13,9 +13,6 @@ DisableProgramGroupPage=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=SetupProcessCheck
 
-[Files]
-Source: "..\..\backend\native\ProcessOutput\RooIndustriesProcessStop.cs"; Flags: dontcopy
-
 [Code]
 #include "SetupProcess.iss"
 

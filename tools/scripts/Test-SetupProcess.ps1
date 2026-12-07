@@ -15,25 +15,55 @@ try {
     & $IsccPath /Q "/DOutputDir=$work" (Join-Path $repoRoot 'tools\release\SetupProcess.Test.iss')
     if ($LASTEXITCODE -ne 0) { throw 'The setup process check did not compile.' }
     $named = Join-Path $work ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)
-    $copy = Join-Path $named 'app\RooIndustriesSetupCloseFixture.exe'
-    [IO.Directory]::CreateDirectory((Split-Path $copy)) | Out-Null
-    [IO.Directory]::CreateDirectory((Join-Path $named 'temp')) | Out-Null
-    Add-Type -TypeDefinition 'public static class RooIndustriesSetupCloseFixture { public static void Main() { System.Threading.Thread.Sleep(600000); } }' -OutputAssembly $copy -OutputType ConsoleApplication
-    $start = [Diagnostics.ProcessStartInfo]::new($copy)
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $held = [Diagnostics.Process]::Start($start)
-    $savedTemp = $env:TEMP, $env:TMP
+    $exe = 'RooIndustriesSetupCloseFixture.exe'
+    $copy = Join-Path $named ('app\' + $exe)
+    $twin = Join-Path $work ('O' + [char]0x2019 + 'Neil cafe' + [char]0x301 + '\app\' + $exe)
+    $linked = Join-Path $work ('linked\' + $exe)
+    foreach ($folder in (Split-Path $copy), (Split-Path $twin), (Split-Path $linked), (Join-Path $named 'temp')) { [IO.Directory]::CreateDirectory($folder) | Out-Null }
+    Add-Type -TypeDefinition 'public static class RooIndustriesSetupCloseFixture { public static void Main(string[] args) { if (args.Length > 0) System.Windows.Forms.Application.Run(new System.Windows.Forms.Form()); else System.Threading.Thread.Sleep(600000); } }' -ReferencedAssemblies System.Windows.Forms -OutputAssembly $copy -OutputType WindowsApplication
+    Copy-Item -LiteralPath $copy -Destination $twin
+    & fsutil.exe hardlink create $linked $copy | Out-Null
+    if (-not ('RooIndustriesProcessFixture' -as [type])) { Add-Type -Path (Join-Path $repoRoot 'tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs') }
+    $drive = @([char[]]'RSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath ($_ + ':\')) })[0]
+    & subst.exe ($drive + ':') (Split-Path $copy) | Out-Null
+    $debug = [RooIndustriesProcessFixture]::SetDebug($false)
     try {
-        $env:TEMP = Join-Path $named 'temp'
-        $env:TMP = $env:TEMP
-        $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/close="' + $copy + '"')) -PassThru
-    } finally { $env:TEMP, $env:TMP = $savedTemp }
-    try {
-        $close.WaitForExit()
-        $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
-        Assert ($closeReport -contains 'close=1' -and $held.WaitForExit(15000)) ('Setup closes a windowless copy of the app installed under a typographic apostrophe, with its own temp folder under one too: ' + ($closeReport -join ' '))
-    } finally { if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
+        Assert ((Test-Path -LiteralPath $linked) -and (Test-Path -LiteralPath ($drive + ':\' + $exe)) -and $twin -cne $copy -and [string]::Compare($twin, $copy, [StringComparison]::InvariantCulture) -eq 0) 'The close fixtures exist, and the separate copy differs from the installed path only in how one letter is encoded'
+        $cases = @(
+            @(1, 'a windowless copy of the app installed under a typographic apostrophe, with its own temp folder under one too', $copy, '', 0),
+            @(1, 'a windowless copy started through its path in other letter case', $copy.ToUpperInvariant(), '', 0),
+            @(1, 'a windowless copy started through a hard link to the installed file', $linked, '', 0),
+            @(1, 'a windowless copy started through a substituted drive', ($drive + ':\' + $exe), '', 0),
+            @(1, 'a windowless copy that grants only the rights setup asks for', $copy, '', 0x101001),
+            @(0, 'a separate copy whose path compares equal to the installed one only linguistically', $twin, '', 0),
+            @(0, 'a copy with a visible window', $copy, 'window', 0),
+            @(0, 'a windowless copy that does not grant the right to stop it', $copy, '', 0x101000)
+        )
+        foreach ($case in $cases) {
+            $start = [Diagnostics.ProcessStartInfo]::new($case[2], $case[3])
+            $start.UseShellExecute = $false
+            $held = [Diagnostics.Process]::Start($start)
+            try {
+                $deadline = [DateTime]::UtcNow.AddSeconds(30)
+                while ($case[3] -and $held.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50; $held.Refresh() }
+                if ($case[4]) { [RooIndustriesProcessFixture]::Allow($held.Handle, $case[4]) }
+                Remove-Item -LiteralPath (Join-Path $work 'close-report.txt') -ErrorAction SilentlyContinue
+                $savedTemp = $env:TEMP, $env:TMP
+                try {
+                    $env:TEMP = Join-Path $named 'temp'
+                    $env:TMP = $env:TEMP
+                    $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/close="' + $copy + '"')) -PassThru
+                } finally { $env:TEMP, $env:TMP = $savedTemp }
+                $close.WaitForExit()
+                $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
+                $ended = $held.WaitForExit($(if ($case[0]) { 15000 } else { 1000 }))
+                Assert ($closeReport -contains ('close=' + $case[0]) -and $ended -eq [bool]$case[0]) ('Setup ' + $(if ($case[0]) { 'closes ' } else { 'leaves running ' }) + $case[1] + ': ' + ($closeReport -join ' '))
+            } finally { if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
+        }
+    } finally {
+        [RooIndustriesProcessFixture]::RestoreDebug($debug)
+        & subst.exe ($drive + ':') /d | Out-Null
+    }
     $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
     $process.WaitForExit()
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
