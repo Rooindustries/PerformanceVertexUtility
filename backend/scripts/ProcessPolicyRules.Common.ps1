@@ -3,6 +3,7 @@ if (-not (Get-Command Get-RooIndustriesProcessPolicyPreview -ErrorAction Silentl
 }
 
 $script:RooIndustriesProcessPolicyAuditFolderName = 'process-policy-audit'
+$script:RooIndustriesProcessPolicyAuditScanBytes = 1MB
 
 function Resolve-RooIndustriesProcessPolicyRuntimeStateRoot {
     param([string]$StateRoot)
@@ -26,30 +27,42 @@ function Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot {
         [string]$SessionId,
         [string[]]$SessionFiles
     )
-    $runtime = try { Resolve-RooIndustriesProcessPolicyRuntimeStateRoot '' } catch { Get-RooIndustriesProcessPolicyTempStateRoot }
-    $chosen = $runtime
+    $chosen = $StateRoot
     $roots = New-Object System.Collections.Generic.List[string]
     if (-not [string]::IsNullOrWhiteSpace($StateRoot)) {
-        $chosen = Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot
-        $roots.Add($chosen) | Out-Null
+        $roots.Add($StateRoot) | Out-Null
     } else {
         foreach ($file in @($SessionFiles)) {
-            $sessions = Split-Path (Split-Path $file -Parent) -Parent
-            if ($sessions -and (Split-Path $sessions -Leaf) -eq $script:RooIndustriesProcessPolicyStateFolderName) {
-                $roots.Add((Split-Path $sessions -Parent)) | Out-Null
-            }
+            try {
+                $sessions = Split-Path (Split-Path $file -Parent) -Parent
+                if ((Split-Path $sessions -Leaf) -eq $script:RooIndustriesProcessPolicyStateFolderName) {
+                    $roots.Add((Split-Path $sessions -Parent)) | Out-Null
+                }
+            } catch { }
         }
     }
-    $roots.Add($runtime) | Out-Null
-    $roots.Add((Get-RooIndustriesProcessPolicyTempStateRoot)) | Out-Null
+    foreach ($lookup in @({ Resolve-RooIndustriesProcessPolicyRuntimeStateRoot '' }, { Get-RooIndustriesProcessPolicyTempStateRoot })) {
+        try {
+            $root = & $lookup
+            $roots.Add($root) | Out-Null
+            if ([string]::IsNullOrWhiteSpace($chosen)) { $chosen = $root }
+        } catch { }
+    }
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return $chosen }
     foreach ($root in @($roots.ToArray())) {
         try {
             $path = Get-RooIndustriesProcessPolicyAuditPath $root
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
-            foreach ($line in @(Get-Content -LiteralPath $path -ErrorAction Stop)) {
-                if (-not $line.Contains($SessionId)) { continue }
-                $row = try { $line | ConvertFrom-Json } catch { $null }
+            $stream = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+            try {
+                $stream.Position = [Math]::Max([long]0, $stream.Length - $script:RooIndustriesProcessPolicyAuditScanBytes)
+                $lines = (New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)).ReadToEnd() -split "`n"
+            } finally {
+                $stream.Dispose()
+            }
+            for ($index = $lines.Count - 1; $index -ge 0; $index--) {
+                if (-not $lines[$index].Contains($SessionId)) { continue }
+                $row = try { $lines[$index] | ConvertFrom-Json } catch { $null }
                 if ([string](Get-RooIndustriesPropertyValue $row 'sessionId' '') -eq $SessionId -and [string](Get-RooIndustriesPropertyValue $row 'action' '') -eq 'sessionApply') { return $root }
             }
         } catch { }

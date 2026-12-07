@@ -521,16 +521,21 @@ function Invoke-PolicyAuditScript {
         [string]$ArmRoot,
         [string]$Script,
         [string]$Arguments,
-        [string]$EnvRoot
+        [string]$EnvRoot,
+        [string]$Temp = (Join-Path $ArmRoot 'temp')
     )
-    $temp = Join-Path $ArmRoot 'temp'
     $envValue = if ($EnvRoot) { "'$EnvRoot'" } else { '$null' }
-    $command = "`$env:TMP='$temp'; `$env:TEMP='$temp'; `$env:ROO_INDUSTRIES_PROCESS_POLICY_STATE_ROOT=$envValue; "
+    $command = "`$env:TMP='$Temp'; `$env:TEMP='$Temp'; `$env:ROO_INDUSTRIES_PROCESS_POLICY_STATE_ROOT=$envValue; "
     $command += "try { & '$(Join-Path $ArmRoot "backend\scripts\$Script")' $Arguments; exit `$LASTEXITCODE } catch { `$_.Exception.Message; exit 1 }"
     $output = Join-Path $ArmRoot "$Script.out"
     $process = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',$command)) -WindowStyle Hidden -RedirectStandardOutput $output -RedirectStandardError "$output.err" -Wait -PassThru
     $result = try { Get-Content -LiteralPath $output -Raw | ConvertFrom-Json } catch { $null }
     return [pscustomobject]@{ exitCode = $process.ExitCode; result = $result }
+}
+
+function Get-PolicyAuditFreeDriveLetter {
+    $used = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Name })
+    return @('R','S','T','U','V','W','X','Y','Z') | Where-Object { $used -notcontains $_ -and -not (Test-Path -LiteralPath "$($_):\") } | Select-Object -First 1
 }
 
 function Test-PolicyAuditFile {
@@ -542,12 +547,15 @@ function Test-PolicyAuditFile {
         [string]$StartRoot,
         [string]$StopWith,
         [string]$Shape = '',
-        [switch]$StartEnv
+        [switch]$StartEnv,
+        [System.Diagnostics.Process]$Probe,
+        [string]$Original
     )
     $armRoot = Join-Path $LiveRoot $Arm
     $scripts = Join-Path $armRoot 'backend\scripts'
     New-Item -ItemType Directory -Path $scripts, (Join-Path $armRoot 'temp') -Force | Out-Null
     Copy-Item -Path (Join-Path $PSScriptRoot '*.ps1') -Destination $scripts
+    Add-Content -LiteralPath (Join-Path $scripts 'BrandCompatibility.Common.ps1') -Value "`r`nfunction Get-RooIndustriesLocalDataRoot { param([string]`$LocalData, [switch]`$Protected, [string]`$FixtureMarkerKey) return '$(Join-Path $armRoot 'governor')' }" -Encoding UTF8
     $profilePath = Join-Path $armRoot 'profile.json'
     Write-PolicySingleControlValidationProfile -Path $profilePath -LiveRoot $LiveRoot -ProbeName $ProbeName -Control 'priorityClass' -TargetValue $TargetValue
     $rootArgument = if ($StartRoot) { "-StateRoot '$(Join-Path $armRoot $StartRoot)'" } else { '' }
@@ -564,8 +572,10 @@ function Test-PolicyAuditFile {
         $stopEnv = switch ($Shape) {
             'tempchange' { Join-Path $armRoot 'newenv' }
             'invalid' { 'C:\audit|old' }
+            'tempgone' { Join-Path $armRoot 'env' }
             default { $envRoot }
         }
+        $stopTemp = Join-Path $armRoot 'temp'
         $beside = Join-Path $armRoot 'backend\state\process-policy-audit\audit.jsonl'
         $lock = $null
         $denied = ''
@@ -582,6 +592,32 @@ function Test-PolicyAuditFile {
                     $stateRoot = Join-Path $armRoot $StartRoot
                     Copy-Item -LiteralPath $stateRoot -Destination (Join-Path $armRoot 'moved') -Recurse
                     $backupPath = Join-Path $armRoot "moved\process-policy-sessions\$sessionId\backup.json"
+                }
+                'twin' {
+                    $Probe.Refresh()
+                    $Probe.PriorityClass = $Original
+                    $twin = Invoke-PolicyAuditScript $armRoot 'Start-ProcessPolicySession.ps1' "-ProfilePath '$profilePath' -PollIntervalSeconds 1 -MaxDurationSeconds 2 -ConfirmApply -IncludeCommandLine -StateRoot '$(Join-Path $armRoot 'twin')'" $envRoot
+                    $twinAudit = [string](Get-RooIndustriesPropertyValue $twin.result 'auditPath' '')
+                    if ($twin.exitCode -ne 0 -or -not $twinAudit) {
+                        $checks.Add('the second start did not apply') | Out-Null
+                    } else {
+                        $twinId = [string]$twin.result.sessionId
+                        foreach ($file in @([string]$twin.result.sessionPath, [string]$twin.result.backupManifestPath, $twinAudit)) {
+                            (Get-Content -LiteralPath $file -Raw).Replace($twinId, $sessionId) | Set-Content -LiteralPath $file -Encoding UTF8 -NoNewline
+                        }
+                        $twinFolder = Rename-Item -LiteralPath (Split-Path $twin.result.sessionPath -Parent) -NewName $sessionId -PassThru
+                        $sessionPath = Join-Path $twinFolder.FullName 'session.json'
+                    }
+                }
+                'tempgone' {
+                    $letter = Get-PolicyAuditFreeDriveLetter
+                    if (-not $letter) { $checks.Add('no unused drive letter for the missing temp drive') | Out-Null } else { $stopTemp = "$($letter):\" }
+                }
+                'bigaudit' {
+                    New-Item -ItemType Directory -Path (Split-Path $beside -Parent) -Force | Out-Null
+                    $applyRow = [pscustomobject]@{ schemaVersion = 1; action = 'sessionApply'; sessionId = $sessionId; control = 'priorityClass'; outcome = 'applied' } | ConvertTo-Json -Compress
+                    $otherRow = [pscustomobject]@{ schemaVersion = 1; action = 'sessionApply'; sessionId = 'process-policy-session-other'; control = 'priorityClass'; outcome = 'applied'; reason = 'x' * 1000 } | ConvertTo-Json -Compress
+                    Set-Content -LiteralPath $beside -Value (@($applyRow) + @($otherRow) * 1500) -Encoding UTF8
                 }
                 'mainrestore' {
                     New-Item -ItemType Directory -Path (Split-Path $beside -Parent) -Force | Out-Null
@@ -615,8 +651,7 @@ function Test-PolicyAuditFile {
                     $record | ConvertTo-Json -Depth 24 | Set-Content -LiteralPath $sessionPath -Encoding UTF8
                 }
                 'driveroot' {
-                    $used = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Name })
-                    $letter = @('R','S','T','U','V','W','X','Y','Z') | Where-Object { $used -notcontains $_ -and -not (Test-Path -LiteralPath "$($_):\") } | Select-Object -First 1
+                    $letter = Get-PolicyAuditFreeDriveLetter
                     $folder = Join-Path $armRoot 'drive'
                     New-Item -ItemType Directory -Path $folder -Force | Out-Null
                     & subst.exe "$($letter):" $folder | Out-Null
@@ -637,14 +672,14 @@ function Test-PolicyAuditFile {
                 'rootbackup' { "$rootArgument -BackupPath '$backupPath'" }
                 default { '' }
             }
-            $stop = Invoke-PolicyAuditScript $armRoot 'Stop-ProcessPolicySession.ps1' "$stopArguments -ConfirmApply" $stopEnv
+            $stop = Invoke-PolicyAuditScript $armRoot 'Stop-ProcessPolicySession.ps1' "$stopArguments -ConfirmApply" $stopEnv $stopTemp
         } finally {
             if ($lock) { $lock.Dispose() }
             if ($denied) { & icacls.exe $beside /remove:d $denied | Out-Null }
             if ($drive) { & subst.exe $drive /d | Out-Null }
         }
         $rows = @(Get-Content -LiteralPath $startAudit | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.sessionId -eq $sessionId })
-        if (-not $StartRoot -and (Test-Path -LiteralPath (Split-Path $beside -Parent)) -and $Shape -notin @('mainrestore', 'locked', 'unreadable')) {
+        if (-not $StartRoot -and (Test-Path -LiteralPath (Split-Path $beside -Parent)) -and $Shape -notin @('mainrestore', 'locked', 'unreadable', 'bigaudit')) {
             $checks.Add('audit written into the installation') | Out-Null
         }
     }
@@ -810,7 +845,7 @@ try {
 
     $auditProbeExe = Join-Path $liveRoot 'RooIndustriesPolicyAuditProbe.exe'
     Copy-Item -LiteralPath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination $auditProbeExe -Force
-    $auditProbe = Start-Process -FilePath $auditProbeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-audit-file'; Start-Sleep -Seconds 600")) -WindowStyle Hidden -PassThru
+    $auditProbe = Start-Process -FilePath $auditProbeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-all-control-priorityClass'; Start-Sleep -Seconds 600")) -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 700
     $auditOriginal = [string](Get-RooIndustriesProcessControlState $auditProbe.Id $null).priorityClass
     $auditTarget = if ($auditOriginal -eq 'BelowNormal') { 'Normal' } else { 'BelowNormal' }
@@ -833,10 +868,13 @@ try {
         @{ Arm = 'foreignbeside'; StartRoot = 'state'; StopWith = 'backup'; Shape = 'foreignbeside' },
         @{ Arm = 'invalid'; StartRoot = ''; StopWith = 'session'; Shape = 'invalid' },
         @{ Arm = 'driveroot'; StartRoot = 'state'; StopWith = 'both'; Shape = 'driveroot' },
-        @{ Arm = 'driverootroot'; StartRoot = 'state'; StopWith = 'rootbackup'; Shape = 'driveroot' }
+        @{ Arm = 'driverootroot'; StartRoot = 'state'; StopWith = 'rootbackup'; Shape = 'driveroot' },
+        @{ Arm = 'tempgone'; StartRoot = 'state'; StopWith = 'root'; Shape = 'tempgone' },
+        @{ Arm = 'twin'; StartRoot = 'state'; StopWith = 'both'; Shape = 'twin' },
+        @{ Arm = 'bigaudit'; StartRoot = ''; StopWith = 'session'; Shape = 'bigaudit' }
     )
     foreach ($auditArm in $auditArms) {
-        Test-PolicyAuditFile -LiveRoot $liveRoot -ProbeName 'RooIndustriesPolicyAuditProbe.exe' -TargetValue $auditTarget @auditArm
+        Test-PolicyAuditFile -LiveRoot $liveRoot -ProbeName 'RooIndustriesPolicyAuditProbe.exe' -TargetValue $auditTarget -Probe $auditProbe -Original $auditOriginal @auditArm
         $auditProbe.Refresh()
         $auditProbe.PriorityClass = $auditOriginal
     }

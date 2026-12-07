@@ -115,17 +115,20 @@ try {
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' (Get-RooIndustriesPropertyValue $session 'sessionId' ''))
-    $recordPath = $resolvedSessionPath
-    $record = $session
-    if (-not $recordPath -and -not [string]::IsNullOrWhiteSpace($SessionPath)) {
-        try {
-            $recordPath = Get-RooIndustriesProcessPolicySessionFileFromPath $SessionPath
-            $record = Read-RooIndustriesJsonFile $recordPath
-        } catch { }
-    }
     $sessionFiles = @($resolvedBackupPath)
-    if ($sessionIdValue -and [string](Get-RooIndustriesPropertyValue $record 'sessionId' '') -eq $sessionIdValue) {
-        $sessionFiles = @($recordPath, $resolvedBackupPath)
+    if ([string]::IsNullOrWhiteSpace($StateRoot)) {
+        $recordPath = $resolvedSessionPath
+        $record = $session
+        if (-not $recordPath -and -not [string]::IsNullOrWhiteSpace($SessionPath)) {
+            try {
+                $recordPath = Get-RooIndustriesProcessPolicySessionFileFromPath $SessionPath
+                $record = Read-RooIndustriesJsonFile $recordPath
+            } catch { }
+        }
+        $recordStartedAt = Get-RooIndustriesPropertyValue $record 'startedAtUtc' $null
+        if ($sessionIdValue -and [string](Get-RooIndustriesPropertyValue $record 'sessionId' '') -eq $sessionIdValue -and [string]$recordStartedAt -and $recordStartedAt -eq (Get-RooIndustriesPropertyValue $backup 'createdAtUtc' $null)) {
+            $sessionFiles = @($recordPath, $resolvedBackupPath)
+        }
     }
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' (Get-RooIndustriesPropertyValue $session 'profileId' ''))
     $startedAtUtc = Get-RooIndustriesUtcStamp
