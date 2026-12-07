@@ -120,11 +120,15 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<string, bool, bool, bool, Task<string?>> CleanupApply { get; set; } = (_, _, _, _) => Task.FromResult<string?>(null);
         public Func<string, Task<string?>> CleanupRestore { get; set; } = _ => Task.FromResult<string?>(null);
         public Task<ProcessInventory?> GetProcessInventoryAsync(CancellationToken cancellationToken = default) => Task.FromResult(Inventory);
+        public Task<LiveDataResult<ProcessInventory>> GetProcessInventoryResultAsync(CancellationToken cancellationToken = default, bool fresh = false)
+            => Task.FromResult(new LiveDataResult<ProcessInventory>(Inventory, Inventory?.Summary is null ? LastError : null));
         public Task<ProcessClassification?> GetProcessClassificationAsync(CancellationToken cancellationToken = default) => Task.FromResult(Classification);
         public Task<LiveDataResult<ProcessClassification>> GetProcessClassificationResultAsync(CancellationToken cancellationToken = default, bool fresh = false, bool allowStale = false, bool background = false)
             => Task.FromResult(new LiveDataResult<ProcessClassification>(Classification, Classification?.Processes is null ? LastError : null));
-        public Task<GameTuneSessionStatus?> GetGameTuneSessionStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(GameStatusModel);
-        public Task<ProcessGovernorSessionStatus?> GetProcessGovernorSessionStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(GovernorStatusModel);
+        public Task<LiveDataResult<GameTuneSessionStatus>> GetGameTuneSessionStatusAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new LiveDataResult<GameTuneSessionStatus>(GameStatusModel, GameStatusModel is null ? GameTuneStatusError ?? LastError : null));
+        public Task<LiveDataResult<ProcessGovernorSessionStatus>> GetProcessGovernorSessionStatusAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new LiveDataResult<ProcessGovernorSessionStatus>(GovernorStatusModel, GovernorStatusModel is null ? GovernorStatusError ?? LastError : null));
         public string? FindLatestProcessProfileBackup() => LatestProcessBackup;
         public bool ProcessProfileRestorePending => ProcessProfileRecovery is not null;
         public bool ProcessProfileApplyFinishing => false;
@@ -190,6 +194,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<LiveDataResult<string>> GetProcessGovernorSessionStatusResultAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new LiveDataResult<string>(GovernorStatusText, GovernorStatusError ?? (GovernorStatusText is null ? LastError : null)));
         public Task<DriverHardwareSummary?> GetDriverHardwareAsync(CancellationToken cancellationToken = default, bool fresh = false) => Task.FromResult(DriverHardware);
+        public Task<LiveDataResult<DriverHardwareSummary>> GetDriverHardwareResultAsync(CancellationToken cancellationToken = default, bool fresh = false)
+            => Task.FromResult(new LiveDataResult<DriverHardwareSummary>(DriverHardware, DriverHardware?.Machine is null ? LastError : null));
         public Task<LiveDataResult<string>> ProbeNvidiaProfileResultAsync(string profileId, CancellationToken cancellationToken = default)
             => Task.FromResult(new LiveDataResult<string>(NvidiaProbeText, OperationError ?? (NvidiaProbeText is null ? LastError : null)));
         public Task<LiveDataResult<string>> PreviewNvidiaProfileResultAsync(string profileId, CancellationToken cancellationToken = default)
