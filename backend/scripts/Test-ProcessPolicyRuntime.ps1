@@ -601,6 +601,7 @@ function Test-PolicyAuditFile {
     $startAudit = [string](Get-RooIndustriesPropertyValue $start.result 'auditPath' '')
     $stop = $null
     $rows = @()
+    $lockedAudits = @()
     $checks = New-Object System.Collections.Generic.List[string]
     if ($start.exitCode -eq 0 -and $startAudit) {
         $sessionId = [string]$start.result.sessionId
@@ -612,14 +613,14 @@ function Test-PolicyAuditFile {
         $stopEnv = switch ($Shape) {
             'tempchange' { Join-Path $armRoot 'newenv' }
             'invalid' { 'C:\audit|old' }
-            { $_ -in @('tempgone', 'lockedfallback') } { Join-Path $armRoot 'env' }
+            { $_ -in @('tempgone', 'lockedfallback', 'noaudit') } { Join-Path $armRoot 'env' }
             'sametime' { Join-Path $armRoot 'second' }
             'share' { '\\roo-audit-share.invalid\share\state' }
             'sharecopy' { "\\localhost\$($sharedRoot.Substring(0, 1))`$$($sharedRoot.Substring(2))" }
             default { $envRoot }
         }
         $beside = Join-Path $armRoot 'backend\state\process-policy-audit\audit.jsonl'
-        $lock = $null
+        $locks = New-Object System.Collections.Generic.List[object]
         $denied = ''
         $drive = ''
         try {
@@ -666,7 +667,15 @@ function Test-PolicyAuditFile {
                     $envAudit = Join-Path $stopEnv 'process-policy-audit\audit.jsonl'
                     New-Item -ItemType Directory -Path (Split-Path $envAudit -Parent) -Force | Out-Null
                     ([pscustomobject]@{ schemaVersion = 1; action = 'sessionApply'; sessionId = 'process-policy-session-other'; control = 'priorityClass'; outcome = 'applied' } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $envAudit -Encoding UTF8
-                    $lock = [System.IO.File]::Open($envAudit, 'Open', 'ReadWrite', 'None')
+                    $locks.Add([System.IO.File]::Open($envAudit, 'Open', 'ReadWrite', 'None')) | Out-Null
+                }
+                'noaudit' {
+                    $lockedAudits = @($startAudit, (Join-Path $stopEnv 'process-policy-audit\audit.jsonl'), (Join-Path $armRoot 'temp\roo-industries-optimization-suite\process-policy-runtime\process-policy-audit\audit.jsonl'))
+                    foreach ($audit in $lockedAudits) {
+                        New-Item -ItemType Directory -Path (Split-Path $audit -Parent) -Force | Out-Null
+                        if (-not (Test-Path -LiteralPath $audit)) { New-Item -ItemType File -Path $audit | Out-Null }
+                        $locks.Add([System.IO.File]::Open($audit, 'Open', 'ReadWrite', 'None')) | Out-Null
+                    }
                 }
                 'sharecopy' {
                     Copy-Item -LiteralPath (Split-Path $startAudit -Parent) -Destination (Join-Path $sharedRoot 'process-policy-audit') -Recurse
@@ -696,7 +705,7 @@ function Test-PolicyAuditFile {
                     New-Item -ItemType Directory -Path (Split-Path $beside -Parent) -Force | Out-Null
                     ([pscustomobject]@{ schemaVersion = 1; action = 'sessionApply'; sessionId = 'process-policy-session-other'; control = 'priorityClass'; outcome = 'applied' } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $beside -Encoding UTF8
                     if ($Shape -eq 'locked') {
-                        $lock = [System.IO.File]::Open($beside, 'Open', 'ReadWrite', 'None')
+                        $locks.Add([System.IO.File]::Open($beside, 'Open', 'ReadWrite', 'None')) | Out-Null
                     } else {
                         $denied = "*$([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
                         & icacls.exe $beside /deny "$($denied):(RD)" | Out-Null
@@ -733,7 +742,7 @@ function Test-PolicyAuditFile {
             }
             $stop = Invoke-PolicyAuditScript $armRoot 'Stop-ProcessPolicySession.ps1' "$stopArguments -ConfirmApply" $stopEnv
         } finally {
-            if ($lock) { $lock.Dispose() }
+            foreach ($held in $locks) { $held.Dispose() }
             if ($denied) { & icacls.exe $beside /remove:d $denied | Out-Null }
             if ($drive) { & subst.exe $drive /d | Out-Null }
         }
@@ -748,6 +757,17 @@ function Test-PolicyAuditFile {
     $appliedControls = @($rows | Where-Object { $_.action -eq 'sessionApply' -and $_.outcome -eq 'applied' } | ForEach-Object { $_.control } | Sort-Object -Unique)
     $restoreRows = @($rows | Where-Object { $_.action -eq 'sessionRestore' -and $_.outcome -eq 'restored' })
     $stopAudit = [string](Get-RooIndustriesPropertyValue $stop.result 'auditPath' '')
+    if ($Shape -eq 'noaudit') {
+        $Probe.Refresh()
+        $warned = @(@(Get-RooIndustriesPropertyValue $stop.result 'warnings' @()) | Where-Object { $_.code -eq 'PROCESS_POLICY_RESTORE_AUDIT_NOT_WRITTEN' }).Count
+        $unaudited = @($lockedAudits | ForEach-Object { Get-Content -LiteralPath $_ } | Where-Object { $_.Contains($sessionId) -and $_.Contains('sessionRestore') }).Count
+        if ($checks.Count -eq 0 -and $stop.exitCode -eq 0 -and -not $stopAudit -and $warned -eq 1 -and $unaudited -eq 0 -and $appliedControls.Count -gt 0 -and [string]$Probe.PriorityClass -eq $Original) {
+            Add-Pass "Persistent policy stop ($Arm) restored the process and said plainly that its audit rows were not written: apply=$($appliedControls -join ',')"
+        } else {
+            Add-Failure "Persistent policy stop ($Arm) hid an unwritten restore audit: startExit=$($start.exitCode) stopExit=$($stop.exitCode) applied=$($appliedControls -join ',') warned=$warned unaudited=$unaudited priority=$($Probe.PriorityClass) original=$Original stop=$stopAudit $($checks -join '; ')"
+        }
+        return
+    }
     if ($appliedControls.Count -eq 0 -or $restoreRows.Count -ne $appliedControls.Count) { $checks.Add('restore rows are not one per applied control') | Out-Null }
     if ($checks.Count -eq 0 -and $stop.exitCode -eq 0 -and $stopAudit -and $stopAudit -eq $expectedAudit) {
         Add-Pass "Persistent policy start and stop ($Arm) wrote restore rows beside their apply rows: apply=$($appliedControls -join ',') restore=$($restoreRows.Count)"
@@ -877,7 +897,8 @@ try {
         @{ Arm = 'sametime'; StartRoot = ''; StopWith = 'session'; Shape = 'sametime' },
         @{ Arm = 'lockedfallback'; StartRoot = 'state'; StopWith = 'session'; Shape = 'lockedfallback' },
         @{ Arm = 'share'; StartRoot = ''; StopWith = 'session'; Shape = 'share' },
-        @{ Arm = 'sharecopy'; StartRoot = ''; StopWith = 'session'; Shape = 'sharecopy' }
+        @{ Arm = 'sharecopy'; StartRoot = ''; StopWith = 'session'; Shape = 'sharecopy' },
+        @{ Arm = 'noaudit'; StartRoot = 'state'; StopWith = 'session'; Shape = 'noaudit' }
     )
     foreach ($auditArm in $auditArms) {
         Test-PolicyAuditFile -LiveRoot $liveRoot -ProbeName 'RooIndustriesPolicyAuditProbe.exe' -TargetValue $auditTarget -Probe $auditProbe -Original $auditOriginal @auditArm
