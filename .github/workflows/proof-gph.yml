@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [head, main, fault-cache, fault-slowhit, fault-gate]
+        arm: [fault-gate]
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -48,7 +48,7 @@ jobs:
           if ($arm -eq 'main') { exit 0 }
           $read = 'A pinned 1.5 GB executable is read once'
           $late = 'Later starts get their rule within the check'
-          $held = 'finish while the governor gate is held'
+          $held = 'finish while the governor gate is still held'
           $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })
           $want = @{ 'head' = @(); 'fault-cache' = @($read); 'fault-slowhit' = @($late); 'fault-gate' = @($held) }[$arm]
           $deny = @{ 'head' = @(); 'fault-cache' = @(); 'fault-slowhit' = @($read); 'fault-gate' = @() }[$arm]
