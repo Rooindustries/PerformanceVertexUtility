@@ -48,6 +48,10 @@ function Read-RooIndustriesSessionRecord([string]$Path,$SessionId) {
     return $record
 }
 
+function Test-RooIndustriesSameId([string]$Saved,[string]$Expected) {
+    return $Saved -match '\S' -and [string]::CompareOrdinal($Saved,$Expected) -eq 0
+}
+
 function Read-RooIndustriesJsonFile {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) {

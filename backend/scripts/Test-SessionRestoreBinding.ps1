@@ -47,7 +47,7 @@ function New-SessionFixture([string]$Root, [string]$Kind, [string]$SessionId, [s
     Write-Json $sessionPath ([pscustomobject]@{
         schemaVersion = 1; sessionId = $SessionId; profileId = $ProfileId; dryRun = $false
         sessionStatus = 'completed'; status = 'completed'; sessionPath = $sessionPath
-        backupManifestPath = $backupPath; restorable = $true; restoredItems = @(); skippedItems = @(); activeRestraints = @(); completedAtUtc = $null
+        backupManifestPath = $backupPath; restorable = $true; restoredItems = @(); skippedItems = @(); activeRestraints = @(); activeApplications = @(); completedAtUtc = $null
     })
     return [pscustomobject]@{ SessionId = $SessionId; ProfileId = $ProfileId; SessionPath = $sessionPath; BackupPath = $backupPath }
 }
@@ -117,6 +117,15 @@ try {
         $twinBytes = Get-Bytes $twin.SessionPath
         $twinStop = Invoke-Stop $script $twin.SessionId $twin.SessionPath $twin.BackupPath (Join-Path $tempRoot "$kind-profile-twin.json") -Confirm
         Add-RouteCheck "$kind restore refuses a session whose profile id differs from its backup's only by an ignorable character" ($twinStop.ExitCode -ne 0 -and [string]$twinStop.Json.errors[0].message -clike '*session and backup identity do not match*') ((Get-Bytes $twin.SessionPath) -cne $twinBytes) 'the session record was rewritten'
+        $bare = New-SessionFixture $tempRoot $kind "$kind-no-profile" "$kind-no-profile"
+        foreach ($path in $bare.SessionPath, $bare.BackupPath) {
+            $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            $record.PSObject.Properties.Remove('profileId')
+            Write-Json $path $record
+        }
+        $bareBytes = Get-Bytes $bare.SessionPath
+        $bareStop = Invoke-Stop $script $bare.SessionId $bare.SessionPath $bare.BackupPath (Join-Path $tempRoot "$kind-no-profile.json") -Confirm
+        Add-RouteCheck "$kind restore refuses a session and backup that both leave out the profile id" ($bareStop.ExitCode -ne 0 -and [string]$bareStop.Json.errors[0].message -clike '*session and backup identity do not match*') ((Get-Bytes $bare.SessionPath) -cne $bareBytes) 'the session record was rewritten'
 
         $stateFolder = Join-Path $tempRoot "$kind-state"
         $crafted = New-SessionFixture (Join-Path $stateFolder $(if ($kind -eq 'game') { 'game-tune-sessions' } else { 'process-governor-sessions' })) $kind "$kind-crafted" "$kind-crafted-profile"
@@ -198,14 +207,14 @@ try {
             Add-RouteCheck "$($route.Status) and a confirmed $($route.Stop) refuse $($link[1]) and leave its target as it was" ((Test-Refused $linkStatus) -and (Test-Refused $linkStop)) ($linkStatus.status -eq 'restorable' -or (Get-Bytes $link[0].SessionPath) -cne $linkBytes) "read the session behind the link ($($linkStatus.status)) or rewrote it"
         }
         if ($route.Stop -eq 'Stop-ProcessPolicySession.ps1') {
-            foreach ($pair in @(@('policy-pair', 'sessionId', 'other-policy', 'another session id'), @('policy-profile-pair', 'profileId', "policy-pair-profile$([char]0xAD)", 'a profile id that differs only by an ignorable character'))) {
+            foreach ($pair in @(@('policy-pair', 'sessionId', 'other-policy', 'holds another session id'), @('policy-profile-pair', 'profileId', "policy-pair-profile$([char]0xAD)", 'holds a profile id that differs only by an ignorable character'), @('policy-no-session', 'sessionId', $null, 'leaves out the session id'), @('policy-no-profile', 'profileId', $null, 'leaves out the profile id'))) {
                 $paired = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind $pair[0] 'policy-pair-profile'
                 $pairBackup = Get-Content -LiteralPath $paired.BackupPath -Raw | ConvertFrom-Json
-                $pairBackup.($pair[1]) = $pair[2]
+                if ($null -eq $pair[2]) { $pairBackup.PSObject.Properties.Remove($pair[1]) } else { $pairBackup.($pair[1]) = $pair[2] }
                 Write-Json $paired.BackupPath $pairBackup
                 $pairBytes = Get-Bytes $paired.SessionPath
-                $pairStop = Invoke-InProcess $route.Stop @{ SessionId = $pair[0]; StateRoot = $statusRoot }
-                Add-RouteCheck "$($route.Stop) refuses a backup its session names that holds $($pair[3])" ((Test-Mismatch $pairStop) -and (Get-Bytes $paired.SessionPath) -ceq $pairBytes) ($null -ne $pairStop -and $pairStop.status -ne 'failed') "went ahead with $($pairStop.status) $($pairStop.backupManifestPath)"
+                $pairStop = Invoke-InProcess $route.Stop @{ SessionId = $pair[0]; StateRoot = $statusRoot; ConfirmApply = $true }
+                Add-RouteCheck "a confirmed $($route.Stop) refuses a backup its session names that $($pair[3])" ((Test-Mismatch $pairStop) -and (Get-Bytes $paired.SessionPath) -ceq $pairBytes) (($null -ne $pairStop -and $pairStop.status -ne 'failed') -or (Get-Bytes $paired.SessionPath) -cne $pairBytes) "went ahead with $($pairStop.status) $($pairStop.backupManifestPath)"
             }
         }
     }

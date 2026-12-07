@@ -350,8 +350,8 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
             if (-not [string]::IsNullOrWhiteSpace($backupPath)) {
                 if (-not [string]::Equals([IO.Path]::GetFullPath($backupPath), (Join-Path (Split-Path $SessionPath -Parent) 'backup.json'), [StringComparison]::OrdinalIgnoreCase)) { throw 'The interrupted session backup is outside its session folder.' }
                 $backup = Read-RooIndustriesJsonFile $backupPath
-                if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $backup 'sessionId' ''), [string](Get-RooIndustriesPropertyValue $Session 'sessionId' '')) -ne 0 -or
-                    [string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $backup 'profileId' ''), [string](Get-RooIndustriesPropertyValue $Session 'profileId' '')) -ne 0) { throw 'The interrupted session and backup do not match.' }
+                if (-not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) ([string](Get-RooIndustriesPropertyValue $Session 'sessionId' ''))) -or
+                    -not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $backup 'profileId' '')) ([string](Get-RooIndustriesPropertyValue $Session 'profileId' '')))) { throw 'The interrupted session and backup do not match.' }
                 foreach ($snapshot in @(Get-RooIndustriesPropertyArray $backup 'snapshots')) {
                     $identity = Get-RooIndustriesGameTuneLiveProcessIdentity $snapshot
                     if ($identity.instanceEnded) { continue }

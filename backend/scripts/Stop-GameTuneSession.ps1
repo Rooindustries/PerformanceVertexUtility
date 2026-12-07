@@ -207,8 +207,8 @@ try {
     if ($null -ne $session) {
         $sessionBackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         $recordedSessionPath = [string](Get-RooIndustriesPropertyValue $session 'sessionPath' '')
-        if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''), $sessionIdValue) -ne 0 -or
-            [string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $session 'profileId' ''), $profileId) -ne 0 -or
+        if (-not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $session 'sessionId' '')) $sessionIdValue) -or
+            -not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $session 'profileId' '')) $profileId) -or
             [string]::IsNullOrWhiteSpace($sessionBackupPath) -or
             -not [string]::Equals((Resolve-RooIndustriesPath $sessionBackupPath $sessionBackupPath), $resolvedBackupPath, [StringComparison]::OrdinalIgnoreCase) -or
             (-not [string]::IsNullOrWhiteSpace($recordedSessionPath) -and -not [string]::Equals((Get-RooIndustriesGameTuneSessionFileFromPath $recordedSessionPath), $resolvedSessionPath, [StringComparison]::OrdinalIgnoreCase))) {

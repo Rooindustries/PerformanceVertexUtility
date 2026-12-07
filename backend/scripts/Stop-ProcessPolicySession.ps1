@@ -130,9 +130,9 @@ try {
     }
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
-    $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' (Get-RooIndustriesPropertyValue $session 'sessionId' ''))
-    $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' (Get-RooIndustriesPropertyValue $session 'profileId' ''))
-    if ($null -ne $session -and ([string]::CompareOrdinal($sessionIdValue, [string](Get-RooIndustriesPropertyValue $session 'sessionId' '')) -ne 0 -or [string]::CompareOrdinal($profileId, [string](Get-RooIndustriesPropertyValue $session 'profileId' '')) -ne 0)) {
+    $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')
+    $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
+    if ($null -ne $session -and (-not (Test-RooIndustriesSameId $sessionIdValue ([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''))) -or -not (Test-RooIndustriesSameId $profileId ([string](Get-RooIndustriesPropertyValue $session 'profileId' ''))))) {
         throw 'STATE_ID_MISMATCH: The backup this session names belongs to another session, so nothing was restored.'
     }
     $startedAtUtc = Get-RooIndustriesUtcStamp
