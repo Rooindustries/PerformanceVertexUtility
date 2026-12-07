@@ -391,6 +391,26 @@ if($full){
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
 }
+function Update-TimerStartup([string]$HostAction){
+    $exe=Join-Path $appRootPath 'backend\bin\optimizer\Optimizer.Host.exe'
+    if(-not (Test-Path -LiteralPath $exe)){
+        if($HostAction -eq 'timer-remove-installed'){Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
+        return
+    }
+    try {
+        $json=-join @((@{schemaVersion=1;repoRoot=$appRootPath;confirm=$true}|ConvertTo-Json -Compress).ToCharArray()|ForEach-Object {if([int]$_ -gt 127){'\u{0:x4}' -f [int]$_}else{[string]$_}})
+        $ErrorActionPreference='Continue'
+        $text=@($json|& $exe $HostAction '-' 2>$null) -join "`n"
+        $ErrorActionPreference='Stop'
+        $reply=$text|ConvertFrom-Json
+        if($global:LASTEXITCODE -ne 0 -or $reply.status -cne 'completed'){throw ('exit '+$global:LASTEXITCODE+': '+[string]$reply.error.message)}
+        if($reply.data.message){Write-Log ('Timer startup: '+$reply.data.message)}
+        $reply.data.messages|Where-Object {$_}|ForEach-Object {Write-Log ([string]$_)}
+    } catch {
+        Write-Log ($(if($HostAction -eq 'timer-remove-installed'){'Timer tasks kept because ownership could not be checked: '}else{'Timer startup refresh failed: '})+$_.Exception.Message)
+    }
+}
+
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
 if($full){try {$visible=@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue)} catch {$visible=$null}}
@@ -423,11 +443,13 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /ENABLE|Out-Null
             if($script:SchtasksExit -eq 0){Write-Log ('Enabled governor task '+$task.taskName+' again')}else{$failures++;Write-Log ('Could not enable governor task '+$task.taskName)}
         }
+        Update-TimerStartup 'timer-refresh-installed'
         Write-Log ('Resumed '+$resumed+' governor tasks with '+$failures+' failures')
         if($failures -gt 0){Write-Log 'Setup recovery stays registered to turn the governor tasks back on';exit 2}
         Remove-Watchdog
     } else {
         Remove-Watchdog
+        Update-TimerStartup 'timer-remove-installed'
         foreach($task in $tasks){
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /DISABLE|Out-Null
             Invoke-Schtasks /End /TN ($task.taskPath+$task.taskName)|Out-Null
@@ -705,20 +727,14 @@ switch($Action){
                 if($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null}
             }
         }
-        if(Test-Path -LiteralPath $hostExe){
-            try {Write-Log ('Timer startup: '+[string](Invoke-Host 'timer-refresh-installed' '').message)}
-            catch {Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
-        }
+        Update-TimerStartup 'timer-refresh-installed'
         Write-Log ('Resumed '+$records.Count+' governor tasks with '+$failures+' failures')
         if($failures -gt 0){Write-Log 'Setup recovery stays registered to turn the governor tasks back on';exit 2}
         Remove-Watchdog
     }
     'Remove' {
         Remove-Watchdog
-        if(Test-Path -LiteralPath $hostExe){
-            try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}}
-            catch {Write-Log ('Timer tasks kept because ownership could not be checked: '+$_.Exception.Message)}
-        } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
+        Update-TimerStartup 'timer-remove-installed'
         foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
             if($task.trusted -and $task.userSid -eq $me -and (Test-Path -LiteralPath $workerScript)){
