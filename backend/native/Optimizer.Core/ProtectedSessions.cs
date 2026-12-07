@@ -396,10 +396,10 @@ public sealed class ProtectedSessions
             var notes = files && startToken.Length > 0 ? new[] { RequestPath(root), FailurePath(root) }.Where(path => StartToken(path) == startToken).ToArray() : [];
 #if GOVERNOR_TEST_HOOKS
             var pauseFile = Path.Combine(root, "remove-pause.request");
-            if (File.Exists(pauseFile) && int.TryParse(File.ReadAllText(pauseFile), out var pause) && pause > 0)
+            if (File.Exists(pauseFile))
             {
                 File.WriteAllText(TestStorage.Data(Path.Combine(root, "remove-paused")), "");
-                Thread.Sleep(Math.Min(pause, 10000));
+                for (var wait = Stopwatch.StartNew(); !File.Exists(Path.Combine(root, "remove-resume")) && wait.Elapsed.TotalSeconds < 60;) Thread.Sleep(50);
             }
 #endif
             foreach (var name in tasks) ScheduledTasks.Delete(name);
