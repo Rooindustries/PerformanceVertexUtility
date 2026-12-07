@@ -135,7 +135,7 @@ function Test-LanguageGuardControls {
         @{ File = 'backend/scripts/Test-Anything.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = $null },
         @{ File = 'backend/scripts/Bare.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/Bare.ps1:1: LanguageGuard: *' },
         @{ File = 'backend/scripts/GuardFirst.ps1'; Source = "param([string]`$OutputPath)`n. (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')`n`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/GuardFirst.ps1:2: LanguageGuard: *' },
-        @{ File = 'backend/scripts/Late.ps1'; Source = "param([string]`$OutputPath)`n[Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)`n$guard"; Expected = 'backend/scripts/Late.ps1:2: LanguageGuard: *' },
+        @{ File = 'backend/scripts/Late.ps1'; Source = "param([string]`$OutputPath)`n`$ErrorActionPreference = 'Stop'`n[Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)`n. (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"; Expected = 'backend/scripts/Late.ps1:2: LanguageGuard: *' },
         @{ File = 'backend/scripts/Dynamic.ps1'; Source = "[CmdletBinding()]param()`ndynamicparam { [void][IO.Directory]::CreateDirectory('x') }`nend {`n$guard`n}"; Expected = 'backend/scripts/Dynamic.ps1:2: LanguageGuard: dynamicparam *' },
         @{ File = 'backend/scripts/Module.ps1'; Source = "using module .\Loaded.psm1`n$guard"; Expected = 'backend/scripts/Module.ps1:1: LanguageGuard: using module *' },
         @{ File = 'backend/scripts/Requires.ps1'; Source = "#requires -Modules Loaded`n$guard"; Expected = 'backend/scripts/Requires.ps1:1: LanguageGuard: #requires *' },
