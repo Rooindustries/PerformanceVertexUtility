@@ -175,7 +175,7 @@ function Get-MpThreatDetection { $script:Detections }
 function At([int]$Seconds) { $script:T0.AddSeconds($Seconds).ToFileTimeUtc() }
 function Owned([int]$Id, [int]$Born, [string]$Image) { [pscustomobject]@{ nonce = 'n'; kind = 'process'; identity = [pscustomobject]@{ pid = $Id; creationTimeFileTimeUtc = (At $Born); imagePath = $Image } } }
 function Traced([int]$Id, [int]$Born, [int]$Parent, [int]$ParentBorn, [string]$Image = 'C:\Windows\powershell.exe') { [pscustomobject]@{ nonce = 'n'; kind = 'trace'; identity = [pscustomobject]@{ processId = $Id; processName = $Image.Substring($Image.LastIndexOf('\') + 1); imagePath = $Image; creationTimeFileTimeUtc = (At $Born); timeCreatedFileTimeUtc = (At $Born); parentProcessId = $Parent; parentCreationTimeFileTimeUtc = (At $ParentBorn) } } }
-function Detected([string]$Id, [int]$Seconds, [int]$Process, [int]$Born) { [pscustomobject]@{ DetectionID = $Id; ThreatID = 1; InitialDetectionTime = $script:T0.AddSeconds($Seconds); Resources = @("process:_pid:$Process,ProcessStart:$(At $Born)"); ProcessName = 'powershell.exe'; ActionSuccess = $true } }
+function Detected([string]$Id, [int]$Seconds, [int]$Process, [int]$Born, [int]$Threat = 1) { [pscustomobject]@{ DetectionID = $Id; ThreatID = $Threat; InitialDetectionTime = $script:T0.AddSeconds($Seconds); Resources = @("process:_pid:$Process,ProcessStart:$(At $Born)"); ProcessName = 'powershell.exe'; ActionSuccess = $true } }
 function Get-Date { $script:T0.AddSeconds($script:Clock) }
 $script:T0 = [DateTime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
 $script:Harness = @{ Nonce = 'n' }
@@ -200,6 +200,11 @@ $script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'after-exit'
 $exit = @{ version = '0.11.2-beta'; images = @('C:\Install') }
 Set-HarnessOldReleaseEnd $exit @{ process = [pscustomobject]@{ HasExited = $true; ExitTime = $script:T0.AddSeconds(30) } } $installer
 $exited = Compare-HarnessDefender $before $exit
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'nameless' 12 201 10 2))
+$listed = Compare-HarnessDefender $before $exit
+$unlisted = $exit.Clone()
+$unlisted.version = '0.0.0-unlisted'
+$unlistedRun = Compare-HarnessDefender $before $unlisted
 $script:Entries = @((Owned 210 5 'C:\Install\Host.exe'), (Owned 400 30 $installer), (Traced 212 19 210 5), (Traced 211 25 210 5))
 $script:Detections = @((Detected 'before-setup' 20 212 19), (Detected 'after-setup' 40 211 25))
 $manual = @{ version = '0.11.2-beta'; images = @('C:\Install') }
@@ -222,7 +227,7 @@ $untraced = Rehearse @()
 $renamed = Rehearse @((Traced 405 44 200 5 'C:\Other\setup.exe'))
 $script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'post-press-helper' 35 204 33), (Detected 'after-name' 39 204 33))
 $early = Rehearse @((Traced 405 38 200 5 'C:\Other\setup.exe'), (Traced 400 40 200 5 $installer))
-foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; result = $held }, @{ name = 'exit'; result = $exited }, @{ name = 'manual-install'; result = $installed }, @{ name = 'rehearsal'; result = $rehearsed }, @{ name = 'missed-setup'; result = $missed }, @{ name = 'no-setup-start'; result = $untraced }, @{ name = 'name-after-press'; result = $renamed }, @{ name = 'name-before-setup'; result = $early })) {
+foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; result = $held }, @{ name = 'exit'; result = $exited }, @{ name = 'nameless-listed'; result = $listed }, @{ name = 'nameless-unlisted'; result = $unlistedRun }, @{ name = 'manual-install'; result = $installed }, @{ name = 'rehearsal'; result = $rehearsed }, @{ name = 'missed-setup'; result = $missed }, @{ name = 'no-setup-start'; result = $untraced }, @{ name = 'name-after-press'; result = $renamed }, @{ name = 'name-before-setup'; result = $early })) {
     [pscustomobject]@{ name = $case.name; old = @($case.result.detections | Where-Object { $_.old } | ForEach-Object { $_.id }) -join ','; failed = @($case.result.detections | Where-Object { -not $_.old } | ForEach-Object { $_.id }) -join ','; end = [string]$case.result.oldRelease.end }
 }
 '@)
@@ -231,7 +236,7 @@ foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; 
     } finally {
         $shell.Dispose()
     }
-    $expected = @{ 'update' = @('old-helper', 'after-setup,relaunched-app,born-late', 'setupStart'); 'press' = @('old-helper', 'after-press', 'pressed'); 'exit' = @('old-helper', 'after-exit', 'appExit'); 'manual-install' = @('before-setup', 'after-setup', 'setupStart'); 'rehearsal' = @('old-helper,post-press-helper', 'setup-child', 'setupStart'); 'missed-setup' = @('old-helper,post-press-helper', 'missed-setup-child', 'setupStart'); 'no-setup-start' = @('old-helper', 'post-press-helper', 'pressed'); 'name-after-press' = @('old-helper', 'post-press-helper', 'pressed'); 'name-before-setup' = @('old-helper,post-press-helper', 'after-name', 'nameMatch') }
+    $expected = @{ 'update' = @('old-helper', 'after-setup,relaunched-app,born-late', 'setupStart'); 'press' = @('old-helper', 'after-press', 'pressed'); 'exit' = @('old-helper', 'after-exit', 'appExit'); 'nameless-listed' = @('old-helper', 'nameless', 'appExit'); 'nameless-unlisted' = @('', 'old-helper,nameless', 'appExit'); 'manual-install' = @('before-setup', 'after-setup', 'setupStart'); 'rehearsal' = @('old-helper,post-press-helper', 'setup-child', 'setupStart'); 'missed-setup' = @('old-helper,post-press-helper', 'missed-setup-child', 'setupStart'); 'no-setup-start' = @('old-helper', 'post-press-helper', 'pressed'); 'name-after-press' = @('old-helper', 'post-press-helper', 'pressed'); 'name-before-setup' = @('old-helper,post-press-helper', 'after-name', 'nameMatch') }
     foreach ($name in $expected.Keys) {
         $row = @($observed | Where-Object { $_.name -eq $name })
         if ($row.Count -ne 1 -or $row[0].old -ne $expected[$name][0] -or $row[0].failed -ne $expected[$name][1] -or $row[0].end -ne $expected[$name][2]) { '{0}:1: OldReleaseEnd: in the {1} case the old release must keep {2}, fail {3} and end at {4}, but it kept "{5}", failed "{6}" and ended at "{7}".' -f $common, $name, $expected[$name][0], $expected[$name][1], $expected[$name][2], $row.old, $row.failed, $row.end }
