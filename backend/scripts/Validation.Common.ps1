@@ -185,6 +185,8 @@ function New-RooIndustriesAdminCanary([string]$Path) {
     [IO.File]::WriteAllText((Join-Path $Path 'keep.txt'), 'canary')
     if (-not $script:RooIndustriesCanaryIds) { $script:RooIndustriesCanaryIds = @{} }
     $script:RooIndustriesCanaryIds[[IO.Path]::GetFullPath($Path)] = Get-RooIndustriesFileId (Join-Path $Path 'keep.txt')
+    icacls.exe $Path /setowner '*S-1-5-32-544' /T /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be given to administrators: ' + $Path) }
     icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be limited to administrators: ' + $Path) }
 }
