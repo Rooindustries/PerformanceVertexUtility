@@ -59,7 +59,7 @@ if($Action -eq 'Start'){
     if(-not $PreviewPath -or -not $ReviewHash){throw 'Provide the reviewed preview file and its hash.'}
     $operationId=Assert-RooIndustriesGuidSegment ([string](Get-Content -LiteralPath $PreviewPath -Raw|ConvertFrom-Json).operationId) 'The protected session id'
     $plan=Invoke-Core 'protected-session-check' @{previewPath=$PreviewPath;reviewHash=$ReviewHash}
-    if([string]$plan.operationId -cne $operationId){throw 'STATE_ID_NOT_SEGMENT: The reviewed preview changed its id while it was checked, so nothing was started.'}
+    if([string]::CompareOrdinal([string]$plan.operationId,$operationId) -ne 0){throw 'STATE_ID_MISMATCH: The reviewed preview changed its id while it was checked, so nothing was started.'}
     if(-not $SessionRoot){
         $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
         $SessionRoot=Join-Path $operations ('game-session-'+$operationId+'\session')

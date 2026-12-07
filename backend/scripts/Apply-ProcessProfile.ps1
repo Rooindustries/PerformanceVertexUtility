@@ -130,7 +130,7 @@ try {
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
         if (-not [IO.File]::Exists($RecoveryJournal)) { throw 'The app already closed this apply. Nothing was changed.' }
         $journal = (Read-RooIndustriesOperationJson $RecoveryJournal).data
-        if ([string](Get-RooIndustriesPropertyValue $journal 'generation' '') -cne $generation) {
+        if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $journal 'generation' ''), $generation) -ne 0) {
             throw 'This process apply is no longer current. Nothing was changed.'
         }
         $journalBackupPath = [string](Get-RooIndustriesPropertyValue $journal 'path' '')
