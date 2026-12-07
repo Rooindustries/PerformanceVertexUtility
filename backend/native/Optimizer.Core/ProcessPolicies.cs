@@ -680,7 +680,7 @@ public sealed partial class ProcessPolicyHost
         try { _state = Load(); }
         catch (Exception error)
         {
-            GovernorLog.Write(_store.Root, error.Data[nameof(GovernorStateProblem)] is GovernorStateProblem problem ? new GovernorReloadFailed(problem) : new GovernorReloadFailed(Failure: GovernorFailure.Of(error)));
+            GovernorLog.Write(_store.Root, new GovernorReloadFailed(GovernorFailure.Of(error)));
             throw;
         }
         using (var self = new ProcessTarget(Environment.ProcessId)) _state.Host = self.Identity();
