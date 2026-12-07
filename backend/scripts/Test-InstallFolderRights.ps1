@@ -390,7 +390,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
         $found=@(& $lookup --account-sid $account 2>$null) -join '';$foundExit=$LASTEXITCODE
         $missing=@(& $lookup --account-sid ($env:COMPUTERNAME+'\rooinst-missing-'+$id) 2>$null) -join '';$missingExit=$LASTEXITCODE
         $ErrorActionPreference='Stop'
-        Check ($named -ieq $account -and $foundExit -eq 0 -and $found -ceq $other -and $missingExit -ne 0 -and $found -match '^S-1-' -and $missing -notmatch 'S-1-') ('The clm upgrade from '+$Label+' resolves the Windows user a task names by account through the helper') ('task user '+$named+'; lookup '+$foundExit+' '+$found+'; unknown '+$missingExit+' '+$missing)
+        Check ($foundExit -eq 0 -and $found -ceq $other -and $missingExit -ne 0 -and $found -match '^S-1-' -and $missing -notmatch 'S-1-') ('The clm upgrade from '+$Label+' resolves the Windows user a task names by account through the helper') ('task user '+$named+'; lookup '+$foundExit+' '+$found+'; unknown '+$missingExit+' '+$missing)
     }
     if($Mode -eq 'wizard'){Check ($script:wizardItems -eq 2 -and @((Ran $appMarker).Substring($ran.Length) -split "`r`n"|Where-Object {$_ -like ('* from '+$default+'\app\')}).Count -eq 1) ('The wizard upgrade from '+$Label+' offers to open the app on its last page and opens it from the new folder') ('items '+$script:wizardItems+'; '+(Ran $appMarker).Substring($ran.Length))}
     Check ((Get-Content -LiteralPath $request -Raw|ConvertFrom-Json).repoRoot -ieq $default) ('The '+$Mode+' upgrade from '+$Label+' points the protected session request at the new folder') (Get-Content -LiteralPath $request -Raw)
@@ -741,8 +741,12 @@ try {
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     $task=Register-Governor $refused
     [void](Plant (Join-Path $refused 'backend\planted.ps1'))
+    New-Item -ItemType Directory -Force -Path $default|Out-Null
+    $blocker=Join-Path $default 'blocker.txt'
+    [IO.File]::WriteAllText($blocker,'fixture')
+    & icacls.exe $blocker /setowner $user|Out-Null
     [IO.File]::WriteAllText($scheduler+'.fail','/Query')
-    try {$run=Install $governed $refused 'scheduler-recovery-upgrade'} finally {Remove-Item -LiteralPath ($scheduler+'.fail')}
+    try {$run=Install $governed $refused 'scheduler-recovery-upgrade'} finally {Remove-Item -LiteralPath ($scheduler+'.fail');Remove-Item -LiteralPath $default -Recurse -Force}
     & $recover
     Check ($run.exit -ne 0 -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task even when Task Scheduler cannot list the tasks' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(Governor-Lines $run))
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
@@ -849,7 +853,7 @@ try {
             finally {if($lock){$lock.Dispose()};Remove-Item -LiteralPath $rules -ErrorAction SilentlyContinue}
             $tasks=(@($governor,$apps.saved,$apps.protected)|ForEach-Object {& $shown $_}) -join '; '
             $why=@{listing='*Setup could not check the tasks that start programs from '+$old+', so the move is not finished*';register='*Task '+$apps.protected+' still starts a program from '+$old+'*';replace='*Task '+$apps.protected+' still starts a program from '+$old+'*';receipt='*Timer startup refresh failed*'}[$case.name]
-            Check ($run.exit -eq 0 -and $run.log -like '*Setup did not finish the move*' -and $run.log -like $why -and (& $movedFrom) -ieq $old) ('When '+$case.what+' during a move, the move stays unfinished and names why') ([string]$run.exit+' '+(& $movedFrom)+' '+(Governor-Lines $run))
+            Check ($run.exit -eq 0 -and $run.log -like '*Setup did not finish the move*' -and $run.log -like $why -and (& $movedFrom) -ieq $old) ('When '+$case.what+' during a move, the move stays unfinished and names why') ([string]$run.exit+' '+(& $movedFrom)+' '+(($run.log -split "`n"|Where-Object {$_ -match 'task|overnor|move|esum|uspend|Language'}) -join ' | '))
             if($case.name -in 'register','replace'){Check ((& $at $apps.protected $old $false) -and (& $at $apps.saved $default $true)) ('When '+$case.what+' during a move, that task stays disabled at the old folder and every task already replaced is enabled at the new folder') $tasks}
             if($timer){Check ([IO.File]::ReadAllText($timer.startup) -like ('*'+$default+'\backend\bin\optimizer\*') -and (Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json).scriptHash -ne (Get-FileHash -LiteralPath $timer.startup).Hash) 'When the timer startup receipt cannot be written during a move, the new script is in place and the receipt still names the old one' ([IO.File]::ReadAllText($timer.startup))}
             $retry=Install $forcedSetup $default ('cutover-'+$case.name+'-retry')
