@@ -1609,9 +1609,10 @@ static class BugReportChecks
             return text.ToString();
         }
         int[] seeded = Run(500, 26), old = [400];
-        void Seed()
+        void Seed(bool archive = true)
         {
             File.WriteAllText(governor + ".1", Record(400));
+            if (!archive) File.Move(governor + ".1", Path.Combine(fixture, "archive-aside"), true);
             File.WriteAllText(governor, string.Concat(seeded.Select(Record)));
         }
         string? Entry(ZipArchive zip, string name) => zip.GetEntry(name) is null ? null : Read(zip, name);
@@ -1623,16 +1624,17 @@ static class BugReportChecks
             using var read = new ZipArchive(memory, ZipArchiveMode.Read);
             return (Entry(read, "governor/governor.log"), Entry(read, "governor/governor.log.1"), Entry(read, "governor/notes.txt"));
         }
+        const string Changed = "governor.log and governor.log.1 changed while they were read, so they were left out.\n";
         var script = Path.Combine(fixture, "ownership-writer.ps1");
         File.WriteAllText(script, """
-            param([string]$Scripts,[string]$Data,[int]$First,[int]$Count)
+            param([string]$Scripts,[string]$Data,[int]$First,[int]$Count,[switch]$Full)
             Add-Type -TypeDefinition @'
             using System;
             using System.Runtime.InteropServices;
             public static class RooIndustriesGovernorLogFile {
                 [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, SetLastError = true)]
                 private static extern bool Move(string from, string to, int flags);
-                private static void Pause(string stage) { Console.Out.WriteLine(stage); Console.In.ReadLine(); }
+                public static void Pause(string stage) { Console.Out.WriteLine(stage); Console.In.ReadLine(); }
                 public static bool MoveFileEx(string from, string to, int flags) {
                     Pause("rename");
                     if (!Move(from, to, flags)) return false;
@@ -1643,6 +1645,13 @@ static class BugReportChecks
             '@
             . (Join-Path $Scripts 'GovernorOwnership.Common.ps1')
             function Get-RooIndustriesLocalDataRoot {$Data}
+            $append=${function:Write-RooIndustriesGovernorLogLine}
+            function Write-RooIndustriesGovernorLogLine($Stream,[string]$Line) {
+                [RooIndustriesGovernorLogFile]::Pause('append')
+                $archive=[IO.FileInfo]::new($Stream.Name+'.1')
+                if($Full -and $Stream.Length -gt 262144 -and $archive.Exists -and $archive.Length -gt 0){throw [IO.IOException]::new('There is not enough space on the disk.',0x80070070)}
+                & $append $Stream $Line
+            }
             $failed=@(for($code=0;$code -lt 240;$code++){[ordered]@{exception='IOException';hResult=0x10000+$code}})
             [Console]::Out.WriteLine('ready')
             [void][Console]::In.ReadLine()
@@ -1650,36 +1659,51 @@ static class BugReportChecks
             for($rules=$First;$rules -lt $First+$Count;$rules++){if(Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$rules;failures=$failed})){$stored++}}
             [Console]::Out.WriteLine($stored)
             """);
-        LogWriter Writer(bool shell, int first, int count) => shell
-            ? new(script, Path.Combine(AppContext.BaseDirectory, "Fixtures", "scripts"), fixture, first, count)
-            : new(() => Enumerable.Range(first, count).Count(rules => GovernorLog.Write(policy, new GovernorDamagedRulesSkipped(rules, failures))));
+        void Full(string stage)
+        {
+            var archive = new FileInfo(governor + ".1");
+            if (stage == "append" && new FileInfo(governor).Length > GovernorLog.Limit && archive is { Exists: true, Length: > 0 })
+                throw new IOException("There is not enough space on the disk.", unchecked((int)0x80070070));
+        }
+        LogWriter Writer(bool shell, int first, int count, bool full = false) => shell
+            ? new(script, Path.Combine(AppContext.BaseDirectory, "Fixtures", "scripts"), fixture, first, count, full)
+            : new(stopped => Enumerable.Range(first, count).TakeWhile(_ => !stopped()).Count(rules => GovernorLog.Write(policy, new GovernorDamagedRulesSkipped(rules, failures))), full ? Full : null);
         var perLog = (int)(GovernorLog.Limit / Encoding.UTF8.GetByteCount(Record(1000))) + 1;
-        (string Name, int At, string Stop, int Nth, int[][] Expected)[] Cases(int count)
+        (string Name, int At, string Stop, int Nth, bool Archive, int[][] Expected)[] Cases(int count)
         {
             var all = Run(1000, count);
             int[][] after = count == 1 ? [all, seeded] : [all[^1..], all[..^1]];
             int[][] deferred = [[.. seeded, .. all], old];
-            var cases = new List<(string, int, string, int, int[][])>
+            var cases = new List<(string, int, string, int, bool, int[][])>
             {
-                ("before", -1, "done", 1, [.. after, .. after]),
-                ("open", 1, "done", 1, [all, seeded, all, seeded]),
-                ("held", 2, "done", 1, [.. deferred, .. deferred]),
-                ("copying", 3, "done", 1, [seeded, old, .. deferred]),
-                ("copied", 4, "done", 1, [seeded, old, .. deferred]),
-                ("after", 5, "done", 1, [seeded, old, .. after]),
-                ("gap", -1, "moved", 1, [[], seeded, .. after]),
-                ("gap after open", 1, "moved", 1, [[], seeded, .. after]),
+                ("before", -1, "done", 1, true, [.. after, .. after]),
+                ("between opens", 1, "done", 1, true, [all, seeded, all, seeded]),
+                ("held", 2, "done", 1, true, [.. deferred, .. deferred]),
+                ("copying governor.log", 3, "done", 1, true, [seeded, old, .. deferred]),
+                ("between copies", 4, "done", 1, true, [seeded, old, .. deferred]),
+                ("copying governor.log.1", 5, "done", 1, true, [seeded, old, .. deferred]),
+                ("copied", 6, "done", 1, true, [seeded, old, .. deferred]),
+                ("between name checks", 7, "done", 1, true, [seeded, old, .. deferred]),
+                ("between name checks, no archive", 7, "done", 1, false, [all, seeded, all, seeded]),
+                ("after", 8, "done", 1, true, [seeded, old, .. after]),
+                ("gap", -1, "moved", 1, true, [[], seeded, .. after]),
+                ("gap after open", 1, "moved", 1, true, [[], seeded, .. after]),
+                ("reopened", -1, "append", 1, true, [[], seeded, .. after]),
+                ("reopened after open", 1, "append", 1, true, [[], seeded, .. after]),
             };
-            if (count > 1) cases.AddRange([("between", -1, "rename", 2, [after[1], seeded, .. after]), ("second gap", -1, "moved", 2, [[], after[1], .. after])]);
+            if (count > 1) cases.AddRange([("between rotations", -1, "rename", 2, true, [after[1], seeded, .. after]), ("second gap", -1, "moved", 2, true, [[], after[1], .. after])]);
             return [.. cases];
         }
         string Seen(params int[][] files) => string.Join("|", files.Select(Show));
+        string Pair((string? Active, string? Archive, string? Notes) pair) => Seen(Rules(pair.Active), Rules(pair.Archive), Rules(File.ReadAllText(governor)), Rules(File.ReadAllText(governor + ".1")));
+        var bound = GovernorLog.ReadWait;
+        GovernorLog.ReadWait = TimeSpan.FromMinutes(2);
         var wrong = new List<string>();
         foreach (var shell in new[] { false, true })
         foreach (var count in new[] { 1, perLog + 1 })
-        foreach (var (at, point, stop, nth, expected) in Cases(count))
+        foreach (var (at, point, stop, nth, archive, expected) in Cases(count))
         {
-            Seed();
+            Seed(archive);
             using var writer = Writer(shell, 1000, count);
             var fired = false;
             void Fire()
@@ -1696,45 +1720,129 @@ static class BugReportChecks
             var pair = Report();
             if (!fired) writer.Go();
             writer.RunTo("done");
-            var seen = Seen(Rules(pair.Active), Rules(pair.Archive), Rules(File.ReadAllText(governor)), Rules(File.ReadAllText(governor + ".1")));
+            var seen = Pair(pair);
             if (pair.Notes is not null || writer.Stored != count || seen != Seen(expected))
                 wrong.Add((shell ? "ownership" : "app") + "/" + (count == 1 ? "once" : "twice") + "@" + at + " " + seen + " stored " + writer.Stored + (pair.Notes is null ? "" : " notes " + pair.Notes));
         }
         foreach (var shell in new[] { false, true })
+        foreach (var (at, point, recreated, expected) in new[]
+        {
+            ("before the report", -1, "done", Seen([3000], seeded, [3000, 1000], seeded)),
+            ("after the report opens governor.log", 1, "done", Seen([3000], seeded, [3000, 1000], seeded)),
+            ("before the new log's first record, after the report opens governor.log", 1, "append", Seen([], seeded, [3000, 1000], seeded)),
+        })
         {
             Seed();
             using var rotating = Writer(shell, 1000, 1);
             using var other = Writer(!shell, 3000, 1);
-            service.GovernorStep = null;
-            rotating.Go();
-            rotating.RunTo("moved");
-            other.Go();
-            other.RunTo("done");
-            var pair = Report();
-            rotating.RunTo("done");
-            var seen = Seen(Rules(pair.Active), Rules(pair.Archive), Rules(File.ReadAllText(governor)), Rules(File.ReadAllText(governor + ".1")));
-            if (pair.Notes is not null || rotating.Stored != 1 || other.Stored != 1 || seen != Seen([3000], seeded, [3000, 1000], seeded))
-                wrong.Add((shell ? "ownership" : "app") + " rotating, " + (shell ? "app" : "ownership") + " recreating " + seen + (pair.Notes is null ? "" : " notes " + pair.Notes));
-        }
-        Soft(wrong.Count == 0, "With the app's writer or the ownership writer rotating the governor log once or twice before, between or after the report's opens and copies, paused between the rename and the new log, or with the other writer starting the new log, the report holds the exact pair of one moment, every record lands and no writer waits on the report: " + string.Join("; ", wrong));
-
-        Seed();
-        var churn = 0;
-        service.GovernorStep = step =>
-        {
-            if (step != 1) return;
-            try
+            var fired = false;
+            void Fire()
             {
-                File.Move(governor, governor + ".1", true);
-                File.WriteAllText(governor, Record(600 + churn % 100));
-                churn++;
+                fired = true;
+                rotating.Go();
+                rotating.RunTo("moved");
+                other.Go();
+                other.RunTo(recreated);
             }
-            catch (IOException) { }
-        };
-        var changed = Report();
+            service.GovernorStep = step =>
+            {
+                if (step == point && !fired) Fire();
+            };
+            if (point < 0) Fire();
+            var pair = Report();
+            other.RunTo("done");
+            rotating.RunTo("done");
+            var seen = Pair(pair);
+            if (pair.Notes is not null || rotating.Stored != 1 || other.Stored != 1 || seen != expected)
+                wrong.Add((shell ? "ownership" : "app") + " rotating, " + (shell ? "app" : "ownership") + " recreating " + at + " " + seen + (pair.Notes is null ? "" : " notes " + pair.Notes));
+        }
+        Soft(wrong.Count == 0, "With the app's writer or the ownership writer rotating the governor log once or twice before the report, between its opens, during either copy, between its name checks or after it, paused between the rename and the new log or before the new log's first record, or with the other writer starting the new log mid-read, the report holds the exact pair of one moment, every record lands and no writer waits on the report: " + string.Join("; ", wrong));
+
+        var full = new List<string>();
+        foreach (var shell in new[] { false, true })
+        foreach (var (at, point, expected) in new[]
+        {
+            ("before the report", -1, Seen([1000], seeded, [1000], seeded)),
+            ("held", 2, Seen([.. seeded, 1000], [], [.. seeded, 1000], [])),
+            ("copying governor.log", 3, Seen(seeded, [], [.. seeded, 1000], [])),
+            ("copying governor.log.1", 5, Seen([.. seeded, 1000], [], [.. seeded, 1000], [])),
+        })
+        {
+            Seed();
+            using var writer = Writer(shell, 1000, 1, true);
+            var fired = false;
+            void Fire()
+            {
+                fired = true;
+                writer.Go();
+                writer.RunTo("done");
+            }
+            service.GovernorStep = step =>
+            {
+                if (step == point && !fired) Fire();
+            };
+            if (point < 0) Fire();
+            var pair = Report();
+            var seen = Pair(pair);
+            if (pair.Notes is not null || writer.Stored != 1 || seen != expected)
+                full.Add((shell ? "ownership" : "app") + "@" + at + " " + seen + " stored " + writer.Stored + (pair.Notes is null ? "" : " notes " + pair.Notes));
+        }
+        Soft(full.Count == 0, "When a report holds governor.log.1 and the disk has room for a writer's record only once the archive's space is freed, the app's writer and the ownership writer empty the archive the deferred rotation would have replaced and store the record: " + string.Join("; ", full));
+        GovernorLog.ReadWait = bound;
+
+        var slow = new List<string>();
+        foreach (var (at, stall, rotate) in new[] { ("an attempt it would keep", 5, false), ("an attempt it would reject", 6, true) })
+        {
+            Seed();
+            using var writer = Writer(false, 1000, 1);
+            using var release = new SemaphoreSlim(0);
+            var stalled = false;
+            service.GovernorStep = step =>
+            {
+                if (rotate && step == 1 && !stalled)
+                {
+                    writer.Go();
+                    writer.RunTo("done");
+                }
+                if (step != stall || stalled) return;
+                stalled = true;
+                release.Wait(bound + TimeSpan.FromSeconds(10));
+            };
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var pair = Report();
+            var took = clock.Elapsed;
+            release.Release();
+            GovernorLog.Reading!.ContinueWith(_ => { }).Wait();
+            if (!rotate) writer.Go();
+            writer.RunTo("done");
+            if (!stalled || pair.Active is not null || pair.Archive is not null || pair.Notes != Changed || took < bound || took > bound + TimeSpan.FromSeconds(3))
+                slow.Add(at + " took " + took.TotalSeconds.ToString("0.0") + " s" + (pair.Notes is null ? "" : " notes " + pair.Notes));
+        }
         service.GovernorStep = null;
-        Soft(changed.Active is null && changed.Archive is null && churn > 1 && changed.Notes == "governor.log and governor.log.1 changed while they were read, so they were left out.\n",
-            "When the governor log keeps rotating while the report reads it, the report says both logs changed while they were read and attaches neither");
+        Soft(slow.Count == 0, "When the report stalls past its " + bound.TotalSeconds + " seconds in a copy or before its name checks, whether the pair would be kept or read again, it stops at the bound and says both logs changed while they were read: " + string.Join("; ", slow));
+
+        var churned = new List<string>();
+        foreach (var shell in new[] { false, true })
+        {
+            Seed();
+            using var writer = Writer(shell, 1000, 100000);
+            var (churn, stopped) = (0, false);
+            service.GovernorStep = step =>
+            {
+                if (step != 1 || stopped) return;
+                if (churn == 0) writer.Go();
+                writer.RunTo("moved");
+                writer.RunTo("append");
+                churn++;
+            };
+            var changed = Report();
+            stopped = true;
+            GovernorLog.Reading!.ContinueWith(_ => { }).Wait();
+            service.GovernorStep = null;
+            if (changed.Active is not null || changed.Archive is not null || churn < 2 || changed.Notes != Changed)
+                churned.Add((shell ? "ownership" : "app") + " rotated " + churn + " times" + (changed.Notes is null ? "" : " notes " + changed.Notes));
+        }
+        Soft(churned.Count == 0, "When the app's writer or the ownership writer rotates the governor log on every attempt the report makes, the report says both logs changed while they were read and attaches neither: " + string.Join("; ", churned));
 
         bool locked;
         using (new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.None)) locked = GovernorLog.Write(policy, new GovernorDamagedRulesSkipped(4000, failures));
@@ -1746,31 +1854,35 @@ static class BugReportChecks
     private sealed class LogWriter : IDisposable
     {
         private readonly System.Diagnostics.Process? _shell;
-        private readonly Func<int>? _write;
+        private readonly Func<Func<bool>, int>? _write;
         private readonly System.Collections.Concurrent.BlockingCollection<string> _stages = new();
         private readonly SemaphoreSlim _gate = new(0);
         private volatile bool _free;
         private Task<int>? _done;
         private bool _paused, _finished;
 
-        public LogWriter(Func<int> write)
+        public LogWriter(Func<Func<bool>, int> write, Action<string>? then = null)
         {
             _write = write;
             GovernorLog.RotationStep = stage =>
             {
-                if (_free) return;
-                _stages.Add(stage);
-                _gate.Wait();
+                if (!_free)
+                {
+                    _stages.Add(stage);
+                    _gate.Wait();
+                }
+                then?.Invoke(stage);
             };
         }
 
-        public LogWriter(string script, string scripts, string data, int first, int count)
+        public LogWriter(string script, string scripts, string data, int first, int count, bool full)
         {
             var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
             };
             foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, scripts, data, first.ToString(), count.ToString() }) start.ArgumentList.Add(argument);
+            if (full) start.ArgumentList.Add("-Full");
             _shell = System.Diagnostics.Process.Start(start)!;
             if (_shell.StandardOutput.ReadLine() == "ready") return;
             Dispose();
@@ -1783,7 +1895,7 @@ static class BugReportChecks
         {
             if (_shell is null) _done = Task.Run(() =>
             {
-                try { return _write!(); }
+                try { return _write!(() => _free); }
                 finally { _stages.Add("done"); }
             });
             else _shell.StandardInput.WriteLine();
@@ -1815,7 +1927,7 @@ static class BugReportChecks
             }
             var line = _shell.StandardOutput.ReadLineAsync();
             if (!line.Wait(120000)) throw new TimeoutException("The ownership writer stopped answering.");
-            if (line.Result is "rename" or "moved") return line.Result;
+            if (line.Result is "rename" or "moved" or "append") return line.Result;
             Stored = int.Parse(line.Result ?? throw new InvalidOperationException("The ownership writer exited early."));
             return "done";
         }

@@ -138,7 +138,13 @@ public static class GovernorLog
 {
     public const long Limit = 256 * 1024;
     private const int SharingViolation = unchecked((int)0x80070020), LockViolation = unchecked((int)0x80070021);
-    private static readonly TimeSpan BusyWait = TimeSpan.FromSeconds(2), CopyWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan BusyWait = TimeSpan.FromSeconds(2);
+#if GOVERNOR_TEST_HOOKS
+    public static TimeSpan ReadWait = TimeSpan.FromSeconds(5);
+    public static Task<GovernorLogFile[]?>? Reading;
+#else
+    private static readonly TimeSpan ReadWait = TimeSpan.FromSeconds(5);
+#endif
     private const string Stamp = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -224,16 +230,19 @@ public static class GovernorLog
             {
                 try
                 {
-                    using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
-                    if (log.Length > Limit && Rotated(path)) continue;
-                    var lead = "";
-                    if (log.Length > 0)
+                    using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, 1);
+                    var deferred = log.Length > Limit;
+                    if (deferred && Rotated(path)) continue;
+                    var line = Line(record, DateTime.UtcNow);
+                    try
                     {
-                        log.Position = log.Length - 1;
-                        if (log.ReadByte() != '\n') lead = Environment.NewLine;
+                        Append(log, line);
                     }
-                    log.Position = log.Length;
-                    log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
+                    catch (IOException) when (deferred)
+                    {
+                        using (var archive = new FileStream(path + ".1", FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) archive.SetLength(0);
+                        Append(log, line);
+                    }
                     return true;
                 }
                 catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait)
@@ -252,33 +261,50 @@ public static class GovernorLog
     public static GovernorLogFile[]? Snapshot(string path, long cap, Action<int>? step = null)
     {
         string[] names = [path, path + ".1"];
-        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
+        var clock = Stopwatch.StartNew();
+        var read = Task.Run(() =>
         {
-            var held = new FileStream?[2];
-            var files = new GovernorLogFile?[2];
-            try
+            for (; clock.Elapsed < ReadWait; Thread.Sleep(20))
+                if (Attempt(names, cap, step) is { } files) return files;
+            return null;
+        });
+#if GOVERNOR_TEST_HOOKS
+        Reading = read;
+#endif
+        return Task.WaitAny([read], ReadWait) == 0 ? read.GetAwaiter().GetResult() : null;
+    }
+
+    private static GovernorLogFile[]? Attempt(string[] names, long cap, Action<int>? step)
+    {
+        var held = new FileStream?[2];
+        var files = new GovernorLogFile?[2];
+        try
+        {
+            for (var index = 0; index < 2; index++)
             {
-                for (var index = 0; index < 2; index++)
-                {
-                    step?.Invoke(index);
-                    (held[index], files[index]) = Open(names[index]);
-                }
-                for (var index = 0; index < 2; index++)
-                {
-                    step?.Invoke(index + 2);
-                    if (held[index] is { } stream) files[index] = Copy(stream, names[index], cap);
-                }
-                step?.Invoke(4);
-                var opened = held.Select(stream => stream is null ? null : OperationFiles.Identity(stream.SafeFileHandle)).ToArray();
-                if ((opened[0] is null || opened[0] != opened[1])
-                    && Enumerable.Range(0, 2).All(index => files[index] is { Bytes: null } || OperationFiles.Identity(names[index]) == opened[index]))
-                    return [files[0] ?? (files[1] is null ? Failed(path, false) : new(Path.GetFileName(path), true, [], 0)), files[1] ?? Failed(names[1], false)];
+                step?.Invoke(index);
+                (held[index], files[index]) = Open(names[index]);
             }
-            finally
+            for (var index = 0; index < 2; index++)
             {
-                foreach (var stream in held) stream?.Dispose();
+                step?.Invoke(2 + 2 * index);
+                if (held[index] is not { } stream) continue;
+                if (Copy(stream, names[index], cap, step, 3 + 2 * index) is not { } copy) return null;
+                files[index] = copy;
             }
-            if (clock.Elapsed >= CopyWait) return null;
+            step?.Invoke(6);
+            var opened = held.Select(stream => stream is null ? null : OperationFiles.Identity(stream.SafeFileHandle)).ToArray();
+            if (opened[0] is not null && opened[0] == opened[1]) return null;
+            for (var index = 0; index < 2; index++)
+            {
+                if (index > 0) step?.Invoke(7);
+                if (files[index] is not { Bytes: null } && OperationFiles.Identity(names[index]) != opened[index]) return null;
+            }
+            return [files[0] ?? (files[1] is null ? Failed(names[0], false) : new(Path.GetFileName(names[0]), true, [], 0)), files[1] ?? Failed(names[1], false)];
+        }
+        finally
+        {
+            foreach (var stream in held) stream?.Dispose();
         }
     }
 
@@ -294,17 +320,34 @@ public static class GovernorLog
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return (null, Failed(path, true)); }
     }
 
-    private static GovernorLogFile Copy(FileStream stream, string path, long cap)
+    private static GovernorLogFile? Copy(FileStream stream, string path, long cap, Action<int>? step, int at)
     {
         try
         {
             var length = stream.Length;
             var bytes = new byte[Math.Min(length, cap)];
             stream.Seek(length - bytes.Length, SeekOrigin.Begin);
+            step?.Invoke(at);
             stream.ReadExactly(bytes);
             return new(Path.GetFileName(path), true, bytes, length);
         }
+        catch (EndOfStreamException) { return null; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Failed(path, true); }
+    }
+
+    private static void Append(FileStream log, string line)
+    {
+#if GOVERNOR_TEST_HOOKS
+        RotationStep?.Invoke("append");
+#endif
+        var lead = "";
+        if (log.Length > 0)
+        {
+            log.Position = log.Length - 1;
+            if (log.ReadByte() != '\n') lead = Environment.NewLine;
+        }
+        log.Position = log.Length;
+        log.Write(Encoding.UTF8.GetBytes(lead + line + Environment.NewLine));
     }
 
 #if GOVERNOR_TEST_HOOKS

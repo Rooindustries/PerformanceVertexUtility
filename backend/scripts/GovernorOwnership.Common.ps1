@@ -46,6 +46,14 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
     $Failures[($failure|ConvertTo-Json -Compress)]=$failure
 }
 
+function Write-RooIndustriesGovernorLogLine($Stream,[string]$Line) {
+    $lead=''
+    if($Stream.Length -gt 0){$Stream.Position=$Stream.Length-1;if($Stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
+    $Stream.Position=$Stream.Length
+    $bytes=[Text.UTF8Encoding]::new($false).GetBytes($lead+$Line+[Environment]::NewLine)
+    $Stream.Write($bytes,0,$bytes.Length)
+}
+
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
     if(-not (Test-Path -LiteralPath $root)){return $false}
@@ -54,19 +62,23 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     while($true){
         try {
             [IO.Directory]::CreateDirectory((Split-Path $path -Parent))|Out-Null
-            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+            $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,([IO.FileShare]::Read -bor [IO.FileShare]::Delete),1)
             try {
-                if($stream.Length -gt 262144){
+                $deferred=$stream.Length -gt 262144
+                if($deferred){
                     try {
                         if(-not ('RooIndustriesGovernorLogFile' -as [type])){Add-Type -TypeDefinition 'public static class RooIndustriesGovernorLogFile { [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)] public static extern bool MoveFileEx(string from, string to, int flags); }'}
                         if([RooIndustriesGovernorLogFile]::MoveFileEx($path,$path+'.1',1)){continue}
                     } catch {}
                 }
-                $lead=''
-                if($stream.Length -gt 0){$stream.Position=$stream.Length-1;if($stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
-                $stream.Position=$stream.Length
-                $bytes=[Text.UTF8Encoding]::new($false).GetBytes($lead+[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)+[Environment]::NewLine)
-                $stream.Write($bytes,0,$bytes.Length)
+                $line=[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)
+                try {Write-RooIndustriesGovernorLogLine $stream $line}
+                catch {
+                    if(-not $deferred){throw}
+                    $archive=[IO.FileStream]::new($path+'.1',[IO.FileMode]::Open,[IO.FileAccess]::Write,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                    try {$archive.SetLength(0)} finally {$archive.Dispose()}
+                    Write-RooIndustriesGovernorLogLine $stream $line
+                }
             } finally {$stream.Dispose()}
             return $true
         } catch {
