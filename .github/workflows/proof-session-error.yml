@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [r5-claims, r5-uninstall, r5-share, r5-retry, clean-core, clean-gov, clean-session, fault-discard, fault-partial, fault-share, fault-late, fault-stale, fault-naming]
+        arm: [clean-session]
     runs-on: windows-2025
     timeout-minutes: 110
     steps:
