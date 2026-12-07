@@ -301,6 +301,32 @@ static class TimerStartupChecks
             if (TaskScript() != path || !On()) throw new InvalidOperationException("The stale startup fixture was not adopted.");
             return stale;
         }
+        string Access()
+        {
+            dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!; scheduler.Connect();
+            try { dynamic task = scheduler.GetFolder(@"\").GetTask(TaskName); dynamic principal = task.Definition.Principal; return "user=" + (string)principal.UserId + " logon=" + (int)principal.LogonType + " level=" + (int)principal.RunLevel + " sddl=" + (string)task.GetSecurityDescriptor(7); }
+            finally { Marshal.FinalReleaseComObject(scheduler); }
+        }
+        void MeasureLoaderShare()
+        {
+            var probe = Path.Combine(control, "share-probe.ps1"); var running = probe + ".running";
+            File.WriteAllText(probe, "[IO.File]::WriteAllText($args[0],'x');Start-Sleep -Seconds 60\n");
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probe, running }) start.ArgumentList.Add(argument);
+            using var shell = Process.Start(start)!;
+            try
+            {
+                for (var clock = Stopwatch.StartNew(); !File.Exists(running); Thread.Sleep(50))
+                    if (shell.HasExited || clock.Elapsed > TimeSpan.FromSeconds(60)) throw new TimeoutException("Windows PowerShell never ran the share probe.");
+                static string Try(Action action)
+                {
+                    try { action(); return "ok"; }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return "error " + (error.HResult & 0xFFFF); }
+                }
+                Console.WriteLine("MEASURE powershell-5.1 -File script while running: rename=" + Try(() => { File.Move(probe, probe + ".moved"); File.Move(probe + ".moved", probe); }) + " delete=" + Try(() => File.Delete(probe)));
+            }
+            finally { shell.Kill(true); shell.WaitForExit(); foreach (var file in new[] { probe, probe + ".moved", running }) File.Delete(file); }
+        }
         bool On() => store.Read(startup).Value.GetBoolean();
         bool Off() => !On() && Scripts().Length == 0 && !File.Exists(receipt);
         bool Current() => On() && OperationFiles.Read<TimerStartupReceipt>(receipt) is { Phase: "created", Next: null } && File.ReadAllBytes(TaskScript()).AsSpan().SequenceEqual(scriptBytes);
@@ -354,6 +380,9 @@ static class TimerStartupChecks
             return answer == expected && failure is null && toggle is null && (enable ? Current() : Off()) ? "" : "answer=" + answer + " refresh=" + failure?.Message + " toggle=" + toggle?.Message;
         }
 
+        try { MeasureLoaderShare(); }
+        catch (Exception error) { Console.WriteLine("MEASURE powershell-5.1 share probe failed: " + error.Message); }
+
         Order("A toggle that reaches the startup guard during the refresh check waits for it, then turns startup off", () =>
         {
             Fresh();
@@ -392,9 +421,10 @@ static class TimerStartupChecks
             return Contended(enable: true, pastBound: true);
         });
 
-        Order("A stale script is rewritten while a product read holds it open, and the read keeps the complete earlier script", () =>
+        Order("A stale script is rewritten while a product read holds it open, the read keeps the complete earlier script, and the task keeps its identity and access rules", () =>
         {
             Fresh();
+            var before = Access();
             var stale = Stale();
             var open = typeof(OperationFiles).GetMethod("OpenShared", BindingFlags.NonPublic | BindingFlags.Static)!;
             string answer; Exception? failure; byte[] read;
@@ -403,8 +433,11 @@ static class TimerStartupChecks
                 answer = Refresh(out failure);
                 read = new byte[reader.Length]; reader.ReadExactly(read);
             }
-            return answer.StartsWith("refreshed:", StringComparison.Ordinal) && failure is null && read.AsSpan().SequenceEqual(stale) && Current()
-                ? "" : "answer=" + answer + " refresh=" + failure?.Message + " readerKeptEarlier=" + read.AsSpan().SequenceEqual(stale);
+            var after = Access();
+            Console.WriteLine("MEASURE task access before update: " + before);
+            Console.WriteLine("MEASURE task access after update: " + after);
+            return answer.StartsWith("refreshed:", StringComparison.Ordinal) && failure is null && read.AsSpan().SequenceEqual(stale) && Current() && after == before
+                ? "" : "answer=" + answer + " refresh=" + failure?.Message + " readerKeptEarlier=" + read.AsSpan().SequenceEqual(stale) + " accessKept=" + (after == before);
         });
 
         Order("The sign-in action's ownership check and script open pass at every step of a rewrite, with an earlier action holding its script", () =>
