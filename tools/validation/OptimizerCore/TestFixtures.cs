@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Optimizer;
 
 static class TestFixtures
 {
@@ -17,6 +18,32 @@ static class TestFixtures
             security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         directory.SetAccessControl(security);
         return root;
+    }
+
+    public static DirectoryInfo ScriptFolder(string prefix)
+    {
+        if (!PolicyRootSecurity.Elevated()) return Directory.CreateTempSubdirectory(prefix);
+        var shared = RuntimeEnvironment.SharedTempFolder;
+        if (!PolicyRootSecurity.SharedFolder(shared)) throw new UnauthorizedAccessException(shared + " is not an administrator-only folder, so the elevated check does not write scripts there.");
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        var folder = new DirectoryInfo(Path.Combine(shared, prefix + Guid.NewGuid().ToString("N")));
+        folder.Create(security);
+        return folder;
+    }
+
+    public static void RequireScript(string path)
+    {
+        if (!PolicyRootSecurity.Elevated()) return;
+        var shared = Path.GetFullPath(RuntimeEnvironment.SharedTempFolder);
+        var trusted = PolicyRootSecurity.SharedFolder(shared);
+        var entry = Path.GetFullPath(path);
+        for (var directory = false; trusted && !string.Equals(entry, shared, StringComparison.OrdinalIgnoreCase); entry = Path.GetDirectoryName(entry)!, directory = true)
+        {
+            try { trusted = Path.GetDirectoryName(entry) is not null && PolicyRootSecurity.AdministratorOnlyEntry(entry, directory); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { trusted = false; }
+        }
+        if (!trusted) throw new UnauthorizedAccessException("An elevated check runs only scripts the signed-in account cannot change, and " + path + " is not in an administrator-only folder.");
     }
 }
 

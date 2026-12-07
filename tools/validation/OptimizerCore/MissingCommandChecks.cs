@@ -37,6 +37,8 @@ function Invoke-CimMethod {
         File.WriteAllText(script, Hidden(modules) + providers + File.ReadAllText(RuntimeEnvironment.HelperScript("WindowsControls.ps1")), new UTF8Encoding(true));
         return request =>
         {
+            TestFixtures.RequireScript(script);
+            foreach (var module in Directory.Exists(modules) ? Directory.GetFiles(modules, "*", SearchOption.AllDirectories) : Array.Empty<string>()) TestFixtures.RequireScript(module);
             var start = RuntimeEnvironment.PowerShell(script, []);
             start.RedirectStandardInput = true;
             start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(request, OperationFiles.Json));
@@ -65,7 +67,7 @@ function Invoke-CimMethod {
     public static void Run(Action<bool, string> check)
     {
         var original = PowerShellControls.Launcher;
-        var folder = Directory.CreateTempSubdirectory("roo-industries-missing-commands-");
+        var folder = TestFixtures.ScriptFolder("roo-industries-missing-commands-");
         var state = Path.Combine(folder.FullName, "defender.json");
         var root = Parent + @"\" + Guid.NewGuid().ToString("N");
         bool parentExisted;
@@ -183,7 +185,7 @@ function Invoke-CimMethod {
         var root = Parent + @"\" + Guid.NewGuid().ToString("N");
         bool parentExisted;
         using (var existing = Registry.CurrentUser.OpenSubKey(Parent)) parentExisted = existing is not null;
-        var folder = Directory.CreateTempSubdirectory("roo-industries-security-rows-");
+        var folder = TestFixtures.ScriptFolder("roo-industries-security-rows-");
         try
         {
             check(rows.Length > 0, "The catalog has Defender rows to apply and undo");
