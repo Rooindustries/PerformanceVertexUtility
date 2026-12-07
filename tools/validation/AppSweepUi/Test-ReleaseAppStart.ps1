@@ -57,11 +57,12 @@ try {
     $hostExe=Join-Path $optimizer 'Optimizer.Host.exe'
     Copy-ReleaseScripts $Source $release
     $common=@('-c','Release','-r','win-x64','--self-contained','true','-p:UseSharedCompilation=false','--disable-build-servers','-v','q')
+    $appProject='docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj'
     $appShape=@('-p:GovernorTestHooks=true','-p:RooIndustriesTestHooks=true','-p:RooIndustriesReleaseEntry=true','-p:Platform=x64','-p:WindowsAppSDKSelfContained=true','-p:WindowsPackageType=None',('-p:SelfContainedIntermediateOutputPath='+(Join-Path $OutDir 'wasdk')+'/'))
     foreach($bundle in @(
         @('backend\native\Optimizer.Host\Optimizer.Host.csproj',$optimizer,'Optimizer.Host',@('-p:RooIndustriesRelease=true')),
         @('backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj',$session,'RooIndustries.SessionHost',@('-p:RooIndustriesRelease=true')),
-        @('docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj',$appFolder,'RooIndustries.OptimizationSuite.App',$appShape))){
+        @($appProject,$appFolder,'RooIndustries.OptimizationSuite.App',$appShape))){
         & $DotNetPath publish (Join-Path $Source $bundle[0]) -o $bundle[1] @common @($bundle[3])
         if($LASTEXITCODE -ne 0){throw ('Publish failed: '+$bundle[0])}
         Write-ReleaseFileManifest $bundle[1] $bundle[2]
@@ -93,6 +94,13 @@ try {
         Check (-not $state.exited -and $lines.Count -eq 1 -and $lines[0] -match 'Optimizer\.Core\.dll does not match') ('Release app start, '+$name+' bundle damaged: the app keeps running and the app log names Optimizer.Core.dll once under bundle') ($lines -join ' | ')
         foreach($path in $originals.Keys){[IO.File]::WriteAllBytes($path,$originals[$path])}
     }
+
+    & $DotNetPath publish (Join-Path $Source $appProject) -o $appFolder @common @($appShape -ne '-p:RooIndustriesReleaseEntry=true') '-p:RooIndustriesRelease=true'
+    if($LASTEXITCODE -ne 0){throw 'Publish failed: the stamped app'}
+    Write-ReleaseFileManifest $appFolder 'RooIndustries.OptimizationSuite.App'
+    $helperHash=(Get-FileHash -LiteralPath $cores.helper).Hash
+    $state=Invoke-Arm 'stamped' 'damage=app:Optimizer.Core.dll' {param($s)$s.started -or $s.dialog -match $damaged -or $s.exited}
+    Check ($state.started -and $state.dialog -notmatch $damaged -and (Get-FileHash -LiteralPath $cores.helper).Hash -eq $helperHash) 'Release app stamped with test hooks: the child-launch input is compiled out, the helper starts and its Optimizer.Core.dll is unchanged' $state.dialog
 } catch {
     Check $false 'The release app start run finished' $_.Exception.Message
 } finally {

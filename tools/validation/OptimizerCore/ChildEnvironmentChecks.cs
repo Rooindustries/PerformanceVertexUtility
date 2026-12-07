@@ -469,10 +469,16 @@ static class ChildEnvironmentChecks
 
     static void ChildLaunch(Action<bool, string> check, string builds)
     {
-        foreach (var (build, refuses) in new[] { ("hooks", true), ("stamped", false) })
+        var arms = new[]
         {
-            var binaries = Path.Combine(builds, build, "backend", "bin", "optimizer");
-            var deps = Path.Combine(binaries, "Optimizer.Host.deps.json");
+            (Path.Combine("hooks", "backend", "bin", "optimizer"), "Optimizer.Host", "protected-session-run", true),
+            (Path.Combine("stamped", "backend", "bin", "optimizer"), "Optimizer.Host", "protected-session-run", false),
+            (Path.Combine("stamped", "backend", "bin", "optimizer", "session"), "RooIndustries.SessionHost", "run", false),
+        };
+        foreach (var (folder, entry, verb, refuses) in arms)
+        {
+            var binaries = Path.Combine(builds, folder);
+            var deps = Path.Combine(binaries, entry + ".deps.json");
             var before = OperationFiles.HashFile(deps);
             var root = Temporary("child-launch");
             var operations = Path.Combine(root, "operations");
@@ -493,10 +499,10 @@ static class ChildEnvironmentChecks
                 OperationFiles.Write(previewPath, new ProtectedSessions(_ => false).Preview(launcher.Id, game, new() { ["priorityBoost"] = JsonSerializer.SerializeToElement(true) }, true));
                 var requestPath = Path.Combine(operations, "request.json");
                 OperationFiles.Write(requestPath, new Dictionary<string, object?> { ["schemaVersion"] = 1, ["repoRoot"] = ChildEnv.RepoRoot(), ["sessionRoot"] = session, ["confirm"] = true, ["previewPath"] = previewPath, ["reviewHash"] = OperationFiles.HashFile(previewPath) });
-                var start = new ProcessStartInfo(Path.Combine(binaries, "Optimizer.Host.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                var start = new ProcessStartInfo(Path.Combine(binaries, entry + ".exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 ForRelease(start);
-                start.Environment["ROO_INDUSTRIES_TEST_CHILD_LAUNCH"] = "damage=watch:Optimizer.Host.deps.json";
-                start.ArgumentList.Add("protected-session-run"); start.ArgumentList.Add(requestPath);
+                start.Environment["ROO_INDUSTRIES_TEST_CHILD_LAUNCH"] = "damage=watch:" + entry + ".deps.json";
+                start.ArgumentList.Add(verb); start.ArgumentList.Add(requestPath);
                 using var runner = RooIndustriesJobChild.Start(start);
                 var watchPath = Path.Combine(session, "watch.json");
                 for (var waited = Stopwatch.StartNew(); !File.Exists(watchPath) && waited.Elapsed < TimeSpan.FromSeconds(90) && !runner.HasExited; Thread.Sleep(100)) { }
@@ -510,7 +516,7 @@ static class ChildEnvironmentChecks
                         "A Host whose bundle changed after its own start check refuses to launch its recovery watcher and names the file: " + output.Trim());
                 else
                     check(watched && OperationFiles.HashFile(deps) == before,
-                        "A stamped release Host built with test hooks ignores the child-launch hook and starts its watcher: " + output.Trim());
+                        "A stamped release " + entry + " built with test hooks ignores the child-launch hook and starts its watcher: " + output.Trim());
             }
             finally
             {

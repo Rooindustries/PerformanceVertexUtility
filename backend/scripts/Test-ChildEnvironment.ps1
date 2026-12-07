@@ -50,6 +50,7 @@ try {
             'child-launch' {
                 $binaries=Stage 'child-launch'
                 foreach($build in @(@('hooks','-p:RooIndustriesReleaseEntry=true'),@('stamped','-p:RooIndustriesRelease=true'))){$output=Join-Path $binaries ($build[0]+'\backend\bin\optimizer');& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o $output '-p:GovernorTestHooks=true' $build[1]|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'};Write-ReleaseFileManifest $output 'Optimizer.Host'}
+                $output=Join-Path $binaries 'stamped\backend\bin\optimizer\session';& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -r win-x64 --self-contained true -o $output '-p:GovernorTestHooks=true' '-p:RooIndustriesRelease=true'|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'};Write-ReleaseFileManifest $output 'RooIndustries.SessionHost'
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
             {$_ -in 'registry-hook','test-modules'} {& $DotNetPath run --project $core --configuration Release @properties '-p:RooIndustriesTestHooks=true' -- '--child-env' $name $mode}
