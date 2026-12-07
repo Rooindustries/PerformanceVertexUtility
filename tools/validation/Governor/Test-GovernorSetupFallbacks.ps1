@@ -100,11 +100,12 @@ function Get-RecoveryEnables {
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
     return @(if($recovery){@($recovery.Actions)|Where-Object {[string]$_.Arguments -match '/Change .*/ENABLE'}}).Count
 }
-function Invoke-Setup([string]$Name,[string]$Action,[string]$Prefix,[int]$SetupId){
+function Invoke-Setup([string]$Name,[string]$Action,[string]$Prefix,[int]$SetupId,[string]$LogArgument=''){
     $state=Join-Path $work 'state.json'
     $log=Join-Path $work ($Name+'.log')
+    $given=if($LogArgument){$LogArgument}else{$log}
     $identity=if([IO.File]::ReadAllText($copy) -match 'SetupProcessId'){' -SetupProcessId '+$SetupId}else{''}
-    $command=$Prefix+$fixtureOnly+"try { & '"+$copy+"' -Action "+$Action+" -AppRoot '"+$appRoot+"' -StatePath '"+$state+"' -LogPath '"+$log+"'"+$identity+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
+    $command=$Prefix+$fixtureOnly+"try { & '"+$copy+"' -Action "+$Action+" -AppRoot '"+$appRoot+"' -StatePath '"+$state+"' -LogPath '"+$given+"'"+$identity+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
     $process=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-OutputFormat','Text','-ExecutionPolicy','Bypass','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $work ($Name+'.out')) -RedirectStandardError (Join-Path $work ($Name+'.err'))
     $text=@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log})+@(Get-Content -LiteralPath (Join-Path $work ($Name+'.err')) -ErrorAction SilentlyContinue)
     Copy-Item -LiteralPath $log -Destination (Join-Path $OutDir ($Name+'.log')) -ErrorAction SilentlyContinue
@@ -248,6 +249,8 @@ end;
     if($Scenario -eq 'All'){
     $run=Invoke-Setup 'clm-none' 'Suspend' $clm $setup.Id
     Check ($run.exit -eq 0 -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'Constrained Language Mode with no governor: setup continues' ("exit="+$run.exit+" "+$run.log)
+    $run=Invoke-Setup 'clm-relative' 'Suspend' ("Set-Location -LiteralPath '"+$work+"'; "+$clm) $setup.Id 'clm-relative.log'
+    Check ($run.exit -eq 0 -and (Test-Path -LiteralPath (Join-Path $work 'clm-relative.log')) -and $run.log -match 'ConstrainedLanguage') 'Constrained Language Mode reads a relative log path from PowerShell''s folder' ("exit="+$run.exit+" "+$run.log)
 
     Register-FakeGovernor
     $running=[string](Get-ScheduledTask -TaskName $taskName).State
