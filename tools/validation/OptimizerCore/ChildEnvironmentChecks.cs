@@ -407,7 +407,7 @@ static class ChildEnvironmentChecks
             catch (InvalidDataException error) { return error.Message; }
         }
         check(NameRefusal("-AppId\n") == "Invalid PowerShell parameter name." && NameRefusal("-ReviewSha256") is null, "A parameter name with a trailing line break is refused and a name with digits is accepted");
-        var root = Temporary("host-script");
+        var root = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(hostDirectory))!, "roo-industries-child-env-host-script-" + Guid.NewGuid().ToString("N"));
         var fixture = Path.Combine(root, "O\u2019Neil caf\u00e9");
         var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
         var appId = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019";
