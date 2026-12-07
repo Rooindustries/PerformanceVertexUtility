@@ -251,7 +251,9 @@ function Start-Worker([string]$App){
 }
 function Wait-Worker([string]$App,[int]$Old){$deadline=[DateTime]::UtcNow.AddSeconds(30);do {$now=@(Worker-Of $App|Where-Object {$_.ProcessId -ne $Old});if($now.Count){return $now};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $deadline);return @()}
 function Secure-For([string]$Root,[string]$Sid,[string]$Label){
-    $secured=(@((@{schemaVersion=1;repoRoot=$Source;policyRoot=$Root;userSid=$Sid;confirm=$true}|ConvertTo-Json -Compress)|& $hostExe policy-secure '-') -join "`n")|ConvertFrom-Json
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$fixtureKey
+    try {$secured=(@((@{schemaVersion=1;repoRoot=$Source;policyRoot=$Root;userSid=$Sid;confirm=$true}|ConvertTo-Json -Compress)|& $hookExe policy-secure '-') -join "`n")|ConvertFrom-Json}
+    finally {$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=''}
     if($secured.status -ne 'completed'){throw ('The '+$Label+' was not secured: '+$secured.error.message)}
 }
 function Rules-Of([string]$App){Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id+'\'+($App -replace '[:\\]','-'))}
@@ -260,7 +262,8 @@ function Register-OldGovernor([string]$App){
     New-Item -ItemType Directory -Force -Path (Split-Path $root -Parent)|Out-Null
     Secure-For $root $me 'rules folder'
     [IO.File]::WriteAllText((Join-Path $root 'worker-request.json'),(@{schemaVersion=1;repoRoot=$App;policyRoot=$root;confirm=$true}|ConvertTo-Json))
-    Save-Rule $hostExe $Source $root
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$fixtureKey
+    try {Save-Rule $hookExe $Source $root} finally {$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=''}
     return Register-Governor $App $me $root
 }
 function Register-Timer([string]$Old,[string]$Sid,[string]$Data){
@@ -313,6 +316,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     Secure-For $otherRoot $other 'rules folder'
     $otherTask=Register-Governor $Old $other $otherRoot
     $timer=Register-Timer $Old $other (Join-Path $local 'RooIndustriesOptimizationSuite')
+    $oldHash=(Get-FileHash -LiteralPath $timer.startup).Hash
     $earlier=Join-Path $local ('RooIndustriesOptimizationSuite' -replace 'Industries','')
     Secure-For $earlier $other 'earlier data folder'
     Copy-Item -LiteralPath $hostMarker -Destination (Join-Path $Old 'backend\bin\optimizer\Optimizer.Host.exe') -Force
@@ -331,7 +335,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     $before=Snapshot $Old
     $lockdown=[Environment]::GetEnvironmentVariable('__PSLockdownPolicy','Machine')
     if($Mode -eq 'clm'){[Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')}
-    try {$run=Install $govSetup $Dir ($Label+'-'+$Mode) -Updater:($Mode -eq 'updater') -Wizard:($Mode -eq 'wizard')}
+    try {$run=Install $moveSetup $Dir ($Label+'-'+$Mode) -Updater:($Mode -eq 'updater') -Wizard:($Mode -eq 'wizard')}
     finally {if($Mode -eq 'clm'){[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}}
     if($Mode -eq 'clm'){Check ($run.log -like '*PowerShell runs in ConstrainedLanguage, so setup uses Task Scheduler only*') ('The clm upgrade from '+$Label+' sets up the governors through Task Scheduler only') (Governor-Lines $run)}
     $payload=Join-Path $default 'payload.txt'
@@ -345,7 +349,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     Check ($run.log -like ('*Setup dropped '+$record+' unread*') -and -not (Test-Path -LiteralPath (Join-Path $default 'backend\state\game-tune-sessions'))) ('The '+$Mode+' upgrade drops the old session records of the install '+$Label+' and names them') (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
     $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
     Check ($changed.Count -eq 0) ('The '+$Mode+' upgrade of an install '+$Label+' leaves the data folder as it was apart from files the app regenerates') ($changed -join '; ')
-    Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
+    Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.9') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
     Check ($run.log -like '*Suspended 2 governor tasks*') ('The '+$Mode+' upgrade suspends the governors of both Windows users in the old folder '+$Label) (Governor-Lines $run)
     foreach($family in @(@{name=$task;sid=$me;program=$default+'\backend\bin\optimizer\Optimizer.Host.exe?policy-run?'+$env:LOCALAPPDATA;folder=$default+'\backend\bin\optimizer'},@{name=$otherTask;sid=$other;program=$default+'\backend\bin\optimizer\Optimizer.Host.exe?policy-run?'+$otherRoot+'\worker-request.json';folder=$default+'\backend\bin\optimizer'},@{name=$saved;sid=$me;program=$default+'\app\RooIndustries.OptimizationSuite.App.exe?--saved-settings';folder=$default+'\app'},@{name=$protected;sid=$me;program=$default+'\backend\bin\optimizer\session\RooIndustries.SessionHost.exe?run?'+$request;folder=$default+'\backend\bin\optimizer\session'})){
         $now=Get-ScheduledTask -TaskName $family.name -ErrorAction SilentlyContinue
@@ -358,6 +362,19 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     Check ($startup -like ('*'+$default+'\backend\bin\optimizer\*') -and $startup -notlike ('*'+$Old+'\*') -and (Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json).scriptHash -eq (Get-FileHash -LiteralPath $timer.startup).Hash -and $run.log -like ('*Timer startup: refreshed: timer startup '+$timer.name+'*')) ('The '+$Mode+' upgrade from '+$Label+' points the timer startup of another Windows user at the new folder') ($startup+' '+(($run.log -split "`n"|Where-Object {$_ -like '*Timer startup*'}) -join ' '))
     $refreshed=@($run.log -split "`n"|Where-Object {$_ -like ('*Timer startup: refreshed: timer startup '+$timer.name+'*')})
     Check ($refreshed.Count -eq 1 -and $run.log -notlike '*Timer startup refresh failed*' -and -not (Test-Path -LiteralPath (Join-Path $earlier 'operations'))) ('The '+$Mode+' upgrade from '+$Label+' rewrites the timer startup of a Windows user with an earlier and a current data folder once and leaves the earlier folder alone') (($run.log -split "`n"|Where-Object {$_ -like '*Timer startup*'}) -join ' ')
+    $refresh={$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$fixtureKey;try {(@((@{schemaVersion=1;repoRoot=$default;confirm=$true}|ConvertTo-Json -Compress)|& (Join-Path $default 'backend\bin\optimizer\Optimizer.Host.exe') timer-refresh-profiles '-') -join "`n")|ConvertFrom-Json} finally {$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=''}}
+    $newScript=[IO.File]::ReadAllBytes($timer.startup)
+    $stale=Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json;$stale.scriptHash=$oldHash
+    [IO.File]::WriteAllText($timer.receipt,($stale|ConvertTo-Json -Compress))
+    $changedScript=[byte[]]($newScript+[Text.Encoding]::UTF8.GetBytes("Write-Output changed`n"))
+    [IO.File]::WriteAllBytes($timer.startup,$changedScript)
+    $refusedRefresh=& $refresh
+    Check ($refusedRefresh.status -ne 'completed' -and [string]$refusedRefresh.error.message -like ('*kept: timer startup '+$timer.name+': The timer startup script differs from its receipt*') -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($timer.startup)) -ceq [Convert]::ToBase64String($changedScript)) ('After the '+$Mode+' upgrade from '+$Label+' a timer startup script that matches neither its receipt nor the new script is refused and kept') ([string]$refusedRefresh.status+' '+$refusedRefresh.error.message)
+    [IO.File]::WriteAllBytes($timer.startup,$newScript)
+    $receiptOnly=& $refresh
+    Check ($receiptOnly.status -eq 'completed' -and @($receiptOnly.data.messages) -contains ('refreshed: timer startup '+$timer.name) -and (Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json).scriptHash -eq (Get-FileHash -LiteralPath $timer.startup).Hash -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($timer.startup)) -ceq [Convert]::ToBase64String($newScript)) ('After the '+$Mode+' upgrade from '+$Label+' a stale timer receipt next to the new script is rewritten and the script is left as it is') ([string]$receiptOnly.status+' '+(@($receiptOnly.data.messages) -join '; ')+' '+$receiptOnly.error.message)
+    $productionMarkers=@(Get-Item -LiteralPath $shared -ErrorAction SilentlyContinue|ForEach-Object {$key=$_;@($otherRoot,(Split-Path $timer.receipt -Parent|Split-Path -Parent|Split-Path -Parent),$earlier)|Where-Object {$null -ne $key.GetValue((Get-RooIndustriesDataRootMarkerName $_))}})
+    Check ($productionMarkers.Count -eq 0) ('The '+$Mode+' upgrade case from '+$Label+' keeps the markers of the other Windows user in its own fixture key') ($productionMarkers -join '; ')
     $uninstall=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
     Check ($uninstall.UninstallString -like ('"'+$default+'\unins*.exe"*') -and $uninstall.QuietUninstallString -like ('"'+$default+'\unins*.exe"*') -and $run.log -like ('*The old uninstaller '+$Old+'\unins000.exe stays*')) ('The '+$Mode+' upgrade from '+$Label+' points the uninstall entry only at the new folder and logs the old uninstaller') ($uninstall.UninstallString+' | '+$uninstall.QuietUninstallString)
     Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
@@ -487,6 +504,9 @@ try {
     $oldSetup=Stage $older '0.9.0'
     $newSetup=Stage $Source '0.10.0'
     $govSetup=Stage $Source '0.10.1' -Governor
+    $fixtureKey=New-MarkerKey
+    $moveSetup=Stage $Source '0.10.9' -Governor -MarkerKey $fixtureKey
+    $hookExe=Join-Path $hookHost 'Optimizer.Host.exe'
 
     Section 'fresh' {
     $fresh=Join-Path $parent 'fresh'
@@ -838,17 +858,17 @@ try {
     $blocker=Join-Path $default 'blocker.txt'
     [IO.File]::WriteAllText($blocker,'fixture')
     & icacls.exe $blocker /setowner $user|Out-Null
-    $run=Install $govSetup $refused 'refused-upgrade'
+    $run=Install $moveSetup $refused 'refused-upgrade'
     & $recover
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$default+' because it is not protected ('+$blocker+' is owned by *') -and $run.log -like ('*The Governor stays suspended because '+$refused+' is not protected and the move to '+$default+' did not finish*')) 'A move refused at a protected default with a file a standard user owns names the reason and keeps the old governor suspended' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*' -or $_ -like '*stays suspended*'}) -join ' '))
     Check ($run.exit -ne 0 -and $run.log -like '*Suspended 1 governor tasks*' -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task and keeps the old governor off after setup exits' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(Governor-Lines $run))
     Remove-Item -LiteralPath $default -Recurse -Force
     $lock=[IO.File]::Open((Join-Path (Rules-Of $refused) 'worker-request.json'),'Open','ReadWrite','None')
-    try {$run=Install $govSetup $refused 'refused-retry'} finally {$lock.Dispose()}
-    Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.1') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
+    try {$run=Install $moveSetup $refused 'refused-retry'} finally {$lock.Dispose()}
+    Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.9') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.log -like '*Setup did not finish the move*' -and $run.log -like ('*Task '+$task+' still starts a program from '+$refused+'*') -and $now.State -eq 'Disabled' -and @($now.Actions)[0].Arguments -like ('*'+$refused+'\*') -and @(Worker-Of $default).Count -eq 0 -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -ieq $refused) 'A move whose task replacement fails partway leaves the old task disabled at the old folder and does not finish' (Governor-Lines $run)
-    $run=Install $govSetup $default 'refused-replace'
+    $run=Install $moveSetup $default 'refused-replace'
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup replaces the tasks that still start programs from '+$refused+'*') -and $now.State -ne 'Disabled' -and @($now.Actions)[0].Arguments -like ('*"'+$default+'\backend\scripts\*') -and @($now.Actions)[0].Arguments -notlike ('*'+$refused+'\*') -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'A retry after a failed task replacement replaces the old task from the new folder and finishes the move' ([string]$run.exit+' '+(Governor-Lines $run))
     $log=Join-Path $work 'refused-uninstall.log'
@@ -860,7 +880,7 @@ try {
     $run=Install $oldSetup $unfinished 'unfinished-older'
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     [void](Plant (Join-Path $unfinished 'backend\planted.ps1'))
-    $resumeFails=Stage $Source '0.10.5' -ResumeFails
+    $resumeFails=Stage $Source '0.10.8' -ResumeFails
     $run=Install $resumeFails $unfinished 'unfinished-move'
     $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
     $payload=Join-Path $default 'payload.txt'
@@ -895,7 +915,6 @@ try {
     foreach($app in @($default)+@(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue|ForEach-Object FullName)){try {Uninstall $app} catch {$errors.Add($_)}}
     if($script:loadedProfile){try {$script:loadedProfile.Dispose()} catch {$errors.Add($_)}}
     if($script:other){try {Get-CimInstance Win32_UserProfile -Filter ("SID='"+$script:other+"'")|Remove-CimInstance} catch {$errors.Add($_)}}
-    try {$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true);if($key){try {foreach($name in @($key.GetValueNames()|Where-Object {$_ -notlike '*|*' -and (($script:other -and $key.GetValue($_) -ceq $script:other) -or $_ -like ('*\roo-industries-rules-'+$id+'*'))})){$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}} finally {$key.Dispose()}}} catch {$errors.Add($_)}
     try {if(Get-LocalUser -Name $user -ErrorAction SilentlyContinue){Remove-LocalUser -Name $user}} catch {$errors.Add($_)}
     foreach($folder in $parent,$parity,$work,$default,(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
 }
