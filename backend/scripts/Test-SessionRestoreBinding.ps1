@@ -199,6 +199,33 @@ try {
         $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
         Add-RouteCheck "$($route[0]) uses only the session record it checked, whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "returned the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
     }
+    foreach ($route in @(@('Stop-GameTuneSession.ps1', 'game-tune-sessions', 'game', @{ ConfirmApply = $true }), @('Stop-ProcessGovernorSession.ps1', 'process-governor-sessions', 'governor', @{ ConfirmApply = $true }), @('Get-GameTuneSessionStatus.ps1', 'game-tune-sessions', 'game', @{ RecoverInterrupted = $true }))) {
+        $writeRoot = Join-Path $tempRoot ('write-' + $route[0])
+        $kept = New-SessionFixture (Join-Path $writeRoot $route[1]) $route[2] 'write-session' 'write-profile'
+        $keptRecord = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
+        $keptRecord | Add-Member -Force -NotePropertyMembers @{ recoverWhenOwnerEnds = $true; ownerProcessId = 2147483646; ownerStartTimeUtc = '2000-01-01T00:00:00Z' }
+        Write-Json $kept.SessionPath $keptRecord
+        $keptRecord.sessionId = 'decoy-session'
+        $decoyFile = Join-Path $writeRoot 'decoy-session.json'
+        Write-Json $decoyFile $keptRecord
+        $decoyText = [IO.File]::ReadAllText($decoyFile)
+        $original = [IO.File]::ReadAllBytes($kept.SessionPath)
+        $orders = @()
+        $reads = 0
+        for ($at = 0; $at -le $reads; $at++) {
+            [IO.File]::WriteAllBytes($kept.SessionPath, $original)
+            $global:RooIndustriesSwap.Path = $kept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.Decoy = $decoyFile
+            $arguments = @{ SessionId = 'write-session'; StateRoot = $writeRoot } + $route[3]
+            $json = Invoke-InProcess $route[0] $arguments
+            $global:RooIndustriesSwap.Path = ''
+            if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
+            $saved = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
+            $orders += [pscustomobject]@{ At = $at; Refused = Test-Refused $json; Kept = [string]$saved.sessionId -ceq 'write-session'; Done = -not $saved.restorable; Decoy = [string]$saved.sessionId -ceq 'decoy-session' -and [IO.File]::ReadAllText($kept.SessionPath) -cne $decoyText }
+        }
+        $checked = $reads -gt 0 -and $orders[0].Kept -and $orders[0].Done -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
+        $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
+        Add-RouteCheck "$($route[0]) writes its outcome only to the session record it checked, whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "wrote over the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
+    }
     foreach ($start in @(@('Start-GameTuneSession.ps1', 'game-session', 'game-tune-sessions', 'game-tune-', 'The Game Tune session id'), @('Start-ProcessGovernorSession.ps1', 'probalance-governor', 'process-governor-sessions', 'process-governor-', 'The governor session id'), @('Start-ProcessPolicySession.ps1', 'persistent-policy', 'process-policy-sessions', 'process-policy-', 'The process policy session id'))) {
         $startState = Join-Path $tempRoot ('start-' + $start[1])
         $joinParent = [IO.Path]::GetFullPath((Join-Path $startState $start[2])) + '\'
