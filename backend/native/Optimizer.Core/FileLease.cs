@@ -278,7 +278,7 @@ public sealed class FileLease : IDisposable
         {
             Walk(path, (parent, name) =>
             {
-                var entry = OpenRelative(parent, name, ReadAttributes | Synchronize, 3, 1, 0x00200021);
+                var entry = OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize, 3, 1, 0x00200021);
                 held.Add(entry);
                 if ((Basic(entry).FileAttributes & 0x400) != 0 || Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be used.");
                 return true;
@@ -320,7 +320,8 @@ public sealed class FileLease : IDisposable
     {
         if ((Basic(entry).FileAttributes & 0x410) == 0x10)
         {
-            using var folder = OpenRelative(parent, name, ReadData | Synchronize, 7, 1, 0x00200021);
+            using var folder = OpenRelative(parent, name, ReadData | Synchronize, keep is null ? 7u : 3u, 1, 0x00200021);
+            if (Identity(folder) != Identity(entry)) throw new InvalidDataException("The folder was replaced before it could be removed.");
             foreach (var (child, _) in DirectoryEntries(folder))
             {
                 var path = relative.Length == 0 ? child : relative + "\\" + child;
