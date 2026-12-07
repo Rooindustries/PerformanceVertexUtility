@@ -154,7 +154,11 @@ function Get-Process{
         $orders=$closing+@('visible','outside','ends before the check','windowless, ends while setup reads its window',
             'windowed, ends while setup reads its window','helper cannot load','stop refused')
         $windowed='visible','windowed, ends while setup reads its window'
-        foreach($order in $orders){
+        $constrained='closed','visible','outside','ends before the check','windowless, ends while setup reads its window',
+            'windowed, ends while setup reads its window','stop refused'
+        foreach($entry in $orders+@($constrained|ForEach-Object {'Constrained Language: '+$_})){
+            $order=$entry -replace '^Constrained Language: '
+            $language=if($entry -ne $order){"`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'"}else{''}
             $image=switch -Wildcard ($order){
                 'outside' {$elsewhere}
                 'short name*' {Join-Path $files.GetFolder($long).ShortPath 'saved-settings-copy.exe'}
@@ -165,7 +169,7 @@ function Get-Process{
             $other=if($order -eq 'replaced after the check'){Start-Windowed $visibleExe}
             if($order -eq 'stop refused'){Deny $copy 0x101000}
             $stopFile=if($order -eq 'helper cannot load'){Join-Path $base 'missing-stop.cs'}else{$stopSource}
-            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$command)
+            Set-Content -LiteralPath $savedScript -Encoding ASCII -Value ($savedParameters,$helpers,$savedBody,$language,$command)
             $otherId=if($other){$other.Id}else{0}
             $savedArgs=@($order,$copy.Id,$otherId,$stopSource,$stopHooks,$fixture)
             $env:ROO_INDUSTRIES_SETUP_APP=$copyExe
@@ -178,7 +182,7 @@ function Get-Process{
                 'replaced after the check' {$other}
             }
             $ended=-not ($wanted -or $order -like '*ends*') -or $copy.WaitForExit(5000)
-            $label='Setup relaunches the saved-settings copy only when it closed that copy ('+$order+': exit '+$code+')'
+            $label='Setup relaunches the saved-settings copy only when it closed that copy ('+$entry+': exit '+$code+')'
             Expect (($code -eq 4097) -eq $wanted -and $ended -and (-not $kept -or -not $kept.HasExited)) $label
             foreach($started in @($copy,$other)){
                 if($started -and -not $started.HasExited){$started.Kill();[void]$started.WaitForExit(5000)}

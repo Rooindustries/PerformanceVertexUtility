@@ -368,6 +368,11 @@ begin
     RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
       '$a=$env:ROO_INDUSTRIES_SETUP_APP;$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
+      'if($ExecutionContext.SessionState.LanguageMode -ne ''FullLanguage''){' +
+      'foreach($p in @(Get-Process -Name ((Split-Path $a -Leaf) -replace ''\.exe$'') -ErrorAction SilentlyContinue)){' +
+      'try{$w=[string]$p.MainWindowHandle;$null=$p.Handle;if($p.HasExited -or $p.Path -ne $a -or $w -ne ''0''){continue};' +
+      'Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue;Wait-Process -InputObject $p -Timeout 15 -ErrorAction SilentlyContinue;' +
+      'if($p.HasExited){$n++}}catch{continue}};exit (4096+[int]($n -gt 0))};' +
       'foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){' +
       'if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type];' +
       'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
