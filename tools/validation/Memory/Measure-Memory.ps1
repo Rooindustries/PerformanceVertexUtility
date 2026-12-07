@@ -171,5 +171,5 @@ Invoke-HarnessFinish $failure @(
  {Save 'cleanup.json' @{appStopped=(-not$script:app -or $script:app.HasExited);helperProcesses=@($script:ownedHelpers|ForEach-Object {@{identity=$_.Identity;exited=$_.process.HasExited}});settingsRestored=@($settings|ForEach-Object {@{path=$_.path;expectedHash=$_.hash;actualHash=Get-HarnessFileSha256 $_.path}})}},
  {$journeyWriter.Dispose()},{$journeyStream.Dispose()},
  {Register-HarnessFile $journeyPath 'journey'|Out-Null;$script:files['journey.log']=@{path=$journeyPath;format='text';sha256=Get-HarnessFileSha256 $journeyPath}},
- {param($f) if((Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup) -ne 'pass' -and -not$f){throw 'The harness invocation completed as fail.'}},
+ {param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null},
  {param($f) Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($f){'fail'}else{'pass'});error=$(if($f){$f.Exception.ToString()}else{''});requestedRuns=$Runs;completedRuns=$completedRuns;samples=$script:samples.Count;reopens=$script:reopenRows.Count;files=$script:files}|Out-Null})

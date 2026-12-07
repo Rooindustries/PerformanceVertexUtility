@@ -9,4 +9,4 @@ if(-not$requestedCurrentData -or $global:RooIndustriesVerificationInvocationCont
 $snapshot=CapturePreservation
 Preserved $snapshot
 }catch{$failure=$_}
-Invoke-HarnessFinish $failure @({param($f) $status=@(Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup)[-1];if(-not$f){if($status -cne 'pass'){throw 'The harness invocation completed as fail.'};Save 'compat-install.json' @{protocol=$global:RooIndustriesVerificationInvocationContext.protocol;leaseHeld=$true;installerStarted=$false;preservation=$snapshot}}})
+Invoke-HarnessFinish $failure @({param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null;if(-not$f){Save 'compat-install.json' @{protocol=$global:RooIndustriesVerificationInvocationContext.protocol;leaseHeld=$true;installerStarted=$false;preservation=$snapshot}}})

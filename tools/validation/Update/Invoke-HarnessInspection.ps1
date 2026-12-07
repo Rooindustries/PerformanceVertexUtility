@@ -16,4 +16,4 @@ try{
  Invoke-HarnessFinish $capture @({$graphics.Dispose()},{$bitmap.Dispose()},{$stream.Dispose()})
  Register-HarnessFile $path 'screenshot'|Out-Null
 }catch{$failure=$_}
-Invoke-HarnessFinish $failure @({param($f) if(@(Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup)[-1] -cne 'pass' -and -not$f){throw 'The harness invocation completed as fail.'}})
+Invoke-HarnessFinish $failure @({param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null})

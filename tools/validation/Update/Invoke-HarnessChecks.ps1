@@ -6,7 +6,7 @@ $nonce=Initialize-HarnessInvocation 'harness-checks' $OutRoot
 Ensure-HarnessOutputDirectory $OutRoot
 $directory=New-HarnessEvidenceDirectory $OutRoot 'checks'
 $rows=[Collections.Generic.List[object]]::new();$main=$script:Harness;$failure=$null
-$complete={param($f) if(@(Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup)[-1] -cne 'pass' -and -not$f){throw 'The harness invocation completed as fail.'}}
+$complete={param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null}
 $receipt={param($f) Write-HarnessResult $directory 'receipt.json' @{status=$(if($f){'fail'}else{'pass'});checks=@($rows);nonce=$nonce}|Out-Null}
 function AsForeign([scriptblock]$Action){$script:Harness=$foreign.scope;try{& $Action}finally{$script:Harness=$main}}
 if($Hold){try{Write-HarnessResult $directory 'holding.json' @{pid=$PID;nonce=$nonce}|Out-Null;Start-Sleep -Seconds 30}catch{$failure=$_};Invoke-HarnessFinish $failure @($complete);return}
@@ -505,7 +505,7 @@ end;
  if((Get-ShippedFinalStatus 'pass' @('Governor pause timeout')) -cne 'fail'){throw 'Cleanup failure was reported as pass.'};Passed 'cleanup error changes a pass to fail' 'Governor pause timeout => fail'
  $script:Harness=$foreign.scope
  Invoke-HarnessLedger {param($ledger) $ledger.invocations=@([pscustomobject]@{nonce=$script:Harness.Nonce;scenario='failed-cleanup-fixture';scope=$script:Harness.Root;status='fail';cleanupErrors=@('Governor pause timeout')})}|Out-Null
- if((Complete-HarnessInvocation 'pass') -cne 'fail'){throw 'The wrapper overwrote a completed cleanup failure.'}
+ $thrown=$null;try{Complete-HarnessInvocation 'pass'|Out-Null}catch{$thrown=$_.Exception.Message};if($thrown -cne 'The harness invocation completed as fail.' -or (Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).status} -NoWrite) -cne 'fail'){throw 'The wrapper overwrote a completed cleanup failure.'}
  $script:Harness=$main;Passed 'shared ledger never turns an earlier cleanup failure into pass' 'fail remains fail when the wrapper finishes successfully'
  $nested=Join-Path $directory 'nested-output\builds';New-HarnessDirectory $nested 'nested-output' 'invocation'|Out-Null
  $parent=Split-Path $nested -Parent;Ensure-HarnessOutputDirectory $parent

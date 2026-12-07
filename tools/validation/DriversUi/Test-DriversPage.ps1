@@ -106,7 +106,7 @@ try{
 try{
 Invoke-HarnessFinish $failure @(
  {try{if($app){Stop-HarnessProcess $app}}catch{$evidence.cleanupError=$_.Exception.Message;throw}},
- {param($f) if((Complete-HarnessInvocation $(if($f -or $status -ne 'pass'){'fail'}else{'pass'}) -Cleanup) -ne 'pass'){$script:status='fail'}},
+ {param($f) Complete-HarnessInvocation $(if($f -or $status -ne 'pass'){'fail'}else{'pass'}) -Cleanup|Out-Null},
  {param($f) if($f){$script:status='fail'};$evidence.status=$script:status;Write-HarnessResult $directory 'drivers-page.json' $evidence|Out-Null})
 }finally{
  foreach($check in $evidence.checks){Write-Output ('CHECK '+$(if($check.pass){'PASS '}else{'FAIL '})+$check.name+$(if($check.detail){' :: '+$check.detail}else{''}))}

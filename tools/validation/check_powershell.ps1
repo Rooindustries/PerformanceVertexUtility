@@ -262,7 +262,7 @@ function Receive-ProcessTrace { if ($script:Mode -like '*drain') { throw 'drain 
 function Get-HarnessEntries { @() }
 function Test-OwnedDescendant { $true }
 function Write-HarnessResult($Directory, $Name, $Value) { if ($script:Mode -eq 'receipt' -and $Name -eq 'receipt.json') { throw 'receipt failed' }; $script:Written.Add($Name) }
-function Complete-HarnessInvocation([string]$Status, [switch]$Cleanup) { $script:Completed = $Status; if ($script:Mode -eq 'complete') { 'fail' } else { $Status } }
+function Complete-HarnessInvocation([string]$Status, [switch]$Cleanup) { $script:Completed = $Status; if ($script:Mode -ne 'complete') { $Status } elseif ($Status -eq 'pass') { throw 'The harness invocation completed as fail.' } else { 'fail' } }
 foreach ($case in 'drain/pass', 'receipt/pass', 'clean/pass', 'drain/fail', 'recorder/pass', 'recorder-drain/pass', 'recorder/fail', 'complete/pass') {
 $script:Mode, $status = $case -split '/'
 $script:Written = [Collections.Generic.List[string]]::new()
@@ -384,6 +384,11 @@ try { $null = Complete-HarnessInvocation 'pass' } catch { $thrown = $_.Exception
 $invocation = @($script:Ledger.invocations | Where-Object nonce -CEQ 'isolation')[0]
 $after = -not $script:Harness.Trace -and -not $global:RooIndustriesHarnessTraces.Count
 [pscustomobject]@{ name = 'isolation'; status = $(if ($cleared -and -not $stale -and $after) { $invocation.status } else { "first cleared: $cleared; second stale: $stale; second cleared: $after" }); errors = @($invocation.cleanupErrors); drained = ''; thrown = [string]$thrown }
+$script:Harness = @{ Nonce = 'earlier-fail'; FrameId = 'f' }
+$script:Ledger.invocations = @($script:Ledger.invocations) + @([pscustomobject]@{ nonce = 'earlier-fail'; status = 'fail'; cleanupErrors = @(); trace = $null })
+$thrown = $null
+try { $null = Complete-HarnessInvocation 'pass' } catch { $thrown = $_.Exception.Message }
+[pscustomobject]@{ name = 'earlier-fail'; status = @($script:Ledger.invocations | Where-Object nonce -CEQ 'earlier-fail')[0].status; errors = @(); drained = ''; thrown = [string]$thrown }
 '@)
         $observed = @($shell.Invoke())
         foreach ($problem in $shell.Streams.Error) { "${common}:1: DrainBackstop: the backstop check failed to run: $problem" }
@@ -394,6 +399,8 @@ $after = -not $script:Harness.Trace -and -not $global:RooIndustriesHarnessTraces
         $row = @($observed | Where-Object { $_.name -eq $name })
         if ($row.Count -ne 1 -or $row[0].status -ne 'pass' -or $row[0].errors.Count -or $row[0].thrown) { '{0}:1: DrainBackstop: in the {1} case a drain that succeeds must leave the invocation passing with no cleanup errors; it recorded {2} with "{3}" and threw "{4}".' -f $common, $name, $row.status, ($row.errors -join '; '), $row.thrown }
     }
+    $row = @($observed | Where-Object { $_.name -eq 'earlier-fail' })
+    if ($row.Count -ne 1 -or $row[0].status -ne 'fail' -or $row[0].thrown -cne 'The harness invocation completed as fail.') { '{0}:1: DrainBackstop: when the invocation already failed, completing it as pass must keep fail and throw "The harness invocation completed as fail."; it recorded {1} and threw "{2}".' -f $common, $row.status, $row.thrown }
     foreach ($name in 'once', 'twice', 'fail') {
         $row = @($observed | Where-Object { $_.name -eq $name })
         $errors = @(if ($row.Count -eq 1) { $row[0].errors })

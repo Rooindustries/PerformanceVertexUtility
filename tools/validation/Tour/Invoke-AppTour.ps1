@@ -171,6 +171,6 @@ try{
 }catch{$failure=$_}finally{Invoke-HarnessFinish $failure @(
  {if($script:recorder){$r=$script:recorder;$script:recorder=$null;$r.Dispose();$script:tourMovie=@{folder=$tourFrames;frames=$r.Count;skippedTicks=$r.Skipped;wallSeconds=$r.Seconds;fps=15}}},
  {Receive-ProcessTrace -Drain;foreach($entry in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce})){if(Get-Process -Id $entry.identity.processId -ErrorAction SilentlyContinue){Test-OwnedDescendant ([int]$entry.identity.processId)|Out-Null}}},
- {param($f) if((Complete-HarnessInvocation $(if($f -or $status -ne 'pass'){'fail'}else{'pass'}) -Cleanup) -ne 'pass' -and -not$f -and $status -eq 'pass'){throw 'The harness invocation completed as fail.'}},
+ {param($f) Complete-HarnessInvocation $(if($f -or $status -ne 'pass'){'fail'}else{'pass'}) -Cleanup|Out-Null},
  {param($f) if(-not$f -and $status -eq 'pass'){Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}},
  {param($f) if($f -or $status -ne 'pass'){Write-HarnessResult $OutRoot 'failure.json' @{status='fail';version=$display;originalTheme=$originalTheme;originalSimple=$originalSimple;screens=@($script:shots);actions=@($script:actions);notCaptured=@($script:missing);movies=@{tour=$tourMovie}}|Out-Null}})}

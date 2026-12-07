@@ -31,4 +31,4 @@ try{
  foreach($candidate in Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -ne $PID -and $_.CreationDate.ToUniversalTime() -ge $startedAt}){Test-OwnedDescendant ([int]$candidate.ProcessId) -PassThru|Out-Null}
  $receipt=@{status='pass';version=$version;installer=$installer;bytes=(Get-HarnessItem $installer).Length;sha256=Get-HarnessFileSha256 $installer;stage=$stage;feed=$embedded.feed;heap=$heapExe;seconds=$clock.Elapsed.TotalSeconds}
 }catch{$failure=$_}
-Invoke-HarnessFinish $failure @({param($f) if((Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup) -ne 'pass' -and -not$f){throw 'The harness invocation completed as fail.'}},{param($f) if(-not$f){Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}})
+Invoke-HarnessFinish $failure @({param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null},{param($f) if(-not$f){Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}})

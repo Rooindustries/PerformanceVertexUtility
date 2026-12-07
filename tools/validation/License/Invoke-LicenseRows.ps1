@@ -326,7 +326,7 @@ try {
     $reason = if ($results.S1.reason) { ' :: ' + $results.S1.reason } else { '' }
     Write-Output ('ROW S1 ' + $results.S1.result + $reason)
     Invoke-HarnessFinish $failure @(
-        { param($f) if ((Complete-HarnessInvocation $(if ($f) { 'fail' } else { 'pass' }) -Cleanup) -ne 'pass' -and -not $f) { throw 'The harness invocation completed as fail.' } },
+        { param($f) Complete-HarnessInvocation $(if ($f) { 'fail' } else { 'pass' }) -Cleanup | Out-Null },
         {
             param($f)
             if ($f -and $results.S1.result -eq 'passed') {

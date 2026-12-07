@@ -403,7 +403,7 @@ def interactive_frame(host: str, machine: str, receipt: dict, script: str, argum
         f"if(-not$p.WaitForExit({int(minutes * 60000)})){{Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0]);throw 'Child timeout'}}",
         "$p.Refresh();$exit=$p.ExitCode;if($exit -eq 0){$status='completed'}",
         "}catch{$failure=$_}",
-        "Invoke-HarnessFinish $failure @({if($r -and -not$p.HasExited){Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0])}},{param($f) if($f){Write-HarnessResult $run 'wrapper-error.json' @{error=$f.Exception.ToString()}|Out-Null}},{param($f) if((Complete-HarnessInvocation $(if($f -or $exit -ne 0){'fail'}else{'pass'}) -Cleanup) -ne 'pass'){$script:status='failed';$script:exit=1}},",
+        "Invoke-HarnessFinish $failure @({if($r -and -not$p.HasExited){Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0])}},{param($f) if($f){Write-HarnessResult $run 'wrapper-error.json' @{error=$f.Exception.ToString()}|Out-Null}},{param($f) Complete-HarnessInvocation $(if($f -or $exit -ne 0){'fail'}else{'pass'}) -Cleanup|Out-Null},",
         f"{{param($f) if($f){{$script:status='failed';$script:exit=1}};Write-HarnessResult $run 'done.json' @{{nonce='{nonce}';status=$script:status;childExit=$script:exit;childIdentity=$(if($r){{$r.Identity}}else{{$null}})}}|Out-Null}})",
         "exit $exit",
     ])

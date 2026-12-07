@@ -615,7 +615,7 @@ function Remove-HarnessEntry($Entry){
  }catch{Set-HarnessEntryState $Entry.id 'error' $_.Exception.Message;throw}
 }
 function Complete-HarnessInvocation([string]$Status,[switch]$Cleanup){
- $errors=[Collections.Generic.List[string]]::new()
+ $asked=$Status;$errors=[Collections.Generic.List[string]]::new()
  if($script:Harness.Trace -and $script:Harness.Trace.DrainError){$errors.Add($script:Harness.Trace.DrainError)};try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
  if($Cleanup){
   try{$entries=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'invocation' -and $_.state -in 'active','error'});[array]::Reverse($entries)}catch{$entries=@();$errors.Add($_.Exception.Message)}
@@ -631,6 +631,7 @@ function Complete-HarnessInvocation([string]$Status,[switch]$Cleanup){
  if($errors.Count -or $failed.Count -or $previous -eq 'fail'){$Status='fail'}
  try{Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];$i.status=$Status;$i.cleanupErrors=@($i.cleanupErrors)+@($errors)}|Out-Null}catch{$errors.Add($_.Exception.Message);$Status='fail'}
  if($Status -eq 'fail' -and $errors.Count){throw ('Harness cleanup failed: '+($errors -join '; '))}
+ if($asked -eq 'pass' -and $Status -ne 'pass'){throw 'The harness invocation completed as fail.'}
  return $Status
 }
 function Assert-HarnessFreshData([string]$ActiveRoot,$Before){
