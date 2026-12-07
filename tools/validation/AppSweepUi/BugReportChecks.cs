@@ -1600,9 +1600,9 @@ static class BugReportChecks
 
         public bool Broken() => Granted && _broken.WaitOne(TimeSpan.FromSeconds(30));
 
-        public void Rename(string name)
+        public void Rename(string path)
         {
-            var text = Encoding.Unicode.GetBytes(name);
+            var text = Encoding.Unicode.GetBytes(path);
             var info = new byte[2 * IntPtr.Size + 4 + text.Length + 2];
             info[0] = 1;
             BitConverter.GetBytes(text.Length).CopyTo(info, 2 * IntPtr.Size);
@@ -1632,71 +1632,131 @@ static class BugReportChecks
         var logs = Directory.CreateDirectory(Path.Combine(fixture, "logs")).FullName;
         var rules = Directory.CreateDirectory(Path.Combine(fixture, "process-rules", "logs")).Parent!.FullName;
         var governor = Path.Combine(rules, "logs", "governor.log");
+        var earlier = governor + ".1";
+        string Aside(int index) => Path.Combine(rules, "logs", "governor.log.replaced" + index);
         var service = new BugReportService(null, new FakeSender(), Path.Combine(fixture, "reports"), logs, new BugRedactor(null, null, null));
         var stamp = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc);
         string[] Records(int first) => Enumerable.Range(first, 3).Select(kept => GovernorLog.Line(new GovernorAdoption(kept, false), stamp)).ToArray();
-        (string Logs, string Notes) Report()
+        string Lines(string[] records) => string.Concat(records.Select(line => line + "\r\n"));
+        (string Active, string Earlier, string Notes) Report(long room)
         {
             using var memory = new MemoryStream();
-            using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true))
-            {
-                var room = 1_000_000L;
-                service.AddGovernorLogs(zip, ref room);
-            }
+            using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) service.AddGovernorLogs(zip, ref room);
             memory.Position = 0;
             using var read = new ZipArchive(memory, ZipArchiveMode.Read);
-            return (string.Concat(new[] { "governor/governor.log.1", "governor/governor.log" }.Where(name => read.GetEntry(name) is not null).Select(name => Read(read, name))),
-                read.GetEntry("governor/notes.txt") is null ? "" : Read(read, "governor/notes.txt"));
+            string Entry(string name) => read.GetEntry("governor/" + name) is null ? "" : Read(read, "governor/" + name);
+            return (Entry("governor.log"), Entry("governor.log.1"), Entry("notes.txt"));
         }
-        string Lines(string[] records) => string.Concat(records.Select(line => line + "\r\n"));
-        Task<(string Logs, string Notes)>? report = null;
+        Task<(string Active, string Earlier, string Notes)>? report = null;
+        (string Active, string Earlier, string Notes)? Finish()
+        {
+            if (!((IAsyncResult)report!).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("A bug report over the governor rotation fixture did not end; the fixture is kept.");
+            return report.IsCompletedSuccessfully ? report.Result : null;
+        }
+        void Seed(string? active, string? older)
+        {
+            foreach (var file in Directory.GetFiles(Path.Combine(rules, "logs"))) File.Delete(file);
+            if (older is not null) File.WriteAllText(earlier, older);
+            if (active is not null) File.WriteAllText(governor, active);
+        }
+        bool Once(string text, string[] records)
+        {
+            var lines = text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+            return lines.Length == lines.Distinct().Count() && records.All(line => lines.Count(read => read == line) == 1);
+        }
+        var rows = new List<(bool Passed, string Message)>();
+        void Row(bool passed, string message) => rows.Add((passed, message));
+        var ended = true;
         try
         {
-            foreach (var held in new[] { "governor.log", "governor.log.1" })
+            foreach (var held in new[] { governor, earlier })
             {
-                var active = Records(4);
-                File.WriteAllText(governor + ".1", Lines(Records(1)));
-                File.WriteAllText(governor, Lines(active));
+                Seed(Lines(Records(4)), Lines(Records(1)));
                 var rotated = false;
-                using (var oplock = new Oplock(Path.Combine(rules, "logs", held)))
+                using (var oplock = new Oplock(held))
                 {
-                    report = Task.Run(Report);
+                    report = Task.Run(() => Report(1_000_000));
                     if (oplock.Broken())
                     {
-                        try
+                        if (held == governor) oplock.Rename(earlier);
+                        else
                         {
-                            if (held == "governor.log") oplock.Rename("governor.log.1");
-                            else
-                            {
-                                oplock.Rename("governor.log.replaced");
-                                File.Move(governor, governor + ".1");
-                            }
-                            GovernorLog.Write(rules, new GovernorAdoption(99, true));
-                            rotated = File.ReadAllLines(governor) is [var record] && !active.Contains(record);
+                            oplock.Rename(Aside(0));
+                            File.Move(governor, earlier);
                         }
-                        catch (Exception error) when (error is IOException or Win32Exception) { }
+                        GovernorLog.Write(rules, new GovernorAdoption(99, true));
+                        rotated = File.ReadAllLines(governor) is [var record] && !Records(4).Contains(record);
                     }
                 }
-                var lines = report.Wait(TimeSpan.FromSeconds(30)) ? report.Result.Logs.Split("\r\n", StringSplitOptions.RemoveEmptyEntries) : [];
-                check(rotated && lines.Length == lines.Distinct().Count() && active.All(line => lines.Count(read => read == line) == 1),
-                    "A governor log that rotates while the bug report opens " + held + " is reported with each record once and none of the active records lost");
+                var result = Finish();
+                Row(rotated && result is { } read && Once(read.Earlier + read.Active, Records(4)),
+                    "A governor log that rotates while the bug report opens " + Path.GetFileName(held) + " is reported with each record once and none of the active records lost");
             }
-            foreach (var kept in new[] { "governor.log", "governor.log.1" })
+
+            Seed(Lines(Records(4)), Lines(Records(1)));
+            var appended = false;
+            using (var oplock = new Oplock(earlier))
             {
-                File.Delete(governor);
-                File.Delete(governor + ".1");
-                File.WriteAllText(Path.Combine(rules, "logs", kept), Lines(Records(1)));
-                var (text, notes) = Report();
-                check(text == Lines(Records(1)) && !notes.Contains("changed during collection"),
-                    "A governor log pair with only " + kept + " on disk is reported whole, with no note that it changed");
+                report = Task.Run(() => Report(Encoding.UTF8.GetByteCount(Lines(Records(4)))));
+                if (oplock.Broken())
+                {
+                    GovernorLog.Write(rules, new GovernorAdoption(99, true));
+                    appended = File.ReadAllLines(governor).Length == 4;
+                }
+            }
+            Row(appended && Finish() is { } bounded && bounded.Active == Lines(Records(4)),
+                "A governor record appended while the bug report reads waits for the next report and pushes no earlier record out of the size limit");
+
+            Seed(null, Lines(Records(1)));
+            var moved = false;
+            using (var oplock = new Oplock(earlier))
+            {
+                report = Task.Run(() => Report(1_000_000));
+                if (oplock.Broken())
+                {
+                    oplock.Rename(Aside(0));
+                    File.WriteAllText(governor, Lines(Records(4)));
+                    File.Move(governor, earlier);
+                    moved = !File.Exists(governor);
+                }
+            }
+            Row(moved && Finish() is { } missing && missing.Earlier == Lines(Records(4)) && missing.Active == "" && !missing.Notes.Contains("changed during collection"),
+                "A governor log that is created and rotated while the bug report finds no active file is reported from the earlier file it left behind");
+
+            Seed(Lines(Records(4)), Lines(Records(1)));
+            var rotations = 0;
+            var current = new Oplock(governor);
+            report = Task.Run(() => Report(1_000_000));
+            while (rotations < 6 && current?.Broken() == true)
+            {
+                if (File.Exists(earlier)) File.Move(earlier, Aside(rotations));
+                current.Rename(earlier);
+                GovernorLog.Write(rules, new GovernorAdoption(100 + rotations, true));
+                var next = ++rotations < 6 ? new Oplock(governor) : null;
+                current.Dispose();
+                current = next;
+            }
+            current?.Dispose();
+            var lastActive = File.ReadAllText(governor);
+            Row(rotations == 6 && Finish() is { } chased && chased.Active == lastActive && Once(chased.Earlier + chased.Active, []),
+                "A governor log that rotates on every check of the bug report is reported from the file it now names, never from a file it rotated away");
+
+            foreach (var kept in new[] { governor, earlier })
+            {
+                Seed(kept == governor ? Lines(Records(1)) : null, kept == earlier ? Lines(Records(1)) : null);
+                var (active, older, notes) = Report(1_000_000);
+                Row((kept == governor ? active : older) == Lines(Records(1)) && !notes.Contains("changed during collection"),
+                    "A governor log pair with only " + Path.GetFileName(kept) + " on disk is reported whole, with no note that it changed");
             }
         }
         finally
         {
-            try { report?.Wait(TimeSpan.FromSeconds(30)); }
-            catch (AggregateException) { }
-            Directory.Delete(fixture, true);
+            ended = report is null || ((IAsyncResult)report).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+            foreach (var (passed, message) in rows) if (!passed) Console.WriteLine("FAIL " + message);
+            if (ended) Directory.Delete(fixture, true);
         }
+        check(ended, "The governor rotation fixture is removed only after its last bug report ended");
+        foreach (var (passed, message) in rows) check(passed, message);
     }
 
     private static string Read(ZipArchive zip, string name)
