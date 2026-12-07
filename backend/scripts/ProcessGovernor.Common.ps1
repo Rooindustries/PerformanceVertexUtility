@@ -20,7 +20,7 @@ function Get-RooIndustriesProcessGovernorSessionDirectory {
         [string]$ResolvedGovernorStateRoot,
         [string]$SessionId
     )
-    return Join-Path $ResolvedGovernorStateRoot $SessionId
+    return Join-Path $ResolvedGovernorStateRoot (Assert-RooIndustriesPathSegment $SessionId 'The governor session id')
 }
 
 function Write-RooIndustriesProcessGovernorJsonFile {

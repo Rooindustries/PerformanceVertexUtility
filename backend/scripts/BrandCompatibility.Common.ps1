@@ -41,6 +41,16 @@ function Assert-RooIndustriesFixtureKey([string]$Key) {
     return $Key
 }
 
+function Assert-RooIndustriesPathSegment([string]$Value,[string]$Name) {
+    $problem=if($Value -notmatch '\S'){'is empty'}
+    elseif($Value -match '[\\/]'){'holds a folder separator'}
+    elseif($Value -match ':'){'holds a drive or stream colon'}
+    elseif($Value -match '[. ]$'){'ends in a dot or space'}
+    elseif($Value -match '^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9\u00B9\u00B2\u00B3])(\.|$)'){'is a Windows device name'}
+    if($problem){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' '+$problem+', so it was not used as a folder name.')}
+    return $Value
+}
+
 function Test-RooIndustriesCleanupReparsePath {
     param([string]$Path, [switch]$Recurse)
     $current = [System.IO.Path]::GetFullPath($Path)

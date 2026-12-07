@@ -59,8 +59,8 @@ if($Action -eq 'Start'){
     $plan=Invoke-Core 'protected-session-check' @{previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash}
     if(-not $SessionRoot){
         $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
+        $SessionRoot=Join-Path $operations ('game-session-'+(Assert-RooIndustriesPathSegment ([string]$plan.operationId) 'The protected session id')+'\session')
         Invoke-Core 'operations-secure' @{operationsRoot=$operations;confirm=$true}|Out-Null
-        $SessionRoot=Join-Path $operations ('game-session-'+$plan.operationId+'\session')
     }
 }
 # Saved launch settings start the app at sign-in, without a window, so they turn on after a restart too.

@@ -10,8 +10,9 @@ function Write-Json([string]$Path, [object]$Value) {
     New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
     $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8
 }
-function Invoke-Stop([string]$Script, [string]$SessionId, [string]$SessionPath, [string]$BackupPath, [string]$OutputPath, [switch]$Confirm) {
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script, '-SessionId', $SessionId, '-SessionPath', $SessionPath, '-BackupPath', $BackupPath, '-OutputPath', $OutputPath)
+function Invoke-Stop([string]$Script, [string]$SessionId, [string]$SessionPath, [string]$BackupPath, [string]$OutputPath, [switch]$Confirm, [string]$StateRoot = '') {
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script, '-OutputPath', $OutputPath)
+    foreach ($pair in @(@('-SessionId', $SessionId), @('-SessionPath', $SessionPath), @('-BackupPath', $BackupPath), @('-StateRoot', $StateRoot))) { if ($pair[1]) { $arguments += $pair } }
     if ($Confirm) { $arguments += '-ConfirmApply' }
     & powershell.exe @arguments | Out-Null
     $exitCode = $LASTEXITCODE
@@ -91,7 +92,27 @@ try {
         $confirmed = Invoke-Stop $script $a.SessionId $a.SessionPath $a.BackupPath $confirmedOutput -Confirm
         $saved = Get-Content -LiteralPath $a.SessionPath -Raw | ConvertFrom-Json
         Add-Check ($confirmed.ExitCode -eq 0 -and -not $confirmed.Json.dryRun -and $confirmed.Json.result.status -eq 'rolledBack' -and $confirmed.Json.sessionPath -eq $a.SessionPath -and -not $saved.restorable -and $saved.status -eq 'completed') "$kind confirmed empty restore updates the exact session record" "$kind confirmed empty restore failed to update its session record"
+
+        $stateFolder = Join-Path $tempRoot "$kind-state"
+        $crafted = New-SessionFixture (Join-Path $stateFolder $(if ($kind -eq 'game') { 'game-tune-sessions' } else { 'process-governor-sessions' })) $kind "$kind-crafted" "$kind-crafted-profile"
+        $outsideId = "..\..\$kind-outside"
+        $outsideSession = Join-Path $tempRoot "$kind-outside\session.json"
+        $craftedBackup = Get-Content -LiteralPath $crafted.BackupPath -Raw | ConvertFrom-Json
+        $craftedBackup.sessionId = $outsideId
+        Write-Json $crafted.BackupPath $craftedBackup
+        $decoy = Get-Content -LiteralPath $crafted.SessionPath -Raw | ConvertFrom-Json
+        $decoy.sessionId = $outsideId
+        $decoy.sessionPath = ''
+        Write-Json $outsideSession $decoy
+        $outsideHash = (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash
+        $escape = Invoke-Stop $script '' '' $crafted.BackupPath (Join-Path $tempRoot "$kind-outside.json") -Confirm -StateRoot $stateFolder
+        Add-Check ($escape.ExitCode -ne 0 -and [string]$escape.Json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash -eq $outsideHash -and -not (Test-Path -LiteralPath (Join-Path $tempRoot "$kind-outside\events.jsonl"))) "$kind restore refuses a saved session id that is not one folder name" "$kind restore followed a saved session id outside its state folder"
     }
+    $policyOutput = Join-Path $tempRoot 'policy-outside.json'
+    Write-Json (Join-Path $tempRoot 'policy-outside\session.json') ([pscustomobject]@{ schemaVersion = 1; sessionId = '..\..\policy-outside'; profileId = 'policy-profile'; sessionStatus = 'completed'; status = 'completed'; restorable = $true })
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Get-ProcessPolicySessionStatus.ps1') -SessionId '..\..\policy-outside' -StateRoot (Join-Path $tempRoot 'policy-state') -OutputPath $policyOutput | Out-Null
+    $policy = Get-Content -LiteralPath $policyOutput -Raw | ConvertFrom-Json
+    Add-Check ($policy.status -eq 'failed' -and [string]$policy.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') 'process policy status refuses a session id that is not one folder name' 'process policy status read a session outside its state folder'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

@@ -267,7 +267,7 @@ try {
         } else {
             $defaultStateRoot = Join-Path $PSScriptRoot '..\state'
             $resolvedStateRoot = Resolve-RooIndustriesPath $StateRoot $defaultStateRoot
-            $backupPath = Join-Path (Join-Path $resolvedStateRoot (Join-Path 'process-profile-backups' $backupId)) 'backup.json'
+            $backupPath = Join-Path (Join-Path $resolvedStateRoot (Join-Path 'process-profile-backups' (Assert-RooIndustriesPathSegment $backupId 'The profile backup id'))) 'backup.json'
         }
         Ensure-RooIndustriesDirectory (Split-Path $backupPath -Parent)
         $backupManifest = [pscustomobject]@{

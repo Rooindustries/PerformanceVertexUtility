@@ -20,7 +20,7 @@ function Get-RooIndustriesGameTuneSessionDirectory {
         [string]$ResolvedGameTuneStateRoot,
         [string]$SessionId
     )
-    return Join-Path $ResolvedGameTuneStateRoot $SessionId
+    return Join-Path $ResolvedGameTuneStateRoot (Assert-RooIndustriesPathSegment $SessionId 'The Game Tune session id')
 }
 
 function Write-RooIndustriesGameTuneJsonFile {
