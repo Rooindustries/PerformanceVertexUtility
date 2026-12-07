@@ -455,7 +455,7 @@ try {
             try { $out = @(& $run.Script @selected @extra -RollbackManifestPath $legacyManifestPath -OutputPath $stickyPath 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint $breakpoint; Remove-Item function:ConvertTo-Json -ErrorAction SilentlyContinue }
             $refusal = $null
             try { $refusal = (@($out | Where-Object { $_ -is [string] }) -join "`n") | ConvertFrom-Json } catch {}
-            $refused = $LASTEXITCODE -eq 1 -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN'
+            $refused = $LASTEXITCODE -eq 1 -and $null -ne $refusal -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN'
             $label = (Split-Path $run.Script -Leaf) + ' refused at the start writes nothing and keeps the earlier file, forced failure: ' + $forced
             $kept = if ($run.AtEntry) { $caught -eq '' -and $refused -and -not (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($stickyPath) -ceq 'earlier report' } else { (($caught -like 'Forced failure*') -eq $forced) -and ($forced -or $refused) -and -not (Test-Path -LiteralPath $stickyPath) -and (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($movedPath) -ceq 'earlier report' }
             if ($kept) { Add-Pass $label } else { Add-Failure $label }
