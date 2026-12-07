@@ -74,9 +74,15 @@ try {
     [IO.Directory]::CreateDirectory($bundle) | Out-Null
     $files = @('Optimizer.Host.exe', 'Optimizer.Host.dll', 'Optimizer.Host.runtimeconfig.json', 'Optimizer.Host.deps.json', 'Optimizer.Core.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'System.Private.CoreLib.dll')
     foreach ($file in $files) { [IO.File]::WriteAllText((Join-Path $bundle $file), $file) }
+    $runtimeConfig = Join-Path $bundle 'Optimizer.Host.runtimeconfig.json'
+    $selfContained = '{"runtimeOptions":{"tfm":"net8.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"8.0.0"}]}}'
+    [IO.File]::WriteAllText($runtimeConfig, $selfContained)
     Write-ReleaseFileManifest $bundle 'Optimizer.Host'
     $lines = @([IO.File]::ReadAllLines((Join-Path $bundle 'release-files.sha256')))
     Assert ($lines.Count -eq 9 -and @(for ($index = 0; $index -lt 9; $index++) { if ($lines[$index] -cne ((Get-FileHash -LiteralPath (Join-Path $bundle $files[$index]) -Algorithm SHA256).Hash + ' ' + $files[$index])) { $index } }).Count -eq 0) 'The release file list names the nine files that decide what runs, each with its SHA-256'
+    [IO.File]::WriteAllText($runtimeConfig, '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}')
+    Assert (Refuses { Write-ReleaseFileManifest $bundle 'Optimizer.Host' } 'Optimizer\.Host\.runtimeconfig\.json is not a self-contained runtime config') 'The build refuses to write a release file list for a framework-dependent runtime config'
+    [IO.File]::WriteAllText($runtimeConfig, $selfContained)
     Remove-Item -LiteralPath (Join-Path $bundle 'hostpolicy.dll')
     Assert (Refuses { Write-ReleaseFileManifest $bundle 'Optimizer.Host' } 'hostpolicy\.dll') 'The build refuses to write a release file list when a bundle file is missing'
     $unlisted = Join-Path $stage 'backend\scripts\Get-ProcessPolicyAuditHistory.ps1'
@@ -127,9 +133,16 @@ try {
     foreach ($invalid in @('0.10.0-beta..1', '0.10.0-beta.01', '0.10.0-beta.')) {
         Assert (Refuses { Compare-ReleaseVersion $invalid '0.10.0-beta' } 'not a release version') ('Invalid prerelease ' + $invalid + ' is refused')
     }
-    [IO.File]::WriteAllText((Join-Path $copy 'tools\release\released-versions.txt'), "0.10.0-beta.9`n")
-    Assert-ReleaseVersion $copy '0.10.0-beta.10'
-    Assert (Refuses { Assert-ReleaseVersion $copy '0.10.0-beta.8' } 'not newer') 'The release gate accepts beta.10 after beta.9 and refuses beta.8'
+    $history = Join-Path $copy 'tools\release\released-versions.txt'
+    [IO.File]::WriteAllText($history, "0.13.0-beta.9`n")
+    Assert-ReleaseVersion $copy '0.13.0-beta.10'
+    Assert (Refuses { Assert-ReleaseVersion $copy '0.13.0-beta.8' } 'not newer') 'The release gate accepts beta.10 after beta.9 and refuses beta.8'
+    [IO.File]::WriteAllText($history, "0.11.2`n")
+    foreach ($unlisted in '0.12.0', '0.12.0-rc.1') {
+        Assert (Refuses { Assert-ReleaseVersion $copy $unlisted } 'Raise Version above 0\.12\.0') ('The release gate refuses ' + $unlisted + ', which is not above the last version shipped without file lists')
+    }
+    Assert-ReleaseVersion $copy '0.12.1-beta'
+    Assert $true 'The release gate accepts 0.12.1-beta, the first version above the boundary'
     $project = [xml](Get-Content -LiteralPath (Join-Path $repoRoot 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj') -Raw)
     $version = @($project.Project.PropertyGroup | ForEach-Object { $_.SelectSingleNode('Version') } | Where-Object { $_ })[0].InnerText
     Assert-ReleaseVersion $repoRoot $version
