@@ -280,7 +280,11 @@ begin
   if Code = 0 then
     Result := ''
   else
+  begin
+    if SetupFolderRefusal = '' then
+      Log('APP_FOLDER_REFUSED ' + ExpandConstant('{app}'));
     Log(Result);
+  end;
 end;
 
 function InitializeUninstall(): Boolean;

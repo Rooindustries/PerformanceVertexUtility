@@ -391,7 +391,7 @@ $wrapper
             if($case -eq 'relaunch'){
                 $named='The app folder '+[regex]::Escape($app)+' passes through a link, or a standard Windows user owns it or can change it'
                 $logged=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
-                Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^box='+$named) -and $logged -match ('(?m)^\S+ \S+ +'+$named)) 'A refused update shows the refusal by name in a message box the silent switches do not hide, logs it by name and exits with the refused exit code' $report
+                Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^box='+$named) -and $logged -match ('(?m)^\S+ \S+ +'+$named) -and $logged -cmatch ('(?m)^\S+ \S+ +APP_FOLDER_REFUSED '+[regex]::Escape($app)+'\r?$')) 'A refused update shows the refusal by name in a message box the silent switches do not hide, logs it by name with the APP_FOLDER_REFUSED reason code and exits with the refused exit code' $report
                 $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($app+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object ExecutablePath)
                 Check (-not $running.Count -and -not(Test-Path -LiteralPath (Join-Path $app 'app\started.txt'))) 'A refused update starts nothing from the app folder afterwards, the relaunch included' ($running -join '; ')
             }
