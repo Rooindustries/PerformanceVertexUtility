@@ -27,19 +27,30 @@ static class BugReportChecks
         public const string Failure = "The report zip could not be written.";
         public bool Armed { get; set; }
 
-        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Fail();
+            base.Write(buffer, offset, count);
+        }
 
         public override void Write(ReadOnlySpan<byte> buffer)
         {
-            if (Armed)
-            {
-                Armed = false;
-                throw new IOException(Failure);
-            }
+            Fail();
             base.Write(buffer);
         }
 
-        public override void WriteByte(byte value) => Write([value]);
+        public override void WriteByte(byte value)
+        {
+            Fail();
+            base.WriteByte(value);
+        }
+
+        private void Fail()
+        {
+            if (!Armed) return;
+            Armed = false;
+            throw new IOException(Failure);
+        }
     }
 
     public static async Task OpenFolderAsync(Action<bool, string> check)
