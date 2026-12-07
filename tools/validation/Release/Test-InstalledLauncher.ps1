@@ -4,15 +4,20 @@ $ProgressPreference='SilentlyContinue'
 $Source=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Source)
 $OutDir=Join-Path $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir) ('installed-launcher-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 New-Item -ItemType Directory -Path $OutDir|Out-Null
-. (Join-Path $Source 'tools\scripts\Release.Checks.ps1')
-function Write-Manifest([string]$Folder){if(Get-Command Write-ReleaseFileManifest -ErrorAction SilentlyContinue){Write-ReleaseFileManifest $Folder 'Optimizer.Host'}}
+$headRoot=(Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+. (Join-Path $headRoot 'tools\scripts\Release.Checks.ps1')
+. (Join-Path $headRoot 'backend\scripts\Validation.Common.ps1')
+function Write-Manifest([string]$Folder){Write-ReleaseFileManifest $Folder 'Optimizer.Host'}
 $checks=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){
     $checks.Add([pscustomobject]@{passed=$Passed;check=$Name;detail=$Detail})
     $(if($Passed){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail
 }
 $DotNetPath=(Get-Command dotnet.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
-$fixture=Join-Path $OutDir 'fixture'
+$fixture=New-RooIndustriesProtectedFixtureRoot
+$userRoot=Join-Path $env:LOCALAPPDATA ('Temp\roo-industries-launcher-'+[Guid]::NewGuid().ToString('N'))
+$users='*S-1-5-32-545'
+$icacls=Join-Path ([Environment]::SystemDirectory) 'icacls.exe'
 $developmentCore=Join-Path $Source ('backend\bin\installed-launcher-core-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
 $policy=Join-Path $fixture 'release policy\process-rules'
 $release=Join-Path $fixture 'release'
@@ -38,10 +43,8 @@ function Get-ReleaseGovernors {@(Get-CimInstance Win32_Process -Filter "Name='Op
 function ConvertFrom-Child([string]$Text){
     try {return $Text|ConvertFrom-Json} catch {return [pscustomobject]@{status='unreadable';error=[pscustomobject]@{message=$Text};errors=@([pscustomobject]@{message=$Text})}}
 }
-$owned=$false
+$owned=$true
 try {
-    New-Item -ItemType Directory -Path $fixture|Out-Null
-    $owned=$true
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
     Check ([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'The routes run from an elevated caller, as setup and the scheduled tasks run them'
     $sourceRoot=[IO.Path]::GetFullPath($Source).TrimEnd('\')+'\'
@@ -59,8 +62,8 @@ public static class StandIn {
 '@
     $others=@((Join-Path $fixture 'other\dotnet.exe'),(Join-Path $fixture 'profile\.dotnet\dotnet.exe'),(Join-Path $fixture 'path\dotnet.exe'),(Join-Path $fixture 'cwd\dotnet.exe'))
     foreach($other in $others){New-Item -ItemType Directory -Path (Split-Path $other -Parent) -Force|Out-Null;Copy-Item -LiteralPath $standIn -Destination $other}
-    function New-Layout([string]$Name,[bool]$Installed,[bool]$Stamped=$Installed){
-        $root=Join-Path $fixture $Name
+    function New-Layout([string]$Name,[bool]$Installed,[bool]$Stamped=$Installed,[string]$Parent=$fixture){
+        $root=Join-Path $Parent $Name
         if($Stamped){Copy-ReleaseScripts $Source $root}
         else {
             $scripts=Join-Path $root 'backend\scripts'
@@ -76,7 +79,7 @@ public static class StandIn {
         $hostFolder=Join-Path $root 'backend\bin\optimizer'
         New-Item -ItemType Directory -Path $hostFolder -Force|Out-Null
         Copy-Item -LiteralPath $standIn -Destination (Join-Path $hostFolder 'Optimizer.Host.exe')
-        foreach($name in @('Optimizer.Host.dll','Optimizer.Host.deps.json','Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){[IO.File]::WriteAllText((Join-Path $hostFolder $name),'stand-in')}
+        foreach($name in @('Optimizer.Host.dll','Optimizer.Host.deps.json','Optimizer.Core.dll')+@(if($Installed){'hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll'})){[IO.File]::WriteAllText((Join-Path $hostFolder $name),'stand-in')}
         [IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Host.runtimeconfig.json'),$(if($Installed){$selfContained}else{$frameworkDependent}))
         if($Installed){Write-Manifest $hostFolder}
         return $root
@@ -92,9 +95,9 @@ public static class StandIn {
         $manifest=Test-Path -LiteralPath (Join-Path $hostFolder 'release-files.sha256')
         foreach($file in @($bundled)+$others){Remove-Item -LiteralPath ($file+'.started') -Force -ErrorAction SilentlyContinue}
         if($Arm -eq 'missing'){
-            Remove-Item -LiteralPath (Join-Path $hostFolder 'hostpolicy.dll') -Force
+            Remove-Item -LiteralPath (Join-Path $hostFolder 'hostpolicy.dll') -Force -ErrorAction SilentlyContinue
         }
-        if($Arm -eq 'config'){[IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Host.runtimeconfig.json'),$frameworkDependent);if($manifest){Write-Manifest $hostFolder}}
+        if($Arm -eq 'config'){[IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Host.runtimeconfig.json'),$frameworkDependent)}
         if($Arm -eq 'core'){[IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Core.dll'),'another build')}
         try {
             $variable=if($Arm -eq 'variable'){"`$env:ROO_INDUSTRIES_DOTNET_EXE='"+$others[0]+"'"}else{"Remove-Item Env:\ROO_INDUSTRIES_DOTNET_EXE -ErrorAction SilentlyContinue"}
@@ -107,7 +110,7 @@ public static class StandIn {
                 other=@($others|Where-Object {Test-Path -LiteralPath ($_+'.started')})
             }
         } finally {
-            foreach($name in @('hostpolicy.dll','Optimizer.Core.dll')){[IO.File]::WriteAllText((Join-Path $hostFolder $name),'stand-in')}
+            foreach($name in @('Optimizer.Core.dll')+@(if($manifest){'hostpolicy.dll'})){[IO.File]::WriteAllText((Join-Path $hostFolder $name),'stand-in')}
             [IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Host.runtimeconfig.json'),$(if($manifest){$selfContained}else{$frameworkDependent}))
             if($manifest){Write-Manifest $hostFolder}
         }
@@ -115,15 +118,19 @@ public static class StandIn {
     $installed=New-Layout 'installed' $true
     $development=New-Layout 'development' $false
     $unstamped=New-Layout 'unstamped' $true $false
+    $userLayout=New-Layout 'user' $true $true $userRoot
+    $userList=Join-Path $userLayout 'backend\bin\optimizer\release-files.sha256'
+    $run=Invoke-Arm $userLayout $routes[1] 'explicit'
+    Check (-not $run.bundled -and $run.other.Count -eq 0 -and $run.text -match ('App folder is not protected: '+[regex]::Escape($userList))) 'A process policy worker installed under the user profile refuses its user-owned app folder by path and starts nothing' ('bundled='+$run.bundled+' other='+($run.other -join ',')+' '+$run.text)
     foreach($route in $routes){
-        foreach($arm in @('variable','explicit')){
+        foreach($arm in @('variable','explicit','bare')){
             $run=Invoke-Arm $installed $route $arm
-            Check ($run.bundled -and $run.other.Count -eq 0) ('Installed '+$route.name+' with the runtime override '+$(if($arm -eq 'variable'){'variable'}else{'passed as DotNetPath'})+' starts only its bundled host') ('other='+($run.other -join ',')+' '+$run.text)
+            Check ($run.bundled -and $run.other.Count -eq 0) ('Installed '+$route.name+' with the runtime override '+@{variable='variable';explicit='passed as DotNetPath';bare='passed as a bare name'}[$arm]+' starts only its bundled host') ('other='+($run.other -join ',')+' '+$run.text)
         }
         $run=Invoke-Arm $installed $route 'missing'
         Check (-not $run.bundled -and $run.other.Count -eq 0 -and $run.text -match 'hostpolicy\.dll is missing') ('Installed '+$route.name+' without hostpolicy.dll refuses, names the file and starts no other runtime') ('other='+($run.other -join ',')+' '+$run.text)
         $run=Invoke-Arm $installed $route 'config'
-        Check (-not $run.bundled -and $run.other.Count -eq 0 -and $run.text -match 'Optimizer\.Host\.runtimeconfig\.json does not match') ('Installed '+$route.name+' with every runtime file present but a shared-runtime config refuses and names the config') ('other='+($run.other -join ',')+' '+$run.text)
+        Check (-not $run.bundled -and $run.other.Count -eq 0 -and $run.text -match 'Optimizer\.Host\.runtimeconfig\.json does not match') ('Installed '+$route.name+' whose runtime config changed to a shared-runtime one after the release file list was written refuses and names the config') ('other='+($run.other -join ',')+' '+$run.text)
         $run=Invoke-Arm $installed $route 'core'
         Check (-not $run.bundled -and $run.other.Count -eq 0 -and $run.text -match 'Optimizer\.Core\.dll does not match') ('Installed '+$route.name+' whose Optimizer.Core.dll differs from the release file list refuses, names the file and starts nothing') ('other='+($run.other -join ',')+' '+$run.text)
         $run=Invoke-Arm $unstamped $route 'explicit'
@@ -132,7 +139,7 @@ public static class StandIn {
             $run=Invoke-Arm $development $route $arm
             $expected=@{variable=$others[0];explicit=$others[0];missing=$others[1];bare=$others[2]}[$arm]
             $honored=if($route.script -eq 'Invoke-ProtectedGameSession.ps1' -and $arm -eq 'variable'){$run.bundled -and $run.other.Count -eq 0}else{-not $run.bundled -and $run.other.Count -eq 1 -and $run.other[0] -eq $expected}
-            Check $honored ('Development '+$route.name+' keeps its '+@{variable='runtime override variable';explicit='explicit DotNetPath';missing='development .NET';bare='bare runtime name, found on PATH and not in the working folder'}[$arm]) ('bundled='+$run.bundled+' other='+($run.other -join ',')+' '+$run.text)
+            Check $honored ('Development '+$route.name+' keeps its '+@{variable='runtime override variable';explicit='explicit DotNetPath';missing='development .NET for a framework-dependent bundle';bare='bare runtime name, found on PATH and not in the working folder'}[$arm]) ('bundled='+$run.bundled+' other='+($run.other -join ',')+' '+$run.text)
         }
     }
 
@@ -143,6 +150,11 @@ public static class StandIn {
     & $DotNetPath publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -p:RooIndustriesRelease=true -o $releaseFolder|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Release host publish failed.'}
     Write-Manifest $releaseFolder
+    $userHost=Join-Path $userRoot 'host\backend\bin\optimizer'
+    New-Item -ItemType Directory -Path (Split-Path $userHost -Parent) -Force|Out-Null
+    Copy-Item -LiteralPath $releaseFolder -Destination (Split-Path $userHost -Parent) -Recurse
+    $direct=ConvertFrom-Child (Invoke-Child 'user-host' ("'{}'|& '"+(Join-Path $userHost 'Optimizer.Host.exe')+"' policy-status '-'") $scrub)
+    Check ($direct.status -eq 'failed' -and $direct.error.message -match ('App folder is not protected: '+[regex]::Escape((Join-Path $userHost 'release-files.sha256')))) 'A release host started from a copy under the user profile refuses its user-owned app folder by path' ($direct|ConvertTo-Json -Compress -Depth 6)
     $request="@{schemaVersion=1;repoRoot='"+$release+"';policyRoot='"+$policy+"';confirm=`$true"
     function Invoke-Host([string]$Name,[string]$Action){ConvertFrom-Child (Invoke-Child $Name ($request+"}|ConvertTo-Json -Compress|& '"+$releaseHost+"' "+$Action+" '-'") $scrub)}
     function Invoke-Worker([string]$Action){
@@ -166,6 +178,15 @@ public static class StandIn {
     try {$refused=Invoke-Worker 'Sync'} finally {Restore-Aside 'hostpolicy.dll'}
     $started=@($others|Where-Object {Test-Path -LiteralPath ($_+'.started')})
     Check ($refused.status -eq 'failed' -and (@($refused.errors|ForEach-Object {$_.message}) -join ' ') -match 'hostpolicy\.dll is missing' -and (Get-ReleaseTask).Count -eq 0 -and $started.Count -eq 0) 'Installed governor Sync without hostpolicy.dll refuses, names the file, registers no task and starts no other runtime' ('other='+($started -join ',')+' '+($refused|ConvertTo-Json -Compress -Depth 6))
+
+    $list=Join-Path $releaseFolder 'release-files.sha256'
+    $scripts=Join-Path $release 'backend\scripts'
+    foreach($target in @(@($list,'release file list'),@($scripts,'scripts folder'))){
+        & $icacls $target[0] '/grant' ($users+':(W)')|Out-Null
+        if($LASTEXITCODE -ne 0){throw ('Could not grant Users write access to '+$target[0])}
+        try {$refused=Invoke-Worker 'Sync'} finally {& $icacls $target[0] '/remove:g' $users|Out-Null}
+        Check ($refused.status -eq 'failed' -and (@($refused.errors|ForEach-Object {$_.message}) -join ' ') -match ('App folder is not protected: '+[regex]::Escape($target[0])+' can be changed by ') -and (Get-ReleaseTask).Count -eq 0) ('Installed governor Sync refuses a '+$target[1]+' ordinary users can change, names it and registers no task') ($refused|ConvertTo-Json -Compress -Depth 6)
+    }
 
     $synced=Invoke-Worker 'Sync'
     $task=@(Get-ReleaseTask)
@@ -192,7 +213,6 @@ public static class StandIn {
             $direct=Invoke-Action $task[0].Actions[0] 'release-action-core'
             Check ($direct.exit -eq 86 -and $direct.text -match 'Optimizer\.Core\.dll does not match' -and (Get-ReleaseGovernors).Count -eq 0) 'The registered action refuses the changed Optimizer.Core.dll by name before it starts the host' ('exit='+$direct.exit+' '+$direct.text)
         } finally {Remove-Item -LiteralPath (Join-Path $releaseFolder 'Optimizer.Core.dll') -Force -ErrorAction SilentlyContinue;Restore-Aside 'Optimizer.Core.dll'}
-        $list=Join-Path $releaseFolder 'release-files.sha256'
         $kept=[IO.File]::ReadAllLines($list)
         try {
             [IO.File]::WriteAllLines($list,[string[]]@($kept|Where-Object {$_ -notlike '* hostpolicy.dll'}))
@@ -209,15 +229,20 @@ public static class StandIn {
 
     $removed=Invoke-Worker 'Remove'
     Check ($removed.status -eq 'completed' -and (Get-ReleaseTask).Count -eq 0 -and (Get-ReleaseGovernors).Count -eq 0) 'Installed governor Remove stops the bundled governor and unregisters its task' ($removed|ConvertTo-Json -Compress -Depth 4)
+} catch {
+    Check $false 'The launcher routes ran to the end' ($_|Out-String)
 } finally {
     if($owned){
         foreach($task in @(Get-ReleaseTask)){Stop-ScheduledTask -TaskName $task.TaskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $task.TaskName -Confirm:$false}
         foreach($process in @(Get-ReleaseGovernors)){Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue}
         if(Test-Path -LiteralPath $developmentCore){Remove-Item -LiteralPath $developmentCore -Recurse -Force}
-        Remove-Item -LiteralPath $fixture -Recurse -Force
+        if(Test-Path -LiteralPath $userRoot){Remove-Item -LiteralPath $userRoot -Recurse -Force}
+        $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+        if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $fixture -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+        Remove-RooIndustriesProtectedFixtureRoot $fixture
     }
+    $passed=@($checks|Where-Object {-not $_.passed}).Count -eq 0
+    [pscustomobject]@{passed=$passed;checks=$checks.ToArray();source=$Source}|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 }
-$passed=@($checks|Where-Object {-not $_.passed}).Count -eq 0
-[pscustomobject]@{passed=$passed;checks=$checks.ToArray();source=$Source}|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 'RESULT '+(Join-Path $OutDir 'result.json')
 exit [int](-not $passed)
