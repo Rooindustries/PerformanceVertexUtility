@@ -19,6 +19,7 @@ $nativeWorkers=(Get-Command Get-Workers).ScriptBlock
 $nativeAlive=(Get-Command Test-Alive).ScriptBlock
 $AppRoot=Join-Path $work 'app'
 $hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
+$hostExes=@($hostExe)
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $results=[Collections.Generic.List[object]]::new()
 function Write-Log([string]$Text){Add-Content -LiteralPath (Join-Path $OutDir 'identity.log') -Value $Text}
