@@ -68,11 +68,14 @@ try {
     $kept = [IO.File]::ReadAllBytes($gone)
     Remove-Item -LiteralPath $gone
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'missing Invoke-ProcessPolicyWorker.ps1') 'The build refuses a stage that lost a listed script' } finally { [IO.File]::WriteAllBytes($gone, $kept) }
+    $entry = Join-Path $stage 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
+    [IO.File]::WriteAllText($entry, [IO.File]::ReadAllText($entry).Replace(". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')", ''))
+    try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'Invoke-ProcessPolicyWorker.ps1:\d+: LanguageGuard') 'The build refuses a staged entry script that does not load the guard first' } finally { [IO.File]::WriteAllBytes($entry, $kept) }
     $copy = Join-Path $work 'repo'
     Copy-Sources $copy
     $list = Join-Path $copy 'tools\release\shipped-scripts.txt'
     $all = [IO.File]::ReadAllText($list)
-    foreach ($called in @(@('Invoke-ProcessPolicyWorker.ps1', 'application code'), @('OperationState.Common.ps1', 'a shipped script'), @('Start-RooIndustriesHelper.cmd', 'a shipped script'), @('Get-AppClassification.ps1', 'application code'))) {
+    foreach ($called in @(@('Invoke-ProcessPolicyWorker.ps1', 'application code'), @('OperationState.Common.ps1', 'a shipped script'), @('Start-RooIndustriesHelper.cmd', 'a shipped script'), @('Get-AppClassification.ps1', 'application code'), @('FullLanguage.Common.ps1', 'every guarded shipped script'))) {
         $name = $called[0]
         [IO.File]::WriteAllText($list, (($all -split "`r?`n" | Where-Object { $_ -and $_ -ne $name }) -join "`n") + "`n")
         $short = New-Stage $copy ('short-' + $name)
