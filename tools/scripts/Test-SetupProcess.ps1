@@ -28,7 +28,7 @@ try {
     & subst.exe ($drive + ':') (Split-Path $copy) | Out-Null
     $debug = [RooIndustriesProcessFixture]::SetDebug($false)
     try {
-        Assert ((Test-Path -LiteralPath $linked) -and (Test-Path -LiteralPath ($drive + ':\' + $exe)) -and $twin -cne $copy -and [string]::Compare($twin, $copy, [StringComparison]::InvariantCulture) -eq 0) 'The close fixtures exist, and the separate copy differs from the installed path only in how one letter is encoded'
+        Assert ((Test-Path -LiteralPath $linked) -and (Test-Path -LiteralPath ($drive + ':\' + $exe)) -and [string]::CompareOrdinal($twin, $copy) -ne 0 -and [string]::Compare($twin, $copy, [StringComparison]::InvariantCulture) -eq 0) 'The close fixtures exist, and the separate copy differs from the installed path only in how one letter is encoded'
         $cases = @(
             @(1, 'a windowless copy of the app installed under a typographic apostrophe, with its own temp folder under one too', $copy, '', 0),
             @(1, 'a windowless copy started through its path in other letter case', $copy.ToUpperInvariant(), '', 0),
