@@ -7,4 +7,4 @@
 2026-12-07T10:01:06.0000000Z Refused a rule change because a saved change file could not be read: {"record":"GamePriority","failure":{"exception":"UnauthorizedAccessException","hResult":-2147024891,"win32Error":5}}
 2026-12-07T10:01:07.0000000Z The governor stopped because its saved state could not be reloaded: {"failure":{"exception":"JsonException","hResult":-2146233088}}
 2026-12-07T10:01:08.0000000Z Refused a rule change because a game session controls the same settings: {"ruleId":"4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f","controls":["gpuPriority"],"failure":{"exception":"IOException","hResult":-2147024864,"win32Error":32}}
-2026-12-07T10:01:09.0000000Z Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2,"failures":[{"exception":"JsonException","hResult":-2146233088}]}
+2026-12-07T10:01:09.0000000Z Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"NoEnabledState"}]}
