@@ -245,7 +245,8 @@ function Invoke-GovernorActiveRestore {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('ProfilePath','StateRoot')
+    Resolve-RooIndustriesCallerPaths @('ProfilePath') -Read
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
@@ -332,7 +333,7 @@ try {
     $sessionId = New-RooIndustriesProcessGovernorSessionId $profileId
     $resolvedGovernorStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessGovernorSessionDirectory $resolvedGovernorStateRoot $sessionId
-    Assert-RooIndustriesReportNotControl @() @($resolvedGovernorStateRoot)
+    Assert-RooIndustriesReportOutsidePlan @($resolvedGovernorStateRoot)
     Ensure-RooIndustriesDirectory $sessionDirectory
     $sessionStatePath = Join-Path $sessionDirectory 'session.json'
     $backupPath = Join-Path $sessionDirectory 'backup.json'

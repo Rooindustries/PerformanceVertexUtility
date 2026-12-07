@@ -78,18 +78,22 @@ function Test-RunnerPathInsideTemp {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','CancellationSignalPath','ExactTargetAllowlist','RollbackManifestPath')
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath','CancellationSignalPath') -Read
+    Resolve-RooIndustriesCallerPaths @('AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','ExactTargetAllowlist','RollbackManifestPath')
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
     $command = if ($commands.Count -gt 0) { $commands[0] } else { $null }
     $items = @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'items')
+    $fileTargets = foreach ($item in $items) {
+        $target = [string](Get-RooIndustriesUninstallPropertyValue $item 'target' '')
+        if ($target -and [string](Get-RooIndustriesUninstallPropertyValue $item 'type' '') -in @('file','folder')) { $item.target = Resolve-RooIndustriesPath $target; $item.target }
+    }
     $protectedItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder','registryKey','registryValue','service','scheduledTask','startupEntry') })
     $mockMode = ($ExecutorMode -eq 'Mock')
     $realMode = ($ExecutorMode -eq 'Real')
     $executeRequested = ($ExecutorMode -ne 'Preview')
-    if ($executeRequested) { Assert-RooIndustriesReportNotControl @($RollbackManifestPath, $(if ($realMode) { $CancellationSignalPath })) }
     $mockUninstallerPresent = (-not [string]::IsNullOrWhiteSpace($MockUninstallerShimPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $MockUninstallerShimPath $MockUninstallerShimPath)))
     $mockDeletionPresent = (-not [string]::IsNullOrWhiteSpace($MockDeletionShimPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $MockDeletionShimPath $MockDeletionShimPath)))
     $commandExecutable = if ($command) { Resolve-RooIndustriesUninstallPath ([string](Get-RooIndustriesUninstallPropertyValue $command 'executable' '')) ([string](Get-RooIndustriesUninstallPropertyValue $command 'executable' '')) } else { '' }
@@ -120,6 +124,7 @@ try {
     )
     $blockingGates = @($gates | Where-Object { $_.blocking })
     $canExecute = ($blockingGates.Count -eq 0)
+    if ($canExecute) { Assert-RooIndustriesReportOutsidePlan (@($RollbackManifestPath) + $(if ($mockMode) { $fileTargets })) }
     $sequence = New-Object System.Collections.Generic.List[object]
     $status = if ($canExecute) { 'success' } elseif ($ConfirmApply -or $executeRequested) { 'blocked' } else { 'preview' }
     $uninstallCompleted = $false

@@ -148,7 +148,8 @@ function New-GovernorRestorePreview {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('SessionPath','BackupPath','StateRoot')
+    Resolve-RooIndustriesCallerPaths @('SessionPath') -Read
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
     $session = $null
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {
@@ -170,7 +171,8 @@ try {
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         throw 'No process governor backup path was provided or found for the selected session.'
     }
-    $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
+    Resolve-RooIndustriesCallerPaths @('BackupPath') -Read
+    $resolvedBackupPath = $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.governor.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {
@@ -203,7 +205,7 @@ try {
         }
     }
     $eventsPath = if ($resolvedSessionPath) { Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl' }
-    Assert-RooIndustriesReportNotControl @($resolvedBackupPath, $resolvedSessionPath, $(if ($ConfirmApply) { $eventsPath }))
+    if ($ConfirmApply -and $null -ne $session) { Assert-RooIndustriesReportOutsidePlan @($resolvedSessionPath, $eventsPath) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $preview = New-Object System.Collections.Generic.List[object]

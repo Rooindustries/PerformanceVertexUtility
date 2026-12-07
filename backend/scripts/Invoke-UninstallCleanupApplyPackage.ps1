@@ -22,7 +22,7 @@ param(
     [switch]$AllowRealSystemExecution,
     [string]$FixtureRoot = '',
     [switch]$AllowFixtureClaims,
-    [string]$CallerReportPath = ''
+    [string[]]$CallerReportPath = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -155,7 +155,8 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
-    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','ExactTargetAllowlist','BackupRoot','DataRoot','RollbackManifestPath','FixtureRoot')
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath') -Read
+    Resolve-RooIndustriesCallerPaths @('AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','ExactTargetAllowlist','BackupRoot','DataRoot','RollbackManifestPath','FixtureRoot')
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data
@@ -195,7 +196,6 @@ try {
     } else { (Resolve-RooIndustriesPath $BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { (Resolve-RooIndustriesPath $RollbackManifestPath) }
     $claimPath = if ($ConfirmApply -and $hasOfficialCommand) { Get-RooIndustriesBulkClaimPath ([pscustomobject]@{ appId = $appId }) $claimRoot }
-    if ($ConfirmApply) { Assert-RooIndustriesReportNotControl @($resolvedRollbackManifestPath, ($resolvedRollbackManifestPath + '.lock'), $claimPath, $(if ($claimPath) { $claimPath + '.lock' })) @($resolvedBackupRoot) $CallerReportPath }
     $replayingSavedRun = $false
     if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
         try {
@@ -249,6 +249,7 @@ try {
     $canApply = @($gates | Where-Object { $_.blocking }).Count -eq 0
     $status = if ($canApply) { 'success' } elseif ($ConfirmApply -or $ExecutorMode -eq 'Real') { 'blocked' } else { 'preview' }
     if ($canApply) {
+        Assert-RooIndustriesReportOutsidePlan (@($resolvedRollbackManifestPath, ($resolvedRollbackManifestPath + '.lock'), $resolvedBackupRoot, $claimPath, $(if ($claimPath) { $claimPath + '.lock' })) + $targets) $CallerReportPath
         Ensure-RooIndustriesUninstallDirectory (Split-Path $resolvedRollbackManifestPath -Parent)
         $lock = [System.IO.FileStream]::new($resolvedRollbackManifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
         if (Test-Path -LiteralPath $resolvedRollbackManifestPath) {

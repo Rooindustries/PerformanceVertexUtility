@@ -130,7 +130,7 @@ try {
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
         $RecoveryJournal = Resolve-RooIndustriesPath $RecoveryJournal
         $expectedBackupPath = Join-Path ([IO.Path]::GetDirectoryName($RecoveryJournal)) (Join-Path 'process-profile-backups' (Join-Path $RecoveryGeneration 'backup.json'))
-        Assert-RooIndustriesReportNotControl @($RecoveryJournal, ($RecoveryJournal + '.lock'), $expectedBackupPath)
+        Assert-RooIndustriesReportOutsidePlan @($RecoveryJournal, ($RecoveryJournal + '.lock'))
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
         if (-not [IO.File]::Exists($RecoveryJournal)) { throw 'The app already closed this apply. Nothing was changed.' }
         $journal = (Read-RooIndustriesOperationJson $RecoveryJournal).data
@@ -142,8 +142,6 @@ try {
         if ([string]::IsNullOrWhiteSpace($journalBackupPath) -or -not [IO.Path]::IsPathRooted($journalBackupPath) -or -not [string]::Equals([IO.Path]::GetFullPath($journalBackupPath), $expectedBackupPath, [StringComparison]::OrdinalIgnoreCase) -or [IO.File]::Exists($journalBackupPath)) {
             throw 'The apply journal does not name a new backup. Nothing was changed.'
         }
-    } elseif ($ConfirmApply) {
-        Assert-RooIndustriesReportNotControl @() @((Join-Path (Resolve-RooIndustriesPath $StateRoot (Join-Path $PSScriptRoot '..\state')) 'process-profile-backups'))
     }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
@@ -275,6 +273,7 @@ try {
             $resolvedStateRoot = Resolve-RooIndustriesPath $StateRoot $defaultStateRoot
             $backupPath = Join-Path (Join-Path $resolvedStateRoot (Join-Path 'process-profile-backups' $backupId)) 'backup.json'
         }
+        Assert-RooIndustriesReportOutsidePlan @(Split-Path $backupPath -Parent)
         Ensure-RooIndustriesDirectory (Split-Path $backupPath -Parent)
         $backupManifest = [pscustomobject]@{
             schemaVersion = 1

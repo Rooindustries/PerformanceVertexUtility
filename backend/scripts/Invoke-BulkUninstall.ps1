@@ -31,7 +31,8 @@ $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
 try {
-    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath','FixtureClaimRoot')
+    Resolve-RooIndustriesCallerPaths @('InputPath') -Read
+    Resolve-RooIndustriesCallerPaths @('JournalPath','FixtureClaimRoot')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
     $cancelPath=$JournalPath+'.cancel'
@@ -55,7 +56,7 @@ try {
     }
     if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
     elseif($uninstallKey){throw 'A fixture uninstall key needs a fixture claim folder.'}
-    if($ConfirmApply -and $Action -in @('Apply','Reconcile','Dismiss')){Assert-RooIndustriesReportNotControl @($plan.entries|ForEach-Object {$claim=Get-RooIndustriesBulkClaimPath $_ $claimRoot;$claim;$claim+'.lock'})}
+    if($ConfirmApply -and $Action -ne 'Status'){Assert-RooIndustriesReportOutsidePlan @(if($Action -in @('Apply','Cancel')){$cancelPath};if($Action -ne 'Cancel'){$JournalPath;$JournalPath+'.lock';$plan.entries|ForEach-Object {$claim=Get-RooIndustriesBulkClaimPath $_ $claimRoot;$claim;$claim+'.lock'}})}
     if($Action -eq 'Status') {$result.status=$journal.status;$result.data=$journal}
     elseif($Action -eq 'Cancel') {
         if(-not $ConfirmApply){$result.status='preview';$result.data=$journal}

@@ -116,6 +116,8 @@ function New-PolicyRestorePreview {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('SessionPath') -Read
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
     $session = $null
     $resolvedSessionPath = $null
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
@@ -128,7 +130,8 @@ try {
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         throw 'No persistent policy backup path was provided or found for the selected session.'
     }
-    $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
+    Resolve-RooIndustriesCallerPaths @('BackupPath') -Read
+    $resolvedBackupPath = $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' (Get-RooIndustriesPropertyValue $session 'sessionId' ''))
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' (Get-RooIndustriesPropertyValue $session 'profileId' ''))
@@ -150,8 +153,8 @@ try {
     $auditRows = New-Object System.Collections.Generic.List[object]
     $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
     $eventsPath = if ($resolvedSessionPath) { Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl' }
-    $ownFiles = @($resolvedBackupPath, $resolvedSessionPath) + @(if ($ConfirmApply) { $eventsPath; if ($preview.Count) { Get-RooIndustriesProcessPolicyAuditPath $auditStateRoot } })
-    Assert-RooIndustriesReportNotControl $ownFiles
+    $auditEntries = @($preview | Where-Object { [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false) -or @(Get-RooIndustriesPreviewControlChanges $_).Count })
+    if ($ConfirmApply) { Assert-RooIndustriesReportOutsidePlan @($(if ($null -ne $session) { $resolvedSessionPath; $eventsPath }); $(if ($auditEntries.Count) { Get-RooIndustriesProcessPolicyAuditPath $auditStateRoot })) }
     if ($ConfirmApply) {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
@@ -165,6 +168,8 @@ try {
                 $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionRestore' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionIdValue -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason ([string](Get-RooIndustriesPropertyValue $entry 'blockedReason' 'Restore entry is blocked.')) -ProtectionCategory 'rollbackCandidate' -RestorePath $resolvedBackupPath -RestoreAvailable $true -Outcome 'skipped' -DryRun $false -Source 'processPolicySession')) | Out-Null
                 continue
             }
+            $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
+            if ($entryControlChanges.Count -eq 0) { continue }
             $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
             $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
             if ($null -eq $live) {
@@ -177,8 +182,6 @@ try {
                 $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionRestore' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionIdValue -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason 'Process exited before persistent policy restore.' -ProtectionCategory 'rollbackCandidate' -RestorePath $resolvedBackupPath -RestoreAvailable $true -Outcome 'skipped' -DryRun $false -Source 'processPolicySession')) | Out-Null
                 continue
             }
-            $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
-            if ($entryControlChanges.Count -eq 0) { continue }
             $appliedControls = New-Object System.Collections.Generic.List[object]
             $failedControls = New-Object System.Collections.Generic.List[string]
             foreach ($change in $entryControlChanges) {

@@ -23,6 +23,8 @@ function Write-PolicySessionState {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ProfilePath') -Read
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\persistent-policy.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
@@ -102,7 +104,7 @@ try {
     $sessionId = New-RooIndustriesProcessPolicySessionId $profileId
     $resolvedPolicyStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessPolicySessionDirectory $resolvedPolicyStateRoot $sessionId
-    Assert-RooIndustriesReportNotControl @((Get-RooIndustriesProcessPolicyAuditPath $StateRoot)) @($resolvedPolicyStateRoot)
+    Assert-RooIndustriesReportOutsidePlan @((Get-RooIndustriesProcessPolicyAuditPath $StateRoot), $resolvedPolicyStateRoot)
     Ensure-RooIndustriesDirectory $sessionDirectory
     $sessionStatePath = Join-Path $sessionDirectory 'session.json'
     $backupPath = Join-Path $sessionDirectory 'backup.json'

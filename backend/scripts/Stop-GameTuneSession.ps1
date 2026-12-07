@@ -159,7 +159,8 @@ function New-GameTuneRestorePreview {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('SessionPath','BackupPath','StateRoot')
+    Resolve-RooIndustriesCallerPaths @('SessionPath') -Read
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null
     $resolvedSessionPath = $null
@@ -184,7 +185,8 @@ try {
         throw 'No Game Tune backup path was provided or found for the selected session.'
     }
 
-    $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
+    Resolve-RooIndustriesCallerPaths @('BackupPath') -Read
+    $resolvedBackupPath = $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.gameTune.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {
@@ -217,7 +219,7 @@ try {
         }
     }
     $eventsPath = if ($resolvedSessionPath) { Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl' }
-    Assert-RooIndustriesReportNotControl @($resolvedBackupPath, $resolvedSessionPath, $(if ($ConfirmApply) { $eventsPath }))
+    if ($ConfirmApply -and $null -ne $session) { Assert-RooIndustriesReportOutsidePlan @($resolvedSessionPath, $eventsPath) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $executionPairs = New-Object System.Collections.Generic.List[object]

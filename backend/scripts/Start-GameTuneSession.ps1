@@ -61,7 +61,8 @@ function New-RefusedEnvelope {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('ProfilePath','StateRoot','ReviewPath')
+    Resolve-RooIndustriesCallerPaths @('ProfilePath','ReviewPath') -Read
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
 
@@ -103,7 +104,7 @@ try {
     if ($ConfirmApply) {
         $resolvedGameTuneStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
         $sessionDirectory = Get-RooIndustriesGameTuneSessionDirectory $resolvedGameTuneStateRoot $sessionId
-        Assert-RooIndustriesReportNotControl @() @($resolvedGameTuneStateRoot)
+        Assert-RooIndustriesReportOutsidePlan @($resolvedGameTuneStateRoot)
         Ensure-RooIndustriesDirectory $sessionDirectory
         $sessionStatePath = Join-Path $sessionDirectory 'session.json'
     }
