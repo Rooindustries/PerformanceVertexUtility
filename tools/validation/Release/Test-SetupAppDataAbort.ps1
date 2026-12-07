@@ -101,7 +101,7 @@ exit 0
     $code=$code.Replace('function InitializeSetup(): Boolean;','function ProductInitializeSetup(): Boolean;').Replace('procedure DeinitializeSetup();','procedure ProductDeinitializeSetup();')
     $code=$code.Replace('#include "SetupProcess.iss"',('#include "'+$helperPath+'"'))
     $prepareStart=$code.IndexOf('function PrepareToInstall(var NeedsRestart: Boolean): String;')
-    $prepareEnd=$code.IndexOf('procedure CurStepChanged(', $prepareStart)
+    $prepareEnd=$prepareStart+1+[regex]::Match($code.Substring($prepareStart+1),'(?m)^(function|procedure) ').Index
     $prepare=$code.Substring($prepareStart,$prepareEnd-$prepareStart)
     $prepare=[regex]::Replace($prepare,'(?m)^(\s*)Result := ([^\r\n]+);','$0'+"`n"+'$1ProofResult := Result;')
     $prepare=$prepare.Replace('    exit;','    ProofReturned := True;'+"`n"+'    exit;')
