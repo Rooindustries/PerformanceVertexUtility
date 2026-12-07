@@ -112,9 +112,11 @@ if($Scenario -eq 'RequestFiles'){
         try {$parsed=$text|ConvertFrom-Json}catch{}
         return [pscustomobject]@{exit=$code;status=$parsed.status;message=$parsed.error.message;text=$text;stderr=$diagnostics}
     }
+    $fixtureRoot=$null
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
-        $releaseHost=Join-Path $caseRoot 'release-host'
+        $fixtureRoot=New-RooIndustriesProtectedFixtureRoot
+        $releaseHost=Join-Path $fixtureRoot 'backend\bin\optimizer'
         $build=Join-Path $caseRoot 'build'
         Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true') -SelfContained
         Write-ReleaseFileManifest $releaseHost 'Optimizer.Host'
@@ -177,8 +179,9 @@ if($Scenario -eq 'RequestFiles'){
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
+        Remove-RooIndustriesProtectedFixtureRoot $fixtureRoot
     }
-    Assert (-not(Test-Path -LiteralPath $caseRoot)) 'The request file scenario removes its folder'
+    Assert (-not(Test-Path -LiteralPath $caseRoot) -and -not [IO.Directory]::Exists($fixtureRoot)) 'The request file scenario removes its folders'
     return
 }
 function Core([string]$CoreAction,[object]$Fields){
