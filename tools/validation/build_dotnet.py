@@ -14,10 +14,11 @@ EXCLUDED = {
     'tools/validation/BugReportE2E/applog/Roo70LogProof.csproj': 'Requires the original-frame RooIndustriesBindingFile; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
     'tools/validation/BugReportE2E/desktop/RenderedBugReport.csproj': 'Requires the original-frame RooIndustriesBindingFile and Windows WinUI; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
 }
-SERIAL_PROPERTIES = {'OutputPath', 'OutDir', 'BaseOutputPath', 'IntermediateOutputPath', 'BaseIntermediateOutputPath', 'MSBuildProjectExtensionsPath', 'ProjectAssetsFile', 'RestoreOutputPath', 'DirectoryBuildPropsPath', 'DirectoryBuildTargetsPath', 'CustomBeforeMicrosoftCommonProps', 'CustomAfterMicrosoftCommonProps', 'CustomBeforeMicrosoftCommonTargets', 'CustomAfterMicrosoftCommonTargets'}
-SERIAL_ELEMENTS = {'Import', 'Sdk', 'Target'} | SERIAL_PROPERTIES
-UNSHARED_ELEMENTS = {'OutputType', 'EnableComHosting', 'UseIJWHost'}
-DIRECTORY_FILES = {'directory.build.props', 'directory.build.targets', 'directory.build.rsp'}
+SERIAL_PROPERTIES = {'outputpath', 'outdir', 'baseoutputpath', 'intermediateoutputpath', 'baseintermediateoutputpath', 'initialbaseintermediateoutputpath', 'initialmsbuildprojectextensionspath', 'projectassetsfile', 'restoreoutputpath'}
+SERIAL_PREFIXES = ('custombefore', 'customafter', 'directorybuild', 'directorypackages', 'msbuildprojectextensions', 'msbuilduserextensions')
+SERIAL_ELEMENTS = {'import', 'sdk', 'target'}
+UNSHARED_ELEMENTS = {'outputtype', 'enablecomhosting', 'useijwhost'}
+DIRECTORY_FILES = {'directory.build.props', 'directory.build.targets', 'directory.build.rsp', 'directory.packages.props'}
 
 
 @cache
@@ -29,6 +30,11 @@ def directory_imports(folder):
     return bool(names & DIRECTORY_FILES) or folder.parent != folder and directory_imports(folder.parent)
 
 
+def overrides(name):
+    name = name.lower().lstrip('_')
+    return name in SERIAL_PROPERTIES or name.startswith(SERIAL_PREFIXES)
+
+
 def overlaps(folder, other):
     return folder == other or folder in other.parents or other in folder.parents
 
@@ -38,29 +44,31 @@ def plan(projects):
     serial = set()
     unshared = set()
     for project in projects:
-        if directory_imports((ROOT / project).parent):
+        if directory_imports((ROOT / project).parent) or (ROOT / f'{project}.user').exists():
             serial.add(project)
         try:
             root = ElementTree.parse(ROOT / project).getroot()
         except (ElementTree.ParseError, OSError):
             serial.add(project)
             continue
-        if root.get('Sdk') != 'Microsoft.NET.Sdk':
+        root_attrs = {key.lower(): value for key, value in root.attrib.items()}
+        if root_attrs.get('sdk', '').lower() != 'microsoft.net.sdk':
             unshared.add(project)
         for element in root.iter():
-            tag = element.tag.rpartition('}')[2]
-            if tag in SERIAL_ELEMENTS:
+            tag = element.tag.rpartition('}')[2].lower()
+            if tag in SERIAL_ELEMENTS or overrides(tag):
                 serial.add(project)
             if tag in UNSHARED_ELEMENTS:
                 unshared.add(project)
-            if tag != 'ProjectReference':
+            if tag != 'projectreference':
                 continue
-            include = element.get('Include', '').replace('\\', '/')
+            attrs = {key.lower(): value for key, value in element.attrib.items()}
+            include = attrs.get('include', '').replace('\\', '/')
             reference = posixpath.normpath(posixpath.join(posixpath.dirname(project), include))
             references[project].add(reference)
-            if set(element.attrib) != {'Include'} or len(element) or reference not in references or any(c in include for c in '$@%*?;'):
+            if set(attrs) != {'include'} or len(element) or reference not in references or any(c in include for c in '$@%*?;'):
                 serial.add(project)
-    if {name.lower() for name in os.environ} & {name.lower() for name in SERIAL_PROPERTIES}:
+    if any(overrides(name) for name in os.environ):
         serial.update(projects)
     serial.update(project for project in projects if references[project] & unshared)
     while tainted := {project for project in projects if references[project] & serial} - serial:

@@ -54,7 +54,10 @@ jobs:
       - name: Install PSScriptAnalyzer
         shell: pwsh
         run: |
-          $import = { Import-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop }
+          $import = {
+            Import-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop
+            if (-not (Get-ScriptAnalyzerRule -Name PSUseCompatibleSyntax)) { throw 'Missing PSUseCompatibleSyntax' }
+          }
           try { & $import } catch {
             Remove-Item -LiteralPath "$HOME/.local/share/powershell/Modules/PSScriptAnalyzer/1.25.0" -Recurse -Force -ErrorAction SilentlyContinue
             try { & $import } catch {
