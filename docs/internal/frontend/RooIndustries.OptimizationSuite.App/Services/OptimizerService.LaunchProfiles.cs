@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using RooIndustries.OptimizationSuite.Models;
@@ -283,7 +284,15 @@ public sealed partial class OptimizerService
         await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(review.SessionRoot)!, ProfileMarker), id).ConfigureAwait(false);
         await StartGameSessionAsync(review).ConfigureAwait(false);
         foreach (var old in sessions.Where(session => session.ProfileId == id && GameSessionDisplay.Restored(session.Worker)).Skip(2))
-            try { await RecoverGameSessionAsync(old.SessionRoot).ConfigureAwait(false); Directory.Delete(Path.GetDirectoryName(old.SessionRoot)!, true); }
+            try
+            {
+                if (!GameSessionDisplay.Restored(await RecoverGameSessionAsync(old.SessionRoot).ConfigureAwait(false)) ||
+                    !(await RunCoreAsync<JsonElement>("protected-session-remove-restored", new() { ["sessionRoot"] = old.SessionRoot, ["confirm"] = true }).ConfigureAwait(false)).GetProperty("removed").GetBoolean()) continue;
+                var parent = Path.GetDirectoryName(old.SessionRoot)!;
+                File.Delete(Path.Combine(parent, "preview.json"));
+                File.Delete(Path.Combine(parent, ProfileMarker));
+                Directory.Delete(parent);
+            }
             catch (Exception error) { AppLog.Write("profiles", "Couldn't remove an old restored session: " + error.Message); }
         return new(launcher, "armed", review.SessionRoot, null, 0, DateTime.UtcNow);
 

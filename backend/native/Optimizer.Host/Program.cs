@@ -169,6 +169,11 @@ try
             using (OperationsFolder.LeaseContaining(Require(request.SessionRoot, "session directory")))
                 data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Orphan == true) };
             break;
+        case "protected-session-remove-restored":
+            RequireConfirmation(request);
+            using (OperationsFolder.LeaseContaining(Require(request.SessionRoot, "session directory")))
+                data = new { removed = ProtectedSessions.RemoveRestored(Require(request.SessionRoot, "session directory")) };
+            break;
         case "protected-session-stop":
         case "protected-session-affinity":
             RequireConfirmation(request);

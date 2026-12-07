@@ -16,6 +16,7 @@ if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path $HostDirectory 'host
 if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $HostDirectory}
 $DotNetPath=[IO.Path]::GetFullPath($DotNetPath)
 if($Action -notin @('Preview','Status') -and -not $ConfirmApply){throw 'Review the protected-session operation before using -ConfirmApply.'}
+if($ProfilesLockHeld -and $Action -notin @('WatchAtSignIn','StopWatchAtSignIn')){throw 'Only the sign-in start actions run under the app''s saved settings lock, so nothing was changed.'}
 function Test-Restored($Worker){return $Worker -and $Worker.restored -eq $true}
 # A worker removes its own task after a start that ended, so a task that is already gone counts as removed.
 # Only a lookup that says not found proves that; any other lookup failure keeps the removal error.
@@ -88,10 +89,17 @@ function Get-SavedSettingsTokens($Start){if(Test-Path -LiteralPath $Start.tokenP
 function Test-SavedSettingsTask($Start,$Task){
     if(-not $Task){return $false}
     if($token=Get-TaskToken $Task){return @(Get-SavedSettingsTokens $Start) -ccontains $token}
-    return [string]$Task.Actions[0].Arguments -cmatch '\?--saved-settings"?\s*$' -and $Task.Description -ceq $Start.description
+    $system=[Environment]::GetFolderPath('System');$arguments=[string]$Task.Actions[0].Arguments
+    return @($Task.Actions).Count -eq 1 -and [string]$Task.Actions[0].Execute -ieq (Join-Path $system 'conhost.exe') -and
+        $arguments.StartsWith('--headless "'+(Join-Path $system 'cmd.exe')+'" /d /e:on /v:off /c set "SystemRoot=',[StringComparison]::OrdinalIgnoreCase) -and $arguments -cmatch '\?--saved-settings"\s*$' -and
+        (Get-TaskUserSid $Task.Principal.UserId) -ceq $Start.owner -and [string]$Task.Principal.RunLevel -eq 'Highest' -and $Task.Description -ceq $Start.description
 }
 function Invoke-WithProfilesLock([string]$Root,[scriptblock]$Body){
-    if($ProfilesLockHeld){return & $Body}
+    if($ProfilesLockHeld){
+        try{[IO.File]::Open((Join-Path $Root 'launch-profiles.lock'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None).Dispose()}
+        catch [IO.IOException]{if(($_.Exception.HResult -band 0xffff) -in @(32,33)){return & $Body}}
+        throw 'Saved launch settings were not changed, because the app does not hold their lock.'
+    }
     $made=-not(Test-Path -LiteralPath $Root)
     [IO.Directory]::CreateDirectory($Root)|Out-Null
     $clock=[Diagnostics.Stopwatch]::StartNew();$profiles=$null

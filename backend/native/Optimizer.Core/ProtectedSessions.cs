@@ -91,10 +91,18 @@ public sealed class ProtectedSessions
     private static bool Ends(string root, string note) => StartToken(note) is { } token && token == StartToken(RequestPath(root));
     private static bool Refuses(string note, string? startToken) => File.Exists(note) && (string.IsNullOrEmpty(startToken) || StartToken(note) == startToken);
     private static string? OwnerPath(string root, string startToken) => startToken.Length == 32 && startToken.All(char.IsAsciiHexDigitLower) ? Path.Combine(root, "folder-owner." + startToken) : null;
-    private static bool OwnTask(string name, (string Arguments, string Description) task, string root, string startToken) => startToken.Length > 0
-        ? task.Arguments.TrimEnd().EndsWith("?" + startToken + "\"", StringComparison.Ordinal)
-        : task.Arguments.TrimEnd().EndsWith("?run?" + RequestPath(root) + "\"", StringComparison.OrdinalIgnoreCase) && task.Description.Equals((name == StartTaskName(root) ? "Roo Industries protected game session | " : BrandCompatibility.LegacyGameTaskDescription) +
-            System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value + " | " + root, StringComparison.OrdinalIgnoreCase);
+    private static bool OwnTask(string name, ScheduledTasks.TaskDefinition task, string root, string startToken)
+    {
+        if (startToken.Length > 0) return task.Arguments.TrimEnd().EndsWith("?" + startToken + "\"", StringComparison.Ordinal);
+        var system = Environment.SystemDirectory;
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+        var description = (name == StartTaskName(root) ? "Roo Industries protected game session | " : BrandCompatibility.LegacyGameTaskDescription) + user + " | ";
+        return task.Actions == 1 && task.Command.Equals(Path.Combine(system, "conhost.exe"), StringComparison.OrdinalIgnoreCase) &&
+            task.Arguments.StartsWith("--headless \"" + Path.Combine(system, "cmd.exe") + "\" /d /e:on /v:off /c set \"SystemRoot=", StringComparison.OrdinalIgnoreCase) &&
+            task.Arguments.TrimEnd().EndsWith("\\session\\RooIndustries.SessionHost.exe?run?" + RequestPath(root) + "\"", StringComparison.OrdinalIgnoreCase) &&
+            task.UserSid == user && task.RunLevel == "HighestAvailable" &&
+            task.Description.StartsWith(description, StringComparison.Ordinal) && task.Description[description.Length..].Equals(root, StringComparison.OrdinalIgnoreCase);
+    }
     public static string StartTaskName(string root) => "Roo Industries Protected Session " + TaskSuffix(root);
     private static string TaskSuffix(string root) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToLowerInvariant())))[..16];
     // A start can still change something only while its sign-in task can run a worker for it. A request whose task is gone, with nothing saved,
@@ -392,7 +400,7 @@ public sealed class ProtectedSessions
         {
             if (ended && File.Exists(StatePath(root))) return false;
             var found = new[] { StartTaskName(root), BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root) }.Select(name => (name, task: ScheduledTasks.Definition(name))).Where(item => item.task is not null).ToArray();
-            var tasks = found.Length == 1 && OwnTask(found[0].name, found[0].task!.Value, root, startToken) ? new[] { found[0].name } : [];
+            var tasks = found.Length == 1 && OwnTask(found[0].name, found[0].task!, root, startToken) ? new[] { found[0].name } : [];
             var notes = files && startToken.Length > 0 ? new[] { RequestPath(root), FailurePath(root) }.Where(path => StartToken(path) == startToken).ToArray() : [];
 #if GOVERNOR_TEST_HOOKS
             var pauseFile = Path.Combine(root, "remove-pause.request");
@@ -412,6 +420,28 @@ public sealed class ProtectedSessions
             NativeFiles.DeleteHandle(lease.SafeFileHandle);
             foreach (var directory in made.Count == 0 ? [root] : made) Directory.Delete(directory);
             return !kept;
+        }
+    }
+
+    public static bool RemoveRestored(string root)
+    {
+        root = Path.GetFullPath(root);
+        if (!Directory.Exists(root)) return true;
+        FileStream lease;
+        try { lease = OperationFiles.Lock(Path.Combine(root, "worker")); }
+        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
+        using (lease)
+        {
+            if (!File.Exists(StatePath(root))) return false;
+            var state = ReadState(root);
+            if (!IsRestored(state) || Alive(state.Host)) return false;
+            if (ScheduledTasks.Registered(StartTaskName(root)) is not false || ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false) return false;
+            var files = Directory.EnumerateFileSystemEntries(root).Where(path => !Path.GetFileName(path).Equals("worker.lock", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (files.Any(Directory.Exists)) return false;
+            foreach (var path in files) File.Delete(path);
+            NativeFiles.DeleteHandle(lease.SafeFileHandle);
+            Directory.Delete(root);
+            return true;
         }
     }
 

@@ -14,13 +14,23 @@ internal static class ScheduledTasks
         catch (Exception error) when (error is COMException or UnauthorizedAccessException or PlatformNotSupportedException or TypeLoadException) { return null; }
     }
 
-    public static (string Arguments, string Description)? Definition(string name) => Use<(string, string)?>(name, (_, task) =>
+    public sealed record TaskDefinition(int Actions, string Command, string Arguments, string Description, string UserSid, string RunLevel);
+
+    public static TaskDefinition? Definition(string name) => Use(name, (_, task) =>
     {
         if (task is null) return null;
         var xml = XDocument.Parse((string)Call(task, "Xml")!);
-        string Text(string element) => xml.Descendants().FirstOrDefault(item => item.Name.LocalName == element)?.Value ?? "";
-        return (Text("Arguments"), Text("Description"));
+        XElement? Find(string element) => xml.Descendants().FirstOrDefault(item => item.Name.LocalName == element);
+        string Text(string element) => Find(element)?.Value ?? "";
+        return new TaskDefinition(Find("Actions")?.Elements().Count() ?? 0, Text("Command"), Text("Arguments"), Text("Description"), Sid(Text("UserId")), Text("RunLevel"));
     });
+
+    private static string Sid(string user)
+    {
+        if (user.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)) return user;
+        try { return new System.Security.Principal.NTAccount(user).Translate(typeof(System.Security.Principal.SecurityIdentifier)).Value; }
+        catch (SystemException) { return ""; }
+    }
 
     public static void Delete(string name) => Use(name, (folder, task) =>
     {
