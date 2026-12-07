@@ -97,7 +97,10 @@
         "tools/validation/Update/run_trace_checks.py",
         "tools/validation/UpdateBanner/README.md",
         "tools/validation/BugReportE2E/applog/Program.cs",
+        "tools/validation/WindowsTweaksUi/run_restart_check.py",
+        "tools/validation/WindowsTweaksUi/run_row_apply.py",
         "tools/validation/WindowsTweaksUi/run_tweak_reads.py",
+        "tools/validation/WindowsTweaksUi/run_unavailable_row.py",
         "tools/validation/windows_ssh.py"
       ],
       "reason": "Windows harness staging and host-lease root; existing frames, cleanup ownership and path-length guards depend on this exact path spelling, including its source escaping."

@@ -529,7 +529,7 @@ def main():
     run.add_argument('--timeout', type=float, default=COMMAND_TIMEOUT)
     frame_stage = commands.add_parser('upload-frame')
     frame_stage.add_argument('--directory', default='roo-industries-backend-validation')
-    frame_stage.add_argument('--parent', required=True)
+    frame_stage.add_argument('--parent', required=True, choices=[r'C:\RooBuild'], help=r'Staging parent; frames are staged only under C:\RooBuild')
     frame_stage.add_argument('--include-frontend', action='store_true')
     frame_task = commands.add_parser('interactive-frame')
     frame_task.add_argument('--receipt', type=Path, required=True)

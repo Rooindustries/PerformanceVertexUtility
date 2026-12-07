@@ -71,7 +71,7 @@ def main():
     parser.add_argument('--expected-machine', required=True)
     parser.add_argument('--label', required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
-    parser.add_argument('--parent', required=True, help='Existing admin-protected staging parent')
+    parser.add_argument('--parent', required=True, choices=[r'C:\RooBuild'], help=r'Staging parent; frames are staged only under C:\RooBuild')
     parser.add_argument('--lease-minutes', type=float, default=40)
     parser.add_argument('--checks', default='default,--feature-checks,--feature-restart-fixture,--registry-fixture,--controls-fixture',
                         help='Comma-separated Tweaks suite modes; empty skips them')
