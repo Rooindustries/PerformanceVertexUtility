@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
@@ -171,6 +173,23 @@ static class TimerStartupChecks
             Marshal.FinalReleaseComObject(registered); registered = null;
             ControlExecution.Rollback(plan, 1, store);
             check(!store.Read(startup).Value.GetBoolean() && !store.Read(startup).LostLease, "Startup restoration removes the exact owned registration and receipt");
+            var bundle = new DirectoryInfo(AppContext.BaseDirectory);
+            var access = bundle.GetAccessControl();
+            var usersWrite = new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Write, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow);
+            access.AddAccessRule(usersWrite);
+            bundle.SetAccessControl(access);
+            try
+            {
+                string? refusal = null;
+                try { ControlExecution.Apply(plan, store, _ => { }); }
+                catch (Exception error) { refusal = error.ToString(); }
+                var created = store.Read(startup).Value.GetBoolean();
+                if (created) ControlExecution.Rollback(plan, 1, store);
+                File.WriteAllText(Path.Combine(evidence, "unprotected-root.txt"), refusal ?? "registered");
+                check(!created && refusal?.Contains("App folder is not protected", StringComparison.Ordinal) == true,
+                    "Registration from a bundle folder Users can write is refused before any task exists");
+            }
+            finally { access.RemoveAccessRule(usersWrite); bundle.SetAccessControl(access); }
         }
         catch (Exception error)
         {
