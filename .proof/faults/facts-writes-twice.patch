@@ -1,0 +1,12 @@
+diff --git a/backend/scripts/Get-CleanupToolFacts.ps1 b/backend/scripts/Get-CleanupToolFacts.ps1
+index eb69e94a2..dfbb07f78 100644
+--- a/backend/scripts/Get-CleanupToolFacts.ps1
++++ b/backend/scripts/Get-CleanupToolFacts.ps1
+@@ -96,6 +96,7 @@ try {
+         )
+     }
+     $output = $result
++    $null = Write-RooIndustriesReport $result $OutputPath 16
+ } catch {
+     $errorResult = [pscustomobject]@{
+         actionId = 'apps.cleanupToolFacts'

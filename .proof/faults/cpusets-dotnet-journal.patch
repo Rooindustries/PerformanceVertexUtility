@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Invoke-ProcessCpuSets.ps1 b/backend/scripts/Invoke-ProcessCpuSets.ps1
+index 93c628e83..4334f13b8 100644
+--- a/backend/scripts/Invoke-ProcessCpuSets.ps1
++++ b/backend/scripts/Invoke-ProcessCpuSets.ps1
+@@ -36,7 +36,7 @@ try {
+         $result.status='preview'
+     } else {
+         if ([string]::IsNullOrWhiteSpace($JournalPath)) { throw 'JournalPath is required for apply and restore.' }
+-        $JournalPath=Resolve-RooIndustriesPath $JournalPath
++        $JournalPath=[IO.Path]::GetFullPath($JournalPath)
+         $result.journalPath=$JournalPath
+         if ($Action -eq 'Apply') {
+             if (-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Apply requires a reviewed preview and its SHA-256.' }

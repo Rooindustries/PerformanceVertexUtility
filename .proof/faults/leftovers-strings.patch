@@ -1,0 +1,11 @@
+diff --git a/backend/scripts/Invoke-RemovalLeftovers.ps1 b/backend/scripts/Invoke-RemovalLeftovers.ps1
+index 2bec21864..09427ca21 100644
+--- a/backend/scripts/Invoke-RemovalLeftovers.ps1
++++ b/backend/scripts/Invoke-RemovalLeftovers.ps1
+@@ -94,5 +94,5 @@ try {
+     }
+ } catch {$result.errors=@([pscustomobject]@{code='REMOVAL_LEFTOVERS_REJECTED';message=$_.Exception.Message})}
+ finally {if($scratch -and (Test-Path -LiteralPath $scratch)){Remove-Item -LiteralPath $scratch -Recurse -Force}}
+-Write-RooIndustriesReport $result $(if($outputSafe){$OutputPath})
++Write-RooIndustriesReport $result $(if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($QueueJournalPath) -and (-not $ReviewPath -or [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($ReviewPath))){$OutputPath})
+ if($result.status -eq 'failed'){exit 1}

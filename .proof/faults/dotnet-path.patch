@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index 786cca2cb..0f295c944 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -63,7 +63,7 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
+     if ($null -eq $report -or $report.path -cne $Path) {
+         $report = [pscustomobject]@{ path = $Path; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }
+         try {
+-            $report.full = Resolve-RooIndustriesPath $Path
++            $report.full = [IO.Path]::GetFullPath($Path)
+             if ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+             elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
+         } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }

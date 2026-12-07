@@ -1,0 +1,20 @@
+diff --git a/backend/scripts/Invoke-NvidiaNipExecutor.ps1 b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+index 48af554f9..a41e234ec 100644
+--- a/backend/scripts/Invoke-NvidiaNipExecutor.ps1
++++ b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+@@ -107,7 +107,6 @@ try {
+         } catch {}
+     }
+     if ($inheritedExportTaken) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
+-    Open-RooIndustriesReport $requestedOutputPath
+     $persistedRollbackManifest = $null
+     $resolvedRequestedRollbackManifestPath = $null
+     $rollbackManifestBound = $false
+@@ -148,6 +147,7 @@ try {
+     $exportPaths = @(@($ExportPath, $manifestExportReference) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ } | Select-Object -Unique)
+     $resolvedPaths = @($exportPaths) + @(@($RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
+     if (@($resolvedPaths | Select-Object -Unique).Count -ne $resolvedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
++    Open-RooIndustriesReport $requestedOutputPath
+     $OutputPath = $requestedOutputPath
+     if ($Operation -eq 'Restore') {
+         $effectiveRestoreExportPath = if ([string]::IsNullOrWhiteSpace($ExportPath)) { [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '') } else { $ExportPath }

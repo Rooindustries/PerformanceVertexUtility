@@ -1,0 +1,31 @@
+diff --git a/backend/scripts/Invoke-NvidiaNipExecutor.ps1 b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+index 48af554f9..a1aeefc48 100644
+--- a/backend/scripts/Invoke-NvidiaNipExecutor.ps1
++++ b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+@@ -102,7 +102,7 @@ try {
+     $inheritedExportTaken = $false
+     if ($Operation -eq 'Restore' -and $requestedOutputPath -and $RollbackManifestPath) {
+         try {
+-            $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)) 'exportPath' '')
++            $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile ([IO.Path]::GetFullPath($RollbackManifestPath))) 'exportPath' '')
+             $inheritedExportTaken = $inheritedExport -and (Get-RooIndustriesPathKey $inheritedExport) -eq (Get-RooIndustriesPathKey $requestedOutputPath)
+         } catch {}
+     }
+@@ -113,7 +113,7 @@ try {
+     $rollbackManifestBound = $false
+     $rollbackExportPresent = $false
+     if ($Operation -eq 'Restore' -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
+-        $resolvedRequestedRollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
++        $resolvedRequestedRollbackManifestPath = [IO.Path]::GetFullPath($RollbackManifestPath)
+         if (Test-Path -LiteralPath $resolvedRequestedRollbackManifestPath) {
+             $persistedRollbackManifest = Read-RooIndustriesJsonFile $resolvedRequestedRollbackManifestPath
+             $catalogProfile = Get-RooIndustriesNvidiaNipProfile (Read-RooIndustriesNvidiaNipCatalog $CatalogPath) $ProfileId
+@@ -249,7 +249,7 @@ try {
+     }
+ 
+     if ($Operation -eq 'Apply' -and $canExecute -and -not $exportRefused -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
+-        $resolvedRollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
++        $resolvedRollbackManifestPath = [IO.Path]::GetFullPath($RollbackManifestPath)
+         Write-NvidiaRollbackManifest -Manifest $rollbackManifest -Path $resolvedRollbackManifestPath -ExportCompleted $exportCompleted -ImportAttempted (@($sequence | Where-Object { $_.operation -eq 'import' -and -not $_.skipped }).Count -gt 0) -ImportCompleted $importCompleted -RealExecution ($ExecutorMode -eq 'Real')
+     } elseif ($Operation -eq 'Restore' -and $rollbackManifestBound) {
+         $resolvedRollbackManifestPath = $resolvedRequestedRollbackManifestPath
