@@ -37,7 +37,7 @@ public static class RooIndustriesProbeShim {
         if (args.Length == 3 && args[0] == "-exportProfile") {
             File.WriteAllText(args[2], "export");
             string link = Path.Combine(Path.GetDirectoryName(args[2]), "link");
-            ProcessStartInfo start = new ProcessStartInfo("cmd.exe", "/d /c mklink /D \"" + link + "\" \"" + Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_CANARY") + "\"");
+            ProcessStartInfo start = new ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + link + "\" \"" + Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_CANARY") + "\"");
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
             using (Process child = Process.Start(start)) { child.WaitForExit(); }
@@ -52,18 +52,20 @@ try {
     New-RooIndustriesAdminCanary $canary
 
     $target = Join-Path $tempRoot 'target-link'
-    New-RooIndustriesJunction $target $canary -Symbolic
+    New-RooIndustriesJunction $target $canary
     Remove-RooIndustriesTree $target
     Assert ((Test-RooIndustriesAdminCanary $canary) -and -not [IO.Directory]::Exists($target)) 'A link at the target is removed as a link'
 
     $tree = New-Tree (Join-Path $tempRoot 'child-link')
-    New-RooIndustriesJunction (Join-Path $tree 'a\link') $canary -Symbolic
+    New-RooIndustriesJunction (Join-Path $tree 'a\link') $canary
     Remove-RooIndustriesTree $tree
     Assert ((Test-RooIndustriesAdminCanary $canary) -and -not [IO.Directory]::Exists($tree)) 'A tree holding a link is removed and the link target is kept'
 
     $ancestor = Join-Path $tempRoot 'ancestor-link'
     New-RooIndustriesJunction $ancestor $canary
-    Assert ((Test-Refused { Remove-RooIndustriesTree (Join-Path $ancestor 'keep.txt') }) -and (Test-RooIndustriesAdminCanary $canary)) 'A path under a link is refused'
+    $refused = Test-Refused { Remove-RooIndustriesTree (Join-Path $ancestor 'keep.txt') }
+    Assert (Test-RooIndustriesAdminCanary $canary) 'A path under a link never reaches the link target'
+    Assert $refused 'A path under a link is refused'
 
     $named = New-Tree (Join-Path $tempRoot ('caf' + [char]0xE9 + ' O' + [char]0x2019 + 'Neil ' + [char]0x6587))
     Remove-RooIndustriesTree $named
@@ -112,10 +114,17 @@ try {
 
     $artifacts = Join-Path $tempRoot 'artifacts'
     $artifact = New-Tree (Join-Path $artifacts ('roo-industries-stutter-' + [guid]::NewGuid().ToString('N')))
-    New-RooIndustriesJunction (Join-Path $artifact 'a\link') $canary -Symbolic
+    New-RooIndustriesJunction (Join-Path $artifact 'a\link') $canary
     & (Join-Path $PSScriptRoot 'Get-RooIndustriesValidationTempArtifacts.ps1') -ArtifactRoot $artifacts -MinimumAgeMinutes 0 -Cleanup | Out-Null
     Assert (Test-RooIndustriesAdminCanary $canary) 'The validation temp cleanup never reaches the target of a link inside an artifact'
     Assert (-not [IO.Directory]::Exists($artifact)) 'The validation temp cleanup still removes the artifact'
+
+    $artifactCanary = Join-Path $tempRoot ('artifact-target\roo-industries-stutter-' + [guid]::NewGuid().ToString('N'))
+    New-RooIndustriesAdminCanary $artifactCanary
+    $linkedArtifacts = Join-Path $tempRoot 'artifact-link'
+    New-RooIndustriesJunction $linkedArtifacts (Split-Path $artifactCanary -Parent)
+    & (Join-Path $PSScriptRoot 'Get-RooIndustriesValidationTempArtifacts.ps1') -ArtifactRoot $linkedArtifacts -MinimumAgeMinutes 0 -Cleanup | Out-Null
+    Assert (Test-RooIndustriesAdminCanary $artifactCanary) 'The validation temp cleanup never reaches through a linked artifact folder'
 
     $executionCanary = Join-Path $tempRoot 'execution-canary'
     New-RooIndustriesAdminCanary $executionCanary

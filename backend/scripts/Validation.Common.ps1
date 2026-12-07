@@ -201,9 +201,9 @@ function Test-RooIndustriesAdminCanary([string]$Path) {
     return ($expected -and [IO.File]::Exists($file) -and (Get-RooIndustriesFileId $file) -eq $expected)
 }
 
-function New-RooIndustriesJunction([string]$Path, [string]$Target, [switch]$Symbolic) {
+function New-RooIndustriesJunction([string]$Path, [string]$Target) {
     New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
-    cmd.exe /d /c ('mklink /' + $(if ($Symbolic) { 'D' } else { 'J' }) + ' "' + $Path + '" "' + $Target + '"') | Out-Null
+    cmd.exe /d /c ('mklink /J "' + $Path + '" "' + $Target + '"') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ('The fixture link could not be made: ' + $Path) }
 }
 
