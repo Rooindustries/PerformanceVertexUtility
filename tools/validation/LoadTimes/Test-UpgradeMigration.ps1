@@ -1,5 +1,5 @@
 ﻿param(
-    [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on', 'clm-remove')][string]$Phase,
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
 )
@@ -111,6 +111,21 @@ function Timer-StartupEvidence([string]$ControlRoot, $Task) {
     $receipt = if ($receiptExists) { Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json } else { $null }
     [ordered]@{ root=$ControlRoot; taskPresent=($null -ne $Task); taskName=$(if ($Task) { $Task.TaskName } else { $null }); scriptExists=$scriptExists; receiptExists=$receiptExists; scriptSha256=$(if ($scriptExists) { (Get-FileHash -LiteralPath $scriptPath).Hash } else { $null }); scriptBytes=$(if ($scriptExists) { (Get-Item -LiteralPath $scriptPath).Length } else { $null }); receiptSha256=$(if ($receiptExists) { (Get-FileHash -LiteralPath $receiptPath).Hash } else { $null }); receiptTaskName=$receipt.taskName; receiptPhase=$receipt.phase; receiptOwnerSid=$receipt.owner.userSid; receiptOwnerMachine=$receipt.owner.machine; receiptScriptHash=$receipt.scriptHash }
 }
+function Invoke-ConstrainedSetup([string]$Action) {
+    $log = Join-Path $OutDir ('setup-clm-' + $Action.ToLowerInvariant() + '.log')
+    $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-GovernorSetup.ps1')) + ' -Action ' + $Action + ' -AppRoot ' + (Quote-Literal $install) + ' -LogPath ' + (Quote-Literal $log) + '; exit $LASTEXITCODE'
+    $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)) -WindowStyle Hidden -Wait -PassThru
+    $run, $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' })
+}
+function Stop-PriorTimer($Task, [string]$ControlRoot, [string]$SessionPath) {
+    if (-not (Test-Path -LiteralPath $SessionPath)) { return }
+    $prior = Get-Content -LiteralPath $SessionPath -Raw | ConvertFrom-Json
+    if (-not $prior.acquired -or $prior.released -or -not (Get-Process -Id $prior.processId -ErrorAction SilentlyContinue)) { return }
+    $priorTimer = Timer-Ownership $Task $ControlRoot $SessionPath ([DateTime]::MinValue)
+    Stop-OwnedProcessIdentity $priorTimer.process
+    Check $true 'the existing exact owned timer worker was stopped' ('pid=' + $priorTimer.process.pid + ' creation=' + $priorTimer.process.creationTimeFileTimeUtc)
+}
+function Timer-Files([string]$ControlRoot) { @('startup.ps1', 'startup.json' | ForEach-Object { $f = Join-Path $ControlRoot $_; $_ + '=' + $(if (Test-Path -LiteralPath $f) { (Get-FileHash -LiteralPath $f).Hash } else { '<absent>' }) }) }
 function Installed-Helper-Hashes { @((Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'), $hostExe | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) }
 function Policy-Tasks { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like '*OptimizationSuite.ProcessRules.*' }) }
 function Policy-Workers([string]$requestPath) { if (-not $requestPath) { return @() }; @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'policy-run' -and $_.CommandLine.IndexOf($requestPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 }) }
@@ -436,6 +451,23 @@ try {
         Shot 'timer-on'
         $script:PersistentOutputTasks = @($timerOutput.task)
         $script:PersistentOutputProcesses = @($timerOutput.process)
+    } elseif ($Phase -eq 'clm-remove') {
+        $timerControl = Join-Path (Data-Root) 'operations\windows-timer'
+        $timerTask = Timer-Task
+        if (-not $timerTask) { throw 'No sign-in timer task from before the upgrade; run migration-timer-on and the upgrade first.' }
+        $timerTaskReceipt = Timer-Registration $timerTask $timerControl
+        Stop-PriorTimer $timerTask $timerControl (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json')
+        $tasksBefore = @(Get-ScheduledTask | ForEach-Object { $_.TaskPath + $_.TaskName })
+        $filesBefore = Timer-Files $timerControl
+        Assert-OwnedTaskUnchanged $timerTaskReceipt
+        $clmRun, $clmText = Invoke-ConstrainedSetup 'Remove'
+        $tasksAfter = @(Get-ScheduledTask | ForEach-Object { $_.TaskPath + $_.TaskName })
+        $removed = @($tasksBefore | Where-Object { $tasksAfter -cnotcontains $_ })
+        $added = @($tasksAfter | Where-Object { $tasksBefore -cnotcontains $_ })
+        $filesAfter = Timer-Files $timerControl
+        Check ($clmRun.ExitCode -eq 0 -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: removed: timer task ' + [regex]::Escape($timerTaskReceipt.name) + '\s*$')) 'an uninstall setup in Constrained Language removes the sign-in timer task this install owns' ('exit=' + $clmRun.ExitCode + ' :: ' + $clmText)
+        Check ($removed.Count -eq 1 -and $removed[0] -ceq ($timerTaskReceipt.path + $timerTaskReceipt.name) -and $added.Count -eq 0) 'the Constrained Language uninstall removes exactly that task and no other' ('removed=' + ($removed -join ',') + ' added=' + ($added -join ','))
+        Check (($filesBefore -join '|') -ceq ($filesAfter -join '|')) 'the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does' ('before=' + ($filesBefore -join ',') + ' after=' + ($filesAfter -join ','))
     } else {
         $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
         if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z') { throw 'The earlier timer script/receipt hashes are missing; retained.' }
@@ -511,24 +543,14 @@ try {
         $receiptText = [IO.File]::ReadAllText($receiptPath)
         [IO.File]::WriteAllBytes($startupPath, $startupBytes + [Text.Encoding]::ASCII.GetBytes("`r`n"))
         [IO.File]::WriteAllText($receiptPath, $receiptText.Replace($startupHash, (Get-FileHash -LiteralPath $startupPath).Hash))
-        $clmLog = Join-Path $OutDir 'setup-clm-resume.log'
-        $clmCommand = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-GovernorSetup.ps1')) + ' -Action Resume -AppRoot ' + (Quote-Literal $install) + ' -LogPath ' + (Quote-Literal $clmLog) + '; exit $LASTEXITCODE'
-        $clmRun = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($clmCommand)) -WindowStyle Hidden -Wait -PassThru
-        $clmText = if (Test-Path -LiteralPath $clmLog) { [IO.File]::ReadAllText($clmLog) } else { '' }
+        $clmRun, $clmText = Invoke-ConstrainedSetup 'Resume'
         $clmRefreshed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($startupPath)) -ceq [Convert]::ToBase64String($startupBytes)
         Check ($clmRun.ExitCode -eq 0 -and $clmRefreshed -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$')) 'an upgrade setup in Constrained Language refreshes the existing sign-in timer script from its receipt' ('exit=' + $clmRun.ExitCode + ' refreshed=' + $clmRefreshed + ' :: ' + $clmText)
         if (-not $clmRefreshed) { throw 'Constrained Language setup left the sign-in timer script stale; refusing to start the task.' }
         $timerTaskReceipt = Timer-Registration (Get-ScheduledTask -TaskName $state.timerTask -TaskPath '\') $timerControl
         [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
-        if (Test-Path -LiteralPath $timerSession) {
-            $priorTimerState = Get-Content -LiteralPath $timerSession -Raw | ConvertFrom-Json
-            if ($priorTimerState.acquired -and -not $priorTimerState.released -and (Get-Process -Id $priorTimerState.processId -ErrorAction SilentlyContinue)) {
-                $priorTimer = Timer-Ownership $timerTasks[0] $timerControl $timerSession ([DateTime]::MinValue)
-                Stop-OwnedProcessIdentity $priorTimer.process
-                Check $true 'the existing exact owned timer worker was stopped before the sign-in task test' ('pid=' + $priorTimer.process.pid + ' creation=' + $priorTimer.process.creationTimeFileTimeUtc)
-            }
-        }
+        Stop-PriorTimer $timerTasks[0] $timerControl $timerSession
         Assert-OwnedTaskUnchanged $timerTaskReceipt
         $taskStarted = [DateTime]::UtcNow
         Start-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path
