@@ -1521,6 +1521,12 @@ static class BugReportChecks
             Verify(sent.ZipPath, "sent", sent.Payload);
 
             var service = new BugReportService(null, new FakeSender(), Path.Combine(fixture, "direct"), logs, new BugRedactor(null, null, null));
+            var uncounted = Path.Combine(AppContext.BaseDirectory, "Fixtures", "governor-main");
+            File.Copy(Path.Combine(uncounted, "active.txt"), governor, true);
+            File.Copy(Path.Combine(uncounted, "rotated.txt"), governor + ".1", true);
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+                check(Entry(zip, "governor/governor.log") == File.ReadAllText(governor) && Entry(zip, "governor/governor.log.1") == File.ReadAllText(governor + ".1") && zip.GetEntry("governor/notes.txt") is null,
+                    "Governor logs whose failure lists carry no counts reach the bug report whole, from the active and the rotated file");
             File.Delete(governor + ".1");
             using (new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.None))
             {

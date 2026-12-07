@@ -384,7 +384,7 @@ $log=Join-Path $root 'logs\governor.log'
 [IO.Directory]::CreateDirectory($rules)|Out-Null
 $locked=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
 $damaged=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
-[IO.File]::WriteAllText($locked,'{"enabled":false}')
+[IO.File]::WriteAllText($locked,'{"schemaVersion":1,"enabled":false}')
 $noPreview='{"instances":[{"status":"active","previewPath":'+(ConvertTo-Json (Join-Path $root 'missing-preview.json'))+',"process":{"processId":4,"creationTimeFileTimeUtc":"1"}}]}'
 function Step([string[]]$Hold,[bool]$Deny=$false){
     $script:RooIndustriesGovernorOwnership=$null
@@ -432,7 +432,7 @@ $fileDenial=[Security.AccessControl.FileSystemAccessRule]::new([Security.Princip
 $fileAcl.AddAccessRule($fileDenial);$file.SetAccessControl($fileAcl)
 try {$counts+=Step @()} finally {[void]$fileAcl.RemoveAccessRule($fileDenial);$file.SetAccessControl($fileAcl)}
 $second=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
-[IO.File]::WriteAllText($second,'{"enabled":false}')
+[IO.File]::WriteAllText($second,'{"schemaVersion":1,"enabled":false}')
 [IO.File]::WriteAllText($previewPath,'null')
 $instance='{"status":"active","previewPath":PREVIEW,"process":{"processId":4,"creationTimeFileTimeUtc":"1"}}'
 [IO.File]::WriteAllText($hostPath,'{"instances":['+((@('missing-preview.json','missing-again.json','damaged-preview.json')|ForEach-Object {$instance.Replace('PREVIEW',(ConvertTo-Json (Join-Path $root $_)))}) -join ',')+']}')
@@ -498,6 +498,27 @@ finally {Deny $root 'ListDirectory' $false;Deny $rules 'ReadAttributes,ListDirec
     $folders=@(Get-GovernorRecords $logged 'Could not read the saved rules'|ForEach-Object {[string]$_.folder.exception+'/'+$_.folder.win32Error})
     Note 'claimsRulesFolderHidden' ([ordered]@{result=$result;folders=$folders})
     Assert (-not $result.missing -and $result.file -and $result.hidden -and $result.denied -and ($folders -join ',') -ceq 'IOException/267,UnauthorizedAccessException/5') 'The ownership check treats a missing rules folder as empty, and logs a file in its place or a folder whose attributes cannot be read as a rules folder failure'
+    Assert-GovernorLogSafe $logged @($script:claimsData)
+}
+
+function Test-ScenarioClaimsRuleVersion {
+    Initialize-ClaimsRedirect
+    $body=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+$rules=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules\rules'
+[IO.Directory]::CreateDirectory($rules)|Out-Null
+$rule='{"enabled":true,"matchMode":"filename","executablePath":"C:\\Games\\sample.exe","controls":{"cpuPriority":"AboveNormal"},"cpuSelection":null}'
+foreach($text in @(('{"schemaVersion":2,'+$rule.Substring(1)),$rule)){[IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),$text)}
+$ownership=Get-RooIndustriesGovernorOwnership
+$controls=@(Get-RooIndustriesGovernorOwnedControls -ImageName 'sample.exe')
+[IO.File]::WriteAllText($resultPath,(@{rules=@($ownership.rules).Count;failure=[bool]$ownership.failure;controls=$controls}|ConvertTo-Json -Compress))
+'@
+    $result=Invoke-ClaimsChild $body
+    $logged=Read-GovernorRecords $script:claimsRules
+    $tally=@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|ForEach-Object {[string]$_.rules+' '+(@($_.failures|ForEach-Object {[string]$_.reason+' '+$_.count}) -join ',')})
+    Note 'claimsRuleVersion' ([ordered]@{result=$result;tally=$tally;log=$logged.text})
+    Assert ($result.rules -eq 0 -and -not $result.failure -and @($result.controls).Count -eq 0) 'The ownership check claims no control from a saved rule from another version or with no version'
+    Assert (($tally -join ' | ') -ceq '2 UnsupportedVersion 2') 'The ownership check logs a saved rule from another version or with no version as from another version'
     Assert-GovernorLogSafe $logged @($script:claimsData)
 }
 

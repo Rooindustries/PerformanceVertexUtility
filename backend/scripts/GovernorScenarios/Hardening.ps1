@@ -342,6 +342,18 @@ function Test-ScenarioSessionVersionReasons {
     Note 'sessionVersionReasons' ([ordered]@{reasons=$reasons;log=$skipped.logged.text})
     Assert ($reasons -ceq 'SessionSourceChanged,UnsupportedVersion,UnsupportedVersion') 'A game session from another version, one whose preview is from another version, and one whose preview changed are each logged with the code for their own cause'
     Assert-GovernorLogSafe $skipped.logged @($script:policyParent,'Session reason rule')
+    $next=([regex]'"schemaVersion":\s*1').Replace($preview,'"schemaVersion": 2',1)
+    Write-SessionState (([regex]'"gameHash":\s*"[0-9A-Fa-f]*"').Replace($next,'"gameHash": ""',1)) $session.file $session.hash
+    Write-SessionState $preview $session.file $session.hash 2 '[],"future":1'
+    Write-SessionState (([regex]'"controls":\s*\{').Replace($next,'"future": 1, "controls": {',1)) $session.file $session.hash
+    $source=Join-Path $script:policyParent ('reviewed-'+[Guid]::NewGuid().ToString('N')+'.json')
+    [IO.File]::WriteAllText($source,$next,[Text.UTF8Encoding]::new($false))
+    Write-SessionState $preview $source (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+    $broken=Get-SkippedSessions 'SessionVersionsBroken'
+    $reasons=(@($broken.failures|ForEach-Object {$_.reason}|Sort-Object) -join ',')
+    Note 'sessionVersionsBroken' ([ordered]@{reasons=$reasons;log=$broken.logged.text})
+    Assert ($reasons -ceq ('SessionSourceChanged,'+((1..6|ForEach-Object {'UnsupportedVersion'}) -join ','))) 'A game session or preview from another version that is also broken in another way, and one whose reviewed source is from another version, are logged as from another version'
+    Assert-GovernorLogSafe $broken.logged @($script:policyParent,'Session reason rule')
 }
 
 function Test-ScenarioSessionReadbackErrors {
@@ -365,19 +377,19 @@ function Test-ScenarioSessionReadbackErrors {
 function Test-ScenarioRuleVersionReasons {
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $path=Copy-Probe 'RooIndustriesGovernorVersionRule.exe' 'versions'
-    foreach($change in @(@{schemaVersion=2},@{schemaVersion=2},@{name=' '})){
+    foreach($change in @(@{schemaVersion=2;owner=$null},@{schemaVersion=2;future=1},@{drop='schemaVersion'},@{name=' '})){
         $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Version rule'
         $rule.revision=[Guid]::NewGuid().ToString('N')
-        foreach($key in $change.Keys){$rule[$key]=$change[$key]}
+        foreach($key in $change.Keys){if($key -ceq 'drop'){$rule.Remove($change[$key])}else{$rule[$key]=$change[$key]}}
         [IO.File]::WriteAllText((Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')),($rule|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     }
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionSecond.exe' 'second') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $logged=Read-GovernorRecords
-    $record=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 3})[-1]
+    $record=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 4})[-1]
     $failures=@($record.failures|ForEach-Object {[string]$_.reason+' '+$_.count}|Sort-Object)
     Note 'ruleVersionReasons' ([ordered]@{failures=$failures;log=$logged.text})
     Assert ((@($failures|ForEach-Object {$_.Split(' ')[0]}) -join ',') -ceq 'IncompleteRule,UnsupportedVersion') 'A saved rule from another version and a saved rule with no name are logged with different reason codes'
-    Assert (($failures -join ',') -ceq 'IncompleteRule 1,UnsupportedVersion 2') 'Each reason a saved rule was skipped for is logged with how many rules it covers'
+    Assert (($failures -join ',') -ceq 'IncompleteRule 1,UnsupportedVersion 3') 'Each reason a saved rule was skipped for is logged with how many rules it covers'
     Assert-GovernorLogSafe $logged @($script:policyParent,'Version rule')
 }
 

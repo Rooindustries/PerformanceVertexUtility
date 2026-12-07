@@ -1,0 +1,10 @@
+2026-12-07T10:01:00.0000000Z Skipped damaged saved rules: {"rules":3,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"UnsupportedVersion"},{"exception":"JsonException","hResult":-2146233088}]}
+2026-12-07T10:01:01.0000000Z The running governor could not use saved rules: {"rules":2,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"OpaqueCpuSets"}]}
+2026-12-07T10:01:02.0000000Z The running governor could not use saved rules: {"folder":{"exception":"IOException","hResult":-2147024809,"win32Error":87},"rules":0,"failures":[]}
+2026-12-07T10:01:03.0000000Z A governor check failed and will be retried: {"retrySeconds":2,"failure":{"exception":"Win32Exception","hResult":-2147467259,"win32Error":1300,"reason":"PrivilegeNotRestored"}}
+2026-12-07T10:01:04.0000000Z The governor did not start because its saved state could not be used: {"failure":{"exception":"InvalidDataException","hResult":-2146233087,"reason":"UnsupportedVersion"}}
+2026-12-07T10:01:05.0000000Z Skipped a game session that could not be read: {"ruleId":"4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f","failure":{"exception":"InvalidDataException","hResult":-2146233087,"reason":"SessionSourceChanged"}}
+2026-12-07T10:01:06.0000000Z Refused a rule change because a saved change file could not be read: {"record":"GamePriority","failure":{"exception":"UnauthorizedAccessException","hResult":-2147024891,"win32Error":5}}
+2026-12-07T10:01:07.0000000Z The governor stopped because its saved state could not be reloaded: {"failure":{"exception":"JsonException","hResult":-2146233088}}
+2026-12-07T10:01:08.0000000Z Refused a rule change because a game session controls the same settings: {"ruleId":"4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f","controls":["gpuPriority"],"failure":{"exception":"IOException","hResult":-2147024864,"win32Error":32}}
+2026-12-07T10:01:09.0000000Z Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2,"failures":[{"exception":"JsonException","hResult":-2146233088}]}
