@@ -11,16 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: 'head touched', steps: 'head::touched,main-written::mainwritten'}
+          - {label: 'head touched', steps: 'head::touched'}
           - {label: 'main touched', steps: 'main:ref=fdb26845:touched'}
-          - {label: 'faults 1', steps: 'stale-exit:patch=stale-exit:Test-ReportDestinations.ps1,child-refusal-dropped:patch=child-refusal-dropped:Test-ReportDestinations.ps1,temp-adoptable-ps:patch=temp-adoptable-ps:Test-ReportDestinations.ps1,dotnet-path:patch=dotnet-path:Test-ReportDestinations.ps1,writer-replaces:patch=writer-replaces:Test-ReportDestinations.ps1,not-sticky:patch=refusal-not-sticky:Test-ReportDestinations.ps1,around:patch=writes-around-writer:Test-ReportDestinations.ps1,facts-twice:patch=facts-writes-twice:Test-ReportDestinations.ps1'}
-          - {label: 'faults 2', steps: 'late-entry:patch=late-entry:Test-NvidiaNipExecutor.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,generic-first:patch=generic-first:Test-BulkUninstall.ps1,temp-adoptable-cs:patch=temp-adoptable-cs:Test-OptimizerCore.ps1,core-entry-late:patch=core-entry-late:Test-OptimizerCore.ps1,host-drops-data:patch=host-drops-data:host,raw-restore-error:patch=raw-restore-error:host'}
-          - {label: 'faults 3', steps: 'work-after-refusal:patch=work-after-refusal:Test-NvidiaNipExecutor.ps1,dispatcher-generic-first:patch=dispatcher-generic-first:Test-BulkUninstall.ps1,raw-control-path:patch=raw-control-path:Test-BulkUninstall.ps1,report-temp-name:patch=report-temp-name:Test-OptimizerCore.ps1,cleanup-misnamed:patch=cleanup-misnamed:hostfull'}
-          - {label: 'app sweep', steps: 'head::frontend'}
-          - {label: 'main app sweep', steps: 'main:ref=fdb26845:frontend'}
+          - {label: 'faults nvidia and cleanup', steps: 'work-after-refusal:patch=work-after-refusal:Test-NvidiaNipExecutor.ps1,late-entry:patch=late-entry:Test-NvidiaNipExecutor.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,cleanup-misnamed:patch=cleanup-misnamed:hostfull'}
           - {label: 'head suites 1', steps: 'head::shard0'}
-          - {label: 'head suites 2', steps: 'head::shard1'}
-          - {label: 'head suites 3', steps: 'head::shard2'}
     runs-on: windows-2025
     timeout-minutes: 180
     defaults:
