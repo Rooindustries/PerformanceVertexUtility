@@ -512,8 +512,8 @@ $forced=@'
 function Test-ForcedFailure([string]$Line){(Test-Path -LiteralPath 'RULES') -and $script:Action -eq 'Resume' -and @(Get-Content -LiteralPath 'RULES'|Where-Object {$_ -and ($Line+' @ '+(@(Get-PSCallStack|ForEach-Object {$_.Command}) -join ' ')) -like $_}).Count -gt 0}
 $realSchtasks=$schtasks
 $schtasks={if(Test-ForcedFailure ('schtasks '+($args -join ' '))){& $env:ComSpec /d /c exit 1}else{& $realSchtasks @args}}
-function Set-ScheduledTask {if(Test-ForcedFailure ('Set-ScheduledTask '+"$args")){throw 'forced'};ScheduledTasks\Set-ScheduledTask @args}
-function Enable-ScheduledTask {if(Test-ForcedFailure ('Enable-ScheduledTask '+"$args")){throw 'forced'};ScheduledTasks\Enable-ScheduledTask @args}
+function Set-ScheduledTask {if(Test-ForcedFailure ('Set-ScheduledTask '+(@($args|Where-Object {$_ -is [string]}) -join ' '))){throw 'forced'};ScheduledTasks\Set-ScheduledTask @args}
+function Enable-ScheduledTask {if(Test-ForcedFailure ('Enable-ScheduledTask '+(@($args|Where-Object {$_ -is [string]}) -join ' '))){throw 'forced'};ScheduledTasks\Enable-ScheduledTask @args}
 '@
 $recover={if(Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue){Start-ScheduledTask -TaskName $watchdog;$deadline=[DateTime]::UtcNow.AddSeconds(60);do {Start-Sleep -Seconds 1}while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue).State -eq 'Running' -and [DateTime]::UtcNow -lt $deadline)}}
 try {
@@ -750,6 +750,7 @@ try {
     & $recover
     Check ($run.exit -ne 0 -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task even when Task Scheduler cannot list the tasks' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(Governor-Lines $run))
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    Uninstall $refused
     }
 
     Section 'exfat' {
