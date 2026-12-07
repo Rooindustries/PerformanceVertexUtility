@@ -1,0 +1,59 @@
+name: proof-ifum-j
+on: push
+permissions:
+  contents: read
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: rights-head, fault: '', suite: rights, target: 'parity,fresh,clean', expect: ''}
+          - {name: claims-head, fault: '', suite: claims, target: 'ClaimsUnreadableSessionFile,ClaimsBusySessionFile', expect: ''}
+          - {name: readers-skip-rules, fault: readers-skip-rules, suite: rights, target: 'parity,fresh', expect: 'FAIL Both install folder checks refuse a file a standard user owns, for the app''s own readers|FAIL Both install folder checks refuse a fresh install where a standard user holds a state file open for writing, for the app''s own readers'}
+          - {name: protect-skips-writers, fault: protect-skips-writers, suite: rights, target: 'parity', expect: 'FAIL Both install folder checks refuse a folder being protected while a standard user holds a file in it open for writing'}
+          - {name: readers-strict-rights, fault: readers-strict, suite: rights, target: 'parity,fresh', expect: 'FAIL Both install folder checks pass a file another program holds with no sharing, for the app''s own readers|FAIL Both install folder checks pass a fresh install whose state file another program keeps busy, for the app''s own readers'}
+          - {name: readers-strict-claims, fault: readers-strict, suite: claims, target: 'ClaimsUnreadableSessionFile,ClaimsBusySessionFile', expect: 'FAIL While another program keeps the session file busy, the refusal names that file and does not ask to run setup again|FAIL A CPU priority rule saves when the holder lets go of the session file inside the one second read retry|RESULT ClaimsUnreadableSessionFile FAILED'}
+          - {name: no-read-retry, fault: no-read-retry, suite: claims, target: 'ClaimsBusySessionFile', expect: 'FAIL A CPU priority rule saves when the holder lets go of the session file inside the one second read retry'}
+    name: ${{ matrix.name }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/inno-setup
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - if: matrix.fault != ''
+        shell: powershell
+        run: .\proof\Invoke-Faults.ps1 -Fault ${{ matrix.fault }}
+      - shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - shell: powershell
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          if('${{ matrix.suite }}' -eq 'rights'){.\backend\scripts\Test-InstallFolderRights.ps1 -Section ('${{ matrix.target }}' -split ',') *>&1|Tee-Object artifacts\validation\out.txt}
+          else {.\backend\scripts\Test-GovernorScenarios.ps1 -Scenario '${{ matrix.target }}' -ContinueAfterFailure:$('${{ matrix.fault }}' -ne '') -EvidencePath artifacts\validation\claims-evidence.json *>&1|Tee-Object artifacts\validation\out.txt}
+      - shell: powershell
+        run: |
+          $text=[IO.File]::ReadAllText((Resolve-Path artifacts\validation\out.txt))
+          Write-Output (($text -split "`r?`n"|Where-Object {$_ -match '^(PASS|FAIL|RESULT|SUMMARY|MEASURE) '}) -join "`n")
+          $expect='${{ matrix.expect }}'
+          if(-not $expect){
+            if($text -match '(?m)^FAIL ' -or $text -notmatch '(?m)^(PASS The test removes its standard user|SUMMARY 2 of 2 scenarios passed)'){throw 'The head run is not clean'}
+            if(Test-Path "$env:ProgramFiles\rgs-*"){throw 'A scenario install folder was left under Program Files'}
+            Write-Output 'Head run clean'
+            exit 0
+          }
+          $missing=@($expect -split '\|'|Where-Object {-not $text.Contains($_)})
+          foreach($line in $missing){Write-Output ('NOT RED: '+$line)}
+          if($missing.Count){throw ($missing.Count.ToString()+' expected checks did not fail under ${{ matrix.fault }}')}
+          Write-Output ('Every expected check failed under ${{ matrix.fault }}')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.name }}
+          path: artifacts/validation/
