@@ -58,9 +58,9 @@ function Test-ScenarioPrivilegeNotRestored {
     $path=Copy-Probe 'RooIndustriesGovernorPrivilege.exe' 'privilege'
     $request=Join-Path $script:policyRoot 'privilege-restore-fail.request'
     $script:cleanups.Add({Remove-Item -LiteralPath $request -Force -ErrorAction SilentlyContinue}.GetNewClosure())
+    Save-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Privilege rule' 'filename')|Out-Null
     [IO.File]::WriteAllText($request,'')
     $system=Start-SystemProcess $path '900'
-    Save-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Privilege rule' 'filename')|Out-Null
     Worker 'Sync'|Out-Null
     $kind='A governor check failed and will be retried'
     $logged=Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored'}).Count -gt 0} 30 500
