@@ -367,14 +367,17 @@ public static class TimerControl
     {
         if (userToken) return LaunchFromShell(executable, command) ?? throw new InvalidOperationException("The timer needs Windows to start it with your normal rights, but no desktop shell of your Windows user is running. Sign in to Windows normally, then try again.");
         var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
-        if (CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, 0x01000008, IntPtr.Zero, null, ref startup, out var created)) return created;
-        var error = Marshal.GetLastWin32Error();
+        var denied = RuntimeEnvironment.TestChildLaunch("deny-first");
+        RuntimeEnvironment.BeforeStart(executable, "first");
+        if (!denied && CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, 0x01000008, IntPtr.Zero, null, ref startup, out var created)) return created;
+        var error = denied ? 5 : Marshal.GetLastWin32Error();
         if (error != 5) throw new Win32Exception(error, "CreateProcessW(timer worker) failed with Win32 " + error + ".");
         if (LaunchFromShell(executable, command) is { } shellChild) return shellChild;
         if (!IsProcessInJob(CurrentProcess(), IntPtr.Zero, out var inJob) || !inJob) throw new Win32Exception(error, "CreateProcessW(timer worker) failed with Win32 " + error + ".");
         if (JobEndsProcessesOnClose()) throw new InvalidOperationException(autostart
             ? "The timer can't start at sign-in because Windows ran the sign-in task inside a job that ends its processes. Turn the timer on in the app instead."
             : "The timer can't keep running after this app closes because Windows started the app inside a job that ends its processes. Start the app from the Start menu or desktop shortcut and try again.");
+        RuntimeEnvironment.BeforeStart(executable, "retry");
         if (CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, 0x00000008, IntPtr.Zero, null, ref startup, out created)) return created;
         error = Marshal.GetLastWin32Error();
         throw new Win32Exception(error, "CreateProcessW(timer worker) failed with Win32 " + error + ".");
@@ -401,6 +404,8 @@ public static class TimerControl
                     Marshal.WriteIntPtr(parent, shell);
                     if (!UpdateProcThreadAttribute(list, 0, 0x00020000, parent, IntPtr.Size, IntPtr.Zero, IntPtr.Zero)) return null;
                     var startup = new StartupInfoEx { Startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfoEx>() }, Attributes = list };
+                    if (RuntimeEnvironment.TestChildLaunch("no-shell")) return null;
+                    RuntimeEnvironment.BeforeStart(executable, "shell");
                     return CreateProcessWithParent(executable, command, IntPtr.Zero, IntPtr.Zero, false, 0x00080008, IntPtr.Zero, null, ref startup, out var created) ? created : null;
                 }
                 finally { DeleteProcThreadAttributeList(list); }
