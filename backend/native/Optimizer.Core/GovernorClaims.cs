@@ -475,8 +475,8 @@ internal static class GovernorClaims
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {
-                if (attempt > 0 || !OperationFiles.WriteStarted<JsonElement>(path)) return null;
-                try { OperationFiles.Read<JsonElement>(path); }
+                if (!OperationFiles.WriteStarted<JsonElement>(path)) return null;
+                try { return JsonDocument.Parse(OperationFiles.ReadBytes<JsonElement>(path)); }
                 catch (Exception unread) when (unread is IOException or UnauthorizedAccessException
                     or InvalidDataException or JsonException)
                 {
