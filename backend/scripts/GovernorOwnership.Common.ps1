@@ -85,8 +85,19 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     }
 }
 
+function Test-RooIndustriesGovernorOtherVersion([string]$Text) {
+    try {
+        Add-Type -AssemblyName System.Runtime.Serialization
+        $reader=[Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader([Text.Encoding]::UTF8.GetBytes($Text),[Xml.XmlDictionaryReaderQuotas]::Max)
+        try {$document=[Xml.XmlDocument]::new();$document.Load($reader)} finally {$reader.Dispose()}
+    } catch {throw (New-RooIndustriesGovernorJsonProblem $_.Exception)}
+    if($document.DocumentElement.GetAttribute('type') -cne 'object'){return $false}
+    $found=$document.DocumentElement.SelectNodes('schemaVersion')
+    return -not ($found.Count -gt 0 -and $found[$found.Count-1].GetAttribute('type') -ceq 'number' -and $found[$found.Count-1].InnerText -ceq '1')
+}
+
 function Read-RooIndustriesGovernorJson {
-    param([string]$Path,[int]$Budget,[Diagnostics.Stopwatch]$Clock,[bool]$RetryContent=$false)
+    param([string]$Path,[int]$Budget,[Diagnostics.Stopwatch]$Clock,[bool]$RetryContent=$false,[switch]$Versioned)
     while($true){
         $text=$null;$failure=$null;$content=$false
         try {
@@ -98,6 +109,7 @@ function Read-RooIndustriesGovernorJson {
         }
         if($null -eq $failure){
             try {
+                if($Versioned -and (Test-RooIndustriesGovernorOtherVersion $text.TrimStart([char]0xfeff))){throw (New-RooIndustriesGovernorProblem 'The saved rule is from another version.' 'UnsupportedVersion')}
                 try {$data=$text.TrimStart([char]0xfeff)|ConvertFrom-Json -ErrorAction Stop}
                 catch {if($_.Exception.GetType() -ne [ArgumentException]){throw};throw (New-RooIndustriesGovernorJsonProblem $_.Exception)}
                 if($null -eq $data){throw (New-RooIndustriesGovernorProblem 'The file holds no JSON value.' 'EmptyDocument')}
@@ -278,13 +290,12 @@ function Get-RooIndustriesGovernorOwnership {
             if($listed -isnot [IO.DirectoryNotFoundException]){throw $listed}
         }
         foreach($file in $files){
-            $read=Read-RooIndustriesGovernorJson $file $budget $clock
+            $read=Read-RooIndustriesGovernorJson $file $budget $clock -Versioned
             if($read.state -eq 'missing'){continue}
             if($read.state -eq 'unreadable'){$unreadable++;Add-RooIndustriesGovernorFailure $unreadableFailures $read.failure;continue}
             try {
                 if($read.state -ne 'read'){throw $read.failure}
                 $rule=$read.data
-                if($read.objectRoot -and -not (($rule.schemaVersion -is [int] -or $rule.schemaVersion -is [long]) -and $rule.schemaVersion -eq 1)){throw (New-RooIndustriesGovernorProblem 'The saved rule is from another version.' 'UnsupportedVersion')}
                 if($rule.enabled -isnot [bool]){throw (New-RooIndustriesGovernorProblem 'The saved rule has no enabled state.' 'NoEnabledState')}
                 if(-not $rule.enabled){continue}
                 $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})

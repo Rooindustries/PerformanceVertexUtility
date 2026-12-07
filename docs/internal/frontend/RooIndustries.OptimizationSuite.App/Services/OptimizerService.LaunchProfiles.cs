@@ -228,11 +228,11 @@ public sealed partial class OptimizerService
         if (!Path.GetFileName(root).StartsWith("launch-profile-", StringComparison.Ordinal) ||
             !string.Equals(Path.GetDirectoryName(root), Path.GetFullPath(_storage).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("These saved launch settings are outside this app's recovery folder.");
-        var profile = OperationFiles.Read<LaunchProfile>(Path.Combine(root, "profile.json"));
+        var profile = OperationFiles.Read<LaunchProfile>(Path.Combine(root, "profile.json"), null, 1);
         profile.Owner.Verify();
-        if (profile.SchemaVersion != 1 || !Guid.TryParseExact(profile.ProfileId, "N", out _) || Path.GetFileName(root) != "launch-profile-" + profile.ProfileId)
+        if (!Guid.TryParseExact(profile.ProfileId, "N", out _) || Path.GetFileName(root) != "launch-profile-" + profile.ProfileId)
             throw new InvalidDataException("These saved launch settings are damaged.");
-        var saved = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(root, "reviewed-preview.json"), profile.ReviewHash);
+        var saved = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(root, "reviewed-preview.json"), profile.ReviewHash, 1);
         var state = Path.Combine(root, "state.json");
         return new(root, profile, saved, File.Exists(state) ? OperationFiles.Read<LaunchProfileState>(state) : null);
     }

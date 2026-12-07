@@ -68,24 +68,28 @@ function Read-GovernorRecords([string]$Folder=$script:policyRoot){
     $raw=@(@('governor.log.1','governor.log')|ForEach-Object {Join-Path $Folder ('logs\'+$_)}|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {
         $stream=[IO.FileStream]::new($_,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         try {[IO.StreamReader]::new($stream).ReadToEnd()} finally {$stream.Dispose()}})
-    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;text=($raw -join "`n");exceptions=@($read.exceptions);reasons=@($read.reasons);doubts=@($read.doubts);kinds=@($read.kinds);controls=@($read.controls);fields=@($read.fields)}
+    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;text=($raw -join "`n");exceptions=@($read.exceptions);reasons=@($read.reasons);shapes=$read.shapes}
 }
 
 function Get-GovernorRecords($Read,[string]$Kind){return @($Read.records|Where-Object {$_.kind -eq $Kind}|ForEach-Object {$_.data})}
 
-function Add-GovernorLogText($Value,$Sets,$Texts,[string]$Key){
-    if($Value -is [string]){if(-not (($Sets.ContainsKey($Key) -and $Sets[$Key].Contains($Value)) -or ($Key -ceq 'created' -and $Value -cmatch '^\d+$'))){$Texts.Add($Value)}}
-    elseif($Value -is [Management.Automation.PSCustomObject]){foreach($property in $Value.PSObject.Properties){
-        if(-not $Sets[$(if($Key -ceq 'refused'){'applied'}else{'fields'})].Contains($property.Name)){$Texts.Add($property.Name)}
-        Add-GovernorLogText $property.Value $Sets $Texts $property.Name}}
-    elseif($Value -is [array]){foreach($item in $Value){Add-GovernorLogText $item $Sets $Texts $Key}}
+function Add-GovernorLogText($Value,$Shape,$Texts,[string]$Path){
+    if($Value -is [string]){$fixed=$Shape[$Path];if(-not ($(if($fixed -is [string]){$Value -cmatch '^\d+$'}else{@($fixed) -ccontains $Value}))){$Texts.Add($Value)}}
+    elseif($Value -is [Management.Automation.PSCustomObject]){
+        $map=$Shape.ContainsKey($Path+'.*')
+        foreach($property in $Value.PSObject.Properties){
+            $child=if($map){$Path+'.*'}elseif($Path){$Path+'.'+$property.Name}else{$property.Name}
+            if(-not ($(if($map){@($Shape[$Path]) -ccontains $property.Name}else{$Shape.ContainsKey($child)}))){$Texts.Add($property.Name)}
+            Add-GovernorLogText $property.Value $Shape $Texts $child}}
+    elseif($Value -is [array]){foreach($item in $Value){Add-GovernorLogText $item $Shape $Texts $Path}}
 }
 
 function Assert-GovernorLogSafe($Read,[string[]]$Private){
     Assert ($Read.leftOut -eq 0 -and @($Read.records).Count -gt 0) 'Every governor log line parses in full as a known record'
-    $sets=New-Object Collections.Hashtable ([StringComparer]::Ordinal)
-    foreach($set in @(@('exception',$Read.exceptions),@('reason',(@($Read.reasons)+@($Read.doubts))),@('record',$Read.kinds),@('applied',$Read.controls),@('controls',$Read.controls),@('fields',$Read.fields))){
-        $sets[$set[0]]=New-Object 'System.Collections.Generic.HashSet[string]' ([string[]]@($set[1]),[StringComparer]::Ordinal)}
+    $shapes=New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    foreach($kind in $Read.shapes.PSObject.Properties){
+        $shapes[$kind.Name]=New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+        foreach($field in $kind.Value.PSObject.Properties){$shapes[$kind.Name][$field.Name]=$field.Value}}
     $kinds=@($Read.records|ForEach-Object {$_.kind+': '}|Sort-Object -Unique)
     $texts=New-Object System.Collections.Generic.List[string]
     foreach($line in @($Read.text -split "`r?`n"|Where-Object {$_})){
@@ -93,7 +97,7 @@ function Assert-GovernorLogSafe($Read,[string[]]$Private){
         $kind=@($kinds|Where-Object {$rest.StartsWith($_,[StringComparison]::Ordinal)})[0]
         $data=$null
         if($kind){try {$data=$rest.Substring($kind.Length)|ConvertFrom-Json -ErrorAction Stop} catch {}}
-        if($data -is [Management.Automation.PSCustomObject]){Add-GovernorLogText $data $sets $texts;continue}
+        if($data -is [Management.Automation.PSCustomObject]){Add-GovernorLogText $data $shapes[$kind.Substring(0,$kind.Length-2)] $texts '';continue}
         if($kind){$rest=$rest.Substring($kind.Length)}
         $texts.Add($rest)
         $texts.Add([regex]::Replace($rest,'\\u([0-9A-Fa-f]{4})',{param($match) [string][char][Convert]::ToInt32($match.Groups[1].Value,16)}))

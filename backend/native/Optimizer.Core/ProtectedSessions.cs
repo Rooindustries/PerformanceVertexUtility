@@ -180,7 +180,7 @@ public sealed class ProtectedSessions
 
     public ProtectedSessionPreview Check(string path, string hash)
     {
-        var plan = OperationFiles.Read<ProtectedSessionPreview>(path, hash); VerifyLaunch(plan); return plan;
+        var plan = OperationFiles.Read<ProtectedSessionPreview>(path, hash, 1); VerifyLaunch(plan); return plan;
     }
 
     public static string? ProfileMismatch(ProtectedSessionPreview saved, ProtectedSessionPreview fresh)
@@ -236,7 +236,7 @@ public sealed class ProtectedSessions
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
         if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
-        var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
+        var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash, 1); ValidatePlan(plan);
         var governor = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));
         using var gate = ProcessPolicyStore.Gate();
         governor.RequireUnownedLaunch(plan.GamePath, plan.Controls.Keys);
@@ -720,7 +720,7 @@ public sealed class ProtectedSessions
     }
     private static ProtectedSessionState ReadState(string root)
     {
-        var bytes = OperationFiles.ReadBytes<ProtectedSessionState>(StatePath(root));
+        var bytes = OperationFiles.ReadBytes<ProtectedSessionState>(StatePath(root), 1);
         using (var document = JsonDocument.Parse(bytes)) OperationFiles.RequireVersion(document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("preview", out var embedded) ? embedded : default, 1);
         var state = OperationFiles.Deserialize<ProtectedSessionState>(bytes, 1);
         if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.").WithReason(GovernorReason.IncompleteSessionState);

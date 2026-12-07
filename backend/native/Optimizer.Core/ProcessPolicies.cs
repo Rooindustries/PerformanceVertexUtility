@@ -313,7 +313,7 @@ public sealed class ProcessPolicyStore
             catch (Exception error)
             {
                 ProtectedSessionPreview? reviewed = null;
-                try { reviewed = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(session, "reviewed-preview.json")); }
+                try { reviewed = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(session, "reviewed-preview.json"), null, 1); }
                 catch (Exception) { }
                 if (reviewed is null || Shared(rule, fields, reviewed) is not { Length: > 0 } held)
                 {
@@ -361,7 +361,7 @@ public sealed class ProcessPolicyStore
             {
                 try
                 {
-                    var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
+                    var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path, 1);
                     if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
                     {
                         RequireNamed(path, known.Rule);

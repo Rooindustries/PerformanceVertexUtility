@@ -508,17 +508,20 @@ function Test-ScenarioClaimsRuleVersion {
 $rules=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules\rules'
 [IO.Directory]::CreateDirectory($rules)|Out-Null
 $rule='{"enabled":true,"matchMode":"filename","executablePath":"C:\\Games\\sample.exe","controls":{"cpuPriority":"AboveNormal"},"cpuSelection":null}'
-foreach($text in @(('{"schemaVersion":2,'+$rule.Substring(1)),$rule)){[IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),$text)}
+foreach($version in @('"schemaVersion":2,','','"SchemaVersion":1,','"schemaVersion":"1",','"schemaVersion":1.0,','"schemaVersion":2,"note":1,"Note":2,')){[IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),'{'+$version+$rule.Substring(1))}
+[IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),'{"schemaVersion":1,'+$rule.Substring(1).Replace('sample.exe','kept.exe'))
+[IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),'{"schemaVersion":1,')
 $ownership=Get-RooIndustriesGovernorOwnership
 $controls=@(Get-RooIndustriesGovernorOwnedControls -ImageName 'sample.exe')
-[IO.File]::WriteAllText($resultPath,(@{rules=@($ownership.rules).Count;failure=[bool]$ownership.failure;controls=$controls}|ConvertTo-Json -Compress))
+$kept=@(Get-RooIndustriesGovernorOwnedControls -ImageName 'kept.exe')
+[IO.File]::WriteAllText($resultPath,(@{rules=@($ownership.rules).Count;failure=[bool]$ownership.failure;controls=$controls;kept=$kept}|ConvertTo-Json -Compress))
 '@
     $result=Invoke-ClaimsChild $body
     $logged=Read-GovernorRecords $script:claimsRules
-    $tally=@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|ForEach-Object {[string]$_.rules+' '+(@($_.failures|ForEach-Object {[string]$_.reason+' '+$_.count}) -join ',')})
+    $tally=@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|ForEach-Object {[string]$_.rules+' '+(@($_.failures|ForEach-Object {[string]$_.exception+'/'+$_.reason+' '+$_.count}|Sort-Object) -join ',')})
     Note 'claimsRuleVersion' ([ordered]@{result=$result;tally=$tally;log=$logged.text})
-    Assert ($result.rules -eq 0 -and -not $result.failure -and @($result.controls).Count -eq 0) 'The ownership check claims no control from a saved rule from another version or with no version'
-    Assert (($tally -join ' | ') -ceq '2 UnsupportedVersion 2') 'The ownership check logs a saved rule from another version or with no version as from another version'
+    Assert ($result.rules -eq 1 -and -not $result.failure -and @($result.controls).Count -eq 0 -and (@($result.kept) -join ',') -ceq 'cpuPriority') 'The ownership check claims no control from a saved rule from another version or with no version, and claims a version 1 rule as before'
+    Assert (($tally -join ' | ') -ceq '7 InvalidDataException/UnsupportedVersion 6,JsonException/ 1') 'The ownership check logs a saved rule from another version or with no version as from another version, whatever else the file holds'
     Assert-GovernorLogSafe $logged @($script:claimsData)
 }
 

@@ -40,7 +40,7 @@ public static class OperationFiles
 
     public static T Read<T>(string path, string? expectedHash = null, int? version = null)
     {
-        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash));
+        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash, version));
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         if (expectedHash is not null && !string.Equals(Hash(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
@@ -54,9 +54,9 @@ public static class OperationFiles
         return (Deserialize<T>(bytes), Hash(bytes));
     }
 
-    public static byte[] ReadBytes<T>(string path)
+    public static byte[] ReadBytes<T>(string path, int? version = null)
     {
-        using var file = OpenShared(path, bytes => Accepts<T>(bytes, null));
+        using var file = OpenShared(path, bytes => Accepts<T>(bytes, null, version));
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         return bytes;
@@ -176,10 +176,11 @@ public static class OperationFiles
         catch { return false; }
     }) || File.Exists(path);
 
-    private static bool Accepts<T>(byte[] bytes, string? expectedHash)
+    private static bool Accepts<T>(byte[] bytes, string? expectedHash, int? version = null)
     {
         if (expectedHash is not null && !string.Equals(Hash(bytes), expectedHash, StringComparison.OrdinalIgnoreCase)) return false;
-        Deserialize<T>(bytes);
+        if (version is null) Deserialize<T>(bytes);
+        else JsonDocument.Parse(bytes).Dispose();
         return true;
     }
 

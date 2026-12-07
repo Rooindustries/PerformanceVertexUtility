@@ -113,6 +113,7 @@ public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, Gover
 {
     internal override bool Valid => Attempts > 0 && ElapsedMs >= 0 && Previews >= 0 && RuleFiles >= 0 && Folder is null or { Valid: true } && HostState is null or { Valid: true }
         && GovernorFailure.Counted(Previews, PreviewFailures) && GovernorFailure.Counted(RuleFiles, RuleFileFailures)
+        && PreviewFailures.Concat(RuleFileFailures).DistinctBy(failure => failure.Count is null).Count() < 2
         && (Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0);
 }
 
@@ -176,6 +177,27 @@ public static class GovernorLog
 
     public static string Line(GovernorRecord record, DateTime utc) =>
         utc.ToString(Stamp, CultureInfo.InvariantCulture) + " " + Kinds[record.GetType()] + ": " + JsonSerializer.Serialize(record, record.GetType(), Json);
+
+    public static Dictionary<string, Dictionary<string, object?>> Shapes() => Kinds.ToDictionary(pair => pair.Value, pair => Shape(pair.Key, "", []));
+
+    private static Dictionary<string, object?> Shape(Type type, string prefix, Dictionary<string, object?> shape)
+    {
+        foreach (var property in type.GetProperties())
+        {
+            var path = prefix + JsonNamingPolicy.CamelCase.ConvertName(property.Name);
+            var value = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+            if (value.IsGenericType && value.GetGenericTypeDefinition() == typeof(Dictionary<,>))
+            {
+                (shape[path], shape[path + ".*"]) = (ProcessTarget.ControlNames, null);
+                Shape(value.GetGenericArguments()[1], path + ".*.", shape);
+                continue;
+            }
+            var item = value.GetElementType() ?? value;
+            shape[path] = item.IsEnum ? Enum.GetNames(item) : item != typeof(string) ? null : value.IsArray ? ProcessTarget.ControlNames : property.Name == nameof(GovernorCheck.Created) ? "number" : null;
+            if (item == typeof(GovernorFailure) || item == typeof(GovernorRefusal)) Shape(item, path + ".", shape);
+        }
+        return shape;
+    }
 
     public static GovernorRecord? Parse(string line)
     {

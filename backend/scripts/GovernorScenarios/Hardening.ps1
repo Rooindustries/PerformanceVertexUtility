@@ -377,19 +377,21 @@ function Test-ScenarioSessionReadbackErrors {
 function Test-ScenarioRuleVersionReasons {
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $path=Copy-Probe 'RooIndustriesGovernorVersionRule.exe' 'versions'
-    foreach($change in @(@{schemaVersion=2;owner=$null},@{schemaVersion=2;future=1},@{drop='schemaVersion'},@{name=' '})){
+    foreach($change in @(@{schemaVersion=2;owner=$null},@{schemaVersion=2;future=1},@{drop='schemaVersion'},@{name=' '},@{raw='"SchemaVersion":1'},@{raw='"schemaVersion":"1"'},@{raw='"schemaVersion":1.0'},@{raw='"schemaVersion":2,"note":1,"Note":2'})){
         $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Version rule'
         $rule.revision=[Guid]::NewGuid().ToString('N')
-        foreach($key in $change.Keys){if($key -ceq 'drop'){$rule.Remove($change[$key])}else{$rule[$key]=$change[$key]}}
-        [IO.File]::WriteAllText((Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')),($rule|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+        foreach($key in @($change.Keys|Where-Object {$_ -cne 'raw'})){if($key -ceq 'drop'){$rule.Remove($change[$key])}else{$rule[$key]=$change[$key]}}
+        $text=$rule|ConvertTo-Json -Depth 8 -Compress
+        if($change.raw){$text=$text.Replace('"schemaVersion":1',$change.raw)}
+        [IO.File]::WriteAllText((Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')),$text,[Text.UTF8Encoding]::new($false))
     }
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionSecond.exe' 'second') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $logged=Read-GovernorRecords
-    $record=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 4})[-1]
+    $record=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 8})[-1]
     $failures=@($record.failures|ForEach-Object {[string]$_.reason+' '+$_.count}|Sort-Object)
     Note 'ruleVersionReasons' ([ordered]@{failures=$failures;log=$logged.text})
     Assert ((@($failures|ForEach-Object {$_.Split(' ')[0]}) -join ',') -ceq 'IncompleteRule,UnsupportedVersion') 'A saved rule from another version and a saved rule with no name are logged with different reason codes'
-    Assert (($failures -join ',') -ceq 'IncompleteRule 1,UnsupportedVersion 3') 'Each reason a saved rule was skipped for is logged with how many rules it covers'
+    Assert (($failures -join ',') -ceq 'IncompleteRule 1,UnsupportedVersion 7') 'Each reason a saved rule was skipped for is logged with how many rules it covers'
     Assert-GovernorLogSafe $logged @($script:policyParent,'Version rule')
 }
 
@@ -414,6 +416,11 @@ function Test-ScenarioGovernorLogLeakCheck {
         codeInFreeField=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"win32Error":32,"count":1,"message":"IOException"}]}')) @('IOException'))
         codeInOtherSet=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"EmptyDocument","hResult":-2147024864,"count":1}]}')) @('EmptyDocument'))
         userInFreeField=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"note":'+(ConvertTo-Json $env:USERNAME)+'}')) @())
+        nestedField=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"note":{"exception":"IOException"}}')) @('IOException'))
+        codeOfOtherKind=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"win32Error":32,"reason":"NoSnapshot","count":1}]}')) @('NoSnapshot'))
+        reasonOutOfPlace=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"reason":"EmptyDocument"}')) @('EmptyDocument'))
+        createdOutOfPlace=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"created":"4711"}')) @('4711'))
+        createdInPlace=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Checked a matching process: {"processId":1,"created":"4711","check":2,"firstCheck":1,"firstCheckStarted":1,"beforeFirstCheckStarted":0,"applied":["cpuPriority"],"refused":{"ioPriority":{"attempt":1,"scheduled":0,"due":1}},"started":0,"processorSeconds":0}')) @('4711','cpuPriority','ioPriority','attempt'))
         userInCodeField=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"reason":'+(ConvertTo-Json $env:USERNAME)+',"count":1}]}')) @())
     }
     [IO.File]::Delete($log)
@@ -423,6 +430,8 @@ function Test-ScenarioGovernorLogLeakCheck {
     Assert ($results.pathLeak -eq $false -and $results.messageLeak -eq $false -and $results.escapedLeak -eq $false) 'A path, an exception message or an escaped name planted in a record is reported as a leak'
     Assert ($results.codeInFreeField -eq $false -and $results.codeInOtherSet -eq $false) 'A private name equal to a fixed code is reported as a leak in a free field or in a field whose own set does not hold it'
     Assert ($results.userInFreeField -eq $false -and $results.userInCodeField -eq $false) 'The bare Windows user name is reported as a leak in any field'
+    Assert ($results.nestedField -eq $false -and $results.codeOfOtherKind -eq $false -and $results.reasonOutOfPlace -eq $false -and $results.createdOutOfPlace -eq $false) 'A fixed field name or code is exempt only at its own place in its own record kind, at any depth'
+    Assert ($results.createdInPlace -eq $true) 'A process start time, a control name or a refusal field in a checked-process record is not reported as a leak'
 }
 
 function Test-ScenarioRuleFileDamagedThenLocked {

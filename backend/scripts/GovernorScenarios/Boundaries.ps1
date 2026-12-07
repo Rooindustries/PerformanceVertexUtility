@@ -59,30 +59,33 @@ function Test-ScenarioPrivilegeNotRestored {
     $request=Join-Path $script:policyRoot 'privilege-restore-fail.request'
     $script:cleanups.Add({Remove-Item -LiteralPath $request -Force -ErrorAction SilentlyContinue}.GetNewClosure())
     $other=Copy-Probe 'RooIndustriesGovernorPrivilegeOther.exe' 'privilegeOther'
-    $stuck=New-Rule $path @{cpuPriority='AboveNormal'} 'Privilege rule' 'filename'
-    $stuck.ruleId='00000000'+$stuck.ruleId.Substring(8)
-    $unrelated=New-Rule $other @{cpuPriority='AboveNormal'} 'Privilege other rule'
-    $unrelated.ruleId='ffffffff'+$unrelated.ruleId.Substring(8)
-    foreach($rule in @($stuck,$unrelated)){Save-Rule $rule|Out-Null}
+    foreach($rule in @((New-Rule $path @{cpuPriority='AboveNormal'} 'Privilege rule' 'filename'),(New-Rule $other @{cpuPriority='AboveNormal'} 'Privilege other rule'))){Save-Rule $rule|Out-Null}
     [IO.File]::WriteAllText($request,'')
     $system=Start-SystemProcess $path '900'
     Worker 'Sync'|Out-Null
     $kind='A governor check failed and will be retried'
-    $logged=Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored'}).Count -gt 0} 30 500
+    $stuck={param($Read) @(Get-GovernorRecords $Read $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored'})}
+    $logged=Wait-Until {(& $stuck (Read-GovernorRecords)).Count -gt 0} 30 500
+    $lookups=(Get-Heartbeat).diagnostics.ownerLookups
     $held=[Diagnostics.Stopwatch]::StartNew()
     $enforced=Wait-Field (Start-Probe $other) 'cpuPriority' 'AboveNormal' 10
-    while($held.Elapsed.TotalSeconds -lt 6){Start-Sleep -Milliseconds 250}
-    $stuckRecords=@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored'}).Count
+    while($held.Elapsed.TotalSeconds -lt 8){Start-Sleep -Milliseconds 250}
+    $retried=(Get-Heartbeat).diagnostics.ownerLookups-$lookups
+    $state=Get-GovernorState
+    $heldKinds=@($state.issues|Where-Object {$_.processId -eq $system.Id}|ForEach-Object {[string]$_.kind})
+    $stuckRecords=(& $stuck (Read-GovernorRecords)).Count
     Remove-Item -LiteralPath $request -Force
     $recovered=Wait-Until {@((Get-GovernorState).issues|Where-Object {$_.processId -eq $system.Id -and $_.kind -eq 'otherAccount'}).Count -gt 0} 30 500
     [IO.File]::WriteAllText($request,'')
     Start-SystemProcess (Copy-Probe 'RooIndustriesGovernorPrivilege.exe' 'privilegeAgain') '900'|Out-Null
-    $relogged=Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored'}).Count -gt $stuckRecords} 30 500
+    $relogged=Wait-Until {(& $stuck (Read-GovernorRecords)).Count -gt $stuckRecords} 30 500
     Remove-Item -LiteralPath $request -Force
     $read=Read-GovernorRecords
-    Note 'privilegeNotRestored' ([ordered]@{records=@(Get-GovernorRecords $read $kind|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5});recovered=$recovered;enforced=($null -ne $enforced);stuckRecords=$stuckRecords})
-    Assert ($null -ne $logged -and @(Get-GovernorRecords $read $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored' -and $_.failure.exception -ceq 'Win32Exception' -and $null -ne $_.failure.win32Error}).Count -gt 0) 'A privilege the governor could not return to its previous state is logged as a failed check with its own reason'
-    Assert ($null -ne $enforced) 'While a privilege stays stuck, the governor keeps applying rules to other apps'
+    Note 'privilegeNotRestored' ([ordered]@{records=@(Get-GovernorRecords $read $kind|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5});recovered=$recovered;enforced=($null -ne $enforced);errors=@($state.errors);retried=$retried;heldKinds=$heldKinds;stuckRecords=$stuckRecords})
+    Assert ($null -ne $logged -and @(& $stuck $read|Where-Object {$_.failure.exception -ceq 'Win32Exception' -and $null -ne $_.failure.win32Error}).Count -gt 0) 'A privilege the governor could not return to its previous state is logged as a failed check with its own reason'
+    Assert (@(& $stuck $read|Where-Object {$_.retrySeconds -ne 1}).Count -eq 0) 'A stuck privilege is logged with the delay the governor waits before it checks that app again'
+    Assert ($retried -ge 2 -and $heldKinds -notcontains 'otherAccount') 'While a privilege stays stuck, every retry for that app fails again and the app is not reported as recovered'
+    Assert ($null -ne $enforced -and @($state.errors).Count -eq 0) 'While a privilege stays stuck, the governor keeps applying rules to other apps and no check fails as a whole'
     Assert ($stuckRecords -eq 1) 'A privilege that stays stuck over several checks is logged once'
     Assert ($null -ne $recovered) 'Once the privilege can be returned again, the governor reports the other account''s app as before'
     Assert ($null -ne $relogged) 'A privilege that gets stuck again after it was returned is logged again'

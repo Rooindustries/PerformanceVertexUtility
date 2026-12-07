@@ -19,7 +19,7 @@ public static class ProcessPolicyAdoption
             foreach (var path in Directory.GetFiles(store.RulesDirectory, "*.json").Order(StringComparer.OrdinalIgnoreCase))
             {
                 SavedProcessRule rule;
-                try { rule = OperationFiles.Read<SavedProcessRule>(path); }
+                try { rule = OperationFiles.Read<SavedProcessRule>(path, null, 1); }
                 catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { continue; }
                 if (!FromOtherName(rule.Owner, current)) continue;
                 OperationFiles.Write(path, rule with { Owner = current, Revision = Guid.NewGuid().ToString("N") });
@@ -43,7 +43,7 @@ public static class ProcessPolicyAdoption
         if (!Directory.Exists(store.RulesDirectory)) return false;
         foreach (var path in Directory.GetFiles(store.RulesDirectory, "*.json"))
         {
-            try { if (FromOtherName(OperationFiles.Read<SavedProcessRule>(path).Owner, current)) return true; }
+            try { if (FromOtherName(OperationFiles.Read<SavedProcessRule>(path, null, 1).Owner, current)) return true; }
             catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { }
         }
         return false;

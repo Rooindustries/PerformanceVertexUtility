@@ -11,6 +11,7 @@ sealed class PrivilegeScope : IDisposable
     private readonly SafeFileHandle _token;
     private readonly List<TokenPrivileges> _previous = [];
     private bool _disposed;
+    private static readonly Dictionary<Luid, TokenPrivileges> Stuck = [];
     internal static Func<bool>? SimulateRestoreFailure;
     internal static Func<bool>? SimulateDisableFailure;
     public static PrivilegeScope FilePolicy() => new("File permission recovery", "SeBackupPrivilege", "SeRestorePrivilege");
@@ -26,7 +27,7 @@ sealed class PrivilegeScope : IDisposable
                 var request = new TokenPrivileges { Count = 1, Luid = luid, Attributes = 2 };
                 if (!AdjustTokenPrivileges(_token, false, ref request, Marshal.SizeOf<TokenPrivileges>(), out var previous, out _)) throw Error("AdjustTokenPrivileges(" + name + ")");
                 if (Marshal.GetLastWin32Error() == 1300) throw new Win32Exception(1300, operation + " requires an administrator token with " + name + ".");
-                _previous.Add(previous);
+                _previous.Add(previous.Count == 0 && Stuck.TryGetValue(luid, out var original) ? original : previous);
             }
         }
         catch (Exception error)
@@ -54,9 +55,14 @@ sealed class PrivilegeScope : IDisposable
                 {
                     var value = saved;
                     if (value.Count == 0) continue;
-                    if (SimulateRestoreFailure?.Invoke() != true && RestoreTokenPrivileges(_token, false, ref value, 0, IntPtr.Zero, IntPtr.Zero)) continue;
                     var disable = new TokenPrivileges { Count = 1, Luid = value.Luid, Attributes = 0 };
-                    if (SimulateDisableFailure?.Invoke() == true || !RestoreTokenPrivileges(_token, false, ref disable, 0, IntPtr.Zero, IntPtr.Zero)) stuck ??= Error("AdjustTokenPrivileges(disable)").WithReason(GovernorReason.PrivilegeNotRestored);
+                    if (SimulateRestoreFailure?.Invoke() != true && RestoreTokenPrivileges(_token, false, ref value, 0, IntPtr.Zero, IntPtr.Zero) ||
+                        SimulateDisableFailure?.Invoke() != true && RestoreTokenPrivileges(_token, false, ref disable, 0, IntPtr.Zero, IntPtr.Zero)) Stuck.Remove(value.Luid);
+                    else
+                    {
+                        stuck ??= Error("AdjustTokenPrivileges(disable)").WithReason(GovernorReason.PrivilegeNotRestored);
+                        Stuck[value.Luid] = value;
+                    }
                 }
             }
         }
