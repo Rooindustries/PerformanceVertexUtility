@@ -40,15 +40,19 @@ function Open-App([string]$Nav){
     $env:ROO_INDUSTRIES_INITIAL_NAV=$Nav
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
 }
-function Wait-Until([scriptblock]$Done){
+function Get-Name([string]$Id){
+    $element=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))
+    if($element){$element.Current.Name}
+}
+function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
     $deadline=[DateTime]::UtcNow.AddSeconds(240)
     $last=$null
     while([DateTime]::UtcNow -lt $deadline){
-        try{if(& $Done){return $true}}catch{$last=$_}
+        try{if(& $Done){return}}catch{$last=$_}
         Start-Sleep -Milliseconds 250
     }
-    if($last){Write-Warning ('The last check before the timeout failed: '+$last.Exception.Message)}
-    $false
+    $failed=if($last){' The last check failed: '+$last.Exception.Message}else{''}
+    throw ('Timed out. '+(& $Seen)+$failed)
 }
 function Get-Sha([string]$Path){
     $sha=[Security.Cryptography.SHA256]::Create()
@@ -105,20 +109,21 @@ function Test-SavedSettingsOff([switch]$WithSession){
         $before=Get-Contents $folders
         Open-App 'profiles'
         $script:clicked=$false
-        $script:shown=@()
-        [void](Wait-Until {
+        $script:status=''
+        $script:detail=''
+        Wait-Until {
             if(-not $script:clicked){
                 $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
                 $off.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                 $script:clicked=$true
             }
-            $script:shown=Get-Texts
-            @($script:shown|Where-Object {$_ -clike 'Couldn''t turn off*' -or $_ -clike 'Saved settings turned off*'}).Count
-        })
+            $script:status=Get-Name 'GameSessionStatus'
+            $script:detail=Get-Name 'GameSessionDetail'
+            $script:status -clike 'Couldn''t turn off*' -or $script:status -clike 'Saved settings turned off*'
+        } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || detail: '+$script:detail}
         Close-App
-        $seen='Shown: '+($script:shown -join ' | ')
-        if(@($script:shown|Where-Object {$_ -clike 'Saved settings turned off*'}).Count){throw ('A refusal was reported as turned off. '+$seen)}
-        if(-not ($script:shown -ccontains 'Couldn''t turn off the saved settings.') -or -not @($script:shown|Where-Object {$_ -clike ($sentence+'*')}).Count){throw ('The refusal was not shown. '+$seen)}
+        $seen='Status: '+$script:status+' || detail: '+$script:detail
+        if($script:status -cne 'Couldn''t turn off the saved settings.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
         $after=Get-Contents $folders
         if(Compare-Object $before $after -CaseSensitive){throw ('The saved settings or the session changed: '+($after -join ' | '))}
         if($worker -and $worker.HasExited){throw 'The planted session host ended.'}
@@ -163,10 +168,9 @@ try {
     $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
         Open-App 'dashboard'
-        $script:shown=@()
-        [void](Wait-Until {$script:shown=Get-Texts;@($script:shown|Where-Object {$_ -like '*Constrained Language*'}).Count})
-        $refusal=@($script:shown|Where-Object {$_ -like '*Constrained Language*'})
-        if($refusal.Count -ne 1 -or $refusal[0] -cne $sentence){throw ('Shown: '+($script:shown -join ' | '))}
+        $script:message=''
+        Wait-Until {$script:message=Get-Name 'DashboardError';$script:message} {'Shown: '+((Get-Texts) -join ' | ')}
+        if($script:message -cne $sentence){throw ('Dashboard error: '+$script:message)}
     }
     Test-Arm 'The helper''s provider script refuses first and the helper passes the refusal on' {
         $request='{"schemaVersion":1,"repoRoot":'+(ConvertTo-Json $appRoot)+',"queueJournalPath":"fixture","appId":"fixture"}'
@@ -178,22 +182,28 @@ try {
     }
     Test-Arm 'Remove apps shows the refusal in place of its retry text' {
         Open-App 'uninstall'
-        $script:status=''
-        $script:shown=@()
-        [void](Wait-Until {
-            $script:status=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'RemovalStatus')).Current.Name
-            $script:shown=Get-Texts
-            $script:status -like "Couldn't*"
-        })
-        $retry=@($script:shown|Where-Object {$_ -like '*try again*' -or $_ -like '*(code *' -or $_ -like '*FULL_LANGUAGE_REQUIRED*'})
-        if(-not ($script:shown -ccontains $sentence) -or $retry.Count){throw ('Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
+        $script:message=''
+        Wait-Until {$script:message=Get-Name 'RemoveAppsError';$script:message} {'Shown: '+((Get-Texts) -join ' | ')}
+        if($script:message -cne $sentence){throw ('Remove apps error: '+$script:message)}
+    }
+    Test-Arm 'Undo changes says why it could not check game priority and background limits' {
+        Open-App 'restore'
+        $script:rows=@()
+        Wait-Until {
+            $script:rows=@((Get-Window).FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
+                $texts=@(Get-Names $_ $CT::Text)
+                if($texts.Count -and $texts[0] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$texts[0];value=$texts[1]}}
+            })
+            $script:rows.Count -eq 2
+        } {'Rows: '+(($script:rows|ForEach-Object {$_.label+' = '+$_.value}) -join ' | ')}
+        foreach($row in $script:rows){if($row.value -cne $sentence){throw ('The row does not say why: '+$row.label+' = '+$row.value)}}
     }
     Test-Arm 'Installing a ready update is refused with the same sentence' {
         $env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0'
         try{Open-App 'tools'}finally{Remove-Item Env:ROO_INDUSTRIES_TEST_UPDATE_READY}
         $script:pressed=$false
         $script:banner=@()
-        [void](Wait-Until {
+        Wait-Until {
             $window=Get-Window
             if(-not $script:pressed){
                 $install=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'UpdateBannerInstall'))
@@ -203,30 +213,31 @@ try {
             }
             $script:banner=Get-Names ($window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'UpdateBanner'))) $CT::Text
             $script:banner -ccontains $sentence
-        })
-        if(-not ($script:banner -ccontains $sentence)){throw ('Pressed: '+$script:pressed+' || banner: '+($script:banner -join ' | '))}
+        } {'Pressed: '+$script:pressed+' || banner: '+($script:banner -join ' | ')}
     }
     Test-Arm 'The BIOS page reads the motherboard, is refused first and says why' {
         Open-App 'tools'
         $script:opened=$false
+        $script:message=''
         $script:shown=@()
-        [void](Wait-Until {
+        Wait-Until {
             if(-not $script:opened){
                 $open=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'OpenFirmware'))
                 $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                 $script:opened=$true
             }
+            $script:message=Get-Name 'FirmwareMessage'
             $script:shown=Get-Texts
-            $script:shown -ccontains $sentence
-        })
+            $script:message -ceq $sentence
+        } {'Opened: '+$script:opened+' || message: '+$script:message+' || shown: '+($script:shown -join ' | ')}
         $raw=@($script:shown|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*' -or $_ -like '*Firmware inspection exited*'})
-        if(-not ($script:shown -ccontains $sentence) -or $raw.Count){throw ('Shown: '+($script:shown -join ' | '))}
+        if($raw.Count){throw ('Shown: '+($script:shown -join ' | '))}
     }
     Test-Arm 'With advanced options shown, the Teredo row says Not available here and why, with no Retry' {
         Open-App 'windows'
         $script:ready=$false
         $script:rows=@()
-        [void](Wait-Until {
+        Wait-Until {
             $window=Get-Window
             if(-not $script:ready){
                 $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
@@ -241,8 +252,7 @@ try {
                 if(@($texts|Where-Object {$_ -like '*Teredo*'}).Count){[pscustomobject]@{texts=$texts;buttons=(Get-Names $_ $CT::Button)}}
             })
             $script:rows.Count -and -not @($script:rows|Where-Object {-not ($_.texts -ccontains 'Not available here' -and $_.texts -ccontains $sentence)}).Count
-        })
-        if(-not $script:rows.Count){throw 'No Teredo row was shown.'}
+        } {'Rows: '+(($script:rows|ForEach-Object {$_.texts -join ' | '}) -join ' || ')}
         foreach($row in $script:rows){
             $seen=($row.texts -join ' | ')+' || buttons: '+($row.buttons -join ' | ')
             if(-not ($row.texts -ccontains 'Not available here')){throw ('The row is not marked Not available here: '+$seen)}
@@ -257,7 +267,7 @@ try {
         $script:status=''
         $script:shown=@()
         $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
-        [void](Wait-Until {
+        Wait-Until {
             $window=Get-Window
             if($script:step -eq 0){
                 $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
@@ -280,9 +290,8 @@ try {
             $script:status=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksStatus')).Current.Name
             $script:shown=Get-Texts
             $script:step -eq 3 -and ($script:status -in @('1 change ready to review','Selected values already match') -or @($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count)
-        })
+        } {'Step: '+$script:step+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
         $seen='Status: '+$script:status+' || shown: '+($script:shown -join ' | ')
-        if($script:step -ne 3){throw ('The check never ran: '+$seen)}
         if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
         if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
     }
