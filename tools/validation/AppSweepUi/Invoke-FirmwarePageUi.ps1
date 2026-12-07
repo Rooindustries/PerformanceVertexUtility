@@ -175,7 +175,7 @@ function Wait-Load {
     Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load settings' 60)
 }
 function Wait-Written {
-    [void](Wait-For { @(Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\journal.json') -ErrorAction SilentlyContinue | Where-Object { (Read-SharedText $_.FullName ([Text.Encoding]::Default) | ConvertFrom-Json).status -ne 'importing' }).Count } 'the fixture write to finish')
+    [void](Wait-For { @(Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\journal.json') -ErrorAction SilentlyContinue | Where-Object { (Read-SharedContent $_.FullName | ConvertFrom-Json).status -ne 'importing' }).Count } 'the fixture write to finish')
 }
 function Get-Calls([string]$Kind) {
     $log = Join-Path $package 'calls.log'

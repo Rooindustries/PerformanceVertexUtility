@@ -133,7 +133,7 @@ function Wait-PolicySessionChanged {
                 Select-Object -First 1
             if ($sessionFile) {
                 try {
-                    $sessionState = Read-SharedText $sessionFile.FullName ([Text.Encoding]::Default) | ConvertFrom-Json
+                    $sessionState = Read-SharedContent $sessionFile.FullName | ConvertFrom-Json
                     $match = @($sessionState.changedItems | Where-Object { $_.processId -eq $ProcessId }) | Select-Object -First 1
                     if ($match) { return $true }
                 } catch { }

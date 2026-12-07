@@ -129,7 +129,7 @@ try {
         if($live.Count -ne 1){return $false}
         $liveProcess=[Diagnostics.Process]::GetProcessById($live[0].ProcessId)
         try{$script:pausedHost=ProcessIdentity $liveProcess}finally{$liveProcess.Dispose()}
-        $script:interruption=@{stage=$stages[0].FullName;journal=(Read-SharedText (Join-Path $stages[0].FullName '.migrating') ([Text.Encoding]::Default)|ConvertFrom-Json);suspended=$suspendedRecord;ownedWorkerCount=$copyWorkers.Count;statusDuringCopy=$during;taskState=[string](Get-ScheduledTask -TaskName $taskName).State;host=$script:pausedHost;sourceExists=(Test-Path -LiteralPath $data);payload=@($payload.Keys|Sort-Object|ForEach-Object {@{path=$_;originalHash=(Get-FileHash -LiteralPath (Join-Path $data $_)).Hash;stageHash=(Get-FileHash -LiteralPath (Join-Path $stages[0].FullName $_)).Hash}})}
+        $script:interruption=@{stage=$stages[0].FullName;journal=(Read-SharedContent (Join-Path $stages[0].FullName '.migrating')|ConvertFrom-Json);suspended=$suspendedRecord;ownedWorkerCount=$copyWorkers.Count;statusDuringCopy=$during;taskState=[string](Get-ScheduledTask -TaskName $taskName).State;host=$script:pausedHost;sourceExists=(Test-Path -LiteralPath $data);payload=@($payload.Keys|Sort-Object|ForEach-Object {@{path=$_;originalHash=(Get-FileHash -LiteralPath (Join-Path $data $_)).Hash;stageHash=(Get-FileHash -LiteralPath (Join-Path $stages[0].FullName $_)).Hash}})}
         return $true
     } 10
     Assert $observed 'Resume reached actual policy-secure copied migration with source, journal and disabled recorded task'

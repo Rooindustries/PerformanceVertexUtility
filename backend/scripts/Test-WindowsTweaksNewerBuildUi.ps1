@@ -2,6 +2,7 @@ param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[int]$Build=0)
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\SharedRead.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
@@ -74,7 +75,7 @@ function Invoke-Host([string]$Command,[hashtable]$Request){
     if($LASTEXITCODE -ne 0){throw ('Host '+$Command+' failed: '+($output -join ' '))}
 }
 function Read-FixtureValue([string]$KeySuffix,[string]$Name){
-    $document=Read-RooIndustriesSharedText $fixture|ConvertFrom-Json
+    $document=Read-SharedContent $fixture ([Text.Encoding]::UTF8)|ConvertFrom-Json
     foreach($key in $document.keys.PSObject.Properties){
         if(-not $key.Value.nativeKey.EndsWith($KeySuffix,[StringComparison]::OrdinalIgnoreCase)){continue}
         $value=$key.Value.values.PSObject.Properties[$Name.ToUpperInvariant()]

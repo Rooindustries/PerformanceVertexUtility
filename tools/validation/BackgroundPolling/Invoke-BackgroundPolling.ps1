@@ -89,7 +89,7 @@ function ReactivateOnce([string]$name) {
 try {
     if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run from an elevated interactive session.' }
     $lease = 'C:\RooBuild\host-lease.json'
-    $leaseHolder = if (Test-Path -LiteralPath $lease) { Read-SharedText $lease ([Text.Encoding]::Default) | ConvertFrom-Json }
+    $leaseHolder = if (Test-Path -LiteralPath $lease) { Read-SharedContent $lease | ConvertFrom-Json }
     if ($LeaseFrame -and $leaseHolder.frameId -cne $LeaseFrame) { throw ('The test PC lease is not held by frame ' + $LeaseFrame + '.') }
     if ($leaseHolder.runRoot -and $leaseHolder.frameId -cne $LeaseFrame -and (Test-Path -LiteralPath $leaseHolder.runRoot)) { throw ('BUSY: the test PC is leased by frame ' + $leaseHolder.frameId + '; retry later.') }
     Assert-NoUnownedAppProcess
@@ -188,7 +188,7 @@ try {
         $from = $script:settled
         Stop-OwnedProcess $launcherReceipt
         WaitFor { -not @(Get-Process RooIndustries.SessionHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Source, [StringComparison]::OrdinalIgnoreCase) }).Count } 30 'session host exit' | Out-Null
-        $ended = Read-SharedText (Join-Path $sessionRoot 'session.json') ([Text.Encoding]::Default) | ConvertFrom-Json
+        $ended = Read-SharedContent (Join-Path $sessionRoot 'session.json') | ConvertFrom-Json
         Start-Sleep -Seconds 5
         $beforeReturn = (ById 'GameSessionStatus').Current.Name
         $expected = if ($ended.status -in 'stopped', 'stoppedWithErrors') { 'Stopped*' } else { 'Recovery required*' }
@@ -221,7 +221,7 @@ try {
         $sessionCleanup = [Collections.Generic.List[object]]::new()
         foreach ($operation in @(Get-ChildItem -LiteralPath $operations -Directory -Filter 'game-session-*' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notin $existingOperations })) {
             $preview = Join-Path $operation.FullName 'preview.json'
-            if (-not (Test-Path -LiteralPath $preview) -or (Read-SharedText $preview ([Text.Encoding]::Default) | ConvertFrom-Json).gamePath -ine $gamePath) { continue }
+            if (-not (Test-Path -LiteralPath $preview) -or (Read-SharedContent $preview | ConvertFrom-Json).gamePath -ine $gamePath) { continue }
             $stopExit = 0; $stop = @()
             if (Test-Path -LiteralPath (Join-Path $operation.FullName 'session')) {
                 $stop = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Source 'backend\scripts\Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot (Join-Path $operation.FullName 'session') -ConfirmApply 2>&1 | ForEach-Object { [string]$_ })
