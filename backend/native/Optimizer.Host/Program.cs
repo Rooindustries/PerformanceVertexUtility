@@ -20,6 +20,11 @@ try
         Environment.ExitCode = problem is null ? 0 : 1;
         return;
     }
+    if (args is ["--account-sid", var account])
+    {
+        Console.Out.Write(new System.Security.Principal.NTAccount(account).Translate(typeof(System.Security.Principal.SecurityIdentifier)).Value);
+        return;
+    }
     if (args.Length < 2) throw new ArgumentException("Provide an action and request JSON path.");
     var action = args[0];
     var fromInput = args[1] == "-";
