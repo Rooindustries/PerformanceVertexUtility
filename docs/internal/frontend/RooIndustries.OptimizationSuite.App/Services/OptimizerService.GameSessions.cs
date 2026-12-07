@@ -11,7 +11,7 @@ using RooIndustries.Optimizer;
 namespace RooIndustries.OptimizationSuite.Services;
 
 public sealed record GameSessionReview(ProtectedSessionPreview Plan, string PreviewPath, string Hash, string SessionRoot);
-public sealed record GameSessionOperation(string SessionRoot, string TaskName, ProtectedSessionStatus Worker);
+public sealed record GameSessionOperation(string SessionRoot, string TaskName, ProtectedSessionStatus Worker, string? StartToken = null);
 public sealed record GameSessionEntry(string SessionRoot, ProtectedSessionStatus Worker, string? ProfileId = null)
 {
     public override string ToString() => (Worker.State is { } state
@@ -98,6 +98,9 @@ public sealed partial class OptimizerService
         => GameSessionActionAsync("Affinity", sessionRoot, [("-AffinityMask", affinityMask)]);
 
     private async Task<ProtectedSessionStatus> GameSessionActionAsync(string action, string sessionRoot, (string Name, object Value)[]? arguments = null)
+        => (await GameSessionOperationAsync(action, sessionRoot, arguments).ConfigureAwait(false)).Worker;
+
+    private async Task<GameSessionOperation> GameSessionOperationAsync(string action, string sessionRoot, (string Name, object Value)[]? arguments = null)
     {
         ValidateGameSessionRoot(sessionRoot);
         arguments = [("-Action", action), ("-SessionRoot", sessionRoot), .. arguments ?? []];
@@ -107,7 +110,7 @@ public sealed partial class OptimizerService
         if (result.Status != "completed" || operation.Worker is null || string.IsNullOrWhiteSpace(operation.SessionRoot) ||
             !string.Equals(Path.GetFullPath(operation.SessionRoot), Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The game session could not be confirmed. Check Undo changes before trying again.");
-        return operation.Worker;
+        return operation;
     }
 
     private void ValidateGameSessionRoot(string sessionRoot)

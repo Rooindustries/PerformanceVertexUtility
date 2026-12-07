@@ -423,25 +423,30 @@ public sealed class ProtectedSessions
         }
     }
 
-    public static bool RemoveRestored(string root)
+    public static (bool Removed, string? Note) RemoveRestored(string root, string startToken)
     {
         root = Path.GetFullPath(root);
-        if (!Directory.Exists(root)) return true;
+        if (!Directory.Exists(root)) return (true, null);
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(root, "worker")); }
-        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
+        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return (false, null); }
         using (lease)
         {
-            if (!File.Exists(StatePath(root))) return false;
+            var own = StartToken(RequestPath(root));
+            var same = startToken.Length > 0
+                ? own is { Length: > 0 } ? own == startToken : File.Exists(OwnerPath(root, startToken))
+                : (own == "" || !File.Exists(RequestPath(root))) && !Directory.EnumerateFiles(root, "folder-owner.*").Any();
+            if (!same) return (false, "A newer start replaced this session before it could be removed, so it was kept.");
+            if (!File.Exists(StatePath(root))) return (false, null);
             var state = ReadState(root);
-            if (!IsRestored(state) || Alive(state.Host)) return false;
-            if (ScheduledTasks.Registered(StartTaskName(root)) is not false || ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false) return false;
+            if (!IsRestored(state) || Alive(state.Host)) return (false, null);
+            if (ScheduledTasks.Registered(StartTaskName(root)) is not false || ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false) return (false, null);
             var files = Directory.EnumerateFileSystemEntries(root).Where(path => !Path.GetFileName(path).Equals("worker.lock", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (files.Any(Directory.Exists)) return false;
+            if (files.Any(Directory.Exists)) return (false, null);
             foreach (var path in files) File.Delete(path);
             NativeFiles.DeleteHandle(lease.SafeFileHandle);
             Directory.Delete(root);
-            return true;
+            return (true, null);
         }
     }
 

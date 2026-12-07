@@ -356,4 +356,4 @@ if($Action -eq 'Recover'){
     if($status.state){Invoke-Core 'protected-session-recover' @{operationId=$status.state.preview.operationId;acceptEarlierVersion=[bool]$AcceptEarlierVersion}|Out-Null}
     if($task -and (Test-Restored (Invoke-Core 'protected-session-status'))){Remove-StartTask $SessionRoot (Get-TaskToken $task)|Out-Null}
 }
-@{schemaVersion=1;status='completed';data=@{sessionRoot=$SessionRoot;taskName=$taskName;worker=(Invoke-Core 'protected-session-status')}}|ConvertTo-Json -Depth 40
+@{schemaVersion=1;status='completed';data=@{sessionRoot=$SessionRoot;taskName=$taskName;startToken=$(if($Action -eq 'Recover'){[string]$seen.startToken});worker=(Invoke-Core 'protected-session-status')}}|ConvertTo-Json -Depth 40

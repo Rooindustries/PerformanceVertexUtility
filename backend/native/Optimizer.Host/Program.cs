@@ -172,7 +172,10 @@ try
         case "protected-session-remove-restored":
             RequireConfirmation(request);
             using (OperationsFolder.LeaseContaining(Require(request.SessionRoot, "session directory")))
-                data = new { removed = ProtectedSessions.RemoveRestored(Require(request.SessionRoot, "session directory")) };
+            {
+                var (removed, note) = ProtectedSessions.RemoveRestored(Require(request.SessionRoot, "session directory"), request.StartToken ?? "");
+                data = new { removed, note };
+            }
             break;
         case "protected-session-stop":
         case "protected-session-affinity":

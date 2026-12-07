@@ -286,8 +286,11 @@ public sealed partial class OptimizerService
         foreach (var old in sessions.Where(session => session.ProfileId == id && GameSessionDisplay.Restored(session.Worker)).Skip(2))
             try
             {
-                if (!GameSessionDisplay.Restored(await RecoverGameSessionAsync(old.SessionRoot).ConfigureAwait(false)) ||
-                    !(await RunCoreAsync<JsonElement>("protected-session-remove-restored", new() { ["sessionRoot"] = old.SessionRoot, ["confirm"] = true }).ConfigureAwait(false)).GetProperty("removed").GetBoolean()) continue;
+                var recovered = await GameSessionOperationAsync("Recover", old.SessionRoot).ConfigureAwait(false);
+                if (!GameSessionDisplay.Restored(recovered.Worker)) continue;
+                var removal = await RunCoreAsync<JsonElement>("protected-session-remove-restored", new() { ["sessionRoot"] = old.SessionRoot, ["startToken"] = recovered.StartToken ?? "", ["confirm"] = true }).ConfigureAwait(false);
+                if (removal.TryGetProperty("note", out var note) && note.GetString() is { } kept) AppLog.Write("profiles", kept);
+                if (!removal.GetProperty("removed").GetBoolean()) continue;
                 var parent = Path.GetDirectoryName(old.SessionRoot)!;
                 File.Delete(Path.Combine(parent, "preview.json"));
                 File.Delete(Path.Combine(parent, ProfileMarker));
