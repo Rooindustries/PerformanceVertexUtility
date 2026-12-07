@@ -38,6 +38,13 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
     }
 }
 
+function Read-RecordedTimes([string]$Path){
+    if($null -eq (Wait-Until {[IO.File]::ReadAllText($Path) -match '^\d+( \d+)*$'} 60 20)){throw ('No recorded times in '+$Path)}
+    return @([IO.File]::ReadAllText($Path) -split ' '|ForEach-Object {[int64]$_})
+}
+
+function Get-RecordedMilliseconds([int64]$From,[int64]$To){return [Math]::Round(($To-$From)*1000.0/[Diagnostics.Stopwatch]::Frequency)}
+
 function Same($Left,$Right){return Test-Exact ($Left|ConvertTo-Json -Depth 8 -Compress) ($Right|ConvertTo-Json -Depth 8 -Compress)}
 
 function Test-SameText($Left,$Right){

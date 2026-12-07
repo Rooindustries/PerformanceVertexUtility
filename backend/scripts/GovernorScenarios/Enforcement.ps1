@@ -11,7 +11,12 @@ function Get-AppliedCheck([Diagnostics.Process]$Process,[string]$Field){
     $log=Join-Path $script:policyRoot 'logs\governor.log'
     $created=$Process.StartTime.ToFileTimeUtc()
     for($try=0;$try -lt 50;$try++){
-        $lines=@(($log+'.1'),$log|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {Get-Content -LiteralPath $_})
+        $lines=foreach($path in ($log+'.1'),$log){
+            try {
+                $stream=[IO.FileStream]::new($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                try {[IO.StreamReader]::new($stream).ReadToEnd() -split "`r?`n"} finally {$stream.Dispose()}
+            } catch {}
+        }
         $found=@($lines|ForEach-Object {if($_ -match '^\S+ Checked a matching process: (\{.*\})$'){$Matches[1]|ConvertFrom-Json}}|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created -and @($_.applied) -contains $Field})
         if($found.Count){return $found[0]}
         Start-Sleep -Milliseconds 100
@@ -165,11 +170,12 @@ function Test-ScenarioSameSizeRuleEdit {
     $rule.controls.cpuPriority='BelowNormal'
     Save-Rule $rule|Out-Null
     [IO.File]::SetLastWriteTimeUtc($file,$stamp)
+    $edited=[Diagnostics.Stopwatch]::GetTimestamp()
     $after=Get-Item -LiteralPath $file
-    $inside=-not (Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-pause.released'))
+    $released=(Read-RecordedTimes (Join-Path $script:policyRoot 'tick-pause.released'))[0]
     $written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))
-    Note 'sameSizeEdit' ([ordered]@{insideCheck=$inside;length=@($before.Length,$after.Length);written=$written})
-    Assert $inside 'The edit finished while the governor was still inside that check'
+    Note 'sameSizeEdit' ([ordered]@{msBeforeCheckEnded=(Get-RecordedMilliseconds $edited $released);length=@($before.Length,$after.Length);written=$written})
+    Assert ($edited -lt $released) 'The edit finished while the governor was still inside that check'
     Assert ($after.Length -eq $before.Length -and $after.LastWriteTimeUtc -eq $before.LastWriteTimeUtc) 'The edit kept the size and write time, as two saves in one clock tick do'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 40)) 'The governor enforces the edited rule after the check ends'
 }
@@ -189,7 +195,10 @@ function Test-ScenarioRuleRestoredDuringRead {
     Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 10 20)) 'The governor read the second version and paused before parsing it'
     $rule.controls.cpuPriority='Idle'
     Save-Rule $rule|Out-Null
-    Assert (-not (Test-Path -LiteralPath (Join-Path $script:policyRoot 'rule-read-pause.released'))) 'A third version was saved while the governor was still paused'
+    $published=(Read-RecordedTimes (Join-Path $script:policyRoot ($rule.ruleId+'.saved')))[1]
+    $released=(Read-RecordedTimes (Join-Path $script:policyRoot 'rule-read-pause.released'))[0]
+    Note 'thirdVersion' ([ordered]@{msBeforePauseEnded=(Get-RecordedMilliseconds $published $released)})
+    Assert ($published -lt $released) 'A third version was saved while the governor was still paused'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'Idle' 40)) 'The governor enforces the third version after the pause'
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$secondHash=([BitConverter]::ToString($sha.ComputeHash($second))).Replace('-','')} finally {$sha.Dispose()}
@@ -349,12 +358,12 @@ function Test-ScenarioPinnedHashCache {
     }
     Note 'pinnedFixtureBaselines' $baselines
     Assert ((Get-WorkerProcess).Id -eq $workerId) 'The same governor keeps its pinned hash cache through all fixture starts'
-    Note 'pinnedApplyingChecks' @($checks|ForEach-Object {if($_){[ordered]@{check=$_.check;firstCheck=$_.firstCheck;msFromSeenToApply=[int64]$_.started-[int64]$_.seen}}})
+    Note 'pinnedApplyingChecks' @($checks|ForEach-Object {if($_){[ordered]@{check=$_.check;firstCheck=$_.firstCheck;msFromSeenToApplied=[int64]$_.finished-[int64]$_.seen}}})
     $null=Wait-Until {(Get-Heartbeat).diagnostics.hashAttempts -ge 3} 10
     $counts=(Get-Heartbeat).diagnostics
     Note 'pinnedHashCounts' ([ordered]@{checks=$counts.hashAttempts;reads=$counts.hashReads})
     Assert ($counts.hashAttempts -eq 3 -and $counts.hashReads -eq 1) 'A pinned 1.5 GB executable is read once and every start is checked against that hash'
-    $prompt=@($checks[1],$checks[2]|Where-Object {$null -ne $_ -and [int64]$_.check -eq [int64]$_.firstCheck -and [int64]$_.started-[int64]$_.seen -lt 800})
+    $prompt=@($checks[1],$checks[2]|Where-Object {$null -ne $_ -and [int64]$_.check -eq [int64]$_.firstCheck -and [int64]$_.finished -ge [int64]$_.seen -and [int64]$_.finished-[int64]$_.seen -lt 800})
     Assert ($prompt.Count -eq 2) 'Later starts get their rule in the check that first sees them, under 0.8 s after it sees them, without reading the 1.5 GB file again'
 }
 

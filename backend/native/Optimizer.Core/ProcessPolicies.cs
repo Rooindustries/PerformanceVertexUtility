@@ -257,14 +257,11 @@ public sealed class ProcessPolicyStore
         using var rootLease = PolicyRootLease.Acquire(Root);
 #if GOVERNOR_TEST_HOOKS
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_SAVE_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 10000));
+        var requested = Stopwatch.GetTimestamp();
 #endif
         using var lease = LockRules();
 #if GOVERNOR_TEST_HOOKS
-        if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LOCKED_PAUSE_MS"), out var held) && held > 0)
-        {
-            Thread.Sleep(Math.Min(held, 10000));
-            File.WriteAllText(Path.Combine(Root, "locked-pause.released"), "");
-        }
+        if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LOCKED_PAUSE_MS"), out var held) && held > 0) Thread.Sleep(Math.Min(held, 10000));
 #endif
         rule = rule with { Revision = Guid.NewGuid().ToString("N") };
         Validate(rule);
@@ -283,6 +280,12 @@ public sealed class ProcessPolicyStore
         }
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
         OperationFiles.Write(Path.Combine(RulesDirectory, rule.RuleId + ".json"), rule);
+#if GOVERNOR_TEST_HOOKS
+        var published = Stopwatch.GetTimestamp();
+        gate?.Dispose();
+        lease.Dispose();
+        File.WriteAllText(Path.Combine(Root, rule.RuleId + ".saved"), requested + " " + published + " " + Stopwatch.GetTimestamp());
+#endif
     }
 
     private FileStream LockRules()
@@ -413,7 +416,7 @@ public sealed class ProcessPolicyStore
         File.Delete(released);
         File.Delete(request);
         Thread.Sleep(Math.Min(pause, 60000));
-        File.WriteAllText(released, "");
+        File.WriteAllText(released, Stopwatch.GetTimestamp().ToString());
     }
 #endif
 
