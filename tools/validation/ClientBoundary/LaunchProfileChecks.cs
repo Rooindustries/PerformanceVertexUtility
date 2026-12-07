@@ -1141,6 +1141,13 @@ static class LaunchProfileChecks
                         "A worker that fails where no governor rules folder exists creates and secures nothing to log its failure in");
                 new ProcessPolicyStore(Path.Combine(root, "process-rules")).Secure();
 
+                var truncated = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
+                var truncatedRequest = Path.Combine(truncated.SessionRoot, "worker-request.json");
+                OperationFiles.WriteBytes(truncatedRequest, Encoding.UTF8.GetBytes("{\"schemaVersion\":1,\"confirm\":tr"));
+                using (var truncatedWorker = Start(workerExe, "run", truncatedRequest)) Check(truncatedWorker.WaitForExit(60000) && truncatedWorker.ExitCode != 0, "A worker given a truncated start request fails");
+                Check(GovernorLogText().Contains("{\"task\":\"" + TaskName(truncated.SessionRoot) + "\",\"type\":\"JsonReaderException\",\"failure\":{\"exception\":\"JsonException\",\"hResult\":-2146233088}}", StringComparison.Ordinal),
+                    "A worker that can't read its truncated start request logs the reader's own failure type and code in the governor's log");
+
                 var absentParent = Path.Combine(operations, "absent-" + Guid.NewGuid().ToString("N")[..8]);
                 var absentSession = Path.Combine(absentParent, "session");
                 var absentHolder = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
@@ -1187,7 +1194,7 @@ static class LaunchProfileChecks
                     XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, holder.SessionRoot, StringComparison.Ordinal)).Save(xml);
                     Check(Schtasks("/Create", "/TN", TaskName(openSession), "/XML", xml).Exit == 0, "The start's sign-in task is registered");
                     Schtasks("/Run", "/TN", TaskName(openSession));
-                    await Logged("{\"task\":\"" + TaskName(openSession) + "\",\"failure\":{\"exception\":\"UnauthorizedAccessException\",\"hResult\":-2147024891,\"win32Error\":5}}", "A worker asked to use a session folder a standard user can change logged nothing in the governor's log.");
+                    await Logged("{\"task\":\"" + TaskName(openSession) + "\",\"type\":\"UnauthorizedAccessException\",\"failure\":{\"exception\":\"UnauthorizedAccessException\",\"hResult\":-2147024891,\"win32Error\":5}}", "A worker asked to use a session folder a standard user can change logged nothing in the governor's log.");
                     Check(Directory.GetFileSystemEntries(openSession).Length == 0, "A worker whose session folder inside the recovery folder a standard user can change writes nothing into it and logs why in the governor's log");
                 }
                 finally

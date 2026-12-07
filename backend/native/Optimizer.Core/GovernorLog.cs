@@ -242,7 +242,7 @@ public static class GovernorLog
                 {
                     using var log = Open(path);
                     if (log is null) return false;
-                    if (log.Length > Limit) Rotate(log, path);
+                    if (log.Length > Limit && Rotated(log, path)) continue;
                     var lead = "";
                     if (log.Length > 0)
                     {
@@ -279,7 +279,7 @@ public static class GovernorLog
         return null;
     }
 
-    private static void Rotate(FileStream log, string path)
+    private static bool Rotated(FileStream log, string path)
     {
 #if GOVERNOR_TEST_HOOKS
         var folder = Path.GetDirectoryName(path)!;
@@ -292,24 +292,23 @@ public static class GovernorLog
 #endif
         try
         {
-            using var archive = NativeFiles.OpenArchive(path + ".1");
-            if (NativeFiles.Info(archive).Links != 1 || !PolicyRootSecurity.AdministratorOnlyEntry(archive, path + ".1", false)) return;
-#if GOVERNOR_TEST_HOOKS
-            var checkedPause = Path.Combine(folder, "rotate-checked.request");
-            if (File.Exists(checkedPause) && int.TryParse(File.ReadAllText(checkedPause), out var checkedHeld) && checkedHeld > 0)
+            using (var archive = NativeFiles.OpenArchive(path + ".1"))
             {
-                File.Delete(checkedPause);
-                File.WriteAllText(Path.Combine(folder, "rotate-checked.signal"), "");
-                Thread.Sleep(Math.Min(checkedHeld, 60000));
-            }
+                if (NativeFiles.Info(archive).Links != 1 || !PolicyRootSecurity.AdministratorOnlyEntry(archive, path + ".1", false)) return false;
+#if GOVERNOR_TEST_HOOKS
+                var checkedPause = Path.Combine(folder, "rotate-checked.request");
+                if (File.Exists(checkedPause) && int.TryParse(File.ReadAllText(checkedPause), out var checkedHeld) && checkedHeld > 0)
+                {
+                    File.Delete(checkedPause);
+                    File.WriteAllText(Path.Combine(folder, "rotate-checked.signal"), "");
+                    Thread.Sleep(Math.Min(checkedHeld, 60000));
+                }
 #endif
-            using var copy = new FileStream(archive, FileAccess.ReadWrite);
-            copy.SetLength(0);
-            log.Position = 0;
-            log.CopyTo(copy);
-            copy.Flush(true);
-            log.SetLength(0);
+                if (!NativeFiles.MarkDeleted(archive)) return false;
+            }
+            using var active = NativeFiles.Reopen(log.SafeFileHandle);
+            return OperationFiles.Rename(active, Path.GetFullPath(path + ".1"), OperationFiles.RenameInfo, 0);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 }

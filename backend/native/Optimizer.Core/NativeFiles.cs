@@ -81,7 +81,18 @@ internal static class NativeFiles
         => Open(path, ReadData | 0x2 | 0x4 | ReadAttributes | ReadControl | Synchronize, 0x5, OpenReparsePoint, 4);
 
     public static SafeFileHandle OpenArchive(string path)
-        => Open(path, ReadData | 0x2 | ReadAttributes | ReadControl | Synchronize, 0, OpenReparsePoint, 4);
+        => Open(path, ReadAttributes | ReadControl | Delete | Synchronize, 0, OpenReparsePoint, 4);
+
+    public static SafeFileHandle Reopen(SafeFileHandle handle)
+    {
+        var reopened = ReOpenFile(handle, Delete | Synchronize, ShareAll, 0);
+        if (!reopened.IsInvalid) return reopened;
+        var error = Marshal.GetLastWin32Error();
+        reopened.Dispose();
+        throw Fail(error, "");
+    }
+
+    public static bool MarkDeleted(SafeFileHandle handle) => SetFileInformationByHandle(handle, 4, [1], 1);
 
     public static SafeFileHandle OpenEntry(string path, bool forDelete)
         => Open(path, ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);
@@ -430,6 +441,10 @@ internal static class NativeFiles
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref BasicInformation value, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] value, int size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeFileHandle ReOpenFile(SafeFileHandle handle, uint access, uint share, uint flags);
     [DllImport("advapi32.dll")]
     private static extern uint GetSecurityInfo(SafeFileHandle handle, int objectType, uint information, out IntPtr owner, out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr descriptor);
     [DllImport("kernel32.dll")]

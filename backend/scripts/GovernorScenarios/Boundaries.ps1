@@ -460,11 +460,11 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
     [IO.File]::WriteAllText($log,('x'*99+"`n")*3000)
     $line={param($Kept) [DateTime]::UtcNow.ToString('o')+' Kept saved rules after a PC name change: {"keptRules":'+$Kept+',"discardedWorkerState":false}'}
     $reader=[IO.FileStream]::new($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
-    try {Core 'governor-log' @{message=(& $line 11)}|Out-Null} finally {$reader.Dispose()}
+    try {$whileRead=try {Core 'governor-log' @{message=(& $line 11)}|Out-Null;$true} catch {$false}} finally {$reader.Dispose()}
     $held=[IO.File]::ReadAllText($log)
     Core 'governor-log' @{message=(& $line 12)}|Out-Null
     Note 'readerOpen' ([ordered]@{heldLength=$held.Length;liveLength=(Get-Item -LiteralPath $log).Length})
-    Assert ($held -like '*"keptRules":11,*' -and ([IO.File]::ReadAllText($log)) -like '*"keptRules":12,*' -and (Get-Item -LiteralPath $log).Length -lt 4096) 'A log line is written while another program reads the log, and the log is moved aside once it closes'
+    Assert ($whileRead -and $held -like '*"keptRules":11,*' -and ([IO.File]::ReadAllText($log)) -like '*"keptRules":12,*' -and (Get-Item -LiteralPath $log).Length -lt 4096) 'A log line is written while another program reads the log, and the log is moved aside once it closes'
     $archive=Join-Path $script:scenarioRoot 'outside-archive.log'
     [IO.File]::WriteAllText($archive,"archive`n")
     [IO.File]::Delete($rotated)
@@ -473,14 +473,22 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
     Core 'governor-log' @{message=(& $line 13)}|Out-Null
     Note 'plantedArchive' ([ordered]@{archive=[IO.File]::ReadAllText($archive);rotatedLength=(Get-Item -LiteralPath $rotated).Length})
     Assert ([IO.File]::ReadAllText($archive) -eq "archive`n" -and [IO.File]::ReadAllText($rotated) -eq "archive`n") 'A governor.log.1 planted as a hard link is left as it is when the log is rotated, and the file it links to is untouched'
+    $outsideActive=Join-Path $script:scenarioRoot 'outside-active.log'
+    [IO.File]::WriteAllText($outsideActive,"outside`n")
+    [IO.File]::Delete($log)
+    New-Item -ItemType HardLink -Path $log -Target $outsideActive|Out-Null
+    $linked=try {Core 'governor-log' @{message=(& $line 15)}|Out-Null;'saved'} catch {'refused'}
+    [IO.File]::Delete($log)
+    Note 'plantedActive' ([ordered]@{outside=[IO.File]::ReadAllText($outsideActive);result=$linked})
+    Assert ([IO.File]::ReadAllText($outsideActive) -eq "outside`n" -and $linked -eq 'refused') 'Nothing is written through a governor.log planted as a hard link in the protected log folder, and the app''s log writer reports the line unsaved'
     $openParent=Join-Path $script:scenarioRoot 'open-parent\process-rules'
     [IO.Directory]::CreateDirectory($openParent)|Out-Null
     $parentRights=(Get-Item -LiteralPath $openParent).GetAccessControl()
     $parentRights.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow'))
     (Get-Item -LiteralPath $openParent).SetAccessControl($parentRights)
-    Core 'governor-log' @{message=(& $line 14)} $openParent|Out-Null
+    $openParentResult=try {Core 'governor-log' @{message=(& $line 14)} $openParent|Out-Null;'saved'} catch {'refused'}
     Note 'openParentEntries' @(Get-ChildItem -LiteralPath $openParent -Force|ForEach-Object {$_.Name})
-    Assert (-not (Test-Path -LiteralPath (Join-Path $openParent 'logs'))) 'No log folder is created inside a rules folder a standard user can change'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $openParent 'logs')) -and $openParentResult -eq 'refused') 'No log folder is created inside a rules folder a standard user can change, and the app''s log writer reports the line unsaved'
     $openRules=Join-Path $script:scenarioRoot 'open-log\process-rules'
     $openLogs=Join-Path $openRules 'logs'
     $outside=Join-Path $script:scenarioRoot 'outside.log'
@@ -498,6 +506,10 @@ try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catc
         Assert ([IO.File]::ReadAllText($outside) -eq "outside`n" -and ($entries -join ',') -eq 'governor.log') ('Nothing is written through a governor.log planted as a '+$kind+' in a log folder a standard user can change')
         [IO.File]::Delete((Join-Path $openLogs 'governor.log'))
     }
+    $openLogResult=try {Core 'governor-log' @{message=(& $line 16)} $openRules|Out-Null;'saved'} catch {'refused'}
+    $openLogEntries=@(Get-ChildItem -LiteralPath $openLogs -Force|ForEach-Object {$_.Name})
+    Note 'openLogEntries' ([ordered]@{entries=$openLogEntries;result=$openLogResult})
+    Assert ($openLogEntries.Count -eq 0 -and $openLogResult -eq 'refused') 'No log is created in a log folder a standard user can change, and the app''s log writer reports the line unsaved'
 }
 
 function Test-ScenarioGovernorLogText {

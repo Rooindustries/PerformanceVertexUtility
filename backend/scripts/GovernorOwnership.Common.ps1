@@ -68,8 +68,12 @@ public static class RooIndustriesGovernorLogFile
     static extern uint GetLongPathName(string path, StringBuilder longPath, uint length);
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[] descriptor, uint length, out uint needed);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] information, int length);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern SafeFileHandle ReOpenFile(SafeFileHandle handle, uint access, uint share, uint flags);
 
-    const uint Pin = 0x1 | 0x80 | 0x20000 | 0x100000, Append = Pin | 0x2 | 0x4, Archive = Pin | 0x2, FolderFlags = 0x02200000, FileFlags = 0x00200000;
+    const uint Pin = 0x1 | 0x80 | 0x20000 | 0x100000, Append = Pin | 0x2 | 0x4, Archive = 0x80 | 0x20000 | 0x10000 | 0x100000, FolderFlags = 0x02200000, FileFlags = 0x00200000;
     const int WriteRights = 0xD0156 | 0x10000000 | 0x40000000;
     static readonly string[] TrustedSids = { "S-1-5-32-544", "S-1-5-18", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" };
 
@@ -89,7 +93,11 @@ public static class RooIndustriesGovernorLogFile
                     if (!Safe(pinned, folder, true)) return false;
                     for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
                     {
-                        try { return Add(path, line, note); }
+                        try
+                        {
+                            var added = Add(path, line, note);
+                            if (added.HasValue) return added.Value;
+                        }
                         catch (IOException error)
                         {
                             if (error.HResult != unchecked((int)0x80070020) && error.HResult != unchecked((int)0x80070021) || clock.Elapsed.TotalSeconds >= 2) return false;
@@ -102,13 +110,13 @@ public static class RooIndustriesGovernorLogFile
         catch (UnauthorizedAccessException) { return false; }
     }
 
-    static bool Add(string path, string line, string note)
+    static bool? Add(string path, string line, string note)
     {
         using (var log = new FileStream(Open(path, Append, 5, FileFlags, 4), FileAccess.ReadWrite))
         {
             if (!Safe(log.SafeFileHandle, path, false)) return false;
-            if (log.Length > 256 * 1024) Rotate(log, path);
-            var text = Saved(path + ".1", null, line) || Saved(null, log, line) ? "" : line + "\r\n";
+            if (log.Length > 256 * 1024 && Rotated(log, path)) return null;
+            var text = Saved(path + ".1", line) || Saved(log, line) ? "" : line + "\r\n";
             var lead = "";
             if (log.Length > 0)
             {
@@ -123,38 +131,48 @@ public static class RooIndustriesGovernorLogFile
         }
     }
 
-    static bool Saved(string archive, FileStream log, string line)
+    static bool Saved(string archive, string line)
     {
         try
         {
-            if (archive != null && !File.Exists(archive)) return false;
-            var stream = log ?? new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            stream.Position = 0;
-            var bytes = new byte[stream.Length];
-            for (var read = 0; read < bytes.Length; ) { var count = stream.Read(bytes, read, bytes.Length - read); if (count == 0) break; read += count; }
-            if (log == null) stream.Dispose();
-            return Encoding.UTF8.GetString(bytes).Contains(line + "\r\n");
+            using (var stream = new FileStream(Open(archive, Pin, 7, FileFlags, 3), FileAccess.Read))
+            {
+                return Safe(stream.SafeFileHandle, archive, false) && Saved(stream, line);
+            }
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
     }
 
-    static void Rotate(FileStream log, string path)
+    static bool Saved(FileStream stream, string line)
+    {
+        stream.Position = 0;
+        var bytes = new byte[stream.Length];
+        for (var read = 0; read < bytes.Length; ) { var count = stream.Read(bytes, read, bytes.Length - read); if (count == 0) break; read += count; }
+        return Encoding.UTF8.GetString(bytes).Contains(line + "\r\n");
+    }
+
+    static bool Rotated(FileStream log, string path)
     {
         try
         {
-            using (var copy = new FileStream(Open(path + ".1", Archive, 0, FileFlags, 4), FileAccess.ReadWrite))
+            using (var archive = Open(path + ".1", Archive, 0, FileFlags, 4))
             {
-                if (!Safe(copy.SafeFileHandle, path + ".1", false)) return;
-                copy.SetLength(0);
-                log.Position = 0;
-                log.CopyTo(copy);
-                copy.Flush(true);
-                log.SetLength(0);
+                if (!Safe(archive, path + ".1", false) || !SetFileInformationByHandle(archive, 4, new byte[] { 1 }, 1)) return false;
+            }
+            using (var active = ReOpenFile(log.SafeFileHandle, 0x10000 | 0x100000, 7, 0))
+            {
+                if (active.IsInvalid) return false;
+                var name = Encoding.Unicode.GetBytes(Path.GetFullPath(path + ".1"));
+                var offset = IntPtr.Size == 8 ? 20 : 12;
+                var rename = new byte[offset + 4 + name.Length];
+                BitConverter.GetBytes(name.Length).CopyTo(rename, offset - 4);
+                name.CopyTo(rename, offset);
+                return SetFileInformationByHandle(active, 3, rename, rename.Length);
             }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     static SafeFileHandle Open(string path, uint access, uint share, uint flags, uint disposition)

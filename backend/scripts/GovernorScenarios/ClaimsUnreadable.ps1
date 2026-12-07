@@ -476,7 +476,7 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
         [IO.File]::WriteAllText($log,$seeded)
         [IO.File]::WriteAllText($log+'.1','2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n")
         if(Test-Path -LiteralPath $busy){[IO.File]::Delete($busy)}
-        [IO.File]::WriteAllText($pause,'1000')
+        [IO.File]::WriteAllText($pause,'30000')
         $ready=Join-Path $script:scenarioRoot ('ready-'+[Guid]::NewGuid().ToString('N'))
         $child=Start-ClaimsChild $body @{readyPath=$ready;pausePath=$pause;first=$first}
         try {
@@ -492,7 +492,7 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
         $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
         Assert ($kinds.Count -eq 2 -and $kinds[0] -ceq 'Kept saved rules after a PC name change: {"keptRules":7,"discardedWorkerState":false}' -and
             $kinds[1] -ceq 'Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}' -and $read.leftOut -eq 0) ('With the '+$first+' writer first, the writer that waited for the busy log still adds its record next to the other one')
-        if($first -ceq 'PowerShell'){Assert (Test-Path -LiteralPath $busy) 'The app writer found the log busy while the PowerShell writer held it'}
+        Assert (Test-Path -LiteralPath $busy) $(if($first -ceq 'PowerShell'){'The app writer found the log busy while the PowerShell writer held it'}else{'The PowerShell writer found the log busy while the app writer held it'})
     }
     Assert ((@($result.exceptions) -join ',') -ceq (@($read.exceptions) -join ',')) 'The PowerShell writer and the app use the same list of failure types'
     Assert ((@($result.reasons) -join ',') -ceq (@($read.reasons) -join ',')) 'The PowerShell writer and the app use the same list of reason codes'
@@ -532,4 +532,149 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
     $writer=[IO.FileStream]::new($log,'Open','ReadWrite',([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
     try {$read=try {Core 'governor-log-read' @{} $script:claimsRules} catch {$null}} finally {$writer.Dispose()}
     Assert ($read -and @($read.records).Count -eq 2402 -and $read.leftOut -eq 0) 'The test log reader reads both governor logs while a writer holds the active log'
+}
+
+function Test-ScenarioClaimsLogRotationKeepsChecked {
+    Initialize-ClaimsRedirect
+    $scriptsRoot=New-ClaimsScriptFixture (New-ClaimsRepo) $false
+    $logs=Join-Path $script:claimsRules 'logs'
+    [IO.Directory]::CreateDirectory($logs)|Out-Null
+    $log=Join-Path $logs 'governor.log'
+    $signal=Join-Path $logs 'rotate-checked.signal'
+    $seeded=('2026-12-07T10:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n")*2600
+    $planted=Join-Path $script:claimsProfile 'planted.log'
+    [IO.File]::WriteAllText($planted,'2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":2,"discardedWorkerState":false}'+"`r`n")
+    $body=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+$saved=Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=[int]$rules;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
+[IO.File]::WriteAllText($resultPath,(@{saved=$saved}|ConvertTo-Json -Compress))
+'@
+    $swaps=@()
+    $outcomes=@()
+    foreach($phase in @(@{rules=4;archive=$true;swaps=@({[IO.File]::Delete($log+'.1')},{[IO.File]::Copy($planted,$log+'.1',$true)})},@{rules=5;archive=$false;swaps=@({[IO.File]::Copy($planted,$log+'.1')})})){
+        [IO.File]::WriteAllText($log,$seeded)
+        if($phase.archive){[IO.File]::Copy($planted,$log+'.1',$true)}elseif(Test-Path -LiteralPath ($log+'.1')){[IO.File]::Delete($log+'.1')}
+        if(Test-Path -LiteralPath $signal){[IO.File]::Delete($signal)}
+        [IO.File]::WriteAllText((Join-Path $logs 'rotate-checked.request'),'3000')
+        $child=Start-ClaimsChild $body @{rules=[string]$phase.rules}
+        try {
+            if($null -eq (Wait-Until {Test-Path -LiteralPath $signal} 20 10)){throw 'The rotation did not reach the archive it checked.'}
+            foreach($swap in $phase.swaps){$swaps+=try {& $swap;'done'} catch {'refused'}}
+        } finally {$result=Wait-ClaimsChild $child}
+        $lines=@([IO.File]::ReadAllLines($log))
+        $outcomes+=[ordered]@{saved=$result.saved;rotatedWhole=([IO.File]::ReadAllText($log+'.1') -ceq $seeded);active=$lines.Count;added=($lines.Count -eq 1 -and $lines[0].Contains('{"rules":'+$phase.rules+','))}
+    }
+    Note 'rotationKeepsChecked' ([ordered]@{swaps=$swaps;outcomes=$outcomes})
+    Assert (($swaps -join ',') -ceq 'refused,refused,refused' -and @($outcomes|Where-Object {$_.saved -and $_.rotatedWhole -and $_.added}).Count -eq 2) 'While a rotation holds the archive it checked, or the one it created, nothing can delete or replace it, and the archive then holds the rotated log whole'
+}
+
+function Get-ClaimsHandoffOutcome([string]$Name,[string]$Log,[string]$Kind,[string]$FailedKind,$Result,$Rules){
+    $read=Read-GovernorRecords $script:claimsRules
+    $originals=@(Get-GovernorRecords $read $Kind|Where-Object {$_.rules -eq $Rules}).Count
+    $failures=@(Get-GovernorRecords $read $FailedKind)
+    $how=foreach($failure in $failures){if($null -ne $failure.exitCode){'exit '+$failure.exitCode}elseif($failure.failure.exception -ceq 'TimeoutException'){'timeout'}else{'not started'}}
+    $where=if((Test-Path -LiteralPath ($Log+'.1')) -and [IO.File]::ReadAllText($Log+'.1').Contains('{"rules":'+$Rules+',')){'archive'}else{'active'}
+    return [pscustomobject]@{summary=($Name+' '+$originals+'/'+$failures.Count+' '+(@($how) -join '+')+' '+$where+' '+$(if($Result.saved -eq $true){'saved'}else{'unsaved'})).Replace('  ',' ');elapsedMs=[long]$Result.elapsedMs;leftOut=$read.leftOut}
+}
+
+function Test-ScenarioClaimsLogHostFailure {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $scriptsRoot=New-ClaimsScriptFixture $repo $false
+    $logs=Join-Path $script:claimsRules 'logs'
+    [IO.Directory]::CreateDirectory($logs)|Out-Null
+    $log=Join-Path $logs 'governor.log'
+    $request=Join-Path $logs 'handoff.request'
+    $hostCopy=Join-Path $repo 'backend\bin\optimizer'
+    $catalog=Join-Path $repo 'backend\profiles\protected-processes.json'
+    $kind='Skipped damaged saved rules while checking which process settings the governor manages'
+    $failedKind='The app''s log writer did not save a record from a script, so the script saved it'
+    $filler=('2026-12-07T10:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n")*2600
+    $body=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+if($standIn){$env:ROO_INDUSTRIES_DOTNET_EXE=$standIn}
+$clock=[Diagnostics.Stopwatch]::StartNew()
+$saved=Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=[int]$rules;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
+[IO.File]::WriteAllText($resultPath,(@{saved=$saved;elapsedMs=$clock.ElapsedMilliseconds}|ConvertTo-Json -Compress))
+'@
+    $rotateAfterSave={param($Rules)
+        $null=Wait-Until {(Test-Path -LiteralPath $log) -and [IO.File]::ReadAllText($log).Contains('{"rules":'+$Rules+',')} 8 50
+        [IO.File]::AppendAllText($log,$filler)
+        Core 'governor-log-write' @{} $script:claimsRules|Out-Null
+    }
+    $cases=@(
+        @{name='saved'},
+        @{name='hostFails';catalog=$true},
+        @{name='hangBefore';handoff='hang-before'},
+        @{name='hangAfter';handoff='hang-after'},
+        @{name='exitAfter';handoff='exit-after'},
+        @{name='hangAfterRotated';handoff='hang-after';during=$rotateAfterSave},
+        @{name='noHost';away=$true},
+        @{name='noHostFullLog';away=$true;full=$true}
+    )
+    $outcomes=@()
+    $rules=0
+    foreach($case in $cases){
+        $rules++
+        foreach($file in @($log,($log+'.1'),$request)){if(Test-Path -LiteralPath $file){[IO.File]::Delete($file)}}
+        if($case.full){[IO.File]::WriteAllText($log,$filler)}
+        if($case.handoff){[IO.File]::WriteAllText($request,$case.handoff)}
+        if($case.catalog){Move-Item -LiteralPath $catalog -Destination ($catalog+'.away')}
+        if($case.away){Move-Item -LiteralPath $hostCopy -Destination ($hostCopy+'-away')}
+        try {
+            $child=Start-ClaimsChild $body @{rules=[string]$rules}
+            try {if($case.during){& $case.during $rules}} finally {$result=Wait-ClaimsChild $child}
+        } finally {
+            if($case.catalog){Move-Item -LiteralPath ($catalog+'.away') -Destination $catalog}
+            if($case.away){Move-Item -LiteralPath ($hostCopy+'-away') -Destination $hostCopy}
+        }
+        $outcome=Get-ClaimsHandoffOutcome $case.name $log $kind $failedKind $result $rules
+        if($case.full){$outcome.summary+=$(if((Test-Path -LiteralPath ($log+'.1')) -and [IO.File]::ReadAllText($log+'.1') -ceq $filler){' rotated'}else{' not rotated'})}
+        $outcomes+=$outcome
+    }
+    Note 'handoffOutcomes' @($outcomes)
+    $expected=@('saved 1/0 active saved','hostFails 1/1 exit 1 active saved','hangBefore 1/1 timeout active saved','hangAfter 1/1 timeout active saved','exitAfter 1/1 exit 0 active saved',
+        'hangAfterRotated 1/1 timeout archive saved','noHost 1/1 not started active saved','noHostFullLog 1/1 not started active saved rotated')
+    Assert ((@($outcomes|ForEach-Object {$_.summary}) -join ' | ') -ceq ($expected -join ' | ') -and @($outcomes|Where-Object {$_.leftOut -ne 0}).Count -eq 0) 'Each failed handoff to the app''s log writer leaves exactly the original record and one record of the failure, even when the writer saved the record before it hung or the log rotated, and a working handoff leaves exactly the original'
+    $hung=@($outcomes|Where-Object {$_.summary -clike 'hang*'}|ForEach-Object {$_.elapsedMs})
+    Assert ($hung.Count -eq 3 -and @($hung|Where-Object {$_ -ge 25000}).Count -eq 0) 'A hung log writer is stopped within its time limit, so a script that holds the governor gate never waits on it without end'
+
+    foreach($file in @($log,($log+'.1'))){if(Test-Path -LiteralPath $file){[IO.File]::Delete($file)}}
+    $runtime=Join-Path $hostCopy 'Optimizer.Host.runtimeconfig.json'
+    $original=[IO.File]::ReadAllText($runtime)
+    $marker=Join-Path $script:scenarioRoot 'stand-in-ran.txt'
+    $standIn=Join-Path $script:scenarioRoot 'stand-in.cmd'
+    [IO.File]::WriteAllText($standIn,'@echo ran> "'+$marker+'"')
+    [IO.File]::WriteAllText($runtime,'{"runtimeOptions":{"tfm":"net8.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"8.0.0"}]}}')
+    try {Invoke-ClaimsChild $body @{rules='20';standIn=$standIn}|Out-Null} finally {[IO.File]::WriteAllText($runtime,$original)}
+    Note 'installedLayout' ([ordered]@{standInRan=(Test-Path -LiteralPath $marker)})
+    Assert (-not (Test-Path -LiteralPath $marker)) 'In the installed layout, a damaged app log writer is a writer failure, and the script never runs a program named by ROO_INDUSTRIES_DOTNET_EXE'
+
+    $outside=Join-Path $script:claimsProfile 'outside.log'
+    [IO.File]::WriteAllText($outside,"outside`r`n")
+    [IO.File]::Delete($log)
+    New-Item -ItemType HardLink -Path $log -Target $outside|Out-Null
+    Move-Item -LiteralPath $hostCopy -Destination ($hostCopy+'-away')
+    try {$linked=Invoke-ClaimsChild $body @{rules='21'}} finally {Move-Item -LiteralPath ($hostCopy+'-away') -Destination $hostCopy;[IO.File]::Delete($log)}
+    Note 'fallbackHardLink' ([ordered]@{saved=$linked.saved;outside=[IO.File]::ReadAllText($outside)})
+    Assert ($linked.saved -eq $false -and [IO.File]::ReadAllText($outside) -ceq "outside`r`n") 'The script''s own log writer adds nothing through a governor.log planted as a hard link'
+
+    $recover=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+$root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
+$ruleFolder=Join-Path $root 'rules'
+$active=Join-Path $root 'logs\governor.log'
+[IO.Directory]::CreateDirectory($ruleFolder)|Out-Null
+[IO.File]::WriteAllText((Join-Path $ruleFolder ([Guid]::NewGuid().ToString('N')+'.json')),'{"schemaVersion":1,"ruleId":')
+function Count {if(Test-Path -LiteralPath $active){@([IO.File]::ReadAllLines($active)|Where-Object {$_.Contains('Skipped damaged saved rules while checking which process settings the governor manages: ')}).Count}else{0}}
+$held=[IO.File]::Open($active,'OpenOrCreate','ReadWrite','None')
+try {Get-RooIndustriesGovernorOwnership|Out-Null} finally {$held.Dispose()}
+$whileHeld=Count
+$script:RooIndustriesGovernorOwnership=$null
+Get-RooIndustriesGovernorOwnership|Out-Null
+[IO.File]::WriteAllText($resultPath,(@{whileHeld=$whileHeld;after=(Count)}|ConvertTo-Json -Compress))
+'@
+    $recovered=Invoke-ClaimsChild $recover
+    Note 'recoverable' ([ordered]@{whileHeld=$recovered.whileHeld;after=$recovered.after})
+    Assert ($recovered.whileHeld -eq 0 -and $recovered.after -eq 1) 'A record the governor log could not take yet is saved by the next ownership read, inside the minute that read would otherwise skip'
 }
