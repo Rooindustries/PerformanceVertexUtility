@@ -219,9 +219,10 @@ sealed class ChildEnv : IDisposable
 
     public static string RepoRoot()
     {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "backend", "profiles", "protected-processes.json"))) return directory.FullName;
-        throw new DirectoryNotFoundException("The repository root was not found above " + AppContext.BaseDirectory);
+        foreach (var start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
+            for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
+                if (File.Exists(Path.Combine(directory.FullName, "backend", "profiles", "protected-processes.json"))) return directory.FullName;
+        throw new DirectoryNotFoundException("The repository root was not found above " + AppContext.BaseDirectory + " or " + Environment.CurrentDirectory);
     }
 
     public static string DotNetMuxer()

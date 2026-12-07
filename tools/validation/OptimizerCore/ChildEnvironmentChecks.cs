@@ -404,9 +404,11 @@ static class ChildEnvironmentChecks
         string? NameRefusal(string name)
         {
             try { RuntimeEnvironment.PowerShell(RuntimeEnvironment.HelperScript("Invoke-RooIndustriesScript.ps1"), [(name, "value")]); return null; }
-            catch (InvalidDataException error) { return error.Message; }
+            catch (Exception error) when (error is InvalidDataException or UnauthorizedAccessException) { return error.Message; }
         }
-        check(NameRefusal("-AppId\n") == "Invalid PowerShell parameter name." && NameRefusal("-ReviewSha256") is null, "A parameter name with a trailing line break is refused and a name with digits is accepted");
+        var refused = NameRefusal("-AppId\n");
+        var accepted = NameRefusal("-ReviewSha256");
+        check(refused == "Invalid PowerShell parameter name." && accepted is null, "A parameter name with a trailing line break is refused for its name and a name with digits is accepted (refusals: " + (refused ?? "none") + " | " + (accepted ?? "none") + ")");
         var root = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(hostDirectory))!, "roo-industries-child-env-host-script-" + Guid.NewGuid().ToString("N"));
         var fixture = Path.Combine(root, "O\u2019Neil caf\u00e9");
         var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
