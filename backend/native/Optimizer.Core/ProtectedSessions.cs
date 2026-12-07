@@ -135,7 +135,16 @@ public sealed class ProtectedSessions
         Step("tasks");
         return ScheduledTasks.CanRunElseRemove(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root), remove, ended, start) is not false || current is not false;
     }
-    public static void RemoveStartTask(string root, string? start) => ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
+    public static void RemoveStartTask(string root, string? start)
+    {
+        try
+        {
+            using var folder = OperationsFolder.LeaseContaining(root);
+            using var lease = RecoveryLease(Path.Combine(Path.GetFullPath(root), "worker"));
+            ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
     private static string RequestPath(string root) => Path.Combine(Path.GetFullPath(root), "worker-request.json");
     private static bool StartNamed(string path, out string? start)
     {
@@ -145,7 +154,7 @@ public sealed class ProtectedSessions
     }
     private static bool Ends(string note, bool known, string? start) => File.Exists(note) && (!known || !StartNamed(note, out var ended) || ended == start);
     [System.Diagnostics.Conditional("GOVERNOR_TEST_HOOKS")]
-    private static void Step(string step)
+    internal static void Step(string step)
     {
 #if GOVERNOR_TEST_HOOKS
         Steps?.Invoke(step);
