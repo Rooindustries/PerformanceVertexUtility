@@ -208,23 +208,28 @@ public static class GovernorLog
         return (kept.ToString(), leftOut);
     }
 
-    public const string EarlierChanged = "the earlier log changed during collection; older part left out";
+    public const string EarlierChanged = "governor.log.1: the earlier log changed during collection; older part left out.";
 
-    public static bool ReadPair(string path, Action<(string Name, FileStream? Stream, Exception? Error)> read)
+    public static (bool Whole, List<(string Name, byte[] Tail, Exception? Error)> Logs) ReadPair(string path, long room)
     {
-        for (var attempt = 1; ; attempt++)
+        var name = Path.GetFileName(path);
+        var logs = new List<(string, byte[], Exception?)>();
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
             using var active = Open(path, out var activeError);
-            bool whole;
+            (FileStream?, long, Exception?) activeAtSnapshot;
             using (var earlier = Open(path + ".1", out var earlierError))
             {
-                whole = Identity(active) is { } held && Identity(path) == held;
-                if (whole) read((Path.GetFileName(path) + ".1", earlier, earlierError));
+                if (!Same(path, active, activeError) || !Same(path + ".1", earlier, earlierError)) continue;
+                activeAtSnapshot = Sample(active, activeError);
+                logs.Add(Tail(name + ".1", Sample(earlier, earlierError), room));
             }
-            if (!whole && attempt < 3) continue;
-            read((Path.GetFileName(path), active, activeError));
-            return whole;
+            logs.Add(Tail(name, activeAtSnapshot, room));
+            return (true, logs);
         }
+        using var fresh = Open(path, out var freshError);
+        logs.Add(Tail(name, Sample(fresh, freshError), room));
+        return (false, logs);
     }
 
     private static FileStream? Open(string path, out Exception? error)
@@ -234,12 +239,31 @@ public static class GovernorLog
         catch (Exception caught) when (caught is IOException or UnauthorizedAccessException) { error = caught; return null; }
     }
 
-    private static string? Identity(FileStream? stream) => stream is null ? null : NativeFiles.Identity(stream.SafeFileHandle);
-
-    private static string? Identity(string path)
+    private static bool Same(string path, FileStream? held, Exception? heldError)
     {
-        using var stream = Open(path, out _);
-        return Identity(stream);
+        using var now = Open(path, out var nowError);
+        if (held is null || now is null) return Missing(heldError) && Missing(nowError);
+        return NativeFiles.Identity(held.SafeFileHandle) is { } identity && NativeFiles.Identity(now.SafeFileHandle) == identity;
+    }
+
+    private static bool Missing(Exception? error) => error is FileNotFoundException or DirectoryNotFoundException;
+
+    private static (FileStream?, long, Exception?) Sample(FileStream? stream, Exception? error)
+    {
+        try { return (stream, stream?.Length ?? 0, error); }
+        catch (IOException caught) { return (null, 0, caught); }
+    }
+
+    private static (string, byte[], Exception?) Tail(string name, (FileStream? Stream, long Length, Exception? Error) log, long room)
+    {
+        if (log.Stream is null) return (name, [], log.Error);
+        try
+        {
+            var tail = new byte[Math.Min(log.Length, Math.Max(room, 0))];
+            log.Stream.Seek(log.Length - tail.LongLength, SeekOrigin.Begin);
+            return (name, tail[..log.Stream.ReadAtLeast(tail, tail.Length, false)], null);
+        }
+        catch (Exception caught) when (caught is IOException or UnauthorizedAccessException) { return (name, [], caught); }
     }
 
     public static void Write(string policyRoot, GovernorRecord record)
