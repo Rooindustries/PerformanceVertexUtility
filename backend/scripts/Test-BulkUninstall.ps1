@@ -555,6 +555,23 @@ function global:Get-FileHash {
     $hash=(Get-FileHash $reviewPath).Hash
     $again=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath @fixtureStorage)
     Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $reviewPath).Hash -eq $hash) 'A leftover preview given the approved review as its destination refuses and keeps it byte for byte'
+    $guide=@(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\docs\optimization-controls.md')|Where-Object {$_ -like "*Join-Path 'C:\RooIndustriesOperations'*"})
+    $guideCase=New-Case 'guide'
+    $guideRuns=@(
+        {param($Path)& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Preview -TargetProcessId $PID -ResetDefault -OutputPath $Path},
+        {param($Path)& $planScript -AppId @($guideCase.plan.entries.appId) -InventoryPath (Join-Path $guideCase.directory 'inventory.json') -FixtureRoot $guideCase.directory -AllowFixtureExecution -OutputPath $Path},
+        {param($Path)& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $Path @fixtureStorage})
+    Assert ($guide.Count -eq 3) 'The guide builds three operation folders: CPU Set preview, bulk plan and leftover preview'
+    foreach($index in 0..2){
+        $paths=foreach($round in 1,2){
+            $value=& ([scriptblock]::Create(($guide[$index] -split '=',2)[1].Replace('C:\RooIndustriesOperations',$case.directory)))
+            $report=$(if($value -like '*.json'){$value}else{Join-Path $value 'preview.json'})
+            $ran=Read-Result (& $guideRuns[$index] $report)
+            Assert ($ran.status -ne 'failed' -and (Test-Path -LiteralPath $report)) ('The guide''s command writes its report to a fresh path on run '+$round+': '+$guide[$index].Trim())
+            $report
+        }
+        Assert ($paths[0] -ne $paths[1]) ('Each run of the guide gets its own path: '+$guide[$index].Trim())
+    }
     $previewOnly=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash @fixtureStorage)
     Assert ($previewOnly.status -eq 'preview' -and $previewOnly.dryRun -and (Test-Path $target) -and -not(Test-Path $review.data.rollbackPath)) 'Unconfirmed leftover cleanup creates no deletion or recovery files'
     $changedReview=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 ('0'*64) -ConfirmApply -ManualReviewApproved @fixtureStorage)
