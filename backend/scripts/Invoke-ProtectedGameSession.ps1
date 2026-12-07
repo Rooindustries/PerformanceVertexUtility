@@ -241,8 +241,9 @@ if($Action -eq 'Start'){
     }
     try{Start-ScheduledTask -TaskName $taskName}catch{
         $reason=$_.Exception.Message
-        # Cancel under the worker's lock, then remove this start's task. If a worker already holds that lock, it started: wait for it below.
-        # A worker may already have read the request, so the folder keeps its cancel note for that worker to refuse on.
+        # Cancel under the worker's lock, then remove the task. If a worker already holds that lock, it started: wait for it below.
+        # Once the request exists a worker may already have read it, so the folder keeps its cancel note for that worker to refuse on;
+        # only a start that never wrote its request removes the folder it made.
         try{if(($cancelled=(Invoke-Core 'protected-session-cancel').cancelled)){Remove-StartTask $SessionRoot $startToken -Ended|Out-Null}}
         catch{throw ('Session startup failed: '+$reason+' Its unused session files could not be removed: '+$_.Exception.Message)}
         if($cancelled){throw ('Session startup failed: '+$reason)}
