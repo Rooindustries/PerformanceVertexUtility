@@ -50,7 +50,13 @@ public static class TimerStartupControl
         if (!bundled || !release) return script;
         var directory = literal(Path.GetDirectoryName(launcher)!);
         var files = string.Join(",", RuntimeEnvironment.BundleFiles(Path.GetFileNameWithoutExtension(launcher)).Select(literal));
-        return script.Insert(script.IndexOf('\n') + 1, "$m=@{};foreach($l in Get-Content -LiteralPath (Join-Path " + directory + " " + literal(RuntimeEnvironment.ReleaseFiles) + ")){$h,$f=$l -split ' ',2;$m[$f]=$h}\nforeach($f in @(" + files + ")){if(-not $m.ContainsKey($f) -or (Get-FileHash -LiteralPath (Join-Path " + directory + " $f) -Algorithm SHA256).Hash -ne $m[$f]){throw ('App files are missing or damaged: '+$f+' does not match the installed app. Install the app again.')}}\n");
+        var list = "'App files are missing or damaged: " + RuntimeEnvironment.ReleaseFiles;
+        return script.Insert(script.IndexOf('\n') + 1, "$d=" + directory + ";$n=@(" + files + ");$l=Join-Path $d " + literal(RuntimeEnvironment.ReleaseFiles) + "\n" +
+            "if(-not (Test-Path -LiteralPath $l -PathType Leaf)){throw " + list + " is missing. Install the app again.'}\n" +
+            "$t=-join [char[]]@(Get-Content -LiteralPath $l -Encoding Byte -ReadCount 0);$m=@{}\n" +
+            "if($t -cmatch '^(?:[0-9A-F]{64} [!-~]+\\r\\n){9}\\z'){foreach($r in @($t -split '\\r\\n')[0..8]){$h,$f=$r -split ' ',2;if($n -cnotcontains $f -or $m.ContainsKey($f)){$m=@{};break};$m[$f]=$h}}\n" +
+            "if($m.Count -ne 9){throw " + list + " does not match the installed app. Install the app again.'}\n" +
+            "foreach($f in $n){$p=Join-Path $d $f;if(-not (Test-Path -LiteralPath $p -PathType Leaf)){throw ('App files are missing or damaged: '+$f+' is missing. Install the app again.')};if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $m[$f]){throw ('App files are missing or damaged: '+$f+' does not match the installed app. Install the app again.')}}\n");
     }
     private static string EarlierStartupScript(string assembly, string launcher, bool bundled, string root) =>
         Script(assembly, launcher, bundled, root, value => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'");
@@ -273,7 +279,12 @@ public static class TimerStartupControl
     private static (string Assembly, string DotNet, bool Bundled) StartupLauncher()
     {
         var assembly = Assembly.GetEntryAssembly()?.Location ?? throw new InvalidDataException("The timer startup helper assembly is missing.");
-        if (RuntimeEnvironment.Release) return (assembly, RuntimeEnvironment.SelfLaunch().Executable, true);
+        if (RuntimeEnvironment.Release)
+        {
+            var executable = RuntimeEnvironment.SelfLaunch().Executable;
+            RuntimeEnvironment.AssertBundled(executable);
+            return (assembly, executable, true);
+        }
         var dotnet = Environment.ProcessPath!;
         var bundled = Path.GetFileNameWithoutExtension(dotnet).Equals(Path.GetFileNameWithoutExtension(assembly), StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(Path.GetDirectoryName(assembly)!, "hostpolicy.dll"));
         if (!bundled && !Path.GetFileNameWithoutExtension(dotnet).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) dotnet = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet"), "dotnet.exe");
