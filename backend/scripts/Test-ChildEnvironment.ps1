@@ -1,6 +1,7 @@
 ﻿param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('all','control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','registry-hook','test-modules','firmware-provider','firmware-extractor','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script')][string]$Scenario='all',[switch]$Release)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+. (Join-Path $root 'tools\scripts\Release.Checks.ps1')
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $mode=if($Release){'release'}else{'dev'}
@@ -35,12 +36,12 @@ try {
             }
             'host-*' {
                 $binaries=Join-Path $builds ('host-'+$mode)
-                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release @shape -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}}
+                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release @shape -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'};if($Release){Write-ReleaseFileManifest $binaries 'Optimizer.Host'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
             'session-host-watcher' {
                 $binaries=Join-Path $builds ('session-host-'+$mode)
-                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
+                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'};if($Release){Write-ReleaseFileManifest $binaries 'RooIndustries.SessionHost'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
             {$_ -in 'registry-hook','test-modules'} {& $DotNetPath run --project $core --configuration Release @properties '-p:RooIndustriesTestHooks=true' -- '--child-env' $name $mode}

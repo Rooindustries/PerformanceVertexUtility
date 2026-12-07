@@ -71,12 +71,23 @@ public static class RuntimeEnvironment
     {
         var directory = Path.GetDirectoryName(executable)!;
         var name = Path.GetFileNameWithoutExtension(executable);
-        foreach (var file in new[] { name + ".exe", name + ".dll", name + ".runtimeconfig.json", "Optimizer.Core.dll", "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll" })
-            if (!File.Exists(Path.Combine(directory, file))) throw new FileNotFoundException("App files are missing or damaged: " + file + " is missing. Install the app again.", Path.Combine(directory, file));
+        var manifest = Path.Combine(directory, ReleaseFiles);
+        Dictionary<string, string> hashes;
+        try { hashes = File.ReadAllLines(manifest).Select(line => line.Split(' ', 2)).Where(entry => entry.Length == 2).ToDictionary(entry => entry[1], entry => entry[0], StringComparer.OrdinalIgnoreCase); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { throw new FileNotFoundException("App files are missing or damaged: " + ReleaseFiles + " is missing. Install the app again.", manifest); }
+        foreach (var file in BundleFiles(name))
+        {
+            var path = Path.Combine(directory, file);
+            if (!File.Exists(path)) throw new FileNotFoundException("App files are missing or damaged: " + file + " is missing. Install the app again.", path);
+            if (!hashes.TryGetValue(file, out var hash) || !hash.Equals(OperationFiles.HashFile(path), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("App files are missing or damaged: " + file + " does not match the installed app. Install the app again.");
+        }
         var config = Path.Combine(directory, name + ".runtimeconfig.json");
         if (!BundledRuntime(config)) throw new InvalidDataException("App files are missing or damaged: " + Path.GetFileName(config) + " does not match the installed app. Install the app again.");
-        if (!ReleaseBuild) throw new InvalidDataException("App files are missing or damaged: Optimizer.Core.dll does not match the installed app. Install the app again.");
     }
+
+    public const string ReleaseFiles = "release-files.sha256";
+
+    internal static string[] BundleFiles(string name) => [name + ".exe", name + ".dll", name + ".runtimeconfig.json", name + ".deps.json", "Optimizer.Core.dll", "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll"];
 
     private static bool BundledRuntime(string config)
     {

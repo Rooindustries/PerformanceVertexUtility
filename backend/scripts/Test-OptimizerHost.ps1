@@ -5,6 +5,7 @@ if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Sour
 $DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+. (Join-Path $repoRoot 'tools\scripts\Release.Checks.ps1')
 $caseId=[Guid]::NewGuid().ToString('N')
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-contract-'+$caseId)
 $hostDirectory=Join-Path $root 'build\source\backend\bin\optimizer'
@@ -116,6 +117,7 @@ if($Scenario -eq 'RequestFiles'){
         $releaseHost=Join-Path $caseRoot 'release-host'
         $build=Join-Path $caseRoot 'build'
         Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true') -SelfContained
+        Write-ReleaseFileManifest $releaseHost 'Optimizer.Host'
         $helper=Join-Path $releaseHost 'Optimizer.Host.exe'
         $applyActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore','cleanup-exclusions-save','rule-save','policy-stop','tweak-preview','tweak-catalog')
         $bareRepo=Join-Path $caseRoot 'bare-repo'

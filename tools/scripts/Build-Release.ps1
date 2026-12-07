@@ -265,6 +265,7 @@ if ($signing) {
     }
 }
 
+foreach ($bundle in @(@($hostOut, 'Optimizer.Host'), @($sessionOut, 'RooIndustries.SessionHost'), @($appOut, 'RooIndustries.OptimizationSuite.App'))) { Write-ReleaseFileManifest $bundle[0] $bundle[1] }
 Assert-ReleaseScripts $repoRoot $stage -TestHooks:$TestHooks
 
 $OutputEncoding = [Text.UTF8Encoding]::new($false)

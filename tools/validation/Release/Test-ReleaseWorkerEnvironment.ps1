@@ -19,6 +19,7 @@ Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles') -Destination (Join
 Check (Test-ReleaseMarked (Join-Path $scripts 'BrandCompatibility.Common.ps1')) 'The installed fixture holds the stamped release scripts'
 & $dotnet publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -p:RooIndustriesRelease=true -p:EnableWindowsTargeting=true -o $hostFolder
 if($LASTEXITCODE -ne 0){throw 'The release Host fixture build failed.'}
+Write-ReleaseFileManifest $hostFolder 'Optimizer.Host'
 Check (Test-Path -LiteralPath (Join-Path $hostFolder 'hostpolicy.dll')) 'The fixture uses a self-contained release Host'
 $ps=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $cases=@(

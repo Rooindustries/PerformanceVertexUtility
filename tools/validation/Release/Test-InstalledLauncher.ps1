@@ -133,6 +133,7 @@ public static class StandIn {
     if($LASTEXITCODE -ne 0){throw 'Development Core build failed.'}
     & $DotNetPath publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -p:RooIndustriesRelease=true -o $releaseFolder|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Release host publish failed.'}
+    Write-ReleaseFileManifest $releaseFolder 'Optimizer.Host'
     $request="@{schemaVersion=1;repoRoot='"+$release+"';policyRoot='"+$policy+"';confirm=`$true"
     function Invoke-Host([string]$Name,[string]$Action){ConvertFrom-Child (Invoke-Child $Name ($request+"}|ConvertTo-Json -Compress|& '"+$releaseHost+"' "+$Action+" '-'") $scrub)}
     function Invoke-Worker([string]$Action){

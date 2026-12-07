@@ -270,9 +270,15 @@ function Get-RooIndustriesInstallRoot {
 }
 function Assert-RooIndustriesBundledProgram([string]$Executable) {
     $directory=Split-Path $Executable -Parent
-    $name=[IO.Path]::GetFileNameWithoutExtension($Executable)
-    foreach($file in @(($name+'.exe'),($name+'.dll'),($name+'.runtimeconfig.json'),'Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){
-        if(-not (Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)){throw ('App files are missing or damaged: '+$file+' is missing. Install the app again.')}
+    $name=(Split-Path $Executable -Leaf) -replace '\.exe$',''
+    $manifest=Join-Path $directory 'release-files.sha256'
+    if(-not (Test-Path -LiteralPath $manifest -PathType Leaf)){throw 'App files are missing or damaged: release-files.sha256 is missing. Install the app again.'}
+    $hashes=@{}
+    foreach($line in @(Get-Content -LiteralPath $manifest -ErrorAction Stop)){$hash,$file=$line -split ' ',2;if($file){$hashes[$file]=$hash}}
+    foreach($file in @(($name+'.exe'),($name+'.dll'),($name+'.runtimeconfig.json'),($name+'.deps.json'),'Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){
+        $path=Join-Path $directory $file
+        if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw ('App files are missing or damaged: '+$file+' is missing. Install the app again.')}
+        if(-not $hashes.ContainsKey($file) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hashes[$file]){throw ('App files are missing or damaged: '+$file+' does not match the installed app. Install the app again.')}
     }
     $options=$null
     try {$options=(Get-Content -LiteralPath (Join-Path $directory ($name+'.runtimeconfig.json')) -Raw -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop).runtimeOptions} catch {}

@@ -103,6 +103,12 @@ function Test-ForbiddenReleaseScript([string]$RelativePath) {
 $script:DevelopmentScriptsLine = '$script:RooIndustriesRelease=$false'
 $script:ReleaseScriptsLine = '$script:RooIndustriesRelease=$true'
 
+function Write-ReleaseFileManifest([string]$Directory, [string]$Name) {
+    $lines = @(foreach ($file in @(($Name + '.exe'), ($Name + '.dll'), ($Name + '.runtimeconfig.json'), ($Name + '.deps.json'), 'Optimizer.Core.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'System.Private.CoreLib.dll')) {
+        (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $Directory $file)) -Algorithm SHA256 -ErrorAction Stop).Hash + ' ' + $file
+    })
+    [IO.File]::WriteAllLines((Get-ReleaseToolPath (Join-Path $Directory 'release-files.sha256')), [string[]]$lines, [Text.UTF8Encoding]::new($false))
+}
 function Test-ReleaseMarked([string]$Path) {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$errors)
