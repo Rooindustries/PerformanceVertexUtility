@@ -12,6 +12,7 @@ if (args is ["--undo-kill-child", var undoFiles])
     return;
 }
 if (args is ["--timer-worker", var timerLaunch]) { TimerStartupChecks.Worker(timerLaunch); return; }
+if (args is ["--timer-refresh-interrupt", var interruptRoot, var interruptStep]) { TimerStartupChecks.InterruptedRefresh(interruptRoot, interruptStep); return; }
 if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
 if (args is ["--timer-detached-start", var detachedRoot]) { TimerChecks.DetachedStart(detachedRoot); return; }
 if (args is ["--timer-detached-stop", var stopRoot]) { TimerChecks.DetachedStop(stopRoot); return; }

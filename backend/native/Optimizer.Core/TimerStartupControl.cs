@@ -19,6 +19,7 @@ public static class TimerStartupControl
 #if GOVERNOR_TEST_HOOKS
     private static Action? RefreshCheckingForTest { get; set; }
     private static Action? GuardHeldForTest { get; set; }
+    private static Action? GuardWaitingForTest { get; set; }
     private static Action<string>? PublishingForTest { get; set; }
 #endif
     private static void Step(string name)
@@ -53,7 +54,13 @@ public static class TimerStartupControl
 #endif
                 return guard;
             }
-            catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) { if (waited.Elapsed >= guardWait) throw new IOException(Busy, error); }
+            catch (IOException error) when (error.HResult == unchecked((int)0x80070020))
+            {
+#if GOVERNOR_TEST_HOOKS
+                GuardWaitingForTest?.Invoke();
+#endif
+                if (waited.Elapsed >= guardWait) throw new IOException(Busy, error);
+            }
         }
     }
     private static TimerStartupReceipt? Receipt(string root, string name)
