@@ -96,6 +96,21 @@ Type: dirifempty; Name: "{autopf}\Roo Industries"
 const
   GovernorSetupTimeout = 300000;
 
+type
+  TByHandleInfo = record
+    Attributes, CreatedLow, CreatedHigh, AccessedLow, AccessedHigh, WrittenLow, WrittenHigh, Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow: DWORD;
+  end;
+  TMandatoryLabel = record
+    Sid, Attributes: DWORD;
+  end;
+  TLuid = record
+    Low, High: DWORD;
+  end;
+  TPrivilegeChange = record
+    Count, Low, High, Attributes: DWORD;
+  end;
+  THandles = array of THandle;
+
 var
   GovernorSuspended: Boolean;
   GovernorResumed: Boolean;
@@ -104,7 +119,7 @@ var
   InstallFolderTrusted: Boolean;
   InstallFolderClean: Boolean;
   PayloadInstalled: Boolean;
-  InstallPins: array of THandle;
+  InstallPins: THandles;
   SetAside: TArrayOfString;
   PayloadExtracted: Boolean;
   OldInstallFolder: String;
@@ -113,6 +128,18 @@ var
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): Integer; external 'CreateFileW@kernel32.dll stdcall';
 function GetFinalPathNameByHandle(Handle: Integer; Buffer: String; Size, Flags: DWORD): DWORD; external 'GetFinalPathNameByHandleW@kernel32.dll stdcall';
+function GetFileInformationByHandle(Handle: Integer; var Info: TByHandleInfo): BOOL; external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function SetFileInformationByHandle(Handle: Integer; InfoClass: Integer; var Info: DWORD; Size: DWORD): BOOL; external 'SetFileInformationByHandle@kernel32.dll stdcall';
+function SaferCreateLevel(Scope, Level, Flags: DWORD; var Handle: THandle; Reserved: DWORD): BOOL; external 'SaferCreateLevel@advapi32.dll stdcall';
+function SaferComputeTokenFromLevel(Level, InToken: THandle; var OutToken: THandle; Flags, Reserved: DWORD): BOOL; external 'SaferComputeTokenFromLevel@advapi32.dll stdcall';
+function SaferCloseLevel(Level: THandle): BOOL; external 'SaferCloseLevel@advapi32.dll stdcall';
+function ImpersonateLoggedOnUser(Token: THandle): BOOL; external 'ImpersonateLoggedOnUser@advapi32.dll stdcall';
+function RevertToSelf: BOOL; external 'RevertToSelf@advapi32.dll stdcall';
+function ConvertStringSidToSid(Text: String; var Sid: DWORD): BOOL; external 'ConvertStringSidToSidW@advapi32.dll stdcall';
+function LocalFree(Memory: DWORD): DWORD; external 'LocalFree@kernel32.dll stdcall';
+function SetTokenLabel(Token: THandle; InfoClass: Integer; var Info: TMandatoryLabel; Size: DWORD): BOOL; external 'SetTokenInformation@advapi32.dll stdcall';
+function LookupPrivilegeValue(System, Name: String; var Luid: TLuid): BOOL; external 'LookupPrivilegeValueW@advapi32.dll stdcall';
+function AdjustTokenPrivileges(Token: THandle; DisableAll: BOOL; var State: TPrivilegeChange; Size, Previous, Needed: DWORD): BOOL; external 'AdjustTokenPrivileges@advapi32.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -215,35 +242,79 @@ begin
     Problem := String(Text);
 end;
 
-function PinInstallFolder: Boolean;
+function HandlePath(Handle: Integer): String;
 var
-  Path: String;
+  Size: DWORD;
+begin
+  SetLength(Result, 32768);
+  Size := GetFinalPathNameByHandle(Handle, Result, 32768, 0);
+  if (Size = 0) or (Size >= 32768) then
+    Result := ''
+  else
+    SetLength(Result, Size);
+end;
+
+function PlainPath(const Path: String): String;
+begin
+  Result := Path;
+  if Copy(Result, 1, 8) = '\\?\UNC\' then
+    Result := '\' + Copy(Result, 8, Length(Result))
+  else if Copy(Result, 1, 4) = '\\?\' then
+    Result := Copy(Result, 5, Length(Result));
+end;
+
+function IsPlainEntry(Handle: Integer; const Path: String): Boolean;
+var
+  Info: TByHandleInfo;
+begin
+  Result := GetFileInformationByHandle(Handle, Info);
+  Result := Result and ((Info.Attributes and $400) = 0) and (CompareText(PlainPath(HandlePath(Handle)), Path) = 0);
+end;
+
+function HoldFolder(Path: String; Plain: Boolean; var Pins: THandles; var Problem: String): Boolean;
+var
   Handle: Integer;
 begin
   Result := True;
-  Path := ExpandConstant('{app}');
   while Result and (ExtractFileDir(Path) <> Path) do
   begin
-    Handle := CreateFile(Path, 1, 3, 0, 3, $02200000, 0);
+    Handle := CreateFile(Path, $81, 3, 0, 3, $02200000, 0);
     Result := Handle <> -1;
     if Result then
     begin
-      SetArrayLength(InstallPins, GetArrayLength(InstallPins) + 1);
-      InstallPins[GetArrayLength(InstallPins) - 1] := Handle;
+      SetArrayLength(Pins, GetArrayLength(Pins) + 1);
+      Pins[GetArrayLength(Pins) - 1] := Handle;
+      Result := not Plain or IsPlainEntry(Handle, Path);
+      if not Result then
+        Problem := Path + ' is a link or resolves to another path';
     end
     else
-      Log('Setup could not hold ' + Path + ' open: ' + SysErrorMessage(DLLGetLastError));
+      Problem := 'setup could not hold ' + Path + ' open: ' + SysErrorMessage(DLLGetLastError);
     Path := ExtractFileDir(Path);
   end;
 end;
 
-procedure UnpinInstallFolder;
+procedure ReleaseFolder(var Pins: THandles);
 var
   Index: Integer;
 begin
-  for Index := 0 to GetArrayLength(InstallPins) - 1 do
-    CloseHandle(InstallPins[Index]);
-  SetArrayLength(InstallPins, 0);
+  for Index := 0 to GetArrayLength(Pins) - 1 do
+    CloseHandle(Pins[Index]);
+  SetArrayLength(Pins, 0);
+end;
+
+function PinInstallFolder: Boolean;
+var
+  Problem: String;
+begin
+  Result := HoldFolder(ExpandConstant('{app}'), False, InstallPins, Problem);
+  if not Result then
+    Log('Could not hold the install folder: ' + Problem + '.');
+end;
+
+procedure UnpinInstallFolder;
+begin
+  ReleaseFolder(InstallPins);
 end;
 
 function PayloadRoot: String;
@@ -435,23 +506,131 @@ end;
 function FinalPath(const Path: String): String;
 var
   Handle: Integer;
-  Size: DWORD;
 begin
   Result := Path;
   Handle := CreateFile(Path, 0, 7, 0, 3, $02000000, 0);
   if Handle = -1 then exit;
-  SetLength(Result, 32768);
-  Size := GetFinalPathNameByHandle(Handle, Result, 32768, 0);
+  Result := PlainPath(HandlePath(Handle));
   CloseHandle(Handle);
-  if (Size = 0) or (Size >= 32768) then
-    Result := ''
-  else
+end;
+
+function RemoveEntry(const Path: String; Top: Boolean): Boolean;
+var
+  Handle: Integer;
+  Info: TByHandleInfo;
+  Find: TFindRec;
+  Base: String;
+  Flag: DWORD;
+begin
+  Handle := CreateFile(Path, $10080, 3, 0, 3, $02200000, 0);
+  if Handle = -1 then
+    Handle := CreateFile(Path, $81, 3, 0, 3, $02200000, 0);
+  Result := Handle <> -1;
+  if Result then
+    Result := GetFileInformationByHandle(Handle, Info);
+  if Result and Top and ((Info.Attributes and $400) <> 0) then
   begin
-    SetLength(Result, Size);
-    if Copy(Result, 1, 8) = '\\?\UNC\' then
-      Result := '\' + Copy(Result, 8, Length(Result))
-    else if Copy(Result, 1, 4) = '\\?\' then
-      Result := Copy(Result, 5, Length(Result));
+    Log('Kept ' + Path + ', because it is a link.');
+    CloseHandle(Handle);
+    Result := False;
+    exit;
+  end;
+  if Result then
+  begin
+    Base := '';
+    if ((Info.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and ((Info.Attributes and $400) = 0) then
+      if Top then
+        Base := '\\?\' + Path
+      else
+        Base := Path;
+    if (Base <> '') and FindFirst(Base + '\*', Find) then
+      try
+        repeat
+          if (Find.Name <> '.') and (Find.Name <> '..') then
+            RemoveEntry(Base + '\' + Find.Name, False);
+        until not FindNext(Find);
+      finally
+        FindClose(Find);
+      end;
+    Flag := $11;
+    Result := SetFileInformationByHandle(Handle, 21, Flag, 4);
+    if not Result then
+    begin
+      Flag := 1;
+      Result := SetFileInformationByHandle(Handle, 4, Flag, 4);
+    end;
+  end;
+  if not Result then
+    Log('Left ' + Path + ' in place: ' + SysErrorMessage(DLLGetLastError));
+  if Handle <> -1 then
+    CloseHandle(Handle);
+end;
+
+function LowerToken(Token: THandle): Boolean;
+var
+  Lowered: TMandatoryLabel;
+  Sid: DWORD;
+  Luid: TLuid;
+  Change: TPrivilegeChange;
+begin
+  Result := ConvertStringSidToSid('S-1-16-8192', Sid);
+  if not Result then exit;
+  Lowered.Sid := Sid;
+  Lowered.Attributes := $20;
+  Result := SetTokenLabel(Token, 25, Lowered, 8);
+  LocalFree(Sid);
+  if Result then
+    Result := LookupPrivilegeValue('', 'SeChangeNotifyPrivilege', Luid);
+  if Result then
+  begin
+    Change.Count := 1;
+    Change.Low := Luid.Low;
+    Change.High := Luid.High;
+    Change.Attributes := 4;
+    Result := AdjustTokenPrivileges(Token, False, Change, 16, 0, 0);
+  end;
+end;
+
+function DeleteWithoutAdminRights(const Folder: String; Pinned: Boolean): Boolean;
+var
+  Level, Token: THandle;
+  Held: THandles;
+  Problem: String;
+  Dropped: Boolean;
+begin
+  Result := False;
+  if not HoldFolder(ExtractFileDir(Folder), True, Held, Problem) then
+  begin
+    ReleaseFolder(Held);
+    Log('Kept ' + Folder + ', because ' + Problem + '.');
+    exit;
+  end;
+  if Pinned then
+    UnpinInstallFolder;
+  Dropped := SaferCreateLevel(2, $20000, 1, Level, 0);
+  if Dropped then
+  begin
+    Dropped := SaferComputeTokenFromLevel(Level, 0, Token, 0, 0);
+    SaferCloseLevel(Level);
+  end;
+  if Dropped then
+  begin
+    Dropped := LowerToken(Token);
+    if Dropped then
+      Dropped := ImpersonateLoggedOnUser(Token);
+    CloseHandle(Token);
+  end;
+  try
+    if not Dropped then
+      Log('Kept ' + Folder + ', because setup could not give up its administrator rights to delete it.')
+    else
+      Result := RemoveEntry(Folder, True);
+    if Result then
+      Log('Deleted ' + Folder + ' without administrator rights.');
+  finally
+    if Dropped then
+      RevertToSelf;
+    ReleaseFolder(Held);
   end;
 end;
 
@@ -611,6 +790,30 @@ begin
   DeleteFile(ExpandConstant('{autodesktop}\Roo Industries Optimization Suite.lnk'));
 end;
 
+procedure RemoveOldUninstaller(const Folder: String);
+var
+  Held: THandles;
+  Physical, Problem: String;
+  Data: AnsiString;
+begin
+  if not FileExists(Folder + '\unins000.dat') then
+    exit;
+  Physical := FinalPath(Folder);
+  Problem := Physical + ' overlaps ' + ExpandConstant('{app}');
+  if not Overlaps(Physical, ExpandConstant('{app}')) and HoldFolder(Physical, True, Held, Problem) then
+    if not (LoadStringFromFile(Physical + '\unins000.dat', Data) and (Pos('{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}', Copy(Data, 1, 448)) > 0)) then
+      Problem := 'its log is not the uninstall log of {#AppName}'
+    else if RemoveEntry(Physical + '\unins000.dat', False) and (not FileExists(Physical + '\unins000.exe') or RemoveEntry(Physical + '\unins000.exe', False)) then
+      Problem := ''
+    else
+      Problem := 'Windows did not delete it';
+  ReleaseFolder(Held);
+  if Problem = '' then
+    Log('Deleted the uninstaller ' + Folder + '\unins000.exe, so it cannot remove the install that moved from there.')
+  else
+    Log('Kept the uninstaller in ' + Folder + ', because ' + Problem + '.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then
@@ -622,8 +825,8 @@ begin
   RemoveOldBrandShortcuts;
   if (OldInstallFolder <> '') and not RegWriteStringValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom', OldInstallFolder) then
     Log('Setup could not note that the install moved from ' + OldInstallFolder + '.');
-  if (OldInstallFolder <> '') and FileExists(OldInstallFolder + '\unins000.exe') then
-    Log('The uninstall entry now runs ' + ExpandConstant('{uninstallexe}') + '. The old uninstaller ' + OldInstallFolder + '\unins000.exe stays until the old folder is cleaned up.');
+  if MovedFrom <> '' then
+    RemoveOldUninstaller(MovedFrom);
   if GovernorSuspended and InstallFolderTrusted then
   begin
     GovernorResumed := RunGovernorSetup('Resume', ExpandConstant('{app}'), '');
@@ -642,6 +845,8 @@ begin
   end;
   if PayloadInstalled and (OldInstallFolder <> '') then
     LogOldState(OldInstallFolder + '\backend\state');
+  if GovernorResumed and (MovedFrom <> '') then
+    DeleteWithoutAdminRights(MovedFrom, False);
 end;
 
 procedure DeinitializeSetup();
@@ -759,25 +964,42 @@ var
   Folder: String;
   Left: String;
   LogPath: String;
+  Outcome: String;
   Output: AnsiString;
   Problem: String;
+  Registered: String;
   UninstallData: String;
 begin
   if CurUninstallStep = usUninstall then
   begin
+    if not RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1', 'Inno Setup: App Path', Registered) then
+      Registered := '';
+    if CompareText(Registered, ExpandConstant('{app}')) <> 0 then
+    begin
+      Log('Uninstall changed nothing, because it ran from ' + ExpandConstant('{app}') + ' and the registered install folder is ' + Registered + '.');
+      Abort;
+    end;
     RegDeleteValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom');
     UninstallData := ChangeFileExt(ExpandConstant('{uninstallexe}'), '.dat');
     SetupInstallFolder := ExpandConstant('{app}');
     Problem := 'setup could not check it';
     if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), ExpandConstant('{app}'), ' --held "' + UninstallData + '"', Problem)) then
     begin
-      UnpinInstallFolder;
       Left := RemoveOutsideFolder;
-      Problem := 'Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. The folder stays as it is; ';
-      if Left = '' then
-        Log(Problem + 'the scheduled tasks, shortcuts and uninstall entry were removed.')
+      Problem := 'Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. ';
+      if Left <> '' then
+      begin
+        UnpinInstallFolder;
+        Log(Problem + 'The folder stays as it is; these could not be removed: ' + Left + '. Everything else of the app outside the folder was removed.');
+      end
       else
-        Log(Problem + 'these could not be removed: ' + Left + '. Everything else of the app outside the folder was removed.');
+      begin
+        if DeleteWithoutAdminRights(ExpandConstant('{app}'), True) then
+          Outcome := 'its files were deleted without administrator rights.'
+        else
+          Outcome := 'the files listed above were kept.';
+        Log(Problem + 'Instead, the scheduled tasks, shortcuts and uninstall entry were removed, and ' + Outcome);
+      end;
       Abort;
     end;
     Code := 1;
