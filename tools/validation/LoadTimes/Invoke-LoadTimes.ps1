@@ -47,6 +47,7 @@ function Uninstall-App {
 function Report-UnownedLoadTimesResources {
     $ledger = if($script:HandoffContext){Read-HandoffLedger $script:HandoffContext -Prune}else{$null}
     $persistent = if ($script:ChildCompleted -and $script:PersistentResources -and $script:PersistentResources.scenario -ceq $Scenario -and $Scenario -in 'migration-before','migration-timer-on') { $script:PersistentResources } else { $null }
+    if ($Scenario -ceq 'migration-clm-remove' -and $ledger) { foreach ($entry in @($ledger.entries | Where-Object { $_.kind -ceq 'task' -and $_.resource.name -like 'RooIndustries.Timer.*' })) { "RESULT CLEANUP NEEDED: handed-off timer task $($entry.resource.path)$($entry.resource.name) is still registered after the Constrained Language uninstall" } }
     foreach ($name in 'roo-industries-feature-hang.flag', 'RooIndustriesLoadTimesProbe.exe', 'RooIndustriesLauncherProbe.exe', 'RooIndustriesProtectedLauncherProbe.exe', 'RooIndustriesProtectedGameProbe.exe', 'RooIndustriesEnvironmentControl.exe') {
         $path = Join-Path $probeDirectory $name
         if (Test-Path -LiteralPath $path) { "RESULT CLEANUP NEEDED: retained child-owned or unowned file $path" }

@@ -102,7 +102,7 @@ run_all() {
   local old="$OLD_INSTALLER" new="${NEW_INSTALLER:-$REMOTE_RELEASE\RooIndustries-OptimizationSuite-0.10.0-beta-setup.exe}"
   [[ "$old" == *0.9.0-beta-setup.exe && "$new" == *0.10.0-beta-setup.exe ]] || { echo 'Explicit old/new installer versions do not match.' >&2; return 1; }
   local from="${FROM:-preflight}" go=0 name
-  local -a steps=(preflight validators release-build install-old migration-before upgrade migration-after static-checks migration-undo-blocker migration-timer-on permissions launchers override incomplete invalidation modes setup-fallbacks hardware loadtimes summary)
+  local -a steps=(preflight validators release-build install-old migration-before upgrade migration-after static-checks migration-undo-blocker migration-timer-on migration-clm-remove permissions launchers override incomplete invalidation modes setup-fallbacks hardware loadtimes summary)
   [[ " ${steps[*]} " == *" $from "* ]] || { echo "Unknown starting phase: $from"; return 2; }
   [[ -z "${SKIP:-}" ]] || { echo 'Required verification phases cannot be skipped.' >&2; return 1; }
   for name in "${steps[@]}"; do

@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory=$true)][ValidateSet('preflight','validators','release-build','install-old','upgrade','install-other','static-checks','scenario','setup-fallbacks','uninstall','summary','cleanup')][string]$Phase,
-    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
+    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','migration-clm-remove','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
     [string]$Source=(Join-Path $env:TEMP 'roo-industries-integration-src'),
     [string]$Evidence=(Join-Path $env:TEMP 'roo-industries-integration-evidence'),
     [string]$OldInstaller='',
@@ -9,7 +9,7 @@
     [string]$Label='other',
     [int]$Minutes=45,
     [string[]]$Only=@(),
-    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
+    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-migration-clm-remove','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
     [switch]$TestHooks,
     [switch]$ReplaceExisting,
     [string]$BuildOutput='',
@@ -46,6 +46,7 @@ $requiredChecks=@{
     'scenario-migration-before'=@('the earlier version applied the tweak profile','the earlier version saved the governor rule','the earlier version enforces the rule on the probe','the earlier version has a governor task and a running governor worker to replace','the earlier version registered the sign-in timer','the earlier version applied the download folder blocker and saved its receipt')
     'scenario-migration-undo-blocker'=@('the new version undoes the download folder blocker applied by the earlier version')
     'scenario-migration-timer-on'=@('the new version starts the timer and creates its state folder outside the data folder','the timer worker runs from the installed helper')
+    'scenario-migration-clm-remove'=@('an uninstall setup in Constrained Language removes the sign-in timer task this install owns','the Constrained Language uninstall removes exactly that task and no other','the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does')
     'scenario-migration-after'=@('the probe from before the upgrade is still running','after the upgrade the governor still enforces the earlier rule','the upgraded install has a governor task','upgraded governor task * registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','the governor worker running after the upgrade is the installed new one','upgraded governor worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','a process started after the upgrade gets the migrated rule from the new governor','the Undo page lists the profile applied by the earlier version','the app asked once whether to use the backup saved by an older version','the sign-in timer of the earlier version is still registered after the upgrade','the new version restores the tweak applied by the earlier version','deleting the migrated rule gives the probe its normal priority back')
 }
 $noSuch='C:\RooIndustriesNoSuchFolder'
