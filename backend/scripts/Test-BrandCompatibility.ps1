@@ -50,7 +50,7 @@ try{
     $elsewhere=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'elsewhere') -Force
     Set-Content -LiteralPath (Join-Path $elsewhere.FullName 'record.json') -Value '{}' -Encoding UTF8
     New-Item -ItemType Junction -Path (Join-Path $aliasParent 'link-session') -Target $elsewhere.FullName|Out-Null
-    New-Item -ItemType SymbolicLink -Path (Join-Path $aliasParent 'link-record.json') -Target (Join-Path $elsewhere.FullName 'record.json')|Out-Null
+    try{New-Item -ItemType SymbolicLink -Path (Join-Path $aliasParent 'link-record.json') -Target (Join-Path $elsewhere.FullName 'record.json')|Out-Null}catch{Write-Output ('FAIL The link rule for link-record.json needs an administrator shell: '+$_.Exception.Message)}
 }catch{Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue;throw}
 $aliasRules=[ordered]@{
     'its own name'=@('alias-session')

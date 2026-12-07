@@ -199,7 +199,7 @@ try {
         New-Item -ItemType Junction -Path (Join-Path $statusRoot "$($route.Folder)\link-session") -Target (Split-Path $linkTarget.SessionPath -Parent) | Out-Null
         $recordTarget = New-SessionFixture (Join-Path $tempRoot "record-target-$($route.Folder)") $route.Kind 'record-session' 'record-profile'
         $recordFolder = New-Item -ItemType Directory -Path (Join-Path $statusRoot "$($route.Folder)\record-session") -Force
-        New-Item -ItemType SymbolicLink -Path (Join-Path $recordFolder.FullName 'session.json') -Target $recordTarget.SessionPath | Out-Null
+        try { New-Item -ItemType SymbolicLink -Path (Join-Path $recordFolder.FullName 'session.json') -Target $recordTarget.SessionPath | Out-Null } catch { Add-Check $false '' "The symbolic link record row for $($route.Status) needs an administrator shell: $($_.Exception.Message)" }
         foreach ($link in @(@($linkTarget, 'a session folder that is a junction to another folder'), @($recordTarget, 'a session record that is a symbolic link to another file'))) {
             $linkBytes = Get-Bytes $link[0].SessionPath
             $linkStatus = Invoke-InProcess $route.Status @{ SessionId = $link[0].SessionId; StateRoot = $statusRoot }
