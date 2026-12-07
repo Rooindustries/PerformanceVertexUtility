@@ -1,0 +1,12 @@
+diff --git a/backend/native/Optimizer.Core/ApplicationCleanup.cs b/backend/native/Optimizer.Core/ApplicationCleanup.cs
+index cb3bc6e76..cccba9ab9 100644
+--- a/backend/native/Optimizer.Core/ApplicationCleanup.cs
++++ b/backend/native/Optimizer.Core/ApplicationCleanup.cs
+@@ -131,7 +131,6 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
+ 
+     public ApplicationCleanupPreview Preview(string outputPath, string[] itemIds, bool ownershipReviewed, bool acceptKeyRecreation)
+     {
+-        OperationFiles.RequireNew(outputPath);
+         if (!ownershipReviewed) throw new InvalidDataException("Review app ownership and any personal data before preparing cleanup.");
+         if (itemIds.Length == 0 || itemIds.Distinct(StringComparer.Ordinal).Count() != itemIds.Length) throw new InvalidDataException("Select distinct leftover items.");
+         var context = currentContext();

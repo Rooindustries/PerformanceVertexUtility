@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Get-GameTuneSessionStatus.ps1 b/backend/scripts/Get-GameTuneSessionStatus.ps1
+index eecb9019d..9f5e0e63b 100644
+--- a/backend/scripts/Get-GameTuneSessionStatus.ps1
++++ b/backend/scripts/Get-GameTuneSessionStatus.ps1
+@@ -41,7 +41,7 @@ try {
+             warnings = @((New-RooIndustriesIssue 'GAME_TUNE_SESSION_NOT_FOUND' 'No Game Tune session state was found.' 'warning' 'performance.gameTune' $resolvedStateRoot $false 'Start a confirmed session or provide a session path.' $null))
+             errors = @()
+         }
+-        Write-RooIndustriesJsonOutput $notFound $OutputPath
++        $notFound | ConvertTo-Json -Depth 24 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+         exit 0
+     }
+ 

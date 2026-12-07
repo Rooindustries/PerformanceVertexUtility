@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Invoke-OptimizerRequest.ps1 b/backend/scripts/Invoke-OptimizerRequest.ps1
+index acebc56fa..27cf52ab6 100644
+--- a/backend/scripts/Invoke-OptimizerRequest.ps1
++++ b/backend/scripts/Invoke-OptimizerRequest.ps1
+@@ -60,7 +60,7 @@ try {
+     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
+     Open-RooIndustriesReport ([string]$request.outputPath)
+     & (Join-Path $PSScriptRoot $scriptName) @args
+-    if(-not $?){exit $LASTEXITCODE}
++    if($LASTEXITCODE){exit $LASTEXITCODE}
+ } catch {
+     [pscustomobject]@{schemaVersion=1;actionId='optimizer.request';status='failed';dryRun=$true;errors=@(@{code='INVALID_OPTIMIZER_REQUEST';message=$_.Exception.Message})}|ConvertTo-Json -Depth 8
+     exit 1
