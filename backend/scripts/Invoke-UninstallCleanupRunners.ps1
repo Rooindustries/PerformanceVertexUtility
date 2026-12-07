@@ -78,8 +78,8 @@ function Test-RunnerPathInsideTemp {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath','CancellationSignalPath') -Read
-    Resolve-RooIndustriesCallerPaths @('AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','ExactTargetAllowlist','RollbackManifestPath')
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath') -Read
+    Resolve-RooIndustriesCallerPaths @('CancellationSignalPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','ExactTargetAllowlist','RollbackManifestPath')
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
@@ -124,7 +124,7 @@ try {
     )
     $blockingGates = @($gates | Where-Object { $_.blocking })
     $canExecute = ($blockingGates.Count -eq 0)
-    if ($canExecute) { Assert-RooIndustriesReportOutsidePlan (@($RollbackManifestPath) + $(if ($mockMode) { $fileTargets })) }
+    if ($canExecute) { Assert-RooIndustriesReportOutsidePlan (@($RollbackManifestPath) + $(if ($mockMode) { $fileTargets } else { $CancellationSignalPath })) }
     $sequence = New-Object System.Collections.Generic.List[object]
     $status = if ($canExecute) { 'success' } elseif ($ConfirmApply -or $executeRequested) { 'blocked' } else { 'preview' }
     $uninstallCompleted = $false

@@ -31,9 +31,9 @@ $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
 try {
-    Resolve-RooIndustriesCallerPaths @('InputPath') -Read
-    Resolve-RooIndustriesCallerPaths @('JournalPath','FixtureClaimRoot')
+    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath','FixtureClaimRoot')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
+    Assert-RooIndustriesReportOutsidePlan @($InputPath)
     $outputSafe=$true
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {

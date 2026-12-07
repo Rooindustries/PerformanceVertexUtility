@@ -19,9 +19,9 @@ $result=[pscustomobject]@{
 $target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$false; $journal=$null
 $outputSafe=$false
 try {
-    Resolve-RooIndustriesCallerPaths @('InputPath') -Read
-    Resolve-RooIndustriesCallerPaths @('JournalPath')
+    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
+    Assert-RooIndustriesReportOutsidePlan @($InputPath)
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
     if ($Action -eq 'Status') {
