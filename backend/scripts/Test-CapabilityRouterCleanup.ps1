@@ -606,6 +606,7 @@ exit 0
     }
 
     Add-Check ((Get-Content -LiteralPath $outsideSentinel -Raw).Trim() -eq 'outside payload') 'Outside sentinel is intact before cleanup fixture apply' 'Outside sentinel changed before cleanup fixture apply'
+    Remove-Item -LiteralPath $rollbackManifestPath -Force
 
     $cleanupApplyResult = Invoke-Router @('-CapabilityId', 'cleanup-uninstall.cleanup-deletion-plan', '-Action', 'apply', '-ConfirmApply', '-FixtureRoot', $cleanupRoot, '-UtilitiesRoot', $utilitiesRoot)
     Add-Check ($cleanupApplyResult.exitCode -eq 0) 'Cleanup deletion fixture apply exits 0' "Cleanup deletion fixture apply exit code expected 0, got $($cleanupApplyResult.exitCode)"
