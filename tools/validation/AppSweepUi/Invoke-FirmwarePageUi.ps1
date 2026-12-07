@@ -39,6 +39,7 @@ $frameState = [hashtable]::Synchronized(@{ stop = $false; count = 0 })
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-ui-cli-' + [guid]::NewGuid().ToString('N'))
 $firmwareRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-ui-root-' + [guid]::NewGuid().ToString('N'))
 $hold = $null
+$failure = $null
 
 function Get-AppWindow {
     $condition = New-Object Windows.Automation.PropertyCondition($element::ProcessIdProperty, $app.Id)
@@ -278,14 +279,24 @@ try {
     }
 }
 catch {
+    $failure = $_
     Add-Check ('UI run finished: ' + $_.Exception.Message) $false
 }
-finally {
-    if ($hold -and (Test-Path -LiteralPath $hold)) { Remove-Item -LiteralPath $hold }
-    try { Stop-Frames } catch { Write-Verbose ('Frame capture stopped: ' + $_.Exception.Message) }
-    if ($app -and -not $app.HasExited) { [void]$app.CloseMainWindow(); if (-not $app.WaitForExit(20000)) { Stop-Process -Id $app.Id -Force } }
-    [ordered]@{ label = $Label; checkpoints = $checkpoints; checks = $checks } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutRoot 'ui-result.json') -Encoding UTF8
-    foreach ($path in $firmwareRoot, $fixture) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
-    Write-Output ('Evidence: ' + $OutRoot)
+$late = @()
+foreach ($cleanup in @(
+        { if ($hold -and (Test-Path -LiteralPath $hold)) { Remove-Item -LiteralPath $hold } },
+        { try { Stop-Frames } catch { Write-Verbose ('Frame capture stopped: ' + $_.Exception.Message) } },
+        { if ($app -and -not $app.HasExited) { [void]$app.CloseMainWindow(); if (-not $app.WaitForExit(20000)) { Stop-Process -Id $app.Id -Force } } },
+        { if (Test-Path -LiteralPath $firmwareRoot) { Remove-Item -LiteralPath $firmwareRoot -Recurse -Force } },
+        { if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force } },
+        { [ordered]@{ label = $Label; checkpoints = $checkpoints; checks = $checks } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutRoot 'ui-result.json') -Encoding UTF8 })) {
+    try { & $cleanup }
+    catch {
+        Add-Check ('Cleanup finished: ' + $_.Exception.Message) $false
+        if ($failure) { $late += $_.Exception.Message } else { $failure = $_ }
+    }
 }
+Write-Output ('Evidence: ' + $OutRoot)
+if ($late.Count) { throw ($failure.Exception.Message + ' Later errors: ' + ($late -join '; ')) }
+if ($failure) { throw $failure }
 if (@($checks | Where-Object { -not $_.passed }).Count) { exit 1 }

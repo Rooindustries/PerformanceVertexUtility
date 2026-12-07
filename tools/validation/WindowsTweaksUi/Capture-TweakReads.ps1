@@ -156,6 +156,7 @@ try{
    }
    if(-not$evidence.defender){$evidence.failures.Add('Defender was not read after the run, so new detections were not checked.')}
   },
+  {param($f) $want=$(if($f -or $evidence.failures.Count){'fail'}else{'pass'});if((Complete-HarnessInvocation $want -Cleanup) -ne $want){$evidence.failures.Add('The harness invocation completed as fail.')}},
   {param($f) $script:status=$(if($f -or $evidence.failures.Count){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
 }catch{$status='fail';throw}finally{$c=$evidence.counts;Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$c.read+'/'+$evidence.expected+' unread='+$c.unread+' refused='+$c.statedRefusals+' unavailable='+$c.unavailable+' unexplained='+$c.unavailableWithoutReason+' helperOutputFailures='+$c.helperOutputFailures+' unfinishedHelpers='+$c.unfinishedHelpers+'/'+$c.helpers+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)}
 if($status -ne 'pass'){exit 1}
