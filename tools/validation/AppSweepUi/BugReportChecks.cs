@@ -1,8 +1,11 @@
+using System.ComponentModel;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 using RooIndustries.OptimizationSuite.Services;
+using Microsoft.Win32.SafeHandles;
 
 static class BugReportChecks
 {
@@ -226,6 +229,7 @@ static class BugReportChecks
             await RedactorComponentsAsync(check, root, logs);
             await AccountFormsAsync(check, root);
             await GovernorRecordsAsync(check, root);
+            GovernorRotation(check, root);
 
             var longText = "@everyone " + new string('x', 10_000);
             var payload = BugReportService.BuildPayload(Report(longText, "<@123> me@example.com",
@@ -1574,6 +1578,108 @@ static class BugReportChecks
         finally
         {
             RooIndustries.OptimizationSuite.App.BugReports = savedService;
+            Directory.Delete(fixture, true);
+        }
+    }
+
+    private sealed class Oplock : IDisposable
+    {
+        private readonly SafeFileHandle _handle;
+        private readonly ManualResetEvent _broken = new(false);
+        private readonly IntPtr _overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+
+        public Oplock(string path)
+        {
+            _handle = CreateFile(path, 0x80000000 | 0x10000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+            if (_handle.IsInvalid) throw new Win32Exception();
+            Marshal.StructureToPtr(new NativeOverlapped { EventHandle = _broken.SafeWaitHandle.DangerousGetHandle() }, _overlapped, false);
+            Granted = !DeviceIoControl(_handle, 0x90008, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, _overlapped) && Marshal.GetLastWin32Error() == 997;
+        }
+
+        public bool Granted { get; }
+
+        public bool Broken() => Granted && _broken.WaitOne(TimeSpan.FromSeconds(30));
+
+        public void Rename(string name)
+        {
+            var text = Encoding.Unicode.GetBytes(name);
+            var info = new byte[2 * IntPtr.Size + 4 + text.Length + 2];
+            info[0] = 1;
+            BitConverter.GetBytes(text.Length).CopyTo(info, 2 * IntPtr.Size);
+            text.CopyTo(info, 2 * IntPtr.Size + 4);
+            if (!SetFileInformationByHandle(_handle, 3, info, info.Length)) throw new Win32Exception();
+        }
+
+        public void Dispose()
+        {
+            _handle.Dispose();
+            if (Granted && !_broken.WaitOne(TimeSpan.FromSeconds(30))) return;
+            Marshal.FreeHGlobal(_overlapped);
+            _broken.Dispose();
+        }
+
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, IntPtr input, uint inputSize, IntPtr output, uint outputSize, IntPtr returned, IntPtr overlapped);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] info, int size);
+    }
+
+    private static void GovernorRotation(Action<bool, string> check, string root)
+    {
+        var fixture = Path.Combine(root, "governor-rotation");
+        var logs = Directory.CreateDirectory(Path.Combine(fixture, "logs")).FullName;
+        var rules = Directory.CreateDirectory(Path.Combine(fixture, "process-rules", "logs")).Parent!.FullName;
+        var governor = Path.Combine(rules, "logs", "governor.log");
+        var service = new BugReportService(null, new FakeSender(), Path.Combine(fixture, "reports"), logs, new BugRedactor(null, null, null));
+        var stamp = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc);
+        string[] Records(int first) => Enumerable.Range(first, 3).Select(kept => GovernorLog.Line(new GovernorAdoption(kept, false), stamp)).ToArray();
+        string Report()
+        {
+            using var memory = new MemoryStream();
+            using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true))
+            {
+                var room = 1_000_000L;
+                service.AddGovernorLogs(zip, ref room);
+            }
+            memory.Position = 0;
+            using var read = new ZipArchive(memory, ZipArchiveMode.Read);
+            return string.Concat(new[] { "governor/governor.log.1", "governor/governor.log" }.Where(name => read.GetEntry(name) is not null).Select(name => Read(read, name)));
+        }
+        Task<string>? report = null;
+        try
+        {
+            foreach (var held in new[] { "governor.log", "governor.log.1" })
+            {
+                var active = Records(4);
+                File.WriteAllText(governor + ".1", string.Concat(Records(1).Select(line => line + "\r\n")));
+                File.WriteAllText(governor, string.Concat(active.Select(line => line + "\r\n")));
+                var broken = false;
+                using (var oplock = new Oplock(Path.Combine(rules, "logs", held)))
+                {
+                    report = Task.Run(Report);
+                    broken = oplock.Broken();
+                    if (broken)
+                    {
+                        if (held == "governor.log") oplock.Rename("governor.log.1");
+                        else
+                        {
+                            oplock.Rename("governor.log.replaced");
+                            File.Move(governor, governor + ".1", true);
+                        }
+                        GovernorLog.Write(rules, new GovernorAdoption(99, true));
+                    }
+                }
+                var lines = report.Wait(TimeSpan.FromSeconds(30)) ? report.Result.Split("\r\n", StringSplitOptions.RemoveEmptyEntries) : [];
+                check(broken && lines.Length == lines.Distinct().Count() && active.All(line => lines.Count(read => read == line) == 1),
+                    "A governor log that rotates while the bug report opens " + held + " is reported with each record once and none of the active records lost");
+            }
+        }
+        finally
+        {
+            try { report?.Wait(TimeSpan.FromSeconds(30)); }
+            catch (AggregateException) { }
             Directory.Delete(fixture, true);
         }
     }
