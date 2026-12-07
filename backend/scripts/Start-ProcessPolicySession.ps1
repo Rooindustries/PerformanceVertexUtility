@@ -18,7 +18,7 @@ function Write-PolicySessionState {
         [string]$SessionDirectory
     )
     if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
-    Write-RooIndustriesProcessPolicyJsonFile $State (Join-Path $SessionDirectory 'session.json')
+    Write-RooIndustriesProcessPolicyJsonFile $State (Join-RooIndustriesSessionFile $SessionDirectory 'session.json')
 }
 
 try {
@@ -102,8 +102,8 @@ try {
     $resolvedPolicyStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessPolicySessionDirectory $resolvedPolicyStateRoot $sessionId
     Ensure-RooIndustriesDirectory $sessionDirectory
-    $sessionStatePath = Join-Path $sessionDirectory 'session.json'
-    $backupPath = Join-Path $sessionDirectory 'backup.json'
+    $sessionStatePath = Join-RooIndustriesSessionFile $sessionDirectory 'session.json'
+    $backupPath = Join-RooIndustriesSessionFile $sessionDirectory 'backup.json'
 
     $changed = New-Object System.Collections.Generic.List[object]
     $skipped = New-Object System.Collections.Generic.List[object]

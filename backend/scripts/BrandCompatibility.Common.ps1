@@ -63,6 +63,25 @@ function Join-RooIndustriesPathSegment([string]$Parent,[string]$Value,[string]$N
     return $path
 }
 
+function Join-RooIndustriesSessionFile([string]$SessionDirectory,[string]$Name) {
+    return Join-RooIndustriesPathSegment $SessionDirectory $Name ('The session file '+$Name) 0
+}
+
+function Resolve-RooIndustriesSessionBackupFile([string]$SessionPath,[string]$SavedPath) {
+    if ([string]::IsNullOrWhiteSpace($SavedPath)) { return '' }
+    $expected = Join-RooIndustriesSessionFile (Split-Path $SessionPath -Parent) 'backup.json'
+    if (-not [string]::Equals([IO.Path]::GetFullPath($SavedPath), [IO.Path]::GetFullPath($expected), [StringComparison]::OrdinalIgnoreCase)) { throw 'STATE_ID_MISMATCH: The backup this session names is outside its session folder, so nothing was restored.' }
+    return $expected
+}
+
+function Get-RooIndustriesSessionFiles([string]$StateRoot) {
+    if (-not (Test-Path -LiteralPath $StateRoot -PathType Container)) { return @() }
+    return @(foreach ($folder in @(Get-ChildItem -LiteralPath $StateRoot -Directory -Force)) {
+        try { $path = Join-RooIndustriesSessionFile (Join-RooIndustriesPathSegment $StateRoot $folder.Name 'The session id' 0) 'session.json' } catch { continue }
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Get-Item -LiteralPath $path -Force }
+    })
+}
+
 function Assert-RooIndustriesGuidSegment([string]$Value,[string]$Name) {
     if($Value -cnotmatch '^[0-9a-f]{32}\z'){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' is not an id the app generated, so it was not used as a folder name.')}
     return $Value
@@ -350,7 +369,7 @@ function Get-RooIndustriesTemporaryPrefix([string]$Path) {
 
 function New-RooIndustriesTemporaryPath([string]$Path) {
     $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
-    return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
+    return Join-RooIndustriesPathSegment ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name 'The temporary file' 0
 }
 
 function New-RooIndustriesTemporaryFile([string]$Path) {

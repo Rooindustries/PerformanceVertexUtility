@@ -19,7 +19,7 @@ function Write-GovernorSessionState {
         [string]$SessionDirectory
     )
     if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
-    Write-RooIndustriesProcessGovernorJsonFile $State (Join-Path $SessionDirectory 'session.json')
+    Write-RooIndustriesProcessGovernorJsonFile $State (Join-RooIndustriesSessionFile $SessionDirectory 'session.json')
 }
 
 function New-GovernorSkippedItem {
@@ -331,8 +331,8 @@ try {
     $resolvedGovernorStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessGovernorSessionDirectory $resolvedGovernorStateRoot $sessionId
     Ensure-RooIndustriesDirectory $sessionDirectory
-    $sessionStatePath = Join-Path $sessionDirectory 'session.json'
-    $backupPath = Join-Path $sessionDirectory 'backup.json'
+    $sessionStatePath = Join-RooIndustriesSessionFile $sessionDirectory 'session.json'
+    $backupPath = Join-RooIndustriesSessionFile $sessionDirectory 'backup.json'
 
     $changed = New-Object System.Collections.Generic.List[object]
     $skipped = New-Object System.Collections.Generic.List[object]

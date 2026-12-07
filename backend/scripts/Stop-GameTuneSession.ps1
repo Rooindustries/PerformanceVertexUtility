@@ -175,7 +175,7 @@ try {
         }
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
             if ($null -eq $session) { $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId }
-            $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
+            $BackupPath = Resolve-RooIndustriesSessionBackupFile $resolvedSessionPath ([string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' ''))
         }
     }
 

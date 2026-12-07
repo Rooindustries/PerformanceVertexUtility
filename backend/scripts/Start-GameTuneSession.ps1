@@ -21,7 +21,7 @@ function Write-SessionState {
         [string]$SessionDirectory
     )
     if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
-    Write-RooIndustriesGameTuneJsonFile $State (Join-Path $SessionDirectory 'session.json')
+    Write-RooIndustriesGameTuneJsonFile $State (Join-RooIndustriesSessionFile $SessionDirectory 'session.json')
 }
 
 function New-RefusedEnvelope {
@@ -102,7 +102,7 @@ try {
         $resolvedGameTuneStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
         $sessionDirectory = Get-RooIndustriesGameTuneSessionDirectory $resolvedGameTuneStateRoot $sessionId
         Ensure-RooIndustriesDirectory $sessionDirectory
-        $sessionStatePath = Join-Path $sessionDirectory 'session.json'
+        $sessionStatePath = Join-RooIndustriesSessionFile $sessionDirectory 'session.json'
     }
 
     $changed = New-Object System.Collections.Generic.List[object]
@@ -329,7 +329,7 @@ try {
                     }
                 }
                 $backupManifest.snapshots = @($snapshots.ToArray())
-                $backupPath = Join-Path $sessionDirectory 'backup.json'
+                $backupPath = Join-RooIndustriesSessionFile $sessionDirectory 'backup.json'
                 Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
                 $state.backupManifestPath = $backupPath
                 $state.restorable = $true

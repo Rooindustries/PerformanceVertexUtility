@@ -29,7 +29,7 @@ function Write-RooIndustriesProcessGovernorJsonFile {
         [string]$Path
     )
     Ensure-RooIndustriesDirectory (Split-Path $Path -Parent)
-    Write-RooIndustriesOperationJson $Value $Path
+    Write-RooIndustriesOperationJson $Value (Join-RooIndustriesSessionFile (Split-Path $Path -Parent) (Split-Path $Path -Leaf))
 }
 
 function Add-RooIndustriesProcessGovernorLogFileEntry {
@@ -39,7 +39,7 @@ function Add-RooIndustriesProcessGovernorLogFileEntry {
     )
     if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
     Ensure-RooIndustriesDirectory $SessionDirectory
-    ($Entry | ConvertTo-Json -Depth 12 -Compress) | Add-Content -LiteralPath (Join-Path $SessionDirectory 'events.jsonl') -Encoding UTF8
+    ($Entry | ConvertTo-Json -Depth 12 -Compress) | Add-Content -LiteralPath (Join-RooIndustriesSessionFile $SessionDirectory 'events.jsonl') -Encoding UTF8
 }
 
 function Get-RooIndustriesProcessGovernorSessionFileFromPath {
@@ -47,15 +47,14 @@ function Get-RooIndustriesProcessGovernorSessionFileFromPath {
     if ([string]::IsNullOrWhiteSpace($SessionPath)) { return $null }
     $resolved = Resolve-RooIndustriesPath $SessionPath $SessionPath
     if (Test-Path -LiteralPath $resolved -PathType Container) {
-        return Join-Path $resolved 'session.json'
+        return Join-RooIndustriesSessionFile $resolved 'session.json'
     }
-    return $resolved
+    return Join-RooIndustriesSessionFile (Split-Path $resolved -Parent) (Split-Path $resolved -Leaf)
 }
 
 function Get-RooIndustriesProcessGovernorLatestSessionFile {
     param([string]$ResolvedGovernorStateRoot)
-    if (-not (Test-Path -LiteralPath $ResolvedGovernorStateRoot)) { return $null }
-    $latest = Get-ChildItem -LiteralPath $ResolvedGovernorStateRoot -Filter 'session.json' -Recurse -File |
+    $latest = Get-RooIndustriesSessionFiles $ResolvedGovernorStateRoot |
         Sort-Object LastWriteTimeUtc -Descending |
         Select-Object -First 1
     if ($null -eq $latest) { return $null }

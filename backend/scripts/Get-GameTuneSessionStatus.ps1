@@ -50,7 +50,7 @@ try {
     $sessions = New-Object System.Collections.Generic.List[object]
     $sessionFiles = @($resolvedSessionPath)
     if ($RecoverInterrupted -and $null -eq $selectedId -and [string]::IsNullOrWhiteSpace($SessionPath)) {
-        $sessionFiles = @(Get-ChildItem -LiteralPath $resolvedStateRoot -Filter 'session.json' -Recurse -File | ForEach-Object { $_.FullName })
+        $sessionFiles = @(Get-RooIndustriesSessionFiles $resolvedStateRoot | ForEach-Object { $_.FullName })
     }
     foreach ($path in $sessionFiles) {
         try {
@@ -84,7 +84,7 @@ try {
     $status = if ($isRunning) { 'active' } elseif ($isFailed) { 'failed' } elseif ($isRestorable) { 'restorable' } else { 'completed' }
 
     $latestLogs = New-Object System.Collections.Generic.List[object]
-    $logPath = Join-Path $sessionDirectory 'events.jsonl'
+    $logPath = Join-RooIndustriesSessionFile $sessionDirectory 'events.jsonl'
     if (Test-Path -LiteralPath $logPath) {
         foreach ($line in @(Get-Content -LiteralPath $logPath -Tail 20)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }

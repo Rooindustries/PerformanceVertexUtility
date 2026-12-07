@@ -56,7 +56,7 @@ try {
     $status = if ($isRunning) { 'active' } elseif ($isFailed) { 'failed' } elseif ($isRestorable) { 'restorable' } else { 'completed' }
 
     $latestLogs = New-Object System.Collections.Generic.List[object]
-    $logPath = Join-Path $sessionDirectory 'events.jsonl'
+    $logPath = Join-RooIndustriesSessionFile $sessionDirectory 'events.jsonl'
     if (Test-Path -LiteralPath $logPath) {
         foreach ($line in @(Get-Content -LiteralPath $logPath -Tail 20)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
