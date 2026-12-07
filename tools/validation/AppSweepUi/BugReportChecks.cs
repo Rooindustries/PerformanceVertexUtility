@@ -1550,6 +1550,13 @@ static class BugReportChecks
                 check(Entry(zip, "governor/governor.log") == newest && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log.1 was not found.\n",
                     "A governor log cut exactly where its newest record starts keeps that whole record");
 
+            var bom = Lines(current.Take(2));
+            File.WriteAllBytes(governor, [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(bom)]);
+            File.WriteAllText(Path.Combine(logs, "app.log"), "2026-12-07 10:00:00 [backend] Process rules page opened" + Environment.NewLine);
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+                check(Entry(zip, "governor/governor.log") == bom && Entry(zip, "governor/notes.txt") == "governor.log.1 was not found.\n",
+                    "A governor log that starts with a byte order mark keeps its first record");
+
             var failing = new FailOnceStream();
             var broken = new ZipArchive(failing, ZipArchiveMode.Create, true);
             var room = Budget;
