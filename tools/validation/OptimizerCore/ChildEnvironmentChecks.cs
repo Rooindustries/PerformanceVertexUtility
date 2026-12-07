@@ -492,9 +492,10 @@ static class ChildEnvironmentChecks
                 var previewPath = Path.Combine(operations, "preview.json");
                 OperationFiles.Write(previewPath, new ProtectedSessions(_ => false).Preview(launcher.Id, game, new() { ["priorityBoost"] = JsonSerializer.SerializeToElement(true) }, true));
                 var requestPath = Path.Combine(operations, "request.json");
-                OperationFiles.Write(requestPath, new Dictionary<string, object?> { ["schemaVersion"] = 1, ["repoRoot"] = ChildEnv.RepoRoot(), ["sessionRoot"] = session, ["confirm"] = true, ["previewPath"] = previewPath, ["reviewHash"] = OperationFiles.HashFile(previewPath), ["childLaunchFault"] = "Optimizer.Host.deps.json" });
+                OperationFiles.Write(requestPath, new Dictionary<string, object?> { ["schemaVersion"] = 1, ["repoRoot"] = ChildEnv.RepoRoot(), ["sessionRoot"] = session, ["confirm"] = true, ["previewPath"] = previewPath, ["reviewHash"] = OperationFiles.HashFile(previewPath) });
                 var start = new ProcessStartInfo(Path.Combine(binaries, "Optimizer.Host.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 ForRelease(start);
+                start.Environment["ROO_INDUSTRIES_TEST_CHILD_LAUNCH"] = "damage=watch:Optimizer.Host.deps.json";
                 start.ArgumentList.Add("protected-session-run"); start.ArgumentList.Add(requestPath);
                 using var runner = RooIndustriesJobChild.Start(start);
                 var watchPath = Path.Combine(session, "watch.json");
