@@ -13,20 +13,25 @@ function Resolve-RooIndustriesProcessPolicyRuntimeStateRoot {
     if (-not [string]::IsNullOrWhiteSpace($envRoot)) {
         return [System.IO.Path]::GetFullPath($envRoot)
     }
+    return Get-RooIndustriesProcessPolicyTempStateRoot
+}
+
+function Get-RooIndustriesProcessPolicyTempStateRoot {
     return [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) 'roo-industries-optimization-suite\process-policy-runtime'))
 }
 
-function Get-RooIndustriesProcessPolicyRuntimeAuditPath {
-    param([string]$StateRoot)
-    return Join-Path (Join-Path (Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot) $script:RooIndustriesProcessPolicyAuditFolderName) 'audit.jsonl'
-}
-
-function Test-RooIndustriesProcessPolicyAuditHasSession {
+function Read-RooIndustriesProcessPolicySessionAuditRows {
     param(
         [string]$Path,
         [string]$SessionId
     )
-    return (Test-Path -LiteralPath $Path) -and [bool](Select-String -LiteralPath $Path -SimpleMatch -Quiet -Pattern "`"sessionId`":`"$SessionId`"")
+    if ([string]::IsNullOrWhiteSpace($SessionId) -or -not (Test-Path -LiteralPath $Path)) { return @() }
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($match in @(Select-String -LiteralPath $Path -SimpleMatch -Pattern $SessionId -ErrorAction Stop)) {
+        $row = try { $match.Line | ConvertFrom-Json } catch { $null }
+        if ([string](Get-RooIndustriesPropertyValue $row 'sessionId' '') -eq $SessionId) { $rows.Add($row) | Out-Null }
+    }
+    return @($rows.ToArray())
 }
 
 function Get-RooIndustriesProcessPolicyAuditPath {
@@ -35,18 +40,21 @@ function Get-RooIndustriesProcessPolicyAuditPath {
         [string]$SessionFile = '',
         [string]$SessionId = ''
     )
-    $sessions = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
+    $explicit = if ([string]::IsNullOrWhiteSpace($StateRoot)) { $null } else { Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot }
+    $runtime = Resolve-RooIndustriesProcessPolicyRuntimeStateRoot ''
+    $own = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionFile)) {
-        $folder = Split-Path (Split-Path $SessionFile -Parent) -Parent
-        if ((Split-Path $folder -Leaf) -eq $script:RooIndustriesProcessPolicyStateFolderName) { $sessions = $folder }
+        $sessions = Split-Path (Split-Path $SessionFile -Parent) -Parent
+        if ((Split-Path $sessions -Leaf) -eq $script:RooIndustriesProcessPolicyStateFolderName) { $own = Split-Path $sessions -Parent }
     }
-    $path = Join-Path (Join-Path (Split-Path $sessions -Parent) $script:RooIndustriesProcessPolicyAuditFolderName) 'audit.jsonl'
-    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $path }
-    $legacy = Get-RooIndustriesProcessPolicyRuntimeAuditPath $StateRoot
-    if ($legacy -ne $path -and -not (Test-RooIndustriesProcessPolicyAuditHasSession $path $SessionId) -and (Test-RooIndustriesProcessPolicyAuditHasSession $legacy $SessionId)) {
-        return $legacy
+    foreach ($root in @($explicit, $own, $runtime, (Get-RooIndustriesProcessPolicyTempStateRoot))) {
+        if (-not $root) { continue }
+        $path = Join-Path (Join-Path $root $script:RooIndustriesProcessPolicyAuditFolderName) 'audit.jsonl'
+        if (@(Read-RooIndustriesProcessPolicySessionAuditRows $path $SessionId | Where-Object { $_.action -eq 'sessionApply' }).Count -gt 0) { return $path }
     }
-    return $path
+    $installed = Split-Path (Resolve-RooIndustriesProcessPolicyStateRoot '') -Parent
+    $chosen = if ($explicit) { $explicit } elseif ($own -and $own -ne $installed) { $own } else { $runtime }
+    return Join-Path (Join-Path $chosen $script:RooIndustriesProcessPolicyAuditFolderName) 'audit.jsonl'
 }
 
 function New-RooIndustriesProcessPolicyTargetIdentity {
@@ -91,7 +99,7 @@ function New-RooIndustriesProcessPolicyAuditRow {
     $targetIdentity = New-RooIndustriesProcessPolicyTargetIdentity $Target
     return [pscustomobject]@{
         schemaVersion = 1
-        auditId = "process-policy-audit-$([guid]::NewGuid().ToString('N'))"
+        auditId = if ($Action -eq 'sessionRestore') { "process-policy-audit-$SessionId-$($targetIdentity.identity)-$Control-$Outcome".ToLowerInvariant() -replace '[^a-z0-9\-]+', '-' } else { "process-policy-audit-$([guid]::NewGuid().ToString('N'))" }
         timestampUtc = Get-RooIndustriesUtcStamp
         action = $Action
         source = $Source
@@ -116,13 +124,12 @@ function New-RooIndustriesProcessPolicyAuditRow {
 function Add-RooIndustriesProcessPolicyAuditRows {
     param(
         [string]$StateRoot,
-        [string]$SessionFile = '',
-        [string]$SessionId = '',
-        [object[]]$Rows
+        [object[]]$Rows,
+        [string]$Path = ''
     )
     $items = @(Get-RooIndustriesArray $Rows)
     if ($items.Count -eq 0) { return $null }
-    $path = Get-RooIndustriesProcessPolicyAuditPath $StateRoot $SessionFile $SessionId
+    $path = if ($Path) { $Path } else { Get-RooIndustriesProcessPolicyAuditPath $StateRoot }
     Ensure-RooIndustriesDirectory (Split-Path $path -Parent)
     foreach ($row in $items) {
         ($row | ConvertTo-Json -Depth 24 -Compress) | Add-Content -LiteralPath $path -Encoding UTF8
@@ -133,14 +140,11 @@ function Add-RooIndustriesProcessPolicyAuditRows {
 function Read-RooIndustriesProcessPolicyAuditRows {
     param([string]$StateRoot)
     $path = Get-RooIndustriesProcessPolicyAuditPath $StateRoot
-    $legacy = Get-RooIndustriesProcessPolicyRuntimeAuditPath $StateRoot
     $rows = New-Object System.Collections.Generic.List[object]
-    foreach ($file in @(if ($legacy -ne $path) { $legacy }; $path)) {
-        if (-not (Test-Path -LiteralPath $file)) { continue }
-        foreach ($line in @(Get-Content -LiteralPath $file)) {
-            if ([string]::IsNullOrWhiteSpace($line)) { continue }
-            try { $rows.Add(($line | ConvertFrom-Json)) | Out-Null } catch { }
-        }
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    foreach ($line in @(Get-Content -LiteralPath $path)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        try { $rows.Add(($line | ConvertFrom-Json)) | Out-Null } catch { }
     }
     return @($rows.ToArray())
 }

@@ -67,7 +67,7 @@ try {
         productName = $script:RooIndustriesProcessProductName
         capturedAtUtc = Get-RooIndustriesUtcStamp
         status = 'completed'
-        stateRoot = Split-Path (Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot) -Parent
+        stateRoot = Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot
         auditPath = Get-RooIndustriesProcessPolicyAuditPath $StateRoot
         filters = [pscustomobject]@{
             process = if ([string]::IsNullOrWhiteSpace($Process)) { $null } else { $Process }
@@ -93,7 +93,7 @@ try {
         productName = $script:RooIndustriesProcessProductName
         capturedAtUtc = Get-RooIndustriesUtcStamp
         status = 'failed'
-        stateRoot = Split-Path (Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot) -Parent
+        stateRoot = Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot
         auditPath = Get-RooIndustriesProcessPolicyAuditPath $StateRoot
         filters = [pscustomobject]@{
             process = if ([string]::IsNullOrWhiteSpace($Process)) { $null } else { $Process }
