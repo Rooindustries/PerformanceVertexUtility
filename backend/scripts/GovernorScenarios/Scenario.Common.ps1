@@ -43,6 +43,12 @@ function Read-RecordedTimes([string]$Path){
     return @([IO.File]::ReadAllText($Path) -split ' '|ForEach-Object {[int64]$_})
 }
 
+function Resume-GovernorPause([string]$Request){
+    $resume=[IO.Path]::ChangeExtension($Request,'.resume')
+    [IO.File]::WriteAllText($resume,'go')
+    return $null -ne (Wait-Until {-not (Test-Path -LiteralPath $resume)} 10 20)
+}
+
 function Get-RecordedMilliseconds([int64]$From,[int64]$To){return [Math]::Round(($To-$From)*1000.0/[Diagnostics.Stopwatch]::Frequency)}
 
 function Same($Left,$Right){return Test-Exact ($Left|ConvertTo-Json -Depth 8 -Compress) ($Right|ConvertTo-Json -Depth 8 -Compress)}

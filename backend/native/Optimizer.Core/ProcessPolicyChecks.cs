@@ -48,7 +48,7 @@ public sealed partial class ProcessPolicyHost
                 _launches[key] = new(_check, _checkStarted, _previousCheckStarted, _checkProcessor, seen);
     }
 
-    private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, long started, List<string> applied)
+    private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, long started, List<string> applied, long finished)
     {
         var refused = new Dictionary<string, Refusal>(StringComparer.Ordinal);
         foreach (var (field, key) in fields)
@@ -67,7 +67,7 @@ public sealed partial class ProcessPolicyHost
             Refused = refused,
             Seen = launch.Seen,
             Started = started,
-            Finished = Now,
+            Finished = finished,
             ProcessorSeconds = (ProcessorTime() - launch.Processor).TotalSeconds,
         };
         GovernorLog.Write(_store.Root, "Checked a matching process: " + JsonSerializer.Serialize(check, CheckJson));
