@@ -306,6 +306,6 @@ try {
     [IO.File]::WriteAllText((Join-Path $out 'results.json'), $json, $utf8)
     $reason = if ($results.S1.reason) { ' :: ' + $results.S1.reason } else { '' }
     Write-Output ('ROW S1 ' + $results.S1.result + $reason)
-    Complete-HarnessInvocation $(if ($results.S1.result -ne 'passed') { 'fail' } else { 'pass' }) -Cleanup | Out-Null
+    try { Complete-HarnessInvocation $(if ($results.S1.result -ne 'passed') { 'fail' } else { 'pass' }) -Cleanup | Out-Null } catch { if ($results.S1.result -eq 'passed') { throw } }
 }
 if ($results.S1.result -ne 'passed') { throw ('Row S1 ' + $results.S1.result) }

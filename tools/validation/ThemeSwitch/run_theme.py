@@ -84,10 +84,19 @@ def main():
     try:
         lease(args, frame)
         windows.verify_local_source(args.host, args.expected_machine, frame)
-        run = windows.interactive_frame(args.host, args.expected_machine, frame, 'tools/validation/ThemeSwitch/Invoke-ThemeSwitch.ps1',
-                                        {'Source': frame['stagingPath'], 'OutRoot': frame['runRoot'] + '\\theme', **({'FailBeforeUndo': True} if args.fail_before_undo else {})}, 40)
-        (out / 'run.log').write_text(run.stdout)
-        completion = windows.completion(run.stdout)
+        failed = None
+        try:
+            output = windows.interactive_frame(args.host, args.expected_machine, frame, 'tools/validation/ThemeSwitch/Invoke-ThemeSwitch.ps1',
+                                               {'Source': frame['stagingPath'], 'OutRoot': frame['runRoot'] + '\\theme', **({'FailBeforeUndo': True} if args.fail_before_undo else {})}, 40).stdout
+        except subprocess.CalledProcessError as error:
+            output, failed = error.stdout or '', error
+        (out / 'run.log').write_text(output)
+        try:
+            completion = windows.completion(output)
+        except ValueError:
+            if failed:
+                raise failed from None
+            raise
         receipt = windows.read_result(args.host, args.expected_machine, frame, 'receipt.json', completion['nonce'])
         result.update(receipt=receipt, harnessPassed=completion['passed'])
         collect(args, frame, receipt['evidence'], out)

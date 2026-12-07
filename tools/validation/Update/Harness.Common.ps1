@@ -246,7 +246,7 @@ function Start-ProcessTrace($Anchor=$null){
 function Receive-ProcessTrace([switch]$Drain){
  $trace=$script:Harness.Trace
  if(-not$trace){return}
- if($Drain){$trace.Receiver.Drain()}
+ if($Drain){try{$trace.Receiver.Drain()}catch{if(-not$trace.DrainError){$trace.DrainError=$_.Exception.Message};throw}}
  if($trace.Receiver.Error){throw ('Process-start trace failed: '+$trace.Receiver.Error)}
  $batch=@($trace.Receiver.Pending())
  if(-not$batch.Count){return}
@@ -616,7 +616,7 @@ function Remove-HarnessEntry($Entry){
 }
 function Complete-HarnessInvocation([string]$Status,[switch]$Cleanup){
  $errors=[Collections.Generic.List[string]]::new()
- try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
+ if($script:Harness.Trace -and $script:Harness.Trace.DrainError){$errors.Add('Process-start trace drain failed: '+$script:Harness.Trace.DrainError)};try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
  if($Cleanup){
   $entries=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'invocation' -and $_.state -in 'active','error'});[array]::Reverse($entries)
   foreach($entry in $entries){if($entry.kind -eq 'trace'){continue};try{Remove-HarnessEntry $entry}catch{$errors.Add($_.Exception.Message)}}

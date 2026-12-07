@@ -10,4 +10,4 @@ try{
  $area=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea;$ffmpeg=Get-Command ffmpeg -ErrorAction SilentlyContinue
  Write-HarnessResult $OutRoot 'receipt.json' @{status='pass';sessionId=(Get-Process -Id $PID).SessionId;workArea=$area.ToString();width=$area.Width;height=$area.Height;ffmpeg=if($ffmpeg){$ffmpeg.Source}else{$null};nativeCaptureCompiled=$true}|Out-Null
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
-}catch{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null;throw}
+}catch{$failure=$_;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{};throw $failure}

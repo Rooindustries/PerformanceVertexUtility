@@ -99,4 +99,4 @@ public static class RooIndustriesUpdatePermissions {
 }
 
 $state='pass'
-}finally{$state=Complete-HarnessInvocation $state -Cleanup;Save 'invocation.json' @{status=$state;nonce=$nonce}}
+}finally{$late=$null;try{$state=Complete-HarnessInvocation $state -Cleanup}catch{if($state -eq 'pass'){$late=$_};$state='fail'};Save 'invocation.json' @{status=$state;nonce=$nonce};if($late){throw $late}}

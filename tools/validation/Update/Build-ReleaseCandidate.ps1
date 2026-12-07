@@ -37,6 +37,6 @@ try{
  }
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
 }catch{
- Complete-HarnessInvocation 'fail' -Cleanup|Out-Null
- throw
+ $failure=$_;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{}
+ throw $failure
 }

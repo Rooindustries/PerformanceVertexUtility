@@ -48,6 +48,6 @@ try{
  $rows+=@{check='300+ character obj-only file is outside the tool output bound';status='pass';observed=@{path=$objFile;length=$objFile.Length;roots=$boundedOutputs;hash=Get-HarnessFileSha256 $objFile}}
  $status='pass'
 }finally{
- $status=Complete-HarnessInvocation $status -Cleanup
- Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=$rows}|Out-Null
+ $late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+ Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=$rows}|Out-Null;if($late){throw $late}
 }

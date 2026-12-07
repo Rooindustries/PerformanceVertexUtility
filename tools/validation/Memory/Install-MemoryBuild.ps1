@@ -16,4 +16,4 @@ try{
  if($display -cne $ExpectedVersion -or $version -cne $ExpectedVersion){throw 'Installed version differs'}
  Write-HarnessResult $OutRoot 'receipt.json' @{status='pass';displayVersion=$display;productVersion=$version;installerSha256=$Sha256;setup=$started.Identity}|Out-Null
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
-}catch{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null;throw}
+}catch{$failure=$_;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{};throw $failure}

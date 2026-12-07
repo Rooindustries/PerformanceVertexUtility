@@ -8,8 +8,8 @@ if(@($Hold,$TimeoutOnly,$CacheOnly,$TrackingOnly,$ToolsOnly,$PathsOnly,$JournalO
 if($Hold){Write-HarnessResult $directory 'holding.json' @{pid=$PID;nonce=$nonce}|Out-Null;Start-Sleep -Seconds 30;Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;return}
 $rows=[Collections.Generic.List[object]]::new();$status='fail';$main=$script:Harness
 function Passed([string]$Name,$Value){$rows.Add(@{check=$Name;status='pass';observed=$Value})}
-function Rejected([string]$CaseName,[scriptblock]$Action,[scriptblock]$Unchanged){
- $message=$null;try{& $Action}catch{$message=$_.Exception.Message}
+function Rejected([string]$CaseName,[scriptblock]$Action,[scriptblock]$Unchanged,[string]$Refusal){
+ $message=$null;try{& $Action}catch{$message=$_.Exception.Message;if($Refusal -and $message -cne $Refusal){throw}}
  $retained=[bool](& $Unchanged)
  if(-not$message -or -not$retained){throw ($CaseName+' did not safely refuse: '+$message+'; unchanged='+$retained)}
  Passed $CaseName $message
@@ -29,7 +29,7 @@ function CacheLifecycle([string]$Clean,[string]$Version){
 if($TrackingOnly){& (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Update\Invoke-TraceOwnershipChecks.ps1')) -Source (Get-HarnessToolPath $Source) -OutRoot (Get-HarnessToolPath $OutRoot);return}
 if($CacheOnly){
  try{$clean=Fixture 'cache-lifecycle';Initialize-HarnessCache $clean @('4.2.7-beta','4.2.8-beta');CacheLifecycle $clean '4.2.8-beta';$status='pass'}
- finally{$status=Complete-HarnessInvocation $status -Cleanup;Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}
+ finally{$late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'};Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null;if($late){throw $late}}
  return
 }
 if($TimeoutOnly){
@@ -38,7 +38,7 @@ if($TimeoutOnly){
   $values=@(foreach($seconds in 17.9,18,30,30.1){@{text=$message;seconds=$seconds;accepted=(Test-ShippedRequestTimeout $message $seconds)}})
   if($values[0].accepted -or -not$values[1].accepted -or -not$values[2].accepted -or $values[3].accepted -or (Test-ShippedRequestTimeout "Couldn't check for updates. Other failure." 20)){throw 'Hanging-network predicate accepts an incorrect status or deadline.'}
   Passed 'F12 hanging check requires the exact request timeout at 18 through 30 seconds' $values;$status='pass'
- }finally{$status=Complete-HarnessInvocation $status -Cleanup;Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}
+ }finally{$late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'};Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null;if($late){throw $late}}
  return
 }
 function ForeignScope{
@@ -142,8 +142,8 @@ if($JournalOnly){
   $status='pass'
  }finally{
   $script:Harness=$main
-  $status=Complete-HarnessInvocation $status -Cleanup
-  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null
+  $late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null;if($late){throw $late}
  }
  return
 }
@@ -258,7 +258,7 @@ public static class RooIndustriesPathOracle {
  }finally{[IO.Directory]::SetCurrentDirectory((Get-HarnessToolPath $cwd))}
 }
 if($PathsOnly){
- try{PathNormalizationChecks;$status='pass'}finally{$status=Complete-HarnessInvocation $status -Cleanup;Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}
+ try{PathNormalizationChecks;$status='pass'}finally{$late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'};Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null;if($late){throw $late}}
  return
 }
 function ToolBoundaryChecks{
@@ -347,8 +347,8 @@ if($ToolsOnly){
  try{ToolBoundaryChecks;$status='pass'}finally{
   Write-HarnessResult $directory 'boundary-types.json' @($rows|ForEach-Object {@{check=$_.check;type=if($null -ne $_.observed){$_.observed.GetType().FullName}else{'null'}}})|Out-Null
   Write-HarnessResult $directory 'boundary-before-cleanup.json' @{status=$status;checks=@($rows)}|Out-Null
-  $status=Complete-HarnessInvocation $status -Cleanup
-  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null
+  $late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null;if($late){throw $late}
  }
  return
 }
@@ -375,7 +375,7 @@ try{
   try{Rejected 'second fixture with an earlier instance retained' {Get-ShippedFixture $image $after} {-not$older.process.HasExited -and -not$second.process.HasExited}}finally{Stop-HarnessProcess $second}
   Rejected 'earlier fixture instance retained' {Get-ShippedFixture $image $after} {-not$older.process.HasExited}
   Rejected 'Current refuses an app before its check launch window' {Assert-ShippedFreshApp $older.process $after} {-not$older.process.HasExited}
-  Rejected 'F2 foreign process cannot be adopted as a descendant' {if(-not(Test-OwnedDescendant $older.Identity.pid)){throw 'Foreign process chain refused'}} {-not$older.process.HasExited}
+  Rejected 'F2 foreign process cannot be adopted as a descendant' {if(-not(Test-OwnedDescendant $older.Identity.pid)){throw 'Foreign process chain refused'}} {-not$older.process.HasExited} 'Foreign process chain refused'
   Rejected 'F2 process trace refuses a foreign anchor receipt' {Start-ProcessTrace -Anchor $older} {-not$older.process.HasExited}
  }finally{$script:Harness=$foreign.scope;Stop-HarnessProcess $older;$script:Harness=$main}
 
@@ -422,7 +422,7 @@ end;
    if(-not$window){throw 'Owned foreign wizard fixture did not render'}
    $windowOwner=Test-OwnedDescendant ([int]$window.Current.ProcessId) -PassThru
    $script:Harness=$main
-   if($title -like 'Setup*'){Rejected 'F2 foreign copy-failure TWizardForm is refused' {Register-HarnessWindow $window} {-not$windowOwner.process.HasExited}}
+   if($title -like 'Setup*'){Rejected 'F2 foreign copy-failure TWizardForm is refused' {Register-HarnessWindow $window} {-not$windowOwner.process.HasExited} 'Window belongs to a non-owned process; retained.'}
    else{Rejected 'F4 SmartScreen evidence stops without clicking' {Assert-HarnessSmartScreen $window $directory} {-not$windowOwner.process.HasExited -and $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition).Count -ge 2}}
   }finally{
    $script:Harness=$foreign.scope
@@ -598,7 +598,7 @@ public static class RooIndustriesSuspendedShell {
 }finally{
  $script:Harness=$main
  foreach($item in @($foreign.scope.Handles.Values)){if($item){$script:Harness=$foreign.scope;Stop-HarnessProcess $item;$script:Harness=$main}}
- $status=Complete-HarnessInvocation $status -Cleanup
- Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows);nonce=$nonce}|Out-Null
+ $late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+ Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows);nonce=$nonce}|Out-Null;if($late){throw $late}
 }
 'PASS '+$rows.Count+' owned fixture checks'

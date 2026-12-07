@@ -120,4 +120,4 @@ try{switch($Scenario){
 }
 
 $status='pass'
-}finally{$status=Complete-HarnessInvocation $status -Cleanup;Save 'invocation.json' @{status=$status;nonce=$nonce}}
+}finally{$late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'};Save 'invocation.json' @{status=$status;nonce=$nonce};if($late){throw $late}}

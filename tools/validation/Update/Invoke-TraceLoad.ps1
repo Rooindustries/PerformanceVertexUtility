@@ -52,4 +52,4 @@ public static class RooIndustriesTraceLoadPlacement {
   Write-HarnessResult $directory 'load-stopped.json' @{identity=$entries[0].identity;stopped=$true}|Out-Null
  }
  $status='pass'
-}finally{$status=Complete-HarnessInvocation $status -Cleanup}
+}finally{try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){throw}}}

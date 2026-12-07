@@ -237,6 +237,6 @@ try{
  [IO.File]::WriteAllText((Join-Path $out 'results.json'),(ConvertTo-Json @{label=$Label;checks=$checks;failed=$failed} -Depth 8),[Text.UTF8Encoding]::new($false))
  Compress-Archive -Path (Join-Path $out '*') -DestinationPath (Join-Path $OutRoot ($Label+'.zip'))
  Write-Output ('Completed '+$checks.Count+' checks, '+$failed+' failed.')
- Complete-HarnessInvocation $(if($failed){'fail'}else{'pass'}) -Cleanup|Out-Null
+ try{Complete-HarnessInvocation $(if($failed){'fail'}else{'pass'}) -Cleanup|Out-Null}catch{if(-not$failed){throw}}
 }
 if($failed){throw ([string]$failed+' update banner checks failed.')}

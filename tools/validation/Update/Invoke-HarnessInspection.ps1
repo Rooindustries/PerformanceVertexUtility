@@ -15,4 +15,4 @@ try{
  try{$graphics.CopyFromScreen($bounds.X,$bounds.Y,0,0,$bitmap.Size);$bitmap.Save($stream,[Drawing.Imaging.ImageFormat]::Png)}finally{$graphics.Dispose();$bitmap.Dispose();$stream.Dispose()}
  Register-HarnessFile $path 'screenshot'|Out-Null
  $state='pass'
-}finally{Complete-HarnessInvocation $state -Cleanup|Out-Null}
+}finally{try{Complete-HarnessInvocation $state -Cleanup|Out-Null}catch{if($state -eq 'pass'){throw}}}

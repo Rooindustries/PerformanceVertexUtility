@@ -9,6 +9,6 @@ try{
  $script:receiptStatus='fail';throw
 }finally{
  foreach($entry in @($script:extraProcesses)+@($script:setupReceipts)){Stop-HarnessProcess $entry}
- $script:receiptStatus=Complete-HarnessInvocation $script:receiptStatus -Cleanup
- Receipt
+ $late=$null;try{$script:receiptStatus=Complete-HarnessInvocation $script:receiptStatus -Cleanup}catch{if($script:receiptStatus -eq 'pass'){$late=$_};$script:receiptStatus='fail'}
+ Receipt;if($late){throw $late}
 }
