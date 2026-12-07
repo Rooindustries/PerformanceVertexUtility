@@ -95,6 +95,7 @@ public sealed class ProtectedSessions
         OperationFiles.Write(path, failure);
     }
     public static string StartTaskName(string root) => "Roo Industries Protected Session " + TaskSuffix(root);
+    internal static bool IsStartTaskName(string name) => name.Length == 49 && name.StartsWith("Roo Industries Protected Session ", StringComparison.Ordinal) && name[33..].All(char.IsAsciiHexDigitUpper);
     private static string TaskSuffix(string root) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToLowerInvariant())))[..16];
     // A start can still change something only while its sign-in task can run a worker for it. A request whose task is gone, with nothing saved,
     // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
