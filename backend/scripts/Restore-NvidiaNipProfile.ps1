@@ -16,7 +16,8 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
-    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath','CatalogPath','HardwareInventoryPath','NvpiExecutablePath','ExportPath')
+    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath','CatalogPath','HardwareInventoryPath','NvpiExecutablePath') -Read
+    Resolve-RooIndustriesCallerPaths @('ExportPath')
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' $ProfileId))

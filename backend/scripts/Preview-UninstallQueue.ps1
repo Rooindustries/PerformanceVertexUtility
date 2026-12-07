@@ -29,6 +29,7 @@ function New-QueueWarning {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('InventoryPath','PolicyPath','ProtectedAppsPath') -Read
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $protectedCatalog = Read-RooIndustriesProtectedAppsCatalog $ProtectedAppsPath

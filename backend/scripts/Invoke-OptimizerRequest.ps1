@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 try {
-    Resolve-RooIndustriesCallerPaths @('RequestPath')
+    Resolve-RooIndustriesCallerPaths @('RequestPath') -Read
     if(-not $RequestPath) {
         if($Action -ne 'Preview'){throw 'RequestPath is required for this action.'}
         if($Feature -eq 'CpuSets'){& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Status -TargetProcessId $TargetProcessId}

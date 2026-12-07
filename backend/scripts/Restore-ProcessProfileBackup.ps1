@@ -255,7 +255,7 @@ function New-BackupEnvelopeMetadata {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('BackupPath')
+    Resolve-RooIndustriesCallerPaths @('BackupPath') -Read
     $script:RooIndustriesProcessOperationPreview = $null
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = (Read-RooIndustriesOperationJson $resolvedBackupPath).data

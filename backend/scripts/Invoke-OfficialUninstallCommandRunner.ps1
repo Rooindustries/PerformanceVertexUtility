@@ -32,6 +32,8 @@ function Test-RunnerPathInsideTemp {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CancellationSignalPath') -Read
+    Resolve-RooIndustriesCallerPaths @('AllowedExecutablePath','WorkingDirectory')
     if ([string]::IsNullOrWhiteSpace($OfficialPreviewPath)) { throw 'OfficialPreviewPath is required.' }
     $officialPreview = Read-RooIndustriesUninstallJsonFile (Resolve-RooIndustriesUninstallPath $OfficialPreviewPath $OfficialPreviewPath)
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')

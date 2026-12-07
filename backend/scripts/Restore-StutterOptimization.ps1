@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
-    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath')
+    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath') -Read
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
@@ -30,7 +30,7 @@ try {
     )
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canRestore = ($blockingGateCount -eq 0)
-    Assert-RooIndustriesReportOutsidePlan (@($manifestPath) + @(if ($canRestore) { Get-RooIndustriesPropertyArray $manifest 'fileBackups' | ForEach-Object { Resolve-RooIndustriesPath ([string]$_.source); Resolve-RooIndustriesPath ([string]$_.backupPath) } }))
+    if ($canRestore) { Assert-RooIndustriesReportOutsidePlan @(Get-RooIndustriesPropertyArray $manifest 'fileBackups' | ForEach-Object { Resolve-RooIndustriesPath ([string]$_.source); Resolve-RooIndustriesPath ([string]$_.backupPath) }) }
 
     $restored = New-Object System.Collections.Generic.List[object]
     if ($canRestore) {

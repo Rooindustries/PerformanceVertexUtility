@@ -52,6 +52,7 @@ $startedAtUtc = Get-CleanupToolUtcStamp
 $correlationId = [guid]::NewGuid().ToString('N')
 
 try {
+    Resolve-RooIndustriesCallerPaths @('UtilitiesRoot') -Read
     $root = Resolve-CleanupToolUtilitiesRoot $UtilitiesRoot
     $tools = @(
         (Get-CleanupToolFileFact `

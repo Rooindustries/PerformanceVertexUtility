@@ -19,7 +19,8 @@ $result=[pscustomobject]@{
 $target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$false; $journal=$null
 $outputSafe=$false
 try {
-    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
+    Resolve-RooIndustriesCallerPaths @('InputPath') -Read
+    Resolve-RooIndustriesCallerPaths @('JournalPath')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
@@ -54,7 +55,7 @@ try {
         if (-not $ConfirmApply) {
             $result.status='preview'; $result.data=$preview
         } else {
-            Assert-RooIndustriesReportOutsidePlan @($InputPath, $JournalPath, ($JournalPath + '.lock'))
+            Assert-RooIndustriesReportOutsidePlan @($JournalPath, ($JournalPath + '.lock'))
             $lease=Lock-RooIndustriesOperation $JournalPath
 
             $gate=Enter-RooIndustriesGovernorGate

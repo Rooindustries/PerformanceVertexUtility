@@ -15,7 +15,8 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
-    Resolve-RooIndustriesCallerPaths @('PolicyRoot','HostExecutable','ReadyPath','BudgetProfilePath')
+    Resolve-RooIndustriesCallerPaths @('BudgetProfilePath') -Read
+    Resolve-RooIndustriesCallerPaths @('PolicyRoot','HostExecutable','ReadyPath')
     if ($SampleDurationSeconds -lt 1) { $SampleDurationSeconds = 1 }
     if ($SampleDurationSeconds -gt 300) { $SampleDurationSeconds = 300 }
     if ($PollIntervalMilliseconds -lt 250) { $PollIntervalMilliseconds = 250 }
@@ -30,7 +31,7 @@ try {
         $process = Open-RooIndustriesResidentGovernor $PolicyRoot $ProcessId $CreationFileTime $HostExecutable
         if ($null -eq $process) { throw 'That process is not the governor of these rules.' }
     }
-    Assert-RooIndustriesReportOutsidePlan @($BudgetProfilePath, $(if ($process) { $PolicyRoot; $HostExecutable; $ReadyPath }))
+    if ($process) { Assert-RooIndustriesReportOutsidePlan @($PolicyRoot, $HostExecutable, $ReadyPath) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
     $processCountBefore = Get-RooIndustriesBackendProcessCount
     $samples = New-Object System.Collections.Generic.List[object]

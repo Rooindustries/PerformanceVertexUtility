@@ -163,7 +163,7 @@ function New-ServicePauseContract {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('MemorySnapshotPath','TimerSnapshotPath','PowerPlanSnapshotPath','ShaderCacheRoot','ServiceInventoryPath')
+    Resolve-RooIndustriesCallerPaths @('MemorySnapshotPath','TimerSnapshotPath','PowerPlanSnapshotPath','ShaderCacheRoot','ServiceInventoryPath') -Read
     $ids = if ($OptimizationId -eq 'all') { @($script:RooIndustriesStutterOptimizationIds) } else { @($OptimizationId) }
     $contracts = New-Object System.Collections.Generic.List[object]
     foreach ($id in $ids) {

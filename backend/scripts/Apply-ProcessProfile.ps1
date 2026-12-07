@@ -125,7 +125,8 @@ function New-BackupMetadata {
 
 $journalLock = $null
 try {
-    Resolve-RooIndustriesCallerPaths @('ProfilePath','StateRoot')
+    Resolve-RooIndustriesCallerPaths @('ProfilePath') -Read
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
         $RecoveryJournal = Resolve-RooIndustriesPath $RecoveryJournal

@@ -13,7 +13,8 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
-    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath')
+    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath') -Read
+    Resolve-RooIndustriesCallerPaths @('ExportPath')
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $hardware = Get-RooIndustriesNvidiaHardwareEvidence $HardwareInventoryPath

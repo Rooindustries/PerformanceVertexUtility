@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
+    Resolve-RooIndustriesCallerPaths @('StateRoot')
+    Assert-RooIndustriesReportOutsidePlan @(Get-RooIndustriesProcessPolicyAuditPath $StateRoot)
     $rows = @(Read-RooIndustriesProcessPolicyAuditRows $StateRoot)
     $sinceUtc = $null
     if (-not [string]::IsNullOrWhiteSpace($Since)) {

@@ -96,7 +96,8 @@ try {
     $requestedOutputPath = $OutputPath
     Open-RooIndustriesReport $requestedOutputPath -Later
     $OutputPath = ''
-    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath','RollbackManifestPath','MockNvpiShimPath')
+    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','MockNvpiShimPath') -Read
+    Resolve-RooIndustriesCallerPaths @('ExportPath','RollbackManifestPath')
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full)
     if (-not (Test-RooIndustriesDistinctPaths @($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full))) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
     $inheritedExportTaken = $false

@@ -18,6 +18,8 @@ $ErrorActionPreference = 'Stop'
 Open-RooIndustriesReport $OutputPath
 
 try {
+    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath') -Read
+    Resolve-RooIndustriesCallerPaths @('ExportPath')
     $preview = (& (Join-Path $PSScriptRoot 'Preview-NvidiaNipProfile.ps1') `
         -ProfileId $ProfileId `
         -CatalogPath $CatalogPath `

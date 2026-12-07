@@ -7,7 +7,8 @@ param(
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if($Action -eq 'Preview'){Open-RooIndustriesReport $PreviewPath}
-Resolve-RooIndustriesCallerPaths @('SessionRoot','PreviewPath','OperationsRoot','GamePath','ControlsPath','HostDirectory','AppPath')
+Resolve-RooIndustriesCallerPaths @('GamePath','ControlsPath','AppPath') -Read
+Resolve-RooIndustriesCallerPaths @('SessionRoot','PreviewPath','OperationsRoot','HostDirectory')
 Resolve-RooIndustriesCallerPaths @('DotNetPath') -Command
 $dotNetOverride=$DotNetPath
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))

@@ -338,7 +338,7 @@ function New-ProcessPreviewEntry {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('ProfilePath')
+    Resolve-RooIndustriesCallerPaths @('ProfilePath') -Read
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath

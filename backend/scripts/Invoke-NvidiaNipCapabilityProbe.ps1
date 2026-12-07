@@ -38,7 +38,8 @@ function Get-NvidiaFileVersionEvidence {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('CatalogPath','NvpiExecutablePath','ExportPath')
+    Resolve-RooIndustriesCallerPaths @('CatalogPath','NvpiExecutablePath') -Read
+    Resolve-RooIndustriesCallerPaths @('ExportPath')
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' 'Base Profile'))

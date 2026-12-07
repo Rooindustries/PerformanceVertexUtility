@@ -74,7 +74,8 @@ function Add-StutterMockStep {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('MockRunnerPath','ExactTargetAllowlist','ShaderCacheRoot','BackupRoot','RollbackManifestPath','PowerPlanPath')
+    Resolve-RooIndustriesCallerPaths @('MockRunnerPath') -Read
+    Resolve-RooIndustriesCallerPaths @('ExactTargetAllowlist','ShaderCacheRoot','BackupRoot','RollbackManifestPath','PowerPlanPath')
     $mockMode = ($ExecutorMode -eq 'Mock')
     $fixtureMode = ($ExecutorMode -eq 'Fixture')
     $realMode = ($ExecutorMode -eq 'Real')
@@ -105,7 +106,7 @@ try {
     )
     $blockingGates = @($gates | Where-Object { $_.blocking })
     $canExecute = ($blockingGates.Count -eq 0)
-    Assert-RooIndustriesReportOutsidePlan @($ShaderCacheRoot, $(if ($canExecute) { $RollbackManifestPath; $MockRunnerPath; $PowerPlanPath; $BackupRoot }))
+    Assert-RooIndustriesReportOutsidePlan @($ShaderCacheRoot, $(if ($canExecute) { $RollbackManifestPath; $PowerPlanPath; $BackupRoot }))
     $sequence = New-Object System.Collections.Generic.List[object]
     $status = if ($canExecute) { 'success' } elseif ($ConfirmApply -or $executeRequested) { 'blocked' } else { 'preview' }
     $fixtureResult = $null

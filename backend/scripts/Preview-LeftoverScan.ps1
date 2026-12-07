@@ -193,7 +193,7 @@ function Add-TaskCandidates {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('InventoryPath','RulesPath','ProtectedAppsPath','PolicyPath')
+    Resolve-RooIndustriesCallerPaths @('InventoryPath','RulesPath','ProtectedAppsPath','PolicyPath') -Read
     $inventory = Get-RooIndustriesInstalledAppInventory $InventoryPath
     $completeProperty = $inventory.PSObject.Properties['complete']
     if ($null -ne $completeProperty -and ($completeProperty.Value -isnot [bool] -or $completeProperty.Value -ne $true)) { throw ('The installed app list could not be read completely, so folders shared with other apps cannot be ruled out. Nothing was scanned. ' + (@(Get-RooIndustriesUninstallPropertyArray $inventory 'errors') -join ' ')).Trim() }

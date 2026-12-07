@@ -63,7 +63,8 @@ function New-BackupRequirement {
 }
 
 try {
-    Resolve-RooIndustriesCallerPaths @('ScanPath','InventoryPath','PolicyPath','FixtureDataRoot')
+    Resolve-RooIndustriesCallerPaths @('ScanPath','InventoryPath','PolicyPath') -Read
+    Resolve-RooIndustriesCallerPaths @('FixtureDataRoot')
     if ($FixtureDataRoot -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $scan = Get-ScanResult $ScanPath $AppId $InventoryPath
