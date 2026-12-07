@@ -7,6 +7,17 @@ function Wait-Field([Diagnostics.Process]$Process,[string]$Field,$Value,[double]
     return Wait-Until {[string](Read-Field $Process $Field) -eq [string]$Value} $Seconds
 }
 
+function Get-AppliedCheck([Diagnostics.Process]$Process,[string]$Field){
+    $log=Join-Path $script:policyRoot 'logs\governor.log'
+    $created=$Process.StartTime.ToFileTimeUtc()
+    for($try=0;$try -lt 50;$try++){
+        $lines=if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log}else{@()}
+        $found=@($lines|ForEach-Object {if($_ -match '^\S+ Checked a matching process: (\{.*\})$'){$Matches[1]|ConvertFrom-Json}}|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created -and @($_.applied) -contains $Field})
+        if($found.Count){return $found[0]}
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 function Test-ScenarioPerField {
     $path=Copy-Probe 'RooIndustriesGovernorFixture.exe' 'fixture' 'RooIndustriesGovernorFixture.exe'
     $choice=Get-TopologyChoice (Start-Probe (Copy-Probe))
@@ -151,15 +162,14 @@ function Test-ScenarioSameSizeRuleEdit {
     $pause=Join-Path $script:policyRoot 'tick-pause.request'
     [IO.File]::WriteAllText($pause,'20000')
     Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5 20)) 'The governor is inside a check that read the rule with that write time'
-    $paused=[Diagnostics.Stopwatch]::StartNew()
     $rule.controls.cpuPriority='BelowNormal'
     Save-Rule $rule|Out-Null
     [IO.File]::SetLastWriteTimeUtc($file,$stamp)
     $after=Get-Item -LiteralPath $file
-    $edited=$paused.Elapsed.TotalSeconds
+    $inside=-not (Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-pause.released'))
     $written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))
-    Note 'sameSizeEdit' ([ordered]@{seconds=$edited;length=@($before.Length,$after.Length);written=$written})
-    Assert ($edited -lt 18) 'The edit finished while the governor was still inside that check'
+    Note 'sameSizeEdit' ([ordered]@{insideCheck=$inside;length=@($before.Length,$after.Length);written=$written})
+    Assert $inside 'The edit finished while the governor was still inside that check'
     Assert ($after.Length -eq $before.Length -and $after.LastWriteTimeUtc -eq $before.LastWriteTimeUtc) 'The edit kept the size and write time, as two saves in one clock tick do'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 40)) 'The governor enforces the edited rule after the check ends'
 }
@@ -177,10 +187,9 @@ function Test-ScenarioRuleRestoredDuringRead {
     Save-Rule $rule|Out-Null
     $second=[IO.File]::ReadAllBytes($file)
     Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 10 20)) 'The governor read the second version and paused before parsing it'
-    $paused=[Diagnostics.Stopwatch]::StartNew()
     $rule.controls.cpuPriority='Idle'
     Save-Rule $rule|Out-Null
-    Assert ($paused.Elapsed.TotalSeconds -lt 13) 'A third version was saved while the governor was still paused'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $script:policyRoot 'rule-read-pause.released'))) 'A third version was saved while the governor was still paused'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'Idle' 40)) 'The governor enforces the third version after the pause'
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$secondHash=([BitConverter]::ToString($sha.ComputeHash($second))).Replace('-','')} finally {$sha.Dispose()}
@@ -320,30 +329,33 @@ function Test-ScenarioPinnedHashCache {
     $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Pinned executable'
     $rule.executableHash=$hash
     Use-Rule $rule|Out-Null
-    $workerId=(Get-WorkerProcess).Id
-    $pause=Join-Path $script:policyRoot 'tick-pause.request'
-    $times=@()
+    $worker=Get-WorkerProcess
+    if($null -eq $worker){throw 'The pinned-cache fixture governor is not running'}
+    $null=$worker.Handle
+    $workerId=$worker.Id
+    $checks=@()
     $baselines=@()
     for($index=0;$index -lt 3;$index++){
-        [IO.File]::WriteAllText($pause,'3000')
-        Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 10 20)) ('The governor holds check '+$index+' before it looks at running processes')
-        $paused=[Diagnostics.Stopwatch]::StartNew()
-        $probe=Start-Probe $path
-        $baseline=Read-Controls $probe
-        $baselines+=@{pid=$probe.Id;workerPid=$workerId;cpu=$baseline.cpuPriority;io=$baseline.ioPriority;memory=$baseline.memoryPriority;startedSeconds=[Math]::Round($paused.Elapsed.TotalSeconds,2)}
-        Assert ($paused.Elapsed.TotalSeconds -lt 3 -and $baseline.cpuPriority -ceq 'Normal' -and $baseline.ioPriority -eq 2 -and $baseline.memoryPriority -eq 5) ('Pinned fixture '+$index+' starts at its exact normal baseline while the check is held')
+        [RooIndustriesGovernorScenarioOracle]::Suspend($worker.Handle)
+        try {
+            $probe=Start-Probe $path
+            $baseline=Read-Controls $probe
+            $baselines+=@{pid=$probe.Id;workerPid=$workerId;cpu=$baseline.cpuPriority;io=$baseline.ioPriority;memory=$baseline.memoryPriority}
+            Assert ($baseline.cpuPriority -ceq 'Normal' -and $baseline.ioPriority -eq 2 -and $baseline.memoryPriority -eq 5) ('Pinned fixture '+$index+' confirms its exact normal baseline before governor enforcement')
+        } finally {[RooIndustriesGovernorScenarioOracle]::Resume($worker.Handle)}
         $null=Wait-Field $probe 'cpuPriority' 'AboveNormal' 20
-        $times+=[Math]::Round($paused.Elapsed.TotalSeconds-3,2)
+        $checks+=,(Get-AppliedCheck $probe 'cpuPriority')
         Start-Sleep -Seconds 2
     }
     Note 'pinnedFixtureBaselines' $baselines
     Assert ((Get-WorkerProcess).Id -eq $workerId) 'The same governor keeps its pinned hash cache through all fixture starts'
-    Note 'secondsToApplyPinnedExecutable' $times
+    Note 'pinnedApplyingChecks' @($checks|ForEach-Object {if($_){[ordered]@{check=$_.check;firstCheck=$_.firstCheck;msFromSeenToApply=[int64]$_.started-[int64]$_.seen}}})
     $null=Wait-Until {(Get-Heartbeat).diagnostics.hashAttempts -ge 3} 10
     $counts=(Get-Heartbeat).diagnostics
     Note 'pinnedHashCounts' ([ordered]@{checks=$counts.hashAttempts;reads=$counts.hashReads})
     Assert ($counts.hashAttempts -eq 3 -and $counts.hashReads -eq 1) 'A pinned 1.5 GB executable is read once and every start is checked against that hash'
-    Assert ($times[1] -lt 0.8 -and $times[2] -lt 0.8) 'Later starts get their rule within the check that first sees them, without reading the 1.5 GB file again'
+    $prompt=@($checks[1],$checks[2]|Where-Object {$null -ne $_ -and [int64]$_.check -eq [int64]$_.firstCheck -and [int64]$_.started-[int64]$_.seen -lt 800})
+    Assert ($prompt.Count -eq 2) 'Later starts get their rule in the check that first sees them, under 0.8 s after it sees them, without reading the 1.5 GB file again'
 }
 
 function Test-ScenarioStaleHeartbeatStart {
@@ -685,11 +697,9 @@ function Test-ScenarioPidReuse {
     $null=Wait-Until {@((Get-GovernorState).issues|Where-Object {$_.processId -eq $reused}).Count -gt 0} 15 500
     Assert (@((Get-GovernorState).issues|Where-Object {$_.processId -eq $reused}).Count -ge 1) 'The app that denies access is reported unavailable'
     $null=Wait-Until {$started.Elapsed.TotalSeconds -ge 130} 140 1000
-    $pausedAt=[Diagnostics.Stopwatch]::StartNew()
     [IO.File]::WriteAllText((Join-Path $script:policyRoot 'tick-pause.request'),'25000')
     $consumed=Wait-Until {-not (Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-pause.request'))} 5 20
     Assert ($null -ne $consumed) 'The governor is inside a check that lasts 25 seconds'
-    $pausedAt.Restart()
     $denied.Kill();$denied.WaitForExit();$denied.Dispose()
     $found=$null;$tries=0
     $search=[Diagnostics.Stopwatch]::StartNew()
@@ -704,9 +714,9 @@ function Test-ScenarioPidReuse {
     Note 'reuse' ([ordered]@{processId=$reused;tries=$tries;seconds=[Math]::Round($search.Elapsed.TotalSeconds,1)})
     Assert ($null -ne $found) 'A new app with the same file name was given the process ID of the one that denied access'
     $applied=Wait-Until {[string](Read-Field $found 'cpuPriority') -eq 'AboveNormal'} 40 100
-    $sincePause=$pausedAt.Elapsed.TotalSeconds
-    Note 'secondsFromCheckStartToApply' $(if($null -ne $applied){[Math]::Round($sincePause,1)}else{$null})
-    Assert ($null -ne $applied -and $sincePause -le 31) 'The new app gets its rules as soon as the check ends, not after the old app''s retry delay'
+    $check=if($null -ne $applied){Get-AppliedCheck $found 'cpuPriority'}
+    Note 'reusedIdApplyingCheck' $(if($check){[ordered]@{check=$check.check;firstCheck=$check.firstCheck}})
+    Assert ($null -ne $check -and [int64]$check.check -eq [int64]$check.firstCheck) 'The new app gets its rules in the first check that sees it, not after the old app''s retry delay'
 }
 
 function Test-ScenarioTopologyChanged {
@@ -833,11 +843,14 @@ function Test-ScenarioPinnedUnreadable {
     Start-Sleep -Seconds 15
     $beat=Get-Heartbeat
     $issues=@((Get-GovernorState).issues|Where-Object {$_.processId -eq $probe.Id})
-    Note 'pinnedUnreadable' ([ordered]@{hashAttempts=$(if($beat){$beat.diagnostics.hashAttempts});issues=$issues})
+    Note 'pinnedUnreadable' ([ordered]@{hashAttempts=$(if($beat){$beat.diagnostics.hashAttempts});hashReads=$(if($beat){$beat.diagnostics.hashReads});issues=$issues})
     Assert ($null -ne $beat -and $beat.diagnostics.hashAttempts -ge 1 -and $beat.diagnostics.hashAttempts -le 7) 'A pinned executable the governor cannot read is retried with growing delays, not on every check'
+    Assert ($beat.diagnostics.hashReads -eq 0) 'A denied open is not counted as a read of the executable'
     Assert ($issues.Count -ge 1 -and $issues[0].kind -eq 'error' -and $issues[0].message -like '*could not be read to check it*' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'It is reported as unreadable and the app is left unchanged'
     Set-ClaimsReadDenied $path $false
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal' 80)) 'Once the file can be read again the rule applies'
+    $null=Wait-Until {(Get-Heartbeat).diagnostics.hashReads -ge 1} 10
+    Assert ((Get-Heartbeat).diagnostics.hashReads -eq 1) 'The first open that succeeds is counted as the one read of the executable'
 }
 
 function Test-ScenarioDeniedLookups {

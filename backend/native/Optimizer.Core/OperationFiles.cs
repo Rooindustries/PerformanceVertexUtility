@@ -299,9 +299,10 @@ public static class OperationFiles
     public static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
     public static string HashFile(string path) => HashFile(path, null);
 
-    public static string HashFile(string path, Action? progress)
+    public static string HashFile(string path, Action? progress, Action? opened = null)
     {
         using var file = OpenShared(path);
+        opened?.Invoke();
         using var sha = SHA256.Create();
         var buffer = new byte[1 << 20];
         for (var chunks = 1; ; chunks++)
