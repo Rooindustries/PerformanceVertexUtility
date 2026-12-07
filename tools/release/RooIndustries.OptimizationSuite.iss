@@ -102,7 +102,19 @@ var
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
 
+type
+  TFileFacts = record
+    Attributes: DWORD;
+    Created, CreatedHigh, Accessed, AccessedHigh, Written, WrittenHigh: DWORD;
+    Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow: DWORD;
+  end;
+
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function TakeOpen(Path: String; Access, Share, Security, Disposition, Flags: DWORD; Template: THandle): THandle; external 'CreateFileW@kernel32.dll stdcall';
+function TakeRead(Handle: THandle; var Facts: TFileFacts): BOOL; external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function TakeOwner(Handle: THandle; Part: DWORD; Descriptor: THandle): BOOL; external 'SetKernelObjectSecurity@advapi32.dll stdcall';
+function TakeDescriptor(Text: String; Revision: DWORD; var Descriptor: THandle; Size: DWORD): BOOL; external 'ConvertStringSecurityDescriptorToSecurityDescriptorW@advapi32.dll stdcall';
+function TakeFree(Memory: THandle): THandle; external 'LocalFree@kernel32.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -180,29 +192,24 @@ begin
     FileExists(ExpandConstant('{app}\unins000.dat')) and FileExists(ExpandConstant('{app}\app\{#AppExe}'));
 end;
 
-function AppFolderScript(const Root: String): DWORD;
+function AppFolderScript(IgnoreOwner: Boolean): DWORD;
 var
   Code: DWORD;
   Values: String;
 begin
   Code := 1;
   Values := EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', ExpandConstant('{app}'));
-  if Root <> '' then
-    Values := Values + EnvironmentEntry('ROO_INDUSTRIES_SETUP_ROOT', Root);
+  if IgnoreOwner then
+    Values := Values + EnvironmentEntry('ROO_INDUSTRIES_SETUP_TAKE', '1');
   RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
     '$ErrorActionPreference=''Stop'';$c=$env:ROO_INDUSTRIES_SETUP_APP;if($c -notmatch ''^[A-Za-z]:\\'' -or -not(Get-CimInstance Win32_LogicalDisk -Filter DriveType=3|Where-Object DeviceID -eq $c.Substring(0,2))){exit 5};' +
-    '$t=$c;$m=0x500D0156;$i=1;$n=0;function A($s){$s -in ''SY'',''BA'',''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
+    '$t=$c;$y=$env:ROO_INDUSTRIES_SETUP_TAKE;$m=0x500D0156;$i=1;$n=0;function A($s){$s -in ''SY'',''BA'',''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
     '$r=@{GA=0x10000000;GW=0x40000000;GR=2147483648;GX=0x20000000;FA=0x1F01FF;FW=0x120116;FR=0x120089;FX=0x1200A0;SD=0x10000;RC=0x20000;WD=0x40000;WO=0x80000;CC=1;DC=2;LC=4;SW=8;RP=16;WP=32;DT=64;LO=128;CR=256};' +
-    'function W($c,$m,$i){if([int64](Get-Item -LiteralPath $c -Force).Attributes -band 1024){exit 3};$d=(Get-Acl -LiteralPath $c).Sddl;if($d -notmatch ''^O:(.+?)G:'' -or -not(A $Matches[1])){exit 4};' +
+    'function W($c,$m,$i){if([int64](Get-Item -LiteralPath $c -Force).Attributes -band 1024){exit 3};$d=(Get-Acl -LiteralPath $c).Sddl;if($d -notmatch ''^O:(.+?)G:'' -or -not((A $Matches[1]) -or ($y -and $c.Length -ge $t.Length))){exit 4};' +
     'if($d -notmatch ''G:.+?D:'' -or $d -match ''NO_ACCESS_CONTROL''){exit 4};' +
     'foreach($e in $d -split ''\(''){if($e -match ''^X?A;(\w*);(\w*);[^;]*;[^;]*;([^;)]+)''){$g=$Matches[1] -split ''(..)'';$v=$Matches[2];$s=$Matches[3];$x=0;' +
     'if($v -like ''0x*''){$x=[int64]$v}else{foreach($k in $v -split ''(..)'' -ne ''''){$x=$x -bor $(if($null -ne $r[$k]){$r[$k]}else{$m})}};' +
     'if(-not(A $s) -and ($x -band $m) -and ($g -notcontains ''IO'' -or ($i -and $s -notin ''CO'',''S-1-3-0''))){exit 4}}}};' +
-    '$b=$env:ROO_INDUSTRIES_SETUP_ROOT;if($b){function T($e){icacls.exe $e /setowner *S-1-5-32-544 /L /Q|Out-Null;if($LASTEXITCODE){exit 6};icacls.exe $e /reset /L /Q|Out-Null;if($LASTEXITCODE){exit 6}};' +
-    'function L($e){if(([int64]$e.Attributes -band 1024) -or $e.LinkType -eq ''HardLink''){exit 3}};' +
-    'function R($d,$k){$l=@(Get-ChildItem -LiteralPath $d -Force);foreach($f in $l){L $f};if($k -and $l.Count){T ($d+''\*'')};foreach($f in $l){if($f.PSIsContainer){if($k){L (Get-Item -LiteralPath $f.FullName -Force)};R $f.FullName $k}}};' +
-    'foreach($e in $b,$t){L (Get-Item -LiteralPath $e -Force)};$p=Split-Path $b -Parent;while($p){W $p 0x500D0150 0;$p=Split-Path $p -Parent};' +
-    'R $t 0;if($b -ne $t){T $b;L (Get-Item -LiteralPath $b -Force)};T $t;L (Get-Item -LiteralPath $t -Force);R $t 1;exit 0};' +
     'while($c){try{$o=Get-Item -LiteralPath $c -Force}catch{if($_.FullyQualifiedErrorId -notlike ''PathNotFound*''){throw};$o=$null};if($o){W $c $m $i;$m=0x500D0150;$i=0;$n++};' +
     '$p=Split-Path $c -Parent;if(-not $p){break};$c=$p};if($n -eq 0){exit 5};' +
     'if(Test-Path -LiteralPath $t){Get-ChildItem -LiteralPath $t -Directory -Force -Recurse|ForEach-Object{W $_.FullName 0x500D0156 1}};exit 0"',
@@ -210,24 +217,73 @@ begin
   Result := Code;
 end;
 
+function TakeEntry(const Path: String; Descriptor: THandle): String;
+var
+  Handle: THandle;
+  Facts: TFileFacts;
+  Found: TFindRec;
+begin
+  Result := '';
+  Handle := TakeOpen(Path, $A0080, 3, 0, 3, $02200000, 0);
+  try
+    if not TakeRead(Handle, Facts) then
+      Result := Path + ' could not be opened'
+    else if (Facts.Attributes and $400) <> 0 then
+      Result := Path + ' is a link'
+    else if ((Facts.Attributes and $10) = 0) and (Facts.Links <> 1) then
+      Result := Path + ' is a hard link'
+    else if not TakeOwner(Handle, 1, Descriptor) then
+      Result := Path + ' could not be given to administrators'
+    else if (Facts.Attributes and $10) <> 0 then
+      if not FindFirst(Path + '\*', Found) then
+        Result := Path + ' could not be listed'
+      else
+        try
+          repeat
+            if (Found.Name <> '.') and (Found.Name <> '..') then
+              if (Found.Attributes and $400) <> 0 then
+                Result := Path + '\' + Found.Name + ' is a link'
+              else
+                Result := TakeEntry(Path + '\' + Found.Name, Descriptor);
+          until (Result <> '') or not FindNext(Found);
+        finally
+          FindClose(Found);
+        end;
+  finally
+    CloseHandle(Handle);
+  end;
+end;
+
+function TakeAppFolder: String;
+var
+  Descriptor: THandle;
+begin
+  Result := 'Windows could not describe the Administrators owner';
+  if TakeDescriptor('O:BA', 1, Descriptor, 0) then
+    try
+      Result := TakeEntry(ExpandConstant('{app}'), Descriptor);
+    finally
+      TakeFree(Descriptor);
+    end;
+end;
+
 function AppFolderRefusal: String;
 var
   Code: DWORD;
-  Root: String;
+  Reason: String;
 begin
   Result := 'The app folder ' + ExpandConstant('{app}') + ' passes through a link or a standard Windows user can change it, so it was left unchanged. Remove the link or limit the folder to administrators, then run this again.';
   Code := 1;
   try
-    Code := AppFolderScript('');
-    if (Code = 4) and OwnInstall then
+    Code := AppFolderScript(False);
+    if (Code = 4) and OwnInstall and (AppFolderScript(True) = 0) then
     begin
-      Root := ExpandConstant('{app}');
-      if CompareText(Root, ExpandConstant('{autopf}\Roo Industries\Optimization Suite')) = 0 then
-        Root := ExtractFileDir(Root);
-      Log('Giving the app folder back to administrators: ' + Root);
-      Code := AppFolderScript(Root);
-      if Code = 0 then
-        Code := AppFolderScript('');
+      Log('Giving the app folder back to administrators: ' + ExpandConstant('{app}'));
+      Reason := TakeAppFolder;
+      if Reason = '' then
+        Code := AppFolderScript(False)
+      else
+        Result := 'Setup stopped giving the app folder ' + ExpandConstant('{app}') + ' back to administrators because ' + Reason + '. Remove the link or limit the folder to administrators, then run this again.';
     end;
   except
     Code := 1;
