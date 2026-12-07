@@ -112,6 +112,9 @@ internal static class NativeFiles
         return new((FileAttributes)information.Attributes, ((long)information.SizeHigh << 32) | information.SizeLow, information.Write, information.Links, information.Creation);
     }
 
+    public static (uint Volume, ulong Index)? Identity(SafeFileHandle handle)
+        => GetFileInformationByHandle(handle, out var information) ? (information.Volume, ((ulong)information.IndexHigh << 32) | information.IndexLow) : null;
+
     public static string? FinalPath(SafeFileHandle handle, uint flags = 0)
     {
         var buffer = new StringBuilder(1024);

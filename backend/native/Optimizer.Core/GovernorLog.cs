@@ -208,6 +208,36 @@ public static class GovernorLog
         return (kept.ToString(), leftOut);
     }
 
+    public const string EarlierChanged = "the earlier log changed during collection; older part left out";
+
+    public static bool ReadPair(string path, Action<(string Name, FileStream? Stream, Exception? Error), (string Name, FileStream? Stream, Exception? Error)> read)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            using var active = Open(path, out var activeError);
+            using var earlier = Open(path + ".1", out var earlierError);
+            var held = (Active: Identity(active), Earlier: Identity(earlier));
+            read((Path.GetFileName(path), active, activeError), (Path.GetFileName(path) + ".1", earlier, earlierError));
+            if ((held.Active is null || held.Active != held.Earlier) && Identity(path) == held.Active && Identity(path + ".1") == held.Earlier) return true;
+            if (attempt == 3) return false;
+        }
+    }
+
+    private static FileStream? Open(string path, out Exception? error)
+    {
+        error = null;
+        try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+        catch (Exception caught) when (caught is IOException or UnauthorizedAccessException) { error = caught; return null; }
+    }
+
+    private static (uint, ulong)? Identity(FileStream? stream) => stream is null ? null : NativeFiles.Identity(stream.SafeFileHandle);
+
+    private static (uint, ulong)? Identity(string path)
+    {
+        using var stream = Open(path, out _);
+        return Identity(stream);
+    }
+
     public static void Write(string policyRoot, GovernorRecord record)
     {
         try

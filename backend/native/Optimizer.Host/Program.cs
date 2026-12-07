@@ -248,12 +248,15 @@ try
 #if GOVERNOR_TEST_HOOKS
         case "governor-log-read":
             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
-            var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path =>
+            (string Records, int LeftOut)[] governorReads = [];
+            var governorWhole = GovernorLog.ReadPair(governorLog, (active, earlier) => governorReads = new[] { earlier, active }.Select(log => log.Error switch
             {
-                using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-                return GovernorLog.Records(reader.ReadToEnd());
-            }).ToArray();
-            data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
+                null => GovernorLog.Records(new StreamReader(log.Stream!, leaveOpen: true).ReadToEnd()),
+                FileNotFoundException or DirectoryNotFoundException => ("", 0),
+                _ => throw log.Error,
+            }).ToArray());
+            if (!governorWhole) governorReads = governorReads[1..];
+            data = new { whole = governorWhole, records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
             break;
         case "governor-log-write":
