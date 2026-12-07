@@ -43,7 +43,7 @@ try {
     Assert (Test-Path -LiteralPath $fresh) 'Game Tune status writes its report to a fresh path'
     Assert-Schema 'gameTuneSessionStatus' $fresh
     $first=[IO.File]::ReadAllText($fresh)
-    $rerun=Read-Result (& $status -StateRoot $missingState -OutputPath $fresh 2>&1)
+    $rerun=try{Read-Result (& $status -StateRoot $missingState -OutputPath $fresh 2>&1)}catch{$null}
     Assert ($LASTEXITCODE -ne 0 -and @($rerun.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($fresh) -ceq $first) 'A rerun on the same path refuses and keeps the report this build wrote'
     $raced=Join-Path $root 'status-intruder.json'
     $breakpoint=Set-PSBreakpoint -Command ConvertTo-Json -Action {if(-not(Test-Path -LiteralPath $raced)){[IO.File]::WriteAllText($raced,'intruder')}}
