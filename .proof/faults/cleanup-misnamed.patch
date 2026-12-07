@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/ApplicationCleanup.cs b/backend/native/Optimizer.Core/ApplicationCleanup.cs
+index cb3bc6e76..1b8816fa9 100644
+--- a/backend/native/Optimizer.Core/ApplicationCleanup.cs
++++ b/backend/native/Optimizer.Core/ApplicationCleanup.cs
+@@ -180,7 +180,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
+         };
+         var review = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, OperationFiles.Json);
+         if (registrationsFolder is not null) ApplicationCleanupRegistrations.Save(registrationsFolder, OperationFiles.Hash(review), registrations);
+-        OperationFiles.WriteReport(outputPath, review, result);
++        OperationFiles.WriteReport(outputPath + ".json", review, result);
+         return result;
+ 
+         CleanupPart SavePart<T>(string name, T preview)

@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Invoke-BulkUninstall.ps1 b/backend/scripts/Invoke-BulkUninstall.ps1
+index 99c6ef287..3428b154a 100644
+--- a/backend/scripts/Invoke-BulkUninstall.ps1
++++ b/backend/scripts/Invoke-BulkUninstall.ps1
+@@ -8,7 +8,7 @@ param(
+ )
+ $ErrorActionPreference='Stop'
+ . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+-Open-RooIndustriesReport $OutputPath -Later
++Open-RooIndustriesReport $OutputPath
+ function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
+     $root=[string]$Plan.fixtureRoot
+     $key=[string]$Plan.fixtureUninstallKey

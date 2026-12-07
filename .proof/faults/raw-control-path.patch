@@ -1,0 +1,15 @@
+diff --git a/backend/scripts/Invoke-BulkUninstall.ps1 b/backend/scripts/Invoke-BulkUninstall.ps1
+index 754f24788..c331f70fe 100644
+--- a/backend/scripts/Invoke-BulkUninstall.ps1
++++ b/backend/scripts/Invoke-BulkUninstall.ps1
+@@ -32,8 +32,8 @@ $attemptsBefore=$null
+ $outputSafe=$false
+ try {
+     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
+-    $JournalPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($JournalPath)
+-    if($OutputPath -and $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) -in @(($JournalPath+'.cancel'),($JournalPath+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
++    $JournalPath=[IO.Path]::GetFullPath($JournalPath)
++    if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(($JournalPath+'.cancel'),($JournalPath+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
+     Open-RooIndustriesReport $OutputPath
+     $outputSafe=$true
+     $cancelPath=$JournalPath+'.cancel'

@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Invoke-OptimizerRequest.ps1 b/backend/scripts/Invoke-OptimizerRequest.ps1
+index 48efd4851..0aa4dbb7c 100644
+--- a/backend/scripts/Invoke-OptimizerRequest.ps1
++++ b/backend/scripts/Invoke-OptimizerRequest.ps1
+@@ -58,7 +58,7 @@ try {
+     if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
+     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
+     & (Join-Path $PSScriptRoot $scriptName) @args
+-    if(-not $?){exit $LASTEXITCODE}
++    if($LASTEXITCODE){exit $LASTEXITCODE}
+ } catch {
+     [pscustomobject]@{schemaVersion=1;actionId='optimizer.request';status='failed';dryRun=$true;errors=@(@{code='INVALID_OPTIMIZER_REQUEST';message=$_.Exception.Message})}|ConvertTo-Json -Depth 8
+     exit 1
