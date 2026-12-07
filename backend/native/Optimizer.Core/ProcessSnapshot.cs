@@ -125,7 +125,7 @@ public static class ProcessSnapshot
                 finally { Marshal.FreeHGlobal(buffer); }
             }
         }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+        catch (System.ComponentModel.Win32Exception error) when (error.Data[nameof(GovernorReason)] is not GovernorReason.PrivilegeNotRestored) { return null; }
     }
 
     [StructLayout(LayoutKind.Sequential)]

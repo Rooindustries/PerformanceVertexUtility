@@ -11,7 +11,8 @@ $script:RooIndustriesProcessOperationPreview=$null
 $script:RooIndustriesGovernorLogExceptions=@('Other','IOException','FileNotFoundException','DirectoryNotFoundException','PathTooLongException','DriveNotFoundException','EndOfStreamException',
     'UnauthorizedAccessException','InvalidDataException','JsonException','InvalidOperationException','ArgumentException','ArgumentNullException',
     'ArgumentOutOfRangeException','FormatException','NotSupportedException','TimeoutException','OverflowException','Win32Exception','COMException',
-    'ObjectDisposedException','OperationCanceledException','KeyNotFoundException','NullReferenceException','OutOfMemoryException','AbandonedMutexException')
+    'ObjectDisposedException','OperationCanceledException','KeyNotFoundException','NullReferenceException','OutOfMemoryException','AbandonedMutexException',
+    'ControlReadException')
 $script:RooIndustriesGovernorLogReasons=@('UnsupportedVersion','OtherOwner','OutsideOperations','MixedOperations','UnknownControl','UnknownStatus','NoUserSid','EmptyDocument','DuplicateMember','NameMismatch',
     'IncompleteRule','OpaqueCpuSets','NoAffinityTopology','RealtimeCpuPriority','RealtimeGpuPriority','NoQosState','UnknownPowerBits','DefaultWithSelector','UnknownSelection',
     'NoSelectionTopology','NoProcessors','RepeatedProcessor','ProcessorsWithoutLogical','SelectionPlacement','NoEnabledState','InvalidCpuPriority','NoAffinity','ZeroAffinity',
@@ -43,7 +44,13 @@ function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
 
 function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
     $failure=ConvertTo-RooIndustriesGovernorFailure $Exception
-    $Failures[($failure|ConvertTo-Json -Compress)]=$failure
+    $key=$failure|ConvertTo-Json -Compress
+    if($Failures.Contains($key)){$Failures[$key]['count']++}else{$failure['count']=1;$Failures[$key]=$failure}
+}
+
+function New-RooIndustriesGovernorJsonProblem([Exception]$Exception) {
+    if(-not ('RooIndustriesGovernor.JsonException' -as [type])){Add-Type -TypeDefinition 'namespace RooIndustriesGovernor { public class JsonException : System.Exception { public JsonException(string message, System.Exception inner) : base(message, inner) {} } }'}
+    return [RooIndustriesGovernor.JsonException]::new($Exception.Message,$Exception)
 }
 
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
@@ -91,7 +98,8 @@ function Read-RooIndustriesGovernorJson {
         }
         if($null -eq $failure){
             try {
-                $data=$text.TrimStart([char]0xfeff)|ConvertFrom-Json -ErrorAction Stop
+                try {$data=$text.TrimStart([char]0xfeff)|ConvertFrom-Json -ErrorAction Stop}
+                catch {if($_.Exception.GetType() -ne [ArgumentException]){throw};throw (New-RooIndustriesGovernorJsonProblem $_.Exception)}
                 if($null -eq $data){throw (New-RooIndustriesGovernorProblem 'The file holds no JSON value.' 'EmptyDocument')}
                 return [pscustomobject]@{state='read';data=$data;message=$null;failure=$null;objectRoot=$text.TrimStart([char]0xfeff).TrimStart().StartsWith('{',[StringComparison]::Ordinal)}
             } catch {$failure=$_.Exception;$content=$true}

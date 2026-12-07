@@ -14,6 +14,7 @@ public enum GovernorException
     UnauthorizedAccessException, InvalidDataException, JsonException, InvalidOperationException, ArgumentException, ArgumentNullException,
     ArgumentOutOfRangeException, FormatException, NotSupportedException, TimeoutException, OverflowException, Win32Exception, COMException,
     ObjectDisposedException, OperationCanceledException, KeyNotFoundException, NullReferenceException, OutOfMemoryException, AbandonedMutexException,
+    ControlReadException,
 }
 
 public enum GovernorRecordKind { ApplyOnce, CpuSelection, BackgroundPriorities, GamePriority, BackgroundLimits }
@@ -32,26 +33,29 @@ public enum GovernorReason
     TemporaryReplaced, PrivilegeNotRestored,
 }
 
-public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null, GovernorReason? Reason = null)
+public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null, GovernorReason? Reason = null, int? Count = null)
 {
     public static GovernorFailure Of(Exception error)
     {
         GovernorReason? reason = null;
         for (var tagged = error; tagged is not null && reason is null; tagged = tagged.InnerException) reason = tagged.Data[nameof(GovernorReason)] as GovernorReason?;
         for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
-            if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
+            if (inner is IOException or UnauthorizedAccessException or Win32Exception or ControlReadException) error = inner;
         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
         var type = error.GetType();
         while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
         return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32, reason);
     }
 
-    internal bool Valid => Exception == GovernorException.Win32Exception
-        ? Win32Error is not null
-        : Win32Error == ((HResult >> 16 & 0xFFFF) == 0x8007 ? HResult & 0xFFFF : null);
+    public static GovernorFailure[] Tally(IEnumerable<GovernorFailure> failures) => failures.GroupBy(failure => failure).Select(same => same.Key with { Count = same.Count() }).ToArray();
 
-    internal static bool Counted(int count, GovernorFailure[]? failures) => failures is not null && (count == 0 ? failures.Length == 0
-        : failures.Length > 0 && count >= failures.Length && failures.All(failure => failure is { Valid: true }) && failures.Distinct().Count() == failures.Length);
+    internal bool Valid => Count is null && (Exception == GovernorException.Win32Exception
+        ? Win32Error is not null
+        : Win32Error == ((HResult >> 16 & 0xFFFF) == 0x8007 ? HResult & 0xFFFF : null));
+
+    internal static bool Counted(int count, GovernorFailure[]? failures) => failures is not null
+        && failures.All(failure => failure is { Count: > 0 } && (failure with { Count = null }).Valid) && failures.Sum(failure => (long)failure.Count!) == count
+        && failures.Select(failure => failure with { Count = null }).Distinct().Count() == failures.Length;
 }
 
 public abstract record GovernorRecord

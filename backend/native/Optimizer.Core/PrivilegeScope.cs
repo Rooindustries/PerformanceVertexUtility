@@ -56,7 +56,7 @@ sealed class PrivilegeScope : IDisposable
                     if (value.Count == 0) continue;
                     if (SimulateRestoreFailure?.Invoke() != true && RestoreTokenPrivileges(_token, false, ref value, 0, IntPtr.Zero, IntPtr.Zero)) continue;
                     var disable = new TokenPrivileges { Count = 1, Luid = value.Luid, Attributes = 0 };
-                    if (SimulateDisableFailure?.Invoke() == true || !RestoreTokenPrivileges(_token, false, ref disable, 0, IntPtr.Zero, IntPtr.Zero)) stuck ??= Error("AdjustTokenPrivileges(disable)");
+                    if (SimulateDisableFailure?.Invoke() == true || !RestoreTokenPrivileges(_token, false, ref disable, 0, IntPtr.Zero, IntPtr.Zero)) stuck ??= Error("AdjustTokenPrivileges(disable)").WithReason(GovernorReason.PrivilegeNotRestored);
                 }
             }
         }

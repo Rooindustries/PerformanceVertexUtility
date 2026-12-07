@@ -1169,6 +1169,12 @@ function Test-ScenarioClaimsDamagedRuleFile {
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     $logged=Read-GovernorRecords $script:claimsRules
     Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|Where-Object {$_.rules -eq 1}).Count -gt 0) 'The skipped file is counted'
+    Save-ClaimsRule (New-Rule (Copy-Probe 'ClaimsDamagedLater.exe' 'later') @{cpuPriority='High'}) $script:claimsRules $repo|Out-Null
+    $logged=Read-GovernorRecords $script:claimsRules
+    $fromScript=@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|Where-Object {$_.rules -eq 1})[0]
+    $fromApp=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 1})[0]
+    Note 'damagedRuleBothWriters' ([ordered]@{script=$fromScript;app=$fromApp})
+    Assert ($fromScript -and $fromApp -and $fromScript.failures[0].exception -ceq 'JsonException' -and (ConvertTo-Json @($fromScript.failures) -Compress) -ceq (ConvertTo-Json @($fromApp.failures) -Compress)) 'A damaged rule file is logged with the same JSON failure by the PowerShell check and by the app'
     Assert-GovernorLogSafe $logged @($script:claimsData,(Split-Path $damaged -Leaf))
 }
 
