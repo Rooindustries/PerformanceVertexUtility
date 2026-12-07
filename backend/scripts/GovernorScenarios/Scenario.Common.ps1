@@ -62,6 +62,23 @@ function Test-Listed($List,$Value,[switch]$Exact){
     return @($List|Where-Object {if($Exact){Test-Exact $_ $Value}else{Test-SameText $_ $Value}}).Count -gt 0
 }
 
+function Read-GovernorRecords([string]$Folder=$script:policyRoot){
+    $read=Core 'governor-log-read' @{} $Folder
+    $records=@($read.records|ForEach-Object {if($_ -match '^\S+ ([^:]+): (\{.*\})$'){[pscustomobject]@{kind=$Matches[1];line=$_;data=($Matches[2]|ConvertFrom-Json)}}})
+    $raw=@(@('governor.log.1','governor.log')|ForEach-Object {Join-Path $Folder ('logs\'+$_)}|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {
+        $stream=[IO.FileStream]::new($_,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {[IO.StreamReader]::new($stream).ReadToEnd()} finally {$stream.Dispose()}})
+    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;text=($raw -join "`n")}
+}
+
+function Get-GovernorRecords($Read,[string]$Kind){return @($Read.records|Where-Object {$_.kind -eq $Kind}|ForEach-Object {$_.data})}
+
+function Assert-GovernorLogSafe($Read,[string[]]$Private){
+    Assert ($Read.leftOut -eq 0 -and @($Read.records).Count -gt 0) 'Every governor log line parses in full as a known record'
+    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$_ -and ((Test-HasText $Read.text $_) -or (Test-HasText $Read.text (ConvertTo-Json ([string]$_) -Compress).Trim('"')))})
+    Assert ($found.Count -eq 0) ('The governor log holds no path, file or rule name, PC name or profile'+$(if($found.Count -gt 0){': '+($found -join ', ')}))
+}
+
 function Test-InOneEntry([string]$Text,[string]$First,[string]$Then){
     foreach($entry in @($Text -split "`r?`n")){
         $at=$entry.IndexOf($First,[StringComparison]::OrdinalIgnoreCase)

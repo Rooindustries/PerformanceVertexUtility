@@ -209,6 +209,8 @@ try {
     Note 'newProcessSecondsToAllEightControls' $newSeconds
     Assert ($null -ne $newSeconds) 'A newly started matching process receives CPU priority, affinity, CPU Sets, I/O, GPU, memory, power mode and boost controls'
     $null=Wait-Until {($script:newCheck=Get-NewProcessCheck $second).complete} (10-$newSeconds)
+    $governorLog=Core 'governor-log-read'
+    Assert ($governorLog.leftOut -eq 0 -and @($governorLog.records).Count -gt 0) 'Every governor log line parses in full as a known record'
     Note 'newProcessCheck' $newCheck
     Assert ($newCheck.sevenInFirstCheck -eq $true) 'A new matching process gets seven controls in the first governor check that begins after it starts'
     Assert ($newCheck.gpuOnTime -eq $true) 'Its GPU priority is tried in that check and set there, or in the very next check if Windows refused it there'

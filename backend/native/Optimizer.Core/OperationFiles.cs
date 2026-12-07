@@ -16,14 +16,14 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
     {
         using var identity = WindowsIdentity.GetCurrent();
         return new(Environment.MachineName, identity.User?.Value
-            ?? throw new InvalidOperationException("The current Windows user SID is unavailable."));
+            ?? throw new InvalidOperationException("The current Windows user SID is unavailable.").WithReason(GovernorReason.NoUserSid));
     }
 
     public void Verify()
     {
         var current = Current();
         if (!string.Equals(Machine, current.Machine, StringComparison.OrdinalIgnoreCase) || UserSid != current.UserSid)
-            throw new InvalidDataException("This operation belongs to another PC or Windows user.");
+            throw new InvalidDataException("This operation belongs to another PC or Windows user.").WithReason(GovernorReason.OtherOwner);
     }
 }
 
@@ -44,7 +44,7 @@ public static class OperationFiles
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         if (expectedHash is not null && !string.Equals(Hash(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Reviewed operation bytes changed. Create a new preview.");
+            throw new InvalidDataException("Reviewed operation bytes changed. Create a new preview.").WithReason(GovernorReason.ReviewedBytesChanged);
         return Deserialize<T>(bytes);
     }
 
@@ -82,7 +82,7 @@ public static class OperationFiles
     {
         using var document = JsonDocument.Parse(bytes);
         CheckProperties(document.RootElement);
-        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.");
+        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
@@ -220,7 +220,7 @@ public static class OperationFiles
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
-            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.");
+            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
             try
             {
                 if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
@@ -327,7 +327,7 @@ public static class OperationFiles
             catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {
-                throw new FileNotFoundException(Finishing, path, error);
+                throw new FileNotFoundException(Finishing, path, error).WithReason(GovernorReason.StillFinishing);
             }
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
         }
@@ -343,7 +343,7 @@ public static class OperationFiles
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in element.EnumerateObject())
             {
-                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate JSON property: " + property.Name);
+                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate JSON property: " + property.Name).WithReason(GovernorReason.DuplicateMember);
                 CheckProperties(property.Value);
             }
         }
