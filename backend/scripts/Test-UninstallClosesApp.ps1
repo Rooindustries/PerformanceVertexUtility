@@ -37,10 +37,8 @@ public static class StandIn {
         Start(args[0], "wait", false);
         Start(args[1], "wait", false);
         var change = Path.Combine(args[3], "change.txt");
-        if (File.Exists(change)) {
-            Start(args[4], "tweak-apply - \"" + args[3] + "\"", true);
-            Start(shell, "-NoProfile -NonInteractive -EncodedCommand " + File.ReadAllText(change), true);
-        }
+        if (File.Exists(Path.Combine(args[3], "host.txt"))) Start(args[4], "tweak-apply - \"" + args[3] + "\"", true);
+        if (File.Exists(change)) Start(shell, "-NoProfile -NonInteractive -EncodedCommand " + File.ReadAllText(change), true);
         File.WriteAllText(args[2], "ready");
         Thread.Sleep(600000);
     }
@@ -59,9 +57,10 @@ public static class StandIn {
         $held.Add($open);return $open
     }
     function Wait-File([string]$Path){$deadline=[DateTime]::UtcNow.AddSeconds(60);while(-not (Test-Path -LiteralPath $Path) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100};Test-Path -LiteralPath $Path}
-    function Start-App([string]$Work,[bool]$Changing){
+    function Start-App([string]$Work,[string[]]$Changes){
         [IO.Directory]::CreateDirectory($Work)|Out-Null
-        if($Changing){
+        if($Changes -contains 'host'){[IO.File]::WriteAllText((Join-Path $Work 'host.txt'),'x')}
+        if($Changes -contains 'shell'){
             $script="& { param([switch]`$ConfirmApply) Set-Content -LiteralPath '$Work\shell-started.txt' x; while(-not (Test-Path -LiteralPath '$Work\release.txt')){Start-Sleep -Milliseconds 100}; 1..2000|ForEach-Object {'change output '+`$_}; [Console]::Error.WriteLine('change error output'); Set-Content -LiteralPath '$Work\shell-done.txt' x } -ConfirmApply"
             [IO.File]::WriteAllText((Join-Path $Work 'change.txt'),[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script)))
         }
@@ -73,9 +72,9 @@ public static class StandIn {
         $shells=@($children|Where-Object {$_.Name -eq 'powershell.exe'})
         $started=@{app=$process;shell=(Hold @($shells|Where-Object {$_.CommandLine -notmatch 'EncodedCommand'})[0]);inside=(Hold @($children|Where-Object {$_.ExecutablePath -ieq $helper})[0]);tool=(Hold @($children|Where-Object {$_.ExecutablePath -ieq $tool})[0])}
         Check ($started.shell -and $started.inside -and $started.tool) 'The stand-in app has a PowerShell helper, a helper in its install folder and a tool outside it'|Write-Host
-        if($Changing){
-            $started.changeShell=Hold @($shells|Where-Object {$_.CommandLine -match 'EncodedCommand'})[0];$started.changeHost=Hold @($children|Where-Object {$_.ExecutablePath -ieq $changeHost})[0]
-            Check ($started.changeShell -and $started.changeHost -and (Wait-File (Join-Path $Work 'shell-started.txt')) -and (Wait-File (Join-Path $Work 'host-started.txt'))) 'The stand-in app is in the middle of a PowerShell settings change and a host change'|Write-Host
+        foreach($kind in $Changes){
+            $started[('change'+$kind)]=Hold @(if($kind -eq 'shell'){$shells|Where-Object {$_.CommandLine -match 'EncodedCommand'}}else{$children|Where-Object {$_.ExecutablePath -ieq $changeHost}})[0]
+            Check ($started[('change'+$kind)] -and (Wait-File (Join-Path $Work ($kind+'-started.txt')))) ('The stand-in app is in the middle of a '+$kind+' change')|Write-Host
         }
         $started
     }
@@ -88,7 +87,7 @@ public static class StandIn {
     }
     function Finish($Cleanup){Check ($Cleanup.process.WaitForExit(120000) -and $Cleanup.output.Wait(15000)) 'Uninstall cleanup finishes'|Write-Host;$Cleanup.process.WaitForExit();@{exit=$Cleanup.process.ExitCode;output=$Cleanup.output.Result}}
 
-    $plain=Start-App (Join-Path $base 'plain') $false
+    $plain=Start-App (Join-Path $base 'plain') @()
     $done=Finish (Start-Cleanup 30)
     $result=$done.output|ConvertFrom-Json
     Check ($done.exit -eq 0 -and $result.status -eq 'completed') ('Uninstall cleanup completes (exit '+$done.exit+': '+(@($result.data.sessions)|ConvertTo-Json -Compress -Depth 5)+')')
@@ -96,15 +95,18 @@ public static class StandIn {
     Check ($plain.shell.WaitForExit(15000) -and $plain.inside.WaitForExit(15000)) 'It closes the PowerShell helper the app started and the helper in its install folder'
     Check (-not $plain.tool.HasExited) 'It leaves a program the user opened from the app running'
 
-    $work=Join-Path $base 'stopped';$stopped=Start-App $work $true
-    $done=Finish (Start-Cleanup 2)
-    Check ($done.exit -eq 5 -and $done.output -match 'Uninstall stopped: A change the app started is still running \((tweak-apply|a PowerShell settings change)\)\.') ('A change still running past the bound stops uninstall with exit 5 and its cause (exit '+$done.exit+': '+$done.output.Trim()+')')
-    Check (-not ($stopped.app.HasExited -or $stopped.shell.HasExited -or $stopped.inside.HasExited -or $stopped.changeShell.HasExited -or $stopped.changeHost.HasExited)) 'Stopping ends nothing: the app, its helpers and both changes keep running'
-    New-Item -ItemType File -Path (Join-Path $work 'release.txt')|Out-Null
-    Check ($stopped.changeShell.WaitForExit(60000) -and $stopped.changeShell.ExitCode -eq 0 -and $stopped.changeHost.WaitForExit(60000) -and (Test-Path -LiteralPath (Join-Path $work 'shell-done.txt')) -and (Test-Path -LiteralPath (Join-Path $work 'host-done.txt'))) 'Both changes finish after the stopped uninstall'
-    $stopped.app.Kill();[void]$stopped.app.WaitForExit(15000)
+    foreach($kind in 'host','shell'){
+        $work=Join-Path $base ('stopped-'+$kind);$stopped=Start-App $work @($kind);$change=$stopped[('change'+$kind)]
+        $cause=if($kind -eq 'host'){'tweak-apply'}else{'a PowerShell settings change'}
+        $done=Finish (Start-Cleanup 2)
+        Check ($done.exit -eq 5 -and $done.output -match ('Uninstall stopped: A change the app started is still running \('+[regex]::Escape($cause)+'\)\.')) ('A '+$kind+' change still running past the bound stops uninstall with exit 5 and its cause (exit '+$done.exit+': '+$done.output.Trim()+')')
+        Check (-not ($stopped.app.HasExited -or $stopped.shell.HasExited -or $stopped.inside.HasExited -or $change.HasExited)) ('Stopping ends nothing: the app, its helpers and the '+$kind+' change keep running')
+        New-Item -ItemType File -Path (Join-Path $work 'release.txt')|Out-Null
+        Check ($change.WaitForExit(60000) -and $change.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $work ($kind+'-done.txt')))) ('The '+$kind+' change finishes after the stopped uninstall')
+        $stopped.app.Kill();[void]$stopped.app.WaitForExit(15000)
+    }
 
-    $work=Join-Path $base 'waited';$waited=Start-App $work $true
+    $work=Join-Path $base 'waited';$waited=Start-App $work @('host','shell')
     $cleanupRun=Start-Cleanup 120
     $waiting=$cleanupRun.process.StandardError.ReadLineAsync()
     Check ($waiting.Wait(60000) -and $waiting.Result -match '^Waiting for a change the app started to finish \(') 'Uninstall cleanup says it waits for the running change'
@@ -116,7 +118,7 @@ public static class StandIn {
     Check ((Test-Path -LiteralPath (Join-Path $work 'shell-done.txt')) -and (Test-Path -LiteralPath (Join-Path $work 'host-done.txt')) -and $waited.changeShell.WaitForExit(15000) -and $waited.changeShell.ExitCode -eq 0) 'Both changes finished before the app was closed'
     Check ($waited.app.WaitForExit(15000) -and $waited.shell.WaitForExit(15000) -and $waited.inside.WaitForExit(15000) -and -not $waited.tool.HasExited) 'Then it closes the app and its helpers and leaves the tool running'
 
-    $work=Join-Path $base 'orphaned';$orphaned=Start-App $work $true
+    $work=Join-Path $base 'orphaned';$orphaned=Start-App $work @('host','shell')
     $orphaned.app.Kill()
     Check ($orphaned.app.WaitForExit(15000) -and -not $orphaned.changeShell.HasExited -and -not $orphaned.changeHost.HasExited) 'Closing the app in the middle of a change leaves the change running'
     New-Item -ItemType File -Path (Join-Path $work 'release.txt')|Out-Null

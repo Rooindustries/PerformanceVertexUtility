@@ -350,7 +350,7 @@ static class TimerStartupChecks
             finally { release.Set(); change.Join(); }
             if (pastBound) return failure is IOException { Message: "Another timer startup change is still running. Try again in a moment." } && waiting.IsSet && toggle is null && (enable ? Current() : Off())
                 ? "" : "answer=" + answer + " refresh=" + failure?.Message + " waited=" + waiting.IsSet + " toggle=" + toggle?.Message;
-            var expected = enable ? "timer startup is current" : "timer startup is off";
+            var expected = enable ? "timer startup is current" : "timer startup is not set up";
             return answer == expected && failure is null && toggle is null && (enable ? Current() : Off()) ? "" : "answer=" + answer + " refresh=" + failure?.Message + " toggle=" + toggle?.Message;
         }
 
