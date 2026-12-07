@@ -81,11 +81,11 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
         RestoreRows.Add(new StatusLine(
             "Game priority",
-            gameRecovery == true ? "Can undo · press Restore under Game priority in Games > Background apps" : gameRecovery == false ? Nothing : CouldNotCheck,
+            gameRecovery == true ? "Can undo · press Restore under Game priority in Games > Background apps" : gameRecovery == false ? Nothing : Unchecked,
             gameRecovery == true ? "safe" : gameRecovery == false ? "neutral" : "medium"));
         RestoreRows.Add(new StatusLine(
             "Background limits",
-            governorRecovery == true ? "Can undo · press Restore under Background limits in Games > Background apps" : governorRecovery == false ? Nothing : CouldNotCheck,
+            governorRecovery == true ? "Can undo · press Restore under Background limits in Games > Background apps" : governorRecovery == false ? Nothing : Unchecked,
             governorRecovery == true ? "safe" : governorRecovery == false ? "neutral" : "medium"));
         RestoreRows.Add(new StatusLine(
             AppRules,
@@ -99,12 +99,12 @@ public partial class RestoreLogsViewModel : PageViewModelBase
                     ? GovernorDisplay.StillHave(leftoverApps) + " rule settings · " + (rules!.ScheduledTask?.Restarts == true ? "starts again by itself within a minute · " : "") + "pause them in Games > Processes to undo"
                     : rules!.ScheduledTask?.Restarts == true ? "starts again by itself within a minute" : "press Start in Games > Processes"),
                 "notResponding" => "Not responding · " + (leftoverApps > 0 ? GovernorDisplay.StillHave(leftoverApps) + " rule settings · " : "") + "open Games > Processes",
-                _ => CouldNotCheck,
+                _ => Unchecked,
             } + (leftAsSet ? " · " + ProcessControlEngine.LeftAsSet : ""),
             rulesState switch { "running" => signIn == "yes" ? "safe" : "medium", "paused" or "off" when leftoverApps == 0 && rules!.Worker.HostRunning is not null => "neutral", _ => "medium" }));
 
         var profiles = windows?.State?.Profiles.Length ?? 0;
-        RestoreRows.Add(new StatusLine("Windows tweaks", windows is null ? CouldNotCheck : windows.Pending is not null ? restart ? "Restart your PC, then press Review recovery in Windows tweaks" : "A change didn't finish · press Review recovery in Windows tweaks" :
+        RestoreRows.Add(new StatusLine("Windows tweaks", windows is null ? Unchecked : windows.Pending is not null ? restart ? "Restart your PC, then press Review recovery in Windows tweaks" : "A change didn't finish · press Review recovery in Windows tweaks" :
             profiles > 0 ? profiles + (profiles == 1 ? " profile to undo" : " profiles to undo") : Nothing, windows is null || windows.Pending is not null ? "medium" : profiles > 0 ? "safe" : "neutral"));
         foreach (var profile in windows?.State?.Profiles ?? [])
             RestoreRows.Add(new StatusLine(ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), profile.Selections.Length + (profile.Selections.Length == 1 ? " setting · undo it in Windows tweaks" : " settings · undo them in Windows tweaks"), "safe"));
@@ -181,13 +181,15 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     private const string Nothing = "Nothing to undo";
     private const string AppRules = "Automatic app rules";
     private const string CouldNotCheck = "Couldn't check";
+    private string Unchecked => _refusal ?? CouldNotCheck;
 
     private static string GameName(ProtectedSessionState state) => Naming.FriendlyName(Path.GetFileNameWithoutExtension(state.Preview.GamePath));
 
     private static string SessionText(ProtectedSessionStatus status)
     {
+        if (AppLog.Refusal(status.Error) is { } refusal) return refusal;
         if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session · open Games" : CouldNotCheck;
-        if (status.HostRunning is null || status.Error is not null) return AppLog.Refusal(status.Error) ?? "Couldn't check this session · open Games";
+        if (status.HostRunning is null || status.Error is not null) return "Couldn't check this session · open Games";
         if (GameSessionDisplay.Restored(status)) return state.Games.Any(game => !game.Exited && game.Fields.Any(field => field.Status == "restartRequired"))
             ? "Settings put back · restart the game to clear its launch priorities" : "Settings put back";
         return status.HostRunning == false ? "Didn't finish putting settings back · press Recover settings in Games" : "On · press Stop and restore in Games to undo";
