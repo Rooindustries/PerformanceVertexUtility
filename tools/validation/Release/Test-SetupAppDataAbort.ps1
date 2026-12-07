@@ -200,7 +200,7 @@ $wrapper
     }
     $writers=@{'user-writable'='*S-1-5-32-545:(OI)(CI)M';'owner-writable'=('*'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+':(OI)(CI)M');'service-writable'='*S-1-5-80-880578595-1860270145-482643319-2788375705-1540778122:(OI)(CI)M';'attribute-writable'='*S-1-5-32-545:(WA)'}
     $free=@([char[]](90..68)|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[0]
-    foreach($case in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','missing-drive','quoted')){
+    foreach($case in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','child-writable','child-link','missing-drive','quoted')){
         $caseRoot=Join-Path $admin $case;New-Item -ItemType Directory -Path $caseRoot|Out-Null
         $canary=Join-Path $caseRoot 'canary'
         $app=Join-Path $caseRoot 'app'
@@ -214,6 +214,16 @@ $wrapper
             New-Item -ItemType Directory -Path (Join-Path $app 'setup')|Out-Null;[IO.File]::WriteAllText((Join-Path $app 'setup\keep.txt'),'canary')
             icacls.exe $app /grant $writers[$case]|Out-Null
             if($LASTEXITCODE -ne 0){throw ('The '+$case+' fixture folder could not be opened to its writer')}
+        }elseif($case -eq 'child-writable'){
+            $sub=Join-Path $app 'backend\scripts';New-Item -ItemType Directory -Path $sub|Out-Null;[IO.File]::WriteAllText((Join-Path $sub 'keep.txt'),'canary')
+            icacls.exe $sub /grant '*S-1-5-32-545:(OI)(CI)M'|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The child-writable fixture folder could not be opened to standard users'}
+        }elseif($case -eq 'child-link'){
+            New-RooIndustriesAdminCanary $canary;$kept=$canary
+            New-Item -ItemType Directory -Path $app|Out-Null;New-RooIndustriesJunction (Join-Path $app 'setup') $canary
+        }elseif($case -eq 'inherits-writable'){
+            icacls.exe $caseRoot /grant '*S-1-5-11:(OI)(CI)(IO)M'|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The fixture root could not pass write rights to new folders'}
         }elseif($case -eq 'missing-parent'){
             icacls.exe $caseRoot /grant '*S-1-5-11:(AD)'|Out-Null
             if($LASTEXITCODE -ne 0){throw 'The fixture root could not be opened to new folders from standard users'}
@@ -250,8 +260,9 @@ $wrapper
         Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=The app folder .* passes through a link or a standard Windows user can change it' -and $report -match '(?m)^suspended=0') ($case+' install folder is refused before setup changes anything') $report
         Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too') $report
         $untouched=-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))
-        if($case -in 'link','under-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
+        if($case -in 'link','under-link','child-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
         elseif($writers.ContainsKey($case)){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
+        elseif($case -eq 'child-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'backend\scripts\keep.txt'))}
         else{$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
         Check $untouched ($case+' install folder and anything it reaches stay as they were') $case
     }

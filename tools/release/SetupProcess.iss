@@ -195,7 +195,7 @@ begin
   end;
 end;
 
-function SetupEnvironment(const TempFolder, Values: String): String;
+function SetupEnvironment(const TempFolder, InstallFolder, Values: String): String;
 var
   Profile, Drive, Domain, Account, PublicFolder, Architecture: String;
   Token: THandle;
@@ -230,7 +230,7 @@ begin
   if ProcessorArchitecture = paX86 then Architecture := 'x86';
   Result :=
     EnvironmentEntry('ALLUSERSPROFILE', ExpandConstant('{commonappdata}')) +
-    EnvironmentEntry('APPDATA', SetupUserFolder(Profile, True, ExtractFileDir(RemoveBackslashUnlessRoot(TempFolder)))) +
+    EnvironmentEntry('APPDATA', SetupUserFolder(Profile, True, InstallFolder)) +
     EnvironmentEntry('CommonProgramFiles', ExpandConstant('{commoncf64}')) +
     EnvironmentEntry('CommonProgramFiles(x86)', ExpandConstant('{commoncf32}')) +
     EnvironmentEntry('CommonProgramW6432', ExpandConstant('{commoncf64}')) +
@@ -247,7 +247,7 @@ begin
     EnvironmentEntry('DriverData', ExpandConstant('{sys}\Drivers\DriverData')) +
     EnvironmentEntry('HOMEDRIVE', Drive) +
     EnvironmentEntry('HOMEPATH', Copy(Profile, Length(Drive) + 1, Length(Profile))) +
-    EnvironmentEntry('LOCALAPPDATA', SetupUserFolder(Profile, False, ExtractFileDir(RemoveBackslashUnlessRoot(TempFolder)))) +
+    EnvironmentEntry('LOCALAPPDATA', SetupUserFolder(Profile, False, InstallFolder)) +
     EnvironmentEntry('NUMBER_OF_PROCESSORS', MachineEnvironment('NUMBER_OF_PROCESSORS', IntToStr(GetActiveProcessorCount($FFFF)))) +
     EnvironmentEntry('OS', MachineEnvironment('OS', 'Windows_NT')) +
     EnvironmentEntry('PATH', ExpandConstant('{sys};{win};{sys}\Wbem;{sys}\WindowsPowerShell\v1.0')) +
@@ -273,16 +273,16 @@ begin
     EnvironmentEntry('windir', ExpandConstant('{win}')) + #0;
 end;
 
-function RunProcess(const FileName, Parameters, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean; forward;
+function RunProcess(const FileName, Parameters, TempFolder, InstallFolder, Values: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean; forward;
 
-procedure StopProcessTree(const ProcessId: DWORD; const TempFolder: String);
+procedure StopProcessTree(const ProcessId: DWORD; const TempFolder, InstallFolder: String);
 var
   Ignored: DWORD;
 begin
-  RunProcess(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(ProcessId) + ' /T /F', TempFolder, '', 15000, False, Ignored);
+  RunProcess(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(ProcessId) + ' /T /F', TempFolder, InstallFolder, '', 15000, False, Ignored);
 end;
 
-function RunProcess(const FileName, Parameters, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean;
+function RunProcess(const FileName, Parameters, TempFolder, InstallFolder, Values: String; const TimeoutMilliseconds: DWORD; const StopChildren: Boolean; var ExitCode: DWORD): Boolean;
 var
   Startup: TStartupInfo;
   Process: TProcessInformation;
@@ -321,7 +321,7 @@ begin
   Process.hThread := 0;
   Process.dwProcessId := 0;
   Process.dwThreadId := 0;
-  if not CreateProcessW(NativeFile, Command, 0, 0, False, CREATE_UNICODE_ENVIRONMENT or CREATE_NO_WINDOW, SetupEnvironment(TempFolder, Values), NativeSystem, Startup, Process) then
+  if not CreateProcessW(NativeFile, Command, 0, 0, False, CREATE_UNICODE_ENVIRONMENT or CREATE_NO_WINDOW, SetupEnvironment(TempFolder, InstallFolder, Values), NativeSystem, Startup, Process) then
     exit;
   CloseHandle(Process.hThread);
   try
@@ -332,7 +332,7 @@ begin
       if GetTickCount - Started > TimeoutMilliseconds then
       begin
         if StopChildren then
-          StopProcessTree(Process.dwProcessId, TempFolder);
+          StopProcessTree(Process.dwProcessId, TempFolder, InstallFolder);
         TerminateProcess(Process.hProcess, TimedOutExitCode);
         WaitForSingleObject(Process.hProcess, 5000);
         ExitCode := TimedOutExitCode;
@@ -346,14 +346,14 @@ begin
   end;
 end;
 
-function RunBounded(const FileName, Parameters, TempFolder: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
+function RunBounded(const FileName, Parameters, TempFolder, InstallFolder: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
 begin
-  Result := RunProcess(FileName, Parameters, TempFolder, '', TimeoutMilliseconds, True, ExitCode);
+  Result := RunProcess(FileName, Parameters, TempFolder, InstallFolder, '', TimeoutMilliseconds, True, ExitCode);
 end;
 
-function RunBoundedWith(const FileName, Parameters, TempFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
+function RunBoundedWith(const FileName, Parameters, TempFolder, InstallFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
 begin
-  Result := RunProcess(FileName, Parameters, TempFolder, Values, TimeoutMilliseconds, True, ExitCode);
+  Result := RunProcess(FileName, Parameters, TempFolder, InstallFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
 
 function CloseWindowlessCopy(const AppPath: String): Boolean;
@@ -374,7 +374,7 @@ begin
       'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e) -ne ''Running''){continue};' +
       'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
       '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
-      ExpandConstant('{tmp}'),
+      ExpandConstant('{tmp}'), ExtractFileDir(ExtractFileDir(AppPath)),
       EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExpandConstant('{tmp}\RooIndustriesProcessStop.cs')),
       60000, Code);
   except

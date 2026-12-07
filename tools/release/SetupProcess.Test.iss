@@ -57,7 +57,7 @@ begin
   begin
     Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
     Started := GetTickCount;
-    Ran := RunBounded(Shell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Work + '\Invoke-FixtureResume.ps1" -Work "' + Work + '"', Work + '\setup-temp', 12000, Code);
+    Ran := RunBounded(Shell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Work + '\Invoke-FixtureResume.ps1" -Work "' + Work + '"', Work + '\setup-temp', Work, 12000, Code);
     Note('migration ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
     SaveStringsToFile(Work + '\migration-report.txt', Report, False);
     Result := False;
@@ -72,13 +72,13 @@ begin
     if FolderRegOverride(HKCU, UserKey) <> 0 then RaiseException('Fixture override failed');
     try
       try
-        Block := SetupEnvironment(ExpandConstant('{param:foldertemp|' + Work + '\setup-temp}'), '');
+        Block := SetupEnvironment(ExpandConstant('{param:foldertemp|' + Work + '\setup-temp}'), ExtractFileDir(ExpandConstant('{param:foldertemp|' + Work + '\setup-temp}')), '');
         SaveStringToFile(Work + '\folder-block.txt', Block, False);
         Note('folder refused=0');
         if ExpandConstant('{param:folderchild}') = '1' then
         begin
           Dump := '-NoProfile -NonInteractive -Command "Get-ChildItem Env: | ForEach-Object { $_.Name + ''='' + $_.Value } | Set-Content -LiteralPath ''' + Work + '\folder-child.txt''; Set-Content -LiteralPath ''' + Work + '\folder-bits.txt'' ([IntPtr]::Size*8); exit 7"';
-          Ran := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Dump, Work + '\setup-temp', 30000, Code);
+          Ran := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Dump, Work + '\setup-temp', Work, 30000, Code);
           Note('folder child=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
         end;
       except
@@ -109,20 +109,20 @@ begin
   SetEnvironmentVariable('PUBLIC', Work + '\marker');
   SetEnvironmentVariable('USERDOMAIN', 'marker');
 
-  Block := SetupEnvironment(Work + '\setup-temp', '');
+  Block := SetupEnvironment(Work + '\setup-temp', Work, '');
   SaveStringToFile(Work + '\block.txt', Block, False);
   Dump := '-NoProfile -NonInteractive -Command "Get-ChildItem Env: | ForEach-Object { $_.Name + ''='' + $_.Value } | Set-Content -LiteralPath ''' + Work + '\env.txt''; Set-Content -LiteralPath ''' + Work + '\bits.txt'' ([IntPtr]::Size*8); exit 7"';
   Started := GetTickCount;
-  Ran := RunBounded(Shell, Dump, Work + '\setup-temp', 60000, Code);
+  Ran := RunBounded(Shell, Dump, Work + '\setup-temp', Work, 60000, Code);
   Note('A ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
 
   Started := GetTickCount;
-  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "$p=Start-Process -FilePath ''' + ExpandConstant('{sys}') + '\PING.EXE'' -ArgumentList ''-n'',''60'',''127.0.0.1'' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath ''' + Work + '\child.txt'' $p.Id; Set-Content -LiteralPath ''' + Work + '\started.txt'' x; Start-Sleep -Seconds 60; Set-Content -LiteralPath ''' + Work + '\finished.txt'' x"', Work + '\setup-temp', 3000, Code);
+  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "$p=Start-Process -FilePath ''' + ExpandConstant('{sys}') + '\PING.EXE'' -ArgumentList ''-n'',''60'',''127.0.0.1'' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath ''' + Work + '\child.txt'' $p.Id; Set-Content -LiteralPath ''' + Work + '\started.txt'' x; Start-Sleep -Seconds 60; Set-Content -LiteralPath ''' + Work + '\finished.txt'' x"', Work + '\setup-temp', Work, 3000, Code);
   Note('B ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
   Sleep(2000);
   Note('B finished=' + IntToStr(Ord(FileExists(Work + '\finished.txt'))));
 
-  Ran := RunBounded(Work + '\missing\nothing.exe', '', Work, 3000, Code);
+  Ran := RunBounded(Work + '\missing\nothing.exe', '', Work, ExtractFileDir(Work), 3000, Code);
   Note('C ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
 
   SetEnvironmentVariable('windir', ExpandConstant('{win}'));
@@ -146,7 +146,7 @@ begin
     Note('E ' + Names[Index] + '=' + GetEnv(Names[Index]));
   Note('F unrelated=' + GetEnv('ROO_INDUSTRIES_UNRELATED_MARKER'));
 
-  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Work + '\Invoke-GovernorSetup.ps1" -Action Suspend -AppRoot "' + Work + '\governor-app" -StatePath "' + Work + '\governor-state.json" -LogPath "' + Work + '\governor.log"', Work + '\setup-temp', 60000, Code);
+  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Work + '\Invoke-GovernorSetup.ps1" -Action Suspend -AppRoot "' + Work + '\governor-app" -StatePath "' + Work + '\governor-state.json" -LogPath "' + Work + '\governor.log"', Work + '\setup-temp', Work, 60000, Code);
   Note('G ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
 
   SaveStringsToFile(Work + '\report.txt', Report, False);

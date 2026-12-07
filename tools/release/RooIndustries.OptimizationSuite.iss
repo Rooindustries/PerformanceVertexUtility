@@ -180,12 +180,13 @@ begin
   try
     RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
       '$ErrorActionPreference=''Stop'';$c=$env:ROO_INDUSTRIES_SETUP_APP;if($c -notmatch ''^[A-Za-z]:\\'' -or ([IO.DriveInfo]$c.Substring(0,3)).DriveType -ne ''Fixed''){exit 5};' +
-      '$m=0x500D0156;$n=0;function A($s){$s -in ''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
-      'while($c){try{$f=[IO.File]::GetAttributes($c)}catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{$f=$null};' +
-      'if($null -ne $f){if($f -band 1024){exit 3};$d=[IO.Directory]::GetAccessControl($c);if(-not(A $d.GetOwner([Security.Principal.SecurityIdentifier]).Value)){exit 4};' +
-      'foreach($r in $d.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 0 -and -not($r.PropagationFlags -band 2) -and -not(A $r.IdentityReference.Value) -and ([int64]$r.FileSystemRights -band $m)){exit 4}};$m=0x500D0150;$n++};' +
-      '$p=[IO.Path]::GetDirectoryName($c);if(-not $p){break};$c=$p};if($n -eq 0){exit 5};exit 0"',
-      ExpandConstant('{tmp}'), EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', ExpandConstant('{app}')), GovernorSetupTimeout, Code);
+      '$t=$c;$m=0x500D0156;$i=0;$n=0;function A($s){$s -in ''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
+      'function W($c,$m,$i){if([IO.File]::GetAttributes($c) -band 1024){exit 3};$d=[IO.Directory]::GetAccessControl($c);if(-not(A $d.GetOwner([Security.Principal.SecurityIdentifier]).Value)){exit 4};' +
+      'foreach($r in $d.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){$s=$r.IdentityReference.Value;if($r.AccessControlType -eq 0 -and -not(A $s) -and ([int64]$r.FileSystemRights -band $m) -and (-not($r.PropagationFlags -band 2) -or ($i -and ($r.InheritanceFlags -band 1) -and $s -ne ''S-1-3-0''))){exit 4}}};' +
+      'while($c){try{$f=[IO.File]::GetAttributes($c)}catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{$f=$null};if($null -eq $f){$i=1}else{W $c $m $i;$m=0x500D0150;$i=0;$n++};' +
+      '$p=[IO.Path]::GetDirectoryName($c);if(-not $p){break};$c=$p};if($n -eq 0){exit 5};' +
+      'if([IO.Directory]::Exists($t)){$q=[Collections.Stack]::new();$q.Push($t);while($q.Count){foreach($e in [IO.Directory]::GetDirectories($q.Pop())){W $e 0x500D0156 0;$q.Push($e)}}};exit 0"',
+      ExpandConstant('{tmp}'), ExpandConstant('{app}'), EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', ExpandConstant('{app}')), GovernorSetupTimeout, Code);
   except
     Code := 1;
     if SetupFolderRefusal <> '' then
@@ -251,7 +252,7 @@ begin
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
       ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()),
-      SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
+      SetupFolder, ExpandConstant('{app}'), GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
     Result := False;
@@ -355,7 +356,7 @@ begin
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1') + '" -Action RemoveAll -ConfirmApply',
-        ExpandConstant('{app}'), GovernorSetupTimeout, Code);
+        ExpandConstant('{app}'), ExpandConstant('{app}'), GovernorSetupTimeout, Code);
     except
       Log('Game session cleanup could not start: ' + GetExceptionMessage);
       Code := 1;
@@ -370,7 +371,7 @@ begin
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1') + '" -Action Remove -AppRoot "' +
-        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, GovernorSetupTimeout, Code);
+        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, ExpandConstant('{app}'), GovernorSetupTimeout, Code);
     except
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;
