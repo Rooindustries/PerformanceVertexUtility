@@ -1,25 +1,24 @@
 diff --git a/backend/scripts/Invoke-NvidiaNipExecutor.ps1 b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
-index 0407fc83c..9f1e2ec94 100644
 --- a/backend/scripts/Invoke-NvidiaNipExecutor.ps1
 +++ b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
-@@ -96,14 +96,14 @@ try {
+@@ -96,14 +96,14 @@
      $requestedOutputPath = $OutputPath
      Open-RooIndustriesReport $requestedOutputPath -Later
      $OutputPath = ''
 -    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath','RollbackManifestPath','MockNvpiShimPath')
 +    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath','MockNvpiShimPath')
-     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $requestedOutputPath)
-     $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
+     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full)
+     $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
      if (@($requestedPaths | Select-Object -Unique).Count -ne $requestedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
      $inheritedExportTaken = $false
-     if ($Operation -eq 'Restore' -and $requestedOutputPath -and $RollbackManifestPath) {
+     if ($Operation -eq 'Restore' -and $RooIndustriesReport.full -and $RollbackManifestPath) {
          try {
 -            $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)) 'exportPath' '')
 +            $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile ([IO.Path]::GetFullPath($RollbackManifestPath))) 'exportPath' '')
-             $inheritedExportTaken = $inheritedExport -and (Get-RooIndustriesPathKey $inheritedExport) -eq (Get-RooIndustriesPathKey $requestedOutputPath)
+             $inheritedExportTaken = $inheritedExport -and (Get-RooIndustriesPathKey $inheritedExport) -eq (Get-RooIndustriesPathKey $RooIndustriesReport.full)
          } catch {}
      }
-@@ -114,7 +114,7 @@ try {
+@@ -114,7 +114,7 @@
      $rollbackManifestBound = $false
      $rollbackExportPresent = $false
      if ($Operation -eq 'Restore' -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
@@ -28,7 +27,7 @@ index 0407fc83c..9f1e2ec94 100644
          if (Test-Path -LiteralPath $resolvedRequestedRollbackManifestPath) {
              $persistedRollbackManifest = Read-RooIndustriesJsonFile $resolvedRequestedRollbackManifestPath
              $catalogProfile = Get-RooIndustriesNvidiaNipProfile (Read-RooIndustriesNvidiaNipCatalog $CatalogPath) $ProfileId
-@@ -250,7 +250,7 @@ try {
+@@ -250,7 +250,7 @@
      }
  
      if ($Operation -eq 'Apply' -and $canExecute -and -not $exportRefused -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {

@@ -1,21 +1,19 @@
 diff --git a/backend/scripts/Invoke-NvidiaNipExecutor.ps1 b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
-index 0407fc83c..371a77206 100644
 --- a/backend/scripts/Invoke-NvidiaNipExecutor.ps1
 +++ b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
-@@ -96,7 +96,7 @@ try {
+@@ -96,7 +96,7 @@
      $requestedOutputPath = $OutputPath
      Open-RooIndustriesReport $requestedOutputPath -Later
      $OutputPath = ''
 -    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath','RollbackManifestPath','MockNvpiShimPath')
 +    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','RollbackManifestPath','MockNvpiShimPath')
-     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $requestedOutputPath)
-     $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
+     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full)
+     $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
      if (@($requestedPaths | Select-Object -Unique).Count -ne $requestedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
 diff --git a/backend/scripts/Preview-NvidiaNipProfile.ps1 b/backend/scripts/Preview-NvidiaNipProfile.ps1
-index 3af5992a8..6656cfcb7 100644
 --- a/backend/scripts/Preview-NvidiaNipProfile.ps1
 +++ b/backend/scripts/Preview-NvidiaNipProfile.ps1
-@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
+@@ -13,7 +13,7 @@
  Open-RooIndustriesReport $OutputPath
  
  try {
@@ -25,10 +23,9 @@ index 3af5992a8..6656cfcb7 100644
      $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
      $hardware = Get-RooIndustriesNvidiaHardwareEvidence $HardwareInventoryPath
 diff --git a/backend/scripts/Restore-NvidiaNipProfile.ps1 b/backend/scripts/Restore-NvidiaNipProfile.ps1
-index 4671b14fd..8622f0abc 100644
 --- a/backend/scripts/Restore-NvidiaNipProfile.ps1
 +++ b/backend/scripts/Restore-NvidiaNipProfile.ps1
-@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
+@@ -16,7 +16,7 @@
  Open-RooIndustriesReport $OutputPath
  
  try {

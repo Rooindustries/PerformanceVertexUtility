@@ -48,6 +48,7 @@ foreach($step in $Steps -split ','){
     $label,$prep,$suite=$step -split ':'
     git reset -q --hard HEAD
     if($prep -like 'ref=*'){git checkout ($prep.Substring(4)) -- $product;if($LASTEXITCODE){throw 'checkout failed'}}
+    elseif($prep -like 'file=*'){$ref,$path=$prep.Substring(5) -split '=',2;git checkout $ref -- $path;if($LASTEXITCODE){throw 'checkout failed'}}
     elseif($prep -like 'patch=*'){git apply (Join-Path $repo ('.proof\faults\'+$prep.Substring(6)+'.patch'));if($LASTEXITCODE){throw 'patch failed'}}
     Write-Output ('STEP '+$label+' ('+$prep+') suite '+$suite)
     git diff --stat
