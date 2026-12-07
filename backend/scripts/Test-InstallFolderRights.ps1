@@ -944,10 +944,12 @@ try {
     Check (@(Worker-Of $default).Count -eq 0) 'Uninstalling the moved install stops the governor it started from the new folder' (Governor-Lines ([pscustomobject]@{log=(Read-Log $log)}))
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $leftover=Join-Path $parent 'leftover'
-    $run=Install $govSetup $leftover 'leftover-install'
+    $run=Install $newSetup $leftover 'leftover-install'
     if($run.exit -ne 0){throw ('The install for the leftover uninstaller failed: '+$run.exit)}
     Grant $leftover 'S-1-5-32-545' 'Modify'
+    [void](Plant (Join-Path $leftover 'planted.ps1'))
     $run=Install $govSetup $leftover 'leftover-move'
+    if($run.log -notlike ('*Setup moves the install from '+$leftover+' to '+$default+'*')){throw ('The upgrade did not move the install from '+$leftover+': '+$run.exit)}
     $task=Register-Governor $default
     $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
     $group=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Performance Vertex Utility'
