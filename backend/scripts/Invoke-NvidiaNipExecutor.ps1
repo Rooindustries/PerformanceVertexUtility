@@ -96,19 +96,12 @@ try {
     $requestedOutputPath = $OutputPath
     Open-RooIndustriesReport $requestedOutputPath -Later
     $OutputPath = ''
-    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath','RollbackManifestPath','MockNvpiShimPath')
+    $pathFailure = Resolve-RooIndustriesCallerPaths @('ExportPath','RollbackManifestPath') -Later
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full)
-    $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $RooIndustriesReport.full) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
-    if (@($requestedPaths | Select-Object -Unique).Count -ne $requestedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
-    $inheritedExportTaken = $false
-    if ($Operation -eq 'Restore' -and $RooIndustriesReport.full -and $RollbackManifestPath) {
-        try {
-            $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)) 'exportPath' '')
-            $inheritedExportTaken = $inheritedExport -and (Get-RooIndustriesPathKey $inheritedExport) -eq (Get-RooIndustriesPathKey $RooIndustriesReport.full)
-        } catch {}
-    }
-    if ($inheritedExportTaken) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
+    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath $RooIndustriesReport.full ($Operation -eq 'Restore')
     Open-RooIndustriesReport $requestedOutputPath
+    if ($pathFailure) { throw $pathFailure }
+    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','MockNvpiShimPath')
     $persistedRollbackManifest = $null
     $resolvedRequestedRollbackManifestPath = $null
     $rollbackManifestBound = $false

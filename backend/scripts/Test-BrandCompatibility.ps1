@@ -28,3 +28,26 @@ Check $rejected 'A matching legacy name does not authorize a different owner or 
 $script:fixtureTasks=@([pscustomobject]@{TaskName=$legacy;Description=$oldDescription},[pscustomobject]@{TaskName=$current;Description=$description})
 $rejected=$false;try{Find-RooIndustriesCompatibleTask $current $legacy $description $oldDescription|Out-Null}catch{$rejected=$true}
 Check $rejected 'Ambiguous old and new registrations cannot silently select a worker'
+$scheduled=[Collections.ArrayList]::new()
+function Register-ScheduledTask{
+    [CmdletBinding()]param([string]$TaskName,[string]$Description,$Action,$Principal,$Settings,$Trigger,[switch]$Force)
+    $null=$scheduled.Add([pscustomobject]@{TaskName=$TaskName;Description=$Description;Actions=@($Action);Principal=$Principal;Triggers=@($Trigger);Settings=$Settings})
+}
+$operations=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-saved-settings-'+[Guid]::NewGuid().ToString('N'))
+try{
+    $sessionHost=[IO.Directory]::CreateDirectory((Join-Path $operations 'host')).FullName
+    [IO.File]::WriteAllText((Join-Path $sessionHost 'Optimizer.Host.dll'),'')
+    $app=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $watch=@{Action='WatchAtSignIn';OperationsRoot=$operations;AppPath=$app;HostDirectory=$sessionHost;DotNetPath=$app;ConfirmApply=$true}
+    $script:fixtureTasks=@()
+    $null=& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') @watch
+    Check ($scheduled.Count -eq 1) 'Saved launch settings register one sign-in task'
+    $saved=$scheduled[0];$at=$saved.Description.LastIndexOf(' | ')+3
+    foreach($case in @(
+        @{name='the folder in other letter case';description=$saved.Description.Substring(0,$at)+$saved.Description.Substring($at).ToLowerInvariant();same=$true},
+        @{name='the product and owner in other letter case';description=$saved.Description.Substring(0,$at).ToLowerInvariant()+$saved.Description.Substring($at);same=$false})){
+        $saved.Description=$case.description;$script:fixtureTasks=@($saved);$scheduled.Clear()
+        $null=& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') @watch
+        Check (($scheduled.Count -eq 0) -eq $case.same) ('Saved launch settings registered with '+$case.name+' are '+$(if($case.same){'kept as they are'}else{'registered again'}))
+    }
+}finally{Remove-Item -LiteralPath $operations -Recurse -Force -ErrorAction SilentlyContinue}

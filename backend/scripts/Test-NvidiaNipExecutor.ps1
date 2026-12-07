@@ -241,6 +241,11 @@ try {
             } else { Add-Failure ('An output path naming the inherited export through a drive alias must be refused like its full path, export ' + $aliasCase.name) }
         }
     } finally { Remove-PSDrive ReviewNvidia; [IO.Directory]::Delete($exportLink) }
+    $directRefusals = @(foreach ($attempt in 1, 2) { ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1') -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $absentManifestPath -OutputPath $absentExportPath) })
+    $evidence.cases['direct-restore-output-inherited-absent-export'] = $directRefusals
+    if (@($directRefusals | Where-Object { $_.status -eq 'failed' -and @($_.errors).Count -eq 1 -and $_.errors[0].message -eq 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }).Count -eq 2 -and -not (Test-Path -LiteralPath $absentExportPath)) {
+        Add-Pass 'The direct restore preview refuses the absent export its rollback manifest names as its output, twice, and leaves it absent'
+    } else { Add-Failure 'The direct restore preview must refuse the absent export its rollback manifest names as its output and leave it absent' }
 
     $hardLinkOutputPath = Join-Path $tempRoot 'manifest-output-hardlink.json'
     $manifestHashBeforeHardLink = (Get-FileHash -LiteralPath $rollbackPath -Algorithm SHA256).Hash

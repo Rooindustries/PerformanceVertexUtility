@@ -21,12 +21,20 @@ function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
     return [IO.Path]::GetFullPath($full)
 }
 
-function Resolve-RooIndustriesCallerPaths([string[]]$Names) {
+function Resolve-RooIndustriesCallerPaths([string[]]$Names, [switch]$Later) {
+    $failure = $null
     foreach ($name in $Names) {
         $variable = Get-Variable -Name $name -Scope 1
-        if ($variable.Value -is [array]) { $variable.Value = [string[]]@($variable.Value | ForEach-Object { Resolve-RooIndustriesPath $_ }) }
-        elseif (-not [string]::IsNullOrWhiteSpace($variable.Value)) { $variable.Value = Resolve-RooIndustriesPath $variable.Value }
+        try {
+            if ($variable.Value -is [array]) { $variable.Value = [string[]]@($variable.Value | ForEach-Object { Resolve-RooIndustriesPath $_ }) }
+            elseif (-not [string]::IsNullOrWhiteSpace($variable.Value)) { $variable.Value = Resolve-RooIndustriesPath $variable.Value }
+        } catch {
+            if (-not $Later) { throw }
+            if ($null -eq $failure) { $failure = $_ }
+            $variable.Value = ''
+        }
     }
+    if ($Later) { return $failure }
 }
 
 function Get-RooIndustriesPathKey([string]$Path) {
@@ -72,7 +80,7 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
         $report = [pscustomobject]@{ path = $Path; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }
         try {
             $report.full = Resolve-RooIndustriesPath $Path
-            if ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+            if ($Protected -and (Get-RooIndustriesPathKey $report.full) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
             elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
         } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }
         $script:RooIndustriesReport = $report

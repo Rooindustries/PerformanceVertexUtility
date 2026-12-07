@@ -13,10 +13,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
-Open-RooIndustriesReport $OutputPath
+$requestedOutputPath = $OutputPath
+Open-RooIndustriesReport $requestedOutputPath -Later
+$OutputPath = ''
 
 try {
-    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath','CatalogPath','HardwareInventoryPath','NvpiExecutablePath','ExportPath')
+    $pathFailure = Resolve-RooIndustriesCallerPaths @('RollbackManifestPath','ExportPath') -Later
+    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath $RooIndustriesReport.full $true
+    Open-RooIndustriesReport $requestedOutputPath
+    $OutputPath = $requestedOutputPath
+    if ($pathFailure) { throw $pathFailure }
+    Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath')
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' $ProfileId))

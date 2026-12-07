@@ -8,6 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+$pathFailure=Resolve-RooIndustriesCallerPaths @('JournalPath','InputPath','FixtureClaimRoot') -Later
 Open-RooIndustriesReport $OutputPath -Protected (Get-RooIndustriesQueueControls $JournalPath)
 function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     $root=[string]$Plan.fixtureRoot
@@ -31,7 +32,7 @@ $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
 try {
-    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath','FixtureClaimRoot')
+    if($pathFailure){throw $pathFailure}
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
     $cancelPath=$JournalPath+'.cancel'

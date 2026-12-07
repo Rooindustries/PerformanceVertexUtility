@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if($Action -eq 'Preview'){Open-RooIndustriesReport $PreviewPath}
-Resolve-RooIndustriesCallerPaths @('SessionRoot','PreviewPath','OperationsRoot','GamePath','ControlsPath','HostDirectory','DotNetPath','AppPath')
+Resolve-RooIndustriesCallerPaths (@('SessionRoot','OperationsRoot','GamePath','ControlsPath','HostDirectory','DotNetPath','AppPath')+@(if($Action -ne 'Preview'){'PreviewPath'}))
 $dotNetOverride=$DotNetPath
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
@@ -53,13 +53,13 @@ function Complete-PendingStart{
 }
 if($Action -eq 'Preview'){
     if(-not $PreviewPath -or -not $ControlsPath -or -not $GamePath -or $LauncherProcessId -le 0){throw 'Provide the launcher PID, game executable, controls JSON and preview output path.'}
-    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=(Resolve-RooIndustriesPath $GamePath);controlsPath=(Resolve-RooIndustriesPath $ControlsPath);outputPath=$RooIndustriesReport.full;acceptLauncherScope=[bool]$AcceptLauncherScope}
+    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=$GamePath;controlsPath=$ControlsPath;outputPath=$RooIndustriesReport.full;acceptLauncherScope=[bool]$AcceptLauncherScope}
     @{schemaVersion=1;status='completed';data=@{preview=$plan;previewPath=$RooIndustriesReport.full;reviewHash=(Get-FileHash -LiteralPath $RooIndustriesReport.full).Hash}}|ConvertTo-Json -Depth 30
     return
 }
 if($Action -eq 'Start'){
     if(-not $PreviewPath -or -not $ReviewHash){throw 'Provide the reviewed preview file and its hash.'}
-    $plan=Invoke-Core 'protected-session-check' @{previewPath=(Resolve-RooIndustriesPath $PreviewPath);reviewHash=$ReviewHash}
+    $plan=Invoke-Core 'protected-session-check' @{previewPath=$PreviewPath;reviewHash=$ReviewHash}
     if(-not $SessionRoot){
         $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
         Invoke-Core 'operations-secure' @{operationsRoot=$operations;confirm=$true}|Out-Null
@@ -100,13 +100,12 @@ if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
     $existing=Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue
     if($Action -eq 'WatchAtSignIn'){
         if(-not $AppPath){throw 'Provide the app program that starts at sign-in.'}
-        $AppPath=(Resolve-RooIndustriesPath $AppPath)
         if(-not(Test-Path -LiteralPath $AppPath -PathType Leaf) -or [IO.Path]::GetExtension($AppPath) -ne '.exe'){throw 'App files are missing or damaged. Install the app again.'}
         if($null -ne ($problem=Get-AdminOnlyProblem $AppPath)){throw ('Saved launch settings can''t start this copy of the app at sign-in, because other programs could change it ('+$problem+'). Install the app, then save them from the installed copy.')}
         $execute=New-RooIndustriesElevatedTaskAction $AppPath @('--saved-settings') (Split-Path $AppPath -Parent)
         # A matching task stays as it is: this app may be running as that task right now.
         $same=$existing -and @($existing.Actions).Count -eq 1 -and $existing.Actions[0].Execute -eq $execute.Execute -and $existing.Actions[0].Arguments -ceq $execute.Arguments -and
-            (Get-TaskUserSid $existing.Principal.UserId) -eq $start.owner -and [string]$existing.Principal.RunLevel -eq 'Highest' -and $existing.Description -ceq $start.description -and
+            (Get-TaskUserSid $existing.Principal.UserId) -eq $start.owner -and [string]$existing.Principal.RunLevel -eq 'Highest' -and (Test-RooIndustriesTaskDescription $existing.Description $start.description) -and
             @($existing.Triggers).Count -eq 1 -and $existing.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and (Get-TaskUserSid $existing.Triggers[0].UserId) -eq $start.owner -and $existing.Settings.Enabled
         if(-not $same){
             $principal=New-ScheduledTaskPrincipal -UserId $start.owner -LogonType Interactive -RunLevel Highest
@@ -208,7 +207,7 @@ if($Action -eq 'Start'){
     try{
         # The sign-in task exists before the request does: session status reads a request whose task is gone as a start that ended.
         Register-ScheduledTask -TaskName $taskName -Description $description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $owner) -Force|Out-Null
-        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=(Resolve-RooIndustriesPath $PreviewPath);reviewHash=$ReviewHash;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=$PreviewPath;reviewHash=$ReviewHash;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         Start-ScheduledTask -TaskName $taskName
     }catch{
         $reason=$_.Exception.Message

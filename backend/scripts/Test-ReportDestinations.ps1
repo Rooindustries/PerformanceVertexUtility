@@ -127,6 +127,71 @@ try {
         Remove-Item -LiteralPath $handed
     }
 
+    $queueHome=[IO.Directory]::CreateDirectory((Join-Path $root 'queue-home')).FullName;$queueLater=[IO.Directory]::CreateDirectory((Join-Path $root 'queue-later')).FullName
+    $bulk=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1';$queueRefusal='OutputPath cannot replace queue control files.'
+    Push-Location -LiteralPath $queueHome
+    try {
+        foreach($control in 'queue.json.cancel','queue.json.lock'){
+            $refused=Read-Result (& $bulk -Action Status -JournalPath 'queue.json/.' -OutputPath $control 2>&1)
+            Assert (@($refused.errors)[0].message -ceq $queueRefusal -and @(Get-ChildItem -LiteralPath $queueHome -Force).Count -eq 0) ('The bulk queue refuses '+$control+' as its report when its journal is spelled queue.json/.')
+        }
+    } finally {Pop-Location}
+    $queueRequest=Join-Path $root 'queue-request.json'
+    [IO.File]::WriteAllText($queueRequest,(@{schemaVersion=1;inputPath=(Join-Path $root 'missing-plan.json');reviewSha256=('0'*64);journalPath=(Join-Path $queueHome 'queue.json');outputPath='queue.json.cancel'}|ConvertTo-Json -Compress))
+    foreach($runner in @(
+        @{name='The bulk queue';script=$bulk;args=@{Action='Status';JournalPath=(Join-Path $queueHome 'queue.json');OutputPath='queue.json.cancel'}},
+        @{name='The request dispatcher';script=$dispatcher;args=@{Feature='BulkUninstall';Action='Apply';RequestPath=$queueRequest}})){
+        $given=$runner.args
+        for($step=1;;$step++){
+            $pathStep=@{at=$step;hits=0}
+            $moving=Set-PSBreakpoint -Command Resolve-RooIndustriesPath,Get-RooIndustriesPathKey -Action {$pathStep.hits++;if($pathStep.hits -eq $pathStep.at){Set-Location -LiteralPath $queueLater}}
+            Push-Location -LiteralPath $queueHome
+            try {$ran=Read-Result (& $runner.script @given 2>&1)}finally{Remove-PSBreakpoint $moving;Pop-Location}
+            $landed=Test-Path -LiteralPath (Join-Path $queueLater 'queue.json.cancel')
+            Assert (@(Get-ChildItem -LiteralPath $queueHome -Force).Count -eq 0 -and ($landed -or @($ran.errors)[0].message -ceq $queueRefusal)) ($runner.name+' never publishes its report as the queue''s cancel file when PowerShell''s folder changes at path step '+$step)
+            Get-ChildItem -LiteralPath $queueLater -Force|Remove-Item -Force
+            if($pathStep.hits -lt $step){break}
+        }
+    }
+
+    $sessionScript=Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1'
+    $sessionHome=[IO.Directory]::CreateDirectory((Join-Path $root 'session-home')).FullName;$sessionPreview=Join-Path $sessionHome 'preview.json'
+    $hostLog=Join-Path $root 'host-requests.txt';$previewHost=Join-Path $fakeHost 'preview-host.ps1'
+    [IO.File]::WriteAllText($previewHost,@'
+$request=(@($input) -join "`n")|ConvertFrom-Json
+[IO.File]::AppendAllText('HOST_LOG',$request.outputPath+"`n")
+[IO.File]::WriteAllText($request.outputPath,'{}')
+'{"schemaVersion":1,"status":"completed","data":{}}'
+exit 0
+'@.Replace('HOST_LOG',$hostLog))
+    $sessionGiven=@{Action='Preview';LauncherProcessId=1;GamePath=(Join-Path $root 'game.exe');ControlsPath=(Join-Path $root 'controls.json');PreviewPath='preview.json';HostDirectory=$fakeHost;DotNetPath=$previewHost}
+    for($step=1;;$step++){
+        $pathStep=@{at=$step;hits=0}
+        $moving=Set-PSBreakpoint -Command Resolve-RooIndustriesPath -Action {$pathStep.hits++;if($pathStep.hits -eq $pathStep.at){Set-Location Env:}}
+        Push-Location -LiteralPath $sessionHome
+        $caught='';$ran=$null
+        try {$ran=Read-Result (& $sessionScript @sessionGiven 2>&1)}catch{$caught=$_.Exception.Message}finally{Remove-PSBreakpoint $moving;Pop-Location}
+        $hosted=@(if(Test-Path -LiteralPath $hostLog){[IO.File]::ReadAllLines($hostLog)})
+        $published=$ran.status -eq 'completed' -and $ran.data.previewPath -ceq $sessionPreview -and $hosted.Count -eq 1 -and $hosted[0] -ceq $sessionPreview -and (Test-Path -LiteralPath $sessionPreview)
+        $refused=@($ran.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and $hosted.Count -eq 0 -and -not(Test-Path -LiteralPath $sessionPreview)
+        Assert (-not $caught -and ($published -or $refused)) ('The protected-session preview takes its report path once, so moving PowerShell to another drive at path step '+$step+' refuses before the helper runs or publishes where it decided '+$caught)
+        Remove-Item -LiteralPath $hostLog,$sessionPreview -Force -ErrorAction SilentlyContinue
+        if($pathStep.hits -lt $step){break}
+    }
+
+    $unmapped=@([char[]](68..90)|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[-1]
+    foreach($elsewhere in ([string]$unmapped+':\missing\input.json'),'Env:\TEMP'){
+        $taken=New-Earlier 'elsewhere-report.json';$elsewhereRequest=Join-Path $root 'elsewhere-request.json'
+        [IO.File]::WriteAllText($elsewhereRequest,(@{schemaVersion=1;appIds=@('registry:roo-industries-missing');inventoryPath=$elsewhere;outputPath=$taken}|ConvertTo-Json -Compress))
+        foreach($run in @(
+            @{script='Invoke-OptimizerRequest.ps1';args=('-Feature BulkUninstall -Action Preview -RequestPath "'+$elsewhereRequest+'"')},
+            @{script='Invoke-NvidiaNipExecutor.ps1';args=('-CatalogPath "'+$elsewhere+'" -OutputPath "'+$taken+'"')},
+            @{script='Restore-NvidiaNipProfile.ps1';args=('-CatalogPath "'+$elsewhere+'" -OutputPath "'+$taken+'"')},
+            @{script='Invoke-BulkUninstall.ps1';args=('-Action Status -JournalPath "'+$elsewhere+'" -OutputPath "'+$taken+'"')})){
+            Assert (Test-OuterRefused (Invoke-Outer $run.script $run.args) $taken) ($run.script+' refuses its occupied report path before it reads '+$elsewhere)
+        }
+    }
+
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'
     foreach($run in @(@{script=$cleanupFacts;args=@{UtilitiesRoot=$tools};fail=@{UtilitiesRoot="bad`0root"}},@{script=$systemFacts;args=@{};fail=@{};shadow='ForEach-Object'})){

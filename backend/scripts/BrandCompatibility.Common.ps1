@@ -14,10 +14,13 @@ function Find-RooIndustriesCompatibleTask {
     if($found.Count -eq 0){return $null}
     $task=$found[0]
     $expected=if($task.TaskName -ceq $Name){$Description}else{$LegacyDescription}
-    $actual=[string]$task.Description
-    $at=$expected.LastIndexOf(' | ')+3
-    if(-not ($actual.StartsWith($expected.Substring(0,$at),[StringComparison]::Ordinal) -and [string]::Equals($actual.Substring($at),$expected.Substring($at),[StringComparison]::OrdinalIgnoreCase))){throw 'The worker task belongs to another user or state folder.'}
+    if(-not (Test-RooIndustriesTaskDescription $task.Description $expected)){throw 'The worker task belongs to another user or state folder.'}
     return $task
+}
+
+function Test-RooIndustriesTaskDescription([string]$Actual,[string]$Expected) {
+    $at=$Expected.LastIndexOf(' | ')+3
+    return $Actual.StartsWith($Expected.Substring(0,$at),[StringComparison]::Ordinal) -and [string]::Equals($Actual.Substring($at),$Expected.Substring($at),[StringComparison]::OrdinalIgnoreCase)
 }
 
 function Get-RooIndustriesDataRootMarkerName([string]$Path) {

@@ -12,6 +12,20 @@ function Read-RooIndustriesNvidiaNipCatalog {
     return Read-RooIndustriesJsonFile (Get-RooIndustriesNvidiaNipCatalogPath $CatalogPath)
 }
 
+function Assert-RooIndustriesNvidiaSeparateFiles {
+    param([string]$ExportPath, [string]$RollbackManifestPath, [string]$OutputPath, [bool]$Restore)
+    $refusal = 'The export, rollback manifest and output paths must be three different files. Nothing was changed.'
+    $keys = @(@($ExportPath, $RollbackManifestPath, $OutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
+    if (@($keys | Select-Object -Unique).Count -ne $keys.Count) { throw $refusal }
+    if (-not $Restore -or -not $OutputPath -or -not $RollbackManifestPath) { return }
+    $taken = $false
+    try {
+        $inherited = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile $RollbackManifestPath) 'exportPath' '')
+        $taken = $inherited -and (Get-RooIndustriesPathKey $inherited) -eq (Get-RooIndustriesPathKey $OutputPath)
+    } catch {}
+    if ($taken) { throw $refusal }
+}
+
 function Get-RooIndustriesNvidiaNipProfile {
     param(
         [object]$Catalog,
