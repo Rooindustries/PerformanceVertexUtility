@@ -823,10 +823,11 @@ function Compare-HarnessDefender($Before,$Old=$null){
   $started=@($events|Where-Object {$_.identity.imagePath -and $_.identity.creationTimeFileTimeUtc -and ([long]$_.identity.timeCreatedFileTimeUtc-[long]$_.identity.creationTimeFileTimeUtc) -ge -10000000 -and ([long]$_.identity.timeCreatedFileTimeUtc-[long]$_.identity.creationTimeFileTimeUtc) -le 100000000}|ForEach-Object {[pscustomobject]@{identity=[pscustomobject]@{pid=$_.identity.processId;creationTimeFileTimeUtc=$_.identity.creationTimeFileTimeUtc;imagePath=$_.identity.imagePath}}})
   $known=@(@($entries|Where-Object kind -EQ 'process')+$started|Where-Object {$_.identity.imagePath})
   $freshNames=@($newImages|ForEach-Object {[regex]::Match($_,'[^\\]+$').Value})
-  $births=@(@($known|Where-Object {Test-HarnessImageUnder ([string]$_.identity.imagePath) $newImages})+@($events|Where-Object {$freshNames -contains $_.identity.processName})|Where-Object {$_.identity.creationTimeFileTimeUtc}|ForEach-Object {[long]$_.identity.creationTimeFileTimeUtc}|Sort-Object)
-  $ends=[ordered]@{appExit=$(if($Old.app -and $Old.app.process.HasExited){$Old.app.process.ExitTime.ToUniversalTime()});setupStart=$(if($births.Count){[DateTime]::FromFileTimeUtc($births[0])});pressed=$Old.pressed}
-  $end=@('appExit',$(if($ends.setupStart){'setupStart'}else{'pressed'})|Where-Object {$ends[$_]}|Sort-Object {$ends[$_]}|Select-Object -First 1)[0]
-  $why=switch($end){'appExit'{'the old app exited before the new setup started'}'setupStart'{'the new setup''s first process started before the old app exited'}'pressed'{'the trace saw no setup start, and the harness pressed update before the old app exited'}}
+  $births=@($known|Where-Object {$_.identity.creationTimeFileTimeUtc -and (Test-HarnessImageUnder ([string]$_.identity.imagePath) $newImages)}|ForEach-Object {[long]$_.identity.creationTimeFileTimeUtc}|Sort-Object)
+  $named=@($events|Where-Object {$_.identity.creationTimeFileTimeUtc -and $freshNames -contains $_.identity.processName -and [long]$_.identity.creationTimeFileTimeUtc -notin $births}|ForEach-Object {[long]$_.identity.creationTimeFileTimeUtc}|Sort-Object)
+  $ends=[ordered]@{appExit=$(if($Old.app -and $Old.app.process.HasExited){$Old.app.process.ExitTime.ToUniversalTime()});setupStart=$(if($births.Count){[DateTime]::FromFileTimeUtc($births[0])});nameMatch=$(if($named.Count){[DateTime]::FromFileTimeUtc($named[0])});pressed=$Old.pressed}
+  $end=@('appExit',$(if($ends.setupStart){'setupStart'}else{'pressed'}),'nameMatch'|Where-Object {$ends[$_]}|Sort-Object {$ends[$_]}|Select-Object -First 1)[0]
+  $why=switch($end){'appExit'{'the old app exited before the new setup started'}'setupStart'{'the new setup''s first process started before the old app exited'}'nameMatch'{'a process with the new installer''s file name, outside its path, started before every other end'}'pressed'{'the trace saw no setup start from the new installer''s path, and the harness pressed update before the old app exited'}}
   if($end){$until=$ends[$end];$cutoff=$until.ToFileTimeUtc()}
   $roots=@($known|Where-Object {[long]$_.identity.creationTimeFileTimeUtc -ge $from.ToFileTimeUtc() -and [long]$_.identity.creationTimeFileTimeUtc -lt $cutoff -and (Test-HarnessImageUnder ([string]$_.identity.imagePath) $images)})
  }
@@ -844,7 +845,7 @@ function Compare-HarnessDefender($Before,$Old=$null){
   foreach($row in @($rows|Where-Object {-not$_.old})){'Defender detection '+$row.threat+' at '+$row.utc+' on '+$row.process+' fails the run: '+$row.reason+'.'}
  )
  $release=$null
- if($Old){$release=@{version=[string]$Old.version;from=$from.ToString('o');until=$null;ends=@{appExit=$(if($ends.appExit){$ends.appExit.ToString('o')});setupStart=$(if($ends.setupStart){$ends.setupStart.ToString('o')});pressed=$(if($ends.pressed){$ends.pressed.ToString('o')})};end=$end;endReason=$why;images=$images;newImages=$newImages;threats=$threats;roots=@($roots|ForEach-Object identity)};if($until){$release.until=$until.ToString('o')}}
+ if($Old){$release=@{version=[string]$Old.version;from=$from.ToString('o');until=$null;ends=@{appExit=$(if($ends.appExit){$ends.appExit.ToString('o')});setupStart=$(if($ends.setupStart){$ends.setupStart.ToString('o')});nameMatch=$(if($ends.nameMatch){$ends.nameMatch.ToString('o')});pressed=$(if($ends.pressed){$ends.pressed.ToString('o')})};end=$end;endReason=$why;images=$images;newImages=$newImages;threats=$threats;roots=@($roots|ForEach-Object identity)};if($until){$release.until=$until.ToString('o')}}
  @{before=$Before;after=$after;oldRelease=$release;detections=$rows;oldVersion=@{count=$attributed.Count;names=@($attributed|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
 }
 function Add-HarnessHostsLine([string]$Path,[string]$Line,[string]$Marker){

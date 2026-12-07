@@ -219,7 +219,10 @@ $script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'post-press-
 $missed = Rehearse @((Traced 401 42 400 40), (Traced 402 44 400 40 $installer))
 $script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'post-press-helper' 35 204 33))
 $untraced = Rehearse @()
-foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; result = $held }, @{ name = 'exit'; result = $exited }, @{ name = 'manual-install'; result = $installed }, @{ name = 'rehearsal'; result = $rehearsed }, @{ name = 'missed-setup'; result = $missed }, @{ name = 'no-setup-start'; result = $untraced })) {
+$renamed = Rehearse @((Traced 405 44 200 5 'C:\Other\setup.exe'))
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'post-press-helper' 35 204 33), (Detected 'after-name' 39 204 33))
+$early = Rehearse @((Traced 405 38 200 5 'C:\Other\setup.exe'), (Traced 400 40 200 5 $installer))
+foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; result = $held }, @{ name = 'exit'; result = $exited }, @{ name = 'manual-install'; result = $installed }, @{ name = 'rehearsal'; result = $rehearsed }, @{ name = 'missed-setup'; result = $missed }, @{ name = 'no-setup-start'; result = $untraced }, @{ name = 'name-after-press'; result = $renamed }, @{ name = 'name-before-setup'; result = $early })) {
     [pscustomobject]@{ name = $case.name; old = @($case.result.detections | Where-Object { $_.old } | ForEach-Object { $_.id }) -join ','; failed = @($case.result.detections | Where-Object { -not $_.old } | ForEach-Object { $_.id }) -join ','; end = [string]$case.result.oldRelease.end }
 }
 '@)
@@ -228,7 +231,7 @@ foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; 
     } finally {
         $shell.Dispose()
     }
-    $expected = @{ 'update' = @('old-helper', 'after-setup,relaunched-app,born-late', 'setupStart'); 'press' = @('old-helper', 'after-press', 'pressed'); 'exit' = @('old-helper', 'after-exit', 'appExit'); 'manual-install' = @('before-setup', 'after-setup', 'setupStart'); 'rehearsal' = @('old-helper,post-press-helper', 'setup-child', 'setupStart'); 'missed-setup' = @('old-helper,post-press-helper', 'missed-setup-child', 'setupStart'); 'no-setup-start' = @('old-helper', 'post-press-helper', 'pressed') }
+    $expected = @{ 'update' = @('old-helper', 'after-setup,relaunched-app,born-late', 'setupStart'); 'press' = @('old-helper', 'after-press', 'pressed'); 'exit' = @('old-helper', 'after-exit', 'appExit'); 'manual-install' = @('before-setup', 'after-setup', 'setupStart'); 'rehearsal' = @('old-helper,post-press-helper', 'setup-child', 'setupStart'); 'missed-setup' = @('old-helper,post-press-helper', 'missed-setup-child', 'setupStart'); 'no-setup-start' = @('old-helper', 'post-press-helper', 'pressed'); 'name-after-press' = @('old-helper', 'post-press-helper', 'pressed'); 'name-before-setup' = @('old-helper,post-press-helper', 'after-name', 'nameMatch') }
     foreach ($name in $expected.Keys) {
         $row = @($observed | Where-Object { $_.name -eq $name })
         if ($row.Count -ne 1 -or $row[0].old -ne $expected[$name][0] -or $row[0].failed -ne $expected[$name][1] -or $row[0].end -ne $expected[$name][2]) { '{0}:1: OldReleaseEnd: in the {1} case the old release must keep {2}, fail {3} and end at {4}, but it kept "{5}", failed "{6}" and ended at "{7}".' -f $common, $name, $expected[$name][0], $expected[$name][1], $expected[$name][2], $row.old, $row.failed, $row.end }
