@@ -477,8 +477,8 @@ public sealed class ProcessPolicyStore
 
     private static void Validate(SavedProcessRule rule)
     {
-        if (rule.SchemaVersion != 1) throw new InvalidDataException("Unsupported saved process rule version.").WithReason(GovernorReason.UnsupportedVersion);
         rule.Owner.Verify();
+        if (rule.SchemaVersion != 1) throw new InvalidDataException("Unsupported saved process rule version.").WithReason(GovernorReason.UnsupportedVersion);
         if (!IsRuleId(rule.RuleId) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
             rule.MatchMode is not ("path" or "filename") || !Path.IsPathFullyQualified(rule.ExecutablePath) ||
             string.IsNullOrWhiteSpace(Path.GetFileName(rule.ExecutablePath)) || (rule.ExecutableHash is not null && rule.ExecutableHash.Length != 64) ||
@@ -1234,7 +1234,7 @@ public sealed partial class ProcessPolicyHost
             var kind = denied ? "denied" : "error";
             Fail("gate|" + key, kind, error.Message, null, key);
             if (error.Data[nameof(GovernorReason)] is GovernorReason.PrivilegeNotRestored && GovernorFailure.Of(error) is var failure && failure != _privilegeLogged)
-                GovernorLog.Write(_store.Root, new GovernorCheckFailed(1 << Math.Min(_retries["gate|" + key].Attempt, 4), _privilegeLogged = failure));
+                GovernorLog.Write(_store.Root, new GovernorCheckFailed((int)(Delay(_retries["gate|" + key].Attempt) / 1000), _privilegeLogged = failure));
             return new(kind, error.Message, null, null);
         }
     }

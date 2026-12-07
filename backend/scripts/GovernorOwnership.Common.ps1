@@ -284,7 +284,7 @@ function Get-RooIndustriesGovernorOwnership {
             try {
                 if($read.state -ne 'read'){throw $read.failure}
                 $rule=$read.data
-                if($read.objectRoot -and $rule.PSObject.Properties['schemaVersion'] -and -not ($rule.schemaVersion -is [int] -and $rule.schemaVersion -eq 1)){throw (New-RooIndustriesGovernorProblem 'The saved rule is from another version.' 'UnsupportedVersion')}
+                if($read.objectRoot -and -not (($rule.schemaVersion -is [int] -or $rule.schemaVersion -is [long]) -and $rule.schemaVersion -eq 1)){throw (New-RooIndustriesGovernorProblem 'The saved rule is from another version.' 'UnsupportedVersion')}
                 if($rule.enabled -isnot [bool]){throw (New-RooIndustriesGovernorProblem 'The saved rule has no enabled state.' 'NoEnabledState')}
                 if(-not $rule.enabled){continue}
                 $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})

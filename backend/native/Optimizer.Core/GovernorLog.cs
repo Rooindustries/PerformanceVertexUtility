@@ -105,7 +105,7 @@ public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorReco
 
 public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord
 {
-    internal override bool Valid => RetrySeconds is 1 or 2 or 4 or 8 or 16 && Failure is { Valid: true };
+    internal override bool Valid => RetrySeconds is 1 or 2 or 4 or 8 or 16 or 32 or 64 or 300 && Failure is { Valid: true };
 }
 
 public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, GovernorFailure? Folder, GovernorFailure? HostState, int Previews, GovernorFailure[] PreviewFailures,

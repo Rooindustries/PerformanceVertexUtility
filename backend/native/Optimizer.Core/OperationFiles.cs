@@ -88,7 +88,7 @@ public static class OperationFiles
 
     public static void RequireVersion(JsonElement element, int version)
     {
-        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("schemaVersion", out var found) && !(found.ValueKind == JsonValueKind.Number && found.TryGetInt32(out var number) && number == version))
+        if (element.ValueKind == JsonValueKind.Object && !(element.TryGetProperty("schemaVersion", out var found) && found.ValueKind == JsonValueKind.Number && found.TryGetInt32(out var number) && number == version))
             throw new InvalidDataException("The saved data is from another version.").WithReason(GovernorReason.UnsupportedVersion);
     }
 
