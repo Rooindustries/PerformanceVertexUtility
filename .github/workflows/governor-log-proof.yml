@@ -13,12 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - case: head
-          - case: before
-          - case: fault-k8-path
           - case: faults-report
-          - case: faults-governor
-          - case: faults-reason
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

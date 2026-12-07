@@ -7,7 +7,7 @@ index 6925bd1ef..305c0d534 100644
              try
              {
 -                return JsonSerializer.Deserialize(json, type, Json) is GovernorRecord record && record.Valid && JsonSerializer.Serialize(record, type, Json) == json ? record : null;
-+                return new GovernorDamagedRulesSkipped(1);
++                return new GovernorDamagedRulesSkipped(1, [new(GovernorException.Other, 0)]);
              }
              catch (Exception) { return null; }
          }
