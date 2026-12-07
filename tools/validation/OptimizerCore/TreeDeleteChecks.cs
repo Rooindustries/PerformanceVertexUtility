@@ -88,7 +88,7 @@ static class TreeDeleteChecks
                         if (Directory.Exists(child)) Directory.Move(child, aside); else File.Move(child, aside);
                         AliasOwnershipChecks.Junction(child, canary);
                         swapped = true;
-                        try { Directory.Move(folder, aside + "-parent"); ancestorHeld = false; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        try { Directory.Move(folder, aside + "-parent"); ancestorHeld = false; } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { ancestorHeld = true; }
                     };
                     try { FileLease.DeleteTree(tree, null, keep); }
                     catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { }

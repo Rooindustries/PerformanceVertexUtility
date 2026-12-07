@@ -55,7 +55,7 @@ static class SealSwapChecks
             if (secure.Length == 1)
             {
                 try { Directory.Move(secure[0], Path.Combine(H.Local, name + "-moved")); swapped = true; }
-                catch (IOException) { }
+                catch (IOException) { swapped = false; }
                 if (swapped)
                 {
                     Directory.CreateDirectory(secure[0]);
