@@ -224,7 +224,7 @@ function Test-ScenarioRuleFileDamagedLogged {
 }
 
 function Test-ScenarioDamagedFileReasons {
-    $member='RooReasonFixtureMember'
+    $member='QuillReasonMember'
     $utf8=[Text.UTF8Encoding]::new($false)
     $damaged=@('null',('{"'+$member+'":1,"'+$member+'":1}'))
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorReasonsFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Reason rule')|Out-Null
