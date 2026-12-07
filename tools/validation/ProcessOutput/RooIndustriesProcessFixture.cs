@@ -29,6 +29,12 @@ public static class RooIndustriesProcessFixture
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DebugActiveProcess(int processId);
+    [DllImport("kernel32.dll")] private static extern bool DebugActiveProcessStop(int processId);
+    [DllImport("kernel32.dll")] private static extern bool DebugSetProcessKillOnExit(bool kill);
+    [DllImport("kernel32.dll")] private static extern bool WaitForDebugEvent(byte[] debugEvent, uint milliseconds);
+    [DllImport("kernel32.dll")] private static extern bool ContinueDebugEvent(int processId, int threadId, uint status);
+    private static int heldThread;
 
     public static void Allow(IntPtr process, int rights)
     {
@@ -80,4 +86,38 @@ public static class RooIndustriesProcessFixture
 
     public static int SetDebug(bool enabled) { return Adjust(enabled ? 2 : 0); }
     public static void RestoreDebug(int attributes) { Adjust(attributes & 2); }
+
+    public static void Attach(int processId)
+    {
+        if (!DebugActiveProcess(processId)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        DebugSetProcessKillOnExit(false);
+        if (NextEvent(processId, 15000, 1) == 0) throw new TimeoutException("The attach breakpoint did not arrive");
+        ContinueDebugEvent(processId, heldThread, 0x10002);
+    }
+
+    public static bool HoldExit(int processId, int milliseconds) { return NextEvent(processId, milliseconds, 5) != 0; }
+
+    public static void ReleaseExit(int processId) { ContinueDebugEvent(processId, heldThread, 0x10002); }
+
+    public static void Detach(int processId) { DebugActiveProcessStop(processId); }
+
+    private static int NextEvent(int processId, int milliseconds, int stopAt)
+    {
+        byte[] debugEvent = new byte[256];
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(milliseconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!WaitForDebugEvent(debugEvent, 100)) continue;
+            int code = BitConverter.ToInt32(debugEvent, 0);
+            heldThread = BitConverter.ToInt32(debugEvent, 8);
+            if (code == 3 || code == 6)
+            {
+                IntPtr file = IntPtr.Size == 8 ? new IntPtr(BitConverter.ToInt64(debugEvent, 16)) : new IntPtr(BitConverter.ToInt32(debugEvent, 12));
+                if (file != IntPtr.Zero) CloseHandle(file);
+            }
+            if (code == stopAt) return code;
+            ContinueDebugEvent(BitConverter.ToInt32(debugEvent, 4), heldThread, 0x10002);
+        }
+        return 0;
+    }
 }

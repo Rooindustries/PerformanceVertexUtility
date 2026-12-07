@@ -37,7 +37,9 @@ try {
             @(1, 'a windowless copy that grants only the rights setup asks for', $copy, '', 0x101001),
             @(0, 'a separate copy whose path compares equal to the installed one only linguistically', $twin, '', 0),
             @(0, 'a copy with a visible window', $copy, 'window', 0),
-            @(0, 'a windowless copy that does not grant the right to stop it', $copy, '', 0x101000)
+            @(0, 'a windowless copy that does not grant the right to stop it', $copy, '', 0x101000),
+            @(0, 'nothing when the copy ended before setup opened it', $copy, '', 0, 'ended'),
+            @(1, 'a windowless copy that ends only after setup has started waiting for it', $copy, '', 0, 'held')
         )
         foreach ($case in $cases) {
             $start = [Diagnostics.ProcessStartInfo]::new($case[2], $case[3])
@@ -47,6 +49,8 @@ try {
                 $deadline = [DateTime]::UtcNow.AddSeconds(30)
                 while ($case[3] -and $held.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50; $held.Refresh() }
                 if ($case[4]) { [RooIndustriesProcessFixture]::Allow($held.Handle, $case[4]) }
+                if ($case[5] -eq 'ended') { $held.Kill(); [void]$held.WaitForExit(15000) }
+                if ($case[5] -eq 'held') { [RooIndustriesProcessFixture]::Attach($held.Id) }
                 Remove-Item -LiteralPath (Join-Path $work 'close-report.txt') -ErrorAction SilentlyContinue
                 $savedTemp = $env:TEMP, $env:TMP
                 try {
@@ -54,11 +58,18 @@ try {
                     $env:TMP = $env:TEMP
                     $close = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/close="' + $copy + '"')) -PassThru
                 } finally { $env:TEMP, $env:TMP = $savedTemp }
+                if ($case[5] -eq 'held') {
+                    $waiting = [RooIndustriesProcessFixture]::HoldExit($held.Id, 15000) -and -not $close.HasExited
+                    Start-Sleep -Seconds 2
+                    $waiting = $waiting -and -not $close.HasExited -and -not $held.HasExited
+                    [RooIndustriesProcessFixture]::ReleaseExit($held.Id)
+                    Assert $waiting 'Setup is still waiting while the copy it stopped has not yet ended'
+                }
                 $close.WaitForExit()
                 $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
                 $ended = $held.WaitForExit($(if ($case[0]) { 15000 } else { 1000 }))
-                Assert ($closeReport -contains ('close=' + $case[0]) -and $ended -eq [bool]$case[0]) ('Setup ' + $(if ($case[0]) { 'closes ' } else { 'leaves running ' }) + $case[1] + ': ' + ($closeReport -join ' '))
-            } finally { if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
+                Assert ($closeReport -contains ('close=' + $case[0]) -and $close.ExitCode -eq 1 -and $ended -eq ([bool]$case[0] -or $case[5] -eq 'ended')) ('Setup ' + $(if ($case[0]) { 'closes ' } else { 'leaves running ' }) + $case[1] + ': ' + ($closeReport -join ' '))
+            } finally { if ($case[5] -eq 'held') { [RooIndustriesProcessFixture]::Detach($held.Id) }; if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
         }
     } finally {
         [RooIndustriesProcessFixture]::RestoreDebug($debug)
