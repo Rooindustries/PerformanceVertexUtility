@@ -63,7 +63,7 @@ try{
     [IO.Directory]::CreateDirectory($base)|Out-Null
     $standIn=Join-Path $base 'stand-in.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition 'public static class StandIn { public static void Main() { System.Threading.Thread.Sleep(600000); } }'
-    $hostExe=Join-Path $base 'Optimizer.Host.exe';Copy-Item -LiteralPath $standIn -Destination $hostExe
+    $hostExe=Join-Path $base 'Optimizer.Host.exe';Copy-Item -LiteralPath $standIn -Destination $hostExe;$hostExes=@($hostExe)
     $helper=Join-Path $base 'stand-in-helper.exe';Copy-Item -LiteralPath $standIn -Destination $helper
     . (Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-GovernorIdentity','Stop-Leftovers','Get-Workers','Get-GovernorArguments')
     function Write-Log([string]$Text){}
@@ -380,6 +380,7 @@ $forceStop=[scriptblock]::Create($ast.Find({param($n)$n -is [Management.Automati
 function Write-Log{}
 function Invoke-Schtasks{}
 $hostExe=$Worker
+$hostExes=@($hostExe)
 $Task=[pscustomobject]@{userSid='S-1-5-21-1-1-1-1001';policyRoot=(Join-Path ([IO.Path]::GetDirectoryName($Worker)) 'policy')}
 [void][IO.Directory]::CreateDirectory($Task.policyRoot)
 function Start-Worker{
