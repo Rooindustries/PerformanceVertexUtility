@@ -507,6 +507,18 @@ try {
         if (-not $bytesMatch -or $startupHash -ceq $state.timerScriptHash) { throw 'The upgraded startup bytes do not match this install; refusing to start the task.' }
         $startupReceipt = Get-Content -LiteralPath (Join-Path $timerControl 'startup.json') -Raw | ConvertFrom-Json
         Check ($startupReceipt.scriptHash -ceq $startupHash) 'the refreshed sign-in timer script SHA256 matches its created ownership receipt' ('script=' + $startupHash + ' receipt=' + $startupReceipt.scriptHash)
+        $receiptPath = Join-Path $timerControl 'startup.json'
+        $receiptText = [IO.File]::ReadAllText($receiptPath)
+        [IO.File]::WriteAllBytes($startupPath, $startupBytes + [Text.Encoding]::ASCII.GetBytes("`r`n"))
+        [IO.File]::WriteAllText($receiptPath, $receiptText.Replace($startupHash, (Get-FileHash -LiteralPath $startupPath).Hash))
+        $clmLog = Join-Path $OutDir 'setup-clm-resume.log'
+        $clmCommand = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-GovernorSetup.ps1')) + ' -Action Resume -AppRoot ' + (Quote-Literal $install) + ' -LogPath ' + (Quote-Literal $clmLog) + '; exit $LASTEXITCODE'
+        $clmRun = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($clmCommand)) -WindowStyle Hidden -Wait -PassThru
+        $clmText = if (Test-Path -LiteralPath $clmLog) { [IO.File]::ReadAllText($clmLog) } else { '' }
+        $clmRefreshed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($startupPath)) -ceq [Convert]::ToBase64String($startupBytes)
+        Check ($clmRun.ExitCode -eq 0 -and $clmRefreshed -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$')) 'an upgrade setup in Constrained Language refreshes the existing sign-in timer script from its receipt' ('exit=' + $clmRun.ExitCode + ' refreshed=' + $clmRefreshed + ' :: ' + $clmText)
+        if (-not $clmRefreshed) { throw 'Constrained Language setup left the sign-in timer script stale; refusing to start the task.' }
+        $timerTaskReceipt = Timer-Registration (Get-ScheduledTask -TaskName $state.timerTask -TaskPath '\') $timerControl
         [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
         if (Test-Path -LiteralPath $timerSession) {
