@@ -15,7 +15,7 @@ $result=[pscustomobject]@{schemaVersion=1; actionId='apps.bulkUninstall.preview'
 $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('InventoryPath','FixtureRoot')
-    Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$OutputPath)
+    Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$RooIndustriesReport.full)
     $outputSafe=$true
     if (@($AppId|Select-Object -Unique).Count -ne $AppId.Count -or $AppId.Count -eq 0) {throw 'Select each app exactly once.'}
     if (($FixtureRoot -or $FixtureUninstallKey) -and -not $AllowFixtureExecution) {

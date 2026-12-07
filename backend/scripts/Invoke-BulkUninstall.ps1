@@ -32,7 +32,7 @@ $attemptsBefore=$null
 $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath','FixtureClaimRoot')
-    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
+    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {

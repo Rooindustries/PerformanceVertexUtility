@@ -421,6 +421,62 @@ try {
         Add-Failure 'NVIDIA NIP restore executor did not run the exact manifest-bound rollback import'
     }
 
+    $relativeRoot = Join-Path $tempRoot 'relative'
+    $dotNetFolder = Join-Path $tempRoot 'dotnet-folder'
+    [IO.Directory]::CreateDirectory($relativeRoot) | Out-Null
+    [IO.Directory]::CreateDirectory($dotNetFolder) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $relativeRoot 'candidate.nip'), 'candidate profile fixture')
+    $checkingLog = Join-Path $tempRoot 'nvpi-checking.log'
+    $checkingShim = Join-Path $tempRoot 'nvpi-checking.ps1'
+    Set-Content -LiteralPath $checkingShim -Encoding UTF8 -Value @"
+param([Parameter(ValueFromRemainingArguments = `$true)][string[]]`$Rest)
+`$file = `$Rest[-1]
+Add-Content -LiteralPath '$($checkingLog.Replace("'", "''"))' -Value `$file
+if (`$Rest[0] -eq '-exportProfile') {
+    if (-not [IO.Path]::IsPathRooted(`$file) -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName(`$file))) { exit 23 }
+    [IO.File]::WriteAllText(`$file, 'checked export')
+    exit 0
+}
+if (-not [IO.Path]::IsPathRooted(`$file) -or -not [IO.File]::Exists(`$file)) { exit 23 }
+exit 0
+"@
+    $relativeExport = Join-Path $relativeRoot 'relative-export.nip'
+    $relativeManifest = Join-Path $relativeRoot 'relative-rollback.json'
+    $dotNetBefore = [Environment]::CurrentDirectory
+    Push-Location -LiteralPath $relativeRoot
+    New-PSDrive -Name RelativeNvidia -PSProvider FileSystem -Root $relativeRoot | Out-Null
+    try {
+        [Environment]::CurrentDirectory = $dotNetFolder
+        $relativeApply = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -ExecutorMode Mock -MockNvpiShimPath $checkingShim -HardwareInventoryPath $nvidiaHardware -NipSourcePath 'candidate.nip' -ExportPath 'relative-export.nip' -RollbackManifestPath 'relative-rollback.json' -ConfirmApply -UserApproved -BenchmarkEvidenceAttached)
+        $relativeApplyManifest = if (Test-Path -LiteralPath $relativeManifest) { [IO.File]::ReadAllText($relativeManifest) | ConvertFrom-Json } else { $null }
+        $evidence.cases['relative-paths-apply'] = $relativeApply
+        if ($relativeApply.status -eq 'success' -and $relativeApply.summary.exportCompleted -eq $true -and $relativeApply.summary.importCompleted -eq $true -and
+            [IO.File]::ReadAllText($relativeExport) -eq 'checked export' -and $relativeApplyManifest.exportPath -eq $relativeExport -and
+            @(Get-ChildItem -LiteralPath $dotNetFolder -Force).Count -eq 0) {
+            Add-Pass 'Apply with relative export, manifest and source paths hands the tool full paths in the PowerShell folder'
+        } else { Add-Failure 'Apply with relative export, manifest and source paths must hand the tool full paths in the PowerShell folder' }
+
+        foreach ($spelling in @(@{ name = 'relative'; export = 'relative-export.nip'; manifest = 'relative-rollback.json' }, @{ name = 'FileSystem drive'; export = 'RelativeNvidia:\relative-export.nip'; manifest = 'RelativeNvidia:\relative-rollback.json' })) {
+            $logCountBefore = @(Get-Content -LiteralPath $checkingLog).Count
+            [Environment]::CurrentDirectory = $dotNetFolder
+            $spellingRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -ExecutorMode Mock -MockNvpiShimPath $checkingShim -HardwareInventoryPath $nvidiaHardware -ExportPath $spelling.export -RollbackManifestPath $spelling.manifest -ConfirmApply -UserApproved)
+            $toolSaw = @(Get-Content -LiteralPath $checkingLog | Select-Object -Skip $logCountBefore)
+            $evidence.cases['restore-export-' + $spelling.name] = [pscustomobject]@{ result = $spellingRestore; toolSaw = $toolSaw }
+            if ($spellingRestore.status -eq 'success' -and @($spellingRestore.executionSequence)[0].completed -eq $true -and $toolSaw.Count -eq 1 -and $toolSaw[0] -eq $relativeExport) {
+                Add-Pass ('Restore with a ' + $spelling.name + ' export spelling imports the full path it checked')
+            } else { Add-Failure ('Restore with a ' + $spelling.name + ' export spelling must import the full path it checked') }
+
+            $directPreview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1') -HardwareInventoryPath $nvidiaHardware -ExportPath $spelling.export -RollbackManifestPath $spelling.manifest)
+            if ($directPreview.summary.restoreSupported -eq $true -and @($directPreview.command.arguments)[-1] -eq $relativeExport) {
+                Add-Pass ('The direct restore preview with a ' + $spelling.name + ' export spelling names the full path in its command')
+            } else { Add-Failure ('The direct restore preview with a ' + $spelling.name + ' export spelling must name the full path in its command') }
+        }
+    } finally {
+        [Environment]::CurrentDirectory = $dotNetBefore
+        Remove-PSDrive RelativeNvidia
+        Pop-Location
+    }
+
     $utilitiesRoot = Join-Path $tempRoot 'Utilities'
     New-Item -ItemType Directory -Path (Join-Path $utilitiesRoot 'Other') -Force | Out-Null
     $profileFile = Join-Path $utilitiesRoot 'Other\base-profile.nip'

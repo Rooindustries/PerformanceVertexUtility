@@ -233,6 +233,13 @@ public class RooIndustriesBulkFixture {
     Assert ($sharedInstall.Count -eq 1) 'The post-removal scan of a fixture removal sees only the other apps in its fixture uninstall key'
     $case=New-Case 'success';$a=$case.args
     Assert ((Test-Path $case.markers[0]) -and -not(Test-Path $case.counter) -and -not(Test-Path $a.JournalPath)) 'Bulk preview executes nothing and creates no journal'
+    $relativePlanPath=Join-Path $case.directory 'relative-root-plan.json';$dotNetBefore=[Environment]::CurrentDirectory
+    Push-Location -LiteralPath $root
+    try {
+        [Environment]::CurrentDirectory=[IO.Path]::GetTempPath()
+        $relativePlan=Read-Result (& $planScript -AppId @($case.plan.entries.appId) -InventoryPath (Join-Path $case.directory 'inventory.json') -FixtureRoot (Split-Path $case.directory -Leaf) -OutputPath $relativePlanPath -AllowFixtureExecution)
+    } finally {[Environment]::CurrentDirectory=$dotNetBefore;Pop-Location}
+    Assert ($relativePlan.status -eq 'preview' -and $relativePlan.data.fixtureRoot -eq $case.directory) 'A bulk plan given a relative fixture root checks and saves the folder PowerShell names'
     $withoutApproval=@{};foreach($key in $a.Keys){$withoutApproval[$key]=$a[$key]};$withoutApproval.ConfirmApply=$false
     $preview=Read-Result (& $runScript @withoutApproval)
     Assert ($preview.status -eq 'preview' -and -not(Test-Path $a.JournalPath)) 'Apply without confirmation remains a preview'

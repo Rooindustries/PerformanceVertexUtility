@@ -9,7 +9,7 @@ $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
 foreach($name in @('AppRoot','StatePath','LogPath')){
     $value=Get-Variable $name -ValueOnly
-    if(-not $value){continue}
+    if([string]::IsNullOrWhiteSpace($value)){continue}
     $provider=$null;$drive=$null
     $full=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value,[ref]$provider,[ref]$drive)
     if($provider.Name -ne 'FileSystem'){throw ('The path must be a file system path: '+$value)}

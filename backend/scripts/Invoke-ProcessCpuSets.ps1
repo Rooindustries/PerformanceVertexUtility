@@ -20,7 +20,7 @@ $target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$f
 $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
-    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
+    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
     if ($Action -eq 'Status') {

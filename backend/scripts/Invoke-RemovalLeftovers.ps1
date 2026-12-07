@@ -16,8 +16,8 @@ $scratch=$null
 $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('QueueJournalPath','ReviewPath','FixtureDataRoot')
-    $outputSafe=$OutputPath -and (Get-RooIndustriesPathKey $OutputPath) -notin @(@($QueueJournalPath,$ReviewPath)|Where-Object {$_}|ForEach-Object {Get-RooIndustriesPathKey $_})
-    Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
+    $outputSafe=$OutputPath -and (Get-RooIndustriesPathKey $RooIndustriesReport.full) -notin @(@($QueueJournalPath,$ReviewPath)|Where-Object {$_}|ForEach-Object {Get-RooIndustriesPathKey $_})
+    Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$RooIndustriesReport.full)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
     if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     $dataRoot=if($FixtureDataRoot){Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot}else{''}
@@ -56,7 +56,7 @@ try {
                 $matches=@($scan.items|Where-Object {$_.itemId -ceq $id -and -not $_.protected -and $_.type -in @('file','folder')})
                 if($matches.Count -ne 1){throw 'A selected leftover is unavailable, protected or not a file/folder.'}
             }
-            $directory=Join-Path (Split-Path (Resolve-RooIndustriesPath $OutputPath) -Parent) ('files-'+[guid]::NewGuid().ToString('N'))
+            $directory=Join-Path (Split-Path $RooIndustriesReport.full -Parent) ('files-'+[guid]::NewGuid().ToString('N'))
             [IO.Directory]::CreateDirectory($directory)|Out-Null
             $manifestPath=Join-Path $directory 'manifest.json';$officialPath=Join-Path $directory 'official.json'
             $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'

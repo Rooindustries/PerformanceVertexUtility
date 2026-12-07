@@ -111,6 +111,21 @@ try {
     foreach($case in $wrapped){
         Assert ($case.ok -and $case.exit -eq 7 -and $case.result.status -ne 'failed' -and (Test-Path -LiteralPath $case.written)) ($case.name+' exits 0 with its child''s report after the child ran a native command that failed')
     }
+    $entryFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'entry-folder')).FullName;$laterFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'later-folder')).FullName
+    $twiceRequest=Join-Path $root 'handoff-relative-request.json'
+    [IO.File]::WriteAllText($twiceRequest,(@{schemaVersion=1;appIds=@('registry:roo-industries-twice','registry:roo-industries-twice');inventoryPath=(Join-Path $root 'missing-inventory.json');outputPath='handed-report.json'}|ConvertTo-Json -Compress))
+    $stutterParent=Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1';$probeHelper=Join-Path $PSScriptRoot 'Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1'
+    foreach($handoff in @(
+        @{name='The request dispatcher';script=$dispatcher;line=$childLine;args=@{Feature='BulkUninstall';Action='Preview';RequestPath=$twiceRequest}},
+        @{name='The stutter parent';script=$stutterParent;line=@(Select-String -LiteralPath $stutterParent -SimpleMatch 'RealExecutor.ps1'') @realParams')[0].LineNumber;args=@{OptimizationId='timer-resolution';OutputPath='handed-report.json'}},
+        @{name='The elevated NVIDIA probe';script=$probeHelper;line=@(Select-String -LiteralPath $probeHelper -SimpleMatch 'Invoke-NvidiaNipCapabilityProbe.ps1')[0].LineNumber;args=@{NvpiExecutablePath=(Join-Path $root 'missing-nvpi.exe');ExportPath=(Join-Path $root 'handoff-export.nip');OutputPath='handed-report.json'}})){
+        $given=$handoff.args;$handed=Join-Path $entryFolder 'handed-report.json'
+        $moving=Set-PSBreakpoint -Script $handoff.script -Line $handoff.line -Action {Set-Location -LiteralPath $laterFolder}
+        Push-Location -LiteralPath $entryFolder
+        try {$null=& $handoff.script @given 2>&1}finally{Remove-PSBreakpoint $moving;Pop-Location}
+        Assert ((Test-Path -LiteralPath $handed) -and @(Get-ChildItem -LiteralPath $laterFolder -Force).Count -eq 0) ($handoff.name+' hands its child the report path it decided at entry, so the report lands there after PowerShell''s folder changes')
+        Remove-Item -LiteralPath $handed
+    }
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'
@@ -127,6 +142,24 @@ try {
         try {$text=@(& $run.script @fail -OutputPath $failed 2>&1) -join "`n"}finally{if($run.shadow){Remove-Item "function:$($run.shadow)"}}
         Assert ((Test-Path -LiteralPath $failed) -and ([IO.File]::ReadAllText($failed)|ConvertFrom-Json).status -eq 'failed' -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its failure once when its try fails')
     }
+    $factsHome=[IO.Directory]::CreateDirectory((Join-Path $root 'facts-home\Utilities')).Parent.FullName
+    [IO.File]::WriteAllText((Join-Path $factsHome 'Utilities\autoruns.exe'),'disposable marker')
+    $dotNetBefore=[Environment]::CurrentDirectory
+    New-PSDrive -Name FactsHome -PSProvider FileSystem -Root $factsHome|Out-Null
+    Push-Location -LiteralPath $factsHome
+    try {
+        foreach($spelling in 'Utilities','FactsHome:\Utilities','Env:\TEMP'){
+            $factsReport=Join-Path $root ('facts-'+[Guid]::NewGuid().ToString('N')+'.json')
+            [Environment]::CurrentDirectory=$root
+            $null=& $cleanupFacts -UtilitiesRoot $spelling -OutputPath $factsReport 2>&1
+            $facts=[IO.File]::ReadAllText($factsReport)|ConvertFrom-Json
+            if($spelling -like 'Env:*'){
+                Assert ($facts.status -eq 'failed' -and @($facts.errors)[0].message -ceq ('The path must be a file system path: '+$spelling)) 'Cleanup tool facts refuse a utilities folder named through the Env provider'
+            } else {
+                Assert ($facts.status -eq 'completed' -and $facts.summary.presentCount -eq 1 -and $facts.utilitiesRoot -eq (Join-Path $factsHome 'Utilities')) ('Cleanup tool facts read the utilities folder PowerShell names as '+$spelling)
+            }
+        }
+    } finally {[Environment]::CurrentDirectory=$dotNetBefore;Pop-Location;Remove-PSDrive FactsHome}
 
     New-PSDrive -Name ReviewReport -PSProvider FileSystem -Root $root|Out-Null
     try {
