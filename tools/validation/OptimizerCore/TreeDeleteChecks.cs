@@ -15,7 +15,8 @@ static class TreeDeleteChecks
         {
             Directory.CreateDirectory(canary);
             File.WriteAllText(Path.Combine(canary, "keep.txt"), "canary");
-            bool Intact() => File.Exists(Path.Combine(canary, "keep.txt")) && File.ReadAllText(Path.Combine(canary, "keep.txt")) == "canary";
+            var original = FileLease.IdentityOf(Path.Combine(canary, "keep.txt"));
+            bool Intact() => File.Exists(Path.Combine(canary, "keep.txt")) && FileLease.IdentityOf(Path.Combine(canary, "keep.txt")) == original;
 
             var plain = Tree(root, "plain");
             FileLease.DeleteTree(plain);

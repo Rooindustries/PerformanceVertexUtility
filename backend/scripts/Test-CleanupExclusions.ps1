@@ -66,8 +66,17 @@ try {
     $blocked=(& (Join-Path $scripts 'Invoke-UninstallCleanupApplyPackage.ps1') @arguments)|ConvertFrom-Json
     Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*Excluded path:*' -and
         [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $arguments.RollbackManifestPath)) 'Legacy execution cannot bypass the current exclusion list'
+    $canary=Join-Path $root 'canary';New-RooIndustriesAdminCanary $canary
+    $linked=Join-Path $root 'sample\linked';New-RooIndustriesJunction $linked $canary
+    $other=Join-Path $root 'sample\other';[IO.Directory]::CreateDirectory($other)|Out-Null;[IO.File]::WriteAllText((Join-Path $other 'data.txt'),'other')
+    Write-RooIndustriesOperationJson @{appId='fixture:exclusion';manifestId='fixture-linked';items=@(@{itemId='linked';type='folder';target=$linked;protected=$false},@{itemId='other';type='folder';target=$other;protected=$false});errors=@()} $manifestPath
+    $arguments.CleanupManifestSha256=(Get-FileHash $manifestPath).Hash;$arguments.ExactTargetAllowlist=@($linked,$other)
+    $arguments.BackupRoot=Join-Path $root 'backup-linked';$arguments.RollbackManifestPath=Join-Path $root 'backup-linked\journal.json'
+    $linkedRun=(& (Join-Path $scripts 'Invoke-UninstallCleanupApplyPackage.ps1') @arguments)|ConvertFrom-Json
+    Assert ($linkedRun.status -eq 'success' -and @($linkedRun.skipped).Count -eq 1 -and $linkedRun.skipped[0].target -eq $linked -and -not(Test-Path -LiteralPath $other) -and (Test-RooIndustriesAdminCanary $canary)) 'With exclusions saved, a linked leftover is named as left in place and the other leftovers are removed'
 } finally {
     Restore-RooIndustriesEnvironment $savedEnvironment
+    Remove-RooIndustriesFixtureLinks $root
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path $root)) 'Exclusion validation removes its fixture and its exclusion list'

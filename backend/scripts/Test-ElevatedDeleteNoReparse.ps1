@@ -14,8 +14,20 @@ function New-Tree([string]$Path) {
     return $Path
 }
 function Test-Refused([scriptblock]$Delete) {
-    try { & $Delete; return $false } catch { return $true }
+    try { & $Delete; return $false } catch { return $_.Exception.Message -match 'A link replaced a path ancestor|NTSTATUS 0xC0000022' }
 }
+$hostShimSource = @'
+using System;
+using System.IO;
+public static class RooIndustriesHostShim {
+    public static int Main(string[] args) {
+        using (Stream input = Console.OpenStandardInput())
+        using (FileStream output = File.Create(System.Reflection.Assembly.GetEntryAssembly().Location + ".request")) { input.CopyTo(output); }
+        Console.WriteLine("{\"status\":\"completed\",\"data\":{\"deleted\":true}}");
+        return 0;
+    }
+}
+'@
 $shimSource = @'
 using System;
 using System.Diagnostics;
@@ -52,6 +64,29 @@ try {
     $ancestor = Join-Path $tempRoot 'ancestor-link'
     New-RooIndustriesJunction $ancestor $canary
     Assert ((Test-Refused { Remove-RooIndustriesTree (Join-Path $ancestor 'keep.txt') }) -and (Test-RooIndustriesAdminCanary $canary)) 'A path under a link is refused'
+
+    $named = New-Tree (Join-Path $tempRoot ('caf' + [char]0xE9 + ' O' + [char]0x2019 + 'Neil ' + [char]0x6587))
+    Remove-RooIndustriesTree $named
+    Assert (-not [IO.Directory]::Exists($named)) 'A tree whose name has accented, curly-quote and CJK characters is removed'
+
+    $install = Join-Path $tempRoot 'install'
+    $bundled = Join-Path $install 'backend\bin\optimizer'
+    New-Item -ItemType Directory -Path (Join-Path $install 'backend\scripts'), $bundled, (Join-Path $tempRoot 'override') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $install 'backend\scripts')
+    [IO.File]::WriteAllText((Join-Path $bundled 'hostpolicy.dll'), '')
+    Add-Type -TypeDefinition $hostShimSource -OutputAssembly (Join-Path $bundled 'Optimizer.Host.exe') -OutputType ConsoleApplication
+    $override = Join-Path $tempRoot 'override\dotnet.exe'
+    Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe') -Destination $override
+    $requested = Join-Path $tempRoot ('r' + [char]0xE9 + 'sum' + [char]0xE9 + ' ' + [char]0x2018 + [char]0x6587 + [char]0x2019)
+    $savedDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
+    try {
+        $env:ROO_INDUSTRIES_DOTNET_EXE = $override
+        & { . (Join-Path $install 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree $requested }
+    } finally { $env:ROO_INDUSTRIES_DOTNET_EXE = $savedDotNet }
+    Assert ([IO.File]::Exists((Join-Path $bundled 'Optimizer.Host.exe.request')) -and -not [IO.File]::Exists($override + '.request')) 'An installed copy starts its bundled host even when an inherited setting names another program'
+    $sent = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $bundled 'Optimizer.Host.exe.request'))) | ConvertFrom-Json
+    Assert ($sent.repoRoot -eq $install -and $sent.confirm -eq $true) 'The delete request names the install it came from'
+    Assert (@($sent.fileTargets).Count -eq 1 -and $sent.fileTargets[0] -ceq $requested) 'The delete request carries the exact path, non-ASCII characters included'
 
     $walled = New-RooIndustriesWalledLink (Join-Path $tempRoot 'walled') $canary
     Assert ((Test-Refused { Remove-RooIndustriesTree (Join-Path $walled 'keep.txt') }) -and (Test-RooIndustriesAdminCanary $canary)) 'A path under a link the elevated check cannot read is refused'
@@ -92,13 +127,13 @@ try {
         summary = [pscustomobject]@{ itemCount = 1; willDeleteOnApply = $false; dryRunWritesState = $false }; warnings = @(); errors = @()
     } | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath $manifest -Encoding UTF8
     $execution = (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $official -CleanupManifestPath $manifest -FixtureRoot $executionRoot -BackupRoot (Join-Path $tempRoot 'execution-backup') -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved) -join [Environment]::NewLine | ConvertFrom-Json
-    Assert ((Test-RooIndustriesAdminCanary $executionCanary) -and $execution.status -ne 'success') 'Uninstall cleanup refuses a fixture reached through a link the elevated check cannot read'
+    Assert ((Test-RooIndustriesAdminCanary $executionCanary) -and $execution.status -eq 'blocked' -and -not (Test-Path -LiteralPath (Join-Path $tempRoot 'execution-backup'))) 'Uninstall cleanup refuses a fixture reached through a link the elevated check cannot read, before it copies anything'
 
     $stutterCanary = Join-Path $tempRoot 'stutter-canary'
     New-RooIndustriesAdminCanary $stutterCanary
     $stutterRoot = New-RooIndustriesWalledLink (Join-Path $tempRoot 'stutter-wall') $stutterCanary
     $stutter = (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $stutterRoot -BackupRoot (Join-Path $tempRoot 'stutter-backup') -ConfirmApply -AllowDisposableFixtureApply) -join [Environment]::NewLine | ConvertFrom-Json
-    Assert ((Test-RooIndustriesAdminCanary $stutterCanary) -and $stutter.status -ne 'success') 'Shader cache cleanup refuses a cache reached through a link the elevated check cannot read'
+    Assert ((Test-RooIndustriesAdminCanary $stutterCanary) -and $stutter.status -eq 'blocked' -and -not (Test-Path -LiteralPath (Join-Path $tempRoot 'stutter-backup'))) 'Shader cache cleanup refuses a cache reached through a link the elevated check cannot read, before it copies anything'
 } finally {
     Remove-RooIndustriesFixtureLinks $tempRoot
     if ([IO.Directory]::Exists($tempRoot)) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }

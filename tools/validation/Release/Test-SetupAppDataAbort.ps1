@@ -110,7 +110,7 @@ function ProofClose(Key: THandle): Longint; external 'RegCloseKey@advapi32.dll s
 function InitializeSetup(): Boolean;
 begin
   ProofWork := ExpandConstant('{param:proofwork}');
-  if (ProofWork = '') or (Pos(Lowercase(ProofWork + '\'), Lowercase(ExpandConstant('{param:DIR}'))) <> 1) then RaiseException('Proof install path differs');
+  if (ProofWork = '') or (Pos(Lowercase(ProofWork + '\'), Lowercase(ExpandConstant('{param:DIR}'))) <> 1) and DirExists(ExtractFileDrive(ExpandConstant('{param:DIR}')) + '\') then RaiseException('Proof install path differs');
   if ProofLoad(ExpandConstant('{param:proofhive}'), ProofFixtureKey, $F003F, 0, 0) <> 0 then RaiseException('Proof hive failed');
   if ProofOpen(ProofFixtureKey, ExpandConstant('{param:proofsid}'), 0, $F003F, ProofUserKey) <> 0 then RaiseException('Proof SID failed');
   if ProofOverride(HKCU, ProofUserKey) <> 0 then RaiseException('Proof override failed');
@@ -126,11 +126,9 @@ begin
     ProofUninstall := GetExceptionMessage;
   end;
   SaveStringToFile(ProofWork + '\prepare.txt', 'uninstall=' + ProofUninstall + #13#10 + 'returned=' + IntToStr(Ord(ProofReturned)) + #13#10 + 'result=' + ProofResult + #13#10 + 'suspended=' + IntToStr(Ord(GovernorSuspended)) + #13#10 + 'refusal=' + SetupFolderRefusal, False);
-  if SetupFolder <> '' then
-  begin
-    LoadStringFromFile(SetupFolder + '\calls.txt', Calls);
-    SaveStringToFile(ProofWork + '\calls.txt', String(Calls), False);
-  end;
+  Calls := '';
+  if SetupFolder <> '' then LoadStringFromFile(SetupFolder + '\calls.txt', Calls);
+  SaveStringToFile(ProofWork + '\calls.txt', String(Calls), False);
   ProductDeinitializeSetup();
   ProofOverride(HKCU, 0);
   ProofClose(ProofUserKey);
@@ -161,10 +159,16 @@ $wrapper
 "@
     $fixturePath=Join-Path $work 'SetupEventProof.iss';[IO.File]::WriteAllText($fixturePath,$fixture,[Text.UTF8Encoding]::new($false))
     Compile $fixturePath 'SetupEventProof'
+    $admin=Join-Path ($env:SystemDrive+'\') ('roo-industries-setup-proof-'+[Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $admin|Out-Null
+    icacls.exe $admin /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'|Out-Null
+    $limited=$LASTEXITCODE
+    icacls.exe $admin /setowner '*S-1-5-32-544'|Out-Null
+    if($limited -ne 0 -or $LASTEXITCODE -ne 0){throw 'The setup proof folder could not be limited to administrators'}
     foreach($case in @('reparse-parent','unc','valid')){
         try{[FolderFixture]::Begin($work,$(if($case -eq 'valid'){'redirect-string'}else{$case}),'setup');$sid=[FolderFixture]::Sid}finally{[FolderFixture]::End()}
         $hive=Join-Path $work ($(if($case -eq 'valid'){'redirect-string'}else{$case})+'-setup-users.hive')
-        $caseRoot=Join-Path $work $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
+        $caseRoot=Join-Path $admin $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -194,8 +198,10 @@ $wrapper
         }
         if($case -eq 'valid'){$validHive=$hive;$validSid=$sid}
     }
-    foreach($case in @('link','under-link','user-writable','missing-parent')){
-        $caseRoot=Join-Path $work $case;New-Item -ItemType Directory -Path $caseRoot|Out-Null
+    $writers=@{'user-writable'='*S-1-5-32-545:(OI)(CI)M';'owner-writable'=('*'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+':(OI)(CI)M');'service-writable'='*S-1-5-80-880578595-1860270145-482643319-2788375705-1540778122:(OI)(CI)M';'attribute-writable'='*S-1-5-32-545:(WA)'}
+    $free=@([char[]](90..68)|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[0]
+    foreach($case in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','missing-drive','quoted')){
+        $caseRoot=Join-Path $admin $case;New-Item -ItemType Directory -Path $caseRoot|Out-Null
         $canary=Join-Path $caseRoot 'canary'
         $app=Join-Path $caseRoot 'app'
         if($case -eq 'link'){
@@ -204,13 +210,18 @@ $wrapper
         }elseif($case -eq 'under-link'){
             New-RooIndustriesAdminCanary $canary;$kept=Join-Path $canary 'app\setup';New-RooIndustriesAdminCanary $kept
             New-RooIndustriesJunction (Join-Path $caseRoot 'link') $canary;$app=Join-Path $caseRoot 'link\app'
-        }elseif($case -eq 'user-writable'){
+        }elseif($writers.ContainsKey($case)){
             New-Item -ItemType Directory -Path (Join-Path $app 'setup')|Out-Null;[IO.File]::WriteAllText((Join-Path $app 'setup\keep.txt'),'canary')
-            icacls.exe $app /grant '*S-1-5-32-545:(OI)(CI)M'|Out-Null
-            if($LASTEXITCODE -ne 0){throw 'The user-writable fixture folder could not be opened to standard users'}
-        }else{
+            icacls.exe $app /grant $writers[$case]|Out-Null
+            if($LASTEXITCODE -ne 0){throw ('The '+$case+' fixture folder could not be opened to its writer')}
+        }elseif($case -eq 'missing-parent'){
             icacls.exe $caseRoot /grant '*S-1-5-11:(AD)'|Out-Null
             if($LASTEXITCODE -ne 0){throw 'The fixture root could not be opened to new folders from standard users'}
+        }elseif($case -eq 'missing-drive'){
+            if(-not $free){throw 'No free drive letter is left for the missing drive case'}
+            $app=[string]$free+':\'+(Split-Path $admin -Leaf)+'\app'
+        }else{
+            $app=Join-Path $caseRoot ('O'+[char]0x2019+'Neil''s caf'+[char]0xE9+'\app');New-Item -ItemType Directory -Path $app|Out-Null
         }
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -228,20 +239,29 @@ $wrapper
         finally{$child.Dispose()}
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))
         [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit,[Text.UTF8Encoding]::new($false))
+        if($case -eq 'quoted'){
+            Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') 'An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it' $report
+            continue
+        }
+        if($case -eq 'missing-drive'){
+            Check ($exit -ne 0 -and $report -match '(?m)^uninstall=0\r?$' -and $report -match '(?m)^suspended=0') 'An app folder on a drive that does not exist is refused by setup and uninstall' $report
+            continue
+        }
         Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=The app folder .* passes through a link or a standard Windows user can change it' -and $report -match '(?m)^suspended=0') ($case+' install folder is refused before setup changes anything') $report
         Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too') $report
         $untouched=-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))
         if($case -in 'link','under-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
-        elseif($case -eq 'user-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
+        elseif($writers.ContainsKey($case)){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
         else{$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
         Check $untouched ($case+' install folder and anything it reaches stay as they were') $case
     }
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
     Remove-RooIndustriesFixtureLinks $work
+    if($admin){Remove-RooIndustriesFixtureLinks $admin;if(Test-Path -LiteralPath $admin){Remove-Item -LiteralPath $admin -Recurse -Force -ErrorAction Continue}}
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
 }
-Check (-not(Test-Path -LiteralPath $work)) 'The compiled private installer and hive fixtures are removed'
+Check (-not(Test-Path -LiteralPath $work) -and -not($admin -and (Test-Path -LiteralPath $admin))) 'The compiled private installer, hive and app folder fixtures are removed'
 $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}

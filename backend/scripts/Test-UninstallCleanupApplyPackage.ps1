@@ -348,6 +348,23 @@ try {
         Assert (Test-RooIndustriesAdminCanary $canary) 'A leftover under a link the check cannot read never reaches the link target'
         Assert ($result.status -eq 'success' -and $result.summary.deletedCount -eq 2 -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $linked -and $result.skipped[0].reason -like '*link*' -and -not (Test-Path -LiteralPath $case.targets[0])) 'That leftover is named as left in place and the other leftovers are removed'
     } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    $case=New-Case 'unreadable-leftover'; $a=$case.args
+    try {
+        $unreadable=Join-Path $case.root 'held'; New-Item -ItemType Directory -Path (Join-Path $unreadable 'sealed') -Force | Out-Null
+        icacls.exe (Join-Path $unreadable 'sealed') /deny '*S-1-5-32-544:(RD)' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'The unreadable fixture folder could not be made' }
+        $case.manifest.items += @{itemId='held'; type='folder'; target=$unreadable; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $unreadable); Refresh-Hashes $case
+        $result=Read-Result (& $applyScript @a)
+        Assert ($result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $unreadable -and [IO.Directory]::Exists($unreadable) -and -not (Test-Path -LiteralPath $case.targets[0])) 'A leftover holding a folder the check cannot read is named as left in place and the other leftovers are removed'
+    } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    $case=New-Case 'kind-mismatch'; $a=$case.args
+    $canary=Join-Path $tempRoot 'kind-canary'; New-RooIndustriesAdminCanary $canary
+    try {
+        $swapped=Join-Path $case.root 'note.txt'; New-RooIndustriesJunction $swapped $canary
+        $case.manifest.items += @{itemId='note'; type='file'; target=$swapped; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $swapped); Refresh-Hashes $case
+        $result=Read-Result (& $applyScript @a)
+        Assert ((Test-RooIndustriesAdminCanary $canary) -and $result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $swapped -and -not (Test-Path -LiteralPath $case.targets[0])) 'A file leftover replaced by a folder link is named as left in place and the other leftovers are removed'
+    } finally { Remove-RooIndustriesFixtureLinks $case.root }
     $case=New-Case 'success'; $a=$case.args
     $case.official.commands[0].reviewRequired=$true; Refresh-Hashes $case; $a.ManualReviewApproved=$true
     $result=Read-Result (& $applyScript @a)

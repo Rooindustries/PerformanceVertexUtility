@@ -183,13 +183,22 @@ foreach($folder in @($plan.folders)){
 function New-RooIndustriesAdminCanary([string]$Path) {
     New-Item -ItemType Directory -Path $Path -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $Path 'keep.txt'), 'canary')
+    if (-not $script:RooIndustriesCanaryIds) { $script:RooIndustriesCanaryIds = @{} }
+    $script:RooIndustriesCanaryIds[[IO.Path]::GetFullPath($Path)] = Get-RooIndustriesFileId (Join-Path $Path 'keep.txt')
     icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be limited to administrators: ' + $Path) }
 }
 
+function Get-RooIndustriesFileId([string]$Path) {
+    $text = @(fsutil.exe file queryfileid $Path) -join ' '
+    if ($LASTEXITCODE -ne 0 -or $text -notmatch '0x[0-9a-fA-F]+') { throw ('The fixture file identity could not be read: ' + $Path) }
+    return $Matches[0]
+}
+
 function Test-RooIndustriesAdminCanary([string]$Path) {
     $file = Join-Path $Path 'keep.txt'
-    return ([IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -eq 'canary')
+    $expected = $script:RooIndustriesCanaryIds[[IO.Path]::GetFullPath($Path)]
+    return ($expected -and [IO.File]::Exists($file) -and (Get-RooIndustriesFileId $file) -eq $expected)
 }
 
 function New-RooIndustriesJunction([string]$Path, [string]$Target) {
