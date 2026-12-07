@@ -131,10 +131,24 @@ try {
         Remove-Item -LiteralPath $handed
     }
 
-    $measure=Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1';$ready=Join-Path $root 'host-ready.json';$budget=Join-Path $root 'budget-profile.json'
-    Assert (Test-Collision (& $measure -ProcessId $PID -ReadyPath $ready -OutputPath $ready 2>&1) $ready) 'The footprint measure refuses a report path that names the ready file it writes for a named governor before it starts'
+    . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
+    $measure=Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1';$budget=Join-Path $root 'budget-profile.json'
+    $policyRoot=[IO.Directory]::CreateDirectory((Join-Path $root 'governor-rules')).FullName;$workerRequest=Join-Path $policyRoot 'worker-request.json'
+    [IO.File]::WriteAllText($workerRequest,'{}')
+    $governorExe=Join-Path $root ('RooIndustriesGovernor'+[Guid]::NewGuid().ToString('N')+'.exe')
+    Add-Type -TypeDefinition 'public static class P { public static void Main() { System.Threading.Thread.Sleep(-1); } }' -OutputAssembly $governorExe -OutputType ConsoleApplication
+    $governor=Start-Process -FilePath $governorExe -ArgumentList ('policy-run "'+$workerRequest+'"') -WindowStyle Hidden -PassThru
+    try {
+        $handle=[RooIndustriesGovernorHandle]::Open($governor.Id,$false);$created=$handle.CreationFileTime;$handle.Dispose()
+        $named=@{ProcessId=$governor.Id;CreationFileTime=[string]$created;HostExecutable=$governorExe;PolicyRoot=$policyRoot;SampleDurationSeconds=1}
+        $ready=Join-Path $root 'host-ready.json'
+        Assert (Test-Collision (& $measure @named -ReadyPath $ready -OutputPath $ready 2>&1) $ready) 'The footprint measure refuses a report path that names the ready file it writes for a named governor before it starts'
+        $named.CreationFileTime=[string]($created-1);$staleReady=Join-Path $root 'stale-ready.json'
+        Assert (Test-Published (& $measure @named -ReadyPath $staleReady -OutputPath $staleReady 2>&1) $staleReady) 'The footprint measure publishes its report at the ready path of a governor id that no longer names that governor'
+    } finally {if(-not $governor.HasExited){$governor.Kill();$null=$governor.WaitForExit(10000)}}
     Assert (Test-Collision (& $measure -BudgetProfilePath $budget -OutputPath $budget 2>&1) $budget) 'The footprint measure refuses a report path that names the budget profile it reads before it starts'
-    Assert (Test-Published (& $measure -ReadyPath $ready -OutputPath $ready 2>&1) $ready) 'The footprint measure with no governor publishes its report at the ready path it never writes'
+    $idleReady=Join-Path $root 'idle-ready.json'
+    Assert (Test-Published (& $measure -ReadyPath $idleReady -OutputPath $idleReady 2>&1) $idleReady) 'The footprint measure with no governor publishes its report at the ready path it never writes'
     $build=Join-Path $PSScriptRoot 'Build-StandbyMemoryHelper.ps1';$helper=Join-Path $root 'standby-helper.exe'
     Assert (Test-Collision (& $build -Build -HelperOutputPath $helper -OutputPath $helper 2>&1) $helper) 'The standby helper build refuses a report path that names the helper it compiles before it starts'
     Assert (Test-Published (& $build -HelperOutputPath $helper -OutputPath $helper 2>&1) $helper) 'The standby helper preview publishes its report at the helper path it never writes'
@@ -143,64 +157,109 @@ try {
         Assert (Test-Collision (& (Join-Path $PSScriptRoot $status) -StateRoot $missingState -SessionPath $statusSession -OutputPath $statusSession 2>&1) @($statusSession,$statusEvents)) ($status+' refuses a report path that names the session.json it reads')
         Assert (Test-Published (& (Join-Path $PSScriptRoot $status) -StateRoot $missingState -SessionPath $statusSession -OutputPath $statusEvents 2>&1) $statusEvents) ($status+' publishes its report at the events.jsonl of a session it does not find, as main does')
     }
-    $tuneFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'tune-session')).FullName;$tuneBackup=Join-Path $root 'tune-backup.json';$tuneSession=Join-Path $tuneFolder 'session.json'
-    [IO.File]::WriteAllText($tuneBackup,(@{actionId='performance.gameTune.startSession';dryRun=$false;sessionId='report-events';profileId='report-events';snapshots=@()}|ConvertTo-Json -Compress))
-    [IO.File]::WriteAllText($tuneSession,(@{sessionId='report-events';profileId='report-events';backupManifestPath=$tuneBackup}|ConvertTo-Json -Compress))
-    $governorFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'governor-session')).FullName;$governorBackup=Join-Path $root 'governor-backup.json';$governorSession=Join-Path $governorFolder 'session.json'
-    [IO.File]::WriteAllText($governorBackup,(@{actionId='performance.governor.startSession';dryRun=$false;sessionId='report-events';profileId='report-events';snapshots=@()}|ConvertTo-Json -Compress))
-    [IO.File]::WriteAllText($governorSession,(@{sessionId='report-events';profileId='report-events';backupManifestPath=$governorBackup}|ConvertTo-Json -Compress))
-    $policyFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'policy-session')).FullName;$policyBackup=Join-Path $root 'policy-backup.json';$policySession=Join-Path $policyFolder 'session.json';$policyState=Join-Path $root 'policy-state'
-    [IO.File]::WriteAllText($policyBackup,(@{sessionId='report-audit';profileId='report-audit';snapshots=@()}|ConvertTo-Json -Compress))
-    [IO.File]::WriteAllText($policySession,(@{sessionId='report-audit';profileId='report-audit';backupManifestPath=$policyBackup}|ConvertTo-Json -Compress))
-    foreach($own in @(
-        @{name='Game Tune restore';script='Stop-GameTuneSession.ps1';args=@{SessionPath=$tuneSession}},
-        @{name='Governor restore';script='Stop-ProcessGovernorSession.ps1';args=@{SessionPath=$governorSession}},
-        @{name='The persistent policy restore';script='Stop-ProcessPolicySession.ps1';args=@{SessionPath=$policySession}})){
-        $given=$own.args;$log=Join-Path (Split-Path $given.SessionPath -Parent) 'events.jsonl'
-        Assert (Test-Collision (& (Join-Path $PSScriptRoot $own.script) @given -ConfirmApply -OutputPath $log 2>&1) $log) ('A confirmed '+$own.name+' refuses a report path that names the log it appends to before it starts')
-        Assert (Test-Published (& (Join-Path $PSScriptRoot $own.script) @given -OutputPath $log 2>&1) $log) ('A '+$own.name+' preview publishes its report at the log path it never touches')
+    function New-SessionFixture([string]$Name,[string]$ActionId,[string]$Active){
+        $folder=[IO.Directory]::CreateDirectory((Join-Path $root ($Name+'-session'))).FullName;$backup=Join-Path $root ($Name+'-backup.json')
+        $saved=@{sessionId=$Name;profileId=$Name;snapshots=@()};if($ActionId){$saved.actionId=$ActionId;$saved.dryRun=$false}
+        [IO.File]::WriteAllText($backup,($saved|ConvertTo-Json -Compress))
+        $record=@{sessionId=$Name;profileId=$Name;backupManifestPath=$backup;sessionStatus='running';status='running';restorable=$true;restoredItems=@();skippedItems=@();completedAtUtc=$null};if($Active){$record[$Active]=@()}
+        [IO.File]::WriteAllText((Join-Path $folder 'session.json'),($record|ConvertTo-Json -Compress))
+        return Join-Path $folder 'session.json'
     }
+    foreach($own in @(
+        @{name='Game Tune restore';script='Stop-GameTuneSession.ps1';action='performance.gameTune.startSession';active=''},
+        @{name='Governor restore';script='Stop-ProcessGovernorSession.ps1';action='performance.governor.startSession';active='activeRestraints'},
+        @{name='The persistent policy restore';script='Stop-ProcessPolicySession.ps1';action='';active='activeApplications'})){
+        foreach($confirmed in $true,$false){
+            $sessionFile=New-SessionFixture ([IO.Path]::GetFileNameWithoutExtension($own.script)+'-'+$confirmed) $own.action $own.active
+            $log=Join-Path (Split-Path $sessionFile -Parent) 'events.jsonl'
+            $lines=& (Join-Path $PSScriptRoot $own.script) -SessionPath $sessionFile -ConfirmApply:$confirmed -OutputPath $log 2>&1
+            if($confirmed){
+                Assert (Test-Collision $lines $log) ('A confirmed '+$own.name+' refuses a report path that names the log it appends to before it starts')
+            } else {
+                Assert ((Test-Published $lines $log) -and ([IO.File]::ReadAllText($log)|ConvertFrom-Json).dryRun -eq $true) ('A '+$own.name+' preview publishes its preview report at the log path it never touches')
+            }
+        }
+    }
+    $policyBackup=Join-Path $root 'policy-backup.json';$policyState=Join-Path $root 'policy-state'
+    [IO.File]::WriteAllText($policyBackup,(@{sessionId='report-audit';profileId='report-audit';snapshots=@()}|ConvertTo-Json -Compress))
     $audit=Join-Path $policyState 'process-policy-audit\audit.jsonl'
     Assert (Test-Published (& (Join-Path $PSScriptRoot 'Stop-ProcessPolicySession.ps1') -BackupPath $policyBackup -StateRoot $policyState -ConfirmApply -OutputPath $audit 2>&1) $audit) 'A confirmed persistent policy restore with nothing to restore publishes its report at the audit path it never appends to'
-    $standInName='RooIndustriesReportStandIn.exe';$standInExe=Join-Path $root $standInName
+    $standInName='RooIndustriesReportStandIn'+[Guid]::NewGuid().ToString('N')+'.exe';$standInExe=Join-Path $root $standInName
     Copy-Item -LiteralPath (Join-Path $PSHOME 'powershell.exe') -Destination $standInExe
     $standIn=Start-Process -FilePath $standInExe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120' -WindowStyle Hidden -PassThru
     try {
-        foreach($start in @(
-            @{script='Start-GameTuneSession.ps1';folder='game-tune-sessions';profile='game-session.profile.json';args=@{TargetGameProcessName=$standInName};narrow={param($p)$p.foregroundGame.processNames=@($standInName);$p.targetGames=@();$p.safeCandidates=@();$p.rules=@()}},
-            @{script='Start-ProcessGovernorSession.ps1';folder='process-governor-sessions';profile='probalance-governor.profile.json';args=@{ForegroundProcessId=$standIn.Id};narrow={param($p)$p.governor.candidateSelectors=@($p.governor.candidateSelectors[0]);$p.governor.candidateSelectors[0].match=[pscustomobject]@{processNames=@($standInName)}}},
-            @{script='Start-ProcessPolicySession.ps1';folder='process-policy-sessions';profile='persistent-policy.profile.json';args=@{};narrow={param($p)$p.policy.rules=@($p.policy.rules[0]);$p.policy.rules[0].match=[pscustomobject]@{processNames=@($standInName)}}})){
-            $startState=Join-Path $root ('start-'+$start.folder);$sessionRoot=Join-Path $startState $start.folder;$given=$start.args
-            $standInProfile=[IO.File]::ReadAllText((Join-Path $repoRoot ('backend\profiles\'+$start.profile)))|ConvertFrom-Json
-            & $start.narrow $standInProfile;$standInProfile.protectedCatalogPath=Join-Path $repoRoot 'backend\profiles\protected-processes.json'
-            $given.ProfilePath=Join-Path $root ('stand-in-'+$start.profile);[IO.File]::WriteAllText($given.ProfilePath,($standInProfile|ConvertTo-Json -Depth 16))
-            Assert (Test-Collision (& (Join-Path $PSScriptRoot $start.script) @given -StateRoot $startState -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply -OutputPath (Join-Path $sessionRoot 'report.json') 2>&1) $sessionRoot) ($start.script+' refuses a report path inside the session root it writes its new session into, before it creates a session')
+        $standInPath=[Management.Automation.WildcardPattern]::Escape($standIn.Path)
+        function New-StandInProfile([string]$ProfileName,[scriptblock]$Narrow,[string]$Name){
+            $narrowed=[IO.File]::ReadAllText((Join-Path $repoRoot ('backend\profiles\'+$ProfileName)))|ConvertFrom-Json
+            & $Narrow $narrowed $Name;$narrowed.protectedCatalogPath=Join-Path $repoRoot 'backend\profiles\protected-processes.json'
+            $path=Join-Path $root ($Name+'-'+$ProfileName);[IO.File]::WriteAllText($path,($narrowed|ConvertTo-Json -Depth 16));return $path
         }
-        $applyProfile=@{ProfilePath=(Join-Path $root 'stand-in-game-session.profile.json');StateRoot=(Join-Path $root 'profile-state')}
-        $journalFolder=Join-Path $root 'profile-journal';$generation=[Guid]::NewGuid().ToString('N');$applyJournal=Join-Path $journalFolder 'apply-journal.json'
-        $promised=Join-Path $journalFolder ('process-profile-backups\'+$generation+'\backup.json')
-        Write-RooIndustriesOperationJson @{generation=$generation;path=$promised} $applyJournal
-        Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -RecoveryJournal $applyJournal -RecoveryGeneration $generation -ConfirmApply -OutputPath $promised 2>&1) @((Split-Path $promised -Parent),($applyJournal+'.lock'))) 'A confirmed process profile apply refuses a report path that names the backup its journal promises, before it takes the journal lock or changes a process'
+        $gameNarrow={param($p,$n)$p.foregroundGame.processNames=@($n);$p.targetGames=@();$p.safeCandidates=@();$p.rules=@()}
+        foreach($start in @(
+            @{script='Start-GameTuneSession.ps1';folder='game-tune-sessions';profile='game-session.profile.json';args=@{TargetGameProcessName=$standInName};narrow=$gameNarrow},
+            @{script='Start-ProcessGovernorSession.ps1';folder='process-governor-sessions';profile='probalance-governor.profile.json';args=@{ForegroundProcessId=$standIn.Id};narrow={param($p)$p.governor.candidateSelectors=@($p.governor.candidateSelectors[0]);$p.governor.candidateSelectors[0].match=[pscustomobject]@{pathPatterns=@($standInPath)}}},
+            @{script='Start-ProcessPolicySession.ps1';folder='process-policy-sessions';profile='persistent-policy.profile.json';args=@{};narrow={param($p)$p.policy.rules=@($p.policy.rules[0]);$p.policy.rules[0].match=[pscustomobject]@{pathPatterns=@($standInPath)}}})){
+            $given=$start.args;$given.ProfilePath=New-StandInProfile $start.profile $start.narrow $standInName
+            foreach($inside in $true,$false){
+                $startState=Join-Path $root ('start-'+$start.folder+'-'+$inside);$sessionRoot=Join-Path $startState $start.folder
+                $report=if($inside){Join-Path $sessionRoot 'report.json'}else{$sessionRoot}
+                Assert (Test-Collision (& (Join-Path $PSScriptRoot $start.script) @given -StateRoot $startState -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply -OutputPath $report 2>&1) $sessionRoot) ($start.script+' refuses a report path '+$(if($inside){'inside'}else{'that is'})+' the session root it writes its new session into, before it creates a session')
+            }
+        }
+        $applyProfile=@{ProfilePath=(Join-Path $root ($standInName+'-game-session.profile.json'));StateRoot=(Join-Path $root 'profile-state')}
+        $journal=0
+        foreach($promise in @(@('backup.json','names the backup'),@('report.json','sits beside the backup'),@('','names the generation folder'))){
+            $journal++;$journalFolder=Join-Path $root ('profile-journal-'+$journal);$generation=[Guid]::NewGuid().ToString('N');$applyJournal=Join-Path $journalFolder 'apply-journal.json'
+            $generationFolder=Join-Path $journalFolder ('process-profile-backups\'+$generation)
+            $report=if($promise[0]){Join-Path $generationFolder $promise[0]}else{$generationFolder}
+            Write-RooIndustriesOperationJson @{generation=$generation;path=(Join-Path $generationFolder 'backup.json')} $applyJournal
+            Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -RecoveryJournal $applyJournal -RecoveryGeneration $generation -ConfirmApply -OutputPath $report 2>&1) @($generationFolder,($applyJournal+'.lock'))) ('A confirmed process profile apply refuses a report path that '+$promise[1]+' its journal promises, before it changes a process')
+        }
         $backups=Join-Path $applyProfile.StateRoot 'process-profile-backups'
         Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -ConfirmApply -OutputPath (Join-Path $backups 'report.json') 2>&1) $backups) 'A confirmed process profile apply refuses a report path inside the backup folder it writes, before it changes a process'
-        Assert (Test-Published (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -OutputPath (Join-Path $backups 'report.json') 2>&1) (Join-Path $backups 'report.json')) 'A process profile preview publishes its report inside the backup folder it never writes'
+        $previewBackups=Join-Path $root 'profile-preview-state\process-profile-backups'
+        Assert (Test-Published (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') -ProfilePath $applyProfile.ProfilePath -StateRoot (Join-Path $root 'profile-preview-state') -OutputPath (Join-Path $previewBackups 'report.json') 2>&1) (Join-Path $previewBackups 'report.json')) 'A process profile preview publishes its report inside the backup folder it never writes'
+        $idleProfile=New-StandInProfile 'game-session.profile.json' $gameNarrow ('RooIndustriesNoMatch'+[Guid]::NewGuid().ToString('N')+'.exe')
+        $idleBackups=Join-Path $root 'profile-idle-state\process-profile-backups'
+        Assert (Test-Published (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') -ProfilePath $idleProfile -StateRoot (Join-Path $root 'profile-idle-state') -ConfirmApply -OutputPath (Join-Path $idleBackups 'report.json') 2>&1) (Join-Path $idleBackups 'report.json')) 'A confirmed process profile apply that matches no process publishes its report inside the backup folder it never writes'
     } finally {if(-not $standIn.HasExited){$standIn.Kill();$null=$standIn.WaitForExit(10000)}}
     $exitName='RooIndustriesPolicyExit'+[Guid]::NewGuid().ToString('N');$exitExe=Join-Path $root ($exitName+'.exe')
     Copy-Item -LiteralPath (Join-Path $PSHOME 'powershell.exe') -Destination $exitExe
     $exiting=Start-Process -FilePath $exitExe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120' -WindowStyle Hidden -PassThru
     $exitState=Join-Path $root 'policy-exit-state';$exitBackup=Join-Path $root 'policy-exit-backup.json'
     [IO.File]::WriteAllText($exitBackup,(@{sessionId='report-exit';profileId='report-exit';snapshots=@(@{processId=$exiting.Id;processName=$exitName;ruleId='report-exit'})}|ConvertTo-Json -Depth 4 -Compress))
+    $liveState=Join-Path $root 'policy-live-state';$liveAudit=Join-Path $liveState 'process-policy-audit\audit.jsonl'
+    Assert (Test-Published (& (Join-Path $PSScriptRoot 'Stop-ProcessPolicySession.ps1') -BackupPath $exitBackup -StateRoot $liveState -ConfirmApply -OutputPath $liveAudit 2>&1) $liveAudit) 'A confirmed persistent policy restore whose only entry has nothing to restore and a live process publishes its report at the audit path it never appends to'
     function global:Get-Process{[CmdletBinding()]param([int[]]$Id,[string[]]$Name);if((Get-PSCallStack)[1].Command -eq 'Stop-ProcessPolicySession.ps1' -and $Id -contains $exiting.Id -and -not $exiting.HasExited){$exiting.Kill();$null=$exiting.WaitForExit(10000)};Microsoft.PowerShell.Management\Get-Process @PSBoundParameters}
     try {$exited=Read-Result (& (Join-Path $PSScriptRoot 'Stop-ProcessPolicySession.ps1') -BackupPath $exitBackup -StateRoot $exitState -ConfirmApply 2>&1)}finally{Remove-Item function:global:Get-Process;if(-not $exiting.HasExited){$exiting.Kill();$null=$exiting.WaitForExit(10000)}}
     $exitAudit=Join-Path $exitState 'process-policy-audit\audit.jsonl';$exitRows=@(if(Test-Path -LiteralPath $exitAudit){Get-Content -LiteralPath $exitAudit|ConvertFrom-Json})
     Assert ($exited.status -eq 'failed' -and @($exited.skippedItems).Count -eq 1 -and @($exited.skippedItems)[0].reason -eq 'Process exited before persistent policy restore.' -and $exitRows.Count -eq 1 -and $exitRows[0].outcome -eq 'skipped') 'A confirmed persistent policy restore records an entry with nothing to restore whose process exits after the preview as one skip and one audit row, as main does'
-    $restoreRoot=Join-Path $root 'restore-target';$restoreTarget=Join-Path $restoreRoot 'cache\kept.bin';$restoreManifest=Join-Path $root 'restore-manifest.json'
-    [IO.File]::WriteAllText($restoreManifest,(@{fixtureRoot=$restoreRoot;fileBackups=@(@{source=$restoreTarget;backupPath=(Join-Path $root 'restore-backup.bin');copied=$true})}|ConvertTo-Json -Compress))
+    [IO.File]::WriteAllText((Join-Path $root $RooIndustriesFixtureMarker),'')
     foreach($restore in 'Restore-StutterOptimization.ps1','Restore-UninstallCleanupExecution.ps1'){
-        Assert (Test-Collision (& (Join-Path $PSScriptRoot $restore) -RollbackManifestPath $restoreManifest -ConfirmApply -OutputPath $restoreTarget 2>&1) $restoreRoot) ('A confirmed '+$restore+' refuses a report path that names a file it restores before it copies anything')
+        $restoreRoot=[IO.Directory]::CreateDirectory((Join-Path $root ('restore-target-'+$restore))).FullName;$restoreTarget=Join-Path $restoreRoot 'cache\kept.bin'
+        $restoreBackups=[IO.Directory]::CreateDirectory((Join-Path $root ('restore-backups-'+$restore))).FullName;$restoreCopy=Join-Path $restoreBackups 'kept.bin'
+        [IO.File]::WriteAllText($restoreCopy,'backed up');$restoreManifest=Join-Path $root ('restore-manifest-'+$restore+'.json')
+        [IO.File]::WriteAllText($restoreManifest,(@{fixtureRoot=$restoreRoot;backupRoot=$restoreBackups;fileBackups=@(@{itemId='kept';type='file';source=$restoreTarget;backupPath=$restoreCopy;copied=$true})}|ConvertTo-Json -Depth 4 -Compress))
+        Assert (Test-Collision (& (Join-Path $PSScriptRoot $restore) -RollbackManifestPath $restoreManifest -ConfirmApply -AllowDisposableFixtureApply -OutputPath $restoreTarget 2>&1) $restoreTarget) ('A confirmed disposable '+$restore+' refuses a report path that names a file it restores before it copies anything')
     }
     $cpuJournal=Join-Path $root 'cpu-journal.json'
     Assert (Test-Published (& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Preview -TargetProcessId $PID -ResetDefault -JournalPath $cpuJournal -OutputPath ($cpuJournal+'.lock') 2>&1) ($cpuJournal+'.lock')) 'A CPU Set preview publishes its report at the journal lock path it never takes'
+    $statusJournal=Join-Path $root 'cpu-status-journal.json'
+    Assert (Test-Published (& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Status -TargetProcessId $PID -JournalPath $statusJournal -ConfirmApply -OutputPath ($statusJournal+'.lock') 2>&1) ($statusJournal+'.lock')) 'A confirmed CPU Set status publishes its report at the journal lock path it never takes'
+    $recoverState=Join-Path $root 'recover-state';$recoverRoot=Join-Path $recoverState 'game-tune-sessions'
+    foreach($kept in @(@('older',$true,'2026-01-01T00:00:00Z'),@('newer',$false,'2026-01-02T00:00:00Z'))){
+        $keptFile=Join-Path ([IO.Directory]::CreateDirectory((Join-Path $recoverRoot $kept[0])).FullName) 'session.json'
+        [IO.File]::WriteAllText($keptFile,(@{sessionId=$kept[0];profileId='report-recover';sessionStatus='completed';status='completed';restorable=$kept[1];startedAtUtc=$kept[2]}|ConvertTo-Json -Compress))
+    }
+    (Get-Item -LiteralPath (Join-Path $recoverRoot 'older\session.json')).LastWriteTimeUtc=[DateTime]::UtcNow.AddMinutes(-5)
+    $olderLog=Join-Path $recoverRoot 'older\events.jsonl'
+    Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Get-GameTuneSessionStatus.ps1') -StateRoot $recoverState -RecoverInterrupted -OutputPath $olderLog 2>&1) $olderLog) 'Game Tune status recovery refuses a report path in the older restorable session it selects over the newest one'
+    $sameProfile=Join-Path $root 'missing-profile.json'
+    Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Preview-ProcessProfile.ps1') -ProfilePath $sameProfile -OutputPath $sameProfile 2>&1) $sameProfile) 'A process profile preview refuses a report path that names the missing profile it reads, and leaves it absent'
+    foreach($approvalInput in 'OfficialPreviewPath','CleanupManifestPath'){
+        $sameInput=Join-Path $root ('missing-'+$approvalInput+'.json');$inputs=@{OfficialPreviewPath=(Join-Path $root 'absent-official.json');CleanupManifestPath=(Join-Path $root 'absent-cleanup.json')};$inputs[$approvalInput]=$sameInput
+        Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1') @inputs -OutputPath $sameInput 2>&1) $sameInput) ('The cleanup apply package refuses a report path that names its missing '+$approvalInput+' input, and leaves it absent')
+    }
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'

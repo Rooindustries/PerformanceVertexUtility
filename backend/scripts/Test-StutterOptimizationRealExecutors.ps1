@@ -140,27 +140,43 @@ try {
     } else {
         Add-Failure 'Shader cache real executor must not delete files without its caller''s disposable fixture switch'
     }
-    $namedBackup = Join-Path $shaderRoot 'named-backup'
+    $direct = @{ OptimizationId = 'shader-cache-cleanup'; ConfirmApply = $true }
+    $arm = 0
     foreach ($route in @(
-        @('A direct shader cache cleanup', 'Invoke-StutterOptimization.ps1', @{ OptimizationId = 'shader-cache-cleanup'; ShaderCacheRoot = $shaderCacheRoot; ConfirmApply = $true }, 'a.bin'),
+        @('A direct shader cache cleanup', 'Invoke-StutterOptimization.ps1', $direct, 'a.bin'),
+        @('A direct shader cache cleanup', 'Invoke-StutterOptimization.ps1', $direct, ''),
         @('The real shader cache executor', 'Invoke-StutterOptimizationRealExecutor.ps1', $realApproval, 'shader-cache-rollback-manifest.json'),
+        @('The real shader cache executor', 'Invoke-StutterOptimizationRealExecutor.ps1', $realApproval, ''),
         @('The stutter parent on the real route', 'Invoke-StutterOptimization.ps1', $realApproval, 'shader-cache-rollback-manifest.json'))) {
-        $given = $route[2]
-        $named = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot $route[1]) @given -BackupRoot $namedBackup -AllowDisposableFixtureApply -OutputPath (Join-Path $namedBackup $route[3]))
-        if (@($named.errors)[0].message -like 'This run writes or reads *' -and (Test-Path -LiteralPath $shaderFile) -and -not (Test-Path -LiteralPath $namedBackup)) {
-            Add-Pass ($route[0] + ' refuses a report path inside its backup folder before it copies or deletes a cache file')
+        $arm++
+        $armCache = Join-Path $tempRoot "shader-arm-$arm\NVIDIA\DXCache"
+        New-Item -ItemType Directory -Path $armCache -Force | Out-Null
+        $armFile = Join-Path $armCache 'a.bin'
+        Set-Content -LiteralPath $armFile -Value 'shader cache' -Encoding UTF8
+        $namedBackup = Join-Path $tempRoot "shader-arm-$arm\named-backup"
+        $given = $route[2].Clone()
+        $given.ShaderCacheRoot = $armCache
+        $report = if ($route[3]) { Join-Path $namedBackup $route[3] } else { $namedBackup }
+        $where = if ($route[3]) { 'inside its backup folder' } else { 'that is its backup folder' }
+        $named = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot $route[1]) @given -BackupRoot $namedBackup -AllowDisposableFixtureApply -OutputPath $report)
+        if (@($named.errors)[0].message -like 'This run writes or reads *' -and (Test-Path -LiteralPath $armFile) -and -not (Test-Path -LiteralPath $namedBackup)) {
+            Add-Pass ($route[0] + ' refuses a report path ' + $where + ' before it copies or deletes a cache file')
         } else {
-            Add-Failure ($route[0] + ' must refuse a report path inside its backup folder before it copies or deletes a cache file')
+            Add-Failure ($route[0] + ' must refuse a report path ' + $where + ' before it copies or deletes a cache file')
         }
     }
-    $previewReport = Join-Path $namedBackup 'shader-cache-rollback-manifest.json'
-    $preview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderCacheRoot -BackupRoot $namedBackup -OutputPath $previewReport)
-    if ((Test-Path -LiteralPath $previewReport) -and (Test-Path -LiteralPath $shaderFile) -and @($preview.errors | Where-Object { $_.code -eq 'REPORT_NOT_WRITTEN' }).Count -eq 0) {
+    $previewCache = Join-Path $tempRoot 'shader-preview\NVIDIA\DXCache'
+    New-Item -ItemType Directory -Path $previewCache -Force | Out-Null
+    $previewFile = Join-Path $previewCache 'a.bin'
+    Set-Content -LiteralPath $previewFile -Value 'shader cache' -Encoding UTF8
+    $previewBackup = Join-Path $tempRoot 'shader-preview\named-backup'
+    $previewReport = Join-Path $previewBackup 'shader-cache-rollback-manifest.json'
+    $preview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $previewCache -BackupRoot $previewBackup -OutputPath $previewReport)
+    if ((Test-Path -LiteralPath $previewReport) -and (Test-Path -LiteralPath $previewFile) -and @($preview.errors | Where-Object { $_.code -eq 'REPORT_NOT_WRITTEN' }).Count -eq 0) {
         Add-Pass 'An unconfirmed shader cache cleanup publishes its report at the rollback path it never writes'
     } else {
         Add-Failure 'An unconfirmed shader cache cleanup must publish its report at the rollback path it never writes'
     }
-    if (Test-Path -LiteralPath $namedBackup) { Remove-Item -LiteralPath $namedBackup -Recurse -Force }
     $shaderDelete = ConvertFrom-ScriptJson (& $realExecutor @realApproval -AllowDisposableFixtureApply)
     $rollbackPath = [string]$shaderDelete.capabilities.rollbackManifestPath
     if ($shaderDelete.status -eq 'success' -and $shaderDelete.capabilities.approvalGatedDeletePathExecuted -eq $true -and (Test-Path -LiteralPath $rollbackPath) -and -not (Test-Path -LiteralPath $shaderFile)) {

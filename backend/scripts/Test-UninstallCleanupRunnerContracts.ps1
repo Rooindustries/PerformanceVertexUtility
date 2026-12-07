@@ -80,6 +80,21 @@ function Write-OfficialPreview {
     } | ConvertTo-Json -Depth 16) | Set-Content -LiteralPath $Path -Encoding UTF8
 }
 
+function New-RealPreview {
+    param([string]$Name)
+    $shimPath = Join-Path $tempRoot ($Name + '-shim.ps1')
+    $logPath = Join-Path $tempRoot ($Name + '.log')
+    $previewPath = Join-Path $tempRoot ($Name + '-preview.json')
+    @"
+param([string]`$Value)
+[pscustomobject]@{ value = `$Value; cwd = (Get-Location).Path } | ConvertTo-Json -Compress
+'real-runner' | Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($logPath))' -Encoding UTF8
+exit 0
+"@ | Set-Content -LiteralPath $shimPath -Encoding UTF8
+    Write-OfficialPreview $previewPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') @('-NoProfile','-ExecutionPolicy','Bypass','-File',$shimPath,'approved app')
+    return $previewPath, $logPath
+}
+
 function Read-MockLog {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return @() }
@@ -215,12 +230,19 @@ try {
 
     $runner = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupRunners.ps1'
     $approvals = @{ ExecutorMode = 'Mock'; MockUninstallerShimPath = $successShim; MockDeletionShimPath = $successShim; ConfirmApply = $true; OfficialUninstallCommandApproved = $true; CleanupDeletionManifestApproved = $true; BackupsAndExportsCompleted = $true; UserApproved = $true }
-    foreach ($control in @(@{ name = 'RollbackManifestPath'; mode = 'Mock' }, @{ name = 'CancellationSignalPath'; mode = 'Real' })) {
+    $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $controlShim = Join-Path $tempRoot 'runner-control.ps1'
+    $controlLog = Join-Path $tempRoot 'runner-control.log'
+    New-RunnerShim $controlShim $controlLog 'Success'
+    $mockControl = $approvals.Clone(); $mockControl.MockUninstallerShimPath = $controlShim; $mockControl.MockDeletionShimPath = $controlShim; $mockControl.OfficialPreviewPath = $officialPath
+    $cancelPreview, $cancelLog = New-RealPreview 'cancel-real'
+    $realControl = @{ OfficialPreviewPath = $cancelPreview; ExecutorMode = 'Real'; AllowedOfficialExecutablePath = $powershellPath; OfficialRunnerWorkingDirectory = $tempRoot; AllowRealSystemExecution = $true; ConfirmApply = $true; OfficialUninstallCommandApproved = $true; CleanupDeletionManifestApproved = $true; BackupsAndExportsCompleted = $true; UserApproved = $true }
+    foreach ($control in @(@{ name = 'RollbackManifestPath'; mode = 'Mock'; given = $mockControl; log = $controlLog }, @{ name = 'CancellationSignalPath'; mode = 'Real'; given = $realControl; log = $cancelLog })) {
         $controlPath = Join-Path $tempRoot ('runner-' + $control.name + '.json')
         $controlArgs = @{ $control.name = $controlPath }
-        $modeApprovals = $approvals.Clone(); $modeApprovals.ExecutorMode = $control.mode
-        $ownFile = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $manifestPath -ExactTargetAllowlist @($leftoverFolder, $leftoverFile) @modeApprovals @controlArgs -OutputPath $controlPath)
-        if (@($ownFile.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFile.errors)[0].message -like 'This run writes or reads *' -and -not (Test-Path -LiteralPath $controlPath) -and (Test-Path -LiteralPath $leftoverFolder) -and (Test-Path -LiteralPath $leftoverFile)) {
+        $given = $control.given
+        $ownFile = ConvertFrom-ScriptJson (& $runner -CleanupManifestPath $manifestPath -ExactTargetAllowlist @($leftoverFolder, $leftoverFile) @given @controlArgs -OutputPath $controlPath)
+        if (@($ownFile.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFile.errors)[0].message -like 'This run writes or reads *' -and -not (Test-Path -LiteralPath $controlPath) -and -not (Test-Path -LiteralPath $control.log) -and (Test-Path -LiteralPath $leftoverFolder) -and (Test-Path -LiteralPath $leftoverFile)) {
             Add-Pass ('Uninstall cleanup runner in ' + $control.mode + ' mode refuses a report path that names its ' + $control.name + ' before it runs anything')
         } else {
             Add-Failure ('Uninstall cleanup runner accepted a report path that names its ' + $control.name)
@@ -232,6 +254,14 @@ try {
             Add-Failure ('Uninstall cleanup runner preview refused a report path it never writes: ' + $control.name)
         }
     }
+    $unconfirmed = $mockControl.Clone(); $unconfirmed.Remove('ConfirmApply')
+    $unconfirmedManifest = Join-Path $tempRoot 'runner-unconfirmed-rollback.json'
+    $held = ConvertFrom-ScriptJson (& $runner -CleanupManifestPath $manifestPath -ExactTargetAllowlist @($leftoverFolder, $leftoverFile) @unconfirmed -RollbackManifestPath $unconfirmedManifest -OutputPath $unconfirmedManifest)
+    if ($held.status -eq 'blocked' -and @($held.errors | Where-Object { $_.code -eq 'REPORT_NOT_WRITTEN' }).Count -eq 0 -and (Test-Path -LiteralPath $unconfirmedManifest)) {
+        Add-Pass 'An unconfirmed Mock cleanup runner publishes its blocked report at the rollback manifest path it never writes'
+    } else {
+        Add-Failure 'An unconfirmed Mock cleanup runner refused a report path at the rollback manifest it never writes'
+    }
 
     $relativeManifestPath = Join-Path $tempRoot 'cleanup-manifest-relative.json'
     $relativeManifest = ($cleanupManifest | ConvertTo-Json -Depth 16) | ConvertFrom-Json
@@ -240,27 +270,22 @@ try {
     $processFolder = [Environment]::CurrentDirectory
     Push-Location -LiteralPath $tempRoot
     [Environment]::CurrentDirectory = [System.IO.Path]::GetTempPath()
+    $relativeShim = Join-Path $tempRoot 'runner-relative.ps1'
+    $relativeLog = Join-Path $tempRoot 'runner-relative.log'
+    New-RunnerShim $relativeShim $relativeLog 'Success'
+    $relativeApprovals = $approvals.Clone(); $relativeApprovals.MockUninstallerShimPath = $relativeShim; $relativeApprovals.MockDeletionShimPath = $relativeShim
     try {
-        $relativeRun = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $relativeManifestPath -ExactTargetAllowlist @('', (Split-Path $leftoverFolder -Leaf), $leftoverFile) @approvals)
+        $relativeRun = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $relativeManifestPath -ExactTargetAllowlist @('', (Split-Path $leftoverFolder -Leaf), $leftoverFile) @relativeApprovals)
     } finally { [Environment]::CurrentDirectory = $processFolder; Pop-Location }
     $relativeGate = @($relativeRun.gates | Where-Object { $_.gateId -eq 'exact-target-allowlist' }) | Select-Object -First 1
-    if ($relativeGate -and $relativeGate.blocking -eq $false -and $relativeRun.summary.leftoverRunnerCompletedCount -eq 2) {
-        Add-Pass 'Uninstall cleanup runner reads relative allowlist entries and targets from PowerShell''s folder and skips a blank entry'
+    $shimTargets = @(Read-MockLog $relativeLog | Where-Object { @($_.args)[0] -eq 'leftover-delete' } | ForEach-Object { @($_.args)[3] } | Sort-Object)
+    if ($relativeGate -and $relativeGate.blocking -eq $false -and $relativeRun.summary.leftoverRunnerCompletedCount -eq 2 -and ($shimTargets -join '|') -eq ((@($leftoverFile, $leftoverFolder) | Sort-Object) -join '|')) {
+        Add-Pass 'Uninstall cleanup runner reads relative allowlist entries and targets from PowerShell''s folder, skips a blank entry and hands its deletion child the absolute targets'
     } else {
         Add-Failure 'Uninstall cleanup runner read relative allowlist entries and targets against different folders'
     }
 
-    $realPreviewPath = Join-Path $tempRoot 'official-real-preview.json'
-    $realShimPath = Join-Path $tempRoot 'official-real-shim.ps1'
-    $realLogPath = Join-Path $tempRoot 'official-real.log'
-    @"
-param([string]`$Value)
-[pscustomobject]@{ value = `$Value; cwd = (Get-Location).Path } | ConvertTo-Json -Compress
-'real-runner' | Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($realLogPath))' -Encoding UTF8
-exit 0
-"@ | Set-Content -LiteralPath $realShimPath -Encoding UTF8
-    $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    Write-OfficialPreview $realPreviewPath $powershellPath @('-NoProfile','-ExecutionPolicy','Bypass','-File',$realShimPath,'approved app')
+    $realPreviewPath, $realLogPath = New-RealPreview 'official-real'
     $realRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupRunners.ps1') -OfficialPreviewPath $realPreviewPath -CleanupManifestPath $manifestPath -ExecutorMode Real -AllowedOfficialExecutablePath $powershellPath -OfficialRunnerWorkingDirectory $tempRoot -ExactTargetAllowlist @($leftoverFolder, $leftoverFile) -ConfirmApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved -BackupsAndExportsCompleted -UserApproved -AllowRealSystemExecution)
     if ($realRun.status -eq 'success' -and $realRun.capabilities.realSystemRunnerImplemented -eq $true -and $realRun.summary.willRunRealUninstaller -eq $true -and $realRun.summary.officialRunnerCompleted -eq $true -and $realRun.summary.focusStealPrevented -eq $true -and (Test-Path -LiteralPath $realLogPath)) {
         Add-Pass 'Uninstall cleanup real runner executes harmless allowlisted official command through the real path'

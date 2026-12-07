@@ -462,22 +462,30 @@ try {
         Add-Failure 'Cleanup executor did not block missing disposable-fixture flag'
     }
 
-    $collisionRoot = [IO.Directory]::CreateDirectory($fixtureRoot + '-collision').FullName
-    Copy-Item -Path (Join-Path $fixtureRoot '*') -Destination $collisionRoot -Recurse
-    $collisionManifest = Join-Path $collisionRoot 'cleanup-manifest.json'
-    [IO.File]::WriteAllText($collisionManifest, [IO.File]::ReadAllText($manifestFixturePath).Replace(($fixtureRoot | ConvertTo-Json).Trim('"'), ($collisionRoot | ConvertTo-Json).Trim('"')))
-    $collisionLeftovers = @((Join-Path $collisionRoot 'FakeAppCache'), (Join-Path $collisionRoot 'loose-cache.bin'))
-    $ownManifest = Join-Path $collisionRoot '_roo-cleanup-backup\rollback-manifest.json'
-    $ownBackup = Join-Path $collisionRoot '_roo-cleanup-backup\inside-backup.json'
-    foreach ($ownPath in $ownManifest, $ownBackup) {
+    function New-CollisionFixture([string]$Name) {
+        $folder = [IO.Directory]::CreateDirectory($fixtureRoot + '-collision-' + $Name).FullName
+        Copy-Item -Path (Join-Path $fixtureRoot '*') -Destination $folder -Recurse
+        $manifest = Join-Path $folder 'cleanup-manifest.json'
+        [IO.File]::WriteAllText($manifest, [IO.File]::ReadAllText($manifestFixturePath).Replace(($fixtureRoot | ConvertTo-Json).Trim('"'), ($folder | ConvertTo-Json).Trim('"')))
+        return $folder, $manifest
+    }
+    foreach ($row in @(
+        @('rollback-manifest', '_roo-cleanup-backup\rollback-manifest.json', 'inside the backup folder it writes'),
+        @('inside-backup', '_roo-cleanup-backup\inside-backup.json', 'inside the backup folder it writes'),
+        @('target-folder', 'FakeAppCache\report.json', 'inside a leftover folder it deletes'))) {
+        $collisionRoot, $collisionManifest = New-CollisionFixture $row[0]
+        $collisionLeftovers = @((Join-Path $collisionRoot 'FakeAppCache'), (Join-Path $collisionRoot 'loose-cache.bin'))
+        $ownPath = Join-Path $collisionRoot $row[1]
         $ownFile = & (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $collisionRoot 'official-preview.json') -CleanupManifestPath $collisionManifest -FixtureRoot $collisionRoot -OutputPath $ownPath -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved
         $ownFileJson = ($ownFile -join [Environment]::NewLine) | ConvertFrom-Json
-        if (@($ownFileJson.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFileJson.errors)[0].message -like 'This run writes or reads *' -and -not (Test-Path -LiteralPath (Split-Path $ownManifest -Parent)) -and @($collisionLeftovers | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) {
-            Add-Pass ('Cleanup executor refuses a report path inside the backup folder it writes (' + (Split-Path $ownPath -Leaf) + ') before it deletes anything')
+        if (@($ownFileJson.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFileJson.errors)[0].message -like 'This run writes or reads *' -and -not (Test-Path -LiteralPath (Join-Path $collisionRoot '_roo-cleanup-backup')) -and -not (Test-Path -LiteralPath $ownPath) -and @($collisionLeftovers | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) {
+            Add-Pass ('Cleanup executor refuses a report path ' + $row[2] + ' (' + $row[1] + ') before it deletes anything')
         } else {
-            Add-Failure ('Cleanup executor accepted a report path inside its backup folder: ' + (Split-Path $ownPath -Leaf))
+            Add-Failure ('Cleanup executor accepted a report path ' + $row[2] + ': ' + $row[1])
         }
     }
+    $collisionRoot, $collisionManifest = New-CollisionFixture 'preview'
+    $ownManifest = Join-Path $collisionRoot '_roo-cleanup-backup\rollback-manifest.json'
     $previewReport = (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $collisionRoot 'official-preview.json') -CleanupManifestPath $collisionManifest -FixtureRoot $collisionRoot -OutputPath $ownManifest) -join [Environment]::NewLine | ConvertFrom-Json
     if ($previewReport.status -eq 'preview' -and (Test-Path -LiteralPath $ownManifest) -and ([IO.File]::ReadAllText($ownManifest) | ConvertFrom-Json).status -eq 'preview') {
         Add-Pass 'Cleanup executor preview publishes its report at the path a confirmed run would use for its rollback manifest'
@@ -519,7 +527,10 @@ try {
     if (-not $fixtureCleanupDone -and (Test-Path -LiteralPath $fixtureRoot)) {
         Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if (Test-Path -LiteralPath ($fixtureRoot + '-collision')) { Remove-Item -LiteralPath ($fixtureRoot + '-collision') -Recurse -Force }
+    foreach ($name in 'rollback-manifest', 'inside-backup', 'target-folder', 'preview') {
+        $collisionRoot = $fixtureRoot + '-collision-' + $name
+        if (Test-Path -LiteralPath $collisionRoot) { Remove-Item -LiteralPath $collisionRoot -Recurse -Force }
+    }
 }
 
 $stateAfter = Get-StateEntryCount
