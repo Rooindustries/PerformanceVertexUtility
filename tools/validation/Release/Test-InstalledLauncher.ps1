@@ -38,10 +38,15 @@ public static class StandIn {
             foreach($name in @(Get-ReleaseScriptNames $Source)){Copy-Item -LiteralPath (Join-Path $Source ('backend\scripts\'+$name)) -Destination (Join-Path $scripts $name)}
         }
         Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles') -Destination (Join-Path $root 'backend') -Recurse
+        if(-not $Installed){
+            $marker=Join-Path $root 'backend\native\Optimizer.Core'
+            New-Item -ItemType Directory -Path $marker -Force|Out-Null
+            Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Optimizer.Core\Optimizer.Core.csproj') -Destination $marker
+        }
         $hostFolder=Join-Path $root 'backend\bin\optimizer'
         New-Item -ItemType Directory -Path $hostFolder -Force|Out-Null
         Copy-Item -LiteralPath $standIn -Destination (Join-Path $hostFolder 'Optimizer.Host.exe')
-        foreach($name in @('Optimizer.Host.dll','hostpolicy.dll')){[IO.File]::WriteAllText((Join-Path $hostFolder $name),'stand-in')}
+        foreach($name in @('Optimizer.Host.dll','Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){[IO.File]::WriteAllText((Join-Path $hostFolder $name),'stand-in')}
         [IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Host.runtimeconfig.json'),$selfContained)
         return $root
     }
@@ -56,8 +61,8 @@ public static class StandIn {
         foreach($file in @($bundled)+$others){Remove-Item -LiteralPath ($file+'.started') -Force -ErrorAction SilentlyContinue}
         if($Arm -eq 'missing'){
             Remove-Item -LiteralPath (Join-Path $hostFolder 'hostpolicy.dll') -Force
-            [IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Host.runtimeconfig.json'),$frameworkDependent)
         }
+        if($Arm -eq 'config'){[IO.File]::WriteAllText((Join-Path $hostFolder 'Optimizer.Host.runtimeconfig.json'),$frameworkDependent)}
         try {
             $variable=if($Arm -eq 'variable'){"`$env:ROO_INDUSTRIES_DOTNET_EXE='"+$others[0]+"'"}else{"Remove-Item Env:\ROO_INDUSTRIES_DOTNET_EXE -ErrorAction SilentlyContinue"}
             $explicit=if($Arm -eq 'explicit'){" -DotNetPath '"+$others[0]+"'"}else{''}
@@ -88,6 +93,8 @@ try { & '$(Join-Path $Root ('backend\scripts\'+$Route.script))' $(& $Route.argum
         }
         $run=Invoke-Arm $installed $route 'missing'
         Check (-not $run.bundled -and $run.other.Count -eq 0 -and $run.text -match 'hostpolicy\.dll is missing') ('Installed '+$route.name+' without hostpolicy.dll refuses, names the file and starts no other runtime') ('other='+($run.other -join ',')+' '+$run.text)
+        $run=Invoke-Arm $installed $route 'config'
+        Check (-not $run.bundled -and $run.other.Count -eq 0 -and $run.text -match 'Optimizer\.Host\.runtimeconfig\.json does not match') ('Installed '+$route.name+' with every runtime file present but a shared-runtime config refuses and names the config') ('other='+($run.other -join ',')+' '+$run.text)
         foreach($arm in @('variable','explicit','missing')){
             $run=Invoke-Arm $development $route $arm
             $expected=if($arm -eq 'missing'){$others[1]}else{$others[0]}
