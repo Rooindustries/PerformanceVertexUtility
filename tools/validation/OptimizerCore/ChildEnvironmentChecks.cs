@@ -595,7 +595,7 @@ static class ChildEnvironmentChecks
                     using var holder = NativeFiles.OpenDirectory(operations, forDelete: true);
                     var leased = false;
                     try { using (OperationsFolder.Lease(operations)) leased = true; }
-                    catch (IOException) { }
+                    catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) { }
                     check(!leased, "Holding the operations folder stops a lease on it");
                     using (var otherHeld = Start(sessionHost ? "run" : "protected-session-run", otherRequest))
                         check(otherHeld.ExitCode != 0 && (otherHeld.Output + otherHeld.Error).Contains(otherRoot, StringComparison.Ordinal), "An installed " + kind + " refuses a session file that names another folder before it leases the folder: " + otherHeld.Output.Trim() + otherHeld.Error.Trim());

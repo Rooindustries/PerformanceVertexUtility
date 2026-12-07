@@ -118,8 +118,9 @@ if($Scenario -eq 'RequestFiles'){
         $ErrorActionPreference='Continue'
         $export=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-roots-'+[Guid]::NewGuid().ToString('N')+'.reg')
         try {
-            & reg.exe export 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' $export /y 2>&1|Out-Null
-            if($LASTEXITCODE -ne 0){return 'absent'}
+            try {Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction Stop|Out-Null} catch [Management.Automation.ItemNotFoundException] {return 'absent'}
+            $exported=@(& reg.exe export 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' $export /y 2>&1)
+            if($LASTEXITCODE -ne 0){throw ('The governor roots registry key exists but could not be exported: '+($exported -join ' '))}
             return [Convert]::ToBase64String([IO.File]::ReadAllBytes($export))
         } finally {if(Test-Path -LiteralPath $export){Remove-Item -LiteralPath $export -Force}}
     }
@@ -220,13 +221,16 @@ if($Scenario -eq 'RequestFiles'){
         $diskFolder=Join-Path $caseRoot 'volume'
         $diskScript=Join-Path $caseRoot 'diskpart.txt'
         [IO.Directory]::CreateDirectory($diskFolder)|Out-Null
-        [IO.File]::WriteAllLines($diskScript,[string[]]@('create vdisk file="'+$disk+'" maximum=64 type=expandable','select vdisk file="'+$disk+'"','attach vdisk','create partition primary','format fs=ntfs quick label=HostFixture','remove all noerr','assign mount="'+$diskFolder+'"'))
-        & diskpart.exe /s $diskScript|Out-Null
+        [IO.File]::WriteAllLines($diskScript,[string[]]@(('create vdisk file="'+$disk+'" maximum=64 type=expandable'),('select vdisk file="'+$disk+'"'),'attach vdisk','create partition primary','format fs=ntfs quick label=HostFixture','remove all noerr',('assign mount="'+$diskFolder+'"')))
+        $diskOutput=@(& diskpart.exe /s $diskScript)
+        $diskBuilt=$LASTEXITCODE
         if(Test-Path -LiteralPath $disk){$undo.Insert(0,{Dismount-DiskImage -ImagePath $disk -ErrorAction Stop|Out-Null;-not(Get-DiskImage -ImagePath $disk).Attached}.GetNewClosure())}
         $diskVolume=@(& mountvol.exe ($diskFolder+'\') /L|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '\\?\Volume{*}\'})[0]
+        if($diskBuilt -eq 0 -and -not $diskVolume){Assert $false ('DiskPart reported the fixture volume built, but no volume is mounted at its folder: '+($diskOutput -join ' '))}
         if($diskVolume){
             $undo.Insert(0,{& mountvol.exe ($diskFolder+'\') /D|Out-Null;$LASTEXITCODE -eq 0}.GetNewClosure())
-            Assert (-not(Get-CimInstance Win32_Volume|Where-Object {$_.DeviceID -eq $diskVolume}).DriveLetter) 'The fixture volume has no drive letter, only its mounted folder'
+            $diskRecord=@(Get-CimInstance Win32_Volume|Where-Object {$_.DeviceID -eq $diskVolume})
+            Assert ($diskRecord.Count -eq 1 -and -not $diskRecord[0].DriveLetter) ('The fixture volume has no drive letter, only its mounted folder: '+$diskRecord.Count+' volume records')
             Copy-Item -LiteralPath $install -Destination (Join-Path $diskFolder 'install') -Recurse
             Copy-Item -LiteralPath $other -Destination (Join-Path $diskFolder 'other') -Recurse
             $diskDll=Join-Path $diskFolder 'install\backend\bin\optimizer\Optimizer.Host.dll'
@@ -243,7 +247,7 @@ if($Scenario -eq 'RequestFiles'){
                 if($ownShort -eq 0 -and $LASTEXITCODE -eq 0){Assert-Spelling 'spelled by its short name on another drive' $diskDll ($diskDrive+'\RIVOLI~1') ($diskDrive+'\RIVOLO~1')}
                 else {Write-Output 'SKIP The fixture volume refuses short names, so the short name on another drive is not checked'}
             } else {Write-Output 'SKIP This account cannot give the fixture volume a drive letter, so the short name on another drive is not checked'}
-        } else {Write-Output 'SKIP This account cannot attach a virtual disk, so the letterless volume spellings are not checked'}
+        } else {Write-Output ('SKIP This account cannot attach a virtual disk, so the letterless volume spellings are not checked: DiskPart exit '+$diskBuilt)}
         $third=Get-Status $dll ($install+'\') @(($install+'\'))
         Assert ($third.exit -eq 0) ('An installed helper accepts the same folder with a trailing separator in the request and as its selected backend: '+$third.text)
         $network=Get-Status $dll '\\127.0.0.1\c$\roo-industries-absent'
@@ -275,7 +279,7 @@ if($Scenario -eq 'RequestFiles'){
             Assert ($earlyThird.exit -ne 0 -and $earlyThird.message -ceq $otherRoot) ('An installed helper refuses another selected backend before it reads its protected process list: '+$earlyThird.message)
         } finally {Move-Item -LiteralPath ($catalogFile+'.aside') -Destination $catalogFile}
         foreach($name in $applyActions){
-            $body=@{schemaVersion=1;repoRoot=$install;confirm=$true}|ConvertTo-Json -Compress
+            $body=@{schemaVersion=1;repoRoot=$install;confirm=($name -cne 'tweak-recover')}|ConvertTo-Json -Compress
             $file=Join-Path $caseRoot ($name+'.json')
             [IO.File]::WriteAllText($file,$body)
             $viaFile=Invoke-HostRaw $dll $name $file ''
