@@ -100,6 +100,10 @@ public static class OperationFiles
         using var file = new TemporaryFile(path);
         file.Stream.Write(bytes);
         file.Stream.Flush(flushToDisk: true);
+#if GOVERNOR_TEST_HOOKS
+        if (string.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_PUBLISH_HOLD"), path, StringComparison.OrdinalIgnoreCase))
+            for (var wait = 0; wait < 600 && !File.Exists(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_PUBLISH_RELEASE")); wait++) Thread.Sleep(100);
+#endif
         file.Publish(replace);
     }
 
