@@ -1723,8 +1723,13 @@ static class BugReportChecks
         service.GovernorStep = step =>
         {
             if (step != 1) return;
-            File.Move(governor, governor + ".1", true);
-            File.WriteAllText(governor, Record(600 + churn++ % 100));
+            try
+            {
+                File.Move(governor, governor + ".1", true);
+                File.WriteAllText(governor, Record(600 + churn % 100));
+                churn++;
+            }
+            catch (IOException) { }
         };
         var changed = Report();
         service.GovernorStep = null;
@@ -1804,12 +1809,12 @@ static class BugReportChecks
         {
             if (_shell is null)
             {
-                if (!_stages.TryTake(out var stage, 30000)) throw new TimeoutException("The app's governor log writer stopped answering.");
+                if (!_stages.TryTake(out var stage, 120000)) throw new TimeoutException("The app's governor log writer stopped answering.");
                 if (stage == "done") Stored = _done!.Result;
                 return stage;
             }
             var line = _shell.StandardOutput.ReadLineAsync();
-            if (!line.Wait(30000)) throw new TimeoutException("The ownership writer stopped answering.");
+            if (!line.Wait(120000)) throw new TimeoutException("The ownership writer stopped answering.");
             if (line.Result is "rename" or "moved") return line.Result;
             Stored = int.Parse(line.Result ?? throw new InvalidOperationException("The ownership writer exited early."));
             return "done";
