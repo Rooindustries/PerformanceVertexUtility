@@ -335,20 +335,32 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    Folder := ExpandConstant('{app}\setup');
+    ForceDirectories(Folder);
+    LogPath := Folder + '\session-uninstall.log';
     Code := 1;
+    Output := '';
     try
-      RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1') + '" -Action RemoveAll -ConfirmApply',
-        ExpandConstant('{app}'), GovernorSetupTimeout, Code);
+      RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$o=& $env:ROO_INDUSTRIES_SETUP_CLEANUP -Action RemoveAll -ConfirmApply 2>&1|Out-String;$c=$LASTEXITCODE;' +
+        '[IO.File]::WriteAllText($env:ROO_INDUSTRIES_SETUP_CLEANUP_LOG,$o);exit $c"',
+        ExpandConstant('{app}'),
+        EnvironmentEntry('ROO_INDUSTRIES_SETUP_CLEANUP', ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1')) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_CLEANUP_LOG', LogPath),
+        GovernorSetupTimeout, Code);
     except
       Log('Game session cleanup could not start: ' + GetExceptionMessage);
       Code := 1;
     end;
+    if LoadStringFromFile(LogPath, Output) then Log(String(Output));
     Log('Game session cleanup finished with exit code ' + IntToStr(Code));
+    if Code = 5 then
+    begin
+      DelTree(Folder, True, True, True);
+      SuppressibleMsgBox('The app was not uninstalled: ' + StopCause(String(Output)), mbError, MB_OK, IDOK);
+      Abort;
+    end;
     if Code <> 0 then
       SuppressibleMsgBox('Some game launch settings could not be put back. Install the app again, choose Recover settings under Games, then uninstall it.', mbError, MB_OK, IDOK);
-    Folder := ExpandConstant('{app}\setup');
-    ForceDirectories(Folder);
     LogPath := Folder + '\governor-uninstall.log';
     Code := 1;
     Output := '';

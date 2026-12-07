@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Start','Status','Affinity','Stop','Recover','RemoveAll','WatchAtSignIn','StopWatchAtSignIn')][string]$Action,
     [string]$SessionRoot='', [string]$PreviewPath='', [string]$ReviewHash='', [string]$OperationsRoot='',
     [int]$LauncherProcessId=0, [string]$GamePath='', [string]$ControlsPath='', [string]$AffinityMask='',
-    [string]$HostDirectory='', [string]$DotNetPath='', [string]$AppPath='', [switch]$AcceptLauncherScope, [switch]$AcceptEarlierVersion, [switch]$ConfirmApply
+    [string]$HostDirectory='', [string]$DotNetPath='', [string]$AppPath='', [int]$ChangeWaitSeconds=30, [switch]$AcceptLauncherScope, [switch]$AcceptEarlierVersion, [switch]$ConfirmApply
 )
 $ErrorActionPreference='Stop'
 $dotNetOverride=$DotNetPath
@@ -118,11 +118,7 @@ if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
 if($Action -eq 'RemoveAll'){
     if(-not $OperationsRoot){$OperationsRoot=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'}
     $OperationsRoot=[IO.Path]::GetFullPath($OperationsRoot).TrimEnd('\','/')
-    $results=@();$failed=$false;$kept=@()
-    # The app goes first, so nothing turns saved launch settings on again while their sessions are put back.
-    $start=Get-SavedSettingsStart $OperationsRoot
-    try{Remove-SessionTask $start.taskName}
-    catch{$failed=$true;$results+=@{taskName=$start.taskName;status='failed';error=$_.Exception.Message}}
+    $results=@();$failed=$false;$kept=@();$spared=@();$listError=$null
     $appExe=Join-Path $repoRoot 'app\RooIndustries.OptimizationSuite.App.exe'
     # The app's own helpers go with it: a script it was running could otherwise still start a session after the folder list
     # below (sessions themselves start through Task Scheduler). Programs the user opened from the app, such as tools or
@@ -132,30 +128,56 @@ if($Action -eq 'RemoveAll'){
     $installed=$repoRoot.TrimEnd('\')+'\'
     $changeHost=Join-Path $repoRoot 'backend\bin\optimizer\Optimizer.Host.exe'
     $changeActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore')
-    try{$all=@(Get-CimInstance Win32_Process -ErrorAction Stop)}
-    catch{$failed=$true;$results+=@{app=$appExe;status='failed';error=('The running programs could not be listed: '+$_.Exception.Message)};$all=@()}
-    # A parent that exited can leave its ID to a newer process, so the walk up stops at a "parent" younger than its child.
-    $mine=@($PID);$walk=@($all|Where-Object {$_.ProcessId -eq $PID})[0]
-    while($walk -and $mine.Count -lt 64){
-        $parent=@($all|Where-Object {$_.ProcessId -eq $walk.ParentProcessId -and $_.CreationDate -le $walk.CreationDate})[0]
-        if(-not $parent -or $mine -contains $parent.ProcessId){break}
-        $mine+=$parent.ProcessId;$walk=$parent
-    }
-    foreach($app in @($all|Where-Object {$_.ExecutablePath -and $_.ExecutablePath -ieq $appExe -and $mine -notcontains $_.ProcessId})){
-        $tree=@($app);$next=@($app)
-        while($next.Count){
-            $next=@($all|Where-Object {$child=$_;$child.ExecutablePath -and ($child.ExecutablePath.StartsWith($installed,[StringComparison]::OrdinalIgnoreCase) -or $helpers -contains $child.ExecutablePath) -and
-                $mine -notcontains $child.ProcessId -and $tree -notcontains $child -and @($next|Where-Object {$child.ParentProcessId -eq $_.ProcessId -and $child.CreationDate -ge $_.CreationDate}).Count})
-            $tree+=$next
+    function Get-AppTree{
+        try{$all=@(Get-CimInstance Win32_Process -ErrorAction Stop)}
+        catch{if(-not $script:listError){$script:listError=$_.Exception.Message};return}
+        # A parent that exited can leave its ID to a newer process, so the walk up stops at a "parent" younger than its child.
+        $mine=@($PID);$walk=@($all|Where-Object {$_.ProcessId -eq $PID})[0]
+        while($walk -and $mine.Count -lt 64){
+            $parent=@($all|Where-Object {$_.ProcessId -eq $walk.ParentProcessId -and $_.CreationDate -le $walk.CreationDate})[0]
+            if(-not $parent -or $mine -contains $parent.ProcessId){break}
+            $mine+=$parent.ProcessId;$walk=$parent
         }
-        $kept=@()
-        foreach($process in $tree){
-            if(($process.ExecutablePath -ieq $changeHost -and [string]$process.CommandLine -match '^\s*(?:"[^"]*"|\S+)\s+(\S+)' -and $Matches[1] -cin $changeActions) -or $kept -contains $process.ParentProcessId){$kept+=$process.ProcessId;continue}
-            # A helper can end by itself once the app is gone (its console host does), which counts as closed.
-            try{$running=Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue;if($running -and [Math]::Abs(($running.StartTime-$process.CreationDate).TotalSeconds) -lt 1){try{$running.Kill()}catch{$running.Refresh();if(-not $running.HasExited){throw}};if(-not $running.WaitForExit(15000)){throw ($process.Name+' did not close.')}}}
-            catch{$failed=$true;$results+=@{app=$appExe;process=$process.Name;status='failed';error=$_.Exception.Message}}
+        foreach($app in @($all|Where-Object {$_.ExecutablePath -and $_.ExecutablePath -ieq $appExe -and $mine -notcontains $_.ProcessId})){
+            $tree=@($app);$next=@($app)
+            while($next.Count){
+                $next=@($all|Where-Object {$child=$_;$child.ExecutablePath -and ($child.ExecutablePath.StartsWith($installed,[StringComparison]::OrdinalIgnoreCase) -or $helpers -contains $child.ExecutablePath) -and
+                    $mine -notcontains $child.ProcessId -and $tree -notcontains $child -and @($next|Where-Object {$child.ParentProcessId -eq $_.ProcessId -and $child.CreationDate -ge $_.CreationDate}).Count})
+                $tree+=$next
+            }
+            $tree
         }
     }
+    function Get-Change($Process){
+        $line=[string]$Process.CommandLine
+        if($Process.ExecutablePath -ieq $changeHost -and $line -match '^\s*(?:"[^"]*"|\S+)\s+(\S+)' -and $Matches[1] -cin $changeActions){return $Matches[1]}
+        if($Process.ExecutablePath -ieq $helpers[0]){
+            if($line -match '\s-EncodedCommand\s+(\S+)'){try{$line=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))}catch{}}
+            if($line -match '\s-ConfirmApply\b'){return 'a PowerShell settings change'}
+        }
+    }
+    function Wait-Changes([scriptblock]$Running){
+        $clock=[Diagnostics.Stopwatch]::StartNew();$told=$false
+        while(($left=@(& $Running)).Count){
+            $change=Get-Change $left[0]
+            if($clock.Elapsed.TotalSeconds -ge $ChangeWaitSeconds){'Uninstall stopped: A change the app started is still running ('+$change+').';exit 5}
+            if(-not $told){[Console]::Error.WriteLine('Waiting for a change the app started to finish ('+$change+').');$told=$true}
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    Wait-Changes {Get-AppTree|Where-Object {Get-Change $_}}
+    # The app goes first, so nothing turns saved launch settings on again while their sessions are put back.
+    $start=Get-SavedSettingsStart $OperationsRoot
+    try{Remove-SessionTask $start.taskName}
+    catch{$failed=$true;$results+=@{taskName=$start.taskName;status='failed';error=$_.Exception.Message}}
+    foreach($process in @(Get-AppTree)){
+        if((Get-Change $process) -or @($spared|Where-Object {$_.ProcessId -eq $process.ParentProcessId}).Count){$spared+=$process;continue}
+        # A helper can end by itself once the app is gone (its console host does), which counts as closed.
+        try{$running=Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue;if($running -and [Math]::Abs(($running.StartTime-$process.CreationDate).TotalSeconds) -lt 1){try{$running.Kill()}catch{$running.Refresh();if(-not $running.HasExited){throw}};if(-not $running.WaitForExit(15000)){throw ($process.Name+' did not close.')}}}
+        catch{$failed=$true;$results+=@{app=$appExe;process=$process.Name;status='failed';error=$_.Exception.Message}}
+    }
+    if($listError){$failed=$true;$results+=@{app=$appExe;status='failed';error=('The running programs could not be listed: '+$listError)}}
+    Wait-Changes {$spared|Where-Object {$running=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue;(Get-Change $_) -and $running -and [Math]::Abs(($running.StartTime-$_.CreationDate).TotalSeconds) -lt 1}}
     $directories=if(Test-Path -LiteralPath $OperationsRoot){@(Get-ChildItem -LiteralPath $OperationsRoot -Directory -Filter 'game-session-*')}else{@()}
     foreach($directory in $directories){
         $root=Join-Path $directory.FullName 'session'
