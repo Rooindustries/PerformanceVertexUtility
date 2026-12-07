@@ -245,10 +245,16 @@ public sealed class FileLease : IDisposable
         if (!SetBasicInformation(_handle, 0, ref basic, Marshal.SizeOf<FileBasicInfo>())) Fail("SetFileInformationByHandle(FileBasicInfo)");
     }
 
+#if GOVERNOR_TEST_HOOKS
+    private static bool PosixDeclinedForTest { get; set; }
+#endif
     public void MarkDelete()
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot delete a file.");
         uint flags = 1 | 2 | 0x10;
+#if GOVERNOR_TEST_HOOKS
+        if (PosixDeclinedForTest) flags = 1 | 0x10;
+#endif
         if (!SetDispositionInformation(_handle, 21, ref flags, 4))
         {
             if (Marshal.GetLastWin32Error() is not (1 or 50 or 87)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");

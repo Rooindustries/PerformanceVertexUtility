@@ -48,9 +48,14 @@ function Invoke-HeldSetup($Fixture,[string]$HoldOn,[scriptblock]$WhileHeld){
 
 function Test-ScenarioSetupTaskReadDuringRemove {
     $fixture=New-SetupFixture
-    $run=Invoke-HeldSetup $fixture $fixture.task {try {Worker 'Remove'|Out-Null;''} catch {$_.Exception.Message}}
+    $run=Invoke-HeldSetup $fixture $fixture.task {
+        try {$removed=Worker 'Remove'} catch {return $_.Exception.Message}
+        $listed=$null -ne (Get-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue)
+        $stored=Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) ('Tasks\'+$fixture.task))
+        if($removed.registered -or $listed -or $stored){'registered='+$removed.registered+' listed='+$listed+' stored='+$stored}else{''}
+    }
     Assert ($null -ne $run.whileHeld) 'Setup holds the governor task definition open while the app removes the governor'
-    Assert ($run.whileHeld -eq '' -and $null -eq (Get-ScheduledTask -TaskName $fixture.task -ErrorAction SilentlyContinue)) ('Removing the governor while setup reads its task definition unregisters the task: '+$run.whileHeld)
+    Assert ($run.whileHeld -eq '') ('Removing the governor while setup reads its task definition unregisters the task and deletes its stored definition: '+$run.whileHeld)
     Assert ($run.exit -eq 4) 'Setup without a setup folder leaves the governor tasks alone after reading them'
 }
 
@@ -73,11 +78,15 @@ function Test-ScenarioSetupReadDuringHeldPause {
     $script:probes.Add($pause)
     $pending={@(Get-ChildItem -LiteralPath $script:policyRoot -Filter '*.tmp' -File).Count -gt 0}
     Assert ($null -ne (Wait-Until $pending 60)) 'The app''s pause is held after writing the new governor.json and before publishing it'
-    $run=Invoke-HeldSetup $fixture '' {}
-    $stillHeld=[bool](& $pending)
-    [IO.File]::WriteAllText($release,'')
-    $done=$pause.WaitForExit(60000)
-    $result=if(Test-Path -LiteralPath $output){(Get-Content -LiteralPath $output -Raw)|ConvertFrom-Json}else{$null}
-    Assert ($run.read -eq 'paused=False' -and $run.exit -eq 4 -and $stillHeld) 'Setup reading governor.json while the pause is held before publication reads the earlier value'
-    Assert ($done -and $result.status -eq 'completed' -and (Core 'policy-summary').paused) 'The held pause then saves'
+    $run=Invoke-HeldSetup $fixture 'governor.json' {
+        if(-not (& $pending)){return 'the pause published before setup opened governor.json'}
+        [IO.File]::WriteAllText($release,'')
+        if(-not $pause.WaitForExit(60000)){return 'the pause did not finish'}
+        $result=if(Test-Path -LiteralPath $output){(Get-Content -LiteralPath $output -Raw)|ConvertFrom-Json}else{$null}
+        if($result.status -eq 'completed' -and (Core 'policy-summary').paused){''}else{'pause='+$result.status+' '+(@($result.errors|ForEach-Object {$_.message}) -join '; ')}
+    }
+    if(-not $pause.HasExited){[IO.File]::WriteAllText($release,'');$null=$pause.WaitForExit(60000)}
+    Assert ($null -ne $run.whileHeld) 'Setup holds governor.json open, opened before the held pause published, while the pause publishes'
+    Assert ($run.whileHeld -eq '') ('The held pause publishes while setup reads governor.json: '+$run.whileHeld)
+    Assert ($run.read -eq 'paused=False' -and $run.exit -eq 4) 'Setup reads the value it opened before the publish'
 }

@@ -114,7 +114,11 @@ function Test-RooIndustriesCleanupSameFile {
     param([string]$Left, [string]$Right)
     if (-not (Test-Path -LiteralPath $Left -PathType Leaf) -or -not (Test-Path -LiteralPath $Right -PathType Leaf)) { return $false }
     if ((Get-Item -LiteralPath $Left -Force).Length -ne (Get-Item -LiteralPath $Right -Force).Length) { return $false }
-    return (Get-FileHash -LiteralPath $Left -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Right -Algorithm SHA256).Hash
+    $hashes = foreach ($path in $Left, $Right) {
+        $stream = Open-RooIndustriesSharedRead $path
+        try { (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash } finally { $stream.Dispose() }
+    }
+    return $hashes[0] -eq $hashes[1]
 }
 
 function Get-RooIndustriesCleanupRestoreConflicts {

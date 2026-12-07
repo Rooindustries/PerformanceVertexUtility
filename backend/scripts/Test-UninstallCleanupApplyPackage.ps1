@@ -275,17 +275,21 @@ function Measure-PipedChildApply([hashtable]$Arguments, [string]$Root, [int]$Wai
     $watch.Stop()
     return [pscustomobject]@{ finished = $finished; seconds = $watch.Elapsed.TotalSeconds; hostExited = $child.WaitForExit(0) }
 }
-function Invoke-ChildApply([hashtable]$Arguments, [string]$Prelude, [string]$Root) {
+function New-ChildApply([hashtable]$Arguments, [string]$Prelude, [string]$Root) {
     $argsPath = Join-Path $Root ('child arguments ' + [guid]::NewGuid().ToString('N') + '.json')
     $Arguments | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $argsPath -Encoding UTF8
     $script = Join-Path $Root ('child apply ' + [guid]::NewGuid().ToString('N') + '.ps1')
     $log = $script + '.log'
     Set-Content -LiteralPath $script -Encoding UTF8 -Value ("param([string]`$ApplyScript,[string]`$ArgumentsPath,[string]`$OutputPath)`n`$ErrorActionPreference='Stop'`n" + $Prelude + "`n`$values=@{}; (Get-Content -LiteralPath `$ArgumentsPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { `$values[`$_.Name]=`$_.Value }`n`$values.ExactTargetAllowlist=[string[]]@(`$values.ExactTargetAllowlist)`n& `$ApplyScript @values *> `$OutputPath`n")
-    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), ('-NoProfile -ExecutionPolicy Bypass -File "' + $script + '" -ApplyScript "' + $applyScript + '" -ArgumentsPath "' + $argsPath + '" -OutputPath "' + $log + '"'))
+    return [pscustomobject]@{ line = ('-NoProfile -ExecutionPolicy Bypass -File "' + $script + '" -ApplyScript "' + $applyScript + '" -ArgumentsPath "' + $argsPath + '" -OutputPath "' + $log + '"'); log = $log }
+}
+function Invoke-ChildApply([hashtable]$Arguments, [string]$Prelude, [string]$Root) {
+    $apply = New-ChildApply $Arguments $Prelude $Root
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $apply.line)
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $child = [Diagnostics.Process]::Start($start)
     if (-not $child.WaitForExit(90000)) { $child.Kill(); throw 'The child apply run did not return.' }
-    if (Test-Path -LiteralPath $log) { return @(Get-Content -LiteralPath $log) }
+    if (Test-Path -LiteralPath $apply.log) { return @(Get-Content -LiteralPath $apply.log) }
     return @()
 }
 function Refresh-Hashes($Case) {
@@ -434,6 +438,81 @@ Set-PSBreakpoint -Command Remove-ApplyPackageTarget -Action {
     $restoreReached=if (Test-Path -LiteralPath $restoreSeen) { (Get-Content -LiteralPath $restoreSeen) -join ',' } else { 'nothing' }
     Assert ($null -ne $restoreRun -and $restoreRun.status -eq 'failed' -and $restoreRun.dryRun -and @($restoreRun.restoredItems).Count -eq 0 -and $restoreReached -eq 'nothing') ('A restore started while its cleanup holds the lock stops before it reads the manifest or opens a live target: ' + $restoreReached)
     Assert ($applied.status -eq 'success' -and $applied.summary.deletedCount -eq 2 -and -not (Test-Path -LiteralPath $case.targets[0]) -and -not (Test-Path -LiteralPath $case.targets[1])) 'The cleanup the restore met finishes its reviewed deletes'
+    $case=New-Case 'vendor-deletes-before-scan-opens'; $a=$case.args
+    Set-Remover $case $vendorExe @($case.targets[0])
+    $vanishPrelude=@'
+Set-PSBreakpoint -Command Get-Item,Get-ChildItem -Action {
+    $entryPathVariable=Get-Variable -Name entryPath -ErrorAction SilentlyContinue
+    if ((Get-Variable -Name records -ErrorAction SilentlyContinue) -and $entryPathVariable -and (Test-Path -LiteralPath $entryPathVariable.Value)) {
+        $listing=(Get-Variable -Name entry -ErrorAction SilentlyContinue).Value.FullName -eq $entryPathVariable.Value
+        if (-not $listing -and $entryPathVariable.Value -like '*\loose.txt') { [IO.File]::Delete($entryPathVariable.Value) }
+        if ($listing -and $entryPathVariable.Value -like '*\cache\nested') { [IO.Directory]::Delete($entryPathVariable.Value, $true) }
+    }
+} | Out-Null
+'@
+    $vanishOutput=Invoke-ChildApply $a $vanishPrelude $case.root
+    $vanished=try { Read-Result $vanishOutput } catch { $null }
+    $reviewedPaths=@($vanished.postUninstallReview.targets | ForEach-Object { $_.entries } | ForEach-Object { $_.path })
+    Assert ($vanished.status -eq 'cleanup-review-required' -and -not (Test-Path -LiteralPath $case.targets[1]) -and -not (Test-Path -LiteralPath (Join-Path $case.targets[0] 'nested')) -and ($reviewedPaths -contains $case.targets[0]) -and -not ($reviewedPaths -like '*loose.txt') -and -not ($reviewedPaths -like '*\nested*')) ('A leftover file or folder a vendor process removes after the scan finds it and before the scan reads or lists it is skipped, and the rest is still reviewed: ' + $vanished.status + ' ' + ($vanishOutput -join ' '))
+    $case=New-Case 'lock-path-occupied'; $a=$case.args
+    New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
+    $occupant=$a.RollbackManifestPath+'.lock'
+    [IO.File]::WriteAllText($occupant,'not a lock')
+    $occupiedApply=Read-Result (& $applyScript @a)
+    $occupiedPreview=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath)
+    $occupiedRestore=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    $occupantKept=(Test-Path -LiteralPath $occupant) -and [IO.File]::ReadAllText($occupant) -ceq 'not a lock'
+    Assert ($occupiedApply.status -eq 'success' -and $occupiedPreview.status -eq 'preview' -and $occupiedRestore.status -eq 'success' -and $occupantKept) ('A cleanup, a restore preview and a restore leave a file that already sat at the lock path as it was: apply=' + $occupiedApply.status + ' preview=' + $occupiedPreview.status + ' restore=' + $occupiedRestore.status + ' kept=' + $occupantKept)
+    $case=New-Case 'delete-left-pending'; $a=$case.args
+    $pendingPrelude=@'
+function global:Remove-Item {
+    [CmdletBinding()] param([string]$LiteralPath, [switch]$Recurse, [switch]$Force)
+    if ($LiteralPath -notlike '*\delete-left-pending\loose.txt') { Microsoft.PowerShell.Management\Remove-Item @PSBoundParameters }
+    else {
+        $global:RooIndustriesReader=[IO.FileStream]::new($LiteralPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+        ([IO.FileStream]::new($LiteralPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete', 4096, [IO.FileOptions]::DeleteOnClose)).Dispose()
+    }
+}
+'@
+    $pendingOutput=Invoke-ChildApply $a $pendingPrelude $case.root
+    $pendingRun=try { Read-Result $pendingOutput } catch { $null }
+    $pendingLoose=@((Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json).fileBackups | Where-Object { $_.source -eq $case.targets[1] })
+    Assert ($pendingRun.status -eq 'partial' -and $pendingRun.summary.deletedCount -eq 1 -and $pendingLoose.Count -eq 1 -and $pendingLoose[0].deleteAttempted -and -not $pendingLoose[0].deleted -and (($pendingOutput -join ' ') -like '*still has*open*')) ('A delete Windows leaves pending behind another reader is not recorded as deleted: ' + $pendingRun.status + ' ' + ($pendingOutput -join ' '))
+    $case=New-Case 'second-cleanup-during-restore'; $a=$case.args
+    $firstCleanup=Read-Result (& $applyScript @a)
+    $restoredFirst=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    $second=@{}; foreach ($key in $a.Keys) { $second[$key]=$a[$key] }
+    $second.BackupRoot=Join-Path $case.root 'second backup'; $second.RollbackManifestPath=Join-Path $case.root 'second backup\rollback.json'
+    $secondApply=New-ChildApply $second '' $case.root
+    $secondLine=Join-Path $case.root 'second cleanup command.txt'; [IO.File]::WriteAllText($secondLine, $secondApply.line)
+    $hashSeen=Join-Path $case.root 'hash seen.txt'; $previewOut=Join-Path $case.root 'restore preview.json'; $previewChild=Join-Path $case.root 'restore preview child.ps1'
+    Set-Content -LiteralPath $previewChild -Encoding UTF8 -Value @'
+param([string]$RestoreScript,[string]$Manifest,[string]$Target,[string]$LinePath,[string]$Seen,[string]$OutputPath)
+$global:RooIndustriesProbe=@{target=$Target; line=[IO.File]::ReadAllText($LinePath); seen=$Seen; ran=$false}
+Set-PSBreakpoint -Command Get-FileHash -Action {
+    $pathVariable=Get-Variable -Name path -ErrorAction SilentlyContinue
+    if ($pathVariable -and $pathVariable.Value -eq $global:RooIndustriesProbe.target -and -not $global:RooIndustriesProbe.ran) {
+        $global:RooIndustriesProbe.ran=$true
+        $streamVariable=Get-Variable -Name stream -ErrorAction SilentlyContinue
+        $held=[bool]($streamVariable -and $streamVariable.Value -and $streamVariable.Value.CanRead)
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $global:RooIndustriesProbe.line)
+        $start.UseShellExecute=$false; $start.CreateNoWindow=$true
+        $cleanup=[Diagnostics.Process]::Start($start)
+        $finished=$cleanup.WaitForExit(90000)
+        if (-not $finished) { $cleanup.Kill() }
+        [IO.File]::WriteAllText($global:RooIndustriesProbe.seen, ('held=' + $held + ' finished=' + $finished + ' gone=' + (-not (Test-Path -LiteralPath $global:RooIndustriesProbe.target))))
+    }
+} | Out-Null
+& $RestoreScript -RollbackManifestPath $Manifest -OutputPath $OutputPath | Out-Null
+'@
+    $previewStart=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), ('-NoProfile -ExecutionPolicy Bypass -File "' + $previewChild + '" -RestoreScript "' + $restoreScript + '" -Manifest "' + $a.RollbackManifestPath + '" -Target "' + $case.targets[1] + '" -LinePath "' + $secondLine + '" -Seen "' + $hashSeen + '" -OutputPath "' + $previewOut + '"'))
+    $previewStart.UseShellExecute=$false; $previewStart.CreateNoWindow=$true
+    $previewProcess=[Diagnostics.Process]::Start($previewStart)
+    if (-not $previewProcess.WaitForExit(180000)) { $previewProcess.Kill() }
+    $previewRun=if (Test-Path -LiteralPath $previewOut) { Get-Content -LiteralPath $previewOut -Raw | ConvertFrom-Json } else { $null }
+    $secondRun=if (Test-Path -LiteralPath $secondApply.log) { try { Read-Result (Get-Content -LiteralPath $secondApply.log) } catch { $null } } else { $null }
+    $hashState=if (Test-Path -LiteralPath $hashSeen) { [IO.File]::ReadAllText($hashSeen) } else { 'not reached' }
+    Assert ($firstCleanup.status -eq 'success' -and $restoredFirst.status -eq 'success' -and $hashState -eq 'held=True finished=True gone=True' -and $secondRun.status -eq 'success' -and $secondRun.summary.deletedCount -eq 2 -and $previewRun.status -eq 'preview') ('A second cleanup of a restored file deletes it while a restore of the first cleanup hashes it: ' + $hashState + ' second=' + $secondRun.status + ' preview=' + $previewRun.status)
     $handoffExe = Join-Path $tempRoot 'Roo Industries Handoff Fixture.exe'
     Add-Type -TypeDefinition @'
 using System;

@@ -27,12 +27,15 @@ function Get-RooIndustriesPostUninstallReview {
             if ($records.Count -ge 100000) {throw 'Fresh cleanup review exceeded 100000 entries; narrow the selected targets.'}
             $entryPath=$pending.Dequeue()
             if (-not (Test-Path -LiteralPath $entryPath)) {continue}
-            $entry=Get-Item -LiteralPath $entryPath -Force
+            try {$entry=Get-Item -LiteralPath $entryPath -Force -ErrorAction Stop} catch [Management.Automation.ItemNotFoundException] {continue}
             $reparse=($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
             $record=[pscustomobject]@{path=$entry.FullName; kind=if($entry.PSIsContainer){'folder'}else{'file'};
                 reparsePoint=$reparse; sizeBytes=$null; sha256=$null; lastWriteTimeUtc=$entry.LastWriteTimeUtc.ToString('o')}
             if (-not $reparse) {
-                if ($entry.PSIsContainer) {foreach($child in Get-ChildItem -LiteralPath $entry.FullName -Force){$pending.Enqueue($child.FullName)}}
+                if ($entry.PSIsContainer) {
+                    try {$children=@(Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction Stop)} catch [Management.Automation.ItemNotFoundException] {continue}
+                    foreach($child in $children){$pending.Enqueue($child.FullName)}
+                }
                 else {
                     try {$stream=[IO.FileStream]::new($entry.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))}
                     catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {continue}
