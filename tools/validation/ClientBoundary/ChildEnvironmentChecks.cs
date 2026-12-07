@@ -1,9 +1,10 @@
 using System.Text;
+using System.Text.Json;
 using RooIndustries.OptimizationSuite.Services;
 
 static class ChildEnvironmentChecks
 {
-    public static readonly string[] Scenarios = ["app-host", "app-script", "app-live-script", "app-live-script-failure", "app-script-constrained"];
+    public static readonly string[] Scenarios = ["app-host", "app-script", "app-live-script", "app-live-script-failure", "app-script-constrained", "app-host-constrained"];
 
     static void Check(bool condition, string message)
     {
@@ -15,7 +16,7 @@ static class ChildEnvironmentChecks
     {
         switch (scenario)
         {
-            case "app-host": await AppHost(mode); break;
+            case "app-host": await AppHost(mode, null); break;
             case "app-script": await Script(mode, "Invoke-ProcessCpuSets.ps1", "The app's script runner", async (backend, service) =>
             {
                 var result = await service.ReadCpuSetsAsync(Environment.ProcessId);
@@ -43,6 +44,7 @@ static class ChildEnvironmentChecks
                 finally { AppLog.Observer = null; }
             }); break;
             case "app-script-constrained": await Constrained(mode); break;
+            case "app-host-constrained": await AppHost(mode, "FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can't run. Nothing was changed."); break;
             default: throw new ArgumentException("Unknown child-environment scenario " + scenario);
         }
     }
@@ -132,7 +134,7 @@ static class ChildEnvironmentChecks
         Check(!Directory.Exists(root), "The scenario leaves no files behind");
     }
 
-    static async Task AppHost(string mode)
+    static async Task AppHost(string mode, string? refusal)
     {
         var root = Temporary("app-host");
         var hostDirectory = Path.Combine(root, "backend", "bin", "optimizer");
@@ -143,6 +145,7 @@ static class ChildEnvironmentChecks
             foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "*.dll").Where(file => Path.GetFileName(file) != "ClientBoundary.dll")) File.Copy(file, Path.Combine(hostDirectory, Path.GetFileName(file)));
             File.Copy(Path.Combine(AppContext.BaseDirectory, "ClientBoundary.dll"), Path.Combine(hostDirectory, "Optimizer.Host.dll"));
             File.Copy(Path.Combine(AppContext.BaseDirectory, "ClientBoundary.runtimeconfig.json"), Path.Combine(hostDirectory, "Optimizer.Host.runtimeconfig.json"));
+            if (refusal is not null) File.WriteAllText(Path.Combine(hostDirectory, "refusal.txt"), refusal);
             var muxer = ChildEnv.DotNetMuxer();
             var overrides = new Dictionary<string, string> { ["ROO_INDUSTRIES_BACKEND_ROOT"] = root, ["ROO_INDUSTRIES_DOTNET_EXE"] = muxer };
             await ChildEnv.RunAsync(Check, mode, overrides, async env =>
@@ -150,6 +153,14 @@ static class ChildEnvironmentChecks
                 var started = DateTime.UtcNow.AddSeconds(-1);
                 var backend = new BackendLocator();
                 Check(backend.RepoRoot == root, "The app locates the fixture backend root");
+                if (refusal is not null)
+                {
+                    string? shown = null;
+                    try { await new OptimizerService(backend, Path.Combine(root, "operations")).ReadRulesAsync(); }
+                    catch (InvalidOperationException error) { shown = error.Message; }
+                    Check(shown == AppLog.FullLanguageRequired, "When the Host refuses in Constrained Language, OptimizerService.RunHostAsync shows the readable refusal: " + shown);
+                    return;
+                }
                 var rules = await new OptimizerService(backend, Path.Combine(root, "operations")).ReadRulesAsync();
                 Check(rules.Length == 0, "The app accepted the Host fixture's JSON answer through OptimizerService.RunHostAsync");
                 var seen = ChildEnv.ReadDump(Path.Combine(hostDirectory, "host-env.txt"), started, "the Host fixture's own report");
@@ -177,6 +188,13 @@ static class HostFixture
         };
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) report.Add(entry.Key + "=" + entry.Value);
         File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, "host-env.txt"), report, new UTF8Encoding(false));
+        var refusal = Path.Combine(AppContext.BaseDirectory, "refusal.txt");
+        if (File.Exists(refusal))
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = "RuntimeException", message = File.ReadAllText(refusal) } }));
+            Environment.ExitCode = 1;
+            return;
+        }
         Console.Out.WriteLine("{\"schemaVersion\":1,\"status\":\"completed\",\"data\":[]}");
     }
 }
