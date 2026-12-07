@@ -208,6 +208,43 @@ public static class GovernorLog
         return (kept.ToString(), leftOut);
     }
 
+    public static void ReadLogs<T>(string active, StringBuilder notes, Func<FileStream, string, T> read, Action<string, T> keep)
+    {
+        var seen = new HashSet<FileIdentity>();
+        foreach (var path in new[] { active, active + ".1" })
+        {
+            var name = Path.GetFileName(path);
+            T value;
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (Identity(stream) is not { } identity)
+                {
+                    notes.Append(name).Append(" was left out because its file identity could not be read.\n");
+                    continue;
+                }
+                if (!seen.Add(identity)) continue;
+                value = read(stream, name);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+                continue;
+            }
+            keep(name, value);
+        }
+    }
+
+    private static FileIdentity? Identity(FileStream stream)
+    {
+        try
+        {
+            var identity = FileLease.Identity(stream.SafeFileHandle);
+            return identity.Id.Trim('0').Length > 0 && identity.Id.Trim('F').Length > 0 ? identity : null;
+        }
+        catch (Win32Exception) { return null; }
+    }
+
     public static void Write(string policyRoot, GovernorRecord record)
     {
         try

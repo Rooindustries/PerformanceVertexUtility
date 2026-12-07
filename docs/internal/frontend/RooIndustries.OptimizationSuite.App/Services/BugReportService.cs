@@ -306,23 +306,12 @@ public sealed class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
-        foreach (var log in new[] { governor, governor + ".1" })
+        var left = remaining;
+        RooIndustries.Optimizer.GovernorLog.ReadLogs(governor, notes, (stream, name) => ReadGovernorLog(stream, name, notes, left), (name, records) =>
         {
-            var name = Path.GetFileName(log);
-            byte[] records;
-            try
-            {
-                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                records = ReadGovernorLog(stream, name, notes, remaining);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
-                continue;
-            }
-            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
-        }
-        remaining += GovernorNotesRoom;
+            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref left);
+        });
+        remaining = left + GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
