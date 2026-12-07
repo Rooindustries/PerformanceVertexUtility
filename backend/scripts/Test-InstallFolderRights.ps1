@@ -94,7 +94,7 @@ function New-Marker([string]$Name){
     return $path
 }
 function Ran([string]$Marker){if(Test-Path -LiteralPath ($Marker+'.txt')){[IO.File]::ReadAllText($Marker+'.txt')}else{''}}
-function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$SuspendFails,[switch]$ResumeFails,[string]$HostFrom=$hostDir,[string]$MarkerKey='',[string]$Scheduler=''){
+function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$SuspendFails,[switch]$ResumeFails,[string]$HostFrom=$hostDir,[string]$MarkerKey='',[string]$Scheduler='',[string]$Inject=''){
     $stage=Join-Path $work ('stage-'+$Version)
     if($MarkerKey -and -not (Test-Path -LiteralPath $hookHost)){
         & dotnet.exe publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o $hookHost -p:UseSharedCompilation=false -p:GovernorTestHooks=true|Out-Host
@@ -112,6 +112,13 @@ function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$Suspend
     New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
     Copy-Item -LiteralPath $appMarker -Destination (Join-Path $stage 'app\RooIndustries.OptimizationSuite.App.exe')
     if($Governor){Copy-Item -Path (Join-Path $From 'backend\scripts\*') -Destination (Join-Path $stage 'backend\scripts') -Recurse -Force}
+    if($Inject){
+        $setup=Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'
+        $text=[IO.File]::ReadAllText($setup)
+        $anchor="`$schtasks=Join-Path `$system 'schtasks.exe'"
+        if(-not $text.Contains($anchor)){throw ('Setup '+$Version+' has no line to add its forced failures after')}
+        [IO.File]::WriteAllText($setup,$text.Replace($anchor,$anchor+"`r`n"+$Inject),[Text.UTF8Encoding]::new($true))
+    }
     else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`n"+$(if($SuspendFails){"if(`$Action -eq 'Suspend'){exit 1}`r`n"})+$(if($ResumeFails){"if(`$Action -eq 'Resume'){exit 1}`r`n"})+"if(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
     [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
     $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
@@ -146,11 +153,13 @@ public static class WizardWindow {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     public static string Step() {
         IntPtr form = FindWindow("TWizardForm", null);
         if (form == IntPtr.Zero || !IsWindowVisible(form)) return "no visible wizard";
         List<string> seen = new List<string>();
-        IntPtr target = IntPtr.Zero;
+        IntPtr target = IntPtr.Zero, list = IntPtr.Zero;
+        bool finish = false;
         EnumChildWindows(form, (window, data) => {
             if (!IsWindowVisible(window)) return true;
             StringBuilder text = new StringBuilder(256), kind = new StringBuilder(256);
@@ -159,11 +168,20 @@ public static class WizardWindow {
             string name = text.ToString().Replace("&", "");
             bool enabled = IsWindowEnabled(window);
             seen.Add(kind + ":" + name + (enabled ? "" : " (disabled)"));
-            if (target == IntPtr.Zero && enabled && (name.StartsWith("Next") || name.StartsWith("Install") || name.StartsWith("Finish"))) target = window;
+            if (kind.ToString() == "TNewCheckListBox") list = window;
+            if (target == IntPtr.Zero && enabled && (name.StartsWith("Next") || name.StartsWith("Install") || name.StartsWith("Finish"))) { target = window; finish = name.StartsWith("Finish"); }
             return true;
         }, IntPtr.Zero);
+        string items = "";
+        if (finish && list != IntPtr.Zero) {
+            int count = (int)SendMessage(list, 0x018B, IntPtr.Zero, IntPtr.Zero);
+            SendMessage(list, 0x0186, (IntPtr)(count - 1), IntPtr.Zero);
+            PostMessage(list, 0x0100, (IntPtr)0x20, IntPtr.Zero);
+            PostMessage(list, 0x0101, (IntPtr)0x20, IntPtr.Zero);
+            items = " items=" + count;
+        }
         if (target != IntPtr.Zero) PostMessage(target, 0x00F5, IntPtr.Zero, IntPtr.Zero);
-        return string.Join(", ", seen) + (target == IntPtr.Zero ? "" : " -> clicked");
+        return string.Join(", ", seen) + items + (target == IntPtr.Zero ? "" : " -> clicked");
     }
 }
 '@
@@ -173,6 +191,7 @@ function Step-Wizard($Process,[string]$Log){
     while(-not $Process.HasExited -and [DateTime]::UtcNow -lt $deadline){
         Start-Sleep -Seconds 1
         $seen=[WizardWindow]::Step()
+        if($seen -match ' items=(\d+)'){$script:wizardItems=[int]$Matches[1]}
         if($seen -like '*-> clicked'){Start-Sleep -Seconds 2}
     }
     foreach($guide in @(Get-CimInstance Win32_Process -Filter "Name='notepad.exe'"|Where-Object {[string]$_.CommandLine -like '*README-BETA.txt*'})){Stop-Process -Id $guide.ProcessId -Force -ErrorAction SilentlyContinue}
@@ -184,6 +203,7 @@ function Step-Wizard($Process,[string]$Log){
 function Install([string]$Setup,[string]$App,[string]$Label,[switch]$Updater,[switch]$Wizard){
     $log=Join-Path $work ($Label+'.log')
     $arguments=if($Wizard){'/LOG="'+$log+'"'}elseif($Updater){'/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="'+$log+'" /ROORELAUNCH=1'}else{'/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$App+'" /LOG="'+$log+'"'}
+    $script:wizardItems=-1
     $process=Start-Process -FilePath $Setup -ArgumentList $arguments -PassThru
     if($Wizard){Step-Wizard $process $log}
     if(-not $process.WaitForExit(300000)){$process.Kill();throw ($Label+' setup timed out')}
@@ -211,14 +231,14 @@ function Assert-Admin([string]$App,[string]$Label){
         Check ($outcome -like 'refused*') ($Label+': a standard user cannot add '+$target) $outcome
     }
 }
-function Register-Governor([string]$App,[string]$Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[string]$Root=(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){
+function Register-Governor([string]$App,[string]$Sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[string]$Root=(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id)),[string]$Account=$Sid){
     New-Item -ItemType Directory -Force -Path $Root|Out-Null
     $name='RooIndustriesOptimizationSuite.ProcessRules.'+(Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($sid+'|'+[IO.Path]::GetFullPath($root).ToUpperInvariant())))).Hash.Substring(0,20)
     $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $App 'backend\scripts'
     try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $App 'backend\bin\optimizer\Optimizer.Host.exe') @('policy-run',(Join-Path $root 'worker-request.json')) (Join-Path $App 'backend\bin\optimizer')}
     finally {$script:RooIndustriesScriptsRoot=$scripts}
     $script:tasks+=$name
-    Register-ScheduledTask -TaskName $name -TaskPath '\' -Description ('Roo Industries process rules | '+$sid+' | '+$root) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet)|Out-Null
+    Register-ScheduledTask -TaskName $name -TaskPath '\' -Description ('Roo Industries process rules | '+$sid+' | '+$root) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $Account -LogonType Interactive -RunLevel Highest) -Settings (New-ScheduledTaskSettingsSet)|Out-Null
     return $name
 }
 function Register-Families([string]$App){
@@ -289,32 +309,39 @@ function Register-Timer([string]$Old,[string]$Sid,[string]$Data){
     [IO.File]::WriteAllText((Join-Path $folder 'startup.json'),(@{owner=@{machine=$env:COMPUTERNAME;userSid=$Sid};taskName=$name;phase='created';definitionHash=$definition;scriptHash=(Get-FileHash -LiteralPath $startup).Hash}|ConvertTo-Json -Compress))
     return [pscustomobject]@{name=$name;startup=$startup;receipt=(Join-Path $folder 'startup.json')}
 }
-function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
-    $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
-    if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
-    $task=Register-OldGovernor $Old
-    $saved='Performance Vertex Utility Saved Launch Settings '+$id+'000000'
+function Register-OldAppTasks([string]$Old,[string]$Tag){
+    $saved='Performance Vertex Utility Saved Launch Settings '+$id+$Tag
     $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $Old 'backend\scripts'
     try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe') @('--saved-settings') (Join-Path $Old 'app')}
     finally {$script:RooIndustriesScriptsRoot=$scripts}
     $script:tasks+=$saved
     Register-ScheduledTask -TaskName $saved -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
-    $session=Join-Path $work ('session-'+$Mode)
+    $session=Join-Path $work ('session-'+$Tag)
     New-Item -ItemType Directory -Force -Path $session|Out-Null
     $request=Join-Path $session 'worker-request.json'
     [IO.File]::WriteAllText($request,(@{schemaVersion=1;repoRoot=$Old;sessionRoot=$session;confirm=$true}|ConvertTo-Json))
-    $protected='Roo Industries Protected Session '+$id+$Mode
+    $protected='Roo Industries Protected Session '+$id+$Tag
     $scripts=$script:RooIndustriesScriptsRoot;$script:RooIndustriesScriptsRoot=Join-Path $Old 'backend\scripts'
     try {$action=New-RooIndustriesElevatedTaskAction (Join-Path $Old 'backend\bin\optimizer\session\RooIndustries.SessionHost.exe') @('run',$request) (Join-Path $Old 'backend\bin\optimizer\session')}
     finally {$script:RooIndustriesScriptsRoot=$scripts}
     $script:tasks+=$protected
     Register-ScheduledTask -TaskName $protected -Description ('Roo Industries protected game session | '+$me+' | '+$session) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
+    return [pscustomobject]@{saved=$saved;protected=$protected;request=$request}
+}
+function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
+    $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
+    if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
+    $task=Register-OldGovernor $Old
+    $apps=Register-OldAppTasks $Old $Mode
+    $saved=$apps.saved;$protected=$apps.protected;$request=$apps.request
     if(-not $script:loadedProfile){$script:loadedProfile=[StandardUserPlant]::LoadProfile($user,$password)}
     $other=$script:other=(Get-LocalUser -Name $user).SID.Value
     $local=Join-Path (Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$other)).ProfileImagePath 'AppData\Local'
     $otherRoot=Join-Path $local ('roo-industries-rules-'+$Mode)
     Secure-For $otherRoot $other 'rules folder'
-    $otherTask=Register-Governor $Old $other $otherRoot
+    $account=$env:COMPUTERNAME+'\'+$user
+    $otherTask=Register-Governor $Old $other $otherRoot $(if($Mode -eq 'clm'){$account}else{$other})
+    $named=([xml](@(& schtasks.exe /Query /TN ('\'+$otherTask) /XML) -join "`n")).Task.Principals.Principal.UserId
     $timer=Register-Timer $Old $other (Join-Path $local 'RooIndustriesOptimizationSuite')
     $oldHash=(Get-FileHash -LiteralPath $timer.startup).Hash
     $earlier=Join-Path $local ('RooIndustriesOptimizationSuite' -replace 'Industries','')
@@ -357,6 +384,15 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
         $shown=[string]$now.State+' '+$now.Principal.UserId+' '+$action.Execute+' '+$action.Arguments+' '+$action.WorkingDirectory
         Check ($now -and $now.State -ne 'Disabled' -and @($now.Actions).Count -eq 1 -and $action.Execute -ieq (Join-Path $env:SystemRoot 'System32\conhost.exe') -and $action.Arguments -like ('*"'+$default+'\backend\scripts\Start-RooIndustriesHelper.cmd" " ?'+$family.program+'*') -and $action.WorkingDirectory -ieq $family.folder -and ([Security.Principal.NTAccount]$now.Principal.UserId).Translate([Security.Principal.SecurityIdentifier]).Value -eq $family.sid -and $shown -notlike ('*'+$Old+'\*')) ('The '+$Mode+' upgrade from '+$Label+' replaces task '+$family.name+' with one that starts the new folder''s program, enabled, as the same user') $shown
     }
+    if($Mode -eq 'clm'){
+        $lookup=Join-Path $default 'backend\bin\optimizer\Optimizer.Host.exe'
+        $ErrorActionPreference='Continue'
+        $found=@(& $lookup --account-sid $account 2>$null) -join '';$foundExit=$LASTEXITCODE
+        $missing=@(& $lookup --account-sid ($env:COMPUTERNAME+'\rooinst-missing-'+$id) 2>$null) -join '';$missingExit=$LASTEXITCODE
+        $ErrorActionPreference='Stop'
+        Check ($named -ieq $account -and $foundExit -eq 0 -and $found -ceq $other -and $missingExit -ne 0 -and $found -match '^S-1-' -and $missing -notmatch 'S-1-') ('The clm upgrade from '+$Label+' resolves the Windows user a task names by account through the helper') ('task user '+$named+'; lookup '+$foundExit+' '+$found+'; unknown '+$missingExit+' '+$missing)
+    }
+    if($Mode -eq 'wizard'){Check ($script:wizardItems -eq 2 -and @((Ran $appMarker).Substring($ran.Length) -split "`r`n"|Where-Object {$_ -like ('* from '+$default+'\app\')}).Count -eq 1) ('The wizard upgrade from '+$Label+' offers to open the app on its last page and opens it from the new folder') ('items '+$script:wizardItems+'; '+(Ran $appMarker).Substring($ran.Length))}
     Check ((Get-Content -LiteralPath $request -Raw|ConvertFrom-Json).repoRoot -ieq $default) ('The '+$Mode+' upgrade from '+$Label+' points the protected session request at the new folder') (Get-Content -LiteralPath $request -Raw)
     $startup=[IO.File]::ReadAllText($timer.startup)
     Check ($startup -like ('*'+$default+'\backend\bin\optimizer\*') -and $startup -notlike ('*'+$Old+'\*') -and (Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json).scriptHash -eq (Get-FileHash -LiteralPath $timer.startup).Hash -and $run.log -like ('*Timer startup: refreshed: timer startup '+$timer.name+'*')) ('The '+$Mode+' upgrade from '+$Label+' points the timer startup of another Windows user at the new folder') ($startup+' '+(($run.log -split "`n"|Where-Object {$_ -like '*Timer startup*'}) -join ' '))
@@ -472,6 +508,13 @@ $script:vhd=''
 $script:keys=@()
 $shared='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
+$forced=@'
+function Test-ForcedFailure([string]$Line){(Test-Path -LiteralPath 'RULES') -and $Action -eq 'Resume' -and @(Get-Content -LiteralPath 'RULES'|Where-Object {$_ -and ($Line+' @ '+(@(Get-PSCallStack|ForEach-Object {$_.Command}) -join ' ')) -like $_}).Count -gt 0}
+$realSchtasks=$schtasks
+$schtasks={if(Test-ForcedFailure ('schtasks '+($args -join ' '))){& $env:ComSpec /d /c exit 1}else{& $realSchtasks @args}}
+function Set-ScheduledTask {if(Test-ForcedFailure ('Set-ScheduledTask '+"$args")){throw 'forced'};ScheduledTasks\Set-ScheduledTask @args}
+function Enable-ScheduledTask {if(Test-ForcedFailure ('Enable-ScheduledTask '+"$args")){throw 'forced'};ScheduledTasks\Enable-ScheduledTask @args}
+'@
 $recover={if(Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue){Start-ScheduledTask -TaskName $watchdog;$deadline=[DateTime]::UtcNow.AddSeconds(60);do {Start-Sleep -Seconds 1}while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue).State -eq 'Running' -and [DateTime]::UtcNow -lt $deadline)}}
 try {
     New-Item -ItemType Directory -Path $work|Out-Null
@@ -779,6 +822,47 @@ try {
     Test-Move (Join-Path $owned 'app') (Join-Path $parent 'elsewhere-clm') 'behind a parent a standard user owns' 'clm' ($owned+' is owned by ')
     }
 
+    Section 'cutover' {
+    $rules=Join-Path $work 'forced-failures.txt'
+    $forcedSetup=Stage $Source '0.10.10' -Governor -MarkerKey $fixtureKey -Inject $forced.Replace('RULES',$rules)
+    if(-not $script:loadedProfile){$script:loadedProfile=[StandardUserPlant]::LoadProfile($user,$password)}
+    $other=$script:other=(Get-LocalUser -Name $user).SID.Value
+    $local=Join-Path (Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$other)).ProfileImagePath 'AppData\Local'
+    $movedFrom={(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom}
+    $shown={param($Name)$now=Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue;$Name+': '+$now.State+' '+@($now.Actions)[0].Arguments}
+    $at={param($Name,$Root,[bool]$Enabled)$now=Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue;$line=[string]@($now.Actions)[0].Arguments;$now -and ($now.State -ne 'Disabled') -eq $Enabled -and $line -like ('*"'+$Root+'\backend\scripts\*') -and $line -notlike ('*'+$(if($Root -ieq $default){$old}else{$default})+'\*')}
+    foreach($case in @(@{name='listing';clm=$true;rules=@('schtasks /Query /FO CSV /NH @ *Test-OldTasksLeft*');what='Task Scheduler cannot list the tasks after replacing them'},@{name='register';clm=$true;rules=@('schtasks /Create /TN \Roo Industries Protected Session * @ *','schtasks /Change /TN * /ENABLE @ *');what='Task Scheduler cannot register one task again'},@{name='replace';clm=$false;rules=@('Set-ScheduledTask *Roo Industries Protected Session* @ *','Enable-ScheduledTask *Saved Launch Settings* @ *','Enable-ScheduledTask *Protected Session* @ *');what='Windows cannot replace one task'},@{name='receipt';clm=$false;rules=@();what='the timer startup receipt cannot be written'})){
+        $old=Join-Path $parent ('cutover-'+$case.name)
+        Open-Folder $old
+        $run=Install $oldSetup $old ('cutover-'+$case.name+'-older')
+        if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+        $governor=Register-OldGovernor $old
+        $apps=Register-OldAppTasks $old ('cut'+$case.name)
+        $timer=if($case.name -eq 'receipt'){Register-Timer $old $other (Join-Path $local 'RooIndustriesOptimizationSuite')}
+        [void](Plant (Join-Path $old 'backend\planted.ps1'))
+        [IO.File]::WriteAllLines($rules,[string[]]$case.rules)
+        $lockdown=[Environment]::GetEnvironmentVariable('__PSLockdownPolicy','Machine')
+        if($case.clm){[Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')}
+        try {
+            $lock=if($timer){[IO.File]::Open($timer.receipt,'Open','Read','Read')}
+            try {$run=Install $forcedSetup $old ('cutover-'+$case.name)}
+            finally {if($lock){$lock.Dispose()};Remove-Item -LiteralPath $rules -ErrorAction SilentlyContinue}
+            $tasks=(@($governor,$apps.saved,$apps.protected)|ForEach-Object {& $shown $_}) -join '; '
+            $why=@{listing='*Setup could not check the tasks that start programs from '+$old+', so the move is not finished*';register='*Task '+$apps.protected+' still starts a program from '+$old+'*';replace='*Task '+$apps.protected+' still starts a program from '+$old+'*';receipt='*Timer startup refresh failed*'}[$case.name]
+            Check ($run.exit -eq 0 -and $run.log -like '*Setup did not finish the move*' -and $run.log -like $why -and (& $movedFrom) -ieq $old) ('When '+$case.what+' during a move, the move stays unfinished and names why') ([string]$run.exit+' '+(& $movedFrom)+' '+(Governor-Lines $run))
+            if($case.name -in 'register','replace'){Check ((& $at $apps.protected $old $false) -and (& $at $apps.saved $default $true)) ('When '+$case.what+' during a move, that task stays disabled at the old folder and every task already replaced is enabled at the new folder') $tasks}
+            if($timer){Check ([IO.File]::ReadAllText($timer.startup) -like ('*'+$default+'\backend\bin\optimizer\*') -and (Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json).scriptHash -ne (Get-FileHash -LiteralPath $timer.startup).Hash) 'When the timer startup receipt cannot be written during a move, the new script is in place and the receipt still names the old one' ([IO.File]::ReadAllText($timer.startup))}
+            $retry=Install $forcedSetup $default ('cutover-'+$case.name+'-retry')
+        } finally {if($case.clm){[Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$lockdown,'Machine')}}
+        $tasks=(@($governor,$apps.saved,$apps.protected)|ForEach-Object {& $shown $_}) -join '; '
+        $finished=$retry.exit -eq 0 -and $retry.log -like ('*Setup replaces the tasks that still start programs from '+$old+'*') -and $retry.log -notlike '*Setup did not finish the move*' -and $null -eq (& $movedFrom) -and (& $at $apps.protected $default $true) -and (& $at $apps.saved $default $true)
+        if($timer){$finished=$finished -and $retry.log -like ('*Timer startup: refreshed: timer startup '+$timer.name+'*') -and (Get-Content -LiteralPath $timer.receipt -Raw|ConvertFrom-Json).scriptHash -eq (Get-FileHash -LiteralPath $timer.startup).Hash -and [IO.File]::ReadAllText($timer.startup) -like ('*'+$default+'\backend\bin\optimizer\*')}
+        Check $finished ('After '+$case.what+' during a move, the next run replaces what was left and finishes the move') ([string]$retry.exit+' '+(& $movedFrom)+' '+$tasks+' '+(Governor-Lines $retry))
+        Uninstall $default
+        foreach($name in @($governor,$apps.saved,$apps.protected,$timer.name|Where-Object {$_})){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -Confirm:$false}}
+    }
+    }
+
     Section 'running' {
     $running=Join-Path $parent 'running'
     $run=Install $govSetup $running 'running-install'
@@ -871,9 +955,10 @@ try {
     $run=Install $moveSetup $default 'refused-replace'
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup replaces the tasks that still start programs from '+$refused+'*') -and $now.State -ne 'Disabled' -and @($now.Actions)[0].Arguments -like ('*"'+$default+'\backend\scripts\*') -and @($now.Actions)[0].Arguments -notlike ('*'+$refused+'\*') -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'A retry after a failed task replacement replaces the old task from the new folder and finishes the move' ([string]$run.exit+' '+(Governor-Lines $run))
+    $started=@(Wait-Worker $default 0)
     $log=Join-Path $work 'refused-uninstall.log'
     Uninstall $default $log
-    Check (@(Worker-Of $default).Count -eq 0) 'Uninstalling the moved install stops the governor it started from the new folder' (Governor-Lines ([pscustomobject]@{log=(Read-Log $log)}))
+    Check ($started.Count -ge 1 -and @(Worker-Of $default).Count -eq 0) 'Uninstalling the moved install stops the governor it started from the new folder' ('running before: '+$started.Count+'; '+(Governor-Lines ([pscustomobject]@{log=(Read-Log $log)})))
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $unfinished=Join-Path $parent 'unfinished'
     Open-Folder $unfinished
@@ -881,7 +966,9 @@ try {
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     [void](Plant (Join-Path $unfinished 'backend\planted.ps1'))
     $resumeFails=Stage $Source '0.10.8' -ResumeFails
-    $run=Install $resumeFails $unfinished 'unfinished-move'
+    $ran=Ran $appMarker
+    $run=Install $resumeFails $unfinished 'unfinished-move' -Wizard
+    Check ($script:wizardItems -eq 1 -and -not @((Ran $appMarker).Substring($ran.Length) -split "`r`n"|Where-Object {$_ -like ('* from '+$default+'\app\')}).Count) 'A wizard upgrade whose move did not finish offers no way to open the app and starts nothing from the new folder' ('items '+$script:wizardItems+'; '+(Ran $appMarker).Substring($ran.Length))
     $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
     $payload=Join-Path $default 'payload.txt'
     foreach($case in @{name='cancelled';resumes=0},@{name='failed';resumes=1}){
