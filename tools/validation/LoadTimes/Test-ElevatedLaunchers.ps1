@@ -454,7 +454,9 @@ if ($Part -in 'both', 'session') {
             $xmlText = Task-Xml $task.TaskName $task.TaskPath
             Set-Content -LiteralPath (Join-Path $OutDir ('task-' + ($task.TaskName -replace '\W', '-') + '.xml')) -Value $xmlText -Encoding UTF8
             $sessionArguments = ([xml]$xmlText).Task.Actions.Exec.Arguments
-            Check-TaskLauncher 'protected-session task' $xmlText $sessionExe @('run', (Join-Path $script:SessionRoot 'worker-request.json')) (Split-Path $sessionExe -Parent)
+            $sessionToken = [string](Get-Content -LiteralPath (Join-Path $script:SessionRoot 'worker-request.json') -Raw | ConvertFrom-Json).startToken
+            Check ($sessionToken -cmatch '^[0-9a-f]{32}$') 'the published session request carries its start token' $sessionToken
+            Check-TaskLauncher 'protected-session task' $xmlText $sessionExe @('run', (Join-Path $script:SessionRoot 'worker-request.json'), $sessionToken) (Split-Path $sessionExe -Parent)
         }
         $sessionWorker = $null
         if ($script:SessionRoot) { $sessionWorker = @(Session-Workers $script:SessionRoot | Where-Object { $_.CommandLine -match '(^|\s)"?run"?(\s|$)' })[0] }

@@ -884,8 +884,9 @@ function Test-RecoveryTaskOwnership($Task,$Scope,[string]$Xml,[string]$Sddl) {
             $request=Join-Path $root 'worker-request.json';$windows=[Environment]::GetFolderPath('Windows');$launcher=Join-Path $app 'backend\scripts\Start-RooIndustriesHelper.cmd'
             if(($launcher+$exe+$request) -notmatch '["?^*<>|\r\n]' -and @((($windows+$launcher+$exe+$request) -split '%')).Count -le 2){
                 foreach($system in @((Join-Path $windows 'System32'),(Join-Path $windows 'Sysnative'))){foreach($prefix in @(('/d /e:on /v:off /c set "SystemRoot='+$windows+'"&call '),'/d /v:off /c call ')){
-                    $expected='--headless "'+$system+'\cmd.exe" '+$prefix+'"'+$launcher+'" " ?'+$exe+'?'+$mode+'?'+$request+'"'
-                    $arguments=[string]$action.Arguments;$token='?'+$mode+'?';$tokenIndex=$expected.IndexOf($token,[StringComparison]::Ordinal)
+                    $arguments=[string]$action.Arguments;$startToken=if($mode -ceq 'run' -and $arguments -cmatch '(\?[0-9a-f]{32})"$'){$Matches[1]}else{''}
+                    $expected='--headless "'+$system+'\cmd.exe" '+$prefix+'"'+$launcher+'" " ?'+$exe+'?'+$mode+'?'+$request+$startToken+'"'
+                    $token='?'+$mode+'?';$tokenIndex=$expected.IndexOf($token,[StringComparison]::Ordinal)
                     if([string]::Equals([string]$action.Execute,(Join-Path $system 'conhost.exe'),[StringComparison]::OrdinalIgnoreCase) -and [string]::Equals($arguments,$expected,[StringComparison]::OrdinalIgnoreCase) -and [string]::Equals($arguments.Substring($tokenIndex,$token.Length),$token,[StringComparison]::Ordinal)){return $true}
                 }}
             }
