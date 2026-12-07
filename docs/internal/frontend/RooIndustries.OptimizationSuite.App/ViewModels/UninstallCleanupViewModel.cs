@@ -758,6 +758,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 CleanupExecutionDetail = CleanupRestoreAvailable
                     ? "Restore can put them back."
                     : "No backup was confirmed, so Restore isn't offered.";
+                CleanupExecutionDetail += LeftUnderLink(root);
                 StartAgain();
                 return;
             }
@@ -787,6 +788,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 CleanupExecutionDetail = FinalCheckPassed
                     ? "Checked " + cleanupItems.ToString(CultureInfo.InvariantCulture) + (cleanupItems == 1 ? " file or folder" : " files and folders") + ". Nothing was removed yet."
                     : "Nothing was removed. Make the list again, then run the final check.";
+                if (FinalCheckPassed) CleanupExecutionDetail += LeftUnderLink(root);
                 SetSelectedRecovery(expectedAppId);
                 return;
             }
@@ -1098,6 +1100,14 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         }
 
         return command.CommandType is "msi-uninstall-string" or "registry-uninstall-string";
+    }
+
+    private static string LeftUnderLink(JsonElement root)
+    {
+        var targets = root.TryGetProperty("skipped", out var skipped) && skipped.ValueKind == JsonValueKind.Array
+            ? skipped.EnumerateArray().Select(item => ExtractString(item, "target")).OfType<string>().ToArray()
+            : Array.Empty<string>();
+        return targets.Length == 0 ? "" : " Left in place because a link is in the way: " + string.Join("; ", targets) + ".";
     }
 
     private static string? ExtractString(JsonElement root, params string[] path)

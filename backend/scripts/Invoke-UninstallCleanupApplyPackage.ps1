@@ -141,6 +141,7 @@ $executionStarted = $false
 $resolvedRollbackManifestPath = $null
 $backupRecords = New-Object System.Collections.Generic.List[object]
 $sequence = New-Object System.Collections.Generic.List[object]
+$skipped = New-Object System.Collections.Generic.List[object]
 $gates = @()
 $errors = @()
 $reused = $false
@@ -207,7 +208,8 @@ try {
         if ([string]::IsNullOrWhiteSpace($id) -or $ids.ContainsKey($id)) { $safeTargets = $false }
         $ids[$id] = $true
         if ($target.TrimEnd('\','/') -eq [System.IO.Path]::GetPathRoot($target).TrimEnd('\','/')) { $safeTargets = $false }
-        if (Test-RooIndustriesCleanupReparsePath $target -Recurse) { $safeTargets = $false }
+        $linked = if (Test-RooIndustriesCleanupReparsePath $target) { 'It sits under a link or a folder that could not be checked, so it was left in place.' } elseif (Test-RooIndustriesCleanupReparsePath $target -Recurse) { 'It holds a link, so it was left in place.' } else { '' }
+        if ($linked) { $skipped.Add([pscustomobject]@{ itemId = $id; target = $target; reason = $linked }) | Out-Null }
         if ((Test-RooIndustriesCleanupPathWithin $resolvedBackupRoot $target) -or (Test-RooIndustriesCleanupPathWithin $resolvedRollbackManifestPath $target)) { $safeTargets = $false }
         foreach ($previous in $targets) {
             if ((Test-RooIndustriesCleanupPathWithin $target $previous) -or (Test-RooIndustriesCleanupPathWithin $previous $target)) { $safeTargets = $false }
@@ -218,6 +220,7 @@ try {
         }
         $targets += $target
     }
+    $fileFolderItems = @($fileFolderItems | Where-Object { [System.IO.Path]::GetFullPath([string]$_.target) -notin @($skipped | ForEach-Object { $_.target }) })
     if ((Test-RooIndustriesCleanupReparsePath $resolvedBackupRoot) -or (Test-RooIndustriesCleanupReparsePath $resolvedRollbackManifestPath)) { $safeTargets = $false }
     $inputErrors = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'errors') + @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'errors')
     $sameApp = (-not [string]::IsNullOrWhiteSpace($appId)) -and $commands.Count -eq 1 -and ([string](Get-RooIndustriesUninstallPropertyValue $command 'appId' '') -ceq $appId) -and ($ApprovedAppId -ceq $appId)
@@ -361,7 +364,7 @@ $restoreReady = $executionStarted -and $null -ne $journal -and (Test-Path -Liter
 $result = [pscustomobject]@{
     actionId = 'apps.invokeUninstallCleanupApplyPackage'; schemaVersion = 1; productName = $script:RooIndustriesUninstallProductName
     capturedAtUtc = Get-RooIndustriesUninstallUtcStamp; dryRun = (-not $executionStarted -and -not ($canApply -and $status -eq 'success')); status = $status; executionMode = $ExecutorMode.ToLowerInvariant()
-    appId = $appId; gates = @($gates); executionSequence = @($sequence.ToArray()); executionReused = $reused
+    appId = $appId; gates = @($gates); skipped = @($skipped.ToArray()); executionSequence = @($sequence.ToArray()); executionReused = $reused
     approval = [pscustomobject]@{ appId = $appId; officialPreviewSha256 = Get-RooIndustriesUninstallPropertyValue $officialInput 'sha256' ''; cleanupManifestSha256 = Get-RooIndustriesUninstallPropertyValue $cleanupInput 'sha256' ''; reviewRequired = $reviewRequired }
     postUninstallReview = Get-RooIndustriesUninstallPropertyValue $journal 'postUninstallReview' $null
     rollback = [pscustomobject]@{ rollbackManifestPath = if ($null -ne $journal) { $resolvedRollbackManifestPath } else { $null }; rollbackSupported = $restoreReady; fileBackups = @($records) }
@@ -369,7 +372,7 @@ $result = [pscustomobject]@{
         hasOfficialCommand = $hasOfficialCommand; rooIndustriesRouteUsed = (-not $hasOfficialCommand)
         officialRunnerAttempted = [bool](Get-RooIndustriesUninstallPropertyValue $journal 'officialRunnerAttempted' $false)
         officialRunnerCompleted = [bool](Get-RooIndustriesUninstallPropertyValue $journal 'officialRunnerCompleted' $false)
-        cleanupItemCount = $items.Count; backupCount = $records.Count
+        cleanupItemCount = $items.Count; backupCount = $records.Count; skippedCount = $skipped.Count
         deletedCount = @($records | Where-Object { $_.deleted }).Count
         attemptedCleanupCount = @($records | Where-Object { $_.deleteAttempted }).Count
         blockingGateCount = @($gates | Where-Object { $_.blocking }).Count; restoreReady = $restoreReady

@@ -76,6 +76,9 @@ foreach ($file in @((Get-ChildItem (Join-Path $repoRoot 'backend') -Filter '*.ps
 }
 if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; throw 'PowerShell parser validation failed.' }
 if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' files.'; return }
+$hostDotNet = if ($DotNetPath) { $DotNetPath } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
+& $hostDotNet publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o (Join-Path $repoRoot 'backend\bin\optimizer') -p:UseSharedCompilation=false
+if ($LASTEXITCODE -ne 0) { throw 'The optimizer host build failed.' }
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
