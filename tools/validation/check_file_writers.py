@@ -1,4 +1,3 @@
-"""Every file the product writes is listed as a report or not, found from the code: a write the list does not name fails, through any number of wrapper functions."""
 import argparse
 from functools import cache
 import json
