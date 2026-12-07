@@ -248,8 +248,13 @@ public sealed class FileLease : IDisposable
     public void MarkDelete()
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot delete a file.");
-        uint flags = 1 | 0x10;
-        if (!SetDispositionInformation(_handle, 21, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        uint flags = 1 | 2 | 0x10;
+        if (!SetDispositionInformation(_handle, 21, ref flags, 4))
+        {
+            if (Marshal.GetLastWin32Error() is not (1 or 50 or 87)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+            flags = 1 | 0x10;
+            if (!SetDispositionInformation(_handle, 21, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        }
         if (!Standard(_handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
     }
 

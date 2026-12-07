@@ -79,7 +79,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     source.Dispose(); held.Remove(entry.Original.Path);
                     source = FileLease.Open(entry.Original.Path, writable: true);
                     held.Add(entry.Original.Path, source);
-                    if (source.Capture().Identity != entry.Original.Identity || source.Children().Length != 0)
+                    if (source.Capture().Identity != entry.Original.Identity || !SpinWait.SpinUntil(() => source.Children().Length == 0, TimeSpan.FromSeconds(5)))
                         throw new InvalidDataException("A directory was replaced or has unreviewed remaining entries.");
                 }
                 entry.Status = "deleteIntent";
