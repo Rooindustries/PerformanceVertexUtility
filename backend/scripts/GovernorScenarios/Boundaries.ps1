@@ -280,6 +280,12 @@ function Test-ScenarioRenamedMachine {
     $logged=Read-GovernorRecords
     Assert (@(Get-GovernorRecords $logged 'Kept saved rules after a PC name change'|Where-Object {$_.keptRules -eq 1}).Count -gt 0) 'The adoption is logged with the count of kept rules'
     Assert-GovernorLogSafe $logged @($script:policyRoot,$current,$renamed,'Kept across a PC rename','PC','keptRules','cpuPriority')
+    $adoption=@($logged.records|Where-Object {$_.kind -eq 'Kept saved rules after a PC name change'})[0].line
+    $forged={param($Member) [pscustomobject]@{leftOut=0;records=$logged.records;codes=$logged.codes;text=$logged.text+"`n"+$adoption.Substring(0,$adoption.Length-1)+','+$Member+'}'}}
+    $scan=[ordered]@{clean=@(Find-GovernorLogLeaks $logged @('T','OTHER'));name=@(Find-GovernorLogLeaks (& $forged '"R7BOX":1') @('R7BOX'));value=@(Find-GovernorLogLeaks (& $forged '"machine":"R7BOX"') @('R7BOX'))
+        code=@(Find-GovernorLogLeaks (& $forged '"machine":"Other"') @('OTHER'));path=@(Find-GovernorLogLeaks (& $forged '"file":"C:\\Users\\Quill\\game.exe"') @('C:\Users\Quill'))}
+    Note 'leakScan' $scan
+    Assert ($scan.clean.Count -eq 0 -and $scan.name.Count -eq 1 -and $scan.value.Count -eq 1 -and $scan.code.Count -eq 1 -and $scan.path.Count -eq 1) 'The governor log leak check matches whole words in every field: a one-letter PC name passes, and a PC name or profile path in an unknown field or field name fails, even spelled like a code'
     Assert ((Test-SameText (Get-FileHash -LiteralPath $otherFile).Hash $otherHash) -and @((Core 'policy-summary').unreadableRules).Count -eq 1) 'A rule of another Windows user is neither adopted nor changed and is still reported'
     $document=(Read-RooIndustriesOperationJson $ruleFile).data
     $document.owner.machine=$renamed

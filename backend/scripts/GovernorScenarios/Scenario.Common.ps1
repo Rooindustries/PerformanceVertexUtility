@@ -65,31 +65,37 @@ function Test-Listed($List,$Value,[switch]$Exact){
 function Read-GovernorRecords([string]$Folder=$script:policyRoot){
     $read=Core 'governor-log-read' @{} $Folder
     $records=@($read.records|ForEach-Object {if($_ -match '^\S+ ([^:]+): (\{.*\})$'){[pscustomobject]@{kind=$Matches[1];line=$_;data=($Matches[2]|ConvertFrom-Json)}}})
-    $raw=@(@('governor.log.1','governor.log')|ForEach-Object {Join-Path $Folder ('logs\'+$_)}|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {
-        $stream=[IO.FileStream]::new($_,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-        try {[IO.StreamReader]::new($stream).ReadToEnd()} finally {$stream.Dispose()}})
-    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;codes=@($read.codes);text=($raw -join "`n")}
+    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;codes=@($read.codes);text=$read.text}
 }
 
 function Get-GovernorRecords($Read,[string]$Kind){return @($Read.records|Where-Object {$_.kind -eq $Kind}|ForEach-Object {$_.data})}
 
-function Get-JsonLeaves($Value){
-    if($Value -is [Management.Automation.PSCustomObject]){foreach($member in $Value.PSObject.Properties){Get-JsonLeaves $member.Value}}
-    elseif($Value -is [Collections.IList]){foreach($item in $Value){Get-JsonLeaves $item}}
+function Get-JsonFields($Value,[switch]$Names){
+    if($Value -is [Management.Automation.PSCustomObject]){foreach($member in $Value.PSObject.Properties){if($Names){$member.Name};Get-JsonFields $member.Value -Names:$Names}}
+    elseif($Value -is [Collections.IList]){foreach($item in $Value){Get-JsonFields $item -Names:$Names}}
     elseif($null -ne $Value){[string]$Value}
+}
+
+function Get-Words([string]$Text){return ' '+[regex]::Replace($Text,'[^\p{L}\p{N}]+',' ').Trim()+' '}
+
+function Find-GovernorLogLeaks($Read,[string[]]$Private){
+    $parsed=[Collections.Generic.HashSet[string]]::new([string[]]@($Read.records|ForEach-Object {$_.line}),[StringComparer]::Ordinal)
+    $codes=[Collections.Generic.HashSet[string]]::new([string[]]@($Read.codes),[StringComparer]::Ordinal)
+    $fields=@(@(foreach($line in @($Read.text -split "`r?`n")){
+        if($parsed.Contains($line) -and $line -match '^(\S+) [^{]+: (\{.*\})$'){
+            $Matches[1]
+            @(Get-JsonFields ($Matches[2]|ConvertFrom-Json))|Where-Object {-not $codes.Contains($_)}
+        } elseif($line){
+            $line
+            if($line -match ': (\{.*\})$'){try {Get-JsonFields ($Matches[1]|ConvertFrom-Json) -Names} catch {}}
+        }
+    })|ForEach-Object {Get-Words $_}) -join "`n"
+    return @(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$words=Get-Words $_;$words.Trim() -and $fields.IndexOf($words,[StringComparison]::OrdinalIgnoreCase) -ge 0})
 }
 
 function Assert-GovernorLogSafe($Read,[string[]]$Private){
     Assert ($Read.leftOut -eq 0 -and @($Read.records).Count -gt 0) 'Every governor log line parses in full as a known record'
-    $kinds=@($Read.records|ForEach-Object {$_.kind})
-    $filled=@(foreach($line in @($Read.text -split "`r?`n")){
-        if($line -match '^(\S+) ([^{]+): (\{.*\})$' -and (Test-Listed $kinds $Matches[2] -Exact)){
-            $stamp=$Matches[1];$json=$Matches[3]
-            try {$values=@(Get-JsonLeaves ($json|ConvertFrom-Json))} catch {$values=@($json)}
-            @($stamp)+@($values|Where-Object {-not (Test-Listed $Read.codes $_ -Exact)})
-        } else {$line}
-    })
-    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$value=$_;$value -and @($filled|Where-Object {(Test-HasText $_ $value) -or (Test-HasText $_ (ConvertTo-Json ([string]$value) -Compress).Trim('"'))}).Count -gt 0})
+    $found=@(Find-GovernorLogLeaks $Read $Private)
     Assert ($found.Count -eq 0) ('The governor log holds no path, file or rule name, PC name or profile'+$(if($found.Count -gt 0){': '+($found -join ', ')}))
 }
 

@@ -248,12 +248,13 @@ try
 #if GOVERNOR_TEST_HOOKS
         case "governor-log-read":
             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
-            var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path =>
+            var governorTexts = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path =>
             {
                 using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-                return GovernorLog.Records(reader.ReadToEnd());
+                return reader.ReadToEnd();
             }).ToArray();
-            data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
+            var governorReads = governorTexts.Select(GovernorLog.Records).ToArray();
+            data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut), text = string.Join("\n", governorTexts),
                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>(),
                 codes = Enum.GetNames<GovernorException>().Concat(Enum.GetNames<GovernorReason>()).Concat(Enum.GetNames<GovernorDoubt>()).Concat(Enum.GetNames<GovernorRecordKind>()).Concat(ProcessTarget.ControlNames).ToArray() };
             break;
