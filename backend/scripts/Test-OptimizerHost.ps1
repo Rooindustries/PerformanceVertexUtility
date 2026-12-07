@@ -99,6 +99,8 @@ function Get-HostHooks([string]$Directory){
 if($Scenario -eq 'RequestFiles'){
     $caseRoot=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-request-files-'+[Guid]::NewGuid().ToString('N'))
     $stdinOnly='Requests must be passed on standard input.'
+    $failed=[Collections.Generic.List[string]]::new()
+    function Assert([bool]$Condition,[string]$Message){if($Condition){Write-Output ('PASS '+$Message)}else{$failed.Add($Message);Write-Output ('FAIL '+$Message)}}
     $netNames=@(Get-ChildItem Env:|Where-Object {$_.Name -match '^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'}|ForEach-Object {[pscustomobject]@{name=$_.Name;value=$_.Value}})
     foreach($item in $netNames){Remove-Item -LiteralPath ('Env:\'+$item.name)}
     function Invoke-HostRaw([string]$Dll,[string]$HostAction,[string]$Argument,[string]$Body){
@@ -190,6 +192,7 @@ if($Scenario -eq 'RequestFiles'){
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
     }
     Assert (-not(Test-Path -LiteralPath $caseRoot)) 'The request file scenario removes its folder'
+    if($failed.Count -gt 0){throw ('These request file checks failed: '+($failed -join '; '))}
     return
 }
 function Core([string]$CoreAction,[object]$Fields){
