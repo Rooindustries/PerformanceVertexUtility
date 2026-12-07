@@ -1236,7 +1236,7 @@ static class LaunchProfileChecks
                 var crashStart = Task.Run(async () => { try { await App().StartGameSessionAsync(crashed); return (string?)null; } catch (Exception error) { return error.Message; } });
                 try
                 {
-                    await Until(() => Task.FromResult(File.Exists(Path.Combine(crashed.SessionRoot, "worker.lock"))), "The worker did not reach its start lock.");
+                    await Until(() => Task.FromResult(Process.GetProcessesByName("RooIndustries.SessionHost").Any(process => process.StartTime > crashedAt) && File.Exists(Path.Combine(crashed.SessionRoot, "worker.lock"))), "The worker did not reach its start lock.");
                     var workers = Process.GetProcessesByName("RooIndustries.SessionHost").Where(process => process.StartTime > crashedAt).ToArray();
                     Check(workers.Length == 1, "The start's worker is running");
                     workers[0].Kill(); workers[0].WaitForExit(10000);
@@ -1293,11 +1293,12 @@ static class LaunchProfileChecks
                 using var gateRelease = new ManualResetEventSlim();
                 var gateHolder = new Thread(() => { using var gate = ProcessPolicyStore.Gate(); gateHeld.Set(); gateRelease.Wait(); }) { IsBackground = true };
                 gateHolder.Start(); gateHeld.Wait();
+                var raceAt = DateTime.Now;
                 var raceStart = Task.Run(async () => { try { await App().StartGameSessionAsync(raceReview); return (string?)null; } catch (Exception error) { return error.Message; } });
                 ProtectedSessionStatus? raceStop = null;
                 try
                 {
-                    await Until(() => Task.FromResult(File.Exists(Path.Combine(raceReview.SessionRoot, "worker.lock"))), "The worker did not reach its start lock.");
+                    await Until(() => Task.FromResult(Process.GetProcessesByName("RooIndustries.SessionHost").Any(process => process.StartTime > raceAt) && File.Exists(Path.Combine(raceReview.SessionRoot, "worker.lock"))), "The worker did not reach its start lock.");
                     var pending = await App().ReadGameSessionAsync(raceReview.SessionRoot);
                     Check(pending.State is null && pending.HostRunning == true && !GameSessionDisplay.Restored(pending), "A worker waiting before it saves anything shows as still starting");
                     var stopping = Task.Run(() => App().StopGameSessionAsync(raceReview.SessionRoot));

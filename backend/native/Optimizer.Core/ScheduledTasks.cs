@@ -24,6 +24,7 @@ internal static class ScheduledTasks
             var state = Get(task, "State");
             if (!ended && (state is 2 or 4 || state is 3 && Get(task, "LastTaskResult") is 0x41303)) return true;
             if (!remove) return false;
+            ProtectedSessions.Step("deleting");
             try { Call(folder, "DeleteTask", name, 0); }
             catch (Exception error) when (error is COMException or UnauthorizedAccessException) { }
             return false;

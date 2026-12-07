@@ -28,6 +28,22 @@ function Remove-SessionTask([string]$Name){
         throw $removal
     }
 }
+function Lock-SessionWorker{
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while($true){
+        try{return Lock-RooIndustriesOperation (Join-Path $SessionRoot 'worker')}
+        catch [IO.IOException]{if(($_.Exception.GetBaseException().HResult -band 0xffff) -notin 32,33 -or $clock.Elapsed.TotalSeconds -ge 10){throw};Start-Sleep -Milliseconds 100}
+    }
+}
+function Remove-SessionStart([string[]]$Files=@()){
+    $lock=Lock-SessionWorker
+    try{Remove-SessionTask $taskName;foreach($file in $Files){Remove-RooIndustriesOperationJson $file}}finally{$lock.Dispose()}
+}
+function Remove-EndedSessionTask($Status){
+    if($Status.state){Remove-SessionTask $taskName;return}
+    $lock=Lock-SessionWorker
+    try{if(-not(Test-Path -LiteralPath (Join-Path $SessionRoot 'worker-request.json') -PathType Leaf)){Remove-SessionTask $taskName}}finally{$lock.Dispose()}
+}
 function Invoke-Core([string]$Operation,[hashtable]$Fields=@{}) {
     $request=@{schemaVersion=1;repoRoot=$repoRoot;confirm=[bool]$ConfirmApply}
     if($SessionRoot){$request.sessionRoot=$SessionRoot}
@@ -191,7 +207,8 @@ $description='Roo Industries protected game session | '+$owner+' | '+$SessionRoo
 $task=Find-RooIndustriesCompatibleTask $taskName ($script:RooIndustriesLegacyIdentity.gameTask+$suffix) $description ($script:RooIndustriesLegacyIdentity.gameDescription+$owner+' | '+$SessionRoot)
 if($task){$taskName=$task.TaskName;$description=$task.Description}
 if($Action -eq 'Start'){
-    if(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json') -PathType Leaf){throw 'This session already has recovery state. Stop/recover it, then create a new preview and session directory.'}
+    $recoveryState='This session already has recovery state. Stop/recover it, then create a new preview and session directory.'
+    if(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json') -PathType Leaf){throw $recoveryState}
     $workerExe=Join-Path $HostDirectory 'session\RooIndustries.SessionHost.exe'
     if(-not(Test-Path -LiteralPath $workerExe)){throw 'The app''s background session program is missing, so nothing was changed. Reinstall the app, then try again.'}
     $requestPath=Join-Path $SessionRoot 'worker-request.json'
@@ -203,10 +220,14 @@ if($Action -eq 'Start'){
     # was already there it removes just its request and the worker's error note once the worker gave up.
     $madeRoot=-not(Test-Path -LiteralPath $SessionRoot)
     [IO.Directory]::CreateDirectory($SessionRoot)|Out-Null
+    $lock=Lock-SessionWorker
+    if(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json') -PathType Leaf){$lock.Dispose();throw $recoveryState}
     try{
         # The sign-in task exists before the request does: session status reads a request whose task is gone as a start that ended.
-        Register-ScheduledTask -TaskName $taskName -Description $description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $owner) -Force|Out-Null
-        Write-RooIndustriesOperationJson @{schemaVersion=1;startId=$startId;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true} $requestPath
+        try{
+            Register-ScheduledTask -TaskName $taskName -Description $description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $owner) -Force|Out-Null
+            Write-RooIndustriesOperationJson @{schemaVersion=1;startId=$startId;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true} $requestPath
+        }finally{$lock.Dispose()}
         Start-ScheduledTask -TaskName $taskName
     }catch{
         $reason=$_.Exception.Message
@@ -217,7 +238,7 @@ if($Action -eq 'Start'){
             $written=Test-Path -LiteralPath $requestPath -PathType Leaf
             $cancelled=-not $written -or (Invoke-Core 'protected-session-cancel').cancelled
             if($cancelled){
-                Remove-SessionTask $taskName
+                Remove-SessionStart
                 if(-not $written -and $madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}
             }
         }catch{throw ('Session startup failed: '+$reason+' Its unused session files could not be removed: '+$_.Exception.Message)}
@@ -241,8 +262,8 @@ if($Action -eq 'Start'){
                 while((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Running' -and $wait.Elapsed.TotalSeconds -lt 15){Start-Sleep -Milliseconds 200}
                 if(-not(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json') -PathType Leaf)){
                     try{
-                        Remove-SessionTask $taskName
-                        foreach($file in $requestPath,$failurePath){Remove-RooIndustriesOperationJson $file};if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}
+                        Remove-SessionStart $requestPath,$failurePath
+                        if($madeRoot){Remove-Item -LiteralPath $SessionRoot -Recurse -Force}
                     }
                     catch{throw ('Session startup failed: '+$(if($failure){$failure.error}else{$noReason})+' Its unused session files could not be removed: '+$_.Exception.Message)}
                 }
@@ -254,7 +275,7 @@ if($Action -eq 'Start'){
         Start-Sleep -Milliseconds 200
     }while($clock.Elapsed.TotalSeconds -lt 35)
     if($status.hostRunning -ne $true -or $status.state.status -notin @('armed','active','partial')){
-        if(-not $status.state -and (Invoke-Core 'protected-session-cancel').cancelled){Remove-SessionTask $taskName}
+        if(-not $status.state -and (Invoke-Core 'protected-session-cancel').cancelled){Remove-SessionStart}
         throw 'Session startup was not verified; inspect its retained recovery state.'
     }
 }
@@ -272,12 +293,12 @@ if($Action -eq 'Stop'){
     do {$status=Invoke-Core 'protected-session-status';if($status.hostRunning -eq $false){break};Start-Sleep -Milliseconds 200}while($clock.Elapsed.TotalSeconds -lt 30)
     if($status.hostRunning -ne $false){throw 'Worker shutdown is not verified; recovery state was retained.'}
     if($status.state -and -not(Test-Restored $status)){Invoke-Core 'protected-session-recover' @{operationId=$status.state.preview.operationId;acceptEarlierVersion=[bool]$AcceptEarlierVersion}|Out-Null}
-    if($task -and (Test-Restored (Invoke-Core 'protected-session-status'))){Remove-SessionTask $taskName}
+    if($task -and (Test-Restored ($status=Invoke-Core 'protected-session-status'))){Remove-EndedSessionTask $status}
 }
 if($Action -eq 'Recover'){
     $status=Invoke-Core 'protected-session-status'
     if(-not $status.state -and $status.hostRunning -and -not(Invoke-Core 'protected-session-cancel').cancelled){throw 'The session is still starting. Stop it instead, or try again in a moment.'}
     if($status.state){Invoke-Core 'protected-session-recover' @{operationId=$status.state.preview.operationId;acceptEarlierVersion=[bool]$AcceptEarlierVersion}|Out-Null}
-    if($task -and (Test-Restored (Invoke-Core 'protected-session-status'))){Remove-SessionTask $taskName}
+    if($task -and (Test-Restored ($status=Invoke-Core 'protected-session-status'))){Remove-EndedSessionTask $status}
 }
 @{schemaVersion=1;status='completed';data=@{sessionRoot=$SessionRoot;taskName=$taskName;worker=(Invoke-Core 'protected-session-status')}}|ConvertTo-Json -Depth 40
