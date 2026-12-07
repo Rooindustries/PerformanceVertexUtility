@@ -141,6 +141,7 @@ public sealed class ProtectedSessions
         {
             using var folder = OperationsFolder.LeaseContaining(root);
             using var lease = RecoveryLease(Path.Combine(Path.GetFullPath(root), "worker"));
+            Step("removal");
             ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
@@ -311,7 +312,7 @@ public sealed class ProtectedSessions
         cancellation.ThrowIfCancellationRequested();
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
         root = Path.GetFullPath(root); previewPath = Path.GetFullPath(previewPath);
-        using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
+        using var lease = RecoveryLease(Path.Combine(root, "worker"), StatePath(root));
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
         var known = request is not null || StartNamed(RequestPath(root), out start);
@@ -934,13 +935,13 @@ public sealed class ProtectedSessions
         try { return OperationFiles.Lock(path); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return null; }
     }
-    private static FileStream RecoveryLease(string path)
+    private static FileStream RecoveryLease(string path, string? saved = null)
     {
         var timer = Stopwatch.StartNew();
         while (true)
         {
             try { return OperationFiles.Lock(path); }
-            catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && timer.Elapsed < TimeSpan.FromSeconds(10)) { Thread.Sleep(100); }
+            catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && timer.Elapsed < TimeSpan.FromSeconds(10) && !File.Exists(saved)) { Step("waiting"); Thread.Sleep(100); }
         }
     }
     private void Save(string root, ProtectedSessionState state)
