@@ -88,6 +88,32 @@ function Test-ScenarioClaimsUnreadableSessionFile {
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'After the file is released and the session undone the same save succeeds'
 }
 
+function Test-ScenarioClaimsBusySessionFile {
+    $path=Copy-Probe 'ClaimsBusy.exe'
+    $repo=New-ClaimsRepo
+    $files=New-ClaimsSessionFiles $repo 'game-tune-sessions' 'game-tune-claims-busy' (New-ClaimsSession 'game-tune-claims-busy' 'completed' $false) $null
+    $rule=New-Rule $path @{cpuPriority='High'}
+    $held=Hold-File $files.session 0
+    $script:cleanups.Add({$held.stream.Dispose()}.GetNewClosure())
+    $text=$null
+    try {Save-ClaimsRule $rule $script:policyRoot $repo|Out-Null} catch {$text=$_.Exception.Message}
+    $held.stream.Dispose()
+    Note 'refusal while the session file stays busy' $text
+    Assert ($null -ne $text -and $text.IndexOf($files.session,[StringComparison]::OrdinalIgnoreCase) -ge 0 -and $text -notlike '*Run setup again*') 'While another program keeps the session file busy, the refusal names that file and does not ask to run setup again'
+    if(-not ('RooIndustriesScenarioRelease' -as [type])){Add-Type -TypeDefinition 'public static class RooIndustriesScenarioRelease { public static System.Threading.Tasks.Task After(System.IDisposable item, int milliseconds) { return System.Threading.Tasks.Task.Delay(milliseconds).ContinueWith(done => item.Dispose()); } }'}
+    $held=Hold-File $files.session 0
+    $script:cleanups.Add({$held.stream.Dispose()}.GetNewClosure())
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $release=[RooIndustriesScenarioRelease]::After($held.stream,800)
+    $text=$null
+    try {Save-ClaimsRule $rule $script:policyRoot $repo|Out-Null} catch {$text=$_.Exception.Message}
+    $saved=$clock.ElapsedMilliseconds
+    $release.Wait()
+    Note 'save while the holder lets go after 800 ms' @{savedMs=$saved;refusal=$text}
+    Assert ($null -eq $text -and $saved -ge 800) 'A CPU priority rule saves when the holder lets go of the session file inside the one second read retry'
+    Remove-ClaimsRule $rule
+}
+
 function Test-ScenarioClaimsDamagedBackupFile {
     $name='ClaimsDamagedBackup.exe'
     $path=Copy-Probe $name
