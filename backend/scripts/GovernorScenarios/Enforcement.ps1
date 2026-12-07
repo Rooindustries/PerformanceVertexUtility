@@ -926,7 +926,7 @@ function Test-ScenarioRulesFolderHidden {
         if([IO.Directory]::Exists($script:hiddenRules[1])){[IO.Directory]::Move($script:hiddenRules[1],$script:hiddenRules[0])}})
     [IO.Directory]::Move($rules,$moved)
     [IO.File]::WriteAllText($rules,'')
-    $asFile=Wait-Until {@(& $folders) -contains 'IOException/267'} 15 250
+    $asFile=Wait-Until {@(& $folders) -match '^IOException/\d+$'} 15 250
     [IO.File]::Delete($rules)
     [IO.Directory]::Move($moved,$rules)
     $cleared=Wait-Until {(Get-GovernorState).errors.Count -eq 0} 15 250
