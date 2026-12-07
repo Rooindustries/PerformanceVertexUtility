@@ -6,8 +6,10 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $probe=Join-Path $Source 'tools\validation\ClientBoundary\bin\review2-probe'
 & $dotnet publish (Join-Path $Source 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false -o $probe *> (Join-Path $OutRoot 'client-probe-build.log')
 if($LASTEXITCODE){throw 'Review2 client service probe build failed'}
-$copy=Join-Path $OutRoot 'timer-app'
-Copy-Item -LiteralPath $Stage -Destination $copy -Recurse
+. (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
+. (Join-Path $Source 'tools\scripts\Release.Checks.ps1')
+$copy=New-RooIndustriesProtectedFixtureRoot
+Get-ChildItem -LiteralPath $Stage -Force|Copy-Item -Destination $copy -Recurse
 $fixtureSource=Join-Path $OutRoot 'timer-source'
 foreach($file in Get-ChildItem (Join-Path $Source 'backend\native') -File -Recurse){
  $relative=$file.FullName.Substring($Source.Length).TrimStart('\')
@@ -24,4 +26,7 @@ $replacement='    public static TweakControlRead Read(ControlAddress address) { 
 & $dotnet build (Join-Path $fixtureSource 'backend\native\Optimizer.Core\Optimizer.Core.csproj') -c Release -p:RooIndustriesRelease=true -p:UseSharedCompilation=false -o (Join-Path $OutRoot 'timer-core') *> (Join-Path $OutRoot 'timer-core-build.log')
 if($LASTEXITCODE){throw 'Timer fixture Core build failed'}
 Copy-Item (Join-Path $OutRoot 'timer-core\Optimizer.Core.dll') (Join-Path $copy 'app\Optimizer.Core.dll') -Force
-@{clientProbe=(Join-Path $probe 'ClientBoundary.exe');timerApp=(Join-Path $copy 'app\RooIndustries.OptimizationSuite.App.exe');coreHookOnly=$true;timerFaultSource=$timerPath;timerFaultSha256=(Get-FileHash $timerPath).Hash;stage=$Stage}|ConvertTo-Json|Set-Content (Join-Path $OutRoot 'fixtures.json')
+$coreSha256=(Get-FileHash -LiteralPath (Join-Path $copy 'app\Optimizer.Core.dll') -Algorithm SHA256).Hash
+Write-ReleaseFileManifest (Join-Path $copy 'app') 'RooIndustries.OptimizationSuite.App'
+if(@([IO.File]::ReadAllLines((Join-Path $copy 'app\release-files.sha256'))|Where-Object {$_ -ceq ($coreSha256+' Optimizer.Core.dll')}).Count -ne 1){throw 'The timer fixture app list does not name the replaced Core'}
+@{clientProbe=(Join-Path $probe 'ClientBoundary.exe');timerAppRoot=$copy;timerCoreSha256=$coreSha256;timerApp=(Join-Path $copy 'app\RooIndustries.OptimizationSuite.App.exe');coreHookOnly=$true;timerFaultSource=$timerPath;timerFaultSha256=(Get-FileHash $timerPath).Hash;stage=$Stage}|ConvertTo-Json|Set-Content (Join-Path $OutRoot 'fixtures.json')
