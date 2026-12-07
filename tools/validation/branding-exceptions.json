@@ -116,6 +116,7 @@
         "tools/validation/Governor/Test-PolicyPermissionProbe.ps1",
         "tools/validation/Governor/Test-SetupTempAclContract.ps1",
         "tools/validation/ProtectedSessions/Test-FixtureCleanup.ps1",
+        "tools/validation/ProtectedSessions/Test-StartCleanupOrders.ps1",
         "tools/validation/Release/Test-ProtectedFixtureRegistry.ps1",
         "tools/validation/Release/Test-RecoveryLongPaths.ps1",
         "tools/validation/Release/Test-RecoveryTaskDiscovery.ps1",
