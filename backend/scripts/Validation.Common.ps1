@@ -179,3 +179,47 @@ foreach($folder in @($plan.folders)){
     $started=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$line}
     if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
+
+function New-RooIndustriesAdminCanary([string]$Path) {
+    New-Item -ItemType Directory -Path $Path -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $Path 'keep.txt'), 'canary')
+    icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be limited to administrators: ' + $Path) }
+}
+
+function Test-RooIndustriesAdminCanary([string]$Path) {
+    $file = Join-Path $Path 'keep.txt'
+    return ([IO.File]::Exists($file) -and [IO.File]::ReadAllText($file) -eq 'canary')
+}
+
+function New-RooIndustriesJunction([string]$Path, [string]$Target) {
+    New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
+    cmd.exe /d /c ('mklink /J "' + $Path + '" "' + $Target + '"') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('The fixture link could not be made: ' + $Path) }
+}
+
+function New-RooIndustriesWalledLink([string]$Wall, [string]$Target) {
+    $link = Join-Path $Wall 'linked'
+    New-RooIndustriesJunction $link $Target
+    icacls.exe $link /deny '*S-1-5-32-544:(RA)' /L | Out-Null
+    $denied = $LASTEXITCODE
+    icacls.exe $Wall /deny '*S-1-5-32-544:(RD)' | Out-Null
+    if ($denied -ne 0 -or $LASTEXITCODE -ne 0) { throw ('The fixture link could not be hidden from administrators: ' + $link) }
+    return $link
+}
+
+function Remove-RooIndustriesFixtureLinks([string]$Root) {
+    if (-not [IO.Directory]::Exists($Root)) { return }
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($Root)
+    while ($pending.Count -gt 0) {
+        $folder = $pending.Pop()
+        icacls.exe $folder /remove:d '*S-1-5-32-544' | Out-Null
+        foreach ($child in ([IO.DirectoryInfo]$folder).GetDirectories()) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                icacls.exe $child.FullName /remove:d '*S-1-5-32-544' /L | Out-Null
+                cmd.exe /d /c ('rmdir "' + $child.FullName + '"') | Out-Null
+            } else { $pending.Push($child.FullName) }
+        }
+    }
+}

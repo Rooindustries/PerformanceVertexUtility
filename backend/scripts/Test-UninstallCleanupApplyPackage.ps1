@@ -339,6 +339,15 @@ try {
         $result=Read-Result (& $applyScript @a)
         Assert ($result.status -eq 'blocked' -and $result.dryRun -and (Test-Path $case.targets[0]) -and (Test-Path $case.targets[1]) -and -not (Test-Path $a.RollbackManifestPath)) "Invalid $scenario input cannot delete or create recovery state"
     }
+    $case=New-Case 'linked-leftover'; $a=$case.args
+    $canary=Join-Path $tempRoot 'canary'; New-RooIndustriesAdminCanary $canary
+    try {
+        $linked=Join-Path (New-RooIndustriesWalledLink (Join-Path $case.root 'walled') $canary) 'keep.txt'
+        $case.manifest.items += @{itemId='linked'; type='file'; target=$linked; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $linked); Refresh-Hashes $case
+        $result=Read-Result (& $applyScript @a)
+        Assert (Test-RooIndustriesAdminCanary $canary) 'A leftover under a link the check cannot read never reaches the link target'
+        Assert ($result.status -eq 'success' -and $result.summary.deletedCount -eq 2 -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $linked -and $result.skipped[0].reason -like '*link*' -and -not (Test-Path -LiteralPath $case.targets[0])) 'That leftover is named as left in place and the other leftovers are removed'
+    } finally { Remove-RooIndustriesFixtureLinks $case.root }
     $case=New-Case 'success'; $a=$case.args
     $case.official.commands[0].reviewRequired=$true; Refresh-Hashes $case; $a.ManualReviewApproved=$true
     $result=Read-Result (& $applyScript @a)

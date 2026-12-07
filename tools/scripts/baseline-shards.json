@@ -25,6 +25,7 @@
     "Test-DataRootMarkerPaths.ps1": 1,
     "Test-DriversGpuToolsCapabilities.ps1": 5,
     "Test-EarlierVersionGate.ps1": 5,
+    "Test-ElevatedDeleteNoReparse.ps1": 30,
     "Test-FirmwareWorkflow.ps1": 31,
     "Test-FixtureRegistryOwnership.ps1": 145,
     "Test-GameTuneRecovery.ps1": 230,

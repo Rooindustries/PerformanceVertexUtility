@@ -1,3 +1,4 @@
+#if GOVERNOR_TEST_HOOKS
 using System.Security.AccessControl;
 using System.Security.Principal;
 using RooIndustries.Optimizer;
@@ -117,3 +118,4 @@ static class TreeDeleteChecks
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return true; }
     }
 }
+#endif
