@@ -176,6 +176,7 @@ function Remove-ScenarioTree([string]$Path){
 function Enter-Scenario([string]$Name){
     $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
     $script:scenarioRoot=Join-Path $work ($Name+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
+    $script:installRoot=Join-Path $installs (Split-Path $script:scenarioRoot -Leaf)
     $script:policyParent=Join-Path $script:scenarioRoot 'data'
     $script:policyRoot=Join-Path $script:policyParent 'process-rules'
     $script:probes=New-Object System.Collections.Generic.List[object]
@@ -201,7 +202,7 @@ function Exit-Scenario {
     foreach($task in $script:tasks){if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $task -Confirm:$false}}
     foreach($probe in $script:probes){try {if(-not $probe.HasExited){$probe.Kill()};$probe.WaitForExit(10000)|Out-Null;$probe.Dispose()} catch {}}
     $markerPrefix=[IO.Path]::GetFullPath($script:scenarioRoot).TrimEnd('\').ToUpperInvariant()+'\'
-    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {Test-HasText $_.CommandLine $script:scenarioRoot})){
+    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {(Test-HasText $_.CommandLine $script:scenarioRoot) -or (Test-HasText $_.CommandLine $script:installRoot)})){
         $owned=$null
         try {
             try {$owned=Get-Process -Id $process.ProcessId -ErrorAction Stop}
@@ -215,10 +216,12 @@ function Exit-Scenario {
     Start-Sleep -Milliseconds 500
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
-        try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}
+    foreach($folder in $script:scenarioRoot,$script:installRoot){
+        for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $folder);$attempt++){
+            try {Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $folder;Start-Sleep -Milliseconds 500}
+        }
+        if(Test-Path -LiteralPath $folder){$problems.Add('The scenario folder could not be removed: '+$folder)}
     }
-    if(Test-Path -LiteralPath $script:scenarioRoot){$problems.Add('The scenario folder could not be removed: '+$script:scenarioRoot)}
     if($problems.Count -gt 0){throw ($problems -join '; ')}
 }
 

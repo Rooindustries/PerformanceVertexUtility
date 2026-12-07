@@ -25,7 +25,7 @@ function Invoke-ClaimsApplyOnce([Diagnostics.Process]$Process,[hashtable]$Contro
 function Restore-ClaimsApplyOnce([string]$Journal,[string]$Folder=$script:policyRoot){return (Core 'process-restore' @{journalPath=$Journal} $Folder).status}
 
 function New-ClaimsRepo {
-    $root=Join-Path $script:scenarioRoot 'repo'
+    $root=$script:installRoot
     $profiles=Join-Path $root 'backend\profiles'
     [IO.Directory]::CreateDirectory($profiles)|Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $root 'backend\state'))|Out-Null

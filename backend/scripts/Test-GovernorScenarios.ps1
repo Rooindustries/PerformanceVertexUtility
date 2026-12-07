@@ -33,6 +33,7 @@ $scriptsRoot=$PSScriptRoot
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $work=Join-Path (Get-RooIndustriesLocalAppData) ('rgs-'+[Guid]::NewGuid().ToString('N').Substring(0,16))
+$installs=Join-Path $env:ProgramFiles (Split-Path $work -Leaf)
 [IO.Directory]::CreateDirectory($work)|Out-Null
 $workAcl=[Security.AccessControl.DirectorySecurity]::new()
 $workAcl.SetAccessRuleProtection($true,$false)
@@ -80,8 +81,10 @@ try {
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))}
     foreach($task in @(Get-ScheduledTask -TaskName 'Roo Industries Protected Session *' -ErrorAction SilentlyContinue|Where-Object {@($_.Actions|Where-Object {([string]$_.Execute).StartsWith($work,[StringComparison]::OrdinalIgnoreCase)}).Count -gt 0})){Unregister-ScheduledTask -TaskName $task.TaskName -Confirm:$false -ErrorAction SilentlyContinue}
-    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
-    if(Test-Path -LiteralPath $work){Remove-ScenarioTree $work}
+    foreach($folder in $work,$installs){
+        if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
+        if(Test-Path -LiteralPath $folder){Remove-ScenarioTree $folder}
+    }
 }
 Write-Output ('SUMMARY '+($selected.Count-$failed)+' of '+$selected.Count+' scenarios passed')
 if($failed -gt 0){exit 1}
