@@ -21,7 +21,7 @@ $ResultsRoot = (Resolve-Path -LiteralPath $ResultsRoot).ProviderPath
 $invocation = [Guid]::NewGuid().ToString('N')
 function Get-ValidationTempPaths {
     $paths = @()
-    foreach ($root in @(@([IO.Path]::GetTempPath(), (Get-RooIndustriesHelperTemp)) | Where-Object { $_ })) {
+    foreach ($root in @([IO.Path]::GetTempPath(), (Get-RooIndustriesHelperTemp) | Where-Object { $_ })) {
         foreach ($pattern in @('roo-industries-*','RooIndustriesBackend*','RooIndustriesNvidia*','RooIndustriesStutter*')) {
             $paths += @(Get-ChildItem -LiteralPath $root -Filter $pattern -Force -ErrorAction Stop | Select-Object -ExpandProperty FullName)
         }
