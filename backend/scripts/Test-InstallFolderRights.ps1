@@ -412,7 +412,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     $record=Join-Path $Old 'backend\state\game-tune-sessions\old-session.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
     $data=Get-RooIndustriesLocalDataRoot
-    $kept=@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"})
+    $dataBefore=@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"})
     if($Mode -ne 'wizard'){
         $oldApp=Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe'
         Copy-Item -LiteralPath $windowMarker -Destination $oldApp -Force
@@ -436,7 +436,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
         Check ($open.WaitForExit(10000) -and $run.log -notlike '*Closed the app running without a window*' -and $new.Count -eq $started.Count -and $new.Count -eq $expected) ('The '+$Mode+' upgrade closes the old app that was open in '+$Label+' and starts only the new one') ([string]$open.HasExited+' '+($started -join '; '))
     }
     Check ($run.log -like ('*Setup dropped '+$record+' unread*') -and -not (Test-Path -LiteralPath (Join-Path $default 'backend\state\game-tune-sessions'))) ('The '+$Mode+' upgrade drops the old session records of the install '+$Label+' and names them') (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
-    $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -and $_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
+    $changed=@(Compare-Object $dataBefore (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
     Check ($changed.Count -eq 0) ('The '+$Mode+' upgrade of an install '+$Label+' leaves the data folder as it was apart from files the app regenerates') ($changed -join '; ')
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.1') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
     Check ($run.log -like '*Suspended 2 governor tasks*') ('The '+$Mode+' upgrade suspends the governors of both Windows users in the old folder '+$Label) (Governor-Lines $run)
@@ -454,7 +454,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     $uninstall=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
     Check ($uninstall.UninstallString -like ('"'+$default+'\unins*.exe"*') -and $uninstall.QuietUninstallString -like ('"'+$default+'\unins*.exe"*') -and (Test-Path -LiteralPath (Join-Path $Old 'unins000.exe')) -eq ($run.log -like ('*The old uninstaller '+$Old+'\unins000.exe stays*'))) ('The '+$Mode+' upgrade from '+$Label+' points the uninstall entry only at the new folder and logs the old uninstaller') ($uninstall.UninstallString+' | '+$uninstall.QuietUninstallString)
     Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
-    Check $(if($Deletable){-not (Test-Path -LiteralPath $Old)}else{(Test-Path -LiteralPath $Old) -and (Get-Acl -LiteralPath $Old).Sddl -ceq $acl -and (Snapshot $Old) -ceq $before -and $run.log -like $(if($Kept){'*Kept '+$Old+', because '+$Kept+'*'}else{'*Left '+$Old+' in place*'})}) ('The '+$Mode+' upgrade deletes the old folder '+$Label+' only as far as it can without administrator rights') (($run.log -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*without administrator rights*'}) -join ' ')
+    Check $(if($Deletable){-not (Test-Path -LiteralPath $Old)}else{(Test-Path -LiteralPath $Old) -and (Get-Acl -LiteralPath $Old).Sddl -ceq $acl -and (Snapshot $Old) -ceq $before -and $run.log -like $(if($Kept){'*Kept '+$Old+', because '+$Kept+'*'}else{'*Left '+$Old+' in place*'})}) ('The '+$Mode+' upgrade deletes the old folder '+$Label+' only as far as it can without administrator rights') (($run.log -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*without administrator rights*' -or $_ -like '*Kept *'}) -join ' ')
     Check ($Dir -ieq $Old -or -not (Test-Path -LiteralPath $Dir)) ('The folder passed on the command line does not redirect the move from '+$Label) $Dir
     Assert-Admin $default ('Moved install '+$Label)
     Unregister-ScheduledTask -TaskName $protected -Confirm:$false
@@ -935,12 +935,6 @@ try {
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.log -like '*Setup did not finish the move*' -and $run.log -like ('*Task '+$task+' still starts a program from '+$refused+'*') -and $now.State -eq 'Disabled' -and @($now.Actions)[0].Arguments -like ('*'+$refused+'\*') -and @(Worker-Of $default).Count -eq 0 -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -ieq $refused) 'A move whose task replacement fails partway leaves the old task disabled at the old folder and does not finish' (Governor-Lines $run)
     Check ((Test-Path -LiteralPath (Join-Path $refused 'unins000.exe')) -and (Test-Path -LiteralPath (Join-Path $refused 'backend\planted.ps1')) -and $run.log -notlike ('*Deleted '+$refused+'*') -and $run.log -notlike ('*Left '+$refused+'*')) 'A move that did not finish deletes nothing from the old folder' (($run.log -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*administrator rights*' -or $_ -like '*Kept *'}) -join ' ')
-    $group=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Performance Vertex Utility'
-    $log=Join-Path $work 'leftover-uninstall.log'
-    Uninstall $refused $log
-    $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-    $entry=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1' -ErrorAction SilentlyContinue
-    Check ((Read-Log $log) -like ('*Uninstall changed nothing, because it ran from '+$refused+' and the registered install folder is '+$default+'.*') -and $now.State -eq 'Disabled' -and (Test-Path -LiteralPath $group) -and $entry.UninstallString -like ('"'+$default+'\unins*.exe"*') -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -ieq $refused -and (Test-Path -LiteralPath (Join-Path $refused 'backend\planted.ps1'))) 'The old uninstaller left in the folder the install moved from changes nothing of the moved install' (Read-Log $log)
     $run=Install $govSetup $default 'refused-replace'
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup replaces the tasks that still start programs from '+$refused+'*') -and $now.State -ne 'Disabled' -and @($now.Actions)[0].Arguments -like ('*"'+$default+'\backend\scripts\*') -and @($now.Actions)[0].Arguments -notlike ('*'+$refused+'\*') -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'A retry after a failed task replacement replaces the old task from the new folder and finishes the move' ([string]$run.exit+' '+(Governor-Lines $run))
@@ -948,6 +942,20 @@ try {
     $log=Join-Path $work 'refused-uninstall.log'
     Uninstall $default $log
     Check (@(Worker-Of $default).Count -eq 0) 'Uninstalling the moved install stops the governor it started from the new folder' (Governor-Lines ([pscustomobject]@{log=(Read-Log $log)}))
+    if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+    $leftover=Join-Path $parent 'leftover'
+    $run=Install $govSetup $leftover 'leftover-install'
+    if($run.exit -ne 0){throw ('The install for the leftover uninstaller failed: '+$run.exit)}
+    Grant $leftover 'S-1-5-32-545' 'Modify'
+    $run=Install $govSetup $leftover 'leftover-move'
+    $task=Register-Governor $default
+    $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
+    $group=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Performance Vertex Utility'
+    $log=Join-Path $work 'leftover-uninstall.log'
+    Uninstall $leftover $log
+    $entry=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1' -ErrorAction SilentlyContinue
+    Check ((Read-Log $log) -like ('*Uninstall changed nothing, because it ran from '+$leftover+' and the registered install folder is '+$default+'.*') -and (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $group) -and $entry.UninstallString -like ('"'+$default+'\unins*.exe"*') -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -eq $moved -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt'))) 'The old uninstaller left in the folder the install moved from changes nothing of the moved install' (Read-Log $log)
+    Uninstall $default
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $unfinished=Join-Path $parent 'unfinished'
     Open-Folder $unfinished
