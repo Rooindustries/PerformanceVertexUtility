@@ -16,6 +16,7 @@ try {
         return
     }
     $request=(Read-RooIndustriesOperationJson $RequestPath).data
+    Open-RooIndustriesReport ([string]$request.outputPath) -Protected $(if($Feature -eq 'BulkUninstall' -and $Action -ne 'Preview'){Get-RooIndustriesQueueControls ([string]$request.journalPath)})
     if($request.schemaVersion -ne 1){throw 'Optimizer request schemaVersion must be 1.'}
     foreach($name in @('resetDefault','quiet','manualReviewApproved','allowFixtureExecution')) {
         $property=$request.PSObject.Properties[$name]

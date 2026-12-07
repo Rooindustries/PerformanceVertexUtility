@@ -54,6 +54,21 @@ try {
     [IO.File]::WriteAllText($request,(@{schemaVersion=1;targetProcessId=$PID;resetDefault=$true;outputPath=$cpu}|ConvertTo-Json -Compress))
     $routed=Invoke-Outer 'Invoke-OptimizerRequest.ps1' ('-Feature CpuSets -Action Preview -RequestPath "'+$request+'"')
     Assert (Test-OuterRefused $routed $cpu) 'The request dispatcher refuses an existing CPU Set preview path with one stdout diagnostic and a nonzero exit, keeping it byte for byte'
+    $dispatcher=Join-Path $PSScriptRoot 'Invoke-OptimizerRequest.ps1'
+    $childLine=(Select-String -LiteralPath $dispatcher -SimpleMatch '$scriptName) @args').LineNumber
+    foreach($handoff in @(
+        @{feature='CpuSets';action='Preview';fields=@{targetProcessId=$PID;resetDefault=$true}},
+        @{feature='BulkUninstall';action='Preview';fields=@{appIds=@('registry:roo-industries-missing');inventoryPath=(Join-Path $root 'missing-inventory.json')}},
+        @{feature='BulkUninstall';action='Apply';fields=@{inputPath=(Join-Path $root 'missing-plan.json');reviewSha256=('0'*64);journalPath=(Join-Path $root 'handoff-journal.json')}})){
+        $taken=New-Earlier ('handoff-'+$handoff.feature+'-'+$handoff.action+'.json');$aside=$taken+'.moved'
+        $handoff.fields.schemaVersion=1;$handoff.fields.outputPath=$taken
+        $handoffRequest=Join-Path $root 'handoff-request.json'
+        [IO.File]::WriteAllText($handoffRequest,($handoff.fields|ConvertTo-Json -Compress))
+        $moving=Set-PSBreakpoint -Script $dispatcher -Line $childLine -Action {if(Test-Path -LiteralPath $taken){Move-Item -LiteralPath $taken -Destination $aside}}
+        try {$handed=Read-Result (& $dispatcher -Feature $handoff.feature -Action $handoff.action -RequestPath $handoffRequest 2>&1)}finally{Remove-PSBreakpoint $moving}
+        $kept=if(Test-Path -LiteralPath $aside){-not(Test-Path -LiteralPath $taken) -and [IO.File]::ReadAllText($aside) -ceq ('earlier '+(Split-Path $taken -Leaf))}else{Test-Refused $handed $taken}
+        Assert ($LASTEXITCODE -ne 0 -and @($handed.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and $kept) ('The request dispatcher refuses an existing '+$handoff.feature+' '+$handoff.action+' report path before it hands the request on, so moving the file away before the handoff leaves no new report there')
+    }
     $probe=New-Earlier 'probe.json'
     $probed=Invoke-Outer 'Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1' ('-NvpiExecutablePath "'+(Join-Path $root 'missing-nvpi.exe')+'" -ExportPath "'+(Join-Path $root 'probe-export.nip')+'" -OutputPath "'+$probe+'"')
     Assert (Test-OuterRefused $probed $probe) 'The elevated NVIDIA probe refuses an existing output path with one stdout diagnostic and a nonzero exit, keeping it byte for byte'

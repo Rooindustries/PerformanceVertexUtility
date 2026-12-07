@@ -217,6 +217,25 @@ try {
         Add-Pass 'An explicit replacement export cannot let refusal output overwrite the original manifest export'
     } else { Add-Failure 'An explicit replacement export must not let refusal output overwrite the original manifest export' }
 
+    $absentExportPath = Join-Path $tempRoot 'absent-export.nip'
+    $absentManifestPath = Join-Path $tempRoot 'absent-export-rollback.json'
+    $absentManifest = [IO.File]::ReadAllText($rollbackPath) | ConvertFrom-Json
+    $absentManifest.exportPath = $absentExportPath
+    [IO.File]::WriteAllText($absentManifestPath, ($absentManifest | ConvertTo-Json -Depth 16))
+    New-PSDrive -Name ReviewNvidia -PSProvider FileSystem -Root $tempRoot | Out-Null
+    try {
+        foreach ($aliasCase in @(@{ name = 'present'; manifest = $rollbackPath; export = $exportPath }, @{ name = 'absent'; manifest = $absentManifestPath; export = $absentExportPath })) {
+            $aliasOutput = 'ReviewNvidia:\' + (Split-Path $aliasCase.export -Leaf)
+            $aliasCollision = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $aliasCase.manifest -OutputPath $aliasOutput)
+            $exportKept = if ($aliasCase.name -eq 'present') { (Get-FileHash -LiteralPath $exportPath -Algorithm SHA256).Hash -eq $exportHashBeforeCollision } else { -not (Test-Path -LiteralPath $absentExportPath) }
+            $evidence.cases['output-inherited-export-drive-alias-' + $aliasCase.name] = $aliasCollision
+            if ($aliasCollision.status -eq 'failed' -and @($aliasCollision.errors).Count -eq 1 -and
+                $aliasCollision.errors[0].message -eq 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' -and $exportKept) {
+                Add-Pass ('An output path naming the inherited export through a drive alias is refused like its full path, export ' + $aliasCase.name)
+            } else { Add-Failure ('An output path naming the inherited export through a drive alias must be refused like its full path, export ' + $aliasCase.name) }
+        }
+    } finally { Remove-PSDrive ReviewNvidia }
+
     $hardLinkOutputPath = Join-Path $tempRoot 'manifest-output-hardlink.json'
     $manifestHashBeforeHardLink = (Get-FileHash -LiteralPath $rollbackPath -Algorithm SHA256).Hash
     $hardLinkCreated = $false

@@ -176,7 +176,6 @@ if($Scenario -eq 'RequestFiles'){
         [IO.File]::WriteAllText($occupied,'earlier report')
         $owned=Join-Path $caseRoot 'owned-file.txt'
         [IO.File]::WriteAllText($owned,'fixture')
-        $target=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru
         $leftover=[IO.Directory]::CreateDirectory((Join-Path $caseRoot 'removed-app')).FullName
         [IO.File]::WriteAllText((Join-Path $leftover 'left.txt'),'left behind')
         $owner=Get-RooIndustriesOperationOwner
@@ -192,6 +191,7 @@ if($Scenario -eq 'RequestFiles'){
         $leftItem=@(($scanned.text|ConvertFrom-Json).data.candidates|Where-Object {$_.target -eq $leftover})
         Assert ($scanned.exit -eq 0 -and $leftItem.Count -eq 1) ('A release helper scans the leftovers of an app its queue found already absent '+$scanned.message)
         $cleanupOperation=@{previewPath=(Join-Path $caseRoot 'fresh-cleanup-preview.json');reviewHash=('0'*64);journalPath=(Join-Path $caseRoot 'cleanup-journal.json')}
+        $target=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru
         try {
             foreach($route in @(
                 @{name='process-preview';fields=@{processId=$target.Id;controls=@{memoryPriority=5}}},

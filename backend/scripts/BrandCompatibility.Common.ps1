@@ -326,7 +326,7 @@ function New-RooIndustriesTemporaryPath([string]$Path, [string]$Suffix = '.tmp')
     return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
 }
 
-function New-RooIndustriesTemporaryFile([string]$Path, [string]$Suffix = '.tmp') {
+function Add-RooIndustriesTemporaryFileType {
     if (-not ('RooIndustriesTemporaryFile' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -347,6 +347,8 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     static extern int fstat(int file, byte[] status);
     [DllImport("libc", SetLastError = true)]
     static extern int lstat(string name, byte[] status);
+    [DllImport("libc", SetLastError = true)]
+    static extern int stat(string name, byte[] status);
     public readonly string Name;
     public readonly FileStream Stream;
     readonly string target;
@@ -419,6 +421,12 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         using (SafeFileHandle file = CreateFileW(Name, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x200000, IntPtr.Zero))
             return !file.IsInvalid && Identity(file) == identity;
     }
+    public static string Identity(string path) {
+        byte[] status = new byte[256];
+        if (!Windows) return stat(path, status) == 0 ? BitConverter.ToString(status, 0, 16) : null;
+        using (SafeFileHandle file = CreateFileW(path, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x02000000, IntPtr.Zero))
+            return file.IsInvalid ? null : Identity(file);
+    }
     static string Identity(SafeFileHandle file) {
         byte[] status = new byte[256];
         if (!Windows) {
@@ -432,6 +440,10 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
 }
 '@
     }
+}
+
+function New-RooIndustriesTemporaryFile([string]$Path, [string]$Suffix = '.tmp') {
+    Add-RooIndustriesTemporaryFileType
     $full = [IO.Path]::GetFullPath($Path)
     for ($attempt = 0; $attempt -lt 16; $attempt++) {
         $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full $Suffix)), $full)
