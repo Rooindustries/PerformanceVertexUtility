@@ -99,6 +99,17 @@ exit 0
     $prepare=[regex]::Replace($prepare,'\r?\nend;\s*$',"`n"+'  ProofReturned := True;'+"`n"+'end;'+"`n")
     $code=$code.Substring(0,$prepareStart)+$prepare+$code.Substring($prepareEnd)
     $code=$code.Replace('#include "'+$helperPath+'"','#include "'+$helperPath+'"'+"`n"+'var ProofResult: String; ProofReturned: Boolean;')
+    $language=@'
+function ProofLanguage: String;
+begin
+  Result := '';
+  if ExpandConstant('{param:proofclm}') = '1' then Result := '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage'';';
+end;
+function AppFolderRefusal: String;
+'@
+    $checkStart="'`$ErrorActionPreference=''Stop'';"
+    if(-not $code.Contains('function AppFolderRefusal: String;') -or -not $code.Contains($checkStart)){throw 'The app folder check was not found in the installer script'}
+    $code=$code.Replace('function AppFolderRefusal: String;',$language).Replace($checkStart,'ProofLanguage + '+$checkStart)
     $wrapper=@'
 var
   ProofWork, ProofUninstall: String;
@@ -200,8 +211,14 @@ $wrapper
     }
     $writers=@{'user-writable'='*S-1-5-32-545:(OI)(CI)M';'owner-writable'=('*'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+':(OI)(CI)M');'service-writable'='*S-1-5-80-880578595-1860270145-482643319-2788375705-1540778122:(OI)(CI)M';'attribute-writable'='*S-1-5-32-545:(WA)'}
     $free=@([char[]](90..68)|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[0]
-    foreach($case in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','child-writable','child-link','missing-drive','quoted')){
-        $caseRoot=Join-Path $admin $case;New-Item -ItemType Directory -Path $caseRoot|Out-Null
+    $programFiles=Join-Path $env:ProgramFiles ('roo-industries-setup-proof-'+[Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $programFiles|Out-Null
+    $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
+    foreach($run in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair',
+        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained')){
+        $case=$run -replace '-constrained$',''
+        $constrained=[int]($run -ne $case)
+        $caseRoot=$(if($case -in 'default','repair'){Join-Path $programFiles ('default'+$run.Substring($case.Length))}else{Join-Path $admin $run})
+        if($case -ne 'repair'){New-Item -ItemType Directory -Path $caseRoot|Out-Null}
         $canary=Join-Path $caseRoot 'canary'
         $app=Join-Path $caseRoot 'app'
         if($case -eq 'link'){
@@ -221,24 +238,28 @@ $wrapper
         }elseif($case -eq 'child-link'){
             New-RooIndustriesAdminCanary $canary;$kept=$canary
             New-Item -ItemType Directory -Path $app|Out-Null;New-RooIndustriesJunction (Join-Path $app 'setup') $canary
-        }elseif($case -eq 'inherits-writable'){
-            icacls.exe $caseRoot /grant '*S-1-5-11:(OI)(CI)(IO)M'|Out-Null
+        }elseif($case -in 'inherits-writable','object-inherits-writable'){
+            icacls.exe $caseRoot /grant $(if($case -eq 'inherits-writable'){'*S-1-5-11:(OI)(CI)(IO)M'}else{'*S-1-5-11:(OI)(IO)M'})|Out-Null
             if($LASTEXITCODE -ne 0){throw 'The fixture root could not pass write rights to new folders'}
+        }elseif($inheritOnly.ContainsKey($case)){
+            $sub=Join-Path $caseRoot $inheritOnly[$case];New-Item -ItemType Directory -Path $sub|Out-Null
+            icacls.exe $sub /grant '*S-1-5-32-545:(OI)(CI)(IO)M'|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The fixture folder could not pass write rights to what setup creates in it'}
         }elseif($case -eq 'missing-parent'){
             icacls.exe $caseRoot /grant '*S-1-5-11:(AD)'|Out-Null
             if($LASTEXITCODE -ne 0){throw 'The fixture root could not be opened to new folders from standard users'}
         }elseif($case -eq 'missing-drive'){
             if(-not $free){throw 'No free drive letter is left for the missing drive case'}
             $app=[string]$free+':\'+(Split-Path $admin -Leaf)+'\app'
-        }else{
+        }elseif($case -eq 'quoted'){
             $app=Join-Path $caseRoot ('O'+[char]0x2019+'Neil''s caf'+[char]0xE9+'\app');New-Item -ItemType Directory -Path $app|Out-Null
         }
-        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($run+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
         try{
             if(-not $child.WaitForExit($setupLimit)){
-                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $case
-                $timedOut='The native setup event proof timed out ('+$case+')'
+                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $run
+                $timedOut='The native setup event proof timed out ('+$run+')'
                 $left=@()
                 try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}) @(Get-CimInstance Win32_Process -ErrorAction Stop))}catch{$left+=$_.Exception.Message}
                 if($left.Count){$timedOut+=': '+($left -join '; ')}
@@ -248,31 +269,35 @@ $wrapper
         }
         finally{$child.Dispose()}
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))
-        [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit,[Text.UTF8Encoding]::new($false))
-        if($case -eq 'quoted'){
-            Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') 'An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it' $report
+        [IO.File]::WriteAllText((Join-Path $OutDir ($run+'-report.txt')),$report+"`nexit="+$exit,[Text.UTF8Encoding]::new($false))
+        $mode=$(if($constrained){' in Constrained Language'}else{''})
+        if($case -in 'quoted','default','repair'){
+            $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it'}
+            Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ($passes[$case]+$mode) $report
             continue
         }
         if($case -eq 'missing-drive'){
-            Check ($exit -ne 0 -and $report -match '(?m)^uninstall=0\r?$' -and $report -match '(?m)^suspended=0') 'An app folder on a drive that does not exist is refused by setup and uninstall' $report
+            Check ($exit -ne 0 -and $report -match '(?m)^uninstall=0\r?$' -and $report -match '(?m)^suspended=0') ('An app folder on a drive that does not exist is refused by setup and uninstall'+$mode) $report
             continue
         }
-        Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=The app folder .* passes through a link or a standard Windows user can change it' -and $report -match '(?m)^suspended=0') ($case+' install folder is refused before setup changes anything') $report
-        Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too') $report
+        Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=The app folder .* passes through a link or a standard Windows user can change it' -and $report -match '(?m)^suspended=0') ($case+' install folder is refused before setup changes anything'+$mode) $report
+        Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too'+$mode) $report
         $untouched=-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))
         if($case -in 'link','under-link','child-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
         elseif($writers.ContainsKey($case)){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
         elseif($case -eq 'child-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'backend\scripts\keep.txt'))}
+        elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
         else{$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
-        Check $untouched ($case+' install folder and anything it reaches stay as they were') $case
+        Check $untouched ($case+' install folder and anything it reaches stay as they were'+$mode) $run
     }
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
     Remove-RooIndustriesFixtureLinks $work
     if($admin){Remove-RooIndustriesFixtureLinks $admin;if(Test-Path -LiteralPath $admin){Remove-Item -LiteralPath $admin -Recurse -Force -ErrorAction Continue}}
+    if($programFiles -and (Test-Path -LiteralPath $programFiles)){Remove-Item -LiteralPath $programFiles -Recurse -Force -ErrorAction Continue}
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
 }
-Check (-not(Test-Path -LiteralPath $work) -and -not($admin -and (Test-Path -LiteralPath $admin))) 'The compiled private installer, hive and app folder fixtures are removed'
+Check (-not(Test-Path -LiteralPath $work) -and -not($admin -and (Test-Path -LiteralPath $admin)) -and -not($programFiles -and (Test-Path -LiteralPath $programFiles))) 'The compiled private installer, hive and app folder fixtures are removed'
 $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}

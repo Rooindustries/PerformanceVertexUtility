@@ -179,13 +179,16 @@ begin
   Code := 1;
   try
     RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
-      '$ErrorActionPreference=''Stop'';$c=$env:ROO_INDUSTRIES_SETUP_APP;if($c -notmatch ''^[A-Za-z]:\\'' -or ([IO.DriveInfo]$c.Substring(0,3)).DriveType -ne ''Fixed''){exit 5};' +
-      '$t=$c;$m=0x500D0156;$i=0;$n=0;function A($s){$s -in ''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
-      'function W($c,$m,$i){if([IO.File]::GetAttributes($c) -band 1024){exit 3};$d=[IO.Directory]::GetAccessControl($c);if(-not(A $d.GetOwner([Security.Principal.SecurityIdentifier]).Value)){exit 4};' +
-      'foreach($r in $d.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){$s=$r.IdentityReference.Value;if($r.AccessControlType -eq 0 -and -not(A $s) -and ([int64]$r.FileSystemRights -band $m) -and (-not($r.PropagationFlags -band 2) -or ($i -and ($r.InheritanceFlags -band 1) -and $s -ne ''S-1-3-0''))){exit 4}}};' +
-      'while($c){try{$f=[IO.File]::GetAttributes($c)}catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{$f=$null};if($null -eq $f){$i=1}else{W $c $m $i;$m=0x500D0150;$i=0;$n++};' +
-      '$p=[IO.Path]::GetDirectoryName($c);if(-not $p){break};$c=$p};if($n -eq 0){exit 5};' +
-      'if([IO.Directory]::Exists($t)){$q=[Collections.Stack]::new();$q.Push($t);while($q.Count){foreach($e in [IO.Directory]::GetDirectories($q.Pop())){W $e 0x500D0156 0;$q.Push($e)}}};exit 0"',
+      '$ErrorActionPreference=''Stop'';$c=$env:ROO_INDUSTRIES_SETUP_APP;if($c -notmatch ''^[A-Za-z]:\\'' -or -not(Get-CimInstance Win32_LogicalDisk -Filter DriveType=3|Where-Object DeviceID -eq $c.Substring(0,2))){exit 5};' +
+      '$t=$c;$m=0x500D0156;$i=1;$n=0;function A($s){$s -in ''SY'',''BA'',''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
+      '$r=@{GA=0x10000000;GW=0x40000000;GR=2147483648;GX=0x20000000;FA=0x1F01FF;FW=0x120116;FR=0x120089;FX=0x1200A0;SD=0x10000;RC=0x20000;WD=0x40000;WO=0x80000;CC=1;DC=2;LC=4;SW=8;RP=16;WP=32;DT=64;LO=128;CR=256};' +
+      'function W($c,$m,$i){if([int64](Get-Item -LiteralPath $c -Force).Attributes -band 1024){exit 3};$d=(Get-Acl -LiteralPath $c).Sddl;if($d -notmatch ''^O:(.+?)G:'' -or -not(A $Matches[1])){exit 4};' +
+      'foreach($e in $d -split ''\(''){if($e -match ''^X?A;(\w*);(\w*);[^;]*;[^;]*;([^;)]+)''){$g=$Matches[1] -split ''(..)'';$v=$Matches[2];$s=$Matches[3];$x=0;' +
+      'if($v -like ''0x*''){$x=[int64]$v}else{foreach($k in $v -split ''(..)'' -ne ''''){$x=$x -bor $(if($null -ne $r[$k]){$r[$k]}else{$m})}};' +
+      'if(-not(A $s) -and ($x -band $m) -and ($g -notcontains ''IO'' -or ($i -and $s -notin ''CO'',''S-1-3-0''))){exit 4}}}};' +
+      'while($c){try{$o=Get-Item -LiteralPath $c -Force}catch{if($_.FullyQualifiedErrorId -notlike ''PathNotFound*''){throw};$o=$null};if($o){W $c $m $i;$m=0x500D0150;$i=0;$n++};' +
+      '$p=Split-Path $c -Parent;if(-not $p){break};$c=$p};if($n -eq 0){exit 5};' +
+      'if(Test-Path -LiteralPath $t){Get-ChildItem -LiteralPath $t -Directory -Force -Recurse|ForEach-Object{W $_.FullName 0x500D0156 1}};exit 0"',
       ExpandConstant('{tmp}'), ExpandConstant('{app}'), EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', ExpandConstant('{app}')), GovernorSetupTimeout, Code);
   except
     Code := 1;
