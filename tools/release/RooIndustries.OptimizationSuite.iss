@@ -85,6 +85,8 @@ Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinst
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\setup"
 Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
+Type: files; Name: "{app}\backend\bin\optimizer\uninstalling"
+Type: dirifempty; Name: "{app}\backend\bin\optimizer"
 Type: dirifempty; Name: "{app}\backend\bin"
 Type: dirifempty; Name: "{app}\backend"
 Type: dirifempty; Name: "{app}"
@@ -309,6 +311,21 @@ begin
   end;
 end;
 
+function TimerFailure(const Text: String): String;
+var
+  Start: Integer;
+begin
+  Start := Pos('Timer startup removal failed: ', Text);
+  if Start = 0 then
+    Result := 'no reason was recorded.'
+  else
+  begin
+    Result := Copy(Text, Start + 30, Length(Text));
+    if Pos(#13, Result) > 0 then Result := Copy(Result, 1, Pos(#13, Result) - 1);
+    if Pos(#10, Result) > 0 then Result := Copy(Result, 1, Pos(#10, Result) - 1);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Code: DWORD;
@@ -334,6 +351,7 @@ begin
     ForceDirectories(Folder);
     LogPath := Folder + '\governor-uninstall.log';
     Code := 1;
+    Output := '';
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1') + '" -Action Remove -AppRoot "' +
@@ -347,8 +365,11 @@ begin
     Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then
       SuppressibleMsgBox(SetupFolderRefusal + ' The Governor was not removed; after restoring the setting, run the uninstaller again.', mbError, MB_OK, IDOK)
-    else if Code = 4 then
-      SuppressibleMsgBox('The timer''s sign-in task could not be removed. Restart Windows, then check Task Scheduler for tasks named RooIndustries.Timer and delete them.', mbError, MB_OK, IDOK)
+    else if Code = 5 then
+    begin
+      SuppressibleMsgBox('The app was not uninstalled because the timer''s sign-in task could not be removed: ' + TimerFailure(String(Output)), mbError, MB_OK, IDOK);
+      Abort;
+    end
     else if Code <> 0 then
       SuppressibleMsgBox('The Governor could not be removed completely. Restart Windows, then check Task Scheduler for tasks named RooIndustriesOptimizationSuite.ProcessRules and delete them.', mbError, MB_OK, IDOK);
   end;

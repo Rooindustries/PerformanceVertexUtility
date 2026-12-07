@@ -503,6 +503,28 @@ function Get-Workers {
     })
 }
 
+function Get-TimerWriters {
+    $assembly=Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
+    return @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe' OR Name='dotnet.exe'" -ErrorAction Stop|Where-Object {
+        $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
+        $action=if($_.ExecutablePath -ieq $hostExe -and $parts.Count -ge 2 -and $parts[0] -ieq $hostExe){$parts[1]}elseif($_.Name -ieq 'dotnet.exe' -and $parts.Count -ge 3 -and $parts[1] -ieq $assembly){$parts[2]}
+        $action -cin @('timer-refresh-installed','tweak-apply','tweak-restore','tweak-recover','timer-remove-installed')
+    })
+}
+
+function Stop-TimerWriters {
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while(@(Get-TimerWriters).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
+    $writers=@(Get-TimerWriters)
+    $attempts=@(Stop-GovernorIdentity @($writers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000)
+    for($index=0;$index -lt $writers.Count;$index++){
+        $attempt=$attempts[$index]
+        if($attempt.result -eq 'Stopped'){Write-Log ('Ended a timer startup change from the app folder: '+$writers[$index].CommandLine)}
+        elseif($attempt.result -ne 'Gone'){throw $(if($attempt.failure){$attempt.failure}else{'A timer startup change from the app folder could not be ended.'})}
+    }
+    if(@(Get-TimerWriters).Count -gt 0){throw 'A timer startup change from the app folder is still running.'}
+}
+
 function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds){
     foreach($outcome in @(Stop-RooIndustriesProcesses $Targets $TimeoutMilliseconds)){
         [pscustomobject]@{result=$outcome.result;failure=$(if($outcome.exception){$outcome.exception}elseif($outcome.result -eq 'Error'){[ComponentModel.Win32Exception]::new($outcome.code)})}
@@ -689,7 +711,7 @@ switch($Action){
         }
         if(Test-Path -LiteralPath $hostExe){
             try {Write-Log ('Timer startup: '+[string](Invoke-Host 'timer-refresh-installed' '').message)}
-            catch {Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
+            catch {$failures++;Write-Log ('Timer startup refresh failed: '+$_.Exception.Message)}
         }
         Write-Log ('Resumed '+$records.Count+' governor tasks with '+$failures+' failures')
         if($failures -gt 0){Write-Log 'Setup recovery stays registered to turn the governor tasks back on';exit 2}
@@ -698,8 +720,16 @@ switch($Action){
     'Remove' {
         Remove-Watchdog
         if(Test-Path -LiteralPath $hostExe){
-            try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}}
-            catch {Write-Log ('Timer tasks could not be removed: '+$_.Exception.Message);$timerLeft=$true}
+            $uninstalling=Join-Path (Split-Path $hostExe -Parent) 'uninstalling'
+            try {
+                [IO.File]::WriteAllBytes($uninstalling,[byte[]]@())
+                Stop-TimerWriters
+                foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}
+            } catch {
+                Remove-Item -LiteralPath $uninstalling -Force -ErrorAction SilentlyContinue
+                Write-Log ('Timer startup removal failed: '+$_.Exception.Message)
+                exit 5
+            }
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
         foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
@@ -718,7 +748,6 @@ switch($Action){
         $workersLeft=@(Get-Workers).Count
         Write-Log ('Governor tasks left: '+$left+'; governor processes left: '+$(if($script:WorkersKnown){$workersLeft}else{'unknown'}))
         if($left -gt 0){exit 3}
-        if($timerLeft){exit 4}
     }
 }
 exit 0
