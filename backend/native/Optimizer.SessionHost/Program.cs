@@ -50,8 +50,12 @@ try
 catch (Exception error)
 {
     var note = new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString(), startToken };
-    if (root is not null && args.FirstOrDefault() == "watch") OperationFiles.Write(Path.Combine(root, "watch-error.json"), note);
-    else if (root is null || !ProtectedSessions.RecordFailure(root, startToken, note)) Console.Error.WriteLine(error.Message);
+    try
+    {
+        if (root is not null && args.FirstOrDefault() == "watch") OperationFiles.Write(Path.Combine(root, "watch-error.json"), note);
+        else if (root is null || !ProtectedSessions.RecordFailure(root, startToken, note)) Console.Error.WriteLine(error.Message);
+    }
+    catch (Exception recording) { Console.Error.WriteLine(error.Message + " Its note could not be saved: " + recording.Message); }
     var startRoot = root ?? (args is ["run", var requestPath, ..] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
     try { if (startRoot is not null && args.FirstOrDefault() == "run" && !ProtectedSessions.RemoveStart(startRoot, startToken, ended: true)) Console.Error.WriteLine("The session's task was kept: its folder is busy, has a saved session or belongs to another start."); }
     catch (Exception removal) { Console.Error.WriteLine("The session's task could not be removed: " + removal.Message); }

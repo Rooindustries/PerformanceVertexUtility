@@ -167,12 +167,12 @@ try
         case "protected-session-remove-task":
             RequireConfirmation(request);
             using (OperationsFolder.LeaseContaining(Require(request.SessionRoot, "session directory")))
-                data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Folder == true, request.Orphan == true) };
+                data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Orphan == true) };
             break;
         case "protected-session-stop":
         case "protected-session-affinity":
             RequireConfirmation(request);
-            new ProtectedSessions(Excluded).Command(Require(request.SessionRoot, "session directory"), action == "protected-session-stop" ? "stop" : "affinity", request.Affinity);
+            new ProtectedSessions(Excluded).Command(Require(request.SessionRoot, "session directory"), action == "protected-session-stop" ? "stop" : "affinity", request.Affinity, request.StartToken);
             data = new { requested = true };
             break;
         case "protected-session-recover":
@@ -512,7 +512,6 @@ sealed record HostRequest
     public string? StartToken { get; init; }
     public bool? Ended { get; init; }
     public bool? Files { get; init; }
-    public bool? Folder { get; init; }
     public bool? Orphan { get; init; }
     public bool? AcceptLauncherScope { get; init; }
     public AffinityState? Affinity { get; init; }

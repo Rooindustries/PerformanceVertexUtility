@@ -89,7 +89,8 @@ public sealed class ProtectedSessions
         catch (Exception error) when (error is IOException or JsonException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException) { return null; }
     }
     private static bool Ends(string root, string note) => StartToken(note) is { } token && token == StartToken(RequestPath(root));
-    private static bool Refuses(string note, string startToken) => File.Exists(note) && (startToken.Length == 0 || StartToken(note) == startToken);
+    private static bool Refuses(string note, string? startToken) => File.Exists(note) && (string.IsNullOrEmpty(startToken) || StartToken(note) == startToken);
+    private static string? OwnerPath(string root, string startToken) => startToken.Length == 32 && startToken.All(char.IsAsciiHexDigitLower) ? Path.Combine(root, "folder-owner." + startToken) : null;
     private static bool OwnTask(string name, (string Arguments, string Description) task, string root, string startToken) => startToken.Length > 0
         ? task.Arguments.TrimEnd().EndsWith("?" + startToken + "\"", StringComparison.Ordinal)
         : task.Arguments.TrimEnd().EndsWith("?run?" + RequestPath(root) + "\"", StringComparison.OrdinalIgnoreCase) && task.Description.Equals((name == StartTaskName(root) ? "Roo Industries protected game session | " : BrandCompatibility.LegacyGameTaskDescription) +
@@ -226,7 +227,7 @@ public sealed class ProtectedSessions
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
         catch (Exception error) { return new(state, null, error.Message); }
     }
-    public void Command(string root, string action, AffinityState? affinity = null)
+    public void Command(string root, string action, AffinityState? affinity = null, string? startToken = null)
     {
         if (action is not ("stop" or "affinity")) throw new InvalidDataException("Unknown session command.");
         var status = Status(root);
@@ -236,10 +237,11 @@ public sealed class ProtectedSessions
         if (action == "affinity") ValidateAffinity(affinity ?? throw new InvalidDataException("Select an affinity."), status.State!.Preview.OriginalAffinity);
         using var lease = OperationFiles.Lock(CommandPath(root));
         if (File.Exists(CommandPath(root))) throw new InvalidOperationException("A session command is still pending.");
+        if (startToken is not null && StartToken(RequestPath(root)) != startToken) throw new InvalidOperationException("A newer start replaced this session before this action reached it, so the newer one was left as it is.");
         OperationFiles.Write(CommandPath(root), new ProtectedSessionCommand(OperationOwner.Current(), status.State!.Preview.OperationId, status.State.Host, action, affinity));
     }
 
-    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null, string startToken = "")
+    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null, string? startToken = null)
     {
         cancellation.ThrowIfCancellationRequested();
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
@@ -248,7 +250,7 @@ public sealed class ProtectedSessions
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (Refuses(CancelPath(root), startToken)) throw new InvalidOperationException("This start was cancelled before it changed anything.");
         if (Refuses(FailurePath(root), startToken)) throw new InvalidOperationException("This start already stopped before it changed anything.");
-        if (startToken.Length > 0 && StartToken(RequestPath(root)) != startToken) throw new InvalidOperationException("A newer start replaced this one before it changed anything.");
+        if (startToken is not null && StartToken(RequestPath(root)) != startToken) throw new InvalidOperationException("A newer start replaced this one before it changed anything.");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
         var governor = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));
         using var gate = ProcessPolicyStore.Gate();
@@ -378,16 +380,14 @@ public sealed class ProtectedSessions
         }
     }
 
-    public static bool RemoveStart(string root, string startToken, bool ended, bool files = false, bool folder = false, bool orphan = false)
+    public static bool RemoveStart(string root, string startToken, bool ended, bool files = false, bool orphan = false)
     {
         root = Path.GetFullPath(root);
-        var made = new List<string>();
-        for (var directory = root; orphan && directory is not null && !Directory.Exists(directory); directory = Path.GetDirectoryName(directory)) made.Add(directory);
-        if (!Directory.Exists(root) && made.Count == 0) return false;
+        var made = orphan && !Directory.Exists(root) ? MakeExclusive(root) : [];
+        if (!Directory.Exists(root)) return false;
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(root, "worker")); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
-        bool kept;
         using (lease)
         {
             if (ended && File.Exists(StatePath(root))) return false;
@@ -404,13 +404,30 @@ public sealed class ProtectedSessions
 #endif
             foreach (var name in tasks) ScheduledTasks.Delete(name);
             foreach (var path in notes) File.Delete(path);
-            kept = found.Length > tasks.Length;
-            if (!folder && made.Count == 0) return !kept;
-            if (Directory.EnumerateFileSystemEntries(root).Any(entry => !Path.GetFileName(entry).Equals("worker.lock", StringComparison.OrdinalIgnoreCase))) return false;
+            var kept = found.Length > tasks.Length;
+            var owner = OwnerPath(root, startToken);
+            if (made.Count == 0 && !File.Exists(owner)) return !kept;
+            if (Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName).Any(name => !name!.Equals("worker.lock", StringComparison.OrdinalIgnoreCase) && name != Path.GetFileName(owner))) return false;
+            if (owner is not null) File.Delete(owner);
+            NativeFiles.DeleteHandle(lease.SafeFileHandle);
+            foreach (var directory in made.Count == 0 ? [root] : made) Directory.Delete(directory);
+            return !kept;
         }
-        try { File.Delete(Path.Combine(root, "worker.lock")); foreach (var directory in made.Count == 0 ? [root] : made) Directory.Delete(directory); }
-        catch (IOException) { }
-        return !kept;
+    }
+
+    private static List<string> MakeExclusive(string root)
+    {
+        var missing = new List<string>();
+        for (var directory = root; directory is not null && !Directory.Exists(directory); directory = Path.GetDirectoryName(directory)) missing.Insert(0, directory);
+        var made = new List<string>();
+        foreach (var directory in missing)
+        {
+            var draft = directory + "." + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(draft);
+            try { Directory.Move(draft, directory); made.Insert(0, directory); }
+            catch (IOException) when (Directory.Exists(directory)) { Directory.Delete(draft); }
+        }
+        return made;
     }
 
     public ProtectedSessionState Recover(string root, string operationId) => Recover(root, operationId, null);
