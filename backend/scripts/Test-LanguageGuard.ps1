@@ -18,7 +18,7 @@ function Get-Arguments([string]$Path){
 function Invoke-Entry([string]$Path,[string]$Label,[string[]]$Arguments,[bool]$WithOutput,[bool]$Constrained,[string]$Expected){
     $case=Join-Path $work ([guid]::NewGuid().ToString('N'))
     foreach($folder in 'temp','local','roaming','out'){[void][IO.Directory]::CreateDirectory((Join-Path $case $folder))}
-    $call=@('&',(Quote $Path))+$Arguments
+    $call=@('&',(Quote $Path))+@($Arguments|Where-Object {-not ($WithOutput -and $_ -like '-OutputPath *')})
     if($WithOutput){$call+=@('-OutputPath',(Quote (Join-Path $case 'out\result.json')))}
     $mode=if($Constrained){"`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'; "}else{''}
     $command='Set-Location -LiteralPath '+(Quote $case)+"; Set-StrictMode -Version Latest; `$ErrorActionPreference='SilentlyContinue'; "+$mode+($call -join ' ')

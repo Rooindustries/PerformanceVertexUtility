@@ -10,7 +10,7 @@ function Copy-Sources([string]$Target) {
     foreach ($entry in @(
         @('backend\native\Optimizer.Core', @('*.cs')), @('backend\native\Optimizer.Host', @('*.cs')), @('backend\native\Optimizer.SessionHost', @('*.cs')),
         @('docs\internal\frontend', @('*.cs', '*.xaml')), @('backend\capabilities', @('*.json')), @('backend\profiles', @('*.json')),
-        @('backend\catalogs', @('*.json')), @('backend\samples', @('*.json')), @('backend\uninstall', @('*.json')), @('modules', @('*.json')), @('tools\release', @('*.iss', '*.txt')), @('backend\scripts', @('*.ps1', '*.cmd')))) {
+        @('backend\catalogs', @('*.json')), @('backend\samples', @('*.json')), @('backend\uninstall', @('*.json')), @('modules', @('*.json')), @('tools\release', @('*.iss', '*.txt')), @('tools\validation', @('language-guard-exempt.txt')), @('backend\scripts', @('*.ps1', '*.cmd')))) {
         $source = Join-Path $repoRoot $entry[0]
         foreach ($file in (Get-ChildItem -LiteralPath $source -Include $entry[1] -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' })) {
             $destination = Join-Path $Target $file.FullName.Substring($repoRoot.Length).TrimStart('\', '/')

@@ -405,7 +405,7 @@ function Update-TimerStartup([string]$HostAction){
         $reply=$text|ConvertFrom-Json
         if($global:LASTEXITCODE -ne 0 -or $reply.status -cne 'completed'){throw ('exit '+$global:LASTEXITCODE+': '+[string]$reply.error.message)}
         if($reply.data.message){Write-Log ('Timer startup: '+$reply.data.message)}
-        $reply.data.messages|Where-Object {$_}|ForEach-Object {Write-Log ([string]$_)}
+        $reply.data.messages|Where-Object {$_}|ForEach-Object {Write-Log ('Timer startup: '+$_)}
     } catch {
         Write-Log ($(if($HostAction -eq 'timer-remove-installed'){'Timer tasks kept because ownership could not be checked: '}else{'Timer startup refresh failed: '})+$_.Exception.Message)
     }
