@@ -27,7 +27,7 @@ function Run([string[]]$Arguments,[string]$Label){
   return [string]$stdout.Result
  }finally{$p.Dispose()}
 }
-$vhd=Join-Path $OutDir 'root-proof.vhdx';$letter=$null
+$vhd=Join-Path $OutDir 'root-proof.vhdx';$letter=$null;$assigned=$null
 $diskpart=Join-Path ([Environment]::SystemDirectory) 'diskpart.exe'
 function Disk([string]$Commands,[string]$Label){
  $file=Join-Path $OutDir ($Label+'.txt');[IO.File]::WriteAllText($file,$Commands)
@@ -38,6 +38,7 @@ try{
  $letter=@([char[]](82..90)|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))}|ForEach-Object {[string]$_})[0]
  if(-not$letter){throw 'No free drive letter for the root proof'}
  Disk ("create vdisk file=`"$vhd`" maximum=64 type=expandable`r`nselect vdisk file=`"$vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick label=RooIndustriesProof`r`nassign letter=$letter`r`n") 'root-attach'
+ $assigned=$letter
  $folder=New-Object Security.AccessControl.DirectorySecurity;$folder.SetSecurityDescriptorSddlForm('O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
  [IO.Directory]::CreateDirectory($letter+':\setup',$folder)|Out-Null;[IO.File]::WriteAllText($letter+':\setup\probe.ps1','exit 0')
  $core=Join-Path $Source 'backend\native\Optimizer.Core\Optimizer.Core.csproj';$proof=Join-Path $Source 'tools\validation\Release\InstalledTrustProof\InstalledTrustProof.csproj'
@@ -60,6 +61,5 @@ try{
  [ordered]@{phase='product-installed-directory-trust';machine=$env:COMPUTERNAME;passed=$false;checks=@(@{passed=$false;check=$_.Exception.Message});invocations=$invocations.ToArray()}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
  exit 1
 }finally{
- if($letter -and (Test-Path -LiteralPath ($letter+':\'))){Disk ("select volume $letter`r`nremove letter=$letter`r`n") 'root-letter'}
- if(Test-Path -LiteralPath $vhd){Disk ("select vdisk file=`"$vhd`"`r`ndetach vdisk noerr`r`n") 'root-detach';Remove-Item -LiteralPath $vhd -Force}
+ if(Test-Path -LiteralPath $vhd){Disk ($(if($assigned -and (Test-Path -LiteralPath ($assigned+':\'))){"select volume $assigned`r`nremove letter=$assigned noerr`r`n"})+"select vdisk file=`"$vhd`"`r`ndetach vdisk noerr`r`n") 'root-detach';Remove-Item -LiteralPath $vhd -Force}
 }

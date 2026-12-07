@@ -138,7 +138,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             Start-ScheduledTask -TaskName $taskName
             $until=[DateTime]::UtcNow.AddSeconds(180)
             while(-not(Test-Path -LiteralPath $out) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 500}
-        }finally{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+        }finally{Stop-ScheduledTask -TaskName $taskName;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
         if(-not(Test-Path -LiteralPath $out)){return @{ps=$null;cs=$null;temp=$null;user=$null;text='the task wrote no result in 180 s'}}
         $run=[IO.File]::ReadAllText($out)|ConvertFrom-Json
         try{$ps=$run.ps|ConvertFrom-Json}catch{$ps=[pscustomobject]@{crash=$run.ps}}
@@ -159,7 +159,14 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder whose permissions standard users can change';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200a9;;;BU)(A;;WD;;;BU)');New-Level $shared $adminOnly}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder standard users can take ownership of';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200a9;;;BU)(A;;WO;;;BU)');New-Level $shared $adminOnly}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder standard users fully control';prepare={New-Level $sharedRoot ($adminOnly+'(A;;GA;;;BU)');New-Level $shared $adminOnly}}
-        @{expect='accepted';name='a RooIndustriesOptimizationSuite folder where standard users may only create folders';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200ad;;;BU)');New-Level $shared $adminOnly}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can add files to';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200ab;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can add folders to';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200ad;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can change the extended attributes of';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200b9;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can delete the children of';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200e9;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can change the attributes of';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1201a9;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can delete';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1300a9;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can change the permissions of';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1600a9;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
+        @{expect='refused';name='an empty RooIndustriesOptimizationSuite folder standard users can take ownership of';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1a00a9;;;BU)')};after={-not(Test-Path -LiteralPath $shared)}}
         @{expect='refused';name='a shared temp folder whose new children standard users could change';prepare={New-Level $shared ($adminOnly+'(A;OICIIO;0x1301bf;;;BU)')}}
         @{expect='refused';name='a shared temp folder whose new children standard users would fully control, through a raw GenericAll ACE';prepare={New-Level $shared ($adminOnly+'(A;OICIIO;GA;;;BU)')};raw={(Get-Acl -LiteralPath $shared).Sddl -match '\(A;OICIIO;GA;;;BU\)'}}
         @{expect='refused';name='a shared temp folder whose new children standard users could write, through a raw GenericWrite ACE';prepare={New-Level $shared ($adminOnly+'(A;OICIIO;GW;;;BU)')};raw={(Get-Acl -LiteralPath $shared).Sddl -match '\(A;OICIIO;GW;;;BU\)'}}
@@ -182,7 +189,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     Clear-Shared
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited)
-    Check ($run.user -eq $me -and $run.temp -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.temp -eq $run.temp -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) 'A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder' $run.text
+    Check ($run.user -eq $me -and $run.temp -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.exit -eq 0 -and $run.cs.temp -eq $run.temp -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) 'A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder' $run.text
     Clear-Shared
     $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
     Check ($run.user -eq 'S-1-5-18' -and (Verdict $run.ps) -eq 'accepted' -and $run.cs.refused -ceq 'The app could not use this Windows user''s AppData folder settings. Choose an existing local folder on a fixed drive outside Windows and the app''s install folder.') 'A helper the PowerShell launcher starts as SYSTEM gets the shared temp folder, and the C# launcher, which no SYSTEM process uses, refuses SYSTEM''s profile before it picks a temp folder' $run.text

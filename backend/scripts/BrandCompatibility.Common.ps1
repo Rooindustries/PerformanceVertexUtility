@@ -490,10 +490,11 @@ function Get-RooIndustriesHelperTemp {
     $security.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
     try {
         for ($index = 0; $index -lt $levels.Count; $index++) {
-            if ($index -ge $levels.Count - 2 -and -not [IO.Directory]::Exists($levels[$index]) -and -not [IO.File]::Exists($levels[$index])) {
+            $own = $index -ge $levels.Count - 2
+            if ($own -and -not [IO.Directory]::Exists($levels[$index]) -and -not [IO.File]::Exists($levels[$index])) {
                 if ($PSVersionTable.PSEdition -eq 'Core') { [void][IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($levels[$index]), $security) } else { [void][IO.Directory]::CreateDirectory($levels[$index], $security) }
             }
-            if (-not (Test-RooIndustriesHelperTempLevel $levels[$index] ($index -eq $levels.Count - 1))) { throw 'unsafe' }
+            if (-not (Test-RooIndustriesHelperTempLevel $levels[$index] $own)) { throw 'unsafe' }
         }
     } catch {
         throw ('Another account created or can change ' + $folder + ", so the app did not use it for its helpers' temporary files. Delete that folder, then try again.")

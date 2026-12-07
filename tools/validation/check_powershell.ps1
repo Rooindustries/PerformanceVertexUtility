@@ -155,7 +155,7 @@ function Get-OldReleaseEndFailures([string]$Root, [string[]]$Files) {
                 $owned = $scope.Find({ param($node) (& $assigned $node '$script:defenderOld.images') -and $node.Extent.StartOffset -gt $start.Extent.StartOffset }, $true)
                 if (-not $opened -or $owned) { continue }
             }
-            $pressed = $scope.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Set-HarnessOldReleaseEnd' -and $node.Extent.Text -match '\s-Press\b' -and $node.Extent.StartOffset -lt $start.Extent.StartOffset }, $true)
+            $pressed = $scope.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Set-HarnessOldReleaseEnd' -and $node.Extent.Text -match '\s-Press\b' -and $node.Extent.StartOffset -lt $start.Extent.StartOffset -and $node.Parent.Parent.Extent.StartOffset -le $start.Extent.StartOffset -and $start.Extent.EndOffset -le $node.Parent.Parent.Extent.EndOffset }, $true)
             if (-not $pressed) { '{0}:{1}: OldReleaseEnd: this scenario starts the new setup or relaunches the app without Set-HarnessOldReleaseEnd -Press before it.' -f $relative, $start.Extent.StartLineNumber }
         }
     }
@@ -318,6 +318,20 @@ foreach ($letter in $Letters) {
     }
 }
 
+function Test-OldReleaseEndControls {
+    $temporary = Join-Path ([IO.Path]::GetTempPath()) ('old-release-check-' + [Guid]::NewGuid().ToString('N'))
+    $common = 'tools/validation/Update/Harness.Common.ps1'
+    $fixture = 'tools/validation/Update/Untaken.ps1'
+    try {
+        [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'tools/validation/Update'))
+        [IO.File]::Copy((Join-Path $root $common), (Join-Path $temporary $common))
+        [IO.File]::WriteAllText((Join-Path $temporary $fixture), "switch (`$step) { 'p2' { if (`$false) { Set-HarnessOldReleaseEnd `$old -Press }; `$script:installPressed = [DateTime]::UtcNow } }`nCompare-HarnessDefender")
+        if (-not @(Get-OldReleaseEndFailures -Root $temporary -Files @($common, $fixture) | Where-Object { $_ -like "${fixture}:1: OldReleaseEnd: *without Set-HarnessOldReleaseEnd -Press*" }).Count) { "Negative control failed: a -Press call in a branch that may not run counted for the setup start after it" }
+    } finally {
+        if ([IO.Directory]::Exists($temporary)) { [IO.Directory]::Delete($temporary, $true) }
+    }
+}
+
 function Test-GovernorGateFixtureControls {
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('governor-gate-check-' + [Guid]::NewGuid().ToString('N'))
     $copied = @('backend/scripts/GovernorOwnership.Common.ps1', 'tools/validation/Background/RestoreSimulation.Common.ps1')
@@ -366,6 +380,7 @@ try {
     Get-GovernorGateFixtureFailures -Root $root -Files $files | ForEach-Object { $failures.Add($_) }
     Test-GovernorGateFixtureControls | ForEach-Object { $failures.Add($_) }
     Get-OldReleaseEndFailures -Root $root -Files $files | ForEach-Object { $failures.Add($_) }
+    Test-OldReleaseEndControls | ForEach-Object { $failures.Add($_) }
     Get-ProgramDataFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-UserFolderFailures -Root $root | ForEach-Object { $failures.Add($_) }
 } catch {

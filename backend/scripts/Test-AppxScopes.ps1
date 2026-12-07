@@ -75,7 +75,7 @@ try {
     $entry=$preview.data.entries[0];$remover=Join-Path $PSScriptRoot 'Remove-RooIndustriesAppx.ps1'
     Assert ($preview.status -eq 'preview' -and ($entry.arguments -join '|') -ceq ((Get-RooIndustriesPowerShellStart $remover).arguments -join '|') -and $entry.commandLine -notlike ('*'+$current+'*') -and $entry.commandLine -notlike ('*'+$full+'*') -and $entry.scriptSha256 -ceq (Get-FileHash -LiteralPath $remover -Algorithm SHA256).Hash.ToLowerInvariant()) 'A new package removal plan runs the shipped script with no account or package on its command line and records the script hash'
     $recorder=Join-Path $work 'Remove-RooIndustriesAppx.ps1'
-    [IO.File]::WriteAllText($recorder,"[IO.File]::WriteAllText('$received',([string]`$args.Count+'|'+`$env:ROO_INDUSTRIES_APPX_USER_SID+'|'+`$env:ROO_INDUSTRIES_APPX_PACKAGE));[IO.File]::WriteAllText('$removed','removed');exit 0")
+    [IO.File]::WriteAllText($recorder,"[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($received))',([string]`$args.Count+'|'+`$env:ROO_INDUSTRIES_APPX_USER_SID+'|'+`$env:ROO_INDUSTRIES_APPX_PACKAGE));[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($removed))','removed');exit 0")
     function New-QueueEntry {
         $copy=$entry|ConvertTo-Json -Depth 20|ConvertFrom-Json
         $copy.arguments=@($copy.arguments|ForEach-Object {if($_ -ceq $remover){$recorder}else{$_}})
@@ -98,7 +98,7 @@ try {
     Assert ($state.state -eq 'failed-before-start' -and $state.error -ceq 'The removal script changed after review. Create a fresh plan.' -and $state.attemptCount -eq 0 -and -not (Test-Path -LiteralPath $received) -and -not (Test-Path -LiteralPath $removed)) 'A package removal script changed after review is refused before anything starts'
     $old=$entry|ConvertTo-Json -Depth 20|ConvertFrom-Json
     $old.PSObject.Properties.Remove('scriptSha256')
-    $old.arguments=@('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("[IO.File]::WriteAllText('$oldRan','ran')")))
+    $old.arguments=@('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($oldRan))','ran')")))
     $old.commandLine=Get-RooIndustriesBulkCommandLine $old
     $oldPlan=Join-Path $work 'old-plan.json';$oldResult=$preview|ConvertTo-Json -Depth 32|ConvertFrom-Json;$oldResult.data.entries=@($old)
     Write-RooIndustriesOperationJson $oldResult $oldPlan

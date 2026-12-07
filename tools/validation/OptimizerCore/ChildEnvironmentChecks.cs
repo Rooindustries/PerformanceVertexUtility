@@ -403,7 +403,7 @@ static class ChildEnvironmentChecks
     {
         string? NameRefusal(string name)
         {
-            try { RuntimeEnvironment.PowerShell("fixture.ps1", [(name, "value")]); return null; }
+            try { RuntimeEnvironment.PowerShell(RuntimeEnvironment.HelperScript("Invoke-RooIndustriesScript.ps1"), [(name, "value")]); return null; }
             catch (InvalidDataException error) { return error.Message; }
         }
         check(NameRefusal("-AppId\n") == "Invalid PowerShell parameter name." && NameRefusal("-ReviewSha256") is null, "A parameter name with a trailing line break is refused and a name with digits is accepted");

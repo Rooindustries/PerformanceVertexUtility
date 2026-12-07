@@ -110,9 +110,10 @@ public static class RooTraceParent {
  $ownerScript=Join-Path $directory 'trace-owner.ps1'
  [IO.File]::WriteAllText((Get-HarnessLongPath $ownerScript),"param(`$Common,`$Root,`$Id,`$Manifest,`$Nonce)`n`$ErrorActionPreference='Stop'`n. `$Common`nOpen-HarnessRun `$Root `$Id `$Manifest `$Nonce`nStart-ProcessTrace|Out-Null`n")
  Register-HarnessFile $ownerScript 'trace-fixture'|Out-Null
+ Open-HarnessRun $leakRoot $leakId $leakManifest $leakNonce;$leak=$script:Harness;$script:Harness=$main
  $owner=Start-OwnedProcess -FilePath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$ownerScript+'" "'+(Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')+'" "'+$leakRoot+'" '+$leakId+' '+$leakManifest+' '+$leakNonce) -Purpose trace-fixture
  if(-not$owner.process.WaitForExit(60000) -or $owner.process.ExitCode -ne 0){throw 'Trace owner fixture did not start its trace and exit'}
- Open-HarnessRun $leakRoot $leakId $leakManifest $leakNonce;$leak=$script:Harness
+ $script:Harness=$leak
  $session='RooIndustriesHarnessTrace-'+(Invoke-HarnessLedger {param($l) (@($l.invocations|Where-Object nonce -CEQ $leakNonce)[0]).trace.nonce} -NoWrite)
  $left=[bool](logman query -ets|Select-String -SimpleMatch $session)
  Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;$script:Harness=$main;$leak=$null
@@ -131,7 +132,7 @@ public static class RooTraceParent {
  $status='pass'
 }finally{
  if($foreign){$script:Harness=$foreign;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}
- if($leak){$script:Harness=$leak;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}
+ if($leak){try{$script:Harness=$main;Stop-HarnessProcess $owner}finally{$script:Harness=$leak;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}}
  $status=Complete-HarnessInvocation $status -Cleanup
  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null
 }

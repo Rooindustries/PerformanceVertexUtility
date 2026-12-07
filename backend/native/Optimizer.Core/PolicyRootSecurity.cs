@@ -971,8 +971,9 @@ public static class PolicyRootSecurity
         {
             for (var index = 0; index < levels.Count; index++)
             {
-                if (index >= levels.Count - 2 && !Directory.Exists(levels[index]) && !File.Exists(levels[index])) new DirectoryInfo(levels[index]).Create(security);
-                if (index == levels.Count - 1 ? !AdministratorOnlyEntry(levels[index], true) : !ProtectedRoot(levels[index])) return false;
+                var own = index >= levels.Count - 2;
+                if (own && !Directory.Exists(levels[index]) && !File.Exists(levels[index])) new DirectoryInfo(levels[index]).Create(security);
+                if (own ? !AdministratorOnlyEntry(levels[index], true) : !ProtectedRoot(levels[index])) return false;
             }
             return true;
         }

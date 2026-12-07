@@ -24,7 +24,7 @@ function Run-Helper([string]$body,[int]$timeout=15000){
   [IO.File]::WriteAllText($file,$providers+[Environment]::NewLine+$body,[Text.UTF8Encoding]::new($true))
   $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
   $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-  $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& '''+$file+'''"'
+  $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& '''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($file)+'''"'
   $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
   $process=[RooIndustriesJobChild]::Start($start)
   try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw ($process.Error+$process.Output)};return $process.Output}finally{$process.Dispose()}
