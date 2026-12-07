@@ -12,7 +12,7 @@ for($i=1;$i -le $Times;$i++){
         $code=$LASTEXITCODE
         Get-ChildItem -LiteralPath (Join-Path $repo 'artifacts\validation') -Recurse -Filter 'Test-GovernorScenarios.stdout.log'|ForEach-Object {Select-String -LiteralPath $_.FullName -Pattern '^(DIAG|FAIL|RESULT|SUMMARY|MEASURE secondsToRecordedSession)'|ForEach-Object {$_.Line}}
     } else {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'backend\scripts\Test-GovernorScenarios.ps1') -Scenario ($Scenario -split ',') -DotNetPath $dotnet|Out-Host
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'backend\scripts\Test-GovernorScenarios.ps1') -Scenario $Scenario -DotNetPath $dotnet|Out-Host
         $code=$LASTEXITCODE
     }
     Write-Output ('RUN '+$i+' exit '+$code)
