@@ -83,9 +83,15 @@ public sealed partial class BugReportService
     private DateTime _nextSendUtc = DateTime.MinValue;
 
     partial void OnGovernorStep(int at);
+    partial void OnArchiveOpened(ref Stream stream);
 #if ROO_INDUSTRIES_TEST_HOOKS
     internal Action<int>? GovernorStep;
+    internal Func<Stream, Stream>? ArchiveOutput;
     partial void OnGovernorStep(int at) => GovernorStep?.Invoke(at);
+    partial void OnArchiveOpened(ref Stream stream)
+    {
+        if (ArchiveOutput is { } wrap) stream = wrap(stream);
+    }
 #endif
 
     public BugReportService(string? webhookUrl, IBugReportSender sender, string reportFolder, string logFolder, BugRedactor redactor, Func<DateTime>? now = null)
@@ -194,14 +200,11 @@ public sealed partial class BugReportService
         var budget = LogBudgetBytes;
         while (true)
         {
-            WriteZip(path, specs, tweakSummaryJson, budget);
+            Publish(path, null, zip => WriteZip(zip, specs, tweakSummaryJson, budget));
             var size = new FileInfo(path).Length;
             if (size <= maxBytes) return new BugAttachment(path, size);
-            if (budget < 1024)
-            {
-                File.Delete(path);
-                throw new InvalidDataException("The log bundle could not be made small enough.");
-            }
+            File.Delete(path);
+            if (budget < 1024) throw new InvalidDataException("The log bundle could not be made small enough.");
             budget /= 2;
         }
     }
@@ -264,31 +267,48 @@ public sealed partial class BugReportService
         var folder = Path.Combine(_reportFolder, "saved");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, Path.GetFileNameWithoutExtension(attachment.FileName) + "-saved-" + _now().ToString("HHmmss", CultureInfo.InvariantCulture) + ".zip");
-        File.Copy(attachment.FilePath, path, overwrite: true);
-        using (var zip = ZipFile.Open(path, ZipArchiveMode.Update))
+        Publish(path, attachment.FilePath, zip =>
         {
             zip.GetEntry("specs.json")?.Delete();
             zip.GetEntry("report.txt")?.Delete();
             Add(zip, "specs.json", SpecsJson(report.Specs));
             Add(zip, "report.txt", ReportText(report));
-        }
+        });
         return path;
     }
 
     private BugAttachment RefreshSpecs(BugAttachment attachment, IReadOnlyList<BugSpec> specs)
     {
-        using (var zip = ZipFile.Open(attachment.FilePath, ZipArchiveMode.Update))
+        Publish(attachment.FilePath, attachment.FilePath, zip =>
         {
             zip.GetEntry("specs.json")?.Delete();
             Add(zip, "specs.json", SpecsJson(specs));
-        }
+        });
         return attachment with { Bytes = new FileInfo(attachment.FilePath).Length };
     }
 
-    private void WriteZip(string path, IReadOnlyList<BugSpec> specs, string tweakSummaryJson, long budget)
+    private void Publish(string path, string? source, Action<ZipArchive> fill)
     {
-        using var stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
+        var temporary = path + ".partial";
+        try
+        {
+            if (source is not null) File.Copy(source, temporary, true);
+            Stream stream = new FileStream(temporary, source is null ? FileMode.Create : FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            OnArchiveOpened(ref stream);
+            using (stream)
+            using (var zip = new ZipArchive(stream, source is null ? ZipArchiveMode.Create : ZipArchiveMode.Update))
+                fill(zip);
+            File.Move(temporary, path, true);
+        }
+        catch
+        {
+            File.Delete(temporary);
+            throw;
+        }
+    }
+
+    private void WriteZip(ZipArchive zip, IReadOnlyList<BugSpec> specs, string tweakSummaryJson, long budget)
+    {
         Add(zip, "specs.json", SpecsJson(specs));
         Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
         var remaining = budget - GovernorNotesRoom;

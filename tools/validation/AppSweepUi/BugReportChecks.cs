@@ -22,34 +22,33 @@ static class BugReportChecks
         }
     }
 
-    private sealed class FailOnceStream : MemoryStream
+    private sealed class FailingStream(Stream inner) : Stream
     {
-        public const string Failure = "The report zip could not be written.";
-        public bool Armed { get; set; }
+        private bool _armed = true;
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => inner.Length;
+        public override long Position { get => inner.Position; set => inner.Position = value; }
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+        public override void SetLength(long value) => inner.SetLength(value);
 
         public override void Write(byte[] buffer, int offset, int count)
         {
-            Fail();
-            base.Write(buffer, offset, count);
+            if (_armed && buffer.AsSpan(offset, count).IndexOf("governor/governor.log"u8) >= 0)
+            {
+                _armed = false;
+                throw new IOException("The report zip could not be written.");
+            }
+            inner.Write(buffer, offset, count);
         }
 
-        public override void Write(ReadOnlySpan<byte> buffer)
+        protected override void Dispose(bool disposing)
         {
-            Fail();
-            base.Write(buffer);
-        }
-
-        public override void WriteByte(byte value)
-        {
-            Fail();
-            base.WriteByte(value);
-        }
-
-        private void Fail()
-        {
-            if (!Armed) return;
-            Armed = false;
-            throw new IOException(Failure);
+            if (disposing) inner.Dispose();
+            base.Dispose(disposing);
         }
     }
 
@@ -1557,15 +1556,29 @@ static class BugReportChecks
                 check(Entry(zip, "governor/governor.log") == bom && Entry(zip, "governor/notes.txt") == "governor.log.1 was not found.\n",
                     "A governor log that starts with a byte order mark keeps its first record");
 
-            var failing = new FailOnceStream();
-            var broken = new ZipArchive(failing, ZipArchiveMode.Create, true);
-            var room = Budget;
-            failing.Armed = true;
-            Exception? stopped = null;
-            try { service.AddGovernorLogs(broken, ref room); }
-            catch (Exception error) { stopped = error; }
-            check(stopped is IOException { Message: FailOnceStream.Failure } && !failing.Armed,
-                "A report zip that fails while it writes the governor log stops the report instead of calling the log unreadable");
+            var failing = new BugReportService(Webhook, sender, Path.Combine(fixture, "failing"), logs, new BugRedactor(null, null, null));
+            RooIndustries.OptimizationSuite.App.BugReports = failing;
+            string Archives(string folder) => Directory.Exists(folder)
+                ? string.Join("|", Directory.GetFiles(folder).Order().Select(file => Path.GetFileName(file) + ":" + Convert.ToBase64String(File.ReadAllBytes(file)))) : "";
+            var outgoing = Path.Combine(fixture, "failing", "outgoing");
+            var saved = Path.Combine(fixture, "failing", "saved");
+            var report = new RooIndustries.OptimizationSuite.ViewModels.BugReportViewModel { Description = "Process rules stopped working" };
+            await report.LoadAsync();
+            failing.ArchiveOutput = stream => new FailingStream(stream);
+            await report.AttachAsync();
+            var attachFailed = report.AttachmentText == "Couldn't attach the logs. Try again." && Archives(outgoing) == "";
+            failing.ArchiveOutput = null;
+            await report.AttachAsync();
+            var attachment = Archives(outgoing);
+            failing.ArchiveOutput = stream => new FailingStream(stream);
+            await report.SaveAsync();
+            var saveFailed = report.Status == "Couldn't save the report. Try again." && Archives(saved) == "";
+            var calls = sender.Calls.Count;
+            await report.SendAsync();
+            var sendFailed = report.Status == "The report couldn't be prepared. Attach logs again, then retry." && sender.Calls.Count == calls && Archives(outgoing) == attachment;
+            failing.ArchiveOutput = null;
+            check(attachFailed && saveFailed && sendFailed && attachment.Length > 0,
+                "A report zip that fails while it is written tells the user and leaves no archive behind, for Attach, Save and Send: " + attachFailed + "," + saveFailed + "," + sendFailed);
 
             var policy = Path.Combine(fixture, "process-rules");
             string Generation(int kept, int lines) => Lines(Enumerable.Repeat(GovernorLog.Line(new GovernorAdoption(kept, true), stamp), lines));
