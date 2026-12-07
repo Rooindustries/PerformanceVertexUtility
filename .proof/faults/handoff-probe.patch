@@ -1,0 +1,12 @@
+diff --git a/backend/scripts/Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1 b/backend/scripts/Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1
+index 4a1e0cf49..156c9b327 100644
+--- a/backend/scripts/Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1
++++ b/backend/scripts/Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1
+@@ -16,6 +16,6 @@ Resolve-RooIndustriesCallerPaths @('NvpiExecutablePath','ExportPath')
+     -NvpiExecutablePath $NvpiExecutablePath `
+     -ExportPath $ExportPath `
+     -TimeoutSeconds $TimeoutSeconds `
+-    -OutputPath $RooIndustriesReport.full `
++    -OutputPath $OutputPath `
+     -AllowReadOnlyNvpiProbe
+ if (-not $?) { exit $LASTEXITCODE }

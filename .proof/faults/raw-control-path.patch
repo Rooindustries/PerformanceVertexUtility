@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/OperationState.Common.ps1 b/backend/scripts/OperationState.Common.ps1
+index 786cca2cb..b87a7ec1d 100644
+--- a/backend/scripts/OperationState.Common.ps1
++++ b/backend/scripts/OperationState.Common.ps1
+@@ -22,7 +22,7 @@ function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
+ }
+ 
+ function Get-RooIndustriesPathKey([string]$Path) {
+-    $full = Resolve-RooIndustriesPath $Path
++    $full = [IO.Path]::GetFullPath($Path)
+     Add-RooIndustriesTemporaryFileType
+     $tail = ''
+     for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) {

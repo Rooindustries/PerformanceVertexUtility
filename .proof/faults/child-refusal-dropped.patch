@@ -1,0 +1,12 @@
+diff --git a/backend/scripts/Invoke-StutterOptimization.ps1 b/backend/scripts/Invoke-StutterOptimization.ps1
+index 174f33636..5ceff71b5 100644
+--- a/backend/scripts/Invoke-StutterOptimization.ps1
++++ b/backend/scripts/Invoke-StutterOptimization.ps1
+@@ -41,7 +41,6 @@ try {
+         if ($UserApproved) { $realParams['UserApproved'] = $true }
+         if ($AllowDisposableFixtureApply) { $realParams['AllowDisposableFixtureApply'] = $true }
+         & (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') @realParams
+-        if (-not $?) { exit $LASTEXITCODE }
+         return
+     }
+ 

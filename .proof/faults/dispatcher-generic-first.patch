@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Invoke-OptimizerRequest.ps1 b/backend/scripts/Invoke-OptimizerRequest.ps1
+index 5b9b0a2c2..655acf99d 100644
+--- a/backend/scripts/Invoke-OptimizerRequest.ps1
++++ b/backend/scripts/Invoke-OptimizerRequest.ps1
+@@ -18,7 +18,7 @@ try {
+     }
+     $request=(Read-RooIndustriesOperationJson $RequestPath).data
+     foreach($name in @('inputPath','journalPath','inventoryPath','fixtureRoot')){if($request.$name -is [string] -and $request.$name){$request.$name=Resolve-RooIndustriesPath $request.$name}}
+-    Open-RooIndustriesReport ([string]$request.outputPath) -Protected $(if($Feature -eq 'BulkUninstall' -and $Action -ne 'Preview'){Get-RooIndustriesQueueControls ([string]$request.journalPath)})
++    Open-RooIndustriesReport ([string]$request.outputPath)
+     if($request.schemaVersion -ne 1){throw 'Optimizer request schemaVersion must be 1.'}
+     foreach($name in @('resetDefault','quiet','manualReviewApproved','allowFixtureExecution')) {
+         $property=$request.PSObject.Properties[$name]

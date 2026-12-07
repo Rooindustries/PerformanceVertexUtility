@@ -1,0 +1,12 @@
+diff --git a/backend/scripts/Invoke-NvidiaNipExecutor.ps1 b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+index 0407fc83c..1ef2916fc 100644
+--- a/backend/scripts/Invoke-NvidiaNipExecutor.ps1
++++ b/backend/scripts/Invoke-NvidiaNipExecutor.ps1
+@@ -94,7 +94,6 @@ function Assert-NvidiaPathsWithoutReparsePoint {
+ 
+ try {
+     $requestedOutputPath = $OutputPath
+-    Open-RooIndustriesReport $requestedOutputPath -Later
+     $OutputPath = ''
+     Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath','NipSourcePath','ExportPath','RollbackManifestPath','MockNvpiShimPath')
+     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $requestedOutputPath)

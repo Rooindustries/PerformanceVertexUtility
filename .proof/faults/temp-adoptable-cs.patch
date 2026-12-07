@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/OperationFiles.cs b/backend/native/Optimizer.Core/OperationFiles.cs
+index 63addd394..89235a806 100644
+--- a/backend/native/Optimizer.Core/OperationFiles.cs
++++ b/backend/native/Optimizer.Core/OperationFiles.cs
+@@ -116,7 +116,7 @@ public static class OperationFiles
+         file.Publish(replace);
+     }
+ 
+-    public const string ReportTemporary = ".report.tmp";
++    public const string ReportTemporary = ".tmp";
+ 
+     public static string TemporaryPrefix(string path) =>
+         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant())))[..16] + ".";

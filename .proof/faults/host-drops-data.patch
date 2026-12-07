@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Host/Program.cs b/backend/native/Optimizer.Host/Program.cs
+index 99432af74..ed0c8e878 100644
+--- a/backend/native/Optimizer.Host/Program.cs
++++ b/backend/native/Optimizer.Host/Program.cs
+@@ -327,7 +327,7 @@ try
+ catch (Exception error)
+ {
+     var failure = new { type = error.GetType().Name, message = error.Message };
+-    object output = error is ReportNotWrittenException { Result: { } kept } ? new { schemaVersion = 1, status = "failed", data = kept, error = failure } : new { schemaVersion = 1, status = "failed", error = failure };
++    object output = new { schemaVersion = 1, status = "failed", error = failure };
+     if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(output, OperationFiles.Json));
+     Environment.ExitCode = 1;
+ }

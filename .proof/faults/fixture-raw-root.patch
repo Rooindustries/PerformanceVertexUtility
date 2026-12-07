@@ -1,0 +1,26 @@
+diff --git a/backend/scripts/New-BulkUninstallPlan.ps1 b/backend/scripts/New-BulkUninstallPlan.ps1
+index 8543451b9..087c77996 100644
+--- a/backend/scripts/New-BulkUninstallPlan.ps1
++++ b/backend/scripts/New-BulkUninstallPlan.ps1
+@@ -14,7 +14,7 @@ Open-RooIndustriesReport $OutputPath
+ $result=[pscustomobject]@{schemaVersion=1; actionId='apps.bulkUninstall.preview'; status='failed'; dryRun=$true; data=$null; errors=@()}
+ $outputSafe=$false
+ try {
+-    Resolve-RooIndustriesCallerPaths @('InventoryPath','FixtureRoot')
++    Resolve-RooIndustriesCallerPaths @('InventoryPath')
+     Assert-RooIndustriesDistinctOperationPaths @($InventoryPath,$RooIndustriesReport.full)
+     $outputSafe=$true
+     if (@($AppId|Select-Object -Unique).Count -ne $AppId.Count -or $AppId.Count -eq 0) {throw 'Select each app exactly once.'}
+diff --git a/backend/scripts/UninstallCleanup.Common.ps1 b/backend/scripts/UninstallCleanup.Common.ps1
+index b8b38dfb9..4bc504f9a 100644
+--- a/backend/scripts/UninstallCleanup.Common.ps1
++++ b/backend/scripts/UninstallCleanup.Common.ps1
+@@ -684,7 +684,7 @@ function New-RooIndustriesLeftoverItem {
+ }
+ function Assert-RooIndustriesBulkFixtureRoot {
+     param([string]$Root)
+-    $full=Resolve-RooIndustriesPath $Root
++    $full=[IO.Path]::GetFullPath($Root)
+     if (-not (Test-RooIndustriesFixturePath $full -Recurse)) {
+         throw 'Fixture execution requires a marked test fixture folder beneath the user temp folder, without reparse paths.'
+     }

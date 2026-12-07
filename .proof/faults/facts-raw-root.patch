@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Get-CleanupToolFacts.ps1 b/backend/scripts/Get-CleanupToolFacts.ps1
+index 59556f926..b6f4b4f65 100644
+--- a/backend/scripts/Get-CleanupToolFacts.ps1
++++ b/backend/scripts/Get-CleanupToolFacts.ps1
+@@ -15,7 +15,7 @@ function Get-CleanupToolUtcStamp {
+ function Resolve-CleanupToolUtilitiesRoot {
+     param([string]$Root)
+     if (-not [string]::IsNullOrWhiteSpace($Root)) {
+-        return Resolve-RooIndustriesPath $Root
++        return [System.IO.Path]::GetFullPath($Root)
+     }
+     if (-not [string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) {
+         return Resolve-RooIndustriesPath $env:ROO_INDUSTRIES_UTILITIES_ROOT

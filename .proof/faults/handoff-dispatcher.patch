@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/Invoke-OptimizerRequest.ps1 b/backend/scripts/Invoke-OptimizerRequest.ps1
+index 5b9b0a2c2..907775211 100644
+--- a/backend/scripts/Invoke-OptimizerRequest.ps1
++++ b/backend/scripts/Invoke-OptimizerRequest.ps1
+@@ -59,7 +59,7 @@ try {
+     Assert-RooIndustriesFixtureSource $RequestPath @($request.fixtureRoot,$request.allowFixtureExecution)
+     $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
+     if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
+-    if($request.outputPath){$args.OutputPath=$RooIndustriesReport.full}
++    if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
+     & (Join-Path $PSScriptRoot $scriptName) @args
+     if(-not $?){exit $LASTEXITCODE}
+ } catch {

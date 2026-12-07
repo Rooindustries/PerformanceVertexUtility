@@ -1,0 +1,22 @@
+diff --git a/backend/scripts/Invoke-ProcessCpuSets.ps1 b/backend/scripts/Invoke-ProcessCpuSets.ps1
+index 7c33c04e2..66563c628 100644
+--- a/backend/scripts/Invoke-ProcessCpuSets.ps1
++++ b/backend/scripts/Invoke-ProcessCpuSets.ps1
+@@ -19,7 +19,7 @@ $result=[pscustomobject]@{
+ $target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$false; $journal=$null
+ $outputSafe=$false
+ try {
+-    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
++    Resolve-RooIndustriesCallerPaths @('InputPath')
+     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
+     $outputSafe=$true
+     Initialize-RooIndustriesCpuSets
+@@ -37,7 +37,7 @@ try {
+         $result.status='preview'
+     } else {
+         if ([string]::IsNullOrWhiteSpace($JournalPath)) { throw 'JournalPath is required for apply and restore.' }
+-        $JournalPath=Resolve-RooIndustriesPath $JournalPath
++        $JournalPath=[IO.Path]::GetFullPath($JournalPath)
+         $result.journalPath=$JournalPath
+         if ($Action -eq 'Apply') {
+             if (-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Apply requires a reviewed preview and its SHA-256.' }
