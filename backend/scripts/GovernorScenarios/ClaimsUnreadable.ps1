@@ -582,9 +582,9 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
         Invoke-ClaimsChild $body @{rules='23'}|Out-Null
         $written=@(& $spooled).Count
         Assert ($written -eq 0 -and (& $count 23) -eq 0) 'A script writes nothing into a spool folder a standard user can change'
-        & $seed (& $name '00' 'a') 24|Out-Null
+        $planted=& $seed (& $name '00' 'a') 24
         & $ingest
-        Assert ((& $count 24) -eq 0 -and @(& $spooled).Count -eq 1) 'The app''s log writer takes nothing from a spool folder a standard user can change'
+        Assert ((& $count 24) -eq 0 -and (Test-Path -LiteralPath $planted)) 'The app''s log writer takes nothing from a spool folder a standard user can change'
     } finally {
         [void]$rights.RemoveAccessRule($open);$folder.SetAccessControl($rights)
         foreach($file in @(& $spooled)){[IO.File]::Delete($file)}
