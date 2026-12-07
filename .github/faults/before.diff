@@ -1,0 +1,274 @@
+diff --git a/backend/scripts/GovernorScenarios/Scenario.Common.ps1 b/backend/scripts/GovernorScenarios/Scenario.Common.ps1
+index 216a83324..9038909fb 100644
+--- a/backend/scripts/GovernorScenarios/Scenario.Common.ps1
++++ b/backend/scripts/GovernorScenarios/Scenario.Common.ps1
+@@ -65,32 +65,30 @@ function Test-Listed($List,$Value,[switch]$Exact){
+ function Read-GovernorRecords([string]$Folder=$script:policyRoot){
+     $read=Core 'governor-log-read' @{} $Folder
+     $records=@($read.records|ForEach-Object {if($_ -match '^\S+ ([^:]+): (\{.*\})$'){[pscustomobject]@{kind=$Matches[1];line=$_;data=($Matches[2]|ConvertFrom-Json)}}})
+-    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;codes=@($read.codes);text=$read.text}
++    $raw=@(@('governor.log.1','governor.log')|ForEach-Object {Join-Path $Folder ('logs\'+$_)}|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {
++        $stream=[IO.FileStream]::new($_,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
++        try {[IO.StreamReader]::new($stream).ReadToEnd()} finally {$stream.Dispose()}})
++    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;codes=@($read.codes);text=($raw -join "`n")}
+ }
+ 
+ function Get-GovernorRecords($Read,[string]$Kind){return @($Read.records|Where-Object {$_.kind -eq $Kind}|ForEach-Object {$_.data})}
+ 
+-function Get-JsonFields($Value,[switch]$Names){
+-    if($Value -is [Management.Automation.PSCustomObject]){foreach($member in $Value.PSObject.Properties){if($Names){$member.Name};Get-JsonFields $member.Value -Names:$Names}}
+-    elseif($Value -is [Collections.IList]){foreach($item in $Value){Get-JsonFields $item -Names:$Names}}
++function Get-JsonLeaves($Value){
++    if($Value -is [Management.Automation.PSCustomObject]){foreach($member in $Value.PSObject.Properties){Get-JsonLeaves $member.Value}}
++    elseif($Value -is [Collections.IList]){foreach($item in $Value){Get-JsonLeaves $item}}
+     elseif($null -ne $Value){[string]$Value}
+ }
+ 
+-function Get-Words([string]$Text){return ' '+[regex]::Replace($Text,'[^\p{L}\p{N}]+',' ').Trim()+' '}
+-
+ function Find-GovernorLogLeaks($Read,[string[]]$Private){
+-    $parsed=[Collections.Generic.HashSet[string]]::new([string[]]@($Read.records|ForEach-Object {$_.line}),[StringComparer]::Ordinal)
+-    $codes=[Collections.Generic.HashSet[string]]::new([string[]]@($Read.codes),[StringComparer]::Ordinal)
+-    $fields=@(@(foreach($line in @($Read.text -split "`r?`n")){
+-        if($parsed.Contains($line) -and $line -match '^(\S+) [^{]+: (\{.*\})$'){
+-            $Matches[1]
+-            @(Get-JsonFields ($Matches[2]|ConvertFrom-Json))|Where-Object {-not $codes.Contains($_)}
+-        } elseif($line){
+-            $line
+-            if($line -match ': (\{.*\})$'){try {Get-JsonFields ($Matches[1]|ConvertFrom-Json) -Names} catch {}}
+-        }
+-    })|ForEach-Object {Get-Words $_}) -join "`n"
+-    return @(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$words=Get-Words $_;$words.Trim() -and $fields.IndexOf($words,[StringComparison]::OrdinalIgnoreCase) -ge 0})
++    $kinds=@($Read.records|ForEach-Object {$_.kind})
++    $filled=@(foreach($line in @($Read.text -split "`r?`n")){
++        if($line -match '^(\S+) ([^{]+): (\{.*\})$' -and (Test-Listed $kinds $Matches[2] -Exact)){
++            $stamp=$Matches[1];$json=$Matches[3]
++            try {$values=@(Get-JsonLeaves ($json|ConvertFrom-Json))} catch {$values=@($json)}
++            @($stamp)+@($values|Where-Object {-not (Test-Listed $Read.codes $_ -Exact)})
++        } else {$line}
++    })
++    return @(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$value=$_;$value -and @($filled|Where-Object {(Test-HasText $_ $value) -or (Test-HasText $_ (ConvertTo-Json ([string]$value) -Compress).Trim('"'))}).Count -gt 0})
+ }
+ 
+ function Assert-GovernorLogSafe($Read,[string[]]$Private){
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index ecea993bb..8d873d82b 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -1,4 +1,5 @@
+ using System;
++using Microsoft.Win32.SafeHandles;
+ using System.Collections.Generic;
+ using System.Globalization;
+ using System.IO;
+@@ -7,6 +8,7 @@ using System.Linq;
+ using System.Net.Http;
+ using System.Net.Http.Headers;
+ using System.Reflection;
++using System.Runtime.InteropServices;
+ using System.Text;
+ using System.Text.Json;
+ using System.Text.Json.Nodes;
+@@ -61,7 +63,7 @@ public sealed class DiscordWebhookSender : IBugReportSender
+     }
+ }
+ 
+-public sealed partial class BugReportService
++public sealed class BugReportService
+ {
+     public const long MaxZipBytes = 8_000_000;
+     public const int EmbedTotalLimit = 6000;
+@@ -78,21 +80,17 @@ public sealed partial class BugReportService
+     private readonly IBugReportSender _sender;
+     private readonly string _reportFolder;
+     private readonly string _logFolder;
+-    private readonly BugRedactor _redactor;
+-    private readonly Func<DateTime> _now;
+-    private DateTime _nextSendUtc = DateTime.MinValue;
+-
+-    partial void OnGovernorStep(int at);
+-    partial void OnArchiveOpened(ref Stream stream);
+ #if ROO_INDUSTRIES_TEST_HOOKS
+     internal Action<int>? GovernorStep;
+     internal Func<Stream, Stream>? ArchiveOutput;
+-    partial void OnGovernorStep(int at) => GovernorStep?.Invoke(at);
+-    partial void OnArchiveOpened(ref Stream stream)
+-    {
+-        if (ArchiveOutput is { } wrap) stream = wrap(stream);
+-    }
++#else
++    private readonly Action<int>? GovernorStep = null;
++    private readonly Func<Stream, Stream>? ArchiveOutput = null;
+ #endif
++    private Stream Wrap(Stream stream) => ArchiveOutput is { } wrap ? wrap(stream) : stream;
++    private readonly BugRedactor _redactor;
++    private readonly Func<DateTime> _now;
++    private DateTime _nextSendUtc = DateTime.MinValue;
+ 
+     public BugReportService(string? webhookUrl, IBugReportSender sender, string reportFolder, string logFolder, BugRedactor redactor, Func<DateTime>? now = null)
+     {
+@@ -200,11 +198,14 @@ public sealed partial class BugReportService
+         var budget = LogBudgetBytes;
+         while (true)
+         {
+-            Publish(path, null, zip => WriteZip(zip, specs, tweakSummaryJson, budget));
++            WriteZip(path, specs, tweakSummaryJson, budget);
+             var size = new FileInfo(path).Length;
+             if (size <= maxBytes) return new BugAttachment(path, size);
+-            File.Delete(path);
+-            if (budget < 1024) throw new InvalidDataException("The log bundle could not be made small enough.");
++            if (budget < 1024)
++            {
++                File.Delete(path);
++                throw new InvalidDataException("The log bundle could not be made small enough.");
++            }
+             budget /= 2;
+         }
+     }
+@@ -267,48 +268,31 @@ public sealed partial class BugReportService
+         var folder = Path.Combine(_reportFolder, "saved");
+         Directory.CreateDirectory(folder);
+         var path = Path.Combine(folder, Path.GetFileNameWithoutExtension(attachment.FileName) + "-saved-" + _now().ToString("HHmmss", CultureInfo.InvariantCulture) + ".zip");
+-        Publish(path, attachment.FilePath, zip =>
++        File.Copy(attachment.FilePath, path, overwrite: true);
++        using (var zip = new ZipArchive(Wrap(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)), ZipArchiveMode.Update))
+         {
+             zip.GetEntry("specs.json")?.Delete();
+             zip.GetEntry("report.txt")?.Delete();
+             Add(zip, "specs.json", SpecsJson(report.Specs));
+             Add(zip, "report.txt", ReportText(report));
+-        });
++        }
+         return path;
+     }
+ 
+     private BugAttachment RefreshSpecs(BugAttachment attachment, IReadOnlyList<BugSpec> specs)
+     {
+-        Publish(attachment.FilePath, attachment.FilePath, zip =>
++        using (var zip = new ZipArchive(Wrap(new FileStream(attachment.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)), ZipArchiveMode.Update))
+         {
+             zip.GetEntry("specs.json")?.Delete();
+             Add(zip, "specs.json", SpecsJson(specs));
+-        });
+-        return attachment with { Bytes = new FileInfo(attachment.FilePath).Length };
+-    }
+-
+-    private void Publish(string path, string? source, Action<ZipArchive> fill)
+-    {
+-        var temporary = path + ".partial";
+-        try
+-        {
+-            if (source is not null) File.Copy(source, temporary, true);
+-            Stream stream = new FileStream(temporary, source is null ? FileMode.Create : FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+-            OnArchiveOpened(ref stream);
+-            using (stream)
+-            using (var zip = new ZipArchive(stream, source is null ? ZipArchiveMode.Create : ZipArchiveMode.Update))
+-                fill(zip);
+-            File.Move(temporary, path, true);
+-        }
+-        catch
+-        {
+-            File.Delete(temporary);
+-            throw;
+         }
++        return attachment with { Bytes = new FileInfo(attachment.FilePath).Length };
+     }
+ 
+-    private void WriteZip(ZipArchive zip, IReadOnlyList<BugSpec> specs, string tweakSummaryJson, long budget)
++    private void WriteZip(string path, IReadOnlyList<BugSpec> specs, string tweakSummaryJson, long budget)
+     {
++        using var stream = Wrap(new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None));
++        using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
+         Add(zip, "specs.json", SpecsJson(specs));
+         Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
+         var remaining = budget - GovernorNotesRoom;
+@@ -335,23 +319,25 @@ public sealed partial class BugReportService
+         var logs = new (string Name, FileStream? Stream, string? Note)[2];
+         try
+         {
+-            var held = OpenGovernorLog(governor, RooIndustries.Optimizer.GovernorLog.Hold);
+-            try
++            for (var attempt = 1; ; attempt++)
+             {
+                 for (var index = 0; index < logs.Length; index++)
+                 {
+-                    OnGovernorStep(index);
+-                    logs[index] = index == 0 && held.Stream is null ? held : OpenGovernorLog(index == 0 ? governor : governor + ".1", Shared);
++                    GovernorStep?.Invoke(index);
++                    logs[index] = OpenGovernorLog(index == 0 ? governor : governor + ".1");
+                 }
+-                OnGovernorStep(logs.Length);
+-            }
+-            finally
+-            {
+-                held.Stream?.Dispose();
++                if (!SameFile(logs[0].Stream, logs[1].Stream)) break;
++                logs[1].Stream!.Dispose();
++                if (attempt == 3)
++                {
++                    logs[1] = (logs[1].Name, null, " was left out because the log rotated while the report was made.\n");
++                    break;
++                }
++                logs[0].Stream!.Dispose();
+             }
+             for (var index = 0; index < logs.Length; index++)
+             {
+-                OnGovernorStep(logs.Length + 1 + index);
++                GovernorStep?.Invoke(logs.Length + index);
+                 var (name, stream, failure) = logs[index];
+                 if (stream is null)
+                 {
+@@ -367,7 +353,7 @@ public sealed partial class BugReportService
+                 }
+                 if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+             }
+-            OnGovernorStep(2 * logs.Length + 1);
++            GovernorStep?.Invoke(2 * logs.Length);
+         }
+         finally
+         {
+@@ -378,12 +364,10 @@ public sealed partial class BugReportService
+         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+     }
+ 
+-    private static FileStream Shared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+-
+-    private static (string Name, FileStream? Stream, string? Note) OpenGovernorLog(string path, Func<string, FileStream> open)
++    private static (string, FileStream?, string?) OpenGovernorLog(string path)
+     {
+         var name = Path.GetFileName(path);
+-        try { return (name, open(path), null); }
++        try { return (name, new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), null); }
+         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+         {
+             return (name, null, error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+@@ -400,13 +384,27 @@ public sealed partial class BugReportService
+         stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+         var read = stream.ReadAtLeast(bytes, bytes.Length, false);
+         var newline = cut ? Array.IndexOf(bytes, (byte)'\n', 0, read) : -1;
+-        using var reader = new StreamReader(new MemoryStream(bytes, newline + 1, read - newline - 1), Encoding.UTF8);
+-        var text = cut && newline < 0 ? "" : reader.ReadToEnd();
++        var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, read - newline - 1);
+         var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
+         if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+         return Encoding.UTF8.GetBytes(records);
+     }
+ 
++    private static bool SameFile(FileStream? first, FileStream? second) =>
++        first is not null && second is not null && (!GetFileInformationByHandle(first.SafeFileHandle, out var one) || !GetFileInformationByHandle(second.SafeFileHandle, out var other)
++            || one.Volume == other.Volume && one.IndexHigh == other.IndexHigh && one.IndexLow == other.IndexLow);
++
++    [StructLayout(LayoutKind.Sequential, Pack = 4)]
++    private struct FileIdentity
++    {
++        public uint Attributes;
++        public long Created, Accessed, Written;
++        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
++    }
++
++    [DllImport("kernel32.dll", SetLastError = true)]
++    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileIdentity information);
++
+     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
+     {
+         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);

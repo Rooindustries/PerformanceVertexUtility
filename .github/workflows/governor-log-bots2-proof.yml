@@ -1,0 +1,118 @@
+name: Governor log bot fixes proof 2
+on:
+  push:
+    branches: ['servi/proof-governor-log-bots2']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: proof (${{ matrix.case }})
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: head
+          - case: before
+          - case: faults
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Governor scenarios on the head
+        if: matrix.case == 'head'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'RuleValueReasons,SessionReasons,DamagedFileReasons,RenamedMachine,UnreadableSession,GovernorLog,HostStateUnknownStatus,RuleFileDamagedLogged,RuleFileDamagedThenLocked,ClaimsHostStateFailsClosed,ClaimsDamagedRuleFile,GuardUnreadableHostState,ClaimsOwnershipLogCauses,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\scenarios.log
+          $code=$LASTEXITCODE
+          if($code -ne 0 -or (Select-String -Path artifacts\proof\scenarios.log -Pattern '^FAIL ' -Quiet)){throw "governor scenarios failed ($code)"}
+      - name: Governor worker test on the head
+        if: always() && matrix.case == 'head'
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-ProcessPolicyWorker.ps1 2>&1 | Tee-Object -FilePath artifacts\proof\worker.log
+          if($LASTEXITCODE -ne 0){throw "worker test failed ($LASTEXITCODE)"}
+      - name: Bug report checks on the head
+        if: always() && matrix.case == 'head'
+        shell: powershell
+        run: |
+          dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath artifacts\proof\bug-report.log
+          if($LASTEXITCODE -ne 0){throw "bug report checks failed ($LASTEXITCODE)"}
+      - name: The release app on the head carries no test hook
+        if: always() && matrix.case == 'head'
+        shell: pwsh
+        run: |
+          dotnet build docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj --configuration Release -p:Platform=x64 2>&1 | Out-File artifacts\proof\release-build.log
+          if($LASTEXITCODE -ne 0){Get-Content artifacts\proof\release-build.log -Tail 40; throw "release build failed ($LASTEXITCODE)"}
+          & pwsh -NoProfile -File .github\faults\release-check.ps1 2>&1 | Tee-Object -FilePath artifacts\proof\release-check.log
+          if($LASTEXITCODE -ne 0){throw "release check failed ($LASTEXITCODE)"}
+      - name: The new checks fail on the earlier code
+        if: matrix.case == 'before'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          git apply .github\faults\before.diff .github\faults\continue.diff
+          if($LASTEXITCODE -ne 0){throw 'patch failed'}
+          dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath artifacts\proof\before-bug-report.log | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'RenamedMachine' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\before-scenarios.log | Out-Null
+          dotnet build docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj --configuration Release -p:Platform=x64 2>&1 | Out-File artifacts\proof\before-release-build.log
+          if($LASTEXITCODE -ne 0){Get-Content artifacts\proof\before-release-build.log -Tail 40; throw "release build failed ($LASTEXITCODE)"}
+          & pwsh -NoProfile -File .github\faults\release-check.ps1 2>&1 | Tee-Object -FilePath artifacts\proof\before-release.log | Out-Null
+          $missing=@()
+          foreach($pair in @(@('bug-report','starts with a byte order mark keeps its first record'),@('bug-report','leaves no archive behind'),@('bug-report','always holds one real pair of logs'),@('scenarios','leak check matches whole words'),@('release','carries no governor log test hook'))){
+            $hits=@(Select-String -Path ("artifacts\proof\before-"+$pair[0]+".log") -Pattern '^FAIL ' | Where-Object {$_.Line -like ('*'+$pair[1]+'*')})
+            $hits | ForEach-Object { 'before: '+$_.Line }
+            if($hits.Count -eq 0){$missing+=$pair[1]}
+          }
+          Select-String -Path artifacts\proof\before-*.log -Pattern 'Unhandled exception|^FAIL |^RELEASE ' | ForEach-Object { 'all: '+$_.Line }
+          if($missing.Count -gt 0){throw ('the earlier code stayed green at: '+($missing -join '; '))}
+          exit 0
+      - name: Each fault is caught at its own check
+        if: matrix.case == 'faults'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          $expect=[ordered]@{'hold-outside-lock'='always holds one real pair of logs';'partial-kept'='leaves no archive behind';'bom-dropped'='starts with a byte order mark keeps its first record'}
+          foreach($fault in $expect.Keys){
+            git apply (".github\faults\"+$fault+".diff") .github\faults\continue.diff
+            if($LASTEXITCODE -ne 0){throw "patch $fault failed"}
+            dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath ("artifacts\proof\"+$fault+".log") | Out-Null
+            git checkout -- .
+            $failed=@(Select-String -Path ("artifacts\proof\"+$fault+".log") -Pattern 'Unhandled exception|^FAIL ')
+            $failed | ForEach-Object { $fault+': '+$_.Line }
+            if(@($failed|Where-Object {$_.Line -like ('FAIL *'+$expect[$fault]+'*')}).Count -eq 0){throw "$fault was not caught at: $($expect[$fault])"}
+          }
+          git apply .github\faults\substring-scan.diff
+          if($LASTEXITCODE -ne 0){throw 'patch substring-scan failed'}
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'RenamedMachine' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\substring-scan.log | Out-Null
+          git checkout -- .
+          $failed=@(Select-String -Path artifacts\proof\substring-scan.log -Pattern 'Unhandled exception|^FAIL ')
+          $failed | ForEach-Object { 'substring-scan: '+$_.Line }
+          if(@($failed|Where-Object {$_.Line -like 'FAIL *leak check matches whole words*'}).Count -eq 0){throw 'substring-scan was not caught at the leak check'}
+          git apply .github\faults\hook-in-release.diff
+          if($LASTEXITCODE -ne 0){throw 'patch hook-in-release failed'}
+          dotnet build docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj --configuration Release -p:Platform=x64 2>&1 | Out-File artifacts\proof\hook-in-release-build.log
+          if($LASTEXITCODE -ne 0){Get-Content artifacts\proof\hook-in-release-build.log -Tail 40; throw "release build failed ($LASTEXITCODE)"}
+          & pwsh -NoProfile -File .github\faults\release-check.ps1 2>&1 | Tee-Object -FilePath artifacts\proof\hook-in-release.log | Out-Null
+          git checkout -- .
+          $failed=@(Select-String -Path artifacts\proof\hook-in-release.log -Pattern '^FAIL |^RELEASE ')
+          $failed | ForEach-Object { 'hook-in-release: '+$_.Line }
+          if(@($failed|Where-Object {$_.Line -like 'FAIL *carries no governor log test hook*'}).Count -eq 0){throw 'hook-in-release was not caught at the release check'}
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: governor-log-bots2-proof-${{ matrix.case }}
+          path: artifacts/

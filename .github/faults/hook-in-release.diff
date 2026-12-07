@@ -1,0 +1,20 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index ecea993bb..9ec629c73 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -84,7 +84,6 @@ public sealed partial class BugReportService
+ 
+     partial void OnGovernorStep(int at);
+     partial void OnArchiveOpened(ref Stream stream);
+-#if ROO_INDUSTRIES_TEST_HOOKS
+     internal Action<int>? GovernorStep;
+     internal Func<Stream, Stream>? ArchiveOutput;
+     partial void OnGovernorStep(int at) => GovernorStep?.Invoke(at);
+@@ -92,7 +91,6 @@ public sealed partial class BugReportService
+     {
+         if (ArchiveOutput is { } wrap) stream = wrap(stream);
+     }
+-#endif
+ 
+     public BugReportService(string? webhookUrl, IBugReportSender sender, string reportFolder, string logFolder, BugRedactor redactor, Func<DateTime>? now = null)
+     {

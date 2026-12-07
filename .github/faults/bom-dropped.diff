@@ -1,0 +1,14 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index ecea993bb..57ca29879 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -400,8 +400,7 @@ public sealed partial class BugReportService
+         stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+         var read = stream.ReadAtLeast(bytes, bytes.Length, false);
+         var newline = cut ? Array.IndexOf(bytes, (byte)'\n', 0, read) : -1;
+-        using var reader = new StreamReader(new MemoryStream(bytes, newline + 1, read - newline - 1), Encoding.UTF8);
+-        var text = cut && newline < 0 ? "" : reader.ReadToEnd();
++        var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, read - newline - 1);
+         var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
+         if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+         return Encoding.UTF8.GetBytes(records);

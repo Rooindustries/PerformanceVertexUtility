@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
+index e32bd09f6..5a385ee29 100644
+--- a/backend/native/Optimizer.Core/GovernorLog.cs
++++ b/backend/native/Optimizer.Core/GovernorLog.cs
+@@ -233,7 +233,7 @@ public static class GovernorLog
+         {
+             try
+             {
+-                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
++                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+             }
+             catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait) { }
+         }

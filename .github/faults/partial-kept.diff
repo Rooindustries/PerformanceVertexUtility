@@ -1,0 +1,12 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index ecea993bb..6e6563a66 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -302,7 +302,6 @@ public sealed partial class BugReportService
+         }
+         catch
+         {
+-            File.Delete(temporary);
+             throw;
+         }
+     }

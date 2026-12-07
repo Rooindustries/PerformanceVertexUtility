@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/GovernorScenarios/Scenario.Common.ps1 b/backend/scripts/GovernorScenarios/Scenario.Common.ps1
+index 216a83324..910f25b11 100644
+--- a/backend/scripts/GovernorScenarios/Scenario.Common.ps1
++++ b/backend/scripts/GovernorScenarios/Scenario.Common.ps1
+@@ -76,7 +76,7 @@ function Get-JsonFields($Value,[switch]$Names){
+     elseif($null -ne $Value){[string]$Value}
+ }
+ 
+-function Get-Words([string]$Text){return ' '+[regex]::Replace($Text,'[^\p{L}\p{N}]+',' ').Trim()+' '}
++function Get-Words([string]$Text){return $Text}
+ 
+ function Find-GovernorLogLeaks($Read,[string[]]$Private){
+     $parsed=[Collections.Generic.HashSet[string]]::new([string[]]@($Read.records|ForEach-Object {$_.line}),[StringComparer]::Ordinal)
