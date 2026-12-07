@@ -14,6 +14,7 @@ SOURCES = (*XAML, VIEW_MODEL, GUIDES, WORDS)
 ATTRIBUTE = re.compile(r'\b(?:Text|Content|Header|PlaceholderText|ToolTipService\.ToolTip|AutomationProperties\.Name)="([^"{][^"]*)"')
 LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 RAW_ERROR = re.compile(r'\.(?:Error|Message)\b(?!\s*==\s*AppLog\.\w+)')
+REFUSAL = re.compile(r'AppLog\.Refusal\(\w+\.Error\)')
 
 
 def rules(root: Path) -> list[tuple[re.Pattern[str], str]]:
@@ -54,14 +55,14 @@ def check(root: Path | str) -> list[str]:
             if pattern.search(text):
                 failures.append(f'{path.as_posix()}: the Memory screen shows {why}: "{text}"')
     for number, line in enumerate((root / VIEW_MODEL).read_text(encoding='utf-8-sig').splitlines(), 1):
-        if 'AppLog.Write(' not in line and RAW_ERROR.search(line):
+        if 'AppLog.Write(' not in line and RAW_ERROR.search(REFUSAL.sub('', line)):
             failures.append(f'{VIEW_MODEL.as_posix()}:{number}: backend error text reaches the Memory screen; write it to the app log and show a plain sentence')
     return failures
 
 
 MUTATIONS = {
     'a "Memory by process" panel title': (XAML[0], 'Text="Apps using the most RAM"', 'Text="Memory by process"'),
-    'a backend error shown under the app list': (VIEW_MODEL, 'TopMemoryNote = classification is null ? TopUnavailable : "";', 'TopMemoryNote = classification is null ? classificationResult.Error ?? "" : "";'),
+    'a backend error shown under the app list': (VIEW_MODEL, 'AppLog.Refusal(classificationResult.Error) ?? TopUnavailable', 'AppLog.Refusal(classificationResult.Error) ?? classificationResult.Error ?? TopUnavailable'),
     'an "Excluded" row state': (VIEW_MODEL, 'p.Protected ? "Never limited" : ""', 'p.Protected ? "Excluded" : "Normal"'),
     'a "Left alone" row state': (VIEW_MODEL, 'p.Protected ? "Never limited" : ""', 'p.Protected ? "Left alone" : ""'),
     'a hex mask in a guide': (GUIDES, 'Close what you don\'t need before you start a game.', 'Set affinity 0x3F before you start a game.'),
