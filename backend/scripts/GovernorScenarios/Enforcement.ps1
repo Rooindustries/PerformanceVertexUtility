@@ -11,7 +11,7 @@ function Get-AppliedCheck([Diagnostics.Process]$Process,[string]$Field){
     $log=Join-Path $script:policyRoot 'logs\governor.log'
     $created=$Process.StartTime.ToFileTimeUtc()
     for($try=0;$try -lt 50;$try++){
-        $lines=@($log+'.1',$log|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {Get-Content -LiteralPath $_})
+        $lines=@(($log+'.1'),$log|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {Get-Content -LiteralPath $_})
         $found=@($lines|ForEach-Object {if($_ -match '^\S+ Checked a matching process: (\{.*\})$'){$Matches[1]|ConvertFrom-Json}}|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created -and @($_.applied) -contains $Field})
         if($found.Count){return $found[0]}
         Start-Sleep -Milliseconds 100
