@@ -192,7 +192,7 @@ if($Action -eq 'RemoveAll'){
             (Split-Path -Leaf (Split-Path -Parent $parts[2])) -like 'game-session-*' -and
             (Split-Path -Parent (Split-Path -Parent $parts[2])) -ieq $OperationsRoot -and -not(Test-Path -LiteralPath (Join-Path $parts[2] 'session.json')) -and $kept -notcontains $parts[2]
     })){
-        try{if(-not(Remove-StartTask (@([string]$leftover.Description -split ' \| ')[2]) (Get-TaskToken $leftover) -Ended -Orphan)){$results+=@{taskName=$leftover.TaskName;status='kept';error='Its session folder is busy.'}}}
+        try{if(-not(Remove-StartTask (@([string]$leftover.Description -split ' \| ')[2]) (Get-TaskToken $leftover) -Ended -Orphan)){$results+=@{taskName=$leftover.TaskName;status='kept';error='Its session folder is in use or belongs to another start.'}}}
         catch{$failed=$true;$results+=@{taskName=$leftover.TaskName;status='failed';error=$_.Exception.Message}}
     }
     @{schemaVersion=1;status=$(if($failed){'failed'}else{'completed'});data=@{sessions=$results}}|ConvertTo-Json -Depth 10
@@ -223,7 +223,8 @@ if($Action -eq 'Start'){
     [IO.Directory]::CreateDirectory($SessionRoot)|Out-Null
     $lockPath=Join-Path $SessionRoot 'worker.lock'
     try{$lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch{throw 'The session is still starting. Try again in a moment.'}
-    $registered=$false;$published=$false
+    $registered=$false;$published=$false;$empty=$false
+    $draftPath=Join-Path $SessionRoot ('worker-request.'+$startToken+'.tmp')
     try{
         $prior=Invoke-Core 'protected-session-status'
         if($prior.state){throw 'This session already has recovery state. Stop/recover it, then create a new preview and session directory.'}
@@ -231,15 +232,21 @@ if($Action -eq 'Start'){
         # The sign-in task exists before the request does: session status reads a request whose task is gone as a start that ended.
         Register-ScheduledTask -TaskName $taskName -Description $description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $owner) -Force|Out-Null
         $registered=$true
-        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true;startToken=$startToken}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($draftPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true;startToken=$startToken}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        if(Test-Path -LiteralPath $requestPath){[IO.File]::Replace($draftPath,$requestPath,$null)}else{[IO.File]::Move($draftPath,$requestPath)}
         $published=$true
     }catch{
         $reason=$_.Exception.Message
-        try{if($registered){Remove-SessionTask $taskName;if(Test-Path -LiteralPath $requestPath){Remove-Item -LiteralPath $requestPath -Force}}}
+        try{
+            if(Test-Path -LiteralPath $draftPath){Remove-Item -LiteralPath $draftPath -Force}
+            if((Get-StartToken $requestPath) -ceq $startToken){Remove-Item -LiteralPath $requestPath -Force}
+            if($registered -and (Get-TaskToken (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)) -ceq $startToken){Remove-SessionTask $taskName}
+            $empty=$madeRoot -and -not @(Get-ChildItem -LiteralPath $SessionRoot -Force|Where-Object {$_.Name -ne 'worker.lock'}).Count
+        }
         catch{$reason+=' Its unused session files could not be removed: '+$_.Exception.Message}
     }finally{$lock.Dispose()}
     if(-not $published){
-        if($madeRoot){try{Remove-Item -LiteralPath $lockPath -Force -ErrorAction Stop;[IO.Directory]::Delete($SessionRoot)}catch{}}
+        if($empty){try{Remove-Item -LiteralPath $lockPath -Force -ErrorAction Stop;[IO.Directory]::Delete($SessionRoot)}catch{}}
         throw ('Session startup failed: '+$reason)
     }
     try{Start-ScheduledTask -TaskName $taskName}catch{
@@ -267,7 +274,7 @@ if($Action -eq 'Start'){
             if(-not $status.state){
                 $wait=[Diagnostics.Stopwatch]::StartNew()
                 while((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Running' -and $wait.Elapsed.TotalSeconds -lt 15){Start-Sleep -Milliseconds 200}
-                try{if(-not(Remove-StartTask $SessionRoot $startToken -Ended -Files -Folder:$madeRoot)){$noReason+=' Its session files were kept because its folder is busy.'}}
+                try{if(-not(Remove-StartTask $SessionRoot $startToken -Ended -Files -Folder:$madeRoot)){$noReason+=' Its session files were kept because its folder is in use or belongs to another start.'}}
                 catch{throw ('Session startup failed: '+$(if($failure){$failure.error}else{$noReason})+' Its unused session files could not be removed: '+$_.Exception.Message)}
             }
             if($failure){throw ('Session startup failed: '+$failure.error)}
