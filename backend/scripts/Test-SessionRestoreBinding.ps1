@@ -272,8 +272,9 @@ try {
         $kept = New-SessionFixture (Join-Path $orderRoot $route[1]) 'governor' 'order-session' 'order-profile'
         $decoyRecord = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
         $decoyRecord.sessionId = 'decoy-session'
-        $decoyRecord.backupManifestPath = Join-Path $orderRoot 'decoy-backup.json'
-        Copy-Item -LiteralPath $kept.BackupPath -Destination $decoyRecord.backupManifestPath
+        $decoyBackup = Join-Path $orderRoot 'decoy-backup.json'
+        Copy-Item -LiteralPath $kept.BackupPath -Destination $decoyBackup
+        $decoyRecord.backupManifestPath = if ($route[0] -clike 'Stop-*') { $kept.BackupPath } else { $decoyBackup }
         $decoyFile = Join-Path $orderRoot 'decoy-session.json'
         Write-Json $decoyFile $decoyRecord
         $original = [IO.File]::ReadAllBytes($kept.SessionPath)
@@ -285,7 +286,8 @@ try {
             $json = Invoke-InProcess $route[0] @{ SessionId = 'order-session'; StateRoot = $orderRoot }
             $global:RooIndustriesSwap.Path = ''
             if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
-            $orders += [pscustomobject]@{ At = $at; Refused = Test-Mismatch $json; Kept = Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath; Decoy = Test-SamePath ([string]$json.backupManifestPath) $decoyRecord.backupManifestPath }
+            $paired = [string]$json.errors[0].message -clike '*belongs to another session*'
+            $orders += [pscustomobject]@{ At = $at; Refused = (Test-Mismatch $json) -and -not $paired; Kept = Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath; Decoy = $paired -or (Test-SamePath ([string]$json.backupManifestPath) $decoyBackup) }
         }
         $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
         $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
