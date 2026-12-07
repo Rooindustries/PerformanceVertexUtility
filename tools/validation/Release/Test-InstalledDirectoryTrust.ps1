@@ -61,5 +61,8 @@ try{
  [ordered]@{phase='product-installed-directory-trust';machine=$env:COMPUTERNAME;passed=$false;checks=@(@{passed=$false;check=$_.Exception.Message});invocations=$invocations.ToArray()}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
  exit 1
 }finally{
- if(Test-Path -LiteralPath $vhd){Disk ($(if($assigned -and (Test-Path -LiteralPath ($assigned+':\'))){"select volume $assigned`r`nremove letter=$assigned noerr`r`n"})+"select vdisk file=`"$vhd`"`r`ndetach vdisk noerr`r`n") 'root-detach';Remove-Item -LiteralPath $vhd -Force}
+ if(Test-Path -LiteralPath $vhd){
+  try{if($assigned -and (Test-Path -LiteralPath ($assigned+':\'))){Disk "select volume $assigned`r`nremove letter=$assigned noerr`r`n" 'root-letter'}}
+  finally{if((Get-DiskImage -ImagePath $vhd -ErrorAction SilentlyContinue).Attached){Dismount-DiskImage -ImagePath $vhd|Out-Null};Remove-Item -LiteralPath $vhd -Force}
+ }
 }
