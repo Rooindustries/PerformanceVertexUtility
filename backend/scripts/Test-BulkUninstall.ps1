@@ -263,6 +263,13 @@ public class RooIndustriesBulkFixture {
             }
         } finally {if($occupied){Remove-Item -LiteralPath $controlPath -Force}}
     }}} finally {Remove-PSDrive BulkControl;[IO.Directory]::Delete($controlLink)}
+    $leftoverPhysical=Join-Path $root 'leftover-physical';$leftoverLink=Join-Path $root 'leftover-link'
+    [IO.Directory]::CreateDirectory($leftoverPhysical)|Out-Null;New-Item -ItemType Junction -Path $leftoverLink -Target $leftoverPhysical|Out-Null
+    try {
+        $leftoverJournal=Join-Path $leftoverPhysical 'journal.json'
+        $linkedLeftovers=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $leftoverJournal -AppId example -OutputPath (Join-Path $leftoverLink 'journal.json'))
+        Assert ($linkedLeftovers.status -eq 'failed' -and $linkedLeftovers.errors[0].message -eq 'Reviewed inputs, output files and journals must use separate paths.' -and -not(Test-Path $leftoverJournal)) 'A leftover scan whose output names its journal through a directory junction refuses and creates nothing at the journal'
+    } finally {[IO.Directory]::Delete($leftoverLink)}
     $lease=Lock-RooIndustriesOperation $a.JournalPath
     try{$busy=Read-Result (& $runScript @a)}finally{$lease.Dispose()}
     Assert ($busy.status -eq 'failed' -and -not(Test-Path $case.counter)) 'Concurrent queue invocation cannot dispatch through an occupied journal lease'

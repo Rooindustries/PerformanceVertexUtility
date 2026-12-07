@@ -12,10 +12,17 @@ function Assert-RooIndustriesDistinctOperationPaths {
     }
 }
 
-function Get-RooIndustriesPathKey([string]$Path) {
+function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $DefaultPath }
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw 'A file path is required.' }
     $provider = $null; $drive = $null
     $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
-    if ($provider.Name -ne 'FileSystem') { return $provider.Name + '::' + $full }
+    if ($provider.Name -ne 'FileSystem') { throw ('The path must be a file system path: ' + $Path) }
+    return [IO.Path]::GetFullPath($full)
+}
+
+function Get-RooIndustriesPathKey([string]$Path) {
+    $full = Resolve-RooIndustriesPath $Path
     Add-RooIndustriesTemporaryFileType
     $tail = ''
     for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) {
@@ -33,7 +40,7 @@ function Get-RooIndustriesQueueControls([string]$JournalPath) {
 
 function Write-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)]$Value, [Parameter(Mandatory=$true)][string]$Path)
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($Value | ConvertTo-Json -Depth 32))
     $file = New-RooIndustriesTemporaryFile $full
@@ -56,10 +63,8 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
     if ($null -eq $report -or $report.path -cne $Path) {
         $report = [pscustomobject]@{ path = $Path; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }
         try {
-            $provider = $null; $drive = $null
-            $report.full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
-            if ($provider.Name -ne 'FileSystem') { $report.refusal = 'The report path must be a file system path: ' + $Path }
-            elseif ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+            $report.full = Resolve-RooIndustriesPath $Path
+            if ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
             elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
         } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }
         $script:RooIndustriesReport = $report
@@ -111,7 +116,7 @@ function Test-RooIndustriesOperationComplete([string]$Path, [string]$ExpectedSha
 }
 
 function Test-RooIndustriesOperationWriteStarted([string]$Path) {
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     if ([IO.File]::Exists($full)) { return $true }
     $started = Get-RooIndustriesOperationTemporaries $full
     if (@($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName }).Count -gt 0) { return $true }
@@ -135,7 +140,7 @@ function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$Expecte
 
 function Read-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     $bytes = $null
     for ($attempt = 0; $null -eq $bytes; $attempt++) {
         try {
@@ -176,7 +181,7 @@ function Read-RooIndustriesOperationJson {
 
 function Lock-RooIndustriesOperation {
     param([Parameter(Mandatory=$true)][string]$Path)
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
     for ($attempt = 0; ; $attempt++) {
         try {

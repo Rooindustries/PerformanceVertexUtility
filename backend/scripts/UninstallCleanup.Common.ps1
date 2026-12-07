@@ -22,13 +22,7 @@ function Resolve-RooIndustriesUninstallPath {
         [string]$Path,
         [string]$DefaultPath
     )
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        return [System.IO.Path]::GetFullPath($DefaultPath)
-    }
-    if ([System.IO.Path]::IsPathRooted($Path)) {
-        return [System.IO.Path]::GetFullPath($Path)
-    }
-    return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
+    return Resolve-RooIndustriesPath $Path $DefaultPath
 }
 
 function Get-RooIndustriesFinalPath {

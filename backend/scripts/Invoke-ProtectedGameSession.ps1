@@ -52,13 +52,13 @@ function Complete-PendingStart{
 }
 if($Action -eq 'Preview'){
     if(-not $PreviewPath -or -not $ControlsPath -or -not $GamePath -or $LauncherProcessId -le 0){throw 'Provide the launcher PID, game executable, controls JSON and preview output path.'}
-    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=[IO.Path]::GetFullPath($GamePath);controlsPath=[IO.Path]::GetFullPath($ControlsPath);outputPath=$RooIndustriesReport.full;acceptLauncherScope=[bool]$AcceptLauncherScope}
+    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=(Resolve-RooIndustriesPath $GamePath);controlsPath=(Resolve-RooIndustriesPath $ControlsPath);outputPath=$RooIndustriesReport.full;acceptLauncherScope=[bool]$AcceptLauncherScope}
     @{schemaVersion=1;status='completed';data=@{preview=$plan;previewPath=$RooIndustriesReport.full;reviewHash=(Get-FileHash -LiteralPath $RooIndustriesReport.full).Hash}}|ConvertTo-Json -Depth 30
     return
 }
 if($Action -eq 'Start'){
     if(-not $PreviewPath -or -not $ReviewHash){throw 'Provide the reviewed preview file and its hash.'}
-    $plan=Invoke-Core 'protected-session-check' @{previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash}
+    $plan=Invoke-Core 'protected-session-check' @{previewPath=(Resolve-RooIndustriesPath $PreviewPath);reviewHash=$ReviewHash}
     if(-not $SessionRoot){
         $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
         Invoke-Core 'operations-secure' @{operationsRoot=$operations;confirm=$true}|Out-Null
@@ -207,7 +207,7 @@ if($Action -eq 'Start'){
     try{
         # The sign-in task exists before the request does: session status reads a request whose task is gone as a start that ended.
         Register-ScheduledTask -TaskName $taskName -Description $description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $owner) -Force|Out-Null
-        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=(Resolve-RooIndustriesPath $PreviewPath);reviewHash=$ReviewHash;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         Start-ScheduledTask -TaskName $taskName
     }catch{
         $reason=$_.Exception.Message

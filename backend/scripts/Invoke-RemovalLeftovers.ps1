@@ -13,7 +13,9 @@ $ErrorActionPreference='Stop'
 Open-RooIndustriesReport $OutputPath
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
 $scratch=$null
+$outputSafe=$false
 try {
+    $outputSafe=$OutputPath -and (Get-RooIndustriesPathKey $OutputPath) -notin @(@($QueueJournalPath,$ReviewPath)|Where-Object {$_}|ForEach-Object {Get-RooIndustriesPathKey $_})
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
     if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
@@ -36,7 +38,7 @@ try {
     if($present){throw 'The app registration is present again. Review the current installation instead.'}
     if($Action -in @('Scan','Preview')) {
         if($null -eq $entry.appSnapshot){throw 'This older queue has no saved app metadata for a post-removal scan.'}
-        $scratch=Join-Path (Split-Path ([IO.Path]::GetFullPath($QueueJournalPath)) -Parent) ('leftover-discovery-'+[guid]::NewGuid().ToString('N'))
+        $scratch=Join-Path (Split-Path (Resolve-RooIndustriesPath $QueueJournalPath) -Parent) ('leftover-discovery-'+[guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory($scratch)|Out-Null
         $inventoryPath=Join-Path $scratch 'inventory.json';$scanPath=Join-Path $scratch 'scan.json'
         $inventoryKey=if($uninstallKey){$uninstallKey}else{[string]$removedFrom[1]}
@@ -53,7 +55,7 @@ try {
                 $matches=@($scan.items|Where-Object {$_.itemId -ceq $id -and -not $_.protected -and $_.type -in @('file','folder')})
                 if($matches.Count -ne 1){throw 'A selected leftover is unavailable, protected or not a file/folder.'}
             }
-            $directory=Join-Path (Split-Path ([IO.Path]::GetFullPath($OutputPath)) -Parent) ('files-'+[guid]::NewGuid().ToString('N'))
+            $directory=Join-Path (Split-Path (Resolve-RooIndustriesPath $OutputPath) -Parent) ('files-'+[guid]::NewGuid().ToString('N'))
             [IO.Directory]::CreateDirectory($directory)|Out-Null
             $manifestPath=Join-Path $directory 'manifest.json';$officialPath=Join-Path $directory 'official.json'
             $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
@@ -92,5 +94,5 @@ try {
     }
 } catch {$result.errors=@([pscustomobject]@{code='REMOVAL_LEFTOVERS_REJECTED';message=$_.Exception.Message})}
 finally {if($scratch -and (Test-Path -LiteralPath $scratch)){Remove-Item -LiteralPath $scratch -Recurse -Force}}
-Write-RooIndustriesReport $result $(if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($QueueJournalPath) -and (-not $ReviewPath -or [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($ReviewPath))){$OutputPath})
+Write-RooIndustriesReport $result $(if($outputSafe){$OutputPath})
 if($result.status -eq 'failed'){exit 1}

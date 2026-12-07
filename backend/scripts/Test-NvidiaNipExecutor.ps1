@@ -224,8 +224,8 @@ try {
     [IO.File]::WriteAllText($absentManifestPath, ($absentManifest | ConvertTo-Json -Depth 16))
     New-PSDrive -Name ReviewNvidia -PSProvider FileSystem -Root $tempRoot | Out-Null
     try {
-        foreach ($aliasCase in @(@{ name = 'present'; manifest = $rollbackPath; export = $exportPath }, @{ name = 'absent'; manifest = $absentManifestPath; export = $absentExportPath })) {
-            $aliasOutput = 'ReviewNvidia:\' + (Split-Path $aliasCase.export -Leaf)
+        foreach ($aliasCase in @(@{ name = 'present'; manifest = $rollbackPath; export = $exportPath }, @{ name = 'absent'; manifest = $absentManifestPath; export = $absentExportPath }, @{ name = 'absent, rollback manifest through the drive'; manifest = ('ReviewNvidia:\' + (Split-Path $absentManifestPath -Leaf)); export = $absentExportPath; output = $absentExportPath })) {
+            $aliasOutput = if ($aliasCase.output) { $aliasCase.output } else { 'ReviewNvidia:\' + (Split-Path $aliasCase.export -Leaf) }
             $aliasCollision = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $aliasCase.manifest -OutputPath $aliasOutput)
             $exportKept = if ($aliasCase.name -eq 'present') { (Get-FileHash -LiteralPath $exportPath -Algorithm SHA256).Hash -eq $exportHashBeforeCollision } else { -not (Test-Path -LiteralPath $absentExportPath) }
             $evidence.cases['output-inherited-export-drive-alias-' + $aliasCase.name] = $aliasCollision

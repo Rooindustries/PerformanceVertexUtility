@@ -26,20 +26,6 @@ function Get-RooIndustriesFileStamp {
     return (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
 }
 
-function Resolve-RooIndustriesPath {
-    param(
-        [string]$Path,
-        [string]$DefaultPath
-    )
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        return [System.IO.Path]::GetFullPath($DefaultPath)
-    }
-    if ([System.IO.Path]::IsPathRooted($Path)) {
-        return [System.IO.Path]::GetFullPath($Path)
-    }
-    return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
-}
-
 function Read-RooIndustriesJsonFile {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) {

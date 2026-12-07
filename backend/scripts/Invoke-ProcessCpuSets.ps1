@@ -36,7 +36,7 @@ try {
         $result.status='preview'
     } else {
         if ([string]::IsNullOrWhiteSpace($JournalPath)) { throw 'JournalPath is required for apply and restore.' }
-        $JournalPath=[IO.Path]::GetFullPath($JournalPath)
+        $JournalPath=Resolve-RooIndustriesPath $JournalPath
         $result.journalPath=$JournalPath
         if ($Action -eq 'Apply') {
             if (-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Apply requires a reviewed preview and its SHA-256.' }
