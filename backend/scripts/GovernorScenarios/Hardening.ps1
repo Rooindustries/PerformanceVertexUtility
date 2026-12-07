@@ -256,7 +256,7 @@ function Test-ScenarioRuleFileDamagedLogged {
 function Test-ScenarioDamagedFileReasons {
     $member='QuillReasonMember'
     $utf8=[Text.UTF8Encoding]::new($false)
-    $damaged=@('null',('{"'+$member+'":1,"'+$member+'":1}'))
+    $damaged=@('null',('{"schemaVersion":1,"'+$member+'":1,"'+$member+'":1}'))
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorReasonsFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Reason rule')|Out-Null
     $rules=Join-Path $script:policyRoot 'rules'
     foreach($text in $damaged){
@@ -300,8 +300,8 @@ function Test-ScenarioRuleValueReasons {
     Assert-GovernorLogSafe $logged @($script:policyParent,'Value rule')
 }
 
-function Write-SessionState([string]$Preview,[string]$PreviewPath,[string]$Hash,[int]$Version=1,[string]$Games='[]'){
-    $root=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session')
+function Write-SessionState([string]$Preview,[string]$PreviewPath,[string]$Hash,[int]$Version=1,[string]$Games='[]',[string]$Root=(Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session'))){
+    $root=$Root
     [IO.Directory]::CreateDirectory($root)|Out-Null
     $state='{"schemaVersion":'+$Version+',"preview":'+$Preview+',"previewPath":'+(ConvertTo-Json $PreviewPath)+',"reviewHash":"'+$Hash+'","host":{"processId":4,"creationTimeFileTimeUtc":"1","executablePath":"C:\\Windows\\notepad.exe"},'+
         '"status":"stopped","registryStatus":"unchanged","jobStatus":"none","desiredAffinity":{"group":0,"mask":"1"},"launcherJournal":null,"games":'+$Games+',"errors":[],"updatedAtUtc":"2026-12-07T10:00:00Z"}'
@@ -356,6 +356,43 @@ function Test-ScenarioSessionVersionReasons {
     Assert-GovernorLogSafe $broken.logged @($script:policyParent,'Session reason rule')
 }
 
+function Test-ScenarioVersionedReads {
+    $context=New-GameContext
+    $session=New-GameSession $context
+    $preview=[IO.File]::ReadAllText($session.file)
+    $other=([regex]'"schemaVersion":\s*1').Replace($preview,'"schemaVersion": 2',1)
+    $utf8=[Text.UTF8Encoding]::new($false)
+    $folder=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory((Join-Path $folder 'session'))|Out-Null
+    $unnamed=Join-Path $folder 'unnamed.json'
+    [IO.File]::WriteAllText($unnamed,([regex]'"gameHash":\s*"[0-9A-Fa-f]*"').Replace($other,'"gameHash": ""',1),$utf8)
+    $hash=(Get-FileHash -LiteralPath $unnamed -Algorithm SHA256).Hash
+    $refusal={param($Action,$Values) try {Core $Action $Values|Out-Null;'read'} catch {[string]$_.Exception.Message}}
+    $checked=& $refusal 'protected-session-check' @{previewPath=$unnamed;reviewHash=$hash}
+    $started=& $refusal 'protected-session-run' @{previewPath=$unnamed;reviewHash=$hash;sessionRoot=(Join-Path $folder 'session');durationSeconds=0}
+    $missing=Join-Path $folder 'recovered.json'
+    $temporary=$missing+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
+    [IO.File]::WriteAllText($temporary,([regex]'"controls":\s*\{').Replace($other,'"future": 1, "controls": {',1),$utf8)
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
+    $recovered=& $refusal 'protected-session-check' @{previewPath=$missing;reviewHash=(Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash}
+    $root=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session')
+    [IO.Directory]::CreateDirectory($root)|Out-Null
+    $reviewed=Join-Path $root 'reviewed-preview.json'
+    [IO.File]::WriteAllText($reviewed,$other,$utf8)
+    Write-SessionState $preview $reviewed (Get-FileHash -LiteralPath $reviewed -Algorithm SHA256).Hash 1 '[]' $root
+    $rule=New-Rule $context.game @{gpuPriority=2} 'Session fallback rule'
+    $saved=try {Save-Rule $rule|Out-Null;'read'} catch {[string]$_.Exception.Message}
+    $logged=Read-GovernorRecords
+    $skipped=@(Get-GovernorRecords $logged 'Skipped a game session that could not be read'|Where-Object {$_.ruleId -ceq $rule.ruleId}|ForEach-Object {[string]$_.failure.reason})
+    $conflicts=@(Get-GovernorRecords $logged 'Refused a rule change because a game session controls the same settings'|Where-Object {$_.ruleId -ceq $rule.ruleId})
+    Note 'versionedReads' ([ordered]@{checked=$checked;started=$started;recovered=$recovered;saved=$saved;skipped=$skipped;conflicts=$conflicts.Count;log=$logged.text})
+    $refused='The saved data is from another version.'
+    Assert ($checked -ceq $refused -and $started -ceq $refused) 'A game session preview from another version with no game identity is refused as from another version when it is checked and when a session starts from it'
+    Assert ($recovered -ceq $refused) 'A leftover copy of a missing preview that is from another version and holds an unknown field is refused as from another version, not as missing'
+    Assert ($saved -ceq 'read' -and ($skipped -join ',') -ceq 'UnsupportedVersion' -and $conflicts.Count -eq 0) 'A rule save skips a game session whose reviewed preview is from another version, logs it as from another version and claims none of its settings'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'Session fallback rule')
+}
+
 function Test-ScenarioSessionReadbackErrors {
     $context=New-GameContext
     $session=New-GameSession $context
@@ -377,7 +414,7 @@ function Test-ScenarioSessionReadbackErrors {
 function Test-ScenarioRuleVersionReasons {
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $path=Copy-Probe 'RooIndustriesGovernorVersionRule.exe' 'versions'
-    foreach($change in @(@{schemaVersion=2;owner=$null},@{schemaVersion=2;future=1},@{drop='schemaVersion'},@{name=' '},@{raw='"SchemaVersion":1'},@{raw='"schemaVersion":"1"'},@{raw='"schemaVersion":1.0'},@{raw='"schemaVersion":2,"note":1,"Note":2'})){
+    foreach($change in @(@{schemaVersion=2;owner=$null},@{schemaVersion=2;future=1},@{drop='schemaVersion'},@{name=' '},@{raw='"SchemaVersion":1'},@{raw='"schemaVersion":"1"'},@{raw='"schemaVersion":1.0'},@{raw='"schemaVersion":2,"note":1,"Note":2'},@{raw='"schemaVersion":1,"note":1,"note":2'},@{raw='"schemaVersion":1,"note":1,"Note":2'})){
         $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Version rule'
         $rule.revision=[Guid]::NewGuid().ToString('N')
         foreach($key in @($change.Keys|Where-Object {$_ -cne 'raw'})){if($key -ceq 'drop'){$rule.Remove($change[$key])}else{$rule[$key]=$change[$key]}}
@@ -387,11 +424,11 @@ function Test-ScenarioRuleVersionReasons {
     }
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionSecond.exe' 'second') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $logged=Read-GovernorRecords
-    $record=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 8})[-1]
-    $failures=@($record.failures|ForEach-Object {[string]$_.reason+' '+$_.count}|Sort-Object)
+    $record=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 10})[-1]
+    $failures=@($record.failures|ForEach-Object {[string]$_.exception+'/'+$_.reason+' '+$_.count}|Sort-Object)
     Note 'ruleVersionReasons' ([ordered]@{failures=$failures;log=$logged.text})
-    Assert ((@($failures|ForEach-Object {$_.Split(' ')[0]}) -join ',') -ceq 'IncompleteRule,UnsupportedVersion') 'A saved rule from another version and a saved rule with no name are logged with different reason codes'
-    Assert (($failures -join ',') -ceq 'IncompleteRule 1,UnsupportedVersion 7') 'Each reason a saved rule was skipped for is logged with how many rules it covers'
+    Assert ((@($record.failures|Where-Object {$_.reason}|ForEach-Object {[string]$_.reason}|Sort-Object) -join ',') -ceq 'DuplicateMember,IncompleteRule,UnsupportedVersion') 'A saved rule from another version and a saved rule with no name are logged with different reason codes'
+    Assert (($failures -join ',') -ceq 'InvalidDataException/DuplicateMember 1,InvalidDataException/IncompleteRule 1,InvalidDataException/UnsupportedVersion 7,JsonException/ 1') 'Each reason a saved rule was skipped for is logged with how many rules it covers'
     Assert-GovernorLogSafe $logged @($script:policyParent,'Version rule')
 }
 

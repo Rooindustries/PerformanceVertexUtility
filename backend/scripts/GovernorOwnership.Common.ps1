@@ -85,15 +85,50 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     }
 }
 
-function Test-RooIndustriesGovernorOtherVersion([string]$Text) {
+function Assert-RooIndustriesGovernorRuleText([string]$Text) {
+    $found=[regex]::Matches($Text,'\G(?:[ \t\r\n]+|[{}\[\]:,]|"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)')
+    $tokens=@($found|ForEach-Object {$_.Value}|Where-Object {$_.Trim(" `t`r`n")})
+    $state=@{at=0;version=$null;objects=[Collections.Generic.List[object]]::new()}
+    function Read-RooIndustriesGovernorJsonValue([int]$Depth) {
+        $token=$tokens[$state.at];$state.at++
+        if($token -cnotin @('[','{')){if($null -eq $token -or $token -cin @(']','}',':',',')){throw 'value'};return $token}
+        if($Depth -gt 64){throw 'depth'}
+        $close=if($token -ceq '['){']'}else{'}'}
+        $names=[Collections.Generic.List[string]]::new()
+        if($tokens[$state.at] -ceq $close){$state.at++}
+        else {
+            do {
+                if($close -ceq '}'){
+                    $name=[string]$tokens[$state.at]
+                    if(-not $name.StartsWith('"') -or $tokens[$state.at+1] -cne ':'){throw 'member'}
+                    $state.at+=2
+                    $name=[regex]::Unescape($name.Substring(1,$name.Length-2))
+                    $names.Add($name)
+                }
+                $value=Read-RooIndustriesGovernorJsonValue ($Depth+1)
+                if($Depth -eq 1 -and $close -ceq '}' -and $name -ceq 'schemaVersion'){$state.version=$value}
+                $next=$tokens[$state.at];$state.at++
+            } while($next -ceq ',')
+            if($next -cne $close){throw 'close'}
+        }
+        if($close -ceq '}'){$state.objects.Add($names)}
+        return $token
+    }
     try {
-        Add-Type -AssemblyName System.Runtime.Serialization
-        $reader=[Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader([Text.Encoding]::UTF8.GetBytes($Text),[Xml.XmlDictionaryReaderQuotas]::Max)
-        try {$document=[Xml.XmlDocument]::new();$document.Load($reader)} finally {$reader.Dispose()}
-    } catch {throw (New-RooIndustriesGovernorJsonProblem $_.Exception)}
-    if($document.DocumentElement.GetAttribute('type') -cne 'object'){return $false}
-    $found=$document.DocumentElement.SelectNodes('schemaVersion')
-    return -not ($found.Count -gt 0 -and $found[$found.Count-1].GetAttribute('type') -ceq 'number' -and $found[$found.Count-1].InnerText -ceq '1')
+        $root=Read-RooIndustriesGovernorJsonValue 1
+        if($state.at -ne $tokens.Count -or ($found|Measure-Object -Property Length -Sum).Sum -ne $Text.Length){throw 'rest'}
+    } catch {throw (New-RooIndustriesGovernorJsonProblem ([FormatException]::new('The saved rule is not valid JSON.')))}
+    if($root -ceq '{' -and $state.version -cne '1'){throw (New-RooIndustriesGovernorProblem 'The saved rule is from another version.' 'UnsupportedVersion')}
+    foreach($comparer in @([StringComparer]::Ordinal,[StringComparer]::OrdinalIgnoreCase)){
+        foreach($names in $state.objects){
+            $seen=[Collections.Generic.HashSet[string]]::new($comparer)
+            foreach($name in $names){
+                if($seen.Add($name)){continue}
+                if($comparer -eq [StringComparer]::Ordinal){throw (New-RooIndustriesGovernorProblem 'The saved rule repeats a member.' 'DuplicateMember')}
+                throw (New-RooIndustriesGovernorJsonProblem ([FormatException]::new('The saved rule has members that differ only in letter case.')))
+            }
+        }
+    }
 }
 
 function Read-RooIndustriesGovernorJson {
@@ -109,7 +144,7 @@ function Read-RooIndustriesGovernorJson {
         }
         if($null -eq $failure){
             try {
-                if($Versioned -and (Test-RooIndustriesGovernorOtherVersion $text.TrimStart([char]0xfeff))){throw (New-RooIndustriesGovernorProblem 'The saved rule is from another version.' 'UnsupportedVersion')}
+                if($Versioned){Assert-RooIndustriesGovernorRuleText $text.TrimStart([char]0xfeff)}
                 try {$data=$text.TrimStart([char]0xfeff)|ConvertFrom-Json -ErrorAction Stop}
                 catch {if($_.Exception.GetType() -ne [ArgumentException]){throw};throw (New-RooIndustriesGovernorJsonProblem $_.Exception)}
                 if($null -eq $data){throw (New-RooIndustriesGovernorProblem 'The file holds no JSON value.' 'EmptyDocument')}

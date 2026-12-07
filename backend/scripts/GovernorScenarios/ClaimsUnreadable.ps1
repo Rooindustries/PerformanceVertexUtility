@@ -508,7 +508,7 @@ function Test-ScenarioClaimsRuleVersion {
 $rules=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules\rules'
 [IO.Directory]::CreateDirectory($rules)|Out-Null
 $rule='{"enabled":true,"matchMode":"filename","executablePath":"C:\\Games\\sample.exe","controls":{"cpuPriority":"AboveNormal"},"cpuSelection":null}'
-foreach($version in @('"schemaVersion":2,','','"SchemaVersion":1,','"schemaVersion":"1",','"schemaVersion":1.0,','"schemaVersion":2,"note":1,"Note":2,')){[IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),'{'+$version+$rule.Substring(1))}
+foreach($version in @('"schemaVersion":2,','','"SchemaVersion":1,','"schemaVersion":"1",','"schemaVersion":1.0,','"schemaVersion":2,"note":1,"Note":2,','"schemaVersion":1,"note":1,"note":2,','"schemaVersion":1,"note":1,"Note":2,')){[IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),'{'+$version+$rule.Substring(1))}
 [IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),'{"schemaVersion":1,'+$rule.Substring(1).Replace('sample.exe','kept.exe'))
 [IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),'{"schemaVersion":1,')
 $ownership=Get-RooIndustriesGovernorOwnership
@@ -521,7 +521,7 @@ $kept=@(Get-RooIndustriesGovernorOwnedControls -ImageName 'kept.exe')
     $tally=@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|ForEach-Object {[string]$_.rules+' '+(@($_.failures|ForEach-Object {[string]$_.exception+'/'+$_.reason+' '+$_.count}|Sort-Object) -join ',')})
     Note 'claimsRuleVersion' ([ordered]@{result=$result;tally=$tally;log=$logged.text})
     Assert ($result.rules -eq 1 -and -not $result.failure -and @($result.controls).Count -eq 0 -and (@($result.kept) -join ',') -ceq 'cpuPriority') 'The ownership check claims no control from a saved rule from another version or with no version, and claims a version 1 rule as before'
-    Assert (($tally -join ' | ') -ceq '7 InvalidDataException/UnsupportedVersion 6,JsonException/ 1') 'The ownership check logs a saved rule from another version or with no version as from another version, whatever else the file holds'
+    Assert (($tally -join ' | ') -ceq '9 InvalidDataException/DuplicateMember 1,InvalidDataException/UnsupportedVersion 6,JsonException/ 2') 'The ownership check logs a saved rule from another version or with no version as from another version, whatever else the file holds, and a version 1 rule with a repeated member or members that differ only in letter case with the cause the app logs'
     Assert-GovernorLogSafe $logged @($script:claimsData)
 }
 

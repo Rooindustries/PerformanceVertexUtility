@@ -1527,6 +1527,13 @@ static class BugReportChecks
             using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
                 check(Entry(zip, "governor/governor.log") == File.ReadAllText(governor) && Entry(zip, "governor/governor.log.1") == File.ReadAllText(governor + ".1") && zip.GetEntry("governor/notes.txt") is null,
                     "Governor logs whose failure lists carry no counts reach the bug report whole, from the active and the rotated file");
+            var uncountedLine = File.ReadLines(governor + ".1").ElementAt(1);
+            var mixedLine = uncountedLine.Replace("\"win32Error\":32}]", "\"win32Error\":32,\"count\":2}]");
+            var countedLine = mixedLine.Replace("\"win32Error\":2}]", "\"win32Error\":2,\"count\":2}]");
+            File.WriteAllText(governor, Lines([uncountedLine, mixedLine, countedLine], "\r\n"));
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+                check(mixedLine != uncountedLine && countedLine != mixedLine && Entry(zip, "governor/governor.log") == Lines([uncountedLine, countedLine], "\r\n"),
+                    "A governor record that counts the failures in one list and not in another is left out of the bug report, while fully counted and fully uncounted records are kept");
             File.Delete(governor + ".1");
             using (new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.None))
             {
