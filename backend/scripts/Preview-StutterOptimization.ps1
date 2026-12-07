@@ -111,7 +111,7 @@ function New-ShaderCacheContract {
         backendStatus = 'real-planner-and-fixture-ready'
         dryRun = $true
         evidence = [pscustomobject]@{
-            shaderCacheRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { [System.IO.Path]::GetFullPath($ShaderCacheRoot) }
+            shaderCacheRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { (Resolve-RooIndustriesPath $ShaderCacheRoot) }
             itemCount = $items.Count
             totalBytes = $bytes
             items = @($items)

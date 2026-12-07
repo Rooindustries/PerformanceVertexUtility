@@ -35,7 +35,7 @@ try {
         $SourcePath = Join-Path $PSScriptRoot '..\native\StandbyMemoryHelper\RooIndustriesStandbyMemoryHelper.cs'
     }
     $resolvedSource = Resolve-RooIndustriesPath $SourcePath $SourcePath
-    $resolvedOutput = if ([string]::IsNullOrWhiteSpace($HelperOutputPath)) { '' } else { [System.IO.Path]::GetFullPath($HelperOutputPath) }
+    $resolvedOutput = if ([string]::IsNullOrWhiteSpace($HelperOutputPath)) { '' } else { (Resolve-RooIndustriesPath $HelperOutputPath) }
     $buildScriptPath = Resolve-RooIndustriesPath $PSCommandPath $PSCommandPath
     $sourceExists = Test-Path -LiteralPath $resolvedSource -PathType Leaf
     $cscPath = Get-CscCompilerPath

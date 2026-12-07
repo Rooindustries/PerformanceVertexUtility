@@ -109,7 +109,7 @@ function Get-RooIndustriesStutterShaderCacheItems {
     if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot) -or -not (Test-Path -LiteralPath $ShaderCacheRoot)) {
         return @($items.ToArray())
     }
-    $root = [System.IO.Path]::GetFullPath($ShaderCacheRoot)
+    $root = (Resolve-RooIndustriesPath $ShaderCacheRoot)
     foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue)) {
         $relative = $file.FullName.Substring($root.Length).TrimStart('\','/')
         $family = if ($relative -match 'nvidia') { 'nvidia' } elseif ($relative -match 'directx|dxcache|d3d') { 'directx' } elseif ($relative -match 'amd') { 'amd' } elseif ($relative -match 'intel') { 'intel' } elseif ($relative -match 'steam') { 'steam' } else { 'unknown' }
