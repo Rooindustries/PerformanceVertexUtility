@@ -53,7 +53,15 @@ jobs:
           key: pssa-1.25.0-${{ runner.os }}
       - name: Install PSScriptAnalyzer
         shell: pwsh
-        run: if (-not (Get-Module -ListAvailable PSScriptAnalyzer | Where-Object Version -eq '1.25.0')) { Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force }
+        run: |
+          $import = { Import-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop }
+          try { & $import } catch {
+            Remove-Item -LiteralPath "$HOME/.local/share/powershell/Modules/PSScriptAnalyzer/1.25.0" -Recurse -Force -ErrorAction SilentlyContinue
+            try { & $import } catch {
+              Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+              & $import
+            }
+          }
       - name: Parse and check Windows PowerShell 5.1 syntax
         shell: pwsh
         run: ./tools/validation/check_powershell.ps1

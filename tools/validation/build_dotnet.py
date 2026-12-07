@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import os
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -13,7 +14,19 @@ EXCLUDED = {
     'tools/validation/BugReportE2E/applog/Roo70LogProof.csproj': 'Requires the original-frame RooIndustriesBindingFile; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
     'tools/validation/BugReportE2E/desktop/RenderedBugReport.csproj': 'Requires the original-frame RooIndustriesBindingFile and Windows WinUI; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
 }
-SERIAL_ELEMENTS = {'Import', 'Target', 'OutputPath', 'OutDir', 'BaseOutputPath', 'IntermediateOutputPath', 'BaseIntermediateOutputPath', 'MSBuildProjectExtensionsPath'}
+SERIAL_PROPERTIES = {'OutputPath', 'OutDir', 'BaseOutputPath', 'IntermediateOutputPath', 'BaseIntermediateOutputPath', 'MSBuildProjectExtensionsPath', 'ProjectAssetsFile', 'RestoreOutputPath', 'DirectoryBuildPropsPath', 'DirectoryBuildTargetsPath', 'CustomBeforeMicrosoftCommonProps', 'CustomAfterMicrosoftCommonProps', 'CustomBeforeMicrosoftCommonTargets', 'CustomAfterMicrosoftCommonTargets'}
+SERIAL_ELEMENTS = {'Import', 'Sdk', 'Target'} | SERIAL_PROPERTIES
+UNSHARED_ELEMENTS = {'OutputType', 'EnableComHosting', 'UseIJWHost'}
+DIRECTORY_FILES = {'directory.build.props', 'directory.build.targets', 'directory.build.rsp'}
+
+
+@cache
+def directory_imports(folder):
+    try:
+        names = {name.lower() for name in os.listdir(folder)}
+    except OSError:
+        return True
+    return bool(names & DIRECTORY_FILES) or folder.parent != folder and directory_imports(folder.parent)
 
 
 def overlaps(folder, other):
@@ -23,16 +36,23 @@ def overlaps(folder, other):
 def plan(projects):
     references = {project: set() for project in projects}
     serial = set()
+    unshared = set()
     for project in projects:
+        if directory_imports((ROOT / project).parent):
+            serial.add(project)
         try:
-            elements = list(ElementTree.parse(ROOT / project).iter())
-        except ElementTree.ParseError:
+            root = ElementTree.parse(ROOT / project).getroot()
+        except (ElementTree.ParseError, OSError):
             serial.add(project)
             continue
-        for element in elements:
+        if root.get('Sdk') != 'Microsoft.NET.Sdk':
+            unshared.add(project)
+        for element in root.iter():
             tag = element.tag.rpartition('}')[2]
             if tag in SERIAL_ELEMENTS:
                 serial.add(project)
+            if tag in UNSHARED_ELEMENTS:
+                unshared.add(project)
             if tag != 'ProjectReference':
                 continue
             include = element.get('Include', '').replace('\\', '/')
@@ -40,6 +60,9 @@ def plan(projects):
             references[project].add(reference)
             if set(element.attrib) != {'Include'} or len(element) or reference not in references or any(c in include for c in '$@%*?;'):
                 serial.add(project)
+    if {name.lower() for name in os.environ} & {name.lower() for name in SERIAL_PROPERTIES}:
+        serial.update(projects)
+    serial.update(project for project in projects if references[project] & unshared)
     while tainted := {project for project in projects if references[project] & serial} - serial:
         serial |= tainted
     waves = []
@@ -58,7 +81,7 @@ def plan(projects):
         waves.append(wave)
         built.update(wave)
         pending = [project for project in pending if project not in built]
-    return waves, [project for project in projects if project in serial]
+    return waves, [project for project in projects if project in serial], references
 
 
 def main():
@@ -71,10 +94,14 @@ def main():
     def build(project, *options):
         results[project] = subprocess.run([dotnet, 'build', project, '--configuration', 'Release', '-p:EnableWindowsTargeting=true', '-nologo', '-verbosity:quiet', *options], cwd=ROOT, capture_output=True, text=True)
 
-    waves, serial = plan([project for project in projects if project not in EXCLUDED])
+    waves, serial, references = plan([project for project in projects if project not in EXCLUDED])
+    stale = set()
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         for wave in waves:
-            list(pool.map(lambda project: build(project, '--no-dependencies'), wave))
+            ready = [project for project in wave if not references[project] & stale]
+            serial += [project for project in wave if project not in ready]
+            list(pool.map(lambda project: build(project, '--no-dependencies', '-p:RestoreRecursive=false'), ready))
+            stale.update(project for project in wave if project not in ready or results[project].returncode)
     for project in serial:
         build(project)
     for project in projects:
