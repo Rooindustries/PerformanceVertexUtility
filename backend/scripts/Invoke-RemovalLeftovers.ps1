@@ -90,7 +90,7 @@ try {
         $result.errors=@($applied.errors)
     }
 } catch {$result.errors=@([pscustomobject]@{code='REMOVAL_LEFTOVERS_REJECTED';message=$_.Exception.Message})}
-finally {if($scratch -and (Test-Path -LiteralPath $scratch)){Remove-Item -LiteralPath $scratch -Recurse -Force}}
+finally {if($scratch -and (Test-Path -LiteralPath $scratch)){Remove-RooIndustriesTree $scratch}}
 if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($QueueJournalPath) -and (-not $ReviewPath -or [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($ReviewPath))){Write-RooIndustriesOperationJson $result $OutputPath}
 $result|ConvertTo-Json -Depth 32
 if($result.status -eq 'failed'){exit 1}

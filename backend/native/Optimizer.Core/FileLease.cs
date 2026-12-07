@@ -265,18 +265,40 @@ public sealed class FileLease : IDisposable
 
     public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
     {
-        using var entry = OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
+        using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
         if (expected is not null && Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be removed.");
-        Remove(entry, "", keep);
+        Remove(parent, name, entry, "", keep);
         return true;
     });
 
-    private static T Walk<T>(string path, Func<SafeFileHandle, string, T> final)
+    public static IDisposable Hold(string path, FileIdentity expected)
+    {
+        var held = new List<SafeFileHandle>();
+        try
+        {
+            Walk(path, (parent, name) =>
+            {
+                var entry = OpenRelative(parent, name, ReadAttributes | Synchronize, 3, 1, 0x00200021);
+                held.Add(entry);
+                if ((Basic(entry).FileAttributes & 0x400) != 0 || Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be used.");
+                return true;
+            }, held);
+            return new Held(held);
+        }
+        catch { foreach (var handle in held.AsEnumerable().Reverse()) handle.Dispose(); throw; }
+    }
+
+    private sealed class Held(List<SafeFileHandle> handles) : IDisposable
+    {
+        public void Dispose() { foreach (var handle in handles.AsEnumerable().Reverse()) handle.Dispose(); }
+    }
+
+    private static T Walk<T>(string path, Func<SafeFileHandle, string, T> final, List<SafeFileHandle>? hold = null)
     {
         path = NormalizePath(path);
         var root = System.IO.Path.GetPathRoot(path)!;
         if (GetDriveType(root) == 4) throw new InvalidDataException("Network drives are outside this file recovery contract.");
-        var held = new List<SafeFileHandle>();
+        var held = hold ?? new List<SafeFileHandle>();
         try
         {
             var parent = CreateFile("\\\\?\\" + root, ReadData | ReadAttributes | Synchronize, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
@@ -291,23 +313,25 @@ public sealed class FileLease : IDisposable
             }
             return final(parent, parts[^1]);
         }
-        finally { foreach (var handle in held.AsEnumerable().Reverse()) handle.Dispose(); }
+        finally { if (hold is null) foreach (var handle in held.AsEnumerable().Reverse()) handle.Dispose(); }
     }
 
-    private static void Remove(SafeFileHandle entry, string relative, Func<string, bool>? keep)
+    private static void Remove(SafeFileHandle parent, string name, SafeFileHandle entry, string relative, Func<string, bool>? keep)
     {
         if ((Basic(entry).FileAttributes & 0x410) == 0x10)
-            foreach (var (name, attributes) in DirectoryEntries(entry))
+        {
+            using var folder = OpenRelative(parent, name, ReadData | Synchronize, 7, 1, 0x00200021);
+            foreach (var (child, _) in DirectoryEntries(folder))
             {
-                var child = relative.Length == 0 ? name : relative + "\\" + name;
-                var kept = keep?.Invoke(child) == true;
+                var path = relative.Length == 0 ? child : relative + "\\" + child;
+                var kept = keep?.Invoke(path) == true;
 #if GOVERNOR_TEST_HOOKS
-                TestStorage.DeleteStep?.Invoke(CanonicalName(entry), name);
+                TestStorage.DeleteStep?.Invoke(CanonicalName(folder), child);
 #endif
-                var list = (attributes & FileAttributes.Directory) != 0 ? ReadData : 0;
-                using var handle = OpenRelative(entry, name, list | ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
-                Remove(handle, child, kept ? keep : null);
+                using var handle = OpenRelative(folder, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
+                Remove(folder, child, handle, path, kept ? keep : null);
             }
+        }
         if (keep is null) MarkDeleted(entry);
     }
 

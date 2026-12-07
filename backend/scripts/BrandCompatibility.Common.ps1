@@ -57,7 +57,8 @@ function Test-RooIndustriesCleanupReparsePath {
         $pending = New-Object System.Collections.Generic.Stack[string]
         $pending.Push($Path)
         while ($pending.Count -gt 0) {
-            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) {
+            try { $children = @(Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) } catch { return $true }
+            foreach ($child in $children) {
                 if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
                 if ($child.PSIsContainer) { $pending.Push($child.FullName) }
             }
@@ -67,12 +68,14 @@ function Test-RooIndustriesCleanupReparsePath {
 }
 
 function Remove-RooIndustriesTree([string]$Path) {
-    $hostDirectory = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'backend\bin\optimizer'
+    $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    $hostDirectory = Join-Path $repoRoot 'backend\bin\optimizer'
     $dotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
     $hostArgs = @(Join-Path $hostDirectory 'Optimizer.Host.dll')
-    if (-not $dotNet -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll'))) { $dotNet = Join-Path $hostDirectory 'Optimizer.Host.exe'; $hostArgs = @() }
+    if (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll')) { $dotNet = Join-Path $hostDirectory 'Optimizer.Host.exe'; $hostArgs = @() }
     if (-not $dotNet) { $dotNet = Get-RooIndustriesDevelopmentDotNet $hostDirectory }
-    $request = @{ schemaVersion = 1; confirm = $true; fileTargets = @([System.IO.Path]::GetFullPath($Path)) } | ConvertTo-Json -Compress
+    $request = @{ schemaVersion = 1; repoRoot = $repoRoot; confirm = $true; fileTargets = @([System.IO.Path]::GetFullPath($Path)) } | ConvertTo-Json -Compress
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
     $previousRoot = [Environment]::GetEnvironmentVariable('DOTNET_ROOT', 'Process')
     try {
         if ($hostArgs.Count -gt 0) { $env:DOTNET_ROOT = Split-Path $dotNet -Parent }

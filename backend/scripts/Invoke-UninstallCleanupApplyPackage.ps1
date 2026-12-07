@@ -163,7 +163,6 @@ try {
     $command = if ($commands.Count -eq 1) { $commands[0] } else { $null }
     $items = @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'items')
     $fileFolderItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -in @('file','folder') })
-    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder') })
     $reviewItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
     $reviewRequired = [bool](Get-RooIndustriesUninstallPropertyValue $command 'reviewRequired' $true)
@@ -208,19 +207,20 @@ try {
         if ([string]::IsNullOrWhiteSpace($id) -or $ids.ContainsKey($id)) { $safeTargets = $false }
         $ids[$id] = $true
         if ($target.TrimEnd('\','/') -eq [System.IO.Path]::GetPathRoot($target).TrimEnd('\','/')) { $safeTargets = $false }
-        $linked = if (Test-RooIndustriesCleanupReparsePath $target) { 'It sits under a link or a folder that could not be checked, so it was left in place.' } elseif (Test-RooIndustriesCleanupReparsePath $target -Recurse) { 'It holds a link, so it was left in place.' } else { '' }
+        $linked = if (Test-RooIndustriesCleanupReparsePath $target) { 'It is a link, or sits under a link or a folder that could not be checked, so it was left in place.' } elseif (Test-RooIndustriesCleanupReparsePath $target -Recurse) { 'It holds a link or a folder that could not be checked, so it was left in place.' } else { '' }
         if ($linked) { $skipped.Add([pscustomobject]@{ itemId = $id; target = $target; reason = $linked }) | Out-Null }
         if ((Test-RooIndustriesCleanupPathWithin $resolvedBackupRoot $target) -or (Test-RooIndustriesCleanupPathWithin $resolvedRollbackManifestPath $target)) { $safeTargets = $false }
         foreach ($previous in $targets) {
             if ((Test-RooIndustriesCleanupPathWithin $target $previous) -or (Test-RooIndustriesCleanupPathWithin $previous $target)) { $safeTargets = $false }
         }
-        if (Test-Path -LiteralPath $target) {
+        if (-not $linked -and (Test-Path -LiteralPath $target)) {
             $isFolder = (Get-Item -LiteralPath $target -Force).PSIsContainer
             if ($isFolder -ne ([string]$item.type -eq 'folder')) { $safeTargets = $false }
         }
         $targets += $target
     }
     $fileFolderItems = @($fileFolderItems | Where-Object { [System.IO.Path]::GetFullPath([string]$_.target) -notin @($skipped | ForEach-Object { $_.target }) })
+    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
     if ((Test-RooIndustriesCleanupReparsePath $resolvedBackupRoot) -or (Test-RooIndustriesCleanupReparsePath $resolvedRollbackManifestPath)) { $safeTargets = $false }
     $inputErrors = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'errors') + @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'errors')
     $sameApp = (-not [string]::IsNullOrWhiteSpace($appId)) -and $commands.Count -eq 1 -and ([string](Get-RooIndustriesUninstallPropertyValue $command 'appId' '') -ceq $appId) -and ($ApprovedAppId -ceq $appId)

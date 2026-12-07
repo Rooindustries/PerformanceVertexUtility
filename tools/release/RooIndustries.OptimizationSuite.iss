@@ -174,21 +174,22 @@ end;
 function AppFolderRefusal: String;
 var
   Code: DWORD;
-  Folder: String;
 begin
-  Folder := ExpandConstant('{app}');
-  Result := 'The app folder ' + Folder + ' passes through a link or a standard Windows user can change it, so it was left unchanged. Remove the link or limit the folder to administrators, then run this again.';
-  StringChangeEx(Folder, '''', '''''', True);
+  Result := 'The app folder ' + ExpandConstant('{app}') + ' passes through a link or a standard Windows user can change it, so it was left unchanged. Remove the link or limit the folder to administrators, then run this again.';
   Code := 1;
   try
-    RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
-      '$ErrorActionPreference=''Stop'';$c=''' + Folder + ''';$m=0x500D0046;$u=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;function A($s){$s -in ''S-1-5-18'',''S-1-5-32-544'',$u -or $s -like ''S-1-5-80-*''};' +
+    RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
+      '$ErrorActionPreference=''Stop'';$c=$env:ROO_INDUSTRIES_SETUP_APP;if($c -notmatch ''^[A-Za-z]:\\'' -or ([IO.DriveInfo]$c.Substring(0,3)).DriveType -ne ''Fixed''){exit 5};' +
+      '$m=0x500D0156;$n=0;function A($s){$s -in ''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
       'while($c){try{$f=[IO.File]::GetAttributes($c)}catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{$f=$null};' +
       'if($null -ne $f){if($f -band 1024){exit 3};$d=[IO.Directory]::GetAccessControl($c);if(-not(A $d.GetOwner([Security.Principal.SecurityIdentifier]).Value)){exit 4};' +
-      'foreach($r in $d.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 0 -and -not($r.PropagationFlags -band 2) -and -not(A $r.IdentityReference.Value) -and ([int64]$r.FileSystemRights -band $m)){exit 4}};$m=0x500D0040};' +
-      '$p=[IO.Path]::GetDirectoryName($c);if(-not $p){break};$c=$p};exit 0"', ExpandConstant('{sys}'), GovernorSetupTimeout, Code);
+      'foreach($r in $d.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 0 -and -not($r.PropagationFlags -band 2) -and -not(A $r.IdentityReference.Value) -and ([int64]$r.FileSystemRights -band $m)){exit 4}};$m=0x500D0150;$n++};' +
+      '$p=[IO.Path]::GetDirectoryName($c);if(-not $p){break};$c=$p};if($n -eq 0){exit 5};exit 0"',
+      ExpandConstant('{tmp}'), EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', ExpandConstant('{app}')), GovernorSetupTimeout, Code);
   except
     Code := 1;
+    if SetupFolderRefusal <> '' then
+      Result := SetupFolderRefusal + ' No files were changed.';
   end;
   if Code = 0 then
     Result := ''

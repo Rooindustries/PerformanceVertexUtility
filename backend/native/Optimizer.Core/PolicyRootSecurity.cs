@@ -339,27 +339,32 @@ public static class PolicyRootSecurity
             temporary = building.Path ?? Path.Combine(parent, name + ".secure-" + Guid.NewGuid().ToString("N"));
             legacy = Path.Combine(parent, name + ".legacy-" + Guid.NewGuid().ToString("N"));
             var manifest = building.Manifest ?? new(Guid.NewGuid().ToString("N"), root, null, DateTime.UtcNow.ToString("o"));
-            if (building.Path is null) { CreateSecured(temporary, user, kind); WriteManifest(temporary, ".migrating", manifest); }
+            if (building.Path is null) CreateSecured(temporary, user, kind);
             created = building.Identity ?? FileLease.IdentityOf(temporary);
-            run.Phase = "copying";
-            Sync(root, temporary, kind, user, run, final: false, merge: false);
-            Pause("copied");
-            run.Phase = "switching";
-            run.Tick(true);
-            WriteManifest(temporary, ".migrating", manifest with { Legacy = legacy });
-            for (var attempt = 1; ; attempt++)
+            using (FileLease.Hold(temporary, created))
             {
-                try { Directory.Move(root, legacy); break; }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                if (Problem(temporary, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
+                if (building.Path is null) WriteManifest(temporary, ".migrating", manifest);
+                run.Phase = "copying";
+                Sync(root, temporary, kind, user, run, final: false, merge: false);
+                Pause("copied");
+                run.Phase = "switching";
+                run.Tick(true);
+                WriteManifest(temporary, ".migrating", manifest with { Legacy = legacy });
+                for (var attempt = 1; ; attempt++)
                 {
-                    if (attempt >= 5 || !kind.KeepUntrusted) { WriteManifest(temporary, ".migrating", manifest); throw new IOException(kind.Busy + " " + error.Message, error); }
-                    Thread.Sleep(200 * attempt);
-                    run.Phase = "copying";
-                    Sync(root, temporary, kind, user, run, final: false, merge: false);
+                    try { Directory.Move(root, legacy); break; }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        if (attempt >= 5 || !kind.KeepUntrusted) { WriteManifest(temporary, ".migrating", manifest); throw new IOException(kind.Busy + " " + error.Message, error); }
+                        Thread.Sleep(200 * attempt);
+                        run.Phase = "copying";
+                        Sync(root, temporary, kind, user, run, final: false, merge: false);
+                    }
                 }
+                Pause("detached");
+                Finish(temporary, created, legacy, kind, user, run);
             }
-            Pause("detached");
-            Finish(temporary, created, legacy, kind, user, run);
         }
         Pause("sealed");
         var strays = new List<string>();
@@ -451,6 +456,7 @@ public static class PolicyRootSecurity
 
     private static void Finish(string temporary, FileIdentity created, string legacy, ProtectedFolder kind, SecurityIdentifier user, Run run)
     {
+        using var held = FileLease.Hold(temporary, created);
         run.Phase = "finishing";
         run.Reset();
         Sync(legacy, temporary, kind, user, run, final: true, merge: false);
@@ -461,6 +467,7 @@ public static class PolicyRootSecurity
 
     private static void Seal(string temporary, FileIdentity created, Run run, Manifest? manifest, string? legacy)
     {
+        using var held = FileLease.Hold(temporary, created);
         if (legacy is not null) FileLease.DeleteTree(temporary, created, relative => relative is ".migrated" or ".migrating" || run.Kept.Contains(relative));
         WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
         var building = Path.Combine(temporary, ".migrating");
