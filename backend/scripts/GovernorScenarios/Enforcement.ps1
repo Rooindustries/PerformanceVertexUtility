@@ -901,6 +901,48 @@ function Test-ScenarioRuleFailureMoves {
     Assert ($null -ne $first -and $null -ne $again) 'A rule failure that moves to another rule at the same total and the same reasons is logged again'
 }
 
+function Set-ScenarioDenied([string]$Path,[Security.AccessControl.FileSystemRights]$Rights,[bool]$Denied){
+    $directory=[IO.DirectoryInfo]::new($Path)
+    $security=$directory.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
+    $rule=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,$Rights,[Security.AccessControl.AccessControlType]::Deny)
+    if($Denied){$security.AddAccessRule($rule)}else{[void]$security.RemoveAccessRule($rule)}
+    $directory.SetAccessControl($security)
+}
+
+function Test-ScenarioRulesFolderHidden {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    Use-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Hidden folder rule')|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal' 10)) 'The rule is applied before its folder is hidden'
+    $rules=Join-Path $script:policyRoot 'rules'
+    $moved=$rules+'.moved'
+    $kind='The running governor could not use saved rules'
+    $folders={@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$null -ne $_.folder}|ForEach-Object {[string]$_.folder.exception+'/'+$_.folder.win32Error})}
+    $script:hiddenRules=@($rules,$moved,$script:policyRoot)
+    $script:cleanups.Add({
+        Set-ScenarioDenied $script:hiddenRules[0] 'ReadAttributes,ListDirectory' $false
+        Set-ScenarioDenied $script:hiddenRules[2] 'ListDirectory' $false
+        if([IO.File]::Exists($script:hiddenRules[0])){[IO.File]::Delete($script:hiddenRules[0])}
+        if([IO.Directory]::Exists($script:hiddenRules[1])){[IO.Directory]::Move($script:hiddenRules[1],$script:hiddenRules[0])}})
+    [IO.Directory]::Move($rules,$moved)
+    [IO.File]::WriteAllText($rules,'')
+    $asFile=Wait-Until {@(& $folders) -contains 'IOException/267'} 15 250
+    [IO.File]::Delete($rules)
+    [IO.Directory]::Move($moved,$rules)
+    $cleared=Wait-Until {(Get-GovernorState).errors.Count -eq 0} 15 250
+    Set-ScenarioDenied $rules 'ReadAttributes,ListDirectory' $true
+    Set-ScenarioDenied $script:policyRoot 'ListDirectory' $true
+    $hidden=-not [IO.Directory]::Exists($rules)
+    $denied=Wait-Until {@(& $folders) -contains 'UnauthorizedAccessException/5'} 15 250
+    Set-ScenarioDenied $script:policyRoot 'ListDirectory' $false
+    Set-ScenarioDenied $rules 'ReadAttributes,ListDirectory' $false
+    $logged=Read-GovernorRecords
+    Note 'rulesFolderHidden' ([ordered]@{folders=@(& $folders);clearedBetween=($null -ne $cleared);existsWhileDenied=(-not $hidden)})
+    Assert ($null -ne $asFile) 'A file where the rules folder belongs is logged as a rules folder failure with its Windows error'
+    Assert ($hidden -and $null -ne $denied) 'A rules folder whose attributes cannot be read is logged as an access failure, not read as missing'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,'Hidden folder rule')
+}
+
 function Set-ScenarioListDenied([string]$Path,[bool]$Denied){
     $directory=[IO.DirectoryInfo]::new($Path)
     $security=$directory.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)

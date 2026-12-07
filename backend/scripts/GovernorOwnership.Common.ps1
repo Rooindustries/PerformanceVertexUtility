@@ -270,43 +270,46 @@ function Get-RooIndustriesGovernorOwnership {
     $folderError=$null
     try {
         $rulesPath=Join-Path $root 'rules'
-        if(Test-Path -LiteralPath $rulesPath){
-            foreach($file in @(Get-ChildItem -LiteralPath $rulesPath -Filter '*.json' -File)){
-                $read=Read-RooIndustriesGovernorJson $file.FullName $budget $clock
-                if($read.state -eq 'missing'){continue}
-                if($read.state -eq 'unreadable'){$unreadable++;Add-RooIndustriesGovernorFailure $unreadableFailures $read.failure;continue}
-                try {
-                    if($read.state -ne 'read'){throw $read.failure}
-                    $rule=$read.data
-                    if($rule.enabled -isnot [bool]){throw (New-RooIndustriesGovernorProblem 'The saved rule has no enabled state.' 'NoEnabledState')}
-                    if(-not $rule.enabled){continue}
-                    $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})
-                    if($null -ne $rule.cpuSelection){$controls+='cpuSets'}
-                    $rules.Add([pscustomobject]@{matchMode=[string]$rule.matchMode;executablePath=[string]$rule.executablePath;controls=$controls})
-                } catch {
-                    $damaged++
-                    Add-RooIndustriesGovernorFailure $damagedFailures $_.Exception
-                }
+        $files=@()
+        try {$files=[IO.Directory]::GetFiles($rulesPath,'*.json')}
+        catch {
+            $listed=$_.Exception
+            while($listed -is [Management.Automation.MethodInvocationException] -and $listed.InnerException){$listed=$listed.InnerException}
+            if($listed -isnot [IO.DirectoryNotFoundException]){throw $listed}
+        }
+        foreach($file in $files){
+            $read=Read-RooIndustriesGovernorJson $file $budget $clock
+            if($read.state -eq 'missing'){continue}
+            if($read.state -eq 'unreadable'){$unreadable++;Add-RooIndustriesGovernorFailure $unreadableFailures $read.failure;continue}
+            try {
+                if($read.state -ne 'read'){throw $read.failure}
+                $rule=$read.data
+                if($rule.enabled -isnot [bool]){throw (New-RooIndustriesGovernorProblem 'The saved rule has no enabled state.' 'NoEnabledState')}
+                if(-not $rule.enabled){continue}
+                $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})
+                if($null -ne $rule.cpuSelection){$controls+='cpuSets'}
+                $rules.Add([pscustomobject]@{matchMode=[string]$rule.matchMode;executablePath=[string]$rule.executablePath;controls=$controls})
+            } catch {
+                $damaged++
+                Add-RooIndustriesGovernorFailure $damagedFailures $_.Exception
             }
         }
         $statePath=Join-Path $root 'host.json'
-        if(Test-Path -LiteralPath $statePath){
-            $hostRead=Read-RooIndustriesGovernorJson $statePath $budget $clock $true
-            if($hostRead.state -in @('unreadable','damaged')){$hostFailure=$hostRead.message;$hostError=$hostRead.failure}
-            elseif($hostRead.state -eq 'read'){
-                try {
-                    foreach($instance in @($hostRead.data.instances)){
-                        if([string]$instance.status -notin @('applying','active','conflict')){continue}
-                        if($instance.PSObject.Properties['field'] -and $instance.field){$fields=@([string]$instance.field)}
-                        else {
-                            $preview=Read-RooIndustriesGovernorJson ([string]$instance.previewPath) $budget $clock $true
-                            if($preview.state -eq 'read'){$fields=@($preview.data.desired.PSObject.Properties|ForEach-Object {$_.Name})}
-                            else {$fields=$script:RooIndustriesGovernorAllControls;$unknown++;Add-RooIndustriesGovernorFailure $unknownFailures $preview.failure}
-                        }
-                        $instances.Add([pscustomobject]@{processId=[int]$instance.process.processId;creationTimeFileTimeUtc=[string]$instance.process.creationTimeFileTimeUtc;controls=$fields})
+        $hostRead=Read-RooIndustriesGovernorJson $statePath $budget $clock $true
+        if($hostRead.state -in @('unreadable','damaged')){$hostFailure=$hostRead.message;$hostError=$hostRead.failure}
+        elseif($hostRead.state -eq 'read'){
+            try {
+                foreach($instance in @($hostRead.data.instances)){
+                    if([string]$instance.status -notin @('applying','active','conflict')){continue}
+                    if($instance.PSObject.Properties['field'] -and $instance.field){$fields=@([string]$instance.field)}
+                    else {
+                        $preview=Read-RooIndustriesGovernorJson ([string]$instance.previewPath) $budget $clock $true
+                        if($preview.state -eq 'read'){$fields=@($preview.data.desired.PSObject.Properties|ForEach-Object {$_.Name})}
+                        else {$fields=$script:RooIndustriesGovernorAllControls;$unknown++;Add-RooIndustriesGovernorFailure $unknownFailures $preview.failure}
                     }
-                } catch {$hostFailure=if($_.Exception.Message){$_.Exception.Message}else{$_.Exception.GetType().FullName};$hostError=$_.Exception}
-            }
+                    $instances.Add([pscustomobject]@{processId=[int]$instance.process.processId;creationTimeFileTimeUtc=[string]$instance.process.creationTimeFileTimeUtc;controls=$fields})
+                }
+            } catch {$hostFailure=if($_.Exception.Message){$_.Exception.Message}else{$_.Exception.GetType().FullName};$hostError=$_.Exception}
         }
     } catch {$failure=if($_.Exception.Message){$_.Exception.Message}else{$_.Exception.GetType().FullName};$folderError=$_.Exception}
     if(-not $failure -or $clock.ElapsedMilliseconds -ge $budget){break}
