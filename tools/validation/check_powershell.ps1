@@ -255,20 +255,20 @@ function Get-DrainRecordFailures([string]$Root) {
     $shell = [powershell]::Create()
     try {
         $null = $shell.AddScript(@'
-function Receive-ProcessTrace { if ($script:Mode -eq 'drain') { throw 'drain failed' } }
+function Receive-ProcessTrace { if ($script:Mode -like '*drain') { throw 'drain failed' } }
 function Get-HarnessEntries { @() }
 function Test-OwnedDescendant { $true }
 function Write-HarnessResult($Directory, $Name, $Value) { if ($script:Mode -eq 'receipt' -and $Name -eq 'receipt.json') { throw 'receipt failed' }; $script:Written.Add($Name) }
 function Complete-HarnessInvocation([string]$Status, [switch]$Cleanup) { $script:Completed = $Status; $Status }
-foreach ($mode in 'drain', 'receipt', 'clean') {
-$script:Mode = $mode
+foreach ($case in 'drain/pass', 'receipt/pass', 'clean/pass', 'drain/fail', 'recorder/pass', 'recorder-drain/pass', 'recorder/fail') {
+$script:Mode, $status = $case -split '/'
 $script:Written = [Collections.Generic.List[string]]::new()
 $script:Completed = $null
-$status = 'pass'
+$script:recorder = if ($script:Mode -like 'recorder*') { [pscustomobject]@{ Count = 0 } | Add-Member -PassThru ScriptMethod Dispose { throw 'dispose failed' } } else { $null }
 $receipt = @{ status = 'pass' }
 $thrown = $null
-'@ + "`ntry { . " + $try.Finally.Extent.Text + " } catch { `$thrown = `$_.Exception.Message }`n" + @'
-[pscustomobject]@{ mode = $script:Mode; completed = $script:Completed; written = @($script:Written) -join ','; thrown = [string]$thrown }
+'@ + "`ntry { try { if (`$status -ne 'pass') { throw 'tour failed' } } finally { . " + $try.Finally.Extent.Text + " } } catch { `$thrown = `$_.Exception.Message }`n" + @'
+[pscustomobject]@{ mode = $case; completed = $script:Completed; written = @($script:Written) -join ','; thrown = [string]$thrown }
 }
 '@)
         $observed = @($shell.Invoke())
@@ -276,10 +276,10 @@ $thrown = $null
     } finally {
         $shell.Dispose()
     }
-    $expected = [ordered]@{ 'drain' = @('fail', 'failure.json', 'drain failed'); 'receipt' = @('fail', 'failure.json', 'receipt failed'); 'clean' = @('pass', 'receipt.json', '') }
+    $expected = [ordered]@{ 'drain/pass' = @('fail', 'failure.json', 'drain failed'); 'receipt/pass' = @('fail', 'failure.json', 'receipt failed'); 'clean/pass' = @('pass', 'receipt.json', ''); 'drain/fail' = @('fail', 'failure.json', 'tour failed'); 'recorder/pass' = @('fail', 'failure.json', '*dispose failed*'); 'recorder-drain/pass' = @('fail', 'failure.json', '*dispose failed*'); 'recorder/fail' = @('fail', 'failure.json', 'tour failed') }
     foreach ($mode in $expected.Keys) {
         $row = @($observed | Where-Object { $_.mode -eq $mode })
-        if ($row.Count -ne 1 -or $row[0].completed -ne $expected[$mode][0] -or $row[0].written -ne $expected[$mode][1] -or $row[0].thrown -ne $expected[$mode][2]) { '{0}:{1}: DrainRecord: in the {2} case cleanup must record the invocation as {3}, write only {4} and throw "{5}"; it recorded {6}, wrote {7} and threw "{8}".' -f $tour, $try.Finally.Extent.StartLineNumber, $mode, $expected[$mode][0], $expected[$mode][1], $expected[$mode][2], $row.completed, $row.written, $row.thrown }
+        if ($row.Count -ne 1 -or $row[0].completed -ne $expected[$mode][0] -or $row[0].written -ne $expected[$mode][1] -or $row[0].thrown -notlike $expected[$mode][2]) { '{0}:{1}: DrainRecord: in the {2} case cleanup must record the invocation as {3}, write only {4} and throw "{5}"; it recorded {6}, wrote {7} and threw "{8}".' -f $tour, $try.Finally.Extent.StartLineNumber, $mode, $expected[$mode][0], $expected[$mode][1], $expected[$mode][2], $row.completed, $row.written, $row.thrown }
     }
 }
 
@@ -292,23 +292,31 @@ function Get-RefusalDrainFailures([string]$Root) {
     $shared = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
     $functions = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and @('Passed', 'Rejected') -contains $node.Name }, $true)) + @($shared.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Register-HarnessWindow' }, $true))
     if ($functions.Count -ne 3) { return "${checks}:1: RefusalDrain: Passed, Rejected and Register-HarnessWindow must each be defined once." }
-    $sites = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Rejected' -and $node.CommandElements.Count -gt 2 -and $null -ne $node.CommandElements[2].Find({ param($inner) $inner -is [System.Management.Automation.Language.CommandAst] -and @('Test-OwnedDescendant', 'Register-HarnessWindow') -contains $inner.GetCommandName() }, $true) }, $true))
+    $windowThrow = @($functions | Where-Object Name -EQ 'Register-HarnessWindow' | ForEach-Object { $_.Body.Find({ param($node) $node -is [System.Management.Automation.Language.ThrowStatementAst] }, $true) })[0]
+    $refusal = if ($windowThrow -and $windowThrow.Pipeline) { $windowThrow.Pipeline.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true).Value }
+    if (-not $refusal) { return "${common}:1: RefusalDrain: Register-HarnessWindow no longer throws a fixed refusal for a window it does not own." }
+    $helpers = @('Receive-ProcessTrace', 'Test-TracedDescendant', 'Test-OwnedDescendant', 'Register-HarnessWindow', 'Compare-HarnessDefender')
+    $sites = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Rejected' -and $node.CommandElements.Count -gt 2 -and $null -ne $node.CommandElements[2].Find({ param($inner) $inner -is [System.Management.Automation.Language.CommandAst] -and $helpers -contains $inner.GetCommandName() }, $true) }, $true))
     if (-not $sites.Count) { return "${checks}:1: RefusalDrain: no Rejected row checks a process chain or a window owner any more." }
     $shell = [powershell]::Create()
     try {
         $null = $shell.AddScript("param(`$Sites, `$Lines)`n" + (($functions | ForEach-Object { $_.Extent.Text }) -join "`n") + "`n" + @'
-function Test-OwnedDescendant([int]$ProcessId, [switch]$PassThru) { if ($script:Mode -eq 'drain') { throw 'drain failed' }; $false }
+function Fault { if ($script:Mode -eq 'drain') { throw 'drain failed' }; if ($script:Mode -eq 'other') { throw 'unexpected failure' } }
+function Receive-ProcessTrace { Fault }
+function Test-TracedDescendant { Fault; $false }
+function Test-OwnedDescendant([int]$ProcessId, [switch]$PassThru) { Fault; $false }
+function Compare-HarnessDefender { Fault; @{ detections = @() } }
 $rows = [Collections.Generic.List[object]]::new()
 $older = @{ Identity = @{ pid = 1 }; process = @{ HasExited = $false } }
 $windowOwner = $older
 $window = @{ Current = @{ ProcessId = 1 } }
 for ($index = 0; $index -lt $Sites.Count; $index++) {
-    foreach ($mode in 'drain', 'refuse') {
+    foreach ($mode in 'drain', 'other', 'refuse') {
         $script:Mode = $mode
         $rows.Clear()
         $thrown = $null
         try { . ([scriptblock]::Create($Sites[$index])) } catch { $thrown = $_.Exception.Message }
-        [pscustomobject]@{ line = $Lines[$index]; mode = $script:Mode; rows = (@($rows | ForEach-Object { $_.status }) -join ','); thrown = [string]$thrown }
+        [pscustomobject]@{ line = $Lines[$index]; mode = $script:Mode; rows = (@($rows | ForEach-Object { $_.status }) -join ','); observed = (@($rows | ForEach-Object { $_.observed }) -join ','); thrown = [string]$thrown }
     }
 }
 '@).AddArgument([string[]]@($sites | ForEach-Object { $_.Extent.Text })).AddArgument([int[]]@($sites | ForEach-Object { $_.Extent.StartLineNumber }))
@@ -319,10 +327,13 @@ for ($index = 0; $index -lt $Sites.Count; $index++) {
     }
     foreach ($site in $sites) {
         $line = $site.Extent.StartLineNumber
-        $drain = @($observed | Where-Object { $_.line -eq $line -and $_.mode -eq 'drain' })
+        foreach ($fault in @(@('drain', 'drain failed', 'the drain fails'), @('other', 'unexpected failure', 'an unexpected error is thrown'))) {
+            $row = @($observed | Where-Object { $_.line -eq $line -and $_.mode -eq $fault[0] })
+            if ($row.Count -ne 1 -or $row[0].rows -or $row[0].thrown -ne $fault[1]) { '{0}:{1}: RefusalDrain: when {2} inside this Rejected row, the row must record nothing and rethrow "{3}"; it recorded "{4}" and threw "{5}".' -f $checks, $line, $fault[2], $fault[1], $row.rows, $row.thrown }
+        }
         $refuse = @($observed | Where-Object { $_.line -eq $line -and $_.mode -eq 'refuse' })
-        if ($drain.Count -ne 1 -or $drain[0].rows -or $drain[0].thrown -ne 'drain failed') { '{0}:{1}: RefusalDrain: when the drain fails inside this Rejected row, the row must record nothing and rethrow the drain error; it recorded "{2}" and threw "{3}".' -f $checks, $line, $drain.rows, $drain.thrown }
         if ($refuse.Count -ne 1 -or $refuse[0].rows -ne 'pass' -or $refuse[0].thrown) { '{0}:{1}: RefusalDrain: the expected refusal must record one passing row and throw nothing; it recorded "{2}" and threw "{3}".' -f $checks, $line, $refuse.rows, $refuse.thrown }
+        elseif ($null -ne $site.CommandElements[2].Find({ param($inner) $inner -is [System.Management.Automation.Language.CommandAst] -and $inner.GetCommandName() -eq 'Register-HarnessWindow' }, $true) -and $refuse[0].observed -cne $refusal) { '{0}:{1}: RefusalDrain: this window row must pass on the refusal Register-HarnessWindow throws, "{2}"; it passed on "{3}".' -f $checks, $line, $refusal, $refuse[0].observed }
     }
 }
 
@@ -339,22 +350,34 @@ function Get-DrainBackstopFailures([string]$Root) {
         $null = $shell.AddScript((($functions | ForEach-Object { $_.Extent.Text }) -join "`n") + "`n" + @'
 function Get-HarnessEntries { @() }
 function Invoke-HarnessLedger([scriptblock]$Action, [switch]$NoWrite) { & $Action $script:Ledger }
-$receiver = [pscustomobject]@{ Error = $null } | Add-Member -PassThru ScriptMethod Drain { throw 'drain failed' } | Add-Member -PassThru ScriptMethod Pending { , @() } | Add-Member -PassThru ScriptMethod Stop { } | Add-Member -PassThru ScriptMethod Dispose { }
-$script:Ledger = [pscustomobject]@{ invocations = @([pscustomobject]@{ nonce = 'n'; status = 'running'; cleanupErrors = @(); trace = $null }) }
-$script:Harness = @{ Nonce = 'n'; FrameId = 'f'; Trace = @{ Receiver = $receiver; Stopped = $false } }
+$script:Ledger = [pscustomobject]@{ invocations = @() }
 $global:RooIndustriesHarnessTraces = @{}
-try { Receive-ProcessTrace -Drain } catch { $null = $_ }
-$thrown = $null
-try { $null = Complete-HarnessInvocation 'pass' } catch { $thrown = $_.Exception.Message }
-[pscustomobject]@{ status = $script:Ledger.invocations[0].status; first = [string]@($script:Ledger.invocations[0].cleanupErrors)[0]; thrown = [string]$thrown }
+foreach ($case in @(@('clean', 0, 'pass'), @('once', 1, 'pass'), @('twice', 2, 'pass'), @('fail', 1, 'fail'), @('isolation', 0, 'pass'))) {
+    $name, $fails, $status = $case
+    $receiver = [pscustomobject]@{ Error = $null; Fails = $fails; Drains = 0 } | Add-Member -PassThru ScriptMethod Drain { $this.Drains++; if ($this.Drains -le $this.Fails) { throw ('drain failed ' + $this.Drains) } } | Add-Member -PassThru ScriptMethod Pending { , @() } | Add-Member -PassThru ScriptMethod Stop { } | Add-Member -PassThru ScriptMethod Dispose { }
+    $script:Ledger.invocations = @($script:Ledger.invocations) + @([pscustomobject]@{ nonce = $name; status = 'running'; cleanupErrors = @(); trace = $null })
+    $script:Harness = @{ Nonce = $name; FrameId = 'f'; Trace = @{ Receiver = $receiver; Stopped = $false } }
+    $drained = @(foreach ($attempt in 1..([Math]::Max($fails, 1))) { try { Receive-ProcessTrace -Drain } catch { $_.Exception.Message } })
+    $thrown = $null
+    try { $null = Complete-HarnessInvocation $status } catch { $thrown = $_.Exception.Message }
+    $invocation = @($script:Ledger.invocations | Where-Object nonce -CEQ $name)[0]
+    [pscustomobject]@{ name = $name; status = $invocation.status; errors = @($invocation.cleanupErrors); drained = [string]@($drained)[0]; thrown = [string]$thrown }
+}
 '@)
         $observed = @($shell.Invoke())
         foreach ($problem in $shell.Streams.Error) { "${common}:1: DrainBackstop: the backstop check failed to run: $problem" }
     } finally {
         $shell.Dispose()
     }
-    $first = 'Process-start trace drain failed: *drain failed*'
-    if ($observed.Count -ne 1 -or $observed[0].status -ne 'fail' -or $observed[0].first -notlike $first -or $observed[0].thrown -notlike "Harness cleanup failed: $first") { '{0}:1: DrainBackstop: after a swallowed drain error, completing the invocation as pass must record fail with the drain error first and throw it; it recorded {1} with "{2}" first and threw "{3}".' -f $common, $observed.status, $observed.first, $observed.thrown }
+    foreach ($name in 'clean', 'isolation') {
+        $row = @($observed | Where-Object { $_.name -eq $name })
+        if ($row.Count -ne 1 -or $row[0].status -ne 'pass' -or $row[0].errors.Count -or $row[0].thrown) { '{0}:1: DrainBackstop: in the {1} case a drain that succeeds must leave the invocation passing with no cleanup errors; it recorded {2} with "{3}" and threw "{4}".' -f $common, $name, $row.status, ($row.errors -join '; '), $row.thrown }
+    }
+    foreach ($name in 'once', 'twice', 'fail') {
+        $row = @($observed | Where-Object { $_.name -eq $name })
+        $errors = if ($row.Count -eq 1) { @($row[0].errors) } else { @() }
+        if ($row.Count -ne 1 -or $row[0].status -ne 'fail' -or -not $row[0].drained -or [string]$errors[0] -cne "Process-start trace drain failed: $($row[0].drained)" -or ($errors -join '; ') -like '*drain failed 2*' -or $row[0].thrown -cne "Harness cleanup failed: $($errors -join '; ')") { '{0}:1: DrainBackstop: in the {1} case, after a swallowed drain error, completing the invocation must record fail with the first drain error "{2}" first and throw it; it recorded {3} with "{4}" and threw "{5}".' -f $common, $name, $row.drained, $row.status, ($errors -join '; '), $row.thrown }
+    }
 }
 
 function Get-ProgramDataFailures([string]$Root) {
