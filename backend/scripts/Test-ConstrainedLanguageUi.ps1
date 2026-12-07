@@ -43,10 +43,12 @@ function Open-App([string]$Nav){
 }
 function Wait-Until([scriptblock]$Done){
     $deadline=[DateTime]::UtcNow.AddSeconds(240)
+    $last=$null
     while([DateTime]::UtcNow -lt $deadline){
-        try{if(& $Done){return $true}}catch{}
+        try{if(& $Done){return $true}}catch{$last=$_}
         Start-Sleep -Milliseconds 250
     }
+    if($last){Write-Warning ('The last check before the timeout failed: '+$last.Exception.Message)}
     $false
 }
 function Test-Arm([string]$Name,[scriptblock]$Body){
