@@ -45,14 +45,14 @@ try {
         return
     }
 
-    $resolvedRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { [System.IO.Path]::GetFullPath($ShaderCacheRoot) }
+    $resolvedRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { (Resolve-RooIndustriesPath $ShaderCacheRoot) }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
         if ([string]::IsNullOrWhiteSpace($resolvedRoot)) { $null } else {
             $cacheFolder = $resolvedRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
             Join-Path (Split-Path $cacheFolder -Parent) ((Split-Path $cacheFolder -Leaf) + '.shader-cache-backup-' + [guid]::NewGuid().ToString('N'))
         }
     } else {
-        [System.IO.Path]::GetFullPath($BackupRoot)
+        (Resolve-RooIndustriesPath $BackupRoot)
     }
     $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
     if ($AllowDisposableFixtureApply) {

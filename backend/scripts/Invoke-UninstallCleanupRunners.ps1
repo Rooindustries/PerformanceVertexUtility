@@ -92,7 +92,7 @@ try {
     $mockDeletionPresent = (-not [string]::IsNullOrWhiteSpace($MockDeletionShimPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $MockDeletionShimPath $MockDeletionShimPath)))
     $commandExecutable = if ($command) { Resolve-RooIndustriesUninstallPath ([string](Get-RooIndustriesUninstallPropertyValue $command 'executable' '')) ([string](Get-RooIndustriesUninstallPropertyValue $command 'executable' '')) } else { '' }
     $allowedOfficialExecutable = if ([string]::IsNullOrWhiteSpace($AllowedOfficialExecutablePath)) { '' } else { Resolve-RooIndustriesUninstallPath $AllowedOfficialExecutablePath $AllowedOfficialExecutablePath }
-    $officialRunnerWorkingDirectory = if ([string]::IsNullOrWhiteSpace($OfficialRunnerWorkingDirectory)) { '' } else { [System.IO.Path]::GetFullPath($OfficialRunnerWorkingDirectory) }
+    $officialRunnerWorkingDirectory = if ([string]::IsNullOrWhiteSpace($OfficialRunnerWorkingDirectory)) { '' } else { (Resolve-RooIndustriesPath $OfficialRunnerWorkingDirectory) }
     $officialExecutableAllowlisted = (-not [string]::IsNullOrWhiteSpace($commandExecutable) -and -not [string]::IsNullOrWhiteSpace($allowedOfficialExecutable) -and [System.IO.Path]::GetFullPath($commandExecutable).Equals([System.IO.Path]::GetFullPath($allowedOfficialExecutable), [System.StringComparison]::OrdinalIgnoreCase))
     $cancellationRequested = (-not [string]::IsNullOrWhiteSpace($CancellationSignalPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesUninstallPath $CancellationSignalPath $CancellationSignalPath)))
     $workingDirectorySafe = Test-RunnerPathInsideTemp $officialRunnerWorkingDirectory
