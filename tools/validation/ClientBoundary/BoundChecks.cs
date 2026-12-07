@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
@@ -51,11 +50,8 @@ static class BoundChecks
     {
         Directory.CreateDirectory(storage);
         var service = new OptimizerService(new BackendLocator(), storage);
-        var lease = (PolicyRootLease)RuntimeHelpers.GetUninitializedObject(typeof(PolicyRootLease));
         var handle = (SafeFileHandle)typeof(PolicyRootLease).GetMethod("OpenDirectory", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [storage])!;
-        var opened = (string)typeof(PolicyRootLease).GetMethod("FinalPath", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [handle])!;
-        typeof(PolicyRootLease).GetField("_handle", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(lease, handle);
-        typeof(PolicyRootLease).GetField("_opened", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(lease, opened);
+        var lease = (PolicyRootLease)Activator.CreateInstance(typeof(PolicyRootLease), BindingFlags.Instance | BindingFlags.NonPublic, null, [handle], null)!;
         typeof(OptimizerService).GetField("_storageLease", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, lease);
         return service;
     }
