@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$OutRoot,[string]$ToolRoot,[string]$Source)
 $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
 if($Source){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1');Initialize-HarnessInvocation 'upgrade-file-checks' $OutRoot|Out-Null;Ensure-HarnessOutputDirectory $OutRoot}
-if(-not$Source){[IO.Directory]::CreateDirectory($OutRoot)|Out-Null}
+if(-not$Source){[IO.Directory]::CreateDirectory($OutRoot)|Out-Null;$tokens=$null;$errors=$null;Invoke-Expression ([Management.Automation.Language.Parser]::ParseFile((Join-Path $ToolRoot 'Harness.Common.ps1'),[ref]$tokens,[ref]$errors).Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-HarnessFinish'},$true).Extent.Text)}
 $rows=[Collections.Generic.List[object]]::new();$failure=$null
 try{
  if(-not$Source){
@@ -82,7 +82,5 @@ try{
  Restore-RehearsalPaths @{metadata=@{paths=@(@{before=$interruptedBefore;saved=($interrupted+'.saved');movePlanned=$true});outputsReady=$false}}
  $rows.Add(@{check='journal intent written before a rename that never happened';status='pass'})
 }catch{$failure=$_}
-if($Source){try{Complete-HarnessInvocation $(if($failure){'fail'}else{'pass'}) -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}}
-if($failure){[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $OutRoot 'result.json')),(@{status='fail';checks=@($rows);error=$failure.Exception.Message}|ConvertTo-Json -Depth 15));throw $failure}
-[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $OutRoot 'result.json')),(@{status='pass';checks=@($rows);windowsTasksAndRegistryTested=$false;windowsAclTested=[bool]$Source}|ConvertTo-Json -Depth 15))
+Invoke-HarnessFinish $failure @({param($f) if($Source){Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null}},{param($f) [IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $OutRoot 'result.json')),($(if($f){@{status='fail';checks=@($rows);error=$f.Exception.Message}}else{@{status='pass';checks=@($rows);windowsTasksAndRegistryTested=$false;windowsAclTested=[bool]$Source}})|ConvertTo-Json -Depth 15))})
 Write-Output ('PASS '+$rows.Count+' rehearsal cases; real filesystem, fixture ledger, Windows tasks/registry deferred.')

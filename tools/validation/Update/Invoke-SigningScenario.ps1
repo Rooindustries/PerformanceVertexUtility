@@ -31,7 +31,7 @@ function Governor($action){
  if($result.status -ne 'completed'){throw ('Governor '+$action+' failed: '+$text)}
  return $root
 }
-$status='fail'
+$status='fail';$failure=$null
 try{switch($Scenario){
  'build'{
   if(-not$FeedUrl -or -not$VersionA -or -not$VersionB){throw 'Signed pair requires FeedUrl, VersionA and VersionB.'}
@@ -120,4 +120,4 @@ try{switch($Scenario){
 }
 
 $status='pass'
-}finally{$late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'};Save 'invocation.json' @{status=$status;nonce=$nonce};if($late){throw $late}}
+}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({$script:status=Complete-HarnessInvocation $status -Cleanup},{param($f) Save 'invocation.json' @{status=$(if($f){'fail'}else{$status});nonce=$nonce}})}

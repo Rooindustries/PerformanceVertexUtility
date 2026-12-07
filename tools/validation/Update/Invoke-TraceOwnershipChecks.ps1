@@ -74,27 +74,27 @@ public static class RooTraceParent {
  if(@(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.identity.pid -eq $childId -and $_.state -eq 'active'}).Count){throw 'Refusal wrote a process ownership entry'}
  $rows.Add(@{check='ii same image from non-owned parent';status='pass';observed=@{image=$image;parent=$foreignParent.Identity;childPid=$childId;event=$event.identity;adopted=$false}})
  $script:Harness=$foreign;$foreignChild=Wait-Trace {Test-TracedDescendant $childId -PassThru -Ancestor $foreignParent} 'foreign owner cleanup proof';Stop-HarnessProcess $foreignChild
- Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;$script:Harness=$main
- Remove-HarnessEntry $foreignFolder;$foreign=$null
+ Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;$script:Harness=$main;$foreign=$null
+ Remove-HarnessEntry $foreignFolder
 
  $gate='Local\RooTrace-'+$nonce+'-reuse'
  $root=Start-OwnedProcess -FilePath $launcher -ArgumentList ('root "'+$image+'" "'+$gate+'"') -Purpose trace-fixture
  Trigger $root $gate;$childId=ChildPid $image;$native=Birth $childId;$event=TraceEntry $childId $native
  $original=$event.identity.timeCreatedFileTimeUtc;$wrong=($native+150000000).ToString()
  Start-Sleep -Seconds 16
- Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $event.id)[0]).identity.timeCreatedFileTimeUtc=$wrong}|Out-Null
+ Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $event.id)[0]).identity.timeCreatedFileTimeUtc=$wrong}|Out-Null;$inner=$null
  try{
   if(Test-TracedDescendant $childId){throw 'Native/event creation mismatch was accepted'}
   $inside=[long]$wrong -ge $main.Trace.Start.ToFileTimeUtc() -and [long]$wrong -le [DateTime]::UtcNow.ToFileTimeUtc()
   if(-not$inside){throw 'Reuse fixture accidentally tested an out-of-window event'}
   $rows.Add(@{check='iii simulated PID reuse native/event mismatch';status='pass';observed=@{childPid=$childId;nativeBirth=$native.ToString();eventTime=$wrong;differenceSeconds=15;insideInvocationWindow=$inside;adopted=$false}})
- }finally{Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $event.id)[0]).identity.timeCreatedFileTimeUtc=$original}|Out-Null}
+ }catch{$inner=$_}finally{Invoke-HarnessFinish $inner @({Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $event.id)[0]).identity.timeCreatedFileTimeUtc=$original}|Out-Null})}
  $rootEvent=TraceEntry ([int]$root.Identity.pid) ([long]$root.Identity.creationTimeFileTimeUtc);$rootName=$rootEvent.identity.processName
- Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $rootEvent.id)[0]).identity.processName='RooTraceForeignParent.exe'}|Out-Null
+ Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $rootEvent.id)[0]).identity.processName='RooTraceForeignParent.exe'}|Out-Null;$inner=$null
  try{
   if(Test-TracedDescendant $childId -Ancestor $root){throw 'A different root start identity was accepted'}
   $rows[$rows.Count-1].observed.rootEventMismatchRefused=$true
- }finally{Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $rootEvent.id)[0]).identity.processName=$rootName}|Out-Null}
+ }catch{$inner=$_}finally{Invoke-HarnessFinish $inner @({Invoke-HarnessLedger {param($l) (@($l.entries|Where-Object id -CEQ $rootEvent.id)[0]).identity.processName=$rootName}|Out-Null})}
  $child=Wait-Trace {Test-TracedDescendant $childId -PassThru -Ancestor $root} 'cleanup after correct event restored';Stop-HarnessProcess $child
  $birth=[DateTime]::UtcNow.ToFileTimeUtc()
  $synthetic=@(@{identity=@{processId=123;timeCreatedFileTimeUtc=($birth+1000000).ToString()}},@{identity=@{processId=123;timeCreatedFileTimeUtc=($birth+2000000).ToString()}})
@@ -131,13 +131,10 @@ public static class RooTraceParent {
  $rows.Add(@{check='v Explorer launch of an image its user cannot open fails within the deadline and leaves no dialog';status='pass';observed=@{image=$closedImage;refusal=$refusal;seconds=$seconds;dialogsLeft=$left}})
  $status='pass'
 }catch{$failure=$_}finally{
- if($foreign){$script:Harness=$foreign;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}finally{$script:Harness=$main}}
- if($leak){
-  try{$script:Harness=$main;Stop-HarnessProcess $owner}catch{if(-not$failure){$failure=$_}}
-  $script:Harness=$leak;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}finally{$script:Harness=$main}
- }
- if($failure){$status='fail'}
- try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if(-not$failure){$failure=$_};$status='fail'}
- try{Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}catch{if(-not$failure){$failure=$_}}
- if($failure){throw $failure}
+ Invoke-HarnessFinish $failure @(
+  {if($foreign){$script:Harness=$foreign;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}},
+  {if($leak){$script:Harness=$main;Stop-HarnessProcess $owner}},
+  {if($leak){$script:Harness=$leak;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}},
+  {param($f) $script:status=Complete-HarnessInvocation $(if($f){'fail'}else{$status}) -Cleanup},
+  {param($f) Write-HarnessResult $directory 'receipt.json' @{status=$(if($f){'fail'}else{$status});checks=@($rows)}|Out-Null})
 }

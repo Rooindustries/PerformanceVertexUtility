@@ -207,7 +207,7 @@ function Uninstall{
  Assert-HarnessInstallStart $exe
  $ownedProcess=Start-OwnedProcess -FilePath $unins -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+(Get-HarnessOutputPath $directory 'uninstall.log')+'"') -Purpose uninstaller
  $p=$ownedProcess.process
- try{if(-not$p.WaitForExit(360000)){throw 'Uninstall timed out.'};Check 'uninstall completed' $p.ExitCode ($p.ExitCode -eq 0) 'uninstall.log'}finally{Stop-HarnessProcess $ownedProcess}
+ $failure=$null;try{if(-not$p.WaitForExit(360000)){throw 'Uninstall timed out.'};Check 'uninstall completed' $p.ExitCode ($p.ExitCode -eq 0) 'uninstall.log'}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({Stop-HarnessProcess $ownedProcess})}
 }
 function DownloadPublished{
  $downloadFolder=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('Downloads\RooTest-Shipped-'+$nonce)
@@ -249,7 +249,7 @@ function SeedTester{
  $fixture=Join-Path $data ('shipped-fixture\'+$nonce);New-HarnessDirectory $fixture 'tester-data' 'retained'|Out-Null
  $target=Join-Path $fixture 'RooTesterGame.exe';Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $target 'tester-data' 'retained'|Out-Null
  $ownedProcess=Start-OwnedProcess -FilePath $target -ArgumentList '-t 127.0.0.1' -Purpose fixture;$p=$ownedProcess.process
- try{$snapshot=Core 'process-status' @{processId=$p.Id};Save 'seed-process-status.json' $snapshot}finally{Stop-HarnessProcess $ownedProcess}
+ $failure=$null;try{$snapshot=Core 'process-status' @{processId=$p.Id};Save 'seed-process-status.json' $snapshot}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({Stop-HarnessProcess $ownedProcess})}
  $text=(@($snapshot.topology|Sort-Object group,index|ForEach-Object {'{0}:{1}:{2}:{3}:{4}:{5}' -f $_.group,$_.index,$_.core,$_.cache,$_.numa,$_.efficiency}) -join ';')
  $sha=[Security.Cryptography.SHA256]::Create();try{$fingerprint=([BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes($text)))).Replace('-','')}finally{$sha.Dispose()}
  $rule=@{schemaVersion=1;ruleId=([Guid]::NewGuid().ToString('N'));owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Shipped tester game rule';enabled=$true;matchMode='path';executablePath=$target;executableHash=$null;controls=@{cpuPriority='High';memoryPriority=2;affinity=@{group=0;mask='0x3'}};cpuSelection=$null;affinityTopologyHash=$fingerprint}
@@ -335,7 +335,7 @@ function SavedRuleReadback{
  $seed=Read-HarnessLatestResult 'tester-preservation.json' $seedPart
  $governor=GovernorRead
  if(-not$governor.status.hostRunning){throw 'Saved-rule check requires the published governor running.'}
- $attempts=@();$observed=$false;$ownedProcess=$null
+ $attempts=@();$observed=$false;$ownedProcess=$null;$failure=$null
  try{
   for($attempt=1;$attempt -le 3;$attempt++){
    $ownedProcess=Start-HarnessExplorerProcess $seed.fixturePath '-t 127.0.0.1' 'saved-rule-fixture';$script:fixtures.Add($ownedProcess)
@@ -357,8 +357,8 @@ function SavedRuleReadback{
    Stop-HarnessProcess $ownedProcess;$observed=$true;break
   }
   if(-not$observed){throw 'Harness could not sample three distinct initial control values in three desktop launches.'}
- }finally{
-  if($ownedProcess){Stop-HarnessProcess $ownedProcess}
+ }catch{$failure=$_}finally{
+  Invoke-HarnessFinish $failure @({if($ownedProcess){Stop-HarnessProcess $ownedProcess}})
  }
 }
 function AppLog{
@@ -685,6 +685,5 @@ try{
 
  $script:receiptStatus=Get-ShippedFinalStatus $script:receiptStatus @($script:cleanupErrors)
  try{$script:receiptStatus=Complete-HarnessInvocation $script:receiptStatus -Cleanup}catch{$script:cleanupErrors.Add($_.Exception.Message);$script:receiptStatus='fail'}
- Receipt
- if(-not$caught -and $script:cleanupErrors.Count){throw ('Cleanup failed: '+($script:cleanupErrors -join '; '))}
+ Invoke-HarnessFinish $caught @({Receipt},{if($script:cleanupErrors.Count){throw ('Cleanup failed: '+($script:cleanupErrors -join '; '))}})
 }

@@ -5,7 +5,7 @@ $nonce=Initialize-HarnessInvocation 'release-bound' $OutRoot
 Assert-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot
 $directory=New-HarnessEvidenceDirectory $OutRoot 'release-bound'
-$status='fail'
+$status='fail';$failure=$null
 try{
  . (Join-Path $Source 'tools\scripts\Release.Checks.ps1')
  $deep=Join-Path $directory ('source-'+('a'*80))
@@ -47,7 +47,6 @@ try{
  if(-not(Test-HarnessPath $objFile)){throw 'The compiler fixture was removed.'}
  $rows+=@{check='300+ character obj-only file is outside the tool output bound';status='pass';observed=@{path=$objFile;length=$objFile.Length;roots=$boundedOutputs;hash=Get-HarnessFileSha256 $objFile}}
  $status='pass'
-}finally{
- $late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
- Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=$rows}|Out-Null;if($late){throw $late}
+}catch{$failure=$_}finally{
+ Invoke-HarnessFinish $failure @({$script:status=Complete-HarnessInvocation $status -Cleanup},{param($f) Write-HarnessResult $directory 'receipt.json' @{status=$(if($f){'fail'}else{$status});checks=$rows}|Out-Null})
 }

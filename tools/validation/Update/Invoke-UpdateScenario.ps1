@@ -452,6 +452,5 @@ finally{
  if($script:defender){try{$defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender;foreach($reason in $defender.failures){$cleanupErrors.Add($reason)}}catch{$cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}}
  if($cleanupErrors.Count){$script:scenarioStatus='fail'}
  try{$status=Complete-HarnessInvocation $script:scenarioStatus -Cleanup}catch{$cleanupErrors.Add($_.Exception.Message);$status='fail'}
- Save 'invocation.json' @{status=$status;nonce=$nonce;cleanupErrors=@($cleanupErrors)}
- if(-not$caught -and $cleanupErrors.Count){throw ('Cleanup failed: '+($cleanupErrors -join '; '))}
+ Invoke-HarnessFinish $caught @({Save 'invocation.json' @{status=$status;nonce=$nonce;cleanupErrors=@($cleanupErrors)}},{if($cleanupErrors.Count){throw ('Cleanup failed: '+($cleanupErrors -join '; '))}})
 }

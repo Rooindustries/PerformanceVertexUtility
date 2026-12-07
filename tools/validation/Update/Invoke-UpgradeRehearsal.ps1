@@ -23,7 +23,7 @@ function Setup([string]$file,[string]$arguments,[string]$label){
  $log=Get-HarnessOutputPath $directory ($label+'.log')
  Invoke-RehearsalMutation $stateEntry ('setup:'+ $label) {
   $owned=Start-OwnedProcess -FilePath $file -ArgumentList ($arguments+' /LOG="'+$log+'"') -Purpose $label
-  try{if(-not$owned.process.WaitForExit(600000)){throw ($label+' timed out.')};$code=$owned.process.ExitCode}finally{Stop-HarnessProcess $owned}
+  $failure=$null;try{if(-not$owned.process.WaitForExit(600000)){throw ($label+' timed out.')};$code=$owned.process.ExitCode}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({Stop-HarnessProcess $owned})}
   Check ($label+' exit code 0') @{exitCode=$code;log=$log} ($code -eq 0)
  }
  return $log
@@ -183,7 +183,7 @@ try{
  StopApp
  $ruleRoot=Join-Path $data 'process-rules'
  $fixture=Join-Path $directory 'PerformanceVertexRehearsalGame.exe';Copy-HarnessFile (Join-Path $env:SystemRoot 'System32\PING.EXE') $fixture 'rehearsal-process' 'run'|Out-Null
- $process=Start-OwnedProcess -FilePath $fixture -ArgumentList '-t 127.0.0.1' -Purpose rehearsal-process
+ $process=Start-OwnedProcess -FilePath $fixture -ArgumentList '-t 127.0.0.1' -Purpose rehearsal-process;$failure=$null
  try{
   $operation=Join-Path $data ('operations\rehearsal-'+$nonce)
   [IO.Directory]::CreateDirectory((Get-HarnessLongPath $operation))|Out-Null
@@ -195,7 +195,7 @@ try{
   Core 'process-restore' @{journalPath=$journal;acceptEarlierVersion=$true}|Out-Null
   $restoredPriority=(Core 'process-status' @{processId=$process.Identity.pid}).controls.cpuPriority.value
   Check 'owned probe applies and restores its priority' @{original=$originalPriority;applied=$appliedPriority;restored=$restoredPriority} ($appliedPriority -ceq 'BelowNormal' -and $restoredPriority -ceq $originalPriority)
- }finally{Stop-HarnessProcess $process}
+ }catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({Stop-HarnessProcess $process})}
  $presetRoot=Join-Path $data ('operations\rehearsal-preset-'+$nonce);$presetProfile='upgrade-rehearsal-'+$nonce;$rejected=[Collections.Generic.List[object]]::new();$chosen=$null
  $oldStatus=Core 'tweak-status' @{};Assert-RehearsalStateClear $oldStatus.state 'The old version''s tweak-status state';Assert-RehearsalRecordClear (Get-RehearsalCurrentSid)
  $owned=@(@(@($oldStatus.state.profiles)|Where-Object {$_ -and $_.id -cne $presetProfile}|ForEach-Object {@($_.claims)})+@($oldStatus.state.held)|Where-Object {$_}|ForEach-Object {if($_.target){$_.target}else{$_.original}})

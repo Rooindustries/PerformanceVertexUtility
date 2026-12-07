@@ -5,7 +5,7 @@ $nonce=Initialize-HarnessInvocation ('trace-load-'+$Action) $OutRoot
 Assert-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot
 $directory=New-HarnessEvidenceDirectory $OutRoot ('trace-load-'+$Action)
-$status='fail'
+$status='fail';$failure=$null
 try{
  if($Action -eq 'start'){
   $image=Join-Path $directory 'RooTraceCpuLoad.exe'
@@ -52,4 +52,4 @@ public static class RooIndustriesTraceLoadPlacement {
   Write-HarnessResult $directory 'load-stopped.json' @{identity=$entries[0].identity;stopped=$true}|Out-Null
  }
  $status='pass'
-}finally{try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){throw}}}
+}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({Complete-HarnessInvocation $status -Cleanup|Out-Null})}

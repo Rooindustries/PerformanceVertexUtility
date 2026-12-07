@@ -37,6 +37,4 @@ try{
   $receipt=@{status='pass';version=$version;numericVersion=($version.Split('-')[0]+'.0');installer=$installer;bytes=(Get-HarnessItem $installer).Length;sha256=Get-HarnessFileSha256 $installer;stage=$stage;feed=$embedded.feed.Substring(4);embeddedResource=$embedded.feed;signed=$false;seconds=$clock.Elapsed.TotalSeconds;files=$files.Count}
  }
 }catch{$failure=$_}
-try{Complete-HarnessInvocation $(if($failure){'fail'}else{'pass'}) -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}
-if($failure){throw $failure}
-if($receipt){Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}
+Invoke-HarnessFinish $failure @({param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null},{param($f) if($receipt -and -not$f){Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}})
