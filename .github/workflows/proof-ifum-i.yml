@@ -1,0 +1,55 @@
+name: proof-ifum-i
+on: push
+permissions:
+  contents: read
+jobs:
+  claims:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: The scenarios that refused the claims fixture
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          .\backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'ClaimsApplyOnceUndoOwnChange,ClaimsApplyOnceUndoOwnRace,ClaimsBackgroundLimitsFirst,ClaimsBackgroundPrioritiesFirst,ClaimsBackgroundUndoOnlyRecorded,ClaimsDamagedBackupFile,ClaimsDamagedJournals,ClaimsDamagedRuleFile,ClaimsGameBackupFirst,ClaimsGamePriorityFirst,ClaimsGameUndoLateField,ClaimsGameUndoOnlyRecorded,ClaimsGateBackgroundLimits,ClaimsGateGamePriority,ClaimsGatePolicySession,ClaimsGovernorValueNotBlamed,ClaimsJournalWithoutProcess,ClaimsLimitsRestoreWithDamagedRecord,ClaimsNoRecordedOriginal,ClaimsOtherAccountSession,ClaimsPausedRuleOwned,ClaimsProductionPause,ClaimsRuleFirst,ClaimsSnapshotWithoutProcess,ClaimsUndoNoReleaseForEarlierChange,ClaimsUndoRaceOriginal,ClaimsUndoReleaseKeepsOtherValue,ClaimsUndoReleaseOnlyThatRecord,ClaimsUndoSetBackApplyOnce,ClaimsUndoSetBackBackgroundLimits,ClaimsUndoSetBackBackgroundPriorities,ClaimsUndoSetBackGamePriority,ClaimsUndoSetBackSession,ClaimsUndoUnconfirmedRace,ClaimsUndoUnsureKeepsPending,ClaimsUndoUnsureMemory,ClaimsUnreadableSessionFile,GuardUnreadableHostState,RestoreAfterExclusion,UndoWaitsForInstanceLock,UndoWaitsOncePerApp' -EvidencePath artifacts\validation\claims-evidence.json *>&1 | Tee-Object artifacts\validation\claims.log
+          if (-not (Test-Path "$env:ProgramFiles\rgs-*")) { 'PASS no scenario install folder is left under Program Files' } else { throw 'A scenario install folder was left under Program Files' }
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-claims
+          path: artifacts/validation/
+  suites:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Legacy pause, write intent and leftover governor suites
+        shell: powershell
+        run: .\tools\scripts\Test-Baseline.ps1 -TestName Test-GovernorSetupLegacyPause.ps1,Test-WriteIntentRecovery.ps1,Test-ProcessStopCallers.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-suites
+          path: artifacts/validation/
