@@ -61,7 +61,7 @@ public sealed class DiscordWebhookSender : IBugReportSender
     }
 }
 
-public sealed class BugReportService
+public sealed partial class BugReportService
 {
     public const long MaxZipBytes = 8_000_000;
     public const int EmbedTotalLimit = 6000;
@@ -81,6 +81,12 @@ public sealed class BugReportService
     private readonly BugRedactor _redactor;
     private readonly Func<DateTime> _now;
     private DateTime _nextSendUtc = DateTime.MinValue;
+
+    partial void OnGovernorStep(int at);
+#if ROO_INDUSTRIES_TEST_HOOKS
+    internal Action<int>? GovernorStep;
+    partial void OnGovernorStep(int at) => GovernorStep?.Invoke(at);
+#endif
 
     public BugReportService(string? webhookUrl, IBugReportSender sender, string reportFolder, string logFolder, BugRedactor redactor, Func<DateTime>? now = null)
     {
@@ -306,25 +312,62 @@ public sealed class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
-        foreach (var log in new[] { governor, governor + ".1" })
+        var logs = new (string Name, FileStream? Stream, string? Note)[2];
+        try
         {
-            var name = Path.GetFileName(log);
-            byte[] records;
+            var held = OpenGovernorLog(governor, RooIndustries.Optimizer.GovernorLog.Hold);
             try
             {
-                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                records = ReadGovernorLog(stream, name, notes, remaining);
+                for (var index = 0; index < logs.Length; index++)
+                {
+                    OnGovernorStep(index);
+                    logs[index] = index == 0 && held.Stream is null ? held : OpenGovernorLog(index == 0 ? governor : governor + ".1", Shared);
+                }
+                OnGovernorStep(logs.Length);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            finally
             {
-                notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
-                continue;
+                held.Stream?.Dispose();
             }
-            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+            for (var index = 0; index < logs.Length; index++)
+            {
+                OnGovernorStep(logs.Length + 1 + index);
+                var (name, stream, failure) = logs[index];
+                if (stream is null)
+                {
+                    notes.Append(name).Append(failure);
+                    continue;
+                }
+                byte[] records;
+                try { records = ReadGovernorLog(stream, name, notes, remaining); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    notes.Append(name).Append(" could not be read.\n");
+                    continue;
+                }
+                if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+            }
+            OnGovernorStep(2 * logs.Length + 1);
+        }
+        finally
+        {
+            foreach (var log in logs) log.Stream?.Dispose();
         }
         remaining += GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+    }
+
+    private static FileStream Shared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    private static (string Name, FileStream? Stream, string? Note) OpenGovernorLog(string path, Func<string, FileStream> open)
+    {
+        var name = Path.GetFileName(path);
+        try { return (name, open(path), null); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return (name, null, error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+        }
     }
 
     private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
