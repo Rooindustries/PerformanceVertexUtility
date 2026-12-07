@@ -573,6 +573,39 @@ begin
     CloseHandle(Handle);
 end;
 
+function OpenUninstallerFile(const Path: String; var Handle: Integer; var Problem: String): Boolean;
+var
+  Info: TByHandleInfo;
+begin
+  Handle := CreateFile(Path, $10081, 1, 0, 3, $00200000, 0);
+  Result := Handle <> -1;
+  if not Result then
+  begin
+    Problem := 'setup could not open ' + Path + ': ' + SysErrorMessage(DLLGetLastError);
+    exit;
+  end;
+  Result := GetFileInformationByHandle(Handle, Info);
+  if not Result or ((Info.Attributes and $410) <> 0) then
+  begin
+    Problem := Path + ' is not a regular file';
+    Result := False;
+  end
+  else if Info.Links <> 1 then
+  begin
+    Problem := Path + ' has more than one link';
+    Result := False;
+  end;
+end;
+
+function DeleteHeld(var Handle: Integer; const Path: String; var Problem: String): Boolean;
+begin
+  Result := DeleteByHandle(Handle);
+  if not Result then
+    Problem := 'Windows did not delete ' + Path + ': ' + SysErrorMessage(DLLGetLastError);
+  CloseHandle(Handle);
+  Handle := -1;
+end;
+
 function LowerToken(Token: THandle): Boolean;
 var
   Lowered: TMandatoryLabel;
@@ -795,39 +828,6 @@ begin
   DeleteFile(ExpandConstant('{autoprograms}\Roo Industries\Beta tester guide.lnk'));
   RemoveDir(ExpandConstant('{autoprograms}\Roo Industries'));
   DeleteFile(ExpandConstant('{autodesktop}\Roo Industries Optimization Suite.lnk'));
-end;
-
-function OpenUninstallerFile(const Path: String; var Handle: Integer; var Problem: String): Boolean;
-var
-  Info: TByHandleInfo;
-begin
-  Handle := CreateFile(Path, $10081, 1, 0, 3, $00200000, 0);
-  Result := Handle <> -1;
-  if not Result then
-  begin
-    Problem := 'setup could not open ' + Path + ': ' + SysErrorMessage(DLLGetLastError);
-    exit;
-  end;
-  Result := GetFileInformationByHandle(Handle, Info);
-  if not Result or ((Info.Attributes and $410) <> 0) then
-  begin
-    Problem := Path + ' is not a regular file';
-    Result := False;
-  end
-  else if Info.Links <> 1 then
-  begin
-    Problem := Path + ' has more than one link';
-    Result := False;
-  end;
-end;
-
-function DeleteHeld(var Handle: Integer; const Path: String; var Problem: String): Boolean;
-begin
-  Result := DeleteByHandle(Handle);
-  if not Result then
-    Problem := 'Windows did not delete ' + Path + ': ' + SysErrorMessage(DLLGetLastError);
-  CloseHandle(Handle);
-  Handle := -1;
 end;
 
 procedure RemoveOldUninstaller(const Folder: String);
