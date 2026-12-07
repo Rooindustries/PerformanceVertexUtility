@@ -1414,7 +1414,9 @@ static class BugReportChecks
     {
         var fixture = Path.Combine(root, "governor-records");
         var logs = Directory.CreateDirectory(Path.Combine(fixture, "logs")).FullName;
-        var governor = Path.Combine(Directory.CreateDirectory(Path.Combine(fixture, "process-rules", "logs")).FullName, "governor.log");
+        var rules = new RooIndustries.Optimizer.ProcessPolicyStore(Path.Combine(fixture, "process-rules"));
+        if (!rules.Secure()) throw new InvalidOperationException("The governor fixture folder could not be secured.");
+        var governor = Path.Combine(Directory.CreateDirectory(Path.Combine(rules.Root, "logs")).FullName, "governor.log");
         var savedService = RooIndustries.OptimizationSuite.App.BugReports;
         var sender = new FakeSender { Result = new(false, 404) };
         const string Data = @"C:\Users\Carol\AppData\Local\RooIndustriesOptimizationSuite";

@@ -205,7 +205,7 @@ public static class OperationFiles
     internal const int RenameInfo = 3;
     private const int DispositionInfo = 4;
     private const int RenameInfoEx = 22;
-    private const byte ReplaceExisting = 1;
+    internal const byte ReplaceExisting = 1;
     private const byte Posix = 2;
     private const byte ReplacePosix = 3;
     private const int FileExists = 80;

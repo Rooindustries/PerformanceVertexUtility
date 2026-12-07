@@ -315,8 +315,8 @@ public sealed class BugReportService
             try
             {
                 using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                records = ReadGovernorLog(stream, name, notes, remaining);
-                if (log == governor) pending = spool.Records(stream);
+                (records, var read, var at) = ReadGovernorLog(stream, name, notes, remaining);
+                if (log == governor) pending = spool.Records(read, at);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -325,7 +325,7 @@ public sealed class BugReportService
             }
             if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
         }
-        var spooled = ReadGovernorLog(new MemoryStream(Encoding.UTF8.GetBytes(pending ?? spool.Records(null))), "spool", notes, remaining);
+        var spooled = ReadGovernorLog(new MemoryStream(Encoding.UTF8.GetBytes(pending ?? spool.Records(null, 0))), "spool", notes, remaining).Records;
         if (spooled.Length > 0) AddBytes(zip, "governor/spool", spooled, ref remaining);
         if (spool.Unread > 0) notes.Append("spool: ").Append(spool.Unread).Append(" records could not be read.\n");
         if (spool.Refused) notes.Append("spool could not be read.\n");
@@ -334,12 +334,12 @@ public sealed class BugReportService
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
 
-    private static byte[] ReadGovernorLog(Stream stream, string name, StringBuilder notes, long remaining)
+    private static (byte[] Records, byte[] Read, long At) ReadGovernorLog(Stream stream, string name, StringBuilder notes, long remaining)
     {
         var length = stream.Length;
         var cut = length > remaining;
         if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
-        if (remaining <= 0) return [];
+        if (remaining <= 0) return ([], [], length);
         var bytes = new byte[cut ? remaining + 1 : length];
         stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
         var read = stream.ReadAtLeast(bytes, bytes.Length, false);
@@ -347,7 +347,7 @@ public sealed class BugReportService
         var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, read - newline - 1);
         var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
         if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
-        return Encoding.UTF8.GetBytes(records);
+        return (Encoding.UTF8.GetBytes(records), bytes[..read], length - bytes.LongLength);
     }
 
     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)

@@ -382,7 +382,7 @@ function Test-ScenarioClaimsOwnershipLogCauses {
 $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
 $rules=Join-Path $root 'rules'
 $hostPath=Join-Path $root 'host.json'
-$log=Join-Path $root 'logs\governor.log'
+$spool=Join-Path $root 'logs'
 [IO.Directory]::CreateDirectory($rules)|Out-Null
 $locked=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
 $damaged=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
@@ -393,7 +393,7 @@ function Step([string[]]$Hold,[bool]$Deny=$false){
     $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::MinValue
     $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::MinValue
     $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
-    $before=if(Test-Path -LiteralPath $log){@([IO.File]::ReadAllLines($log)).Count}else{0}
+    $before=if(Test-Path -LiteralPath $spool){[IO.Directory]::GetFiles($spool,'*.r').Count}else{0}
     $streams=@($Hold|ForEach-Object {[IO.File]::Open($_,'Open','Read','None')})
     $folder=[IO.DirectoryInfo]::new($rules)
     $denial=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ListDirectory','Deny')
@@ -404,7 +404,7 @@ function Step([string[]]$Hold,[bool]$Deny=$false){
         foreach($stream in $streams){$stream.Dispose()}
         if($Deny){[void]$acl.RemoveAccessRule($denial);$folder.SetAccessControl($acl)}
     }
-    return @([IO.File]::ReadAllLines($log)).Count-$before
+    return [IO.Directory]::GetFiles($spool,'*.r').Count-$before
 }
 $counts=@()
 $counts+=Step @($locked)
@@ -436,8 +436,11 @@ try {$counts+=Step @()} finally {[void]$fileAcl.RemoveAccessRule($fileDenial);$f
 [IO.File]::WriteAllText($resultPath,(@{counts=$counts;files=@((Split-Path $locked -Leaf),(Split-Path $damaged -Leaf))}|ConvertTo-Json -Compress))
 '@
     $result=Invoke-ClaimsChild $body
+    $spool=Join-Path $script:claimsRules 'logs'
+    for($drain=0;$drain -lt 8 -and [IO.Directory]::GetFiles($spool,'*.r').Count -gt 0;$drain++){Core 'governor-log-write' @{} $script:claimsRules|Out-Null}
     $logged=Read-GovernorRecords $script:claimsRules
-    $causes=@($logged.records|ForEach-Object {Get-OwnershipCause $_})
+    $records=@($logged.records|Where-Object {$_.kind -cne 'Kept saved rules after a PC name change'})
+    $causes=@($records|ForEach-Object {Get-OwnershipCause $_})
     Note 'ownershipLogCauses' ([ordered]@{counts=$result.counts;causes=$causes;log=$logged.text})
     $skipped='Skipped damaged saved rules while checking which process settings the governor manages 1'
     $held='ruleFiles 1 IOException/32/'
@@ -446,7 +449,6 @@ try {$counts+=Step @()} finally {[void]$fileAcl.RemoveAccessRule($fileDenial);$f
         ($missing+', '+$held),$skipped,('hostState IOException, previews 0, '+$held),$skipped,'hostState InvalidDataException, previews 0, ruleFiles 0',$skipped)
     Assert ((@($result.counts) -join ',') -eq '1,1,1,1,2,2,2,1,1,1') 'Each ownership read writes one record for its read failures, and one more for a damaged rule in the same read'
     Assert (($causes[0..9] -join ' | ') -eq ($expected -join ' | ')) 'The record names each cause on its own: an unreadable rule file, an unreadable process record, an unreadable host state and an unreadable rules folder, alone and together'
-    $records=@($logged.records)
     Assert ($records.Count -ge 13 -and $records[8].data.hostState.reason -ceq 'EmptyDocument' -and (@($records[9].data.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'EmptyDocument') 'A host state and a rule file holding no JSON value are logged with that reason code'
     Assert ($causes.Count -eq 13 -and $causes[10] -ceq 'previews 1 InvalidDataException//EmptyDocument, ruleFiles 0' -and $causes[11] -clike 'previews 1 */*/, ruleFiles 0' -and $causes[11] -cne $causes[10]) 'A damaged process record preview is logged with its reason, and a cut one with its own failure type'
     Assert ($causes[12] -ceq 'previews 0, ruleFiles 1 UnauthorizedAccessException/5/') 'A rule file the user may not read is logged with its access error, apart from a rule file another program holds'
@@ -542,6 +544,7 @@ function Test-ScenarioClaimsLogSpool {
     $ingest={Core 'governor-log-write' @{} $script:claimsRules|Out-Null}
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+if($stamp){function Get-Date {[DateTime]::Parse($stamp,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)}}
 if($names){$script:drawn=@($names -split ',');function New-Guid {$next=$script:drawn[0];if($script:drawn.Count -gt 1){$script:drawn=@($script:drawn|Select-Object -Skip 1)};[pscustomobject]@{Guid=$next+'-0'}}}
 $warnings=@(Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=[int]$rules;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})}) 3>&1|ForEach-Object {[string]$_})
 [IO.File]::WriteAllText($resultPath,(@{warnings=$warnings}|ConvertTo-Json -Compress))
@@ -586,7 +589,7 @@ $warnings=@(Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged 
         [IO.File]::Delete($planted)
     }
 
-    $request=Join-Path $logs 'spool-stop.request'
+    $request=Join-Path $script:claimsRules 'spool-stop.request'
     $stops=[ordered]@{'taken:0'='after it marked the record as being stored';'torn:0'='before it stored any byte';'torn:1'='after one byte of the record';'torn:-2'='after the record and before its line ending';'torn:-1'='between the two characters of the line ending';'torn:len'='after the whole line, before it was flushed';'stored:0'='after it stored the record and before it removed it from the spool'}
     $rules=30
     foreach($stop in $stops.Keys){
@@ -603,12 +606,38 @@ $warnings=@(Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged 
         Assert ($stopped -and (& $count $rules) -eq 1 -and @(& $spooled).Count -eq 0) ('A log writer stopped '+$stops[$stop]+' leaves exactly one copy once a writer runs again')
     }
 
-    $children=@(foreach($index in 1,2){Start-ClaimsChild $body @{rules='41';rulesRoot=$script:claimsRules}})
-    foreach($child in $children){Wait-ClaimsChild $child|Out-Null}
+    $first=Invoke-ClaimsChild $body @{rules='41';rulesRoot=$script:claimsRules;stamp='2026-12-07T10:00:00.0000000Z'}
+    $acknowledged=@(& $spooled)
+    $second=Invoke-ClaimsChild $body @{rules='41';rulesRoot=$script:claimsRules;stamp='2026-12-07T10:00:00.0000000Z'}
+    $twins=@(& $spooled|ForEach-Object {[IO.File]::ReadAllText($_)}|Sort-Object -Unique)
     $waiting=@(& $spooled).Count
     & $ingest
-    Note 'spoolTwoScripts' ([ordered]@{waiting=$waiting;stored=(& $count 41)})
-    Assert ($waiting -eq 2 -and (& $count 41) -eq 2 -and @(& $spooled).Count -eq 0) 'Two scripts that spool the same record at the same moment leave two records'
+    $stored=@([IO.File]::ReadAllLines($log)|Where-Object {$_ -ceq (& $line 41)}).Count
+    Note 'spoolTwoScripts' ([ordered]@{acknowledged=$acknowledged.Count;waiting=$waiting;twins=$twins.Count;stored=$stored})
+    Assert (@($first.warnings).Count -eq 0 -and @($second.warnings).Count -eq 0 -and $acknowledged.Count -eq 1 -and $waiting -eq 2 -and $twins.Count -eq 1 -and $twins[0] -ceq (& $line 41) -and $stored -eq 2 -and @(& $spooled).Count -eq 0) 'Two scripts that spool the very same line, the second after the first has published, leave two records'
+
+    $stopped=Join-Path $logs 'dddddddd.t'
+    [IO.File]::WriteAllText($stopped,(& $line 42),[Text.UTF8Encoding]::new($false))
+    try {
+        & $ingest
+        Note 'spoolStoppedScript' ([ordered]@{stored=(& $count 42);left=(Test-Path -LiteralPath $stopped)})
+        Assert ((& $count 42) -eq 0 -and [IO.File]::ReadAllText($stopped) -ceq (& $line 42)) 'A record a stopped script left under its temporary name is never stored, and the file stays as it was'
+    } finally {[IO.File]::Delete($stopped)}
+
+    $linkedRoot=Join-Path $script:claimsData ('linked-'+[Guid]::NewGuid().ToString('N'))
+    $elsewhere=$linkedRoot+'-target'
+    [IO.Directory]::CreateDirectory($linkedRoot)|Out-Null
+    [IO.Directory]::CreateDirectory($elsewhere)|Out-Null
+    try {
+        New-Item -ItemType Junction -Path (Join-Path $linkedRoot 'logs') -Target $elsewhere|Out-Null
+        $result=Invoke-ClaimsChild $body @{rules='43';rulesRoot=$linkedRoot}
+        Note 'spoolLinkedFolder' ([ordered]@{warnings=$result.warnings;written=@([IO.Directory]::GetFiles($elsewhere)).Count})
+        Assert ((@($result.warnings) -join "`n") -ceq 'The governor record was not saved: The governor log folder is a link.' -and @([IO.Directory]::GetFiles($elsewhere)).Count -eq 0) 'A script writes nothing through a log folder that is a link, and says so'
+    } finally {
+        if(Test-Path -LiteralPath (Join-Path $linkedRoot 'logs')){[IO.Directory]::Delete((Join-Path $linkedRoot 'logs'))}
+        [IO.Directory]::Delete($linkedRoot,$true)
+        [IO.Directory]::Delete($elsewhere,$true)
+    }
 
     $held=& $seed 'eeeeeeee.r' 51
     $busy=Join-Path $logs 'write-busy.signal'

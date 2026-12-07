@@ -50,18 +50,22 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Root,[string]$Kind,$Re
     try {
         if(-not (Test-Path -LiteralPath $Root -PathType Container)){return}
         $spool=$Root+'\logs'
-        New-Item -ItemType Directory -Path $spool -Force|Out-Null
+        foreach($folder in $Root,$spool){
+            if($folder -ceq $spool){New-Item -ItemType Directory -Path $spool -Force|Out-Null}
+            if("$((Get-Item -LiteralPath $folder -Force).Attributes)" -like '*ReparsePoint*'){throw 'The governor log folder is a link.'}
+        }
         $temp=$null
         for($try=0;$try -lt 8;$try++){
             $name=((New-Guid).Guid -split '-')[0]
             $target=$null
+            if(Get-ChildItem -LiteralPath $spool -Filter ($name+'.*') -Force){continue}
             try {
                 if(-not $temp){
                     $target=$spool+'\'+$name+'.t'
                     New-Item -ItemType File -Path $target -ErrorAction Stop|Out-Null
                     $temp=$target
                     $target=$null
-                    Set-Content -LiteralPath $temp -Value (('{0:o}' -f [DateTime]::UtcNow)+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)) -NoNewline -Encoding UTF8 -ErrorAction Stop
+                    Set-Content -LiteralPath $temp -Value (('{0:o}' -f (Get-Date).ToUniversalTime())+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)) -NoNewline -Encoding UTF8 -ErrorAction Stop
                 }
                 $target=$spool+'\'+$name+'.r'
                 Rename-Item -LiteralPath $temp -NewName ($name+'.r') -ErrorAction Stop

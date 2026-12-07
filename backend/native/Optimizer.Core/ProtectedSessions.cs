@@ -148,7 +148,7 @@ public sealed class ProtectedSessions
             using (lease)
             {
                 Step("removal");
-                ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
+                foreach (var task in new[] { StartTaskName(root), BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root) }) ScheduledTasks.CanRunElseRemove(task, true, true, start);
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }

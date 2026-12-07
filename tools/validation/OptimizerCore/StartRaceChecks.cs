@@ -24,7 +24,8 @@ static class StartRaceChecks
             foreach (var notes in Notes)
                 foreach (var (schedule, inside) in Schedules(notes.Late, notes.Name == "")) Retry(check, operations, schedule, inside, notes);
             foreach (var holder in Holders) Held(check, operations, holder);
-            Refused(check, data);
+            Refused(check, data, false);
+            Refused(check, data, true);
         }
         finally { DataRootHarness.Forget(data, operations); DataRootHarness.Delete(data); DataRootHarness.Sweep(id); }
     }
@@ -238,11 +239,12 @@ static class StartRaceChecks
         }
     }
 
-    static void Refused(Action<bool, string> check, string data)
+    static void Refused(Action<bool, string> check, string data, bool legacy)
     {
         var open = Path.Combine(data, "refused-" + Guid.NewGuid().ToString("N"));
         var root = Path.Combine(open, "session");
         var task = ProtectedSessions.StartTaskName(root);
+        if (legacy) task = BrandCompatibility.LegacyGameTaskPrefix + task[^16..];
         var start = Guid.NewGuid().ToString("N");
         try
         {
@@ -256,8 +258,8 @@ static class StartRaceChecks
             ProtectedSessions.RemoveStartTask(root, start);
             var kept = Schtasks("/Query", "/TN", task) == 0;
             var after = new ProtectedSessions(_ => false).Status(root).HostRunning;
-            Console.WriteLine("MEASURE startRefused before=" + before + " task=" + kept + " after=" + after);
-            check(before == true && !kept && after == false, "A failed start in a folder the lease refuses has its sign-in task removed, so Status no longer reports it starting");
+            Console.WriteLine("MEASURE startRefused legacy=" + legacy + " before=" + before + " task=" + kept + " after=" + after);
+            check(before == true && !kept && after == false, "A failed start in a folder the lease refuses has its sign-in task removed" + (legacy ? " under its legacy name" : "") + ", so Status no longer reports it starting");
         }
         finally { if (Schtasks("/Query", "/TN", task) == 0) Schtasks("/Delete", "/TN", task, "/F"); }
     }
