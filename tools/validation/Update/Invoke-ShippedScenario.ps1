@@ -437,6 +437,7 @@ try{
  Receipt
  $script:defender=Get-HarnessDefender
  Check 'Defender real-time and behavior monitoring are on' $script:defender ($script:defender.realTime -and $script:defender.behavior)
+ if($AlphaVersion -and $script:HarnessReleaseThreats.ContainsKey([string]$release.payload.version)){$script:HarnessReleaseThreats[$AlphaVersion]=$script:HarnessReleaseThreats[[string]$release.payload.version]}
  switch($Part){
   'p2'{
    if(-not$PayloadHashes -or -not$OldInstaller -or -not$OldVersion){throw 'p2 requires PayloadHashes, OldInstaller and OldVersion.'}
