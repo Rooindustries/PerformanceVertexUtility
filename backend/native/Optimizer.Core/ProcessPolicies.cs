@@ -236,6 +236,9 @@ public sealed class ProcessPolicyStore
             catch (AbandonedMutexException) { }
         }
         catch { mutex.Dispose(); throw; }
+#if GOVERNOR_TEST_HOOKS
+        TestGateAcquired = Stopwatch.GetTimestamp();
+#endif
         return new GateLease(mutex);
     }
 
@@ -257,7 +260,7 @@ public sealed class ProcessPolicyStore
         using var rootLease = PolicyRootLease.Acquire(Root);
 #if GOVERNOR_TEST_HOOKS
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_SAVE_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 10000));
-        var requested = Stopwatch.GetTimestamp();
+        TestRulesRefused = TestRulesAcquired = TestGateAcquired = 0;
 #endif
         using var lease = LockRules();
 #if GOVERNOR_TEST_HOOKS
@@ -281,10 +284,10 @@ public sealed class ProcessPolicyStore
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
         OperationFiles.Write(Path.Combine(RulesDirectory, rule.RuleId + ".json"), rule);
 #if GOVERNOR_TEST_HOOKS
-        var published = Stopwatch.GetTimestamp();
         gate?.Dispose();
+        var releasing = Stopwatch.GetTimestamp();
         lease.Dispose();
-        File.WriteAllText(Path.Combine(Root, rule.RuleId + ".saved"), requested + " " + published + " " + Stopwatch.GetTimestamp());
+        File.WriteAllText(Path.Combine(Root, rule.RuleId + ".saved"), TestRulesRefused + " " + TestRulesAcquired + " " + TestGateAcquired + " " + releasing);
 #endif
     }
 
@@ -293,9 +296,19 @@ public sealed class ProcessPolicyStore
         var clock = Stopwatch.StartNew();
         for (; ; Thread.Sleep(100))
         {
-            try { return OperationFiles.Lock(Path.Combine(Root, "rules-write")); }
+            try
+            {
+                var lease = OperationFiles.Lock(Path.Combine(Root, "rules-write"));
+#if GOVERNOR_TEST_HOOKS
+                TestRulesAcquired = Stopwatch.GetTimestamp();
+#endif
+                return lease;
+            }
             catch (IOException error) when (error.HResult is SharingViolation or LockViolation)
             {
+#if GOVERNOR_TEST_HOOKS
+                if (TestRulesRefused == 0) TestRulesRefused = Stopwatch.GetTimestamp();
+#endif
                 if (clock.Elapsed > RulesLockWait) throw new IOException("Another rule change is still running. Try again in a moment.", error);
             }
         }
@@ -409,14 +422,18 @@ public sealed class ProcessPolicyStore
     public static bool IsRuleId(string? id) => Guid.TryParseExact(id, "N", out _);
 
 #if GOVERNOR_TEST_HOOKS
+    internal static long TestRulesRefused, TestRulesAcquired, TestGateAcquired;
+
     internal static void TestPause(string request)
     {
         if (!File.Exists(request) || !int.TryParse(File.ReadAllText(request), out var pause) || pause <= 0) return;
-        var released = Path.ChangeExtension(request, ".released");
-        File.Delete(released);
+        var resume = Path.ChangeExtension(request, ".resume");
+        File.Delete(resume);
         File.Delete(request);
-        Thread.Sleep(Math.Min(pause, 60000));
-        File.WriteAllText(released, Stopwatch.GetTimestamp().ToString());
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < Math.Min(pause, 60000); Thread.Sleep(20))
+            if (File.Exists(resume))
+                try { File.Delete(resume); return; }
+                catch (IOException) { }
     }
 #endif
 
@@ -1052,7 +1069,7 @@ public sealed partial class ProcessPolicyHost
                     if (_retries.TryGetValue(key, out var waiting) && started < waiting.RetryAt) { Issue(rule, running, identity.ExecutablePath, waiting.Kind, waiting.Message, field); continue; }
                     pending.Add((field, key));
                 }
-                if (pending.Count > 0) LogCheck(identity, pending, started, Apply(rule, hash, identity, pending));
+                if (pending.Count > 0) LogCheck(identity, pending, started, Apply(rule, hash, identity, pending), Now);
             }
         }
     }

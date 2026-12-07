@@ -165,17 +165,16 @@ function Test-ScenarioSameSizeRuleEdit {
     [IO.File]::SetLastWriteTimeUtc($file,$stamp)
     $before=Get-Item -LiteralPath $file
     $pause=Join-Path $script:policyRoot 'tick-pause.request'
-    [IO.File]::WriteAllText($pause,'20000')
+    [IO.File]::WriteAllText($pause,'25000')
     Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 5 20)) 'The governor is inside a check that read the rule with that write time'
     $rule.controls.cpuPriority='BelowNormal'
     Save-Rule $rule|Out-Null
     [IO.File]::SetLastWriteTimeUtc($file,$stamp)
-    $edited=[Diagnostics.Stopwatch]::GetTimestamp()
     $after=Get-Item -LiteralPath $file
-    $released=(Read-RecordedTimes (Join-Path $script:policyRoot 'tick-pause.released'))[0]
+    $edited=Resume-GovernorPause $pause
     $written=@($before.LastWriteTimeUtc.ToString('o'),$after.LastWriteTimeUtc.ToString('o'))
-    Note 'sameSizeEdit' ([ordered]@{msBeforeCheckEnded=(Get-RecordedMilliseconds $edited $released);length=@($before.Length,$after.Length);written=$written})
-    Assert ($edited -lt $released) 'The edit finished while the governor was still inside that check'
+    Note 'sameSizeEdit' ([ordered]@{pauseTookSignal=$edited;length=@($before.Length,$after.Length);written=$written})
+    Assert $edited 'The edit finished while the governor was still inside that check'
     Assert ($after.Length -eq $before.Length -and $after.LastWriteTimeUtc -eq $before.LastWriteTimeUtc) 'The edit kept the size and write time, as two saves in one clock tick do'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'BelowNormal' 40)) 'The governor enforces the edited rule after the check ends'
 }
@@ -188,17 +187,16 @@ function Test-ScenarioRuleRestoredDuringRead {
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal')) 'The first version of the rule is applied'
     $file=Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')
     $pause=Join-Path $script:policyRoot 'rule-read-pause.request'
-    [IO.File]::WriteAllText($pause,'15000')
+    [IO.File]::WriteAllText($pause,'25000')
     $rule.controls.cpuPriority='BelowNormal'
     Save-Rule $rule|Out-Null
     $second=[IO.File]::ReadAllBytes($file)
     Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 10 20)) 'The governor read the second version and paused before parsing it'
     $rule.controls.cpuPriority='Idle'
     Save-Rule $rule|Out-Null
-    $published=(Read-RecordedTimes (Join-Path $script:policyRoot ($rule.ruleId+'.saved')))[1]
-    $released=(Read-RecordedTimes (Join-Path $script:policyRoot 'rule-read-pause.released'))[0]
-    Note 'thirdVersion' ([ordered]@{msBeforePauseEnded=(Get-RecordedMilliseconds $published $released)})
-    Assert ($published -lt $released) 'A third version was saved while the governor was still paused'
+    $published=Resume-GovernorPause $pause
+    Note 'thirdVersion' ([ordered]@{pauseTookSignal=$published})
+    Assert $published 'A third version was saved while the governor was still paused'
     Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'Idle' 40)) 'The governor enforces the third version after the pause'
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$secondHash=([BitConverter]::ToString($sha.ComputeHash($second))).Replace('-','')} finally {$sha.Dispose()}

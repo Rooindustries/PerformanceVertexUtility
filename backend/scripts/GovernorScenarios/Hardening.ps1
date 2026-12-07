@@ -34,8 +34,8 @@ function Test-ScenarioSaveWaitsForRulesLock {
     Assert ($secondResult.status -eq 'completed') 'A second save that arrives while the first holds the rules lock completes instead of failing'
     $firstTimes=Read-RecordedTimes (Join-Path $script:policyRoot ($first.ruleId+'.saved'))
     $secondTimes=Read-RecordedTimes (Join-Path $script:policyRoot ($second.ruleId+'.saved'))
-    Note 'rulesLockOrder' ([ordered]@{secondAskedMsBeforeFirstReleased=(Get-RecordedMilliseconds $secondTimes[0] $firstTimes[2]);secondPublishedMsAfterFirstReleased=(Get-RecordedMilliseconds $firstTimes[2] $secondTimes[1])})
-    Assert ($secondTimes[0] -lt $firstTimes[2] -and $secondTimes[1] -gt $firstTimes[2]) 'The second save waited for the first one to release the lock'
+    Note 'rulesLockOrder' ([ordered]@{secondRefusedMsBeforeFirstReleased=$(if($secondTimes[0]){Get-RecordedMilliseconds $secondTimes[0] $firstTimes[3]});secondAcquiredMsAfterFirstReleased=$(if($secondTimes[1]){Get-RecordedMilliseconds $firstTimes[3] $secondTimes[1]})})
+    Assert ($secondTimes[0] -ne 0 -and $secondTimes[1] -gt $firstTimes[3]) 'The second save waited for the first one to release the lock'
     Assert ($firstResult.status -eq 'completed' -and (Test-Path -LiteralPath (Join-Path $script:policyRoot ('rules\'+$first.ruleId+'.json'))) -and (Test-Path -LiteralPath (Join-Path $script:policyRoot ('rules\'+$second.ruleId+'.json')))) 'Both rule files exist'
     Assert ((Test-Listed $names 'First rule') -and (Test-Listed $names 'Second rule')) 'Both rules are listed'
 }

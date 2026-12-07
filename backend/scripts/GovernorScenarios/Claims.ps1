@@ -831,7 +831,7 @@ function Start-ClaimsHostState {
     return [pscustomobject]@{hostState=$hostState;path=$path;probe=$owner}
 }
 
-function Invoke-ClaimsHeldApply($Setup,[string]$Name,[string]$Label,[scriptblock]$Hold,[scriptblock]$Release,[int]$Milliseconds){
+function Invoke-ClaimsHeldApply($Setup,[string]$Name,[string]$Label,[scriptblock]$Hold,[scriptblock]$Release){
     $path=Copy-Probe $Name
     $probe=Start-Probe $path
     $id=Get-ClaimsCpuSetId $probe
@@ -839,7 +839,7 @@ function Invoke-ClaimsHeldApply($Setup,[string]$Name,[string]$Label,[scriptblock
     [IO.Directory]::CreateDirectory($directory)|Out-Null
     $ready=Join-Path $script:scenarioRoot ('ready-'+$Name)
     $go=Join-Path $script:scenarioRoot ('go-'+$Name)
-    $reading=Join-Path $script:scenarioRoot ('reading-'+$Name)
+    $blocked=Join-Path $script:scenarioRoot ('blocked-'+$Name)
     $body=@'
 . (Join-Path $scriptsRoot 'CpuSets.Common.ps1')
 Initialize-RooIndustriesCpuSets
@@ -847,40 +847,40 @@ $cpuScript=Join-Path $scriptsRoot 'Invoke-ProcessCpuSets.ps1'
 $preview=(@(& $cpuScript -Action Preview -TargetProcessId ([int]$processId) -CpuSetId ([uint32]$cpuSetId) -OutputPath $previewPath) -join "`n")|ConvertFrom-Json
 if($preview.status -ne 'preview'){throw ('Preview failed: '+($preview.errors|ConvertTo-Json -Compress -Depth 6))}
 $hash=(Get-FileHash -LiteralPath $previewPath -Algorithm SHA256).Hash
-function global:Read-ClaimsHostState {
-    if($args[0] -like '*\host.json' -and -not (Test-Path -LiteralPath $readingPath)){[IO.File]::WriteAllText($readingPath,[string][Diagnostics.Stopwatch]::GetTimestamp())}
-    & (Get-Command Read-RooIndustriesGovernorJson -CommandType Function) @args
+function global:Open-ClaimsHostState {
+    try {& (Get-Command Open-RooIndustriesGovernorFile -CommandType Function) @args}
+    catch {$failure=$_.Exception;if($failure.InnerException){$failure=$failure.InnerException};if($args[0] -like '*\host.json'){[IO.File]::WriteAllText($blockedPath,$failure.GetType().Name)};throw}
 }
-Set-Alias -Name Read-RooIndustriesGovernorJson -Value Read-ClaimsHostState -Scope Global
+Set-Alias -Name Open-RooIndustriesGovernorFile -Value Open-ClaimsHostState -Scope Global
 [IO.File]::WriteAllText($readyPath,'ready')
 Wait-Signal $goPath 120
 $applied=(@(& $cpuScript -Action Apply -InputPath $previewPath -ReviewSha256 $hash -JournalPath $journalPath -ConfirmApply) -join "`n")|ConvertFrom-Json
 [IO.File]::WriteAllText($resultPath,(@{status=$applied.status;errors=$applied.errors}|ConvertTo-Json -Depth 8 -Compress))
 '@
-    $child=Start-ClaimsChild $body @{processId=$probe.Id;cpuSetId=$id;previewPath=(Join-Path $directory 'preview.json');journalPath=(Join-Path $directory 'journal.json');readyPath=$ready;goPath=$go;readingPath=$reading}
+    $child=Start-ClaimsChild $body @{processId=$probe.Id;cpuSetId=$id;previewPath=(Join-Path $directory 'preview.json');journalPath=(Join-Path $directory 'journal.json');readyPath=$ready;goPath=$go;blockedPath=$blocked}
     $null=Wait-Until {(Test-Path -LiteralPath $ready) -or $child.process.HasExited} 180 50
     if(-not (Test-Path -LiteralPath $ready)){return Wait-ClaimsChild $child}
     $held=& $Hold $Setup.hostState
     try {
         [IO.File]::WriteAllText($go,'go')
-        $read=(Read-RecordedTimes $reading)[0]
-        Start-Sleep -Milliseconds $Milliseconds
-    } finally {& $Release $Setup.hostState $held;$released=[Diagnostics.Stopwatch]::GetTimestamp()}
+        $null=Wait-Until {(Test-Path -LiteralPath $blocked) -or $child.process.HasExited} 120 20
+    } finally {& $Release $Setup.hostState $held}
     $result=Wait-ClaimsChild $child
-    Note ($Name+' apply') @{status=$result.status;readMsBeforeRelease=(Get-RecordedMilliseconds $read $released);errors=$result.errors}
-    Assert ($read -lt $released) ('The apply''s ownership read of host.json began while host.json was '+$Label)
-    Assert ($result.status -eq 'applied' -and (Read-Field $probe 'cpuSets') -eq [string]$id) ('CPU selection on a field no rule owns succeeds while host.json is '+$Label+' for '+$Milliseconds+' ms')
+    $met=if(Test-Path -LiteralPath $blocked){[IO.File]::ReadAllText($blocked)}
+    Note ($Name+' apply') @{status=$result.status;openRefusedWith=$met;errors=$result.errors}
+    Assert ($null -ne $met) ('The apply''s ownership read of host.json began while host.json was '+$Label)
+    Assert ($result.status -eq 'applied' -and (Read-Field $probe 'cpuSets') -eq [string]$id) ('CPU selection on a field no rule owns succeeds once host.json is no longer '+$Label)
 }
 
 function Test-ScenarioClaimsHostStateDeniedBriefly {
     $setup=Start-ClaimsHostState
     $script:cleanups.Add({Set-ClaimsReadDenied (Join-Path $script:claimsRules 'host.json') $false})
-    Invoke-ClaimsHeldApply $setup 'ClaimsDenied.exe' 'unreadable (access denied)' {param($Path) Set-ClaimsReadDenied $Path $true} {param($Path,$Held) Set-ClaimsReadDenied $Path $false} 300
+    Invoke-ClaimsHeldApply $setup 'ClaimsDenied.exe' 'unreadable (access denied)' {param($Path) Set-ClaimsReadDenied $Path $true} {param($Path,$Held) Set-ClaimsReadDenied $Path $false}
 }
 
 function Test-ScenarioClaimsHostStateLockedBriefly {
     $setup=Start-ClaimsHostState
-    Invoke-ClaimsHeldApply $setup 'ClaimsLocked.exe' 'locked with no sharing' {param($Path) Hold-File $Path 0} {param($Path,$Held) $Held.stream.Dispose()} 300
+    Invoke-ClaimsHeldApply $setup 'ClaimsLocked.exe' 'locked with no sharing' {param($Path) Hold-File $Path 0} {param($Path,$Held) $Held.stream.Dispose()}
 }
 
 function Test-ScenarioClaimsHostStateFailsClosed {
@@ -944,8 +944,7 @@ Start-Sleep -Milliseconds ([int]$hold)
 [IO.File]::WriteAllText($releasedPath,[DateTime]::UtcNow.ToString('o'))
 $heldUntil=[Diagnostics.Stopwatch]::GetTimestamp()
 $mutex.ReleaseMutex()
-$releasedAt=[Diagnostics.Stopwatch]::GetTimestamp()
-[IO.File]::WriteAllText($resultPath,(@{released=$true;heldUntil=$heldUntil;releasedAt=$releasedAt}|ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($resultPath,(@{released=$true;heldUntil=$heldUntil}|ConvertTo-Json -Compress))
 '@
     $child=Start-ClaimsChild $body @{heldPath=$held;releasedPath=$released;hold=$Milliseconds}
     $null=Wait-Until {(Test-Path -LiteralPath $held) -or $child.process.HasExited} 30 20
@@ -1147,12 +1146,11 @@ function Test-ScenarioClaimsGateOnlyForEnabling {
     $disabled=[Diagnostics.Stopwatch]::GetTimestamp()
     $rule.enabled=$true
     Save-ClaimsRule $rule|Out-Null
-    $enabled=(Read-RecordedTimes (Join-Path $script:policyRoot ($rule.ruleId+'.saved')))[1]
-    $gate=Wait-ClaimsChild $holder.child
-    $heldUntil=[int64]$gate.heldUntil;$releasedAt=[int64]$gate.releasedAt
-    Note 'gateOrder' ([ordered]@{pauseMsBeforeRelease=(Get-RecordedMilliseconds $paused $heldUntil);disableMsBeforeRelease=(Get-RecordedMilliseconds $disabled $heldUntil);enablePublishedMsAfterRelease=(Get-RecordedMilliseconds $releasedAt $enabled)})
+    $enabled=(Read-RecordedTimes (Join-Path $script:policyRoot ($rule.ruleId+'.saved')))[2]
+    $heldUntil=[int64](Wait-ClaimsChild $holder.child).heldUntil
+    Note 'gateOrder' ([ordered]@{pauseMsBeforeRelease=(Get-RecordedMilliseconds $paused $heldUntil);disableMsBeforeRelease=(Get-RecordedMilliseconds $disabled $heldUntil);enableAcquiredMsAfterRelease=$(if($enabled){Get-RecordedMilliseconds $heldUntil $enabled})})
     Assert ($paused -lt $heldUntil -and $disabled -lt $heldUntil) 'Pausing the governor and turning a rule off finish while the governor gate is still held'
-    Assert ($enabled -gt $releasedAt) 'Turning a rule on still waits for the gate so it cannot race another feature'
+    Assert ($enabled -gt $heldUntil) 'Turning a rule on still waits for the gate so it cannot race another feature'
 }
 
 function Test-ScenarioClaimsDamagedRuleFile {

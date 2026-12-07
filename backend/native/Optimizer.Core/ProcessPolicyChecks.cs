@@ -45,7 +45,7 @@ public sealed partial class ProcessPolicyHost
                 _launches[key] = new(_check, _checkStarted, _previousCheckStarted, _checkProcessor, seen);
     }
 
-    private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, long started, List<string> applied)
+    private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, long started, List<string> applied, long finished)
     {
         var refused = new Dictionary<string, GovernorRefusal>(StringComparer.Ordinal);
         foreach (var (field, key) in fields)
@@ -53,6 +53,6 @@ public sealed partial class ProcessPolicyHost
                 refused[field] = new(retry.Attempt + 1, retry.Scheduled, retry.RetryAt);
         var launch = _launches[Key(identity)];
         GovernorLog.Write(_store.Root, new GovernorCheck(identity.ProcessId, identity.CreationTimeFileTimeUtc, _check, launch.Check, launch.Started, launch.PreviousStarted,
-            applied.ToArray(), refused, launch.Seen, started, Now, (ProcessorTime() - launch.Processor).TotalSeconds));
+            applied.ToArray(), refused, launch.Seen, started, finished, (ProcessorTime() - launch.Processor).TotalSeconds));
     }
 }
