@@ -1533,6 +1533,12 @@ static class BugReportChecks
                 check(Logged(zip) <= Budget && Entry(zip, "governor/governor.log") is null && Entry(zip, "governor/notes.txt") == "governor.log was left out to fit the size limit.\ngovernor.log.1 was not found.\n",
                     "With the log budget spent, the notes say the governor log was left out and no empty governor entry is added");
             }
+            var newest = current[^1] + "\r\n";
+            File.WriteAllText(Path.Combine(logs, "app.log"), Filler(Budget - 256 - newest.Length));
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+                check(Entry(zip, "governor/governor.log") == newest && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log.1 was not found.\n",
+                    "A governor log cut exactly where its newest record starts keeps that whole record");
+
             var failing = new FailOnceStream();
             var broken = new ZipArchive(failing, ZipArchiveMode.Create, true);
             var room = Budget;
