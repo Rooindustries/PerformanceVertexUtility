@@ -107,17 +107,11 @@ begin
   Result := '';
   if ExpandConstant('{param:proofclm}') = '1' then Result := '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage'';';
 end;
-function ProofRegistered(var Path: String): Boolean;
-begin
-  Path := ExpandConstant('{param:proofregistered}');
-  Result := Path <> '';
-end;
-function OwnInstall: Boolean;
+function AppFolderScript: DWORD;
 '@
     $checkStart="'`$ErrorActionPreference=''Stop'';"
-    $registry="RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1', 'Inno Setup: App Path', Registered)"
-    foreach($part in 'function OwnInstall: Boolean;',$checkStart,$registry){if(-not $code.Contains($part)){throw ('The app folder check was not found in the installer script: '+$part)}}
-    $code=$code.Replace('function OwnInstall: Boolean;',$language).Replace($checkStart,'ProofLanguage + '+$checkStart).Replace($registry,'ProofRegistered(Registered)')
+    foreach($part in 'function AppFolderScript: DWORD;',$checkStart){if(-not $code.Contains($part)){throw ('The app folder check was not found in the installer script: '+$part)}}
+    $code=$code.Replace('function AppFolderScript: DWORD;',$language).Replace($checkStart,'ProofLanguage + '+$checkStart)
     $wrapper=@'
 var
   ProofWork, ProofUninstall: String;
@@ -230,13 +224,34 @@ $wrapper
     icacls.exe $programFiles /reset|Out-Null
     if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The Program Files fixture folder could not be given to administrators'}
     Add-Type -Namespace RooProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
-    $owned=@('owned','protected','owned-parent','owned-not-ours','owned-link','owned-symlink','owned-hardlink','owned-writable','null-acl-ours')
-    $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
-    foreach($run in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','owned','protected','owned-parent','owned-not-ours','owned-link','owned-symlink','owned-hardlink','owned-writable','null-acl','null-acl-ours',
-        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','owned-constrained')){
+    $owned=@('owned','owned-parent')
+    $layout=@('protected','file-writable','file-symlink','file-hardlink','retry')
+    function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
+    function Start-ProofSetup([string]$Name){
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'))
+        $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
+        try{
+            if(-not $child.WaitForExit($setupLimit)){
+                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $Name
+                $timedOut='The native setup event proof timed out ('+$Name+')'
+                $left=@()
+                try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}) @(Get-CimInstance Win32_Process -ErrorAction Stop))}catch{$left+=$_.Exception.Message}
+                if($left.Count){$timedOut+=': '+($left -join '; ')}
+                throw $timedOut
+            }
+            $code=$child.ExitCode
+        }
+        finally{$child.Dispose()}
+        $text=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))
+        [IO.File]::WriteAllText((Join-Path $OutDir ($Name+'-report.txt')),$text+"`nexit="+$code,[Text.UTF8Encoding]::new($false))
+        return @($code,$text)
+    }
+    $refusal='The app folder .* passes through a link, or a standard Windows user owns it or can change it'
+    foreach($run in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','retry','null-acl',
+        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','protected-constrained','owned-constrained','file-hardlink-constrained','retry-constrained')){
         $case=$run -replace '-constrained$',''
         $constrained=[int]($run -ne $case)
-        $caseRoot=$(if($case -in 'default','repair'){Join-Path $programFiles ('default'+$run.Substring($case.Length))}elseif($case -in $owned -and $case -ne 'protected'){Join-Path $programFiles $run}else{Join-Path $admin $run})
+        $caseRoot=$(if($case -in 'default','repair'){Join-Path $programFiles ('default'+$run.Substring($case.Length))}elseif($case -in $owned -or $case -in $layout -and $case -ne 'protected'){Join-Path $programFiles $run}else{Join-Path $admin $run})
         if($case -ne 'repair'){New-Item -ItemType Directory -Path $caseRoot|Out-Null}
         $canary=Join-Path $caseRoot 'canary'
         $app=Join-Path $caseRoot 'app'
@@ -272,10 +287,11 @@ $wrapper
             $app=[string]$free+':\'+(Split-Path $admin -Leaf)+'\app'
         }elseif($case -eq 'quoted'){
             $app=Join-Path $caseRoot ('O'+[char]0x2019+'Neil''s caf'+[char]0xE9+'\app');New-Item -ItemType Directory -Path $app|Out-Null
-        }elseif($case -in $owned){
-            $top=$(if($case -in 'owned','owned-parent'){Join-Path $caseRoot 'Roo Industries'}else{$app})
-            if($top -ne $app){$app=Join-Path $top 'Optimization Suite';[IO.File]::WriteAllText((Join-Path $top 'other.txt'),'canary')}
+        }elseif($case -in $owned -or $case -in $layout){
+            $top=$(if($case -in $owned){Join-Path $caseRoot 'Roo Industries'}else{$app})
+            if($top -ne $app){$app=Join-Path $top 'Optimization Suite'}
             foreach($sub in 'app','backend\bin','backend\scripts','setup'){New-Item -ItemType Directory -Path (Join-Path $app $sub) -Force|Out-Null}
+            if($top -ne $app){[IO.File]::WriteAllText((Join-Path $top 'other.txt'),'canary')}
             foreach($name in 'unins000.dat','app\RooIndustries.OptimizationSuite.App.exe','backend\bin\keep.txt','backend\scripts\old.ps1','setup\keep.txt'){[IO.File]::WriteAllText((Join-Path $app $name),'canary')}
             [IO.File]::WriteAllText((Join-Path $app 'proof-payload.txt'),'original payload')
         }elseif($case -eq 'null-acl'){
@@ -283,69 +299,50 @@ $wrapper
         }
         if($case -notin 'link','under-link','child-link','missing-drive','repair'){
             icacls.exe $caseRoot /setowner '*S-1-5-32-544' /T /C /Q|Out-Null;$given=$LASTEXITCODE
-            if($case -in 'quoted','default','null-acl' -or $case -in $owned){icacls.exe $caseRoot /reset /T /C /Q|Out-Null}
+            if($case -in 'quoted','default','null-acl' -or $case -in $owned -or $case -in $layout){icacls.exe $caseRoot /reset /T /C /Q|Out-Null}
+            if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture folder could not be given to administrators'}
+        }elseif($case -eq 'child-link'){
+            icacls.exe $caseRoot /setowner '*S-1-5-32-544' /Q|Out-Null;$given=$LASTEXITCODE
+            icacls.exe $app /setowner '*S-1-5-32-544' /Q|Out-Null
             if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture folder could not be given to administrators'}
         }
         if($case -eq 'protected'){
             icacls.exe $app /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q|Out-Null
             if($LASTEXITCODE -ne 0){throw 'The install folder fixture could not be limited to administrators'}
-        }elseif($case -eq 'owned-writable'){
-            icacls.exe $app /grant '*S-1-5-32-545:(OI)(CI)M' /Q|Out-Null
-            if($LASTEXITCODE -ne 0){throw 'The install folder fixture could not be opened to standard users'}
+            icacls.exe $caseRoot /grant '*S-1-5-11:(AD)' '*S-1-5-11:(OI)(CI)(IO)M' /Q|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The fixture root could not be opened like the root of a drive'}
+        }elseif($case -in 'file-writable','retry'){
+            icacls.exe (Join-Path $app 'backend\bin\keep.txt') /grant '*S-1-5-32-545:M' /Q|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The fixture file could not be opened to standard users'}
         }
-        if($case -in $owned -and $case -ne 'null-acl-ours'){
-            $tree=@($top,$app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))|Select-Object -Unique
+        if($case -in $owned){
             icacls.exe $(if($case -eq 'owned-parent'){$top}else{$app}) /setowner ('*'+$me) /T /C /Q|Out-Null
             if($LASTEXITCODE -ne 0){throw 'The install folder fixture could not be handed to the signed-in account'}
-            $before=@(foreach($path in $tree){(Get-Acl -LiteralPath $path).Sddl})
-            if($case -eq 'owned-parent'){$before+=(Get-Acl -LiteralPath (Join-Path $top 'other.txt')).Sddl}
         }
-        if($case -in 'owned-link','owned-symlink','owned-hardlink'){
+        if($case -in 'file-symlink','file-hardlink','retry'){
             New-RooIndustriesAdminCanary $canary
-            icacls.exe (Join-Path $canary 'keep.txt') /setowner ('*'+$me) /Q|Out-Null
-            if($LASTEXITCODE -ne 0){throw 'The canary file could not be handed to the signed-in account'}
-            if($case -eq 'owned-link'){New-RooIndustriesJunction (Join-Path $app 'backend\bin\cache') $canary}
-            else{
-                $planted=Join-Path $app $(if($case -eq 'owned-symlink'){'backend\bin\cache.txt'}else{'backend\bin\outside.txt'})
-                cmd.exe /d /c ('mklink '+$(if($case -eq 'owned-hardlink'){'/H '}else{''})+'"'+$planted+'" "'+(Join-Path $canary 'keep.txt')+'"')|Out-Null
-                if($LASTEXITCODE -ne 0){throw ('The fixture link could not be made: '+$planted)}
-            }
+            $planted=Join-Path $app $(if($case -eq 'file-symlink'){'backend\bin\cache.txt'}elseif($case -eq 'retry'){'link.txt'}else{'backend\bin\outside.txt'})
+            cmd.exe /d /c ('mklink '+$(if($case -ne 'file-symlink'){'/H '}else{''})+'"'+$planted+'" "'+(Join-Path $canary 'keep.txt')+'"')|Out-Null
+            if($LASTEXITCODE -ne 0){throw ('The fixture link could not be made: '+$planted)}
             $canaryAcl=(Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl
         }
-        if($case -in 'null-acl','null-acl-ours'){
+        if($case -eq 'null-acl'){
             $descriptor=[IntPtr]::Zero
             if(-not([RooProof.Acl]::ConvertStringSecurityDescriptorToSecurityDescriptor('D:NO_ACCESS_CONTROL',1,[ref]$descriptor,[IntPtr]::Zero) -and [RooProof.Acl]::SetFileSecurity($app,4,$descriptor))){throw 'The app folder fixture could not be left without a permission list'}
             if((Get-Acl -LiteralPath $app).Sddl -notmatch 'NO_ACCESS_CONTROL'){throw 'The app folder fixture still has a permission list'}
         }
-        $proof=''
-        if($case -in 'default','repair' -or $case -in $owned -and $case -ne 'owned-not-ours'){$proof+=' /proofregistered="'+$app+'"'}
-        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+$proof+' /LOG="'+(Join-Path $OutDir ($run+'-inno.log'))+'"'))
-        $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
-        try{
-            if(-not $child.WaitForExit($setupLimit)){
-                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $run
-                $timedOut='The native setup event proof timed out ('+$run+')'
-                $left=@()
-                try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}) @(Get-CimInstance Win32_Process -ErrorAction Stop))}catch{$left+=$_.Exception.Message}
-                if($left.Count){$timedOut+=': '+($left -join '; ')}
-                throw $timedOut
-            }
-            $exit=$child.ExitCode
-        }
-        finally{$child.Dispose()}
-        $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))
-        [IO.File]::WriteAllText((Join-Path $OutDir ($run+'-report.txt')),$report+"`nexit="+$exit,[Text.UTF8Encoding]::new($false))
+        if($case -eq 'protected'){
+            $tree=@($app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))
+            $before=@(foreach($path in $tree){(Get-Acl -LiteralPath $path).Sddl})
+        }elseif($case -in $owned -or $case -in $layout){$before=Get-TreeState $top}
+        $exit,$report=Start-ProofSetup $run
         $mode=$(if($constrained){' in Constrained Language'}else{''})
-        if($case -in 'quoted','default','repair','owned','protected'){
-            $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it';owned='Our install folder owned by the signed-in account installs, and uninstall goes ahead from it';protected='Our install folder with its own administrators-only permissions and the signed-in account as owner installs, and uninstall goes ahead from it'}
+        if($case -in 'quoted','default','repair','protected'){
+            $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it';protected='An administrators-owned install folder with its own administrators-only permissions, under a folder standard users can add to, installs, and uninstall goes ahead from it'}
             Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ($passes[$case]+$mode) $report
-            if($case -in 'owned','protected'){
-                $log=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
-                $given=$log.IndexOf('Giving the app folder back to administrators: '+$app)
-                $firstFile=$log.IndexOf('-- File entry --')
-                Check ($given -ge 0 -and $firstFile -gt $given) ($case+' install folder is given back to administrators before setup writes into it'+$mode) $log
-                $held=@(for($k=0;$k -lt $tree.Count;$k++){$sddl=(Get-Acl -LiteralPath $tree[$k]).Sddl;if($sddl -notmatch '^O:BAG:' -or ($sddl -replace '^.*?D:','') -cne ($before[$k] -replace '^.*?D:','')){$tree[$k]+' '+$sddl}})
-                Check (-not $held.Count -and [IO.File]::ReadAllText((Join-Path $app 'backend\bin\keep.txt')) -ceq 'canary') ($case+' install folder and everything setup keeps in it end up owned by administrators with their permissions unchanged, and keep their contents'+$mode) ($held -join '; ')
+            if($case -eq 'protected'){
+                $changed=@(for($k=0;$k -lt $tree.Count;$k++){$sddl=(Get-Acl -LiteralPath $tree[$k]).Sddl;if($sddl -cne $before[$k]){$tree[$k]+' '+$sddl}})
+                Check (-not $changed.Count -and [IO.File]::ReadAllText((Join-Path $app 'backend\bin\keep.txt')) -ceq 'canary') ('The protected install folder and everything setup keeps in it keep their owner and permission lists byte for byte, and their contents'+$mode) ($changed -join '; ')
             }
             continue
         }
@@ -353,24 +350,27 @@ $wrapper
             Check ($exit -ne 0 -and $report -match '(?m)^uninstall=0\r?$' -and $report -match '(?m)^suspended=0') ('An app folder on a drive that does not exist is refused by setup and uninstall'+$mode) $report
             continue
         }
-        $refusal=@{'owned-symlink'='Setup stopped giving the app folder .* back to administrators because .*\\cache\.txt is a link\.';'owned-hardlink'='Setup stopped giving the app folder .* back to administrators because .*\\outside\.txt is a hard link\.'}[$case]
-        if(-not $refusal){$refusal='The app folder .* passes through a link or a standard Windows user can change it'}
-        Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match ('(?m)^result='+$refusal) -and $report -match '(?m)^suspended=0') ($case+' install folder is refused before setup changes anything'+$mode) $report
+        Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match ('(?m)^result='+$refusal) -and $report.Contains($app) -and $report -match '(?m)^suspended=0') ($case+' install folder is refused by name before setup changes anything'+$mode) $report
         Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too'+$mode) $report
-        $untouched=$(if($case -in $owned){[IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'original payload'}else{-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))})
+        $untouched=$(if($case -in $owned -or $case -in $layout){(Get-TreeState $top) -ceq $before}else{-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))})
         if($case -in 'link','under-link','child-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
         elseif($writers.ContainsKey($case)){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
-        elseif($case -in 'owned-link','owned-symlink','owned-hardlink'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt')) -and (Test-RooIndustriesAdminCanary $canary) -and ((Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl) -ceq $canaryAcl}
-        elseif($case -in 'owned-not-ours','owned-parent','owned-writable'){
-            $after=@(foreach($path in $tree){(Get-Acl -LiteralPath $path).Sddl})
-            if($case -eq 'owned-parent'){$after+=(Get-Acl -LiteralPath (Join-Path $top 'other.txt')).Sddl}
-            $untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt')) -and ($after -join '|') -ceq ($before -join '|')
-        }
-        elseif($case -in 'null-acl','null-acl-ours'){$untouched=$untouched -and (Get-Acl -LiteralPath $app).Sddl -match 'NO_ACCESS_CONTROL'}
+        elseif($case -in 'file-symlink','file-hardlink','retry'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and ((Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl) -ceq $canaryAcl}
+        elseif($case -eq 'null-acl'){$untouched=$untouched -and (Get-Acl -LiteralPath $app).Sddl -match 'NO_ACCESS_CONTROL'}
         elseif($case -eq 'child-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'backend\scripts\keep.txt'))}
         elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
-        else{$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
+        elseif(-not($case -in $owned -or $case -in $layout)){$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
         Check $untouched ($case+' install folder and anything it reaches stay as they were'+$mode) $run
+        if($case -eq 'retry'){
+            Remove-Item -LiteralPath $planted -Force
+            $before=Get-TreeState $top
+            $exit,$report=Start-ProofSetup ($run+'-again')
+            Check ($exit -ne 0 -and $report -match ('(?m)^result='+$refusal) -and $report -match '(?m)^uninstall=0\r?$' -and (Get-TreeState $top) -ceq $before) ('Run again after the link is removed, setup checks the whole folder again and the standard-user-writable file further in still refuses, with nothing changed'+$mode) $report
+            icacls.exe (Join-Path $app 'backend\bin\keep.txt') /reset /Q|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The fixture file could not be limited to administrators again'}
+            $exit,$report=Start-ProofSetup ($run+'-fixed')
+            Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ('Once that file is limited to administrators too, the same folder installs'+$mode) $report
+        }
     }
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
