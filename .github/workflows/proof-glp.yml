@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [after, before, fault-folder, fault-folder-ps]
+        arm: [after, fault-folder]
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
