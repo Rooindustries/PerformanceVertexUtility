@@ -117,6 +117,12 @@ function Invoke-ConstrainedSetup([string]$Action) {
     $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)) -WindowStyle Hidden -Wait -PassThru
     $run, $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' })
 }
+function Invoke-ConstrainedGameCleanup {
+    $out = Join-Path $OutDir 'uninstall-clm-game-cleanup.out.txt'; $err = Join-Path $OutDir 'uninstall-clm-game-cleanup.err.txt'
+    $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-ProtectedGameSession.ps1')) + ' -Action RemoveAll -ConfirmApply; exit $LASTEXITCODE'
+    $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)) -WorkingDirectory $install -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $run, [IO.File]::ReadAllText($out), [IO.File]::ReadAllText($err)
+}
 function Stop-PriorTimer($Task, [string]$ControlRoot, [string]$SessionPath) {
     if (-not (Test-Path -LiteralPath $SessionPath)) { return }
     $prior = Get-Content -LiteralPath $SessionPath -Raw | ConvertFrom-Json
@@ -460,6 +466,8 @@ try {
         $tasksBefore = @(Get-ScheduledTask | ForEach-Object { $_.TaskPath + $_.TaskName })
         $filesBefore = Timer-Files $timerControl
         Assert-OwnedTaskUnchanged $timerTaskReceipt
+        $gameRun, $gameOut, $gameErr = Invoke-ConstrainedGameCleanup
+        Check ($gameRun.ExitCode -ne 0 -and $gameErr.Contains('FULL_LANGUAGE_REQUIRED') -and -not $gameOut.Trim()) 'an uninstall in Constrained Language refuses the game session cleanup before its body and exits nonzero, so the uninstaller warns that some game launch settings could not be put back' ('exit=' + $gameRun.ExitCode + ' :: ' + $gameOut + ' :: ' + $gameErr)
         $clmRun, $clmText = Invoke-ConstrainedSetup 'Remove'
         $tasksAfter = @(Get-ScheduledTask | ForEach-Object { $_.TaskPath + $_.TaskName })
         $removed = @($tasksBefore | Where-Object { $tasksAfter -cnotcontains $_ })
