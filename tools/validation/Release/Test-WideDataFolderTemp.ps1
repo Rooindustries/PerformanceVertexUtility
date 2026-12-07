@@ -132,22 +132,34 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         return @{ps=$ps;cs=$cs.first;text=(@{ps=$ps;cs=$cs}|ConvertTo-Json -Compress -Depth 4)}
     }
     function Get-TaskProcesses($Out,$Tree){
+        Import-RooIndustriesProcessStop
         $all=@(Get-CimInstance Win32_Process)
         $live=@{};foreach($row in $all){$live[$row.ProcessId]=$row.CreationDate}
-        $add={param($row)$key=[string]$row.ProcessId+'|'+$row.CreationDate.Ticks;if(-not$Tree.Contains($key)){$Tree[$key]=[pscustomobject]@{processId=$row.ProcessId;created=$row.CreationDate;precision=10;image=$row.ExecutablePath}}}
+        $add={param($row)$key=[string]$row.ProcessId+'|'+$row.CreationDate.Ticks;if(-not$Tree.Contains($key)){
+            $pin=$null;$code=0
+            $null=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$row.ProcessId,(ConvertTo-RooIndustriesFileTime $row.CreationDate),10,[string]$row.ExecutablePath,[ref]$pin,[ref]$code)
+            $Tree[$key]=[pscustomobject]@{processId=$row.ProcessId;created=$row.CreationDate;precision=10;image=$row.ExecutablePath;pin=$pin;ended=$false}}}
         foreach($row in $all){if($row.CommandLine -and $row.CommandLine.Contains($Out)){& $add $row}}
         for($i=0;$i -lt $Tree.Count;$i++){
-            $parent=$Tree[$i];$now=$live[$parent.processId]
-            foreach($row in $all){if($row.ParentProcessId -eq $parent.processId -and $row.CreationDate -gt $parent.created -and (-not$now -or $now -eq $parent.created -or $row.CreationDate -lt $now)){& $add $row}}
+            $parent=$Tree[$i]
+            if($live[$parent.processId] -ne $parent.created){$parent.ended=$true}
+            if($parent.ended -and -not$parent.pin){continue}
+            foreach($row in $all){if($row.ParentProcessId -eq $parent.processId -and $row.CreationDate -gt $parent.created){& $add $row}}
         }
-        @($Tree.Values|Where-Object {$live[$_.processId] -eq $_.created})
+        @($Tree.Values|Where-Object {-not$_.ended})
     }
     function Stop-TaskProcesses($Out,$Tree){
-        do{
-            $outcomes=@(Stop-RooIndustriesProcesses @(Get-TaskProcesses $Out $Tree) 15000)
-            $left=@($outcomes|Where-Object {$_.result -notin 'Stopped','Gone'})
-            if($left.Count){throw 'Process '+$left[0].target.processId+' the task started did not stop: '+$left[0].result+' '+$left[0].code}
-        }while(@($outcomes|Where-Object {$_.result -eq 'Stopped'}).Count)
+        $until=[DateTime]::UtcNow.AddSeconds(60)
+        try{
+            do{
+                $targets=@(Get-TaskProcesses $Out $Tree)
+                if($targets.Count -and [DateTime]::UtcNow -gt $until){throw 'Processes the task started kept appearing for 60 s of teardown: '+(@($targets|ForEach-Object {[string]$_.processId+' '+$_.image}) -join ', ')}
+                $outcomes=@(Stop-RooIndustriesProcesses $targets 15000)
+                $left=@($outcomes|Where-Object {$_.result -notin 'Stopped','Gone'})
+                if($left.Count){throw 'Process '+$left[0].target.processId+' the task started did not stop: '+$left[0].result+' '+$left[0].code}
+                foreach($outcome in $outcomes){$outcome.target.ended=$true}
+            }while($targets.Count)
+        }finally{foreach($entry in @($Tree.Values)){if($entry.pin){$entry.pin.Dispose()}}}
     }
     function Invoke-AsTask($Principal){
         $out=Join-Path $task ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
