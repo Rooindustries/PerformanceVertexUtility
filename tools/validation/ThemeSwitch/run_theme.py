@@ -97,7 +97,16 @@ def main():
             if failed:
                 raise failed from None
             raise
-        receipt = windows.read_result(args.host, args.expected_machine, frame, 'receipt.json', completion['nonce'])
+        try:
+            receipt = windows.read_result(args.host, args.expected_machine, frame, 'receipt.json', completion['nonce'])
+        except Exception:
+            try:
+                collect(args, frame, frame['runRoot'] + '\\theme\\theme-' + completion['nonce'], out)
+            except Exception as error:
+                errors.append('Evidence: ' + repr(error))
+            if failed:
+                raise failed from None
+            raise
         result.update(receipt=receipt, harnessPassed=completion['passed'])
         collect(args, frame, receipt['evidence'], out)
     except BaseException as error:

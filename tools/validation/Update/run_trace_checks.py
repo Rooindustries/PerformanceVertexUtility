@@ -27,7 +27,11 @@ def main():
         windows.enter_host_lease(args.host, args.expected_machine, receipt)
         for number in range(1, 9):
             if number == 6:
-                result = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/Update/Invoke-TraceLoad.ps1', {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\checks', 'Action': 'start'}, 4)
+                try:
+                    result = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/Update/Invoke-TraceLoad.ps1', {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\checks', 'Action': 'start'}, 4)
+                except subprocess.CalledProcessError as error:
+                    (args.out_dir / 'load-start.log').write_text((error.stdout or '') + (error.stderr or ''))
+                    raise
                 (args.out_dir / 'load-start.log').write_text(result.stdout)
                 loaded = True
                 nonce = windows.completion(result.stdout)['nonce']
@@ -43,7 +47,17 @@ def main():
                 result = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/Update/Invoke-TraceOwnershipChecks.ps1', {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\checks'}, 6)
             except subprocess.CalledProcessError as error:
                 (args.out_dir / ('trace-' + str(number) + '-failure.log')).write_text((error.stdout or '') + (error.stderr or ''))
-                raise RuntimeError('Trace invocation failed; see trace-' + str(number) + '-failure.log') from None
+                try:
+                    nonce = windows.completion(error.stdout or '')['nonce']
+                except ValueError:
+                    raise error from None
+                message = 'Trace invocation failed; see trace-' + str(number) + '-failure.log'
+                try:
+                    observed = windows.read_result(args.host, args.expected_machine, receipt, 'receipt.json', nonce)
+                    (args.out_dir / ('trace-' + str(number) + '.json')).write_text(json.dumps(observed, indent=2))
+                except Exception as missing:
+                    message += '; receipt unreadable: ' + repr(missing)
+                raise RuntimeError(message) from None
             (args.out_dir / ('trace-' + str(number) + '.log')).write_text(result.stdout)
             nonce = windows.completion(result.stdout)['nonce']
             observed = windows.read_result(args.host, args.expected_machine, receipt, 'receipt.json', nonce)
@@ -61,6 +75,9 @@ def main():
             try:
                 result = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/Update/Invoke-TraceLoad.ps1', {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\checks', 'Action': 'stop'}, 4)
                 (args.out_dir / 'load-stop.log').write_text(result.stdout)
+            except subprocess.CalledProcessError as error:
+                (args.out_dir / 'load-stop.log').write_text((error.stdout or '') + (error.stderr or ''))
+                errors.append(str(error))
             except Exception as error:
                 errors.append(str(error))
         scope = '. ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Harness.Common.ps1') + ';Open-HarnessRun ' + ' '.join(windows.ps_literal(receipt[key]) for key in ('runRoot', 'frameId', 'manifestSha256')) + " '' -ReadOnly;"

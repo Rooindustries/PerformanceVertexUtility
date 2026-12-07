@@ -83,14 +83,28 @@ def main():
                     or any(len(marker) != 3 or marker[1] not in expected or marker[2] != '0' for marker in markers)
                     or {marker[1] for marker in markers} != expected):
                 raise RuntimeError('Remote checks failed or returned incomplete results: ' + json.dumps(markers))
-        result = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-UnavailableRow.ps1',
-                                           {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\capture', 'Label': args.label,
-                                            **({'BeforeFix': True} if args.before_fix else {}), **({'BrokenModule': True} if args.broken_module else {}),
-                                            **({'Reads': True} if args.reads else {})}, 30)
-        (args.out_dir / 'capture.log').write_text(result.stdout)
-        evidence = next(line.split(' ', 2)[2] for line in result.stdout.splitlines() if line.startswith('ROO_INDUSTRIES_ROW_CAPTURE pass '))
-        windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + evidence.replace('\\', '/'), str(args.out_dir / 'evidence')],
-                              timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+        failed = None
+        try:
+            output = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-UnavailableRow.ps1',
+                                               {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\capture', 'Label': args.label,
+                                                **({'BeforeFix': True} if args.before_fix else {}), **({'BrokenModule': True} if args.broken_module else {}),
+                                                **({'Reads': True} if args.reads else {})}, 30).stdout
+        except subprocess.CalledProcessError as error:
+            output, failed = error.stdout or '', error
+        (args.out_dir / 'capture.log').write_text(output)
+        marker = next((line.split(' ', 2) for line in output.splitlines() if line.startswith('ROO_INDUSTRIES_ROW_CAPTURE ')), None)
+        if marker:
+            try:
+                windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + marker[2].replace('\\', '/'), str(args.out_dir / 'evidence')],
+                                      timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+            except Exception as error:
+                if not failed:
+                    raise
+                print('evidence download failed: ' + repr(error), file=sys.stderr, flush=True)
+        if failed:
+            raise failed
+        if not marker or marker[1] != 'pass':
+            raise RuntimeError('Row capture did not report a pass')
         capture = next((args.out_dir / 'evidence').glob('capture-*.json'))
         encode(capture, args.out_dir / 'evidence' / 'frames', args.out_dir / (args.label + '.mp4'))
         status = 'pass'
