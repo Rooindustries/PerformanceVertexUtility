@@ -332,7 +332,7 @@ try {
     $sessionId = New-RooIndustriesProcessGovernorSessionId $profileId
     $resolvedGovernorStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessGovernorSessionDirectory $resolvedGovernorStateRoot $sessionId
-    Assert-RooIndustriesReportNotControl @() @($sessionDirectory)
+    Assert-RooIndustriesReportNotControl @() @($resolvedGovernorStateRoot)
     Ensure-RooIndustriesDirectory $sessionDirectory
     $sessionStatePath = Join-Path $sessionDirectory 'session.json'
     $backupPath = Join-Path $sessionDirectory 'backup.json'

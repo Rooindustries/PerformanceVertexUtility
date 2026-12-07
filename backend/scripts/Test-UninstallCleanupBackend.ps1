@@ -462,13 +462,27 @@ try {
         Add-Failure 'Cleanup executor did not block missing disposable-fixture flag'
     }
 
-    $ownManifest = Join-Path $fixtureRoot '_roo-cleanup-backup\rollback-manifest.json'
-    $ownFile = & (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialFixturePath -CleanupManifestPath $manifestFixturePath -FixtureRoot $fixtureRoot -OutputPath $ownManifest -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved
-    $ownFileJson = ($ownFile -join [Environment]::NewLine) | ConvertFrom-Json
-    if (@($ownFileJson.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFileJson.errors)[0].message -like 'This run keeps track of its work*' -and -not (Test-Path -LiteralPath $ownManifest) -and (Test-Path -LiteralPath $cacheFolder) -and (Test-Path -LiteralPath $looseFile)) {
-        Add-Pass 'Cleanup executor refuses a report path that names its rollback manifest before it deletes anything'
+    $collisionRoot = [IO.Directory]::CreateDirectory($fixtureRoot + '-collision').FullName
+    Copy-Item -Path (Join-Path $fixtureRoot '*') -Destination $collisionRoot -Recurse
+    $collisionManifest = Join-Path $collisionRoot 'cleanup-manifest.json'
+    [IO.File]::WriteAllText($collisionManifest, [IO.File]::ReadAllText($manifestFixturePath).Replace(($fixtureRoot | ConvertTo-Json).Trim('"'), ($collisionRoot | ConvertTo-Json).Trim('"')))
+    $collisionLeftovers = @((Join-Path $collisionRoot 'FakeAppCache'), (Join-Path $collisionRoot 'loose-cache.bin'))
+    $ownManifest = Join-Path $collisionRoot '_roo-cleanup-backup\rollback-manifest.json'
+    $ownBackup = Join-Path $collisionRoot '_roo-cleanup-backup\inside-backup.json'
+    foreach ($ownPath in $ownManifest, $ownBackup) {
+        $ownFile = & (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $collisionRoot 'official-preview.json') -CleanupManifestPath $collisionManifest -FixtureRoot $collisionRoot -OutputPath $ownPath -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved
+        $ownFileJson = ($ownFile -join [Environment]::NewLine) | ConvertFrom-Json
+        if (@($ownFileJson.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFileJson.errors)[0].message -like 'This run writes or reads *' -and -not (Test-Path -LiteralPath (Split-Path $ownManifest -Parent)) -and @($collisionLeftovers | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) {
+            Add-Pass ('Cleanup executor refuses a report path inside the backup folder it writes (' + (Split-Path $ownPath -Leaf) + ') before it deletes anything')
+        } else {
+            Add-Failure ('Cleanup executor accepted a report path inside its backup folder: ' + (Split-Path $ownPath -Leaf))
+        }
+    }
+    $previewReport = (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $collisionRoot 'official-preview.json') -CleanupManifestPath $collisionManifest -FixtureRoot $collisionRoot -OutputPath $ownManifest) -join [Environment]::NewLine | ConvertFrom-Json
+    if ($previewReport.status -eq 'preview' -and (Test-Path -LiteralPath $ownManifest) -and ([IO.File]::ReadAllText($ownManifest) | ConvertFrom-Json).status -eq 'preview') {
+        Add-Pass 'Cleanup executor preview publishes its report at the path a confirmed run would use for its rollback manifest'
     } else {
-        Add-Failure 'Cleanup executor accepted a report path that names its rollback manifest'
+        Add-Failure 'Cleanup executor preview refused a report path it never writes'
     }
 
     $processFolder = [Environment]::CurrentDirectory
@@ -505,6 +519,7 @@ try {
     if (-not $fixtureCleanupDone -and (Test-Path -LiteralPath $fixtureRoot)) {
         Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-Path -LiteralPath ($fixtureRoot + '-collision')) { Remove-Item -LiteralPath ($fixtureRoot + '-collision') -Recurse -Force }
 }
 
 $stateAfter = Get-StateEntryCount

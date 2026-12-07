@@ -215,14 +215,21 @@ try {
 
     $runner = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupRunners.ps1'
     $approvals = @{ ExecutorMode = 'Mock'; MockUninstallerShimPath = $successShim; MockDeletionShimPath = $successShim; ConfirmApply = $true; OfficialUninstallCommandApproved = $true; CleanupDeletionManifestApproved = $true; BackupsAndExportsCompleted = $true; UserApproved = $true }
-    foreach ($control in @('RollbackManifestPath', 'CancellationSignalPath')) {
-        $controlPath = Join-Path $tempRoot ('runner-' + $control + '.json')
-        $controlArgs = @{ $control = $controlPath }
-        $ownFile = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $manifestPath -ExactTargetAllowlist @($leftoverFolder, $leftoverFile) @approvals @controlArgs -OutputPath $controlPath)
-        if (@($ownFile.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFile.errors)[0].message -like 'This run keeps track of its work*' -and -not (Test-Path -LiteralPath $controlPath) -and (Test-Path -LiteralPath $leftoverFolder) -and (Test-Path -LiteralPath $leftoverFile)) {
-            Add-Pass ('Uninstall cleanup runner refuses a report path that names its ' + $control + ' before it runs anything')
+    foreach ($control in @(@{ name = 'RollbackManifestPath'; mode = 'Mock' }, @{ name = 'CancellationSignalPath'; mode = 'Real' })) {
+        $controlPath = Join-Path $tempRoot ('runner-' + $control.name + '.json')
+        $controlArgs = @{ $control.name = $controlPath }
+        $modeApprovals = $approvals.Clone(); $modeApprovals.ExecutorMode = $control.mode
+        $ownFile = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $manifestPath -ExactTargetAllowlist @($leftoverFolder, $leftoverFile) @modeApprovals @controlArgs -OutputPath $controlPath)
+        if (@($ownFile.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFile.errors)[0].message -like 'This run writes or reads *' -and -not (Test-Path -LiteralPath $controlPath) -and (Test-Path -LiteralPath $leftoverFolder) -and (Test-Path -LiteralPath $leftoverFile)) {
+            Add-Pass ('Uninstall cleanup runner in ' + $control.mode + ' mode refuses a report path that names its ' + $control.name + ' before it runs anything')
         } else {
-            Add-Failure ('Uninstall cleanup runner accepted a report path that names its ' + $control)
+            Add-Failure ('Uninstall cleanup runner accepted a report path that names its ' + $control.name)
+        }
+        $previewed = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $manifestPath -ExactTargetAllowlist @($leftoverFolder, $leftoverFile) -ExecutorMode Preview @controlArgs -OutputPath $controlPath)
+        if (@($previewed.errors | Where-Object { $_.code -eq 'REPORT_NOT_WRITTEN' }).Count -eq 0 -and (Test-Path -LiteralPath $controlPath) -and (Test-Path -LiteralPath $leftoverFolder) -and (Test-Path -LiteralPath $leftoverFile)) {
+            Add-Pass ('Uninstall cleanup runner preview publishes its report at the path named as its ' + $control.name)
+        } else {
+            Add-Failure ('Uninstall cleanup runner preview refused a report path it never writes: ' + $control.name)
         }
     }
 
