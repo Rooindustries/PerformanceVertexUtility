@@ -262,7 +262,13 @@ public static class OperationFiles
         return SetFileInformationByHandle(file, kind, rename, rename.Length);
     }
 
-    private static string Identity(SafeFileHandle file)
+    internal static string? Identity(string path)
+    {
+        using var file = CreateFile(path, ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        return file.IsInvalid ? null : Identity(file);
+    }
+
+    internal static string Identity(SafeFileHandle file)
     {
         var information = new byte[52];
         if (!GetFileInformationByHandle(file, information)) Fail();

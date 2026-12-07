@@ -431,7 +431,15 @@ $fileAcl=$file.GetAccessControl()
 $fileDenial=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ReadData','Deny')
 $fileAcl.AddAccessRule($fileDenial);$file.SetAccessControl($fileAcl)
 try {$counts+=Step @()} finally {[void]$fileAcl.RemoveAccessRule($fileDenial);$file.SetAccessControl($fileAcl)}
-[IO.File]::WriteAllText($resultPath,(@{counts=$counts;files=@((Split-Path $locked -Leaf),(Split-Path $damaged -Leaf))}|ConvertTo-Json -Compress))
+[IO.File]::WriteAllText($damaged,'null')
+$retried=@(Step @($locked,$log))
+$before=@([IO.File]::ReadAllLines($log)).Count
+$held=[IO.File]::Open($locked,'Open','Read','None')
+$script:RooIndustriesGovernorOwnership=$null
+$script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::MinValue
+try {Get-RooIndustriesGovernorOwnership|Out-Null} finally {$held.Dispose()}
+$retried+=@([IO.File]::ReadAllLines($log)).Count-$before
+[IO.File]::WriteAllText($resultPath,(@{counts=$counts;retried=$retried;files=@((Split-Path $locked -Leaf),(Split-Path $damaged -Leaf))}|ConvertTo-Json -Compress))
 '@
     $result=Invoke-ClaimsChild $body
     $logged=Read-GovernorRecords $script:claimsRules
@@ -446,8 +454,9 @@ try {$counts+=Step @()} finally {[void]$fileAcl.RemoveAccessRule($fileDenial);$f
     Assert (($causes[0..9] -join ' | ') -eq ($expected -join ' | ')) 'The record names each cause on its own: an unreadable rule file, an unreadable process record, an unreadable host state and an unreadable rules folder, alone and together'
     $records=@($logged.records)
     Assert ($records.Count -ge 13 -and $records[8].data.hostState.reason -ceq 'EmptyDocument' -and (@($records[9].data.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'EmptyDocument') 'A host state and a rule file holding no JSON value are logged with that reason code'
-    Assert ($causes.Count -eq 13 -and $causes[10] -ceq 'previews 1 InvalidDataException//EmptyDocument, ruleFiles 0' -and $causes[11] -clike 'previews 1 */*/, ruleFiles 0' -and $causes[11] -cne $causes[10]) 'A damaged process record preview is logged with its reason, and a cut one with its own failure type'
+    Assert ($causes[10] -ceq 'previews 1 InvalidDataException//EmptyDocument, ruleFiles 0' -and $causes[11] -clike 'previews 1 */*/, ruleFiles 0' -and $causes[11] -cne $causes[10]) 'A damaged process record preview is logged with its reason, and a cut one with its own failure type'
     Assert ($causes[12] -ceq 'previews 0, ruleFiles 1 UnauthorizedAccessException/5/') 'A rule file the user may not read is logged with its access error, apart from a rule file another program holds'
+    Assert ((@($result.retried) -join ',') -eq '0,2' -and $causes.Count -eq 15 -and ($causes[13..14] -join ' | ') -ceq (('previews 0, '+$held),$skipped -join ' | ')) 'Ownership read failures that could not be logged while the governor log was locked are logged on the next read, not held back for a minute'
     Assert-GovernorLogSafe $logged (@($script:claimsData)+@($result.files))
 }
 
@@ -538,4 +547,7 @@ $null=Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while
     $writer=[IO.FileStream]::new($log,'Open','ReadWrite',([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
     try {$read=try {Core 'governor-log-read' @{} $script:claimsRules} catch {$null}} finally {$writer.Dispose()}
     Assert ($read -and @($read.records).Count -eq 2402 -and $read.leftOut -eq 0) 'The test log reader reads both governor logs while a writer holds the active log'
+    $locked=[IO.FileStream]::new($log,'Open','Read','None')
+    try {$stored=try {Core 'governor-log-write' @{} $script:claimsRules|Out-Null;$true} catch {$false}} finally {$locked.Dispose()}
+    Assert (-not $stored -and -not [IO.File]::ReadAllText($log).Contains('"keptRules":7')) 'The test log writer reports a failure when its record could not be stored'
 }

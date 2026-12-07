@@ -247,13 +247,14 @@ try
             break;
 #if GOVERNOR_TEST_HOOKS
         case "governor-log-read":
-            var governorReads = GovernorLog.Snapshot(Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log"), Array.MaxLength).Reverse().Where(log => log.Found)
+            var governorReads = (GovernorLog.Snapshot(Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log"), Array.MaxLength)
+                ?? throw new IOException("governor.log and governor.log.1 changed while they were read.")).Reverse().Where(log => log.Found)
                 .Select(log => GovernorLog.Records(new StreamReader(new MemoryStream(log.Bytes ?? throw new IOException(log.Name + " could not be read."))).ReadToEnd())).ToArray();
             data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
             break;
         case "governor-log-write":
-            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), new GovernorAdoption(7, false));
+            if (!GovernorLog.Write(Require(request.PolicyRoot, "policy root"), new GovernorAdoption(7, false))) throw new IOException("The governor log record was not stored.");
             data = new { };
             break;
 #endif

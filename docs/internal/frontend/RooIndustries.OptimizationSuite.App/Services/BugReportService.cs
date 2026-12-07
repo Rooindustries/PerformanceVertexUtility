@@ -312,7 +312,9 @@ public sealed partial class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
-        foreach (var log in RooIndustries.Optimizer.GovernorLog.Snapshot(governor, Math.Max(remaining, 0) + 1, at => OnGovernorStep(at)))
+        var logs = RooIndustries.Optimizer.GovernorLog.Snapshot(governor, Math.Max(remaining, 0) + 1, at => OnGovernorStep(at));
+        if (logs is null) notes.Append("governor.log and governor.log.1 changed while they were read, so they were left out.\n");
+        foreach (var log in logs ?? [])
         {
             if (log.Bytes is null)
             {
