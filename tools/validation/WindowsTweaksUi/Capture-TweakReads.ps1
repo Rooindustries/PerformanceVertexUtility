@@ -55,25 +55,20 @@ foreach($setting in ([IO.File]::ReadAllText((Join-Path $Source 'backend\catalogs
 }
 $helperFailures=@('BytePositionInLine','Windows control helper exited','Windows control helper timed out','Windows control response was empty','Could not start the Windows control helper')
 $evidence=[ordered]@{label=$Label;expected=$null;rows=[ordered]@{};failures=[Collections.Generic.List[string]]::new()}
-$app=$null;$appPid=$null;$appBorn=$null;$defender=$null;$watch=@()
+$app=$null;$appPid=$null;$appBorn=$null;$defender=$null
 function Helpers{
- $starts=@($watch[0]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent}|Sort-Object TIME_CREATED)
- $stops=@($watch[1]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent})
+ Receive-ProcessTrace
+ $trace=$script:Harness.Trace
+ if($trace.Receiver.StopError){throw ('Process-stop trace failed: '+$trace.Receiver.StopError)}
+ $starts=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce -and $_.identity.traceNonce -ceq $trace.Nonce}|ForEach-Object identity)
+ $exits=@{};foreach($stop in $trace.Receiver.Stops()){$exits[[string]$stop.ProcessId+':'+$stop.CreationTimeFileTimeUtc]=$stop.ExitCode}
  $tree=[Collections.Generic.HashSet[string]]::new()
- $ended=@($stops|Where-Object {$_.ProcessID -eq $appPid}|ForEach-Object {[uint64]$_.TIME_CREATED})
- foreach($root in @($starts|Where-Object {$_.ProcessID -eq $appPid})){
-  $at=[uint64]$root.TIME_CREATED
-  if(@($ended|Where-Object {($_ -ge $at -and $_ -le $appBorn) -or ($_ -gt $appBorn -and $_ -le $at)}).Count){continue}
-  [void]$tree.Add([string]$root.ProcessID+':'+$root.TIME_CREATED)
- }
+ foreach($root in @($starts|Where-Object {$_.processId -eq $appPid -and [long]$_.creationTimeFileTimeUtc -eq [long]$appBorn})){[void]$tree.Add([string]$root.processId+':'+$root.creationTimeFileTimeUtc)}
+ do{$grew=$false;foreach($start in $starts){if($tree.Contains([string]$start.parentProcessId+':'+$start.parentCreationTimeFileTimeUtc) -and $tree.Add([string]$start.processId+':'+$start.creationTimeFileTimeUtc)){$grew=$true}}}while($grew)
  foreach($start in $starts){
-  $parent=@($starts|Where-Object {$_.ProcessID -eq $start.ParentProcessID -and $_.TIME_CREATED -le $start.TIME_CREATED}|Select-Object -Last 1)
-  if(-not$parent.Count -or -not$tree.Contains([string]$parent[0].ProcessID+':'+$parent[0].TIME_CREATED)){continue}
-  [void]$tree.Add([string]$start.ProcessID+':'+$start.TIME_CREATED)
-  if($start.ProcessName -ine 'powershell.exe'){continue}
-  $next=@($starts|Where-Object {$_.ProcessID -eq $start.ProcessID -and $_.TIME_CREATED -gt $start.TIME_CREATED}|Select-Object -First 1)
-  $stop=@($stops|Where-Object {$_.ProcessID -eq $start.ProcessID -and $_.TIME_CREATED -ge $start.TIME_CREATED -and (-not$next.Count -or $_.TIME_CREATED -lt $next[0].TIME_CREATED)}|Sort-Object TIME_CREATED|Select-Object -First 1)
-  [pscustomobject]@{pid=[int]$start.ProcessID;parent=[int]$start.ParentProcessID;started=[uint64]$start.TIME_CREATED;exit=$(if($stop.Count){[int64]$stop[0].ExitStatus})}
+  $key=[string]$start.processId+':'+$start.creationTimeFileTimeUtc
+  if($start.processName -ine 'powershell.exe' -or -not$tree.Contains($key)){continue}
+  [pscustomobject]@{pid=[int]$start.processId;parent=[int]$start.parentProcessId;started=[uint64]$start.creationTimeFileTimeUtc;exit=$(if($exits.ContainsKey($key)){[int64]$exits[$key]})}
  }
 }
 try{
@@ -93,7 +88,6 @@ try{
  if(-not$exe.Count){throw 'The app test build produced no executable.'}
  $defender=Get-HarnessDefender
  if(-not($defender.realTime -and $defender.behavior)){throw 'Defender real-time and behavior monitoring must be on for this check.'}
- foreach($class in 'Win32_ProcessStartTrace','Win32_ProcessStopTrace'){$id='tweak-reads-'+$class+'-'+$nonce;Register-CimIndicationEvent -ClassName $class -SourceIdentifier $id -ErrorAction Stop;$watch+=$id}
  $started=[DateTime]::UtcNow
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='windows'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Maximized -Purpose 'suite-test-build' -Lifetime invocation;$appPid=[int]$app.Identity.pid;$appBorn=[uint64]$app.Identity.creationTimeFileTimeUtc
@@ -141,7 +135,7 @@ try{
  $unexplained=@($unavailable|Where-Object {-not$_.reason})
  $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
  $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})
- $helpers=@(if($watch.Count -eq 2 -and $appPid){Helpers})
+ $helpers=@();if($appPid){try{$helpers=@(Helpers)}catch{$evidence.failures.Add($_.Exception.Message)}}
  $unfinished=@($helpers|Where-Object {$_.exit -ne 0})
  $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;statedRefusals=$refused.Count;unavailable=$unavailable.Count;unavailableWithoutReason=$unexplained.Count;helperOutputFailures=$broken.Count;emptyOutput=$empty.Count;helpers=$helpers.Count;unfinishedHelpers=$unfinished.Count;values=[ordered]@{}}
  foreach($group in @($rows|Group-Object current|Sort-Object Count -Descending)){$evidence.counts.values[$group.Name]=$group.Count}
@@ -154,9 +148,8 @@ try{
  if($unread.Count){$evidence.failures.Add([string]$unread.Count+' rows have no real result and no refusal the product states.')}
  if($unexplained.Count){$evidence.failures.Add([string]$unexplained.Count+' rows say Not available here without a reason the product states: '+(($unexplained|ForEach-Object {$_.row}) -join '; ')+'.')}
  if($broken.Count){$evidence.failures.Add([string]$broken.Count+' rows show empty, truncated or failed helper output; '+$empty.Count+' of them got empty output.')}
- if($appPid -and $watch.Count -eq 2 -and -not$helpers.Count){$evidence.failures.Add('No helper process was seen, so helper exits were not checked.')}
+ if($appPid -and -not$helpers.Count){$evidence.failures.Add('No helper process was seen, so helper exits were not checked.')}
  if($unfinished.Count){$evidence.failures.Add([string]$unfinished.Count+' of '+$helpers.Count+' helper processes did not finish: '+(($unfinished|ForEach-Object {'pid '+$_.pid+' exit '+$(if($null -eq $_.exit){'none'}else{$_.exit})}) -join ', ')+'.')}
- foreach($id in $watch){try{Unregister-Event -SourceIdentifier $id;Remove-Event -SourceIdentifier $id -ErrorAction SilentlyContinue}catch{$evidence.failures.Add($_.Exception.Message)}}
  if($defender){
   try{$evidence.defender=Compare-HarnessDefender $defender;foreach($reason in $evidence.defender.failures){$evidence.failures.Add($reason)}}catch{$evidence.failures.Add('Defender could not be read: '+$_.Exception.Message)}
  }

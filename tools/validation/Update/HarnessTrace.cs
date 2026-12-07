@@ -14,6 +14,13 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         public string EventNonce, TraceNonce, ProcessName, TimeCreatedFileTimeUtc, ReceivedAtUtc, ImagePath, CreationTimeFileTimeUtc, ParentCreationTimeFileTimeUtc;
         public int ProcessId, ParentProcessId;
     }
+    public sealed class StopRecord
+    {
+        public int ProcessId;
+        public string CreationTimeFileTimeUtc;
+        public long ExitCode;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct PropertyDescriptor { public long Name; public int Index, Reserved; }
     delegate void RecordCallback(IntPtr record);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int StartTraceW(out long session, string name, IntPtr properties);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int ControlTraceW(long session, string name, IntPtr properties, int code);
@@ -25,10 +32,14 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int processId);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("tdh.dll")] static extern int TdhGetPropertySize(IntPtr record, int contextCount, IntPtr context, int count, ref PropertyDescriptor property, out int size);
+    [DllImport("tdh.dll")] static extern int TdhGetProperty(IntPtr record, int contextCount, IntPtr context, int count, ref PropertyDescriptor property, int size, ref long value);
+    static readonly IntPtr ProcessIdName = Marshal.StringToHGlobalUni("ProcessID"), CreateTimeName = Marshal.StringToHGlobalUni("CreateTime"), ExitCodeName = Marshal.StringToHGlobalUni("ExitCode");
     static readonly Guid KernelProcess = new Guid("22fb2cd6-0e7b-422b-a0c7-2fad1fd0e716");
     const int PropertiesSize = 120 + 2048, LogfileSize = 448;
     readonly object gate = new object();
     readonly Queue<StartRecord> pending = new Queue<StartRecord>();
+    readonly List<StopRecord> stops = new List<StopRecord>();
     readonly Dictionary<long, long> births = new Dictionary<long, long>();
     readonly Dictionary<string, string> devices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     readonly string traceNonce, name;
@@ -38,8 +49,9 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     readonly Thread pump;
     volatile bool stopping;
     bool disposed;
-    volatile string error;
+    volatile string error, stopError;
     public string Error { get { return error; } }
+    public string StopError { get { return stopError; } }
     public RooIndustriesHarnessProcessTrace(string traceNonce)
     {
         if (IntPtr.Size != 8) throw new PlatformNotSupportedException("The process-start trace needs 64-bit PowerShell.");
@@ -94,7 +106,10 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         try
         {
             var provider = (Guid)Marshal.PtrToStructure(new IntPtr(record.ToInt64() + 24), typeof(Guid));
-            if (provider != KernelProcess || (Marshal.ReadInt16(record, 40) & 0xffff) != 1) return;
+            if (provider != KernelProcess) return;
+            var id = Marshal.ReadInt16(record, 40) & 0xffff;
+            if (id == 2) { Stopped(record); return; }
+            if (id != 1) return;
             var version = Marshal.ReadByte(record, 42);
             var length = Marshal.ReadInt16(record, 86) & 0xffff;
             var data = Marshal.ReadIntPtr(record, 96);
@@ -133,6 +148,25 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         }
         catch (Exception failure) { error = failure.ToString(); }
     }
+    void Stopped(IntPtr record)
+    {
+        try
+        {
+            var stop = new StopRecord { ProcessId = (int)Property(record, ProcessIdName), CreationTimeFileTimeUtc = Property(record, CreateTimeName).ToString(CultureInfo.InvariantCulture), ExitCode = Property(record, ExitCodeName) };
+            lock (gate) stops.Add(stop);
+        }
+        catch (Exception failure) { stopError = failure.ToString(); }
+    }
+    static long Property(IntPtr record, IntPtr name)
+    {
+        var property = new PropertyDescriptor { Name = name.ToInt64(), Index = -1 };
+        int size;
+        Check(TdhGetPropertySize(record, 0, IntPtr.Zero, 1, ref property, out size));
+        if (size < 1 || size > 8) throw new InvalidDataException("A process-stop property has an unexpected size.");
+        long value = 0;
+        Check(TdhGetProperty(record, 0, IntPtr.Zero, 1, ref property, size, ref value));
+        return value;
+    }
     string DosPath(string device)
     {
         foreach (var pair in devices)
@@ -151,6 +185,7 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         finally { CloseHandle(process); }
     }
     public StartRecord[] Pending() { lock (gate) return pending.ToArray(); }
+    public StopRecord[] Stops() { lock (gate) return stops.ToArray(); }
     public void Acknowledge(int count)
     {
         lock (gate) { for (int index = 0; index < count; index++) pending.Dequeue(); }
