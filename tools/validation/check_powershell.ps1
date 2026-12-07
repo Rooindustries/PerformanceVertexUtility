@@ -243,6 +243,36 @@ foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; 
     }
 }
 
+function Get-DrainRecordFailures([string]$Root) {
+    $tour = 'tools/validation/Tour/Invoke-AppTour.ps1'
+    $tokens = $null
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $tour), [ref]$tokens, [ref]$parseErrors)
+    $try = $tree.Find({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] -and $node.Finally -and $null -ne $node.Finally.Find({ param($inner) $inner -is [System.Management.Automation.Language.CommandAst] -and $inner.GetCommandName() -eq 'Receive-ProcessTrace' }, $true) }, $true)
+    if ($null -eq $try) { return "${tour}:1: DrainRecord: the tour's cleanup no longer drains the process trace." }
+    $shell = [powershell]::Create()
+    try {
+        $null = $shell.AddScript(@'
+function Receive-ProcessTrace { throw 'drain failed' }
+function Get-HarnessEntries { @() }
+function Test-OwnedDescendant { $true }
+function Write-HarnessResult($Directory, $Name, $Value) { $script:Written.Add($Name) }
+function Complete-HarnessInvocation([string]$Status, [switch]$Cleanup) { $script:Completed = $Status; $Status }
+$script:Written = [Collections.Generic.List[string]]::new()
+$script:Completed = $null
+$status = 'pass'
+$receipt = @{ status = 'pass' }
+$thrown = $null
+'@ + "`ntry { . " + $try.Finally.Extent.Text + " } catch { `$thrown = `$_.Exception.Message }`n" + @'
+[pscustomobject]@{ completed = $script:Completed; written = @($script:Written) -join ','; thrown = $thrown }
+'@)
+        $observed = @($shell.Invoke())
+    } finally {
+        $shell.Dispose()
+    }
+    if ($observed.Count -ne 1 -or $observed[0].completed -ne 'fail' -or $observed[0].written -ne 'failure.json' -or $observed[0].thrown -ne 'drain failed') { '{0}:{1}: DrainRecord: when the drain fails after a passing tour, cleanup must record the invocation as fail, write only failure.json and rethrow the drain error; it recorded {2}, wrote {3} and threw {4}.' -f $tour, $try.Finally.Extent.StartLineNumber, $observed[0].completed, $observed[0].written, $observed[0].thrown }
+}
+
 function Get-ProgramDataFailures([string]$Root) {
     $common = 'backend/scripts/BrandCompatibility.Common.ps1'
     $tokens = $null
@@ -391,6 +421,7 @@ try {
     Test-GovernorGateFixtureControls | ForEach-Object { $failures.Add($_) }
     Get-OldReleaseEndFailures -Root $root -Files $files | ForEach-Object { $failures.Add($_) }
     Test-OldReleaseEndControls | ForEach-Object { $failures.Add($_) }
+    Get-DrainRecordFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-ProgramDataFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-UserFolderFailures -Root $root | ForEach-Object { $failures.Add($_) }
 } catch {

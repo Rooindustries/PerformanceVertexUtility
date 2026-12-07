@@ -241,5 +241,5 @@ finally{
  $passed=-not$failure -and -not$cleanup.Count -and $checks.Count -and -not@($checks|Where-Object {-not$_.passed}).Count
  Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;operations=$opsReport;failure=$failure;cleanupErrors=$cleanup})|Out-Null
  Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($passed){'pass'}else{'fail'});evidence=$evidence;checks=$checks.Count;failed=@($checks|Where-Object {-not$_.passed}).Count}|Out-Null
- Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
+ Complete-HarnessInvocation $(if($passed){'pass'}else{'fail'}) -Cleanup|Out-Null
 }
