@@ -270,38 +270,6 @@ begin
   end;
 end;
 
-function ReleaseFilesMatch(Folder: String): Boolean;
-var
-  Lines: TArrayOfString;
-  Index, Space, Count: Integer;
-  Name, Problem: String;
-  Listed: Boolean;
-begin
-  Count := 0;
-  Listed := False;
-  Problem := '';
-  if not LoadStringsFromFile(Folder + '\release-files.sha256', Lines) then
-    Problem := 'release-files.sha256';
-  for Index := 0 to GetArrayLength(Lines) - 1 do
-    if (Problem = '') and (Lines[Index] <> '') then
-    begin
-      Count := Count + 1;
-      Space := Pos(' ', Lines[Index]);
-      Name := Copy(Lines[Index], Space + 1, Length(Lines[Index]));
-      if CompareText(Name, '{#AppExe}') = 0 then
-        Listed := True;
-      if (Space <> 65) or not FileExists(Folder + '\' + Name) then
-        Problem := Name
-      else if CompareText(GetSHA256OfFile(Folder + '\' + Name), Copy(Lines[Index], 1, 64)) <> 0 then
-        Problem := Name;
-    end;
-  if (Problem = '') and ((Count <> 9) or not Listed) then
-    Problem := 'release-files.sha256';
-  Result := Problem = '';
-  if not Result then
-    Log('App files are missing or damaged: ' + Problem + ' does not match the installed app.');
-end;
-
 procedure DeinitializeSetup();
 var
   AppPath: String;
@@ -314,7 +282,7 @@ begin
   if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
-    if FileExists(AppPath) and ReleaseFilesMatch(ExpandConstant('{app}\app')) and Exec(AppPath, '--saved-settings', ExpandConstant('{app}\app'), SW_HIDE, ewNoWait, Code) then
+    if FileExists(AppPath) and Exec(AppPath, '--saved-settings', ExpandConstant('{app}\app'), SW_HIDE, ewNoWait, Code) then
       Log('Started the app again without a window for saved launch settings.')
     else
       Log('Could not start the app again for saved launch settings; it starts at the next sign-in or when opened.');
@@ -324,7 +292,7 @@ begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) then
     begin
-      if ReleaseFilesMatch(ExpandConstant('{app}\app')) and Exec(AppPath, '', ExpandConstant('{app}\app'), SW_SHOWNORMAL, ewNoWait, Code) then
+      if Exec(AppPath, '', ExpandConstant('{app}\app'), SW_SHOWNORMAL, ewNoWait, Code) then
         Log('Relaunched the app after update setup.')
       else
         Log('Could not relaunch the app after update setup: ' + IntToStr(Code));

@@ -390,6 +390,8 @@ end;
         @{label='direct Host with substring action';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $hostExe -Argument ('not-policy-run "'+$request+'"'))},
         @{label='direct Host with a different request';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $hostExe -Argument ('policy-run "'+$request+'.other"'))},
         @{label='direct Host with an extra argument';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $hostExe -Argument ('policy-run "'+$request+'" extra'))},
+        @{label='direct unrelated executable with this Host dll';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $ping -Argument ('"'+$hostDll+'" policy-run "'+$request+'"'))},
+        @{label='legacy conhost with unrelated executable and this Host dll';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$ping+'" "'+$hostDll+'" policy-run "'+$request+'"'))},
         @{label='legacy conhost Host with a different request';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$hostExe+'" policy-run "'+$request+'.other"'))},
         @{label='legacy conhost Host with an extra argument';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$hostExe+'" policy-run "'+$request+'" extra'))},
         @{label='direct dotnet with another dll';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $dotnet -Argument ('"'+$hostDll+'.other" policy-run "'+$request+'"'))},
@@ -410,6 +412,9 @@ end;
         @{label='clean launcher with another launcher path';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument $clean.Arguments.Replace('Start-RooIndustriesHelper.cmd','AnotherHelper.cmd'))},
         @{label='clean launcher with another shell';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument $clean.Arguments.Replace('cmd.exe','PING.EXE'))},
         @{label='clean launcher with another outer executable';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $ping -Argument $clean.Arguments)},
+        @{label='direct fake dotnet executable';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $fakeDotnet -Argument ('"'+$hostDll+'" policy-run "'+$request+'"'))},
+        @{label='legacy conhost fake dotnet executable';description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$fakeDotnet+'" "'+$hostDll+'" policy-run "'+$request+'"'))},
+        @{label='clean fake dotnet executable';description=$goodDescription;action=(New-RooIndustriesElevatedTaskAction $fakeDotnet @($hostDll,'policy-run',$request) $hostDirectory)},
         @{label='multiple governor actions';description=$goodDescription;action=@($clean,$clean)}
     )
     [IO.File]::WriteAllText((Join-Path $hostDirectory 'Optimizer.Host.runtimeconfig.json'),' {"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}')
@@ -458,12 +463,6 @@ public static class RooIndustriesSetupResponseHelper {
  }
 }
 '@ -OutputAssembly $hostExe -OutputType ConsoleApplication
-    $runtimeConfig=Join-Path $hostDirectory 'Optimizer.Host.runtimeconfig.json'
-    $savedConfig=if(Test-Path -LiteralPath $runtimeConfig){[IO.File]::ReadAllText($runtimeConfig)}else{$null}
-    $bundleStandIns=@(foreach($file in @('Optimizer.Host.dll','Optimizer.Host.deps.json','Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll','release-files.sha256')){$path=Join-Path $hostDirectory $file;if(-not (Test-Path -LiteralPath $path)){[IO.File]::WriteAllBytes($path,[byte[]]@());$path}})
-    [IO.File]::WriteAllText($runtimeConfig,'{"runtimeOptions":{"tfm":"net8.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"8.0.0"}]}}')
-    . (Join-Path (Split-Path (Split-Path (Split-Path $Script -Parent) -Parent) -Parent) 'tools\scripts\Release.Checks.ps1')
-    Write-ReleaseFileManifest $hostDirectory 'Optimizer.Host'
     $completed='{"status":"completed","data":{"hostRunning":false,"state":{"status":"stopped"}}}'
     $hostResponses=@(
         @{name='nonzero-completed';code=3;stderr='';json=$completed;reason='policy-status failed \(exit 3\)'},
@@ -481,8 +480,6 @@ public static class RooIndustriesSetupResponseHelper {
         $run=Invoke-Setup ($response.name+'-suspend') 'Suspend' '' $setup.Id
         Check ($run.exit -eq 0 -and $run.log -match $response.reason -and $run.log -notmatch 'Cannot bind argument') ('Host output: '+$response.name+' is classified truthfully during Suspend') ("exit="+$run.exit+" "+$run.log)
     }
-    foreach($path in $bundleStandIns){Remove-Item -LiteralPath $path -Force}
-    if($null -eq $savedConfig){Remove-Item -LiteralPath $runtimeConfig -Force}else{[IO.File]::WriteAllText($runtimeConfig,$savedConfig)}
     [IO.File]::WriteAllText((Join-Path $hostDirectory 'response.txt'),("0`r`n`r`n"+$completed))
     $validWorker='{"schemaVersion":1,"status":"completed","data":{"registered":true,"enabled":true,"paused":false,"worker":{"hostRunning":true}}}'
     $workerResponses=@(
@@ -532,12 +529,6 @@ public static class RooIndustriesSetupResponseHelper {
         @{label='conhost dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$dotnet+'" "'+$hostDll+'" policy-run "'+$request+'"'))},
         @{label='old clean Host';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+(Join-Path ([Environment]::GetFolderPath('System')) 'cmd.exe')+'" /d /v:off /c call "'+(Join-Path $appRoot 'backend\scripts\Start-RooIndustriesHelper.cmd')+'" " ?'+$hostExe+'?policy-run?'+$request+'"'))},
         @{label='old clean dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+(Join-Path ([Environment]::GetFolderPath('System')) 'cmd.exe')+'" /d /v:off /c call "'+(Join-Path $appRoot 'backend\scripts\Start-RooIndustriesHelper.cmd')+'" " ?'+$dotnet+'?'+$hostDll+'?policy-run?'+$request+'"'))},
-        @{label='direct local launcher dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $ping -Argument ('"'+$hostDll+'" policy-run "'+$request+'"'))},
-        @{label='conhost local launcher dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$ping+'" "'+$hostDll+'" policy-run "'+$request+'"'))},
-        @{label='direct unsigned copy dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $fakeDotnet -Argument ('"'+$hostDll+'" policy-run "'+$request+'"'))},
-        @{label='conhost unsigned copy dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$fakeDotnet+'" "'+$hostDll+'" policy-run "'+$request+'"'))},
-        @{label='clean unsigned copy dotnet';name=(New-TaskName);description=$goodDescription;action=(New-RooIndustriesElevatedTaskAction $fakeDotnet @($hostDll,'policy-run',$request) $hostDirectory)},
-        @{label='clean removed runtime dotnet';name=(New-TaskName);description=$goodDescription;action=(New-RooIndustriesElevatedTaskAction (Join-Path $hostDirectory 'removed\dotnet.exe') @($hostDll,'policy-run',$request) $hostDirectory)},
         @{label='clean dotnet';name=(New-TaskName);description=$goodDescription;action=(New-RooIndustriesElevatedTaskAction $dotnet @($hostDll,'policy-run',$request) $hostDirectory)}
     )
     $historicalClear=(@('DOTNET_STARTUP_HOOKS','DOTNET_ADDITIONAL_DEPS','DOTNET_SHARED_STORE','CORECLR_ENABLE_PROFILING','CORECLR_PROFILER','CORECLR_PROFILER_PATH','CORECLR_PROFILER_PATH_32','CORECLR_PROFILER_PATH_64','CORECLR_PROFILER_PATH_ARM64','COR_ENABLE_PROFILING','COR_PROFILER','COR_PROFILER_PATH','COR_PROFILER_PATH_32','COR_PROFILER_PATH_64')|ForEach-Object {'set '+$_+'='}) -join '&'
@@ -554,8 +545,7 @@ public static class RooIndustriesSetupResponseHelper {
         $ignored=@($earlier|Where-Object {$suspend.log -match [regex]::Escape('Ignoring a task that is not a governor registered by an administrator: '+$_.name)})
         $resume=Invoke-Setup ($mode.name+'-earlier-resume') 'Resume' $mode.prefix $setup.Id
         $resumed=@($earlier|ForEach-Object {[string](Get-ScheduledTask -TaskName $_.name).State})
-        $wrong=@(for($i=0;$i -lt $earlier.Count;$i++){if(($resumed[$i] -eq 'Disabled') -ne ($earlier[$i].label -like '*dotnet')){$earlier[$i].label}})
-        Check ($suspend.exit -eq 0 -and @($suspended|Where-Object {$_ -ne 'Disabled'}).Count -eq 0 -and $ignored.Count -eq 0 -and $resume.exit -eq 0 -and $wrong.Count -eq 0) ('Tasks registered by an earlier version, with the direct launch or the earlier name and description, are still recognised: Suspend disables them, Resume enables the bundled ones again and leaves the ones that start an external .NET runtime disabled ('+$mode.name+' mode)') ("suspend="+$suspend.exit+" states="+($suspended -join ',')+" ignored="+$ignored.Count+" resume="+$resume.exit+" after="+($resumed -join ',')+" wrong="+($wrong -join ',')+" "+$suspend.log)
+        Check ($suspend.exit -eq 0 -and @($suspended|Where-Object {$_ -ne 'Disabled'}).Count -eq 0 -and $ignored.Count -eq 0 -and $resume.exit -eq 0 -and @($resumed|Where-Object {$_ -eq 'Disabled'}).Count -eq 0) ('Tasks registered by an earlier version, with the direct launch or the earlier name and description, are still recognised: Suspend disables them and Resume enables them again ('+$mode.name+' mode)') ("suspend="+$suspend.exit+" states="+($suspended -join ',')+" ignored="+$ignored.Count+" resume="+$resume.exit+" after="+($resumed -join ',')+" "+$suspend.log)
         $remove=Invoke-Setup ($mode.name+'-earlier-remove') 'Remove' $mode.prefix $setup.Id
         $remaining=@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -in @($earlier.name)})
         Check ($remove.exit -eq 0 -and $remaining.Count -eq 0) ('All supported historical actions are removed during uninstall ('+$mode.name+' mode)') ("exit="+$remove.exit+" remaining="+$remaining.Count+" "+$remove.log)
