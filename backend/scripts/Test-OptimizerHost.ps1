@@ -174,19 +174,27 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
         $occupied=Join-Path $caseRoot 'occupied-report.json'
         [IO.File]::WriteAllText($occupied,'earlier report')
-        foreach($route in 'process-preview','protected-session-preview','cleanup-preview','cleanup-batch-preview'){
-            $reply=Invoke-HostRaw $dll $route '-' (@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$occupied;processId=$PID}|ConvertTo-Json -Compress)
-            Assert ($reply.exit -ne 0 -and $reply.message -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') ('A release helper refuses '+$route+' onto an existing file and keeps it byte for byte')
-        }
-        $freshPreview=Join-Path $caseRoot 'fresh-process-preview.json'
+        $owned=Join-Path $caseRoot 'owned-file.txt'
+        [IO.File]::WriteAllText($owned,'fixture')
         $target=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru
-        try {$fresh=Invoke-HostRaw $dll 'process-preview' '-' (@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$freshPreview;processId=$target.Id;controls=@{memoryPriority=5}}|ConvertTo-Json -Compress)}
-        finally {Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue}
-        Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $freshPreview)) ('A release helper writes a process preview to a fresh path '+$fresh.message)
-        $controls=Join-Path $caseRoot 'session-controls.json'
-        [IO.File]::WriteAllText($controls,'{}')
-        $session=& {$ErrorActionPreference='Continue';@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Preview -PreviewPath $occupied -ControlsPath $controls -GamePath (Join-Path $env:SystemRoot 'System32\whoami.exe') -LauncherProcessId $PID -HostDirectory $releaseHost -DotNetPath $DotNetPath 2>&1) -join "`n"}
-        Assert ($session -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') 'The protected session preview wrapper refuses an existing preview path and keeps it byte for byte'
+        try {
+            foreach($route in @(
+                @{name='process-preview';fields=@{processId=$target.Id;controls=@{memoryPriority=5}}},
+                @{name='protected-session-preview';fields=@{processId=$target.Id;gamePath=(Join-Path $env:SystemRoot 'System32\whoami.exe');controls=@{cpuPriority='Normal'};acceptLauncherScope=$true}},
+                @{name='restore-point-preview';fields=@{}},
+                @{name='tweak-ownership-preview';fields=@{selectedFilePath=$owned}},
+                @{name='tweak-preview';fields=@{profileId='report-destination';selections=@()}},
+                @{name='cleanup-preview';fields=@{queueJournalPath=(Join-Path $caseRoot 'queue.json');appId='fixture:report';itemIds=@('item');ownershipReviewed=$true;acceptKeyRecreation=$true}},
+                @{name='cleanup-batch-preview';fields=@{cleanupOperations=@(@{previewPath=(Join-Path $caseRoot 'review.json');reviewHash=('0'*64);journalPath=(Join-Path $caseRoot 'journal.json')})}})){
+                $request=@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$occupied}+$route.fields
+                $reply=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
+                Assert ($reply.exit -ne 0 -and $reply.message -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') ('A release helper refuses '+$route.name+' onto an existing file and keeps it byte for byte')
+                if($route.name -like 'cleanup*'){continue}
+                $request.outputPath=Join-Path $caseRoot ('fresh-'+$route.name+'.json')
+                $fresh=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
+                Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $request.outputPath)) ('A release helper writes '+$route.name+' to a fresh path '+$fresh.message)
+            }
+        } finally {Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue}
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
@@ -205,6 +213,11 @@ function Core([string]$CoreAction,[object]$Fields){
     $result=$text|ConvertFrom-Json
     if($exitCode -ne 0 -or $result.status -ne 'completed'){throw ($CoreAction+' failed (exit '+$exitCode+'): '+$result.error.message)}
     return $result.data
+}
+function New-TakenReport([string]$Name){$path=Join-Path $root $Name;[IO.File]::WriteAllText($path,'earlier '+$Name);return $path}
+function Assert-TakenReport([string]$CoreAction,[hashtable]$Fields){
+    $refusal=try {$null=Core $CoreAction $Fields;'written'}catch{$_.Exception.Message}
+    Assert ($refusal -like '*already saved at the output path*' -and [IO.File]::ReadAllText($Fields.outputPath) -ceq ('earlier '+(Split-Path $Fields.outputPath -Leaf))) ('The helper refuses a complete '+$CoreAction+' request onto an existing file and keeps it byte for byte')
 }
 function Get-HelperEnvironment {
     $null=Core 'cleanup-authority' @{repoRoot=$probeRepo;queueJournalPath=$queue;appId=$apps[0].appId}
@@ -377,7 +390,10 @@ public class RooIndustriesHostRemover {
             $selected=@($scan.candidates|Where-Object {($_.target -eq $app.install) -or ($_.registry.keyPath -eq $app.dataPath -and $_.registry.kind -eq 'key') -or ($_.registry.keyPath -eq ($dataRoot+'\SharedReferences') -and $_.registry.valueName -eq $app.label)})
             Assert ($selected.Count -eq 3 -and @($selected|Where-Object {$_.protected -or -not $_.ownershipComplete -or @($_.sharedOwners).Count -gt 0}).Count -eq 0) 'Broad discovery finds the owned folder, whole key and shared-container value'
             $reviewPath=Join-Path $root ($app.label+'-cleanup-review.json')
-            $preview=Core 'cleanup-preview' @{queueJournalPath=$queue;appId=$app.appId;itemIds=@($selected|ForEach-Object {$_.itemId});outputPath=$reviewPath;ownershipReviewed=$true;acceptKeyRecreation=$true}
+            $reviewRequest=@{queueJournalPath=$queue;appId=$app.appId;itemIds=@($selected|ForEach-Object {$_.itemId});outputPath=(New-TakenReport ($app.label+'-taken-review.json'));ownershipReviewed=$true;acceptKeyRecreation=$true}
+            Assert-TakenReport 'cleanup-preview' $reviewRequest
+            $reviewRequest.outputPath=$reviewPath
+            $preview=Core 'cleanup-preview' $reviewRequest
             $reviews+=@{preview=$preview;operation=@{previewPath=$reviewPath;reviewHash=(Get-FileHash -LiteralPath $reviewPath -Algorithm SHA256).Hash;journalPath=(Join-Path $root ($app.label+'-cleanup-journal.json'))}}
             $map=Join-Path $reviewMaps ($reviews[-1].operation.reviewHash.ToLowerInvariant()+'.registrations.json')
             Assert (Test-Path -LiteralPath $map) ('The '+$app.label+' cleanup review fingerprints are saved in the test data folder')
@@ -462,6 +478,7 @@ public class RooIndustriesHostRemover {
         [IO.Directory]::Delete($outsideLogs)
         [IO.File]::Delete($outsideMap)
         $batchPath=Join-Path $root 'batch-review.json'
+        Assert-TakenReport 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=(New-TakenReport 'taken-batch-review.json')}
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
         $batchJournal=Join-Path $operations 'batch-journal.json'
         $originalExclusions=Core 'cleanup-exclusions-status' @{}
