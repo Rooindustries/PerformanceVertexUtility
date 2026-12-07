@@ -347,7 +347,7 @@ public sealed class ProcessPolicyStore
         File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
-    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<GovernorFailure>? failures = null)
+    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<(string Rule, GovernorFailure Failure)>? failures = null)
     {
         var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
         var found = new List<(SavedProcessRule Rule, string Hash)>();
@@ -389,7 +389,7 @@ public sealed class ProcessPolicyStore
                     if (unreadable is not null)
                     {
                         unreadable.Add(named);
-                        failures?.Add(GovernorFailure.Of(error));
+                        failures?.Add((path, GovernorFailure.Of(error)));
                     }
                     else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
                     else damaged.Add(GovernorFailure.Of(error));
@@ -550,7 +550,7 @@ public sealed partial class ProcessPolicyHost
     private readonly List<string> _pruned = [];
     private readonly Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)> _ruleFiles = new(StringComparer.OrdinalIgnoreCase);
     private long _rulesFailing = -1;
-    private GovernorRulesUnusable? _rulesLogged;
+    private (GovernorFailure? Folder, (string Rule, GovernorFailure Failure)[] Rules)? _rulesLogged;
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Retry> _retries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Gate> _gates = new(StringComparer.Ordinal);
@@ -784,11 +784,11 @@ public sealed partial class ProcessPolicyHost
         return request.Host == _state.Host;
     }
 
-    private void LogRules(GovernorRulesUnusable record)
+    private void LogRules(GovernorFailure? folder, (string Rule, GovernorFailure Failure)[] failed)
     {
-        if (_rulesLogged is { } last && last.Folder == record.Folder && last.Rules == record.Rules && last.Failures.SequenceEqual(record.Failures)) return;
-        GovernorLog.Write(_store.Root, record);
-        _rulesLogged = record;
+        if (_rulesLogged is { } last && last.Folder == folder && last.Rules.SequenceEqual(failed)) return;
+        GovernorLog.Write(_store.Root, new GovernorRulesUnusable(folder, failed.Length, failed.Select(rule => rule.Failure).Distinct().ToArray()));
+        _rulesLogged = (folder, failed);
     }
 
     public PolicyHostState Tick()
@@ -799,12 +799,12 @@ public sealed partial class ProcessPolicyHost
         _state.Issues = [];
         (SavedProcessRule Rule, string Hash)[] rules;
         var unreadable = new List<string>();
-        var failures = new List<GovernorFailure>();
+        var failures = new List<(string Rule, GovernorFailure Failure)>();
         try { rules = _store.ReadRules(null, unreadable, _ruleFiles, failures); }
         catch (Exception error)
         {
             if (_rulesFailing < 0) _rulesFailing = Now;
-            LogRules(new GovernorRulesUnusable(GovernorFailure.Of(error), 0, []));
+            LogRules(GovernorFailure.Of(error), []);
             _state.Errors.Add("Saved rules could not be read: " + error.Message);
             if (Now - _rulesFailing < RuleReadGrace)
             {
@@ -826,7 +826,7 @@ public sealed partial class ProcessPolicyHost
         }
         else
         {
-            LogRules(new GovernorRulesUnusable(null, failures.Count, failures.Distinct().ToArray()));
+            LogRules(null, [.. failures]);
             if (_rulesFailing < 0) _rulesFailing = Now;
             _state.Errors.AddRange(unreadable);
             if (Now - _rulesFailing < RuleReadGrace)
