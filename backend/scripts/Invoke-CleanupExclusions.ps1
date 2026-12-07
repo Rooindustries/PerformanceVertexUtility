@@ -12,6 +12,7 @@ $ProgressPreference='SilentlyContinue'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if($Action -eq 'Save' -and -not $ConfirmApply){throw 'Confirm the new cleanup exclusion list before saving it.'}
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+if(-not (Get-Command Test-RooIndustriesDevelopment -ErrorAction SilentlyContinue)){throw 'App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.'}
 $launch=Get-RooIndustriesHostLaunch (Join-Path $root 'backend\bin\optimizer') $DotNetPath 'Build the cleanup host with backend\scripts\Build-OptimizerHost.ps1 before using exclusions.'
 $DotNetPath=$launch.path;$hostArgs=$launch.arguments
 $request=@{schemaVersion=1;repoRoot=$root}

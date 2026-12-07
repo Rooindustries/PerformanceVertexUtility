@@ -384,7 +384,10 @@ function Test-ScenarioLauncherFailsClosed {
     $folder=Join-Path $script:scenarioRoot 'locked-launcher'
     [IO.Directory]::CreateDirectory($folder)|Out-Null
     $launcher=Join-Path $folder 'Start-RooIndustriesHelper.cmd'
-    Copy-Item -LiteralPath (Join-Path $scriptsRoot 'Start-RooIndustriesHelper.cmd') -Destination $launcher
+    Copy-Item -LiteralPath (Join-Path $scriptsRoot 'Start-RooIndustriesHelper.cmd'),(Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1') -Destination $folder
+    $marker=Join-Path $script:scenarioRoot 'native\Optimizer.Core'
+    [IO.Directory]::CreateDirectory($marker)|Out-Null
+    Copy-Item -LiteralPath (Join-Path $scriptsRoot '..\native\Optimizer.Core\Optimizer.Core.csproj') -Destination $marker
     $dirty=Copy-Probe 'RooIndustriesGovernorEnvClosedDirty.exe' 'env'
     $clean=Copy-Probe 'RooIndustriesGovernorEnvClosedClean.exe' 'env'
     $conhost=Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'

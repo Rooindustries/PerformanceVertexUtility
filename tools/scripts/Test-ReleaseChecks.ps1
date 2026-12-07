@@ -65,11 +65,20 @@ try {
     [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes('FixtureRestoreStore'))
     $restore = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'FixtureRestoreStore'
     Assert $restore 'The build refuses the helper restore-point fixture switch'
-    foreach ($member in 'FixturePoints', 'TweakFixturePath') {
+    foreach ($member in 'FixturePoints', 'TweakFixturePath', 'ChildLaunchFault') {
         [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes($member))
         $refused = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly } $member
         Assert $refused ('The build refuses the ' + $member + ' test hook')
     }
+    $bundle = Join-Path $work 'bundle'
+    [IO.Directory]::CreateDirectory($bundle) | Out-Null
+    $files = @('Optimizer.Host.exe', 'Optimizer.Host.dll', 'Optimizer.Host.runtimeconfig.json', 'Optimizer.Host.deps.json', 'Optimizer.Core.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'System.Private.CoreLib.dll')
+    foreach ($file in $files) { [IO.File]::WriteAllText((Join-Path $bundle $file), $file) }
+    Write-ReleaseFileManifest $bundle 'Optimizer.Host'
+    $lines = @([IO.File]::ReadAllLines((Join-Path $bundle 'release-files.sha256')))
+    Assert ($lines.Count -eq 9 -and @(for ($index = 0; $index -lt 9; $index++) { if ($lines[$index] -cne ((Get-FileHash -LiteralPath (Join-Path $bundle $files[$index]) -Algorithm SHA256).Hash + ' ' + $files[$index])) { $index } }).Count -eq 0) 'The release file list names the nine files that decide what runs, each with its SHA-256'
+    Remove-Item -LiteralPath (Join-Path $bundle 'hostpolicy.dll')
+    Assert (Refuses { Write-ReleaseFileManifest $bundle 'Optimizer.Host' } 'hostpolicy\.dll') 'The build refuses to write a release file list when a bundle file is missing'
     $unlisted = Join-Path $stage 'backend\scripts\Get-ProcessPolicyAuditHistory.ps1'
     [IO.File]::WriteAllText($unlisted, '# unlisted')
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'does not list') 'The build refuses a staged script that the release list does not name' } finally { Remove-Item -LiteralPath $unlisted -Force }

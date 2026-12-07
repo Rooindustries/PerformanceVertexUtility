@@ -242,7 +242,7 @@ function New-RooIndustriesElevatedTaskAction {
     $windows=[Environment]::GetFolderPath('Windows')
     if($null -ne ($problem=Get-RooIndustriesLaunchProblem $windows -Bare:(-not $windows.Contains(' ')))){throw ('Cannot register the elevated task because the Windows folder '+$problem+'.')}
     $launcher=Join-Path $script:RooIndustriesScriptsRoot 'Start-RooIndustriesHelper.cmd'
-    if(-not (Test-Path -LiteralPath $launcher -PathType Leaf)){throw 'App files are missing or damaged. Install the app again.'}
+    if(-not (Test-Path -LiteralPath $launcher -PathType Leaf)){throw 'App files are missing or damaged: Start-RooIndustriesHelper.cmd is missing. Install the app again.'}
     $parts=@($Executable)+@($ArgumentList)
     if($parts.Count -gt 4){throw 'The clean launcher starts a program with at most three arguments.'}
     foreach($part in $parts){if($null -ne ($problem=Get-RooIndustriesLaunchProblem $part)){throw ('Cannot register the elevated task because "'+$part+'" '+$problem+'.')}}

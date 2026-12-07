@@ -460,8 +460,10 @@ public static class RooIndustriesSetupResponseHelper {
 '@ -OutputAssembly $hostExe -OutputType ConsoleApplication
     $runtimeConfig=Join-Path $hostDirectory 'Optimizer.Host.runtimeconfig.json'
     $savedConfig=if(Test-Path -LiteralPath $runtimeConfig){[IO.File]::ReadAllText($runtimeConfig)}else{$null}
-    $bundleStandIns=@(foreach($file in @('Optimizer.Host.dll','Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){$path=Join-Path $hostDirectory $file;if(-not (Test-Path -LiteralPath $path)){[IO.File]::WriteAllBytes($path,[byte[]]@());$path}})
+    $bundleStandIns=@(foreach($file in @('Optimizer.Host.dll','Optimizer.Host.deps.json','Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll','release-files.sha256')){$path=Join-Path $hostDirectory $file;if(-not (Test-Path -LiteralPath $path)){[IO.File]::WriteAllBytes($path,[byte[]]@());$path}})
     [IO.File]::WriteAllText($runtimeConfig,'{"runtimeOptions":{"tfm":"net8.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"8.0.0"}]}}')
+    . (Join-Path (Split-Path (Split-Path (Split-Path $Script -Parent) -Parent) -Parent) 'tools\scripts\Release.Checks.ps1')
+    Write-ReleaseFileManifest $hostDirectory 'Optimizer.Host'
     $completed='{"status":"completed","data":{"hostRunning":false,"state":{"status":"stopped"}}}'
     $hostResponses=@(
         @{name='nonzero-completed';code=3;stderr='';json=$completed;reason='policy-status failed \(exit 3\)'},

@@ -378,7 +378,7 @@ $me=(Get-CurrentUser).sid
 $script:RooIndustriesInstallRoot=$appRootPath
 if($full){
     $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
-    if(Test-Path -LiteralPath $common -PathType Leaf){. $common;$script:SetupCommonLoaded=$true;$script:GovernorDevelopment=Test-RooIndustriesDevelopment;$localAppData=Get-RooIndustriesLocalAppData}else{$script:SchedulerOnly=$true;$localAppData=Get-UserLocalFolder $me;if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}}
+    if(Test-Path -LiteralPath $common -PathType Leaf){. $common;if(-not (Get-Command Test-RooIndustriesDevelopment -ErrorAction SilentlyContinue)){throw 'App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.'};$script:SetupCommonLoaded=$true;$script:GovernorDevelopment=Test-RooIndustriesDevelopment;$localAppData=Get-RooIndustriesLocalAppData}else{$script:SchedulerOnly=$true;$localAppData=Get-UserLocalFolder $me;if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}}
 }else{
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
@@ -618,6 +618,7 @@ function Register-OtherGovernor($Record){
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
+    if(-not (Get-Command Test-RooIndustriesDevelopment -ErrorAction SilentlyContinue)){throw 'App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.'}
     if(-not (Test-RooIndustriesDevelopment)){Assert-RooIndustriesBundledProgram $hostExe}
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest

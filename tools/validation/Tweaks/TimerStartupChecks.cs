@@ -132,7 +132,7 @@ static class TimerStartupChecks
                 {
                     var probeFile = Path.Combine(control, file + ".fixture");
                     File.WriteAllText(probeFile, "reviewed bytes");
-                    var generate = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static)!;
+                    var generate = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static, [typeof(string), typeof(string), typeof(bool), typeof(string)])!;
                     var generated = (string)generate.Invoke(null, [file == "assembly" ? probeFile : Assembly.GetEntryAssembly()!.Location,
                         file == "launcher" ? probeFile : Environment.ProcessPath!, true, control])!;
                     File.WriteAllText(scriptPath, generated, new System.Text.UTF8Encoding(false));
@@ -148,6 +148,24 @@ static class TimerStartupChecks
                         "The pre-launch " + file + " hash check refuses changed bytes without starting a host");
                     File.Delete(probeFile);
                 }
+                var list = Path.Combine(AppContext.BaseDirectory, RooIndustries.Optimizer.RuntimeEnvironment.ReleaseFiles);
+                var kept = File.ReadAllLines(list);
+                try
+                {
+                    File.WriteAllLines(list, kept.Select(line => line.EndsWith(" System.Private.CoreLib.dll", StringComparison.Ordinal) ? new string('0', 64) + " System.Private.CoreLib.dll" : line));
+                    var release = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static, [typeof(string), typeof(string), typeof(bool), typeof(string), typeof(bool)])!;
+                    File.WriteAllText(scriptPath, (string)release.Invoke(null, [Assembly.GetEntryAssembly()!.Location, Environment.ProcessPath!, true, control, true])!, new System.Text.UTF8Encoding(false));
+                    OperationFiles.Write(receiptPath, receipt with { ScriptHash = OperationFiles.HashFile(scriptPath) });
+                    TraceStartupScript(control);
+                    Run(task);
+                    var completed = Finished(task, 20);
+                    var processes = Residents(control);
+                    scriptExit = DiagnosticText(Path.Combine(control, "startup-exit.txt")).Trim();
+                    OperationFiles.Write(Path.Combine(evidence, "release-files.json"), new { completed, lastTaskResult = (int)task.LastTaskResult, scriptExit, residents = processes });
+                    check(completed && scriptExit == "1" && processes.Length == 0 && !store.Read(timer).Value.GetBoolean(),
+                        "The release startup script refuses a bundle file that differs from its release file list without starting a host");
+                }
+                finally { File.WriteAllLines(list, kept); }
             }
             finally { File.WriteAllBytes(scriptPath, script); OperationFiles.Write(receiptPath, receipt); }
             Marshal.FinalReleaseComObject(registered); registered = null;

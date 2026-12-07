@@ -32,11 +32,16 @@ $fixtureProgram=Join-Path $OutDir 'FixtureProgram.cs'
 [IO.File]::WriteAllText($fixtureProgram,$program,[Text.UTF8Encoding]::new($false))
 & $dotnet publish (Join-Path $Source 'tools\validation\Release\ReleaseHostFixture\ReleaseHostFixture.csproj') -c Release -r win-x64 --self-contained true -p:RooIndustriesRelease=true -p:EnableWindowsTargeting=true ('-p:FixtureProgram='+$fixtureProgram) -o $hostFolder
 if($LASTEXITCODE -ne 0){throw 'The release Host fixture build failed.'}
+. (Join-Path $Source 'tools\scripts\Release.Checks.ps1')
+Write-ReleaseFileManifest $hostFolder 'Optimizer.Host'
+foreach($name in @('RooIndustries.OptimizationSuite.App.dll','RooIndustries.OptimizationSuite.App.deps.json','Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){[IO.File]::WriteAllText((Join-Path (Split-Path $ui) $name),'stand-in')}
+[IO.File]::WriteAllText((Join-Path (Split-Path $ui) 'RooIndustries.OptimizationSuite.App.runtimeconfig.json'),'{"runtimeOptions":{"tfm":"net8.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"8.0.0"}]}}')
+Write-ReleaseFileManifest (Split-Path $ui) 'RooIndustries.OptimizationSuite.App'
 $local=Join-Path $OutDir 'local'
 New-Item -ItemType Directory -Path $local|Out-Null
 [IO.File]::WriteAllText((Join-Path $OutDir 'fixture-owner.txt'),[Guid]::NewGuid().ToString('N'))
 [IO.File]::WriteAllText((Join-Path $hostFolder 'release-host-fixture.json'),(@{work=$OutDir;local=$local}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-foreach($mode in @('present','writable','linked','missing')){
+foreach($mode in @('present','writable','linked','damaged','missing')){
     $originalAcl=$null
     if($mode -eq 'writable'){
         $originalAcl=Get-Acl -LiteralPath $ui;$changed=Get-Acl -LiteralPath $ui
@@ -47,6 +52,7 @@ foreach($mode in @('present','writable','linked','missing')){
         Move-Item -LiteralPath $ui -Destination ($ui+'.held')
         New-Item -ItemType SymbolicLink -Path $ui -Target ($ui+'.held')|Out-Null
     }
+    if($mode -eq 'damaged'){[IO.File]::AppendAllText((Join-Path (Split-Path $ui) 'coreclr.dll'),'x')}
     if($mode -eq 'missing'){Move-Item -LiteralPath $ui -Destination ($ui+'.held')}
     $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $hostFolder 'Optimizer.Host.exe'),'tweak-status -')
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true
@@ -64,13 +70,14 @@ foreach($mode in @('present','writable','linked','missing')){
             $row=@($rows|Where-Object {$_.id -ceq $id})
             $ok=$child.ExitCode -eq 0 -and $response.status -ceq 'completed' -and $row.Count -eq 1
             if($mode -eq 'present'){$ok=$ok -and $null -eq $row[0].error -and $row[0].supported -eq $true}
-            else {$ok=$ok -and [string]$row[0].error -match '(desktop app|missing|damaged|install|protected)'}
+            else {$ok=$ok -and [string]$row[0].error -match $(if($mode -eq 'damaged'){'coreclr\.dll does not match'}else{'(desktop app|missing|damaged|install|protected)'})}
             Check $ok ('Release ownership setting '+$id+' is '+$(if($mode -eq 'present'){'readable in its installed layout'}else{'refused when the app executable is '+$mode})) $(if($row.Count -eq 1){[string]$row[0].error}else{'No matching setting: '+[string]$response.error.message})
         }
         $rows|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir ($mode+'-settings.json')) -Encoding UTF8
     } finally {
         $child.Dispose()
         if($originalAcl){Set-Acl -LiteralPath $ui -AclObject $originalAcl}
+        if($mode -eq 'damaged'){[IO.File]::WriteAllText((Join-Path (Split-Path $ui) 'coreclr.dll'),'stand-in')}
         if($mode -eq 'linked'){
             $link=Get-Item -LiteralPath $ui -Force
             if(-not($link.Attributes -band [IO.FileAttributes]::ReparsePoint) -or [string]$link.Target -cne ($ui+'.held')){throw 'The own fixture link changed; retained.'}

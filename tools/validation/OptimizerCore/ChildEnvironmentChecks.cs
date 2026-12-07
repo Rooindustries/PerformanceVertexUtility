@@ -29,6 +29,7 @@ static class ChildEnvironmentChecks
             case "host-script": HostScript(check, mode, Required()); break;
             case "host-watcher": Watcher(check, mode, Required(), false); break;
             case "session-host-watcher": Watcher(check, mode, Required(), true); break;
+            case "child-launch": ChildLaunch(check, Required()); break;
             default: throw new ArgumentException("Unknown child-environment scenario " + scenario);
         }
     }
@@ -464,6 +465,58 @@ static class ChildEnvironmentChecks
         }
         finally { Directory.Delete(root, true); File.Delete(marker); }
         check(!Directory.Exists(root), "The Host script scenario leaves no files behind");
+    }
+
+    static void ChildLaunch(Action<bool, string> check, string builds)
+    {
+        foreach (var (build, refuses) in new[] { ("hooks", true), ("stamped", false) })
+        {
+            var binaries = Path.Combine(builds, build);
+            var deps = Path.Combine(binaries, "Optimizer.Host.deps.json");
+            var before = OperationFiles.HashFile(deps);
+            var root = Temporary("child-launch");
+            var operations = Path.Combine(root, "operations");
+            Process? launcher = null;
+            Directory.CreateDirectory(root);
+            try
+            {
+                OperationsFolder.Secure(operations);
+                OperationsFolder.Ensure(operations);
+                var session = Path.Combine(operations, "session-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(session);
+                var game = Path.Combine(root, "EnvGame.exe");
+                File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "whoami.exe"), game);
+                var probe = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+                probe.ArgumentList.Add("--probe");
+                launcher = Process.Start(probe)!;
+                var previewPath = Path.Combine(operations, "preview.json");
+                OperationFiles.Write(previewPath, new ProtectedSessions(_ => false).Preview(launcher.Id, game, new() { ["priorityBoost"] = JsonSerializer.SerializeToElement(true) }, true));
+                var requestPath = Path.Combine(operations, "request.json");
+                OperationFiles.Write(requestPath, new Dictionary<string, object?> { ["schemaVersion"] = 1, ["repoRoot"] = ChildEnv.RepoRoot(), ["sessionRoot"] = session, ["confirm"] = true, ["previewPath"] = previewPath, ["reviewHash"] = OperationFiles.HashFile(previewPath), ["childLaunchFault"] = "Optimizer.Host.deps.json" });
+                var start = new ProcessStartInfo(Path.Combine(binaries, "Optimizer.Host.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                ForRelease(start);
+                start.ArgumentList.Add("protected-session-run"); start.ArgumentList.Add(requestPath);
+                using var runner = RooIndustriesJobChild.Start(start);
+                var watchPath = Path.Combine(session, "watch.json");
+                for (var waited = Stopwatch.StartNew(); !File.Exists(watchPath) && waited.Elapsed < TimeSpan.FromSeconds(90) && !runner.HasExited; Thread.Sleep(100)) { }
+                var watched = File.Exists(watchPath);
+                launcher.Kill();
+                var ended = runner.WaitForExit(90000);
+                if (!ended) runner.Kill();
+                var output = runner.Output + runner.Error;
+                if (refuses)
+                    check(!watched && ended && output.Contains("Optimizer.Host.deps.json does not match", StringComparison.Ordinal),
+                        "A Host whose bundle changed after its own start check refuses to launch its recovery watcher and names the file: " + output.Trim());
+                else
+                    check(watched && OperationFiles.HashFile(deps) == before,
+                        "A stamped release Host built with test hooks ignores the child-launch hook and starts its watcher: " + output.Trim());
+            }
+            finally
+            {
+                if (launcher is not null) { if (!launcher.HasExited) launcher.Kill(true); launcher.Dispose(); }
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
     }
 
     static void Watcher(Action<bool, string> check, string mode, string binaries, bool sessionHost)

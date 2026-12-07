@@ -103,6 +103,10 @@ public static class RuntimeEnvironment
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return false; }
     }
 
+#if GOVERNOR_TEST_HOOKS
+    public static string? ChildLaunchFault { get; set; }
+#endif
+
     public static (string Executable, string? Assembly) SelfLaunch()
     {
         var assembly = System.Reflection.Assembly.GetEntryAssembly()?.Location;
@@ -110,6 +114,9 @@ public static class RuntimeEnvironment
         if (Release)
         {
             var executable = Path.ChangeExtension(assembly, ".exe");
+#if GOVERNOR_TEST_HOOKS && !ROO_INDUSTRIES_RELEASE
+            if (ChildLaunchFault is { } fault) File.AppendAllText(Path.Combine(Path.GetDirectoryName(executable)!, Path.GetFileName(fault)), " ");
+#endif
             AssertBundled(executable);
             return (executable, null);
         }
@@ -254,11 +261,10 @@ public static class RuntimeEnvironment
         var root = InstallFolder();
         var folder = Path.Combine(root, "app");
         var ui = Path.Combine(folder, "RooIndustries.OptimizationSuite.App.exe");
-        try
-        {
-            if (PolicyRootSecurity.AdministratorOnlyEntry(root, true) && PolicyRootSecurity.AdministratorOnlyEntry(folder, true) && PolicyRootSecurity.AdministratorOnlyEntry(ui, false)) return ui;
-        }
+        var installed = false;
+        try { installed = PolicyRootSecurity.AdministratorOnlyEntry(root, true) && PolicyRootSecurity.AdministratorOnlyEntry(folder, true) && PolicyRootSecurity.AdministratorOnlyEntry(ui, false); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        if (installed) { AssertBundled(ui); return ui; }
         if (!Release && BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_UI_EXE") is { } development && Path.IsPathFullyQualified(development) && development.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(development)) return development;
         throw new InvalidDataException("The ownership-review app is missing, damaged, or outside a protected install folder. Install the app again.");
     }

@@ -18,6 +18,8 @@ $succeeded = $false
 try {
     & $DotNetPath publish (Join-Path $root 'tools\validation\Tweaks\Tweaks.csproj') --configuration Release --runtime win-x64 --self-contained true -p:TimerStartupFixture=true -p:GovernorTestHooks=true -p:UseSharedCompilation=false --output $build 2>&1 | Tee-Object -FilePath (Join-Path $OutRoot 'publish.log')
     if ($LASTEXITCODE -ne 0) { throw 'The timer startup fixture host did not publish.' }
+    . (Join-Path $root 'tools\scripts\Release.Checks.ps1')
+    Write-ReleaseFileManifest $build 'Tweaks'
     $userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     & (Join-Path ([Environment]::SystemDirectory) 'icacls.exe') $build '/grant:r' ('*' + $userSid + ':(OI)(CI)(RX)') '/T' 2>&1 | Tee-Object -FilePath (Join-Path $OutRoot 'host-access.log')
     if ($LASTEXITCODE -ne 0) { throw 'The fixture host could not be made readable by its normal-user task.' }

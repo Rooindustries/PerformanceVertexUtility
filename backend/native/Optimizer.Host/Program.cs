@@ -37,6 +37,7 @@ try
         TestStorage.AllowAppFile(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
     }
     if (request.FixturePath is not null) CustomTweaks.UseCustomSettingsFixture(request.FixturePath);
+    RuntimeEnvironment.ChildLaunchFault = request.ChildLaunchFault;
 #endif
     if (request.Progress == true && action is "data-secure" or "operations-secure" or "policy-secure")
     {
@@ -492,6 +493,9 @@ sealed record HostRequest
     public required int SchemaVersion { get; init; }
     public required string RepoRoot { get; init; }
     public string? FixturePath { get; init; }
+#if GOVERNOR_TEST_HOOKS
+    public string? ChildLaunchFault { get; init; }
+#endif
     public string? CustomSettingsPath { get; init; }
     public string? SelectedFilePath { get; init; }
     public bool? AllowFreshRestorePoint { get; init; }

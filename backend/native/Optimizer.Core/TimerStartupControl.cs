@@ -41,12 +41,13 @@ public static class TimerStartupControl
         try { CallTaskMember(scheduler, "Connect"); return scheduler; }
         catch { Marshal.FinalReleaseComObject(scheduler); throw; }
     }
-    internal static string StartupScript(string assembly, string launcher, bool bundled, string root)
+    internal static string StartupScript(string assembly, string launcher, bool bundled, string root) => StartupScript(assembly, launcher, bundled, root, RuntimeEnvironment.Release);
+    internal static string StartupScript(string assembly, string launcher, bool bundled, string root, bool release)
     {
         Func<string, string> literal = value => value.All(char.IsAscii)
             ? RuntimeEnvironment.PowerShellLiteral(value) : "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(Encoding.UTF8.GetBytes(value)) + "')))";
         var script = Script(assembly, launcher, bundled, root, literal);
-        if (!bundled || !RuntimeEnvironment.Release) return script;
+        if (!bundled || !release) return script;
         var directory = literal(Path.GetDirectoryName(launcher)!);
         var files = string.Join(",", RuntimeEnvironment.BundleFiles(Path.GetFileNameWithoutExtension(launcher)).Select(literal));
         return script.Insert(script.IndexOf('\n') + 1, "$m=@{};foreach($l in Get-Content -LiteralPath (Join-Path " + directory + " " + literal(RuntimeEnvironment.ReleaseFiles) + ")){$h,$f=$l -split ' ',2;$m[$f]=$h}\nforeach($f in @(" + files + ")){if(-not $m.ContainsKey($f) -or (Get-FileHash -LiteralPath (Join-Path " + directory + " $f) -Algorithm SHA256).Hash -ne $m[$f]){throw ('App files are missing or damaged: '+$f+' does not match the installed app. Install the app again.')}}\n");

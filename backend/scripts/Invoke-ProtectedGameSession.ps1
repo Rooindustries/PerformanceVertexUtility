@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference='Stop'
 $dotNetOverride=$DotNetPath
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+if(-not (Get-Command Test-RooIndustriesDevelopment -ErrorAction SilentlyContinue)){throw 'App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.'}
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
 $launch=Get-RooIndustriesHostLaunch $HostDirectory $DotNetPath 'Build-OptimizerHost.ps1 must build the native session helper first.'
@@ -190,7 +191,7 @@ if($task){$taskName=$task.TaskName;$description=$task.Description}
 if($Action -eq 'Start'){
     if(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json')){throw 'This session already has recovery state. Stop/recover it, then create a new preview and session directory.'}
     $workerExe=Join-Path $HostDirectory 'session\RooIndustries.SessionHost.exe'
-    if(-not(Test-Path -LiteralPath $workerExe)){throw 'The app''s background session program is missing, so nothing was changed. Reinstall the app, then try again.'}
+    if(-not(Test-Path -LiteralPath $workerExe)){throw 'The app''s background session program is missing (RooIndustries.SessionHost.exe), so nothing was changed. Reinstall the app, then try again.'}
     if(-not (Test-RooIndustriesDevelopment)){Assert-RooIndustriesBundledProgram $workerExe}
     $requestPath=Join-Path $SessionRoot 'worker-request.json'
     $execute=New-RooIndustriesElevatedTaskAction $workerExe @('run',$requestPath) (Split-Path $workerExe -Parent)

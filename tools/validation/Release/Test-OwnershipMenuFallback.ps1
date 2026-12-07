@@ -86,6 +86,11 @@ try{
  [IO.File]::WriteAllText((Join-Path $privateRoot 'build.log'),$stdout.Result+"`n"+$stderr.Result)
  if($build.ExitCode -ne 0){throw 'Private Host fixture build failed; retained private build.log'}
 }finally{$build.Dispose()}
+. (Join-Path $Source 'tools\scripts\Release.Checks.ps1')
+Write-ReleaseFileManifest $hostFolder 'Optimizer.Host'
+foreach($name in @('RooIndustries.OptimizationSuite.App.dll','RooIndustries.OptimizationSuite.App.deps.json','Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){[IO.File]::WriteAllText((Join-Path (Split-Path $uiExe) $name),'stand-in')}
+[IO.File]::WriteAllText((Join-Path (Split-Path $uiExe) 'RooIndustries.OptimizationSuite.App.runtimeconfig.json'),'{"runtimeOptions":{"tfm":"net8.0","includedFrameworks":[{"name":"Microsoft.NETCore.App","version":"8.0.0"}]}}')
+Write-ReleaseFileManifest (Split-Path $uiExe) 'RooIndustries.OptimizationSuite.App'
 $hostHash=(Get-FileHash -LiteralPath $hostExe -Algorithm SHA256).Hash
 $filesId='windows.13b6c0d8fb231462';$foldersId='windows.c26219e8cf004354';$choice='choice-9bcf07ce29d33486';$expected='"'+$uiExe+'" --ownership-review "%1"'
 try{
