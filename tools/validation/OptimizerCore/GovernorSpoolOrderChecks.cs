@@ -85,9 +85,9 @@ static class GovernorSpoolOrderChecks
             Plant(rotating, "aaaaaaaa.r", Spooled(8));
             Plant(rotating, "bbbbbbbb.r", Spooled(9));
             GovernorLog.Write(rotating, Native);
-            var archive = File.ReadAllLines(log + ".1");
+            var archive = File.Exists(log + ".1") ? File.ReadAllLines(log + ".1") : [];
             var current = File.ReadAllLines(log);
-            check(archive[^1] == Spooled(8) && archive[^2][29..] == NativeText && current is [var only] && only == Spooled(9) && Waiting(rotating) == 0,
+            check(archive.Length >= 2 && archive[^1] == Spooled(8) && archive[^2][29..] == NativeText && current is [var only] && only == Spooled(9) && Waiting(rotating) == 0,
                 "The size limit is checked before each spooled append, so the log rotates between two spooled records");
 
             var budget = Fresh(parent, ++index);

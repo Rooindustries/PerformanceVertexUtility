@@ -1,5 +1,7 @@
 #if GOVERNOR_TEST_HOOKS
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using RooIndustries.Optimizer;
 
 static class StartRaceChecks
@@ -22,6 +24,7 @@ static class StartRaceChecks
             foreach (var notes in Notes)
                 foreach (var (schedule, inside) in Schedules(notes.Late, notes.Name == "")) Retry(check, operations, schedule, inside, notes);
             foreach (var holder in Holders) Held(check, operations, holder);
+            Refused(check, data);
         }
         finally { DataRootHarness.Forget(data, operations); DataRootHarness.Delete(data); DataRootHarness.Sweep(id); }
     }
@@ -233,6 +236,30 @@ static class StartRaceChecks
             ProtectedSessions.Steps = null;
             foreach (var name in tasks) if (Schtasks("/Query", "/TN", name) == 0) Schtasks("/Delete", "/TN", name, "/F");
         }
+    }
+
+    static void Refused(Action<bool, string> check, string data)
+    {
+        var open = Path.Combine(data, "refused-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(open, "session");
+        var task = ProtectedSessions.StartTaskName(root);
+        var start = Guid.NewGuid().ToString("N");
+        try
+        {
+            Directory.CreateDirectory(root);
+            Register([task], Path.Combine(root, "worker-request.json"), start);
+            var security = new DirectoryInfo(open).GetAccessControl();
+            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Modify,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            new DirectoryInfo(open).SetAccessControl(security);
+            var before = new ProtectedSessions(_ => false).Status(root).HostRunning;
+            ProtectedSessions.RemoveStartTask(root, start);
+            var kept = Schtasks("/Query", "/TN", task) == 0;
+            var after = new ProtectedSessions(_ => false).Status(root).HostRunning;
+            Console.WriteLine("MEASURE startRefused before=" + before + " task=" + kept + " after=" + after);
+            check(before == true && !kept && after == false, "A failed start in a folder the lease refuses has its sign-in task removed, so Status no longer reports it starting");
+        }
+        finally { if (Schtasks("/Query", "/TN", task) == 0) Schtasks("/Delete", "/TN", task, "/F"); }
     }
 
     static void Locked(string root, Action action, ManualResetEventSlim? blocked = null)
