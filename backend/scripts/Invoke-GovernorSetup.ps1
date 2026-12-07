@@ -5,12 +5,14 @@
     [string]$LogPath='',
     [int]$SetupProcessId=0,
     [string]$HostRoot='',
-    [string]$UninstallData=''
+    [string]$UninstallData='',
+    [ValidatePattern('^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$',Options='None')][string]$FixtureMarkerKey=''
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
 if($StatePath -and $StatePath -notmatch '^([A-Za-z]:|[\\/])'){$StatePath=Join-Path (Get-Location).ProviderPath $StatePath}
 $ProgressPreference='SilentlyContinue'
+$markerKey=if($FixtureMarkerKey){$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$FixtureMarkerKey;$FixtureMarkerKey}else{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'}
 $system=Split-Path (Split-Path $PSHOME -Parent) -Parent
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $schtasks=Join-Path $system 'schtasks.exe'
@@ -297,10 +299,10 @@ function Get-UserLocalFolder([string]$Sid){
 function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
     if($full -and $script:SetupCommonLoaded){
-        $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+        $key=Get-Item -LiteralPath ('HKLM:\'+$markerKey) -ErrorAction SilentlyContinue
         return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq $Sid
     }
-    $marker=Get-RawRegistryValue 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
+    $marker=Get-RawRegistryValue ('HKLM\'+$markerKey) ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
     return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
 }
 

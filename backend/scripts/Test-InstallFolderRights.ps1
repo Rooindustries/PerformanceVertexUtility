@@ -58,8 +58,13 @@ function New-Marker([string]$Name){
     return $path
 }
 function Ran([string]$Marker){if(Test-Path -LiteralPath ($Marker+'.txt')){[IO.File]::ReadAllText($Marker+'.txt')}else{''}}
-function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$SuspendFails,[string]$HostFrom=$hostDir){
+function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$SuspendFails,[string]$HostFrom=$hostDir,[string]$MarkerKey='',[string]$Scheduler=''){
     $stage=Join-Path $work ('stage-'+$Version)
+    if($MarkerKey -and -not (Test-Path -LiteralPath $hookHost)){
+        & dotnet.exe publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o $hookHost -p:UseSharedCompilation=false -p:GovernorTestHooks=true|Out-Host
+        if($LASTEXITCODE -ne 0){throw 'The native helper with test hooks did not build'}
+    }
+    if($MarkerKey){$HostFrom=$hookHost}
     foreach($file in 'backend\scripts\BrandCompatibility.Common.ps1','backend\scripts\Start-RooIndustriesHelper.cmd','backend\native\ProcessOutput\RooIndustriesProcessStop.cs','assets\brand\roo-industries\favicon.ico'){
         New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $stage $file) -Parent)|Out-Null
         Copy-Item -LiteralPath (Join-Path $From $file) -Destination (Join-Path $stage $file)
@@ -74,10 +79,22 @@ function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$Suspend
     else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`n"+$(if($SuspendFails){"if(`$Action -eq 'Suspend'){exit 1}`r`n"})+"if(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
     [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
     $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
-    $arguments=@('/Q',('/DAppVersion='+$Version),('/DAppNumericVersion='+$Version+'.0'),('/DGovernorSetupHash='+(& $hash 'backend\scripts\Invoke-GovernorSetup.ps1')),('/DGovernorSetupCommonHash='+(& $hash 'backend\scripts\BrandCompatibility.Common.ps1')),('/DProcessStopHash='+(& $hash 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName=setup-'+$Version),(Join-Path $From 'tools\release\RooIndustries.OptimizationSuite.iss'))
+    $arguments=@('/Q',('/DAppVersion='+$Version),('/DAppNumericVersion='+$Version+'.0'),('/DGovernorSetupHash='+(& $hash 'backend\scripts\Invoke-GovernorSetup.ps1')),('/DGovernorSetupCommonHash='+(& $hash 'backend\scripts\BrandCompatibility.Common.ps1')),('/DProcessStopHash='+(& $hash 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName=setup-'+$Version))+@(if($MarkerKey){'/DFixtureMarkerKey='+$MarkerKey})+@(if($Scheduler){'/DTaskScheduler='+$Scheduler})+@(Join-Path $From 'tools\release\RooIndustries.OptimizationSuite.iss')
     $text=(& $iscc @arguments 2>&1|Out-String)
     if($LASTEXITCODE -ne 0){throw ('Setup '+$Version+' did not compile: '+$text)}
     return Join-Path $work ('setup-'+$Version+'.exe')
+}
+function New-MarkerKey {
+    $key='Software\RooIndustriesInstallFixture-'+[Guid]::NewGuid().ToString('N')
+    $script:keys+=$key
+    New-Item -Path ('HKLM:\'+$key)|Out-Null
+    return $key
+}
+function New-Scheduler {
+    $path=Join-Path $work 'scheduler\schtasks.exe'
+    New-Item -ItemType Directory -Force -Path (Split-Path $path -Parent)|Out-Null
+    Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class RooIndustriesScheduler { public static int Main(string[] args) { string line = string.Join(" ", System.Array.ConvertAll(args, a => a.Contains(" ") ? "\"" + a + "\"" : a)); string rule = @"'+$path+'.fail"; if (System.IO.File.Exists(rule) && line.StartsWith(System.IO.File.ReadAllText(rule), System.StringComparison.Ordinal)) return 1; var start = new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(System.Environment.SystemDirectory, "schtasks.exe"), line) { UseShellExecute = false }; using (var child = System.Diagnostics.Process.Start(start)) { child.WaitForExit(); return child.ExitCode; } } }')
+    return $path
 }
 function Install([string]$Setup,[string]$App,[string]$Label){
     $log=Join-Path $work ($Label+'.log')
@@ -215,11 +232,14 @@ $errors=[Collections.Generic.List[object]]::new()
 $script:tasks=@()
 $script:held=@()
 $script:vhd=''
-$script:marker=''
-$markers='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+$script:keys=@()
+$shared='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+$watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
+$recover={if(Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue){Start-ScheduledTask -TaskName $watchdog;$deadline=[DateTime]::UtcNow.AddSeconds(60);do {Start-Sleep -Seconds 1}while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue).State -eq 'Running' -and [DateTime]::UtcNow -lt $deadline)}}
 try {
     New-Item -ItemType Directory -Path $work|Out-Null
     $hostDir=Join-Path $work 'host'
+    $hookHost=Join-Path $work 'hook-host'
     & dotnet.exe publish (Join-Path $Source 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o $hostDir -p:UseSharedCompilation=false|Out-Host
     if($LASTEXITCODE -ne 0){throw 'The native helper did not build'}
     $hostExe=Join-Path $hostDir 'Optimizer.Host.exe'
@@ -393,6 +413,41 @@ try {
     Check ($text -like ('*Uninstall ran nothing from '+$busy+' because it is not protected ('+$busy+' or a file in it is open for writing by another program)*') -and (Test-Path -LiteralPath (Join-Path $busy 'payload.txt'))) 'Uninstall refuses while another program holds a file in the folder open for writing' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*overnor*'}) -join ' ')
     }
 
+    Section 'scheduler' {
+    $scheduler=New-Scheduler
+    $failing=Stage $Source '0.10.5' -Scheduler $scheduler
+    $group=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Performance Vertex Utility'
+    $entry='HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
+    foreach($case in @(@('list','/Query','cannot list the tasks'),@('delete','/Delete /TN "\Roo Industries Protected Session ','cannot delete one task'))){
+        $app=Join-Path $parent ('scheduler-'+$case[0])
+        $run=Install $failing $app ('scheduler-'+$case[0]+'-install')
+        if($run.exit -ne 0){throw ('The install for the scheduler failure failed: '+$run.exit)}
+        $families=Register-Families $app
+        Grant (Join-Path $app 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
+        $had=(Test-Path -LiteralPath $group) -and (Test-Path -LiteralPath $entry)
+        $log=Join-Path $work ('scheduler-'+$case[0]+'.log')
+        [IO.File]::WriteAllText($scheduler+'.fail',$case[1])
+        try {Uninstall $app $log} finally {Remove-Item -LiteralPath ($scheduler+'.fail')}
+        $text=Read-Log $log
+        $left=@(Left $families)
+        $kept=if($case[0] -eq 'list'){$families}else{@($families|Where-Object {$_ -like 'Roo Industries Protected Session *' -or $_ -like 'Other Vendor Updater *'})}
+        $named=if($case[0] -eq 'list'){'any scheduled task of the app, because Task Scheduler could not list them (exit 1)'}else{'the scheduled task '+@($kept|Where-Object {$_ -like 'Roo Industries Protected Session *'})[0]+' (exit 1)'}
+        Check ($text -like ('*The folder stays as it is; these are still there because they could not be removed: '+$named+'. Everything else of the app outside the folder was removed.*') -and $text -notlike '*were removed.*' -and $had -and -not (Test-Path -LiteralPath $group) -and -not (Test-Path -LiteralPath $entry) -and (Test-Path -LiteralPath (Join-Path $app 'unins000.exe')) -and (@($left|Sort-Object) -join '|') -ceq (@($kept|Sort-Object) -join '|')) ('A refused uninstall where Task Scheduler '+$case[2]+' names what was left and removes everything else') (($left -join ', ')+' '+(($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*task*'}) -join ' '))
+    }
+    $governed=Stage $Source '0.10.7' -Governor -Scheduler $scheduler
+    $refused=Join-Path $parent 'scheduler-recovery'
+    Open-Folder $refused
+    $run=Install $oldSetup $refused 'scheduler-recovery-older'
+    if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
+    $task=Register-Governor $refused
+    [void](Plant (Join-Path $refused 'backend\planted.ps1'))
+    [IO.File]::WriteAllText($scheduler+'.fail','/Query')
+    try {$run=Install $governed $refused 'scheduler-recovery-upgrade'} finally {Remove-Item -LiteralPath ($scheduler+'.fail')}
+    & $recover
+    Check ($run.exit -ne 0 -and $run.log -like '*Setup removed its Governor recovery task*' -and -not (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'A refused upgrade removes the recovery task even when Task Scheduler cannot list the tasks' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $task).State+' '+(Governor-Lines $run))
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    }
+
     Section 'exfat' {
     $script:vhd=Join-Path $work 'exfat.vhdx'
     $letter=@(68..90|ForEach-Object {[string][char]$_+':'}|Where-Object {-not (Test-Path -LiteralPath ($_+'\'))})[-1]
@@ -478,8 +533,8 @@ try {
     }
 
     Section 'rollback' {
-    $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
-    $recover={if(Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue){Start-ScheduledTask -TaskName $watchdog;$deadline=[DateTime]::UtcNow.AddSeconds(60);do {Start-Sleep -Seconds 1}while((Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue).State -eq 'Running' -and [DateTime]::UtcNow -lt $deadline)}}
+    $markerKey=New-MarkerKey
+    $markedSetup=Stage $Source '0.10.6' -Governor -MarkerKey $markerKey
     $trusted=Join-Path $parent 'trusted'
     $run=Install $govSetup $trusted 'trusted-install'
     if($run.exit -ne 0){throw ('The install for the trusted rollback failed: '+$run.exit)}
@@ -488,20 +543,20 @@ try {
     $otherSid=(Get-LocalUser -Name $user).SID.Value
     $otherRoot=Join-Path $parent 'other-rules'
     New-RooIndustriesProtectedFolder $otherRoot
-    $script:marker=Get-RooIndustriesDataRootMarkerName $otherRoot
-    if(-not (Test-Path -LiteralPath $markers)){New-Item -Path $markers -Force|Out-Null}
-    New-ItemProperty -LiteralPath $markers -Name $script:marker -Value $otherSid -PropertyType String -Force|Out-Null
+    $marker=Get-RooIndustriesDataRootMarkerName $otherRoot
+    New-ItemProperty -LiteralPath ('HKLM:\'+$markerKey) -Name $marker -Value $otherSid -PropertyType String|Out-Null
     $other=Register-Governor $trusted $otherSid $otherRoot
     Remove-Item -LiteralPath (Join-Path $trusted 'backend\scripts\Invoke-ProcessPolicyWorker.ps1')
     Remove-Item -LiteralPath (Join-Path $trusted 'payload.txt');New-Item -ItemType Directory -Path (Join-Path $trusted 'payload.txt')|Out-Null
     $program={(Snapshot (Join-Path $trusted 'backend\scripts'))+(Snapshot (Join-Path $trusted 'backend\bin\optimizer'))}
     $kept=& $program
-    $run=Install $govSetup $trusted 'trusted-rollback'
+    $run=Install $markedSetup $trusted 'trusted-rollback'
     $now=@(Wait-Worker $trusted $old)
     Check ($run.exit -ne 0 -and $run.log -like '*Governor Resume finished with exit code 0*' -and (Get-ScheduledTask -TaskName $governor.task).State -ne 'Disabled' -and $now.Count -eq 1 -and (& $program) -ceq $kept -and @((Get-ScheduledTask -TaskName $governor.task).Actions)[0].Arguments -like ('*"'+$trusted+'\backend\scripts\Start-RooIndustriesHelper.cmd"*')) 'A failed upgrade of a protected install starts the governor again through the worker setup brought' ([string]$run.exit+' '+(Get-ScheduledTask -TaskName $governor.task).State+' '+$now.Count+' '+(Governor-Lines $run))
     $launcher=Join-Path $trusted 'backend\scripts\Start-RooIndustriesHelper.cmd'
     $action=[string]@((Get-ScheduledTask -TaskName $other).Actions)[0].Arguments
     Check ($run.log -like ('*Registered the governor of Windows user '+$otherSid+' again*') -and $action -like ('*"'+$launcher+'"*') -and (Test-Path -LiteralPath $launcher -PathType Leaf)) 'A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher' ($action+' '+(Governor-Lines $run))
+    Check ($null -eq (Get-Item -LiteralPath $shared -ErrorAction SilentlyContinue|ForEach-Object {$_.GetValue($marker)})) 'The rollback case keeps the marker of the other Windows user in its own fixture key and leaves the shared marker key alone'
     Unregister-ScheduledTask -TaskName $other -Confirm:$false
     Unregister-ScheduledTask -TaskName $governor.task -Confirm:$false
     foreach($worker in $now){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
@@ -540,7 +595,7 @@ try {
 } finally {
     foreach($held in $script:held){try {if(-not $held.HasExited){$held.Kill()}} catch {$errors.Add($_)}}
     foreach($task in @($script:tasks)+'RooIndustriesOptimizationSuite.GovernorSetupWatchdog'){try {if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}} catch {$errors.Add($_)}}
-    if($script:marker){try {Remove-ItemProperty -LiteralPath $markers -Name $script:marker -ErrorAction SilentlyContinue} catch {$errors.Add($_)}}
+    foreach($key in $script:keys){try {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)} catch {$errors.Add($_)}}
     foreach($worker in @(Workers ($parent+'\'))){Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue}
     if($script:vhd -and (Test-Path -LiteralPath $script:vhd)){try {[IO.File]::WriteAllText((Join-Path $work 'detach.txt'),('select vdisk file="'+$script:vhd+'"'+"`r`ndetach vdisk`r`n"));& diskpart.exe /s (Join-Path $work 'detach.txt')|Out-Null} catch {$errors.Add($_)}}
     foreach($app in @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue)){try {Uninstall $app.FullName} catch {$errors.Add($_)}}
@@ -548,6 +603,6 @@ try {
     foreach($folder in $parent,$parity,$work,(Join-Path $env:LOCALAPPDATA ('roo-industries-rules-'+$id))){try {if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}} catch {$errors.Add($_)}}
 }
 if($errors.Count){throw $errors[0]}
-Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work)) 'The test removes its standard user, installs and folders'
+Check (-not (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $parent) -and -not (Test-Path -LiteralPath $parity) -and -not (Test-Path -LiteralPath $work) -and -not @($script:keys|Where-Object {Test-Path -LiteralPath ('HKLM:\'+$_)}).Count) 'The test removes its standard user, installs, folders and fixture keys'
 if($script:Failed -gt 0){throw ($script:Failed.ToString()+' install folder checks failed')}
 exit 0

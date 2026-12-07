@@ -11,6 +11,15 @@
   #error Build the installer with tools\scripts\Build-Release.ps1
 #endif
 
+#ifndef TaskScheduler
+  #define TaskScheduler "{sys}\schtasks.exe"
+#endif
+#ifdef FixtureMarkerKey
+  #define FixtureArgument " -FixtureMarkerKey " + FixtureMarkerKey
+#else
+  #define FixtureArgument ""
+#endif
+
 #define AppName "Performance Vertex Utility"
 #define AppExe "RooIndustries.OptimizationSuite.App.exe"
 #define TaskFamilies "RooIndustriesOptimizationSuite.ProcessRules.|RooOptimizationSuite.ProcessRules.|RooIndustriesOptimizationSuite.GovernorSetupWatchdog|Performance Vertex Utility Saved Launch Settings |Roo Industries Protected Session |Roo Protected Session |RooIndustries.Timer."
@@ -291,16 +300,46 @@ begin
     Log('Setup could not drop the old records in ' + State + '.');
 end;
 
+function ListRootTasks(var Names: TArrayOfString; var Code: Integer): Boolean;
+var
+  Index: Integer;
+  Listing, Name: String;
+  Rows: TArrayOfString;
+begin
+  Listing := ExpandConstant('{tmp}\scheduled-tasks.csv');
+  DeleteFile(Listing);
+  Result := Exec(ExpandConstant('{sys}\cmd.exe'), '/d /c ""' + ExpandConstant('{#TaskScheduler}') + '" /Query /FO CSV /NH > "' + Listing + '""', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not LoadStringsFromFile(Listing, Rows) then
+    Result := False;
+  SetArrayLength(Names, 0);
+  for Index := 0 to GetArrayLength(Rows) - 1 do
+  begin
+    Name := Copy(Rows[Index], 3, Pos('","', Rows[Index]) - 3);
+    if (Copy(Rows[Index], 1, 2) = '"\') and (Name <> '') and (Pos('\', Name) = 0) then
+    begin
+      SetArrayLength(Names, GetArrayLength(Names) + 1);
+      Names[GetArrayLength(Names) - 1] := Name;
+    end;
+  end;
+end;
+
 procedure DisarmRecovery;
 var
-  Code: Integer;
+  Code, Index: Integer;
   Task: String;
+  Names: TArrayOfString;
 begin
   Task := ' /TN "\RooIndustriesOptimizationSuite.GovernorSetupWatchdog"';
-  if not Exec(ExpandConstant('{sys}\schtasks.exe'), '/Query' + Task, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    exit;
-  Exec(ExpandConstant('{sys}\schtasks.exe'), '/End' + Task, '', SW_HIDE, ewWaitUntilTerminated, Code);
-  if Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete' + Task + ' /F', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+  if ListRootTasks(Names, Code) then
+  begin
+    Index := GetArrayLength(Names) - 1;
+    while (Index >= 0) and (CompareText(Names[Index], 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog') <> 0) do
+      Index := Index - 1;
+    if Index < 0 then
+      exit;
+  end;
+  Exec(ExpandConstant('{#TaskScheduler}'), '/End' + Task, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Exec(ExpandConstant('{#TaskScheduler}'), '/Delete' + Task + ' /F', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
     Log('Setup removed its Governor recovery task, so nothing turns the old Governor back on.')
   else
     Log('Setup could not remove its Governor recovery task (exit ' + IntToStr(Code) + '). Delete RooIndustriesOptimizationSuite.GovernorSetupWatchdog in Task Scheduler.');
@@ -370,7 +409,7 @@ begin
   try
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
-      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) + HostArgument,
+      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) + HostArgument + '{#FixtureArgument}',
       SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
@@ -569,38 +608,50 @@ begin
   end;
 end;
 
-procedure RemoveOutsideFolder;
+procedure AddLeft(var Left: String; const Item: String);
+begin
+  if Left <> '' then
+    Left := Left + ', ';
+  Left := Left + Item;
+end;
+
+procedure RemoveShortcut(const Path: String; var Left: String);
+begin
+  if not DeleteFile(Path) and FileExists(Path) then
+    AddLeft(Left, 'the shortcut ' + Path);
+end;
+
+function RemoveOutsideFolder: String;
 var
   Code, Index: Integer;
-  Listing, Name: String;
-  Rows: TArrayOfString;
+  Names: TArrayOfString;
 begin
-  Listing := ExpandConstant('{tmp}\scheduled-tasks.csv');
-  Exec(ExpandConstant('{sys}\cmd.exe'), '/d /c ""' + ExpandConstant('{sys}\schtasks.exe') + '" /Query /FO CSV /NH > "' + Listing + '""', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  if (Code <> 0) or not LoadStringsFromFile(Listing, Rows) then
-    Log('Task Scheduler could not list the scheduled tasks (exit ' + IntToStr(Code) + ').');
-  for Index := 0 to GetArrayLength(Rows) - 1 do
-  begin
-    Name := Copy(Rows[Index], 3, Pos('","', Rows[Index]) - 3);
-    if (Copy(Rows[Index], 1, 2) <> '"\') or (Name = '') or (Pos('\', Name) > 0) or not IsProductTask(Name) then
-      continue;
-    Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "\' + Name + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-    if Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "\' + Name + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
-      Log('Removed the scheduled task ' + Name + '.');
-  end;
-  DeleteFile(ExpandConstant('{group}\{#AppName}.lnk'));
-  DeleteFile(ExpandConstant('{group}\Beta tester guide.lnk'));
-  DeleteFile(ExpandConstant('{group}\Uninstall {#AppName}.lnk'));
+  Result := '';
+  if not ListRootTasks(Names, Code) then
+    AddLeft(Result, 'any scheduled task of the app, because Task Scheduler could not list them (exit ' + IntToStr(Code) + ')');
+  for Index := 0 to GetArrayLength(Names) - 1 do
+    if IsProductTask(Names[Index]) then
+    begin
+      Exec(ExpandConstant('{#TaskScheduler}'), '/End /TN "\' + Names[Index] + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+      if Exec(ExpandConstant('{#TaskScheduler}'), '/Delete /TN "\' + Names[Index] + '" /F', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+        Log('Removed the scheduled task ' + Names[Index] + '.')
+      else
+        AddLeft(Result, 'the scheduled task ' + Names[Index] + ' (exit ' + IntToStr(Code) + ')');
+    end;
+  RemoveShortcut(ExpandConstant('{group}\{#AppName}.lnk'), Result);
+  RemoveShortcut(ExpandConstant('{group}\Beta tester guide.lnk'), Result);
+  RemoveShortcut(ExpandConstant('{group}\Uninstall {#AppName}.lnk'), Result);
+  RemoveShortcut(ExpandConstant('{autodesktop}\{#AppName}.lnk'), Result);
   RemoveDir(ExpandConstant('{group}'));
-  DeleteFile(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
-  if not RegDeleteKeyIncludingSubkeys(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1') then
-    Log('The uninstall entry could not be removed.');
+  if not RegDeleteKeyIncludingSubkeys(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1') and RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1') then
+    AddLeft(Result, 'the uninstall entry');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Code: DWORD;
   Folder: String;
+  Left: String;
   LogPath: String;
   Output: AnsiString;
   Problem: String;
@@ -614,8 +665,12 @@ begin
     if not (PinInstallFolder and CheckInstallFolder(ExpandConstant('{app}\backend\bin\optimizer\Optimizer.Host.exe'), False, UninstallData, Problem)) then
     begin
       UnpinInstallFolder;
-      RemoveOutsideFolder;
-      Log('Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. The folder stays as it is; the scheduled tasks, shortcuts and uninstall entry were removed.');
+      Left := RemoveOutsideFolder;
+      Problem := 'Uninstall ran nothing from ' + ExpandConstant('{app}') + ' because it is not protected (' + Problem + '), so programs without administrator rights could have changed it. The folder stays as it is; ';
+      if Left = '' then
+        Log(Problem + 'the scheduled tasks, shortcuts and uninstall entry were removed.')
+      else
+        Log(Problem + 'these are still there because they could not be removed: ' + Left + '. Everything else of the app outside the folder was removed.');
       Abort;
     end;
     Code := 1;
