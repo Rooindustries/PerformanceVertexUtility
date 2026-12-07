@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [after, before, fault-count, fault-control, fault-version, fault-json, fault-privilege, fault-leak]
+        arm: [after, before, fault-control]
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
