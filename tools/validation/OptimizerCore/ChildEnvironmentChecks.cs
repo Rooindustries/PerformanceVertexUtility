@@ -554,18 +554,21 @@ static class ChildEnvironmentChecks
                     check(File.Exists(missing) && !File.Exists(temporary), "A development SessionHost still recovers an interrupted request file: exit " + recovered.ExitCode + ", request " + (File.Exists(missing) ? "published" : "absent") + ", temporary " + (File.Exists(temporary) ? "kept" : "gone"));
                 });
             }
-            if (RuntimeEnvironment.Release && !sessionHost)
+            if (RuntimeEnvironment.Release)
             {
-                Case("An installed Host refuses a fixture path or another backend in a session file before it leases the folder", () =>
+                Case("An installed " + kind + " refuses a session file before it leases the folder", () =>
                 {
                     var fixtureStore = Path.Combine(root, "fixture-store.json");
                     var fixtureRequest = Path.Combine(operations, "fixture-request.json");
-                    OperationFiles.Write(fixtureRequest, new { schemaVersion = 1, repoRoot = install, sessionRoot = session, confirm = true, fixturePath = fixtureStore });
+                    if (!sessionHost) OperationFiles.Write(fixtureRequest, new { schemaVersion = 1, repoRoot = install, sessionRoot = session, confirm = true, fixturePath = fixtureStore });
                     using var holder = NativeFiles.OpenDirectory(operations, forDelete: true);
                     var leased = false;
                     try { using (OperationsFolder.Lease(operations)) leased = true; }
                     catch (IOException) { }
                     check(!leased, "Holding the operations folder stops a lease on it");
+                    using (var otherHeld = Start(sessionHost ? "run" : "protected-session-run", otherRequest))
+                        check(otherHeld.ExitCode != 0 && (otherHeld.Output + otherHeld.Error).Contains(otherRoot, StringComparison.Ordinal), "An installed " + kind + " refuses a session file that names another folder before it leases the folder: " + otherHeld.Output.Trim() + otherHeld.Error.Trim());
+                    if (sessionHost) return;
                     using (var fixtureRun = Start("protected-session-run", fixtureRequest))
                         check(fixtureRun.ExitCode != 0 && fixtureRun.Output.Contains("An installed helper does not use test fixture files.", StringComparison.Ordinal) && !File.Exists(fixtureStore), "An installed Host refuses a fixture path in a session file before it leases the folder: " + fixtureRun.Output.Trim() + fixtureRun.Error.Trim());
                     using (var thirdRun = Start("protected-session-run", requestPath, other))
