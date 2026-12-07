@@ -17,7 +17,7 @@ function Core([string]$Name,[string]$Folder='',[string[]]$Build=@()){
     if(-not$Release){& $DotNetPath run --project $core --configuration Release @properties @Build -- @arguments;return}
     $runner=Join-Path $work $(if($Build.Count){'core-hooks'}else{'core'})
     if(-not(Test-Path $runner)){& $DotNetPath publish $core -c Release --self-contained false -o $runner @properties @Build|Out-Null;if($LASTEXITCODE -ne 0){throw 'Validation runner publish failed.'}}
-    & $DotNetPath (Join-Path $runner 'OptimizerCore.dll') @arguments
+    & (Join-Path $runner 'OptimizerCore.exe') @arguments
 }
 function Compile([string]$Source,[string]$Output){
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
