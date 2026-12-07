@@ -486,7 +486,7 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
         while(Test-Path -LiteralPath $pause){if($clock.Elapsed.TotalSeconds -gt 120){throw 'The first log writer did not reach its rotation.'};Start-Sleep -Milliseconds 10}
         $result=Invoke-ClaimsChild $producer @{rulesRoot=$script:claimsRules}
         Core 'governor-log-write' @{message=('2026-12-07T10:00:00.0000000Z '+(& $text 2))} $script:claimsRules|Out-Null
-    } finally {if(Test-Path -LiteralPath $pause){[IO.File]::Delete($pause)}}
+    } finally {[IO.File]::Delete($pause)}
     $firstResult=Wait-ClaimsChild $first
     $read=Core 'governor-log-read' @{} $script:claimsRules
     $lines=@([IO.File]::ReadAllLines($log))
