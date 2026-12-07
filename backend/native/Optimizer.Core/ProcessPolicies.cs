@@ -260,7 +260,11 @@ public sealed class ProcessPolicyStore
 #endif
         using var lease = LockRules();
 #if GOVERNOR_TEST_HOOKS
-        if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LOCKED_PAUSE_MS"), out var held) && held > 0) Thread.Sleep(Math.Min(held, 10000));
+        if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LOCKED_PAUSE_MS"), out var held) && held > 0)
+        {
+            Thread.Sleep(Math.Min(held, 10000));
+            File.WriteAllText(Path.Combine(Root, "locked-pause.released"), "");
+        }
 #endif
         rule = rule with { Revision = Guid.NewGuid().ToString("N") };
         Validate(rule);
