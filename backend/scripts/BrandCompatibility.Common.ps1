@@ -436,17 +436,6 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     throw ('Every temporary name next to ' + $full + ' is taken.')
 }
 
-function Write-RooIndustriesAdministratorFile([string]$Path, [string]$Text) {
-    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
-    $file = New-RooIndustriesTemporaryFile $Path
-    try {
-        $file.Stream.Write($bytes, 0, $bytes.Length); $file.Stream.Flush($true)
-        $output = @(& (Join-Path ([Environment]::SystemDirectory) 'icacls.exe') $file.Name /setowner '*S-1-5-32-544' /q 2>&1)
-        if ($LASTEXITCODE -ne 0) { throw ('The request file could not be given to the Administrators group: ' + ($output -join ' ')) }
-        $file.Publish()
-    } finally { $file.Dispose() }
-}
-
 function Open-RooIndustriesSharedRead([string]$Path) {
     $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
     return [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)

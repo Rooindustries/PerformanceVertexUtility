@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Text;
 using RooIndustries.Optimizer;
 
-var located = false;
 try
 {
 #if GOVERNOR_TEST_HOOKS
@@ -18,10 +17,8 @@ try
     var fromInput = args[1] == "-";
     if (!fromInput && RuntimeEnvironment.Release && action is not ("policy-run" or "protected-session-run" or "protected-session-watch"))
         throw new InvalidDataException("Requests must be passed on standard input.");
-    if (!fromInput) RuntimeEnvironment.RequireProtectedFolder(args[1], action == "policy-run");
-    located = RuntimeEnvironment.Release;
-    using var held = fromInput ? null : RuntimeEnvironment.ReadRequest(args[1]);
-    var request = OperationFiles.Deserialize<HostRequest>(held?.Bytes ?? ReadInput());
+    var requestBytes = fromInput ? ReadInput() : OperationFiles.ReadAllBytes(args[1]);
+    var request = OperationFiles.Deserialize<HostRequest>(requestBytes);
     request = request with { RepoRoot = RuntimeEnvironment.OwnRoot(request.RepoRoot) };
     if (RuntimeEnvironment.Release && request.FixturePath is not null) throw new InvalidDataException("An installed helper does not use test fixture files.");
     if (!fromInput && (action is "rule-save" or "rule-delete" or "policy-pause" or "policy-secure" or "policy-adopt" or "policy-stop" or "operations-secure" or "data-secure" || action == "policy-run" && request.DurationSeconds is not null))
@@ -29,12 +26,11 @@ try
     if (args.Length > 2 && !string.Equals(Path.GetFullPath(request.RepoRoot), Path.GetFullPath(RuntimeEnvironment.OwnRoot(args[2])), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Request repository differs from the selected application backend.");
     if (request.SchemaVersion != 1) throw new InvalidDataException("Unsupported optimizer request version.");
-    if (action == "policy-run" && request.DurationSeconds is null && !string.IsNullOrWhiteSpace(request.PolicyRoot)
-        && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(args[1])), Path.GetFullPath(request.PolicyRoot), StringComparison.OrdinalIgnoreCase))
+    var rulesFolder = action == "policy-run" && request.DurationSeconds is null ? Path.GetDirectoryName(Path.GetFullPath(args[1]))! : null;
+    if (rulesFolder is not null && !string.Equals(rulesFolder, Path.GetFullPath(Require(request.PolicyRoot, "policy root")), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("The governor request must be stored in its protected rules folder.");
     RuntimeEnvironment.Establish();
     using var requestLease = !fromInput && action is "protected-session-run" or "protected-session-watch" ? OperationsFolder.LeaseContaining(args[1]) : null;
-    if (requestLease is not null) held?.Dispose();
 #if GOVERNOR_TEST_HOOKS
     if (TestStorage.DataTree is not null)
     {
@@ -233,11 +229,11 @@ try
             using (var cancellation = new CancellationTokenSource())
             {
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
-                var policyRoot = Path.GetFullPath(Require(request.PolicyRoot, "policy root"));
-                if (request.DurationSeconds is null) ProcessPolicyAdoption.Adopt(policyRoot);
+                var policyRoot = rulesFolder ?? Path.GetFullPath(Require(request.PolicyRoot, "policy root"));
+                if (rulesFolder is not null) ProcessPolicyAdoption.Adopt(policyRoot);
                 data = new ProcessPolicyHost(new(policyRoot), Excluded).Run(cancellation.Token,
                     request.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
-                    () => held?.Dispose());
+                    () => { if (rulesFolder is not null && !OperationFiles.ReadAllBytes(args[1]).AsSpan().SequenceEqual(requestBytes)) throw new InvalidDataException("The governor request changed before its rules folder was locked."); });
             }
             break;
         case "policy-stop":
@@ -348,8 +344,6 @@ try
 catch (Exception error)
 {
     if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = error.GetType().Name, message = error.Message } }, OperationFiles.Json));
-    else if (located && args is [_, var watchRequest, ..] && watchRequest != "-") OperationFiles.WriteNote(watchRequest, "watch-error.json", error);
-    else Console.Error.WriteLine(error.Message);
     Environment.ExitCode = 1;
 }
 
@@ -375,7 +369,7 @@ static void WriteNewTweakPreview(string path, object plan) =>
 static void StartProtectedWatch(string repoRoot, string root, string operationId)
 {
     var path = Path.Combine(root, "watch-request.json");
-    OperationFiles.Write(path, new { schemaVersion = 1, repoRoot, sessionRoot = root, operationId, confirm = true }, RuntimeEnvironment.Release);
+    OperationFiles.Write(path, new { schemaVersion = 1, repoRoot, sessionRoot = root, operationId, confirm = true });
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
     RuntimeEnvironment.Apply(start);
     if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase))

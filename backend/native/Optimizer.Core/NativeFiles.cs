@@ -74,9 +74,6 @@ internal static class NativeFiles
     public static SafeFileHandle OpenFile(string path, bool forDelete = false)
         => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, OpenReparsePoint | NoRecallAnonymous);
 
-    public static SafeFileHandle OpenRequest(string path)
-        => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize, 0x1, OpenReparsePoint | NoRecallAnonymous);
-
     public static SafeFileHandle OpenEntry(string path, bool forDelete)
         => Open(path, ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);
 
@@ -289,10 +286,10 @@ internal static class NativeFiles
         path = path.Replace('/', '\\');
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\??\", StringComparison.Ordinal)) path = path[4..];
         if (path.Contains('\0')) return (PathWalk.Unknown, null);
-        var (state, root) = LocalRoot(path);
+        var device = path.Length > 44 && path.StartsWith("Volume{", StringComparison.OrdinalIgnoreCase) && path[44] == '\\' && Guid.TryParseExact(path[6..44], "B", out _) ? 44 : 2;
+        var (state, root) = LocalRoot(path, device);
         if (root is null) return (state, null);
-        path = Path.GetFullPath(path);
-        return WalkLocal(root, path[3..], ref links, directory);
+        return WalkLocal(root, Path.GetFullPath(@"C:\" + path[(device + 1)..])[3..], ref links, directory);
     }
 
     private static (PathWalk Walk, SafeFileHandle? Handle) WalkLocal(string root, string relative, ref int links, bool directory)
@@ -351,12 +348,12 @@ internal static class NativeFiles
         return (new string(MemoryMarshal.Cast<byte, char>(data.AsSpan(start + offset, count))), flags == 1);
     }
 
-    private static (PathWalk Walk, string? Root) LocalRoot(string path)
+    private static (PathWalk Walk, string? Root) LocalRoot(string path, int name)
     {
         if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return (PathWalk.OffComputer, null);
-        if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\') return (PathWalk.Unknown, null);
+        if (name == 2 && (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\')) return (PathWalk.Unknown, null);
         var device = new StringBuilder(32768);
-        if (QueryDosDevice(path[..2], device, (uint)device.Capacity) == 0) return (PathWalk.Unknown, null);
+        if (QueryDosDevice(path[..name], device, (uint)device.Capacity) == 0) return (PathWalk.Unknown, null);
         var mapping = device.ToString();
         const string local = @"\Device\HarddiskVolume";
         if (!mapping.StartsWith(local, StringComparison.OrdinalIgnoreCase) || mapping.Length == local.Length || !mapping[local.Length..].All(char.IsAsciiDigit)) return (PathWalk.Unknown, null);

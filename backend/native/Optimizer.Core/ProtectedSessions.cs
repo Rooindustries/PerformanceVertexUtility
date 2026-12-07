@@ -775,8 +775,6 @@ public sealed class ProtectedSessions
                 if (ready.OperationId != state.Preview.OperationId || ready.Host != state.Host) throw new InvalidDataException("Recovery watcher identity mismatch.");
                 if (ready.HoldingJob == holdingJob && Alive(ready.Watcher)) return;
             }
-            var failure = Path.Combine(root, "watch-error.json");
-            if (File.Exists(failure)) throw new InvalidOperationException("The recovery watcher stopped: " + OperationFiles.Read<JsonElement>(failure).GetProperty("error").GetString());
             Thread.Sleep(50);
         }
         throw new TimeoutException("The recovery watcher did not acknowledge the session job.");

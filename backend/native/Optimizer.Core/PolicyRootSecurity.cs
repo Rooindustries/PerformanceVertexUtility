@@ -952,11 +952,6 @@ public static class PolicyRootSecurity
     internal static bool AdministratorOnlyEntry(string path, bool directory)
     {
         using var handle = NativeFiles.OpenEntry(path, false);
-        return AdministratorOnly(handle, path, directory);
-    }
-
-    internal static bool AdministratorOnly(SafeFileHandle handle, string path, bool directory)
-    {
         var info = NativeFiles.Info(handle);
         if (info.IsLink || info.IsDirectory != directory || !NativeFiles.SameFinalPath(NativeFiles.Normalize(NativeFiles.FinalPath(handle) ?? ""), CanonicalPath(path))) return false;
         if (NativeFiles.SecurityDescriptor(handle) is not { } descriptor) return false;

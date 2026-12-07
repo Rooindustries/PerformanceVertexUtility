@@ -27,16 +27,11 @@ function Write-Log([string]$Text){
     Write-Host $line
 }
 
-function Save-SetupFile([string]$Path,[string]$Text,[switch]$Administrators){
-    if(-not (Get-Command New-RooIndustriesTemporaryFile -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text -Administrators:$Administrators;return}
+function Save-SetupFile([string]$Path,[string]$Text){
+    if(-not (Get-Command New-RooIndustriesTemporaryFile -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
     $file=New-RooIndustriesTemporaryFile $Path
-    try {$file.Stream.Write($bytes,0,$bytes.Length);if($Administrators){Set-SetupOwner $file.Name};$file.Publish()} finally {$file.Dispose()}
-}
-
-function Set-SetupOwner([string]$Path){
-    $output=@(& (Join-Path $nativeSystem 'icacls.exe') $Path /setowner '*S-1-5-32-544' /q 2>&1)
-    if($LASTEXITCODE -ne 0){throw ('Setup could not give '+$Path+' to the Administrators group: '+($output -join ' '))}
+    try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
 }
 
 function Test-SetupTemporary($Item,$Created,$Text){
@@ -45,7 +40,7 @@ function Test-SetupTemporary($Item,$Created,$Text){
     return $null -eq $Text -or (@(Get-Content -LiteralPath $Item -Raw -Encoding UTF8) -join '') -ceq $Text
 }
 
-function Save-SetupFileByMove([string]$Path,[string]$Text,[switch]$Administrators){
+function Save-SetupFileByMove([string]$Path,[string]$Text){
     $ErrorActionPreference='Continue'
     $temporary=$null
     for($attempt=0;$attempt -lt 16 -and -not $temporary;$attempt++){
@@ -62,7 +57,6 @@ function Save-SetupFileByMove([string]$Path,[string]$Text,[switch]$Administrator
     catch {if(Test-SetupTemporary $item $created $null){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue};throw}
     $written=$Text+"`r`n"
     if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
-    if($Administrators){Set-SetupOwner $temporary}
     $env:RooIndustriesSetupMove='move /y "'+$temporary+'" "'+$Path+'"'
     try {$output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /v:off /c '%RooIndustriesSetupMove%' 2>&1)}
     finally {Remove-Item Env:RooIndustriesSetupMove -ErrorAction SilentlyContinue}
@@ -602,7 +596,7 @@ function Stop-Governor($Task){
 function Register-OtherGovernor($Record){
     $request=Join-Path $Record.policyRoot 'worker-request.json'
     Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
-    Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json) -Administrators
+    Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
