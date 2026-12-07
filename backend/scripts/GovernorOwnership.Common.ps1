@@ -57,7 +57,10 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
             $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
             try {
                 if($stream.Length -gt 262144){
-                    try {[IO.File]::Delete($path+'.1');[IO.File]::Move($path,$path+'.1');continue} catch {}
+                    try {
+                        if(-not ('RooIndustriesGovernorLogFile' -as [type])){Add-Type -TypeDefinition 'public static class RooIndustriesGovernorLogFile { [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)] public static extern bool MoveFileEx(string from, string to, int flags); }'}
+                        if([RooIndustriesGovernorLogFile]::MoveFileEx($path,$path+'.1',1)){continue}
+                    } catch {}
                 }
                 $lead=''
                 if($stream.Length -gt 0){$stream.Position=$stream.Length-1;if($stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
