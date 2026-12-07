@@ -165,13 +165,13 @@ function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$Sid,$Rights,$Inherit,'None',$Type))
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
-function Parity([string]$Root,[string]$Label,[bool]$Pass,[string]$Held=''){
+function Parity([string]$Root,[string]$Label,[bool]$Pass,[string]$Held='',[bool]$AllowWriters=$false){
     $report=Join-Path $work 'parity.txt'
     Remove-Item -LiteralPath $report -ErrorAction SilentlyContinue
-    & $hostExe --install-folder $Root $report @(if($Held){'--held',$Held})|Out-Null;$code=$LASTEXITCODE
+    & $hostExe --install-folder $Root $report @(if($Held){'--held',$Held}) @(if($AllowWriters){'--allow-writers'})|Out-Null;$code=$LASTEXITCODE
     $text=if(Test-Path -LiteralPath $report){[IO.File]::ReadAllText($report)}else{''}
     $hostProblem=if($code -eq 0 -and $text.StartsWith("pass`n")){''}else{'refused: '+$text}
-    $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root -Held $Held
+    $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root -Held $Held -AllowWriters:$AllowWriters
     Check ([bool]$hostProblem -eq [bool]$scriptProblem -and [bool]$scriptProblem -ne $Pass) ('Both install folder checks '+$(if($Pass){'pass'}else{'refuse'})+' '+$Label) ('host: '+$hostProblem+'; script: '+$scriptProblem)
 }
 function Test-Parity {
@@ -182,6 +182,7 @@ function Test-Parity {
     $path=& $case 'owner';Grant (Join-Path $path 'sub') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit';[void](Plant (Join-Path $path 'sub\planted.txt'))
     $reset=[Security.AccessControl.DirectorySecurity]::new();$reset.SetAccessRuleProtection($false,$true);[IO.DirectoryInfo]::new((Join-Path $path 'sub')).SetAccessControl($reset)
     Parity $path 'a file a standard user owns' $false
+    Parity $path 'a file a standard user owns, for the app''s own readers' $false '' $true
     $path=& $case 'allow';Grant (Join-Path $path 'sub\file.txt') 'S-1-5-32-545' 'Read';Parity $path 'an explicit allow entry' $false
     $path=& $case 'deny';Grant (Join-Path $path 'sub\file.txt') (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'an explicit deny entry' $false
     $path=& $case 'rootdeny';Grant $path (Get-LocalUser -Name $user).SID.Value 'Write' 'Deny';Parity $path 'a deny entry on the folder itself' $false
@@ -196,7 +197,9 @@ function Test-Parity {
     $path=& $case 'hardlink';New-Item -ItemType HardLink -Path (Join-Path $path 'sub\second.txt') -Target (Join-Path $path 'sub\file.txt')|Out-Null;Parity $path 'a file with another hard link' $false
     $path=& $case 'junction';New-Item -ItemType Junction -Path (Join-Path $path 'link') -Target (Join-Path $path 'sub')|Out-Null;Parity $path 'a link inside the folder' $false
     $path=& $case 'open';$stream=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','ReadWrite')
-    try {Parity $path 'a file another program holds open for writing' $false} finally {$stream.Dispose()}
+    try {Parity $path 'a file another program holds open for writing' $false;Parity $path 'a file another program holds open for writing, for the app''s own readers' $true '' $true} finally {$stream.Dispose()}
+    $path=& $case 'busy';$stream=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','None')
+    try {Parity $path 'a file another program holds with no sharing, for the app''s own readers' $true '' $true} finally {$stream.Dispose()}
     $path=& $case 'held';$data=Join-Path $path 'unins000.dat';[IO.File]::WriteAllText($data,'log');$stream=[IO.File]::Open($data,'Open','ReadWrite','None')
     try {
         Parity $path 'a folder whose only file open for writing is the uninstaller log they were given' $true $data

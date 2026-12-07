@@ -990,7 +990,7 @@ public static class PolicyRootSecurity
         if (Problem(path, kind) is { } problem) throw new UnauthorizedAccessException("The " + kind.Label + " could not be protected (" + problem + ").");
     }
 
-    public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened, string? exempt = null)
+    public static string? InstallFolderProblem(string root, string folder, bool protect, out string? opened, string? exempt = null, bool allowWriters = false)
     {
         opened = null;
         root = Normalize(root);
@@ -1046,7 +1046,7 @@ public static class PolicyRootSecurity
                 var presence = NativeFiles.Probe(path);
                 if (presence == NativeFiles.Presence.Missing) return null;
                 if (presence == NativeFiles.Presence.DeletePending) return path + " is being deleted";
-                if (InstallEntryProblem(path, ref descriptor) is { } problem) return problem;
+                if (InstallEntryProblem(path, ref descriptor, allowWriters) is { } problem) return problem;
                 if (!Directory.Exists(path)) return path + " is not a folder";
             }
             var pending = new Stack<(string, byte[])>([(folder, descriptor)]);
@@ -1056,7 +1056,7 @@ public static class PolicyRootSecurity
                 foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
                 {
                     var own = parent;
-                    if (InstallEntryProblem(entry.FullName, ref own, string.Equals(entry.FullName, exempt, StringComparison.OrdinalIgnoreCase)) is { } problem) return problem;
+                    if (InstallEntryProblem(entry.FullName, ref own, allowWriters || string.Equals(entry.FullName, exempt, StringComparison.OrdinalIgnoreCase)) is { } problem) return problem;
                     if (entry is DirectoryInfo) pending.Push((entry.FullName, own));
                 }
             }

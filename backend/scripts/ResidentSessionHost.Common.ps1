@@ -326,7 +326,7 @@ function Get-RooIndustriesGovernorMeasurement {
 function Get-RooIndustriesBackendStateEntryCount {
     param([string]$RepositoryRoot)
     $stateRoot = Join-Path $RepositoryRoot 'backend\state'
-    Assert-RooIndustriesInstallFolder $RepositoryRoot $stateRoot
+    Assert-RooIndustriesInstallFolder $RepositoryRoot $stateRoot -AllowWriters
     if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
     return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
