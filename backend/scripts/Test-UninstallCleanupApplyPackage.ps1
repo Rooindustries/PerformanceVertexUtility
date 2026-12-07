@@ -318,6 +318,8 @@ try {
     $manifestHash=(Get-FileHash $a.CleanupManifestPath).Hash
     $onManifest=Read-Result (& $applyScript -OfficialPreviewPath $a.OfficialPreviewPath -CleanupManifestPath $a.CleanupManifestPath -DataRoot $dataRoot -OutputPath $a.CleanupManifestPath)
     Assert (@($onManifest.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $a.CleanupManifestPath).Hash -eq $manifestHash) 'A cleanup preview given its approved deletion manifest as its destination refuses and keeps it byte for byte'
+    $keptManifest=Read-Result (& $applyScript @a)
+    Assert ($keptManifest.status -eq 'success' -and -not $keptManifest.dryRun -and $keptManifest.summary.deletedCount -eq 2 -and $keptManifest.summary.restoreReady) 'Apply accepts the deletion manifest that refused preview kept'
     $vanished=New-Case 'targets-disappeared'; $vanishedArgs=$vanished.args
     $reviewArgs=$vanishedArgs.Clone(); $reviewArgs.ExecutorMode='Preview'; $reviewArgs.ConfirmApply=$false
     $reviewed=Read-Result (& $applyScript @reviewArgs)

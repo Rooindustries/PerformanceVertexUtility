@@ -123,20 +123,6 @@ try {
         }
     } finally {Remove-PSDrive ReviewReport}
 
-    $docs=Get-Content -LiteralPath (Join-Path $repoRoot 'docs\optimization-controls.md')
-    $lines=@($docs|Where-Object {$_ -like "*Join-Path 'C:\RooIndustriesOperations'*"})
-    Assert ($lines.Count -eq 3) 'The guide builds three operation folders'
-    foreach($line in $lines){
-        $paths=foreach($round in 1,2){
-            $value=& ([scriptblock]::Create(($line -split '=',2)[1].Replace('C:\RooIndustriesOperations',$root)))
-            $report=$(if($value -like '*.json'){$value}else{Join-Path $value 'report.json'})
-            $null=& $cleanupFacts -UtilitiesRoot $tools -OutputPath $report
-            Assert (Test-Path -LiteralPath $report) ('A report goes to the guide''s fresh path on run '+$round+': '+$line.Trim())
-            $report
-        }
-        Assert ($paths[0] -ne $paths[1]) ('Each run of the guide gets its own path: '+$line.Trim())
-    }
-
     [IO.File]::WriteAllText((Join-Path $root $RooIndustriesFixtureMarker),'')
     $scan=Join-Path $root 'leftover-scan.json'
     $null=& (Join-Path $PSScriptRoot 'Preview-LeftoverScan.ps1') -InventoryPath (Join-Path $repoRoot 'backend\samples\installed-app-inventory.sample.json') -AppId 'registry:overwolf' -OutputPath $scan

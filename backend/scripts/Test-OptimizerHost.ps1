@@ -193,6 +193,13 @@ if($Scenario -eq 'RequestFiles'){
                 $request.outputPath=Join-Path $caseRoot ('fresh-'+$route.name+'.json')
                 $fresh=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
                 Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $request.outputPath)) ('A release helper writes '+$route.name+' to a fresh path '+$fresh.message)
+                $denied=[IO.Directory]::CreateDirectory((Join-Path $caseRoot ('denied-'+$route.name))).FullName
+                $acl=Get-Acl -LiteralPath $denied
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'CreateFiles','Deny'))
+                Set-Acl -LiteralPath $denied -AclObject $acl
+                $request.outputPath=Join-Path $denied 'report.json'
+                $lost=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
+                Assert ($lost.exit -ne 0 -and $lost.status -eq 'failed' -and $null -ne ($lost.text|ConvertFrom-Json).data -and -not(Test-Path -LiteralPath $request.outputPath)) ('A release helper keeps its computed '+$route.name+' on stdout when the publication fails '+$lost.message)
             }
         } finally {Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue}
     } finally {
