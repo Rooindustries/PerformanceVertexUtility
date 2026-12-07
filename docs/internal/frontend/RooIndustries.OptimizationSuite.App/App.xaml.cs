@@ -119,6 +119,7 @@ public partial class App : Application
             }
         }
         else if (primary is not null) primary.Activated += OnRedirected;
+        if (RooIndustries.Optimizer.RuntimeEnvironment.Release) _ = System.Threading.Tasks.Task.Run(CheckBundles);
 #if ROO_INDUSTRIES_TEST_HOOKS
         AppLog.Write("test", "test hooks enabled");
         if (RooIndustries.Optimizer.BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_TEST_HOLD_CHANGE") is { Length: > 0 } hold) _ = HoldChangeAsync(hold);
@@ -154,6 +155,16 @@ public partial class App : Application
         foreach (var path in waiting) ShowRedirect(path);
         Operations.WatchGameSessions(Closing.Token);
         if (!savedSettings && IsAdministrator() && Operations.HasSavedLaunchSettings()) _ = KeepSignInStartAsync();
+    }
+
+    private static void CheckBundles()
+    {
+        var root = System.IO.Path.GetDirectoryName(System.IO.Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))!;
+        foreach (var program in new[] { @"backend\bin\optimizer\Optimizer.Host.exe", @"backend\bin\optimizer\session\RooIndustries.SessionHost.exe", @"app\RooIndustries.OptimizationSuite.App.exe" })
+        {
+            try { RooIndustries.Optimizer.RuntimeEnvironment.AssertBundled(System.IO.Path.Combine(root, program)); }
+            catch (Exception error) when (error is System.IO.FileNotFoundException or System.IO.InvalidDataException or UnauthorizedAccessException) { AppLog.Write("bundle", error.Message); }
+        }
     }
 
     // A sign-in start that found a copy without administrator rights open takes the single-window key once that copy closes,
