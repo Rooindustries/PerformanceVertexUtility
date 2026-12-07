@@ -76,7 +76,7 @@ function New-RooIndustriesCleanupExecutionGate {
     }
 }
 
-function Get-RooIndustriesFixtureBackupPath([object]$Item,[string]$BackupRoot) {
+function Get-RooIndustriesFixtureBackupPath([object]$Item,[string]$BackupRoot,[string]$BackupName) {
     $source = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' '')).TrimEnd('\')
     if (Test-RooIndustriesCleanupReparsePath $source -Recurse) { throw "Fixture target is reached through a link: $source" }
     $reserve = 0
@@ -87,7 +87,7 @@ function Get-RooIndustriesFixtureBackupPath([object]$Item,[string]$BackupRoot) {
             if ($need -gt $reserve) { $reserve = $need }
         }
     }
-    $destination = Join-RooIndustriesPathSegment $BackupRoot (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' ''))) 'A cleanup item id' $reserve
+    $destination = Join-RooIndustriesPathSegment $BackupRoot $BackupName 'A cleanup item id' $reserve
     if ((Test-Path -LiteralPath $source) -and (Test-Path -LiteralPath $destination)) { throw 'STATE_ID_NOT_SEGMENT: A cleanup backup already uses that name, so nothing was copied or deleted.' }
     return $destination
 }
@@ -155,6 +155,15 @@ try {
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
     $protectedItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder') })
+    $backupNames = @()
+    if ($ConfirmApply -and $AllowDisposableFixtureApply) {
+        $backupNames = @($items | ForEach-Object { Assert-RooIndustriesPathSegment (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $_ 'itemId' ''))) 'A cleanup item id' })
+        for ($first = 0; $first -lt $backupNames.Count; $first++) {
+            for ($second = $first + 1; $second -lt $backupNames.Count; $second++) {
+                if ([string]::CompareOrdinal($backupNames[$first], $backupNames[$second]) -eq 0) { throw 'STATE_ID_NOT_SEGMENT: Two cleanup items share one backup folder name, so nothing was copied or deleted.' }
+            }
+        }
+    }
     $resolvedFixtureRoot = if ([string]::IsNullOrWhiteSpace($FixtureRoot)) { $null } else { [System.IO.Path]::GetFullPath($FixtureRoot) }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
         if ([string]::IsNullOrWhiteSpace($resolvedFixtureRoot)) { $null } else { Join-Path $resolvedFixtureRoot '_roo-cleanup-backup' }
@@ -202,8 +211,7 @@ try {
 
     if ($canApplyFixture) {
         $rollbackManifestPath = Join-RooIndustriesPathSegment $resolvedBackupRoot 'rollback-manifest.json' 'The cleanup rollback manifest' 7
-        $destinations = @(@($items | ForEach-Object { Get-RooIndustriesFixtureBackupPath $_ $resolvedBackupRoot }) + $rollbackManifestPath)
-        if (@($destinations | Sort-Object -Unique).Count -ne $destinations.Count) { throw 'STATE_ID_NOT_SEGMENT: Two cleanup items share one backup folder name, so nothing was copied or deleted.' }
+        $destinations = @(for ($index = 0; $index -lt $items.Count; $index++) { Get-RooIndustriesFixtureBackupPath $items[$index] $resolvedBackupRoot $backupNames[$index] })
         Ensure-RooIndustriesUninstallDirectory $resolvedBackupRoot
         for ($index = 0; $index -lt $items.Count; $index++) {
             $item = $items[$index]
