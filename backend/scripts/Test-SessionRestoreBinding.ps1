@@ -56,7 +56,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $stateRoot = Join-Path $repoRoot 'backend\state'
 $stateBefore = if (Test-Path -LiteralPath $stateRoot) { @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse).Count } else { 0 }
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-session-binding-' + [guid]::NewGuid().ToString('N'))
-$unmarkedRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-unmarked-' + [guid]::NewGuid().ToString('N'))
+$unreadable = Join-Path $tempRoot 'cleanup-name-before-read\unreadable'
 $fixture = $null
 try {
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
@@ -204,7 +204,7 @@ try {
             $linkBytes = Get-Bytes $link[0].SessionPath
             $linkStatus = Invoke-InProcess $route.Status @{ SessionId = $link[0].SessionId; StateRoot = $statusRoot }
             $linkStop = Invoke-InProcess $route.Stop @{ SessionId = $link[0].SessionId; StateRoot = $statusRoot; ConfirmApply = $true }
-            Add-RouteCheck "$($route.Status) and a confirmed $($route.Stop) refuse $($link[1]) and leave its target as it was" ((Test-Refused $linkStatus) -and (Test-Refused $linkStop)) ($linkStatus.status -eq 'restorable' -or (Get-Bytes $link[0].SessionPath) -cne $linkBytes) "read the session behind the link ($($linkStatus.status)) or rewrote it"
+            Add-RouteCheck "$($route.Status) and a confirmed $($route.Stop) refuse $($link[1]) and leave its target as it was" ((Test-Refused $linkStatus) -and (Test-Refused $linkStop)) (($null -ne $linkStatus -and $linkStatus.status -ne 'failed') -or (Get-Bytes $link[0].SessionPath) -cne $linkBytes) "read the session behind the link ($($linkStatus.status)) or rewrote it"
         }
         if ($route.Stop -eq 'Stop-ProcessPolicySession.ps1') {
             foreach ($pair in @(@('policy-pair', 'sessionId', 'other-policy', 'holds another session id'), @('policy-profile-pair', 'profileId', "policy-pair-profile$([char]0xAD)", 'holds a profile id that differs only by an ignorable character'), @('policy-no-session', 'sessionId', $null, 'leaves out the session id'), @('policy-no-profile', 'profileId', $null, 'leaves out the profile id'))) {
@@ -343,7 +343,11 @@ try {
         $cleanupRoot = Join-Path $tempRoot $case[0]
         $backupRoot = Join-Path $cleanupRoot '_roo-cleanup-backup'
         if ($case[0] -eq 'cleanup-manifest-long') { $backupRoot = Join-Path $cleanupRoot ('m' * (244 - $cleanupRoot.Length)) }
-        if ($case[0] -eq 'cleanup-name-before-read') { $backupRoot = Join-Path $unmarkedRoot 'b' }
+        if ($case[0] -eq 'cleanup-name-before-read') {
+            New-Item -ItemType Directory -Path $unreadable -Force | Out-Null
+            & icacls.exe $unreadable /deny '*S-1-1-0:(RD)' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not deny listing on $unreadable" }
+        }
         if ($case[0] -eq 'cleanup-existing') { New-Item -ItemType Directory -Path (Join-Path $backupRoot 'fixture-a') -Force | Out-Null }
         $items = @(foreach ($index in 1, 2) {
             $target = Join-Path $cleanupRoot "leftover-$index.txt"
@@ -357,7 +361,8 @@ try {
         $cleanup = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
         $kept = @($items | Where-Object { Test-Path -LiteralPath $_.target }).Count
         $backedUp = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0
-        Add-RouteCheck "$($case[0]) checks every backup name and path before the first copy or delete" (Test-Refused $cleanup) ($kept -lt 2 -or $backedUp) "kept $kept of 2, backup or rollback record written=$backedUp"
+        $read = [string]$cleanup.errors[0].message -like '*unreadable*'
+        Add-RouteCheck "$($case[0]) checks every backup name and path before the first copy or delete" (Test-Refused $cleanup) ($kept -lt 2 -or $backedUp -or $read) "kept $kept of 2, backup or rollback record written=$backedUp, fixture folder read first=$read"
     }
 
     $protectedHost = Join-Path $tempRoot 'protected-host'
@@ -403,7 +408,7 @@ try {
 } finally {
     if (Test-Path -LiteralPath Function:\Test-Path) { Remove-Item -LiteralPath Function:\Test-Path -Force }
     if (Test-Path -LiteralPath Function:\Convert-Path) { Remove-Item -LiteralPath Function:\Convert-Path -Force }
-    if (Test-Path -LiteralPath $unmarkedRoot) { Remove-Item -LiteralPath $unmarkedRoot -Recurse -Force }
+    if (Test-Path -LiteralPath $unreadable) { & icacls.exe $unreadable /remove:d '*S-1-1-0' | Out-Null }
     if ($fixture -and -not $fixture.HasExited) { $fixture.Kill(); [void]$fixture.WaitForExit(5000) }
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
