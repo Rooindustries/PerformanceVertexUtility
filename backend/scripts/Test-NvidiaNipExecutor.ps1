@@ -66,7 +66,7 @@ function New-NvpiMockShim {
         [ValidateSet('Success','ExportFail','ExportNoFile','ExportEmpty','ImportFail','Timeout')]
         [string]$Behavior
     )
-    $escapedLog = $LogPath.Replace("'", "''")
+    $escapedLog = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($LogPath)
     $content = @'
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 $logPath = '__LOG__'
@@ -431,7 +431,7 @@ try {
     Set-Content -LiteralPath $checkingShim -Encoding UTF8 -Value @"
 param([Parameter(ValueFromRemainingArguments = `$true)][string[]]`$Rest)
 `$file = `$Rest[-1]
-Add-Content -LiteralPath '$($checkingLog.Replace("'", "''"))' -Value `$file
+Add-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($checkingLog))' -Value `$file
 if (`$Rest[0] -eq '-exportProfile') {
     if (-not [IO.Path]::IsPathRooted(`$file) -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName(`$file))) { exit 23 }
     [IO.File]::WriteAllText(`$file, 'checked export')

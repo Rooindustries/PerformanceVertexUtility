@@ -33,7 +33,7 @@ function New-StutterRunnerShim {
         [string]$Path,
         [string]$LogPath
     )
-    $escapedLog = $LogPath.Replace("'", "''")
+    $escapedLog = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($LogPath)
     $content = @'
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 $logPath = '__LOG__'

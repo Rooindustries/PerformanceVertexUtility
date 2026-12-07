@@ -140,6 +140,27 @@ try {
     } else {
         Add-Failure 'Shader cache real executor must not delete files without its caller''s disposable fixture switch'
     }
+    $namedBackup = Join-Path $shaderRoot 'named-backup'
+    foreach ($route in @(
+        @('A direct shader cache cleanup', 'Invoke-StutterOptimization.ps1', @{ OptimizationId = 'shader-cache-cleanup'; ShaderCacheRoot = $shaderCacheRoot; ConfirmApply = $true }, 'a.bin'),
+        @('The real shader cache executor', 'Invoke-StutterOptimizationRealExecutor.ps1', $realApproval, 'shader-cache-rollback-manifest.json'),
+        @('The stutter parent on the real route', 'Invoke-StutterOptimization.ps1', $realApproval, 'shader-cache-rollback-manifest.json'))) {
+        $given = $route[2]
+        $named = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot $route[1]) @given -BackupRoot $namedBackup -AllowDisposableFixtureApply -OutputPath (Join-Path $namedBackup $route[3]))
+        if (@($named.errors)[0].message -like 'This run writes or reads *' -and (Test-Path -LiteralPath $shaderFile) -and -not (Test-Path -LiteralPath $namedBackup)) {
+            Add-Pass ($route[0] + ' refuses a report path inside its backup folder before it copies or deletes a cache file')
+        } else {
+            Add-Failure ($route[0] + ' must refuse a report path inside its backup folder before it copies or deletes a cache file')
+        }
+    }
+    $previewReport = Join-Path $namedBackup 'shader-cache-rollback-manifest.json'
+    $preview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $shaderCacheRoot -BackupRoot $namedBackup -OutputPath $previewReport)
+    if ((Test-Path -LiteralPath $previewReport) -and (Test-Path -LiteralPath $shaderFile) -and @($preview.errors | Where-Object { $_.code -eq 'REPORT_NOT_WRITTEN' }).Count -eq 0) {
+        Add-Pass 'An unconfirmed shader cache cleanup publishes its report at the rollback path it never writes'
+    } else {
+        Add-Failure 'An unconfirmed shader cache cleanup must publish its report at the rollback path it never writes'
+    }
+    if (Test-Path -LiteralPath $namedBackup) { Remove-Item -LiteralPath $namedBackup -Recurse -Force }
     $shaderDelete = ConvertFrom-ScriptJson (& $realExecutor @realApproval -AllowDisposableFixtureApply)
     $rollbackPath = [string]$shaderDelete.capabilities.rollbackManifestPath
     if ($shaderDelete.status -eq 'success' -and $shaderDelete.capabilities.approvalGatedDeletePathExecuted -eq $true -and (Test-Path -LiteralPath $rollbackPath) -and -not (Test-Path -LiteralPath $shaderFile)) {
@@ -166,7 +187,7 @@ try {
     $serviceLog = Join-Path $tempRoot 'service-shim.log'
     @"
 param([Parameter(ValueFromRemainingArguments = `$true)][string[]]`$Rest)
-(`$Rest -join '|') | Add-Content -LiteralPath '$($serviceLog.Replace("'", "''"))'
+(`$Rest -join '|') | Add-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($serviceLog))'
 exit 0
 "@ | Set-Content -LiteralPath $serviceShim -Encoding UTF8
     $serviceShimRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId service-pause-preview -ServiceName 'FixtureService' -ServiceShimPath $serviceShim -ConfirmApply -AllowRealSystemExecution -UserApproved)

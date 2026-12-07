@@ -77,7 +77,7 @@ try {
   try {
    foreach($label in 'old','new'){
     $marker=Join-Path $settings ($label+'-started.txt');$release=$marker+'.release'
-    $pause="[IO.File]::WriteAllText('$($marker.Replace("'","''"))','started'); while(-not [IO.File]::Exists('$($release.Replace("'","''"))')){Start-Sleep -Milliseconds 20}"
+    $pause="[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))','started'); while(-not [IO.File]::Exists('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($release))')){Start-Sleep -Milliseconds 20}"
     [IO.File]::WriteAllText($applyPath,$applyText.Replace(". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')",". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')`r`n"+$pause),$utf8)
     $app=StartApply $settings ('startup-'+$label+'-apply');$apps+=,$app;$script=ScriptOf $app;$scripts+=,$script;$deadline=[DateTime]::UtcNow.AddSeconds(90)
     while(-not(Test-Path -LiteralPath $marker)){if($script.process.HasExited -or [DateTime]::UtcNow -gt $deadline){throw ('The '+$label+' apply never reached startup')};Start-Sleep -Milliseconds 20}
@@ -110,7 +110,7 @@ try {
   $applyPath=Join-Path $root 'backend\scripts\Apply-ProcessProfile.ps1';$applyText=[IO.File]::ReadAllText($applyPath);$app=$null;$script=$null
   try {
    $marker=Join-Path $settings 'started.txt';$release=$marker+'.release'
-   $pause="[IO.File]::WriteAllText('$($marker.Replace("'","''"))','started'); while(-not [IO.File]::Exists('$($release.Replace("'","''"))')){Start-Sleep -Milliseconds 20}"
+   $pause="[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))','started'); while(-not [IO.File]::Exists('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($release))')){Start-Sleep -Milliseconds 20}"
    [IO.File]::WriteAllText($applyPath,$applyText.Replace(". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')",". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')`r`n"+$pause),$utf8)
    $app=StartApply $settings 'journal-path-apply';$script=ScriptOf $app;$deadline=[DateTime]::UtcNow.AddSeconds(90)
    while(-not(Test-Path -LiteralPath $marker)){if($script.process.HasExited -or [DateTime]::UtcNow -gt $deadline){throw 'The apply never reached startup'};Start-Sleep -Milliseconds 20}
@@ -142,7 +142,7 @@ try {
      $mask=[long]$fixtures[0].ProcessorAffinity.ToInt64();$profile.rules[0].action|Add-Member affinityMask ($mask -band (-$mask));$profile.rules[0].action|Add-Member ioPriority 'VeryLow';$profile.rules[0].action|Add-Member gpuPriority 'BelowNormal'
      [IO.File]::WriteAllText($profilePath,($profile|ConvertTo-Json -Depth 30),$utf8)
      $gpuBefore=[RooIndustriesBackgroundOracle]::Gpu($fixtures[0]);$marker=Join-Path $settings 'checkpoint.txt'
-     $checkpoint="function Wait-RooIndustriesInterruptedBoundary([string]`$point){if(`$point -ceq '$point'){[IO.File]::WriteAllText('$($marker.Replace("'","''"))',`$point);while(`$true){Start-Sleep -Milliseconds 100}}}"
+     $checkpoint="function Wait-RooIndustriesInterruptedBoundary([string]`$point){if(`$point -ceq '$point'){[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))',`$point);while(`$true){Start-Sleep -Milliseconds 100}}}"
      $instrumented=$applyText.Replace(". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')",". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')`r`n"+$checkpoint)
      $instrumented=$instrumented.Replace('Write-RooIndustriesOperationJson $backupManifest $backupPath',"Wait-RooIndustriesInterruptedBoundary 'backup-before'; Write-RooIndustriesOperationJson `$backupManifest `$backupPath; Wait-RooIndustriesInterruptedBoundary 'backup-after'")
      $instrumented=$instrumented.Replace($outputCall,("Wait-RooIndustriesInterruptedBoundary 'output'; "+$outputCall))
@@ -258,7 +258,7 @@ try {
   $commonPath=Join-Path $root 'backend\scripts\ProcessProfile.Common.ps1';$commonText=[IO.File]::ReadAllText($commonPath);$app=$null;$script=$null
   try {
    $marker=Join-Path $settings 'second-control.txt';$start=$commonText.IndexOf('function Invoke-RooIndustriesProcessControlChange {');if($start -lt 0){throw 'The real process writer was not found'}
-   $pause="if(`$control -eq 'priorityClass'){`$script:rooInterruptedControls++;if(`$script:rooInterruptedControls -eq 2){[IO.File]::WriteAllText('$($marker.Replace("'","''"))','second');while(`$true){Start-Sleep -Milliseconds 20}}}; switch (`$control) {"
+   $pause="if(`$control -eq 'priorityClass'){`$script:rooInterruptedControls++;if(`$script:rooInterruptedControls -eq 2){[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))','second');while(`$true){Start-Sleep -Milliseconds 20}}}; switch (`$control) {"
    [IO.File]::WriteAllText($commonPath,($commonText.Substring(0,$start)+$commonText.Substring($start).Replace('switch ($control) {',$pause)),$utf8)
    $app=StartApply $settings 'unwritten-apply';$script=ScriptOf $app;$deadline=[DateTime]::UtcNow.AddSeconds(120)
    while(-not(Test-Path -LiteralPath $marker)){if($script.process.HasExited -or [DateTime]::UtcNow -gt $deadline){throw 'The apply never reached the second control'};Start-Sleep -Milliseconds 10}

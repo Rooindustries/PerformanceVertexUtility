@@ -26,7 +26,7 @@ public static class LauncherCheckEnv {
  }
 }
 '@
-function Quote-Literal([string]$value) { "'" + $value.Replace("'", "''") + "'" }
+function Quote-Literal([string]$value) { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($value) + "'" }
 function Invoke-Ps51([string]$command) {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $previous = $ErrorActionPreference; $ErrorActionPreference = 'Continue'

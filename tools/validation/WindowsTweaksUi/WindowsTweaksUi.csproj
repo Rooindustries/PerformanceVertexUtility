@@ -17,6 +17,7 @@
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs" Link="BugRedactor.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/HostOutput.cs" Link="HostOutput.cs" />
     <Compile Include="../Tweaks/CatalogSeed.cs" Link="CatalogSeed.cs" />
+    <Compile Include="../Shared/PowerShellText.cs" Link="PowerShellText.cs" />
     <EmbeddedResource Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Tweaks/presentation.json" LogicalName="RooIndustries.TweakPresentation.json" />
     <EmbeddedResource Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Tweaks/icons.json" LogicalName="RooIndustries.TweakIcons.json" />
   </ItemGroup>

@@ -4,12 +4,12 @@ $ErrorActionPreference='Stop'
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
 $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
 $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-$reflect="Add-Type -Path '$treeSource';[RooIndustries.Optimization.ProcessOutput.Tree].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
+$reflect=Format-RooIndustriesScript "Add-Type -Path 'SOURCE';[RooIndustries.Optimization.ProcessOutput.Tree].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name" @{SOURCE=$treeSource}
 $shipped=@(& $shellExe -NoProfile -NonInteractive -Command $reflect)
 Assert ($shipped.Count -gt 0 -and @($shipped -match 'NeverRan.*(Hook|ForTests)').Count -eq 0) 'The remover tree loads with no never-ran test hooks the way the app loads it'
 $stopSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'
 if(Test-Path -LiteralPath $stopSource){
-    $reflect="Add-Type -Path '$stopSource';[RooIndustries.Optimization.ProcessOutput.ProcessStop].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
+    $reflect=Format-RooIndustriesScript "Add-Type -Path 'SOURCE';[RooIndustries.Optimization.ProcessOutput.ProcessStop].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name" @{SOURCE=$stopSource}
     $shipped=@(& $shellExe -NoProfile -NonInteractive -Command $reflect)
     Assert ($shipped.Count -gt 0 -and @($shipped -match 'Hook|ForTests').Count -eq 0) 'The shared process stop loads with no test hooks the way the app loads it'
 }
@@ -297,6 +297,8 @@ public class RooIndustriesBulkFixture {
     Assert ($run.data.entries[0].output.stdout -like '*vendor console message*' -and $run.data.entries[0].output.stderr -like '*Vendor diagnostic*') 'Vendor stdout and stderr are captured inside the response without contaminating its JSON'
     $again=Read-Result (& $runScript @a)
     Assert ($again.status -eq 'cleanup-review-required' -and (Get-Content $case.counter).Count -eq 2) 'Replaying a completed bulk queue does not run either remover again'
+    $strictDone=Read-Result (& {Set-StrictMode -Version Latest;& $runScript -Action Status -JournalPath $a.JournalPath -AllowFixtureExecution})
+    Assert ($strictDone.status -eq 'cleanup-review-required' -and @($strictDone.errors).Count -eq 0 -and @($strictDone.data.entries).Count -eq 2) 'A queue status with no report path reads a saved queue under the strictest PowerShell mode'
     $commandLines=@(Get-Content -LiteralPath ($case.counter+'.command-lines'))
     Assert ($commandLines.Count -eq 2 -and $commandLines[0] -ceq $case.plan.entries[0].commandLine -and $commandLines[1] -ceq $case.plan.entries[1].commandLine) 'Each remover receives exactly the reviewed command line, including spaces, quotes and a trailing backslash'
     $case=New-Case 'unquoted' -Unquoted;$a=$case.args
@@ -627,8 +629,19 @@ function global:Get-FileHash {
     $journalHash=(Get-FileHash $a.JournalPath).Hash
     $collision=Read-Result (& $leftoverScript -Action Scan -QueueJournalPath $a.JournalPath -AppId $appId -OutputPath $a.JournalPath -AllowFixtureExecution)
     Assert ($collision.status -eq 'failed' -and (Get-FileHash $a.JournalPath).Hash -eq $journalHash) 'Scan output cannot overwrite its removal journal'
+    $leftoverReview=@{QueueJournalPath=$a.JournalPath;AppId=$appId;ReviewPath=$reviewPath;ReviewSha256=$hash}
+    $rollbackNamed=Read-Result (& $leftoverScript -Action Apply @leftoverReview -ConfirmApply -ManualReviewApproved -OutputPath $review.data.rollbackPath @fixtureStorage)
+    Assert (@($rollbackNamed.errors)[0].message -like 'This run writes or reads *' -and (Test-Path $target) -and -not(Test-Path $review.data.rollbackPath) -and -not(Test-Path $review.data.backupRoot)) 'A confirmed leftover cleanup refuses a report path that names the rollback file its cleanup child writes, before it backs up or deletes anything'
+    $previewNamed=Read-Result (& $leftoverScript -Action Apply @leftoverReview -OutputPath $review.data.rollbackPath @fixtureStorage)
+    Assert ($previewNamed.status -eq 'preview' -and (Test-Path $review.data.rollbackPath) -and (Test-Path $target)) 'An unconfirmed leftover cleanup publishes its report at the rollback path it never writes'
+    Remove-Item -LiteralPath $review.data.rollbackPath
     $clean=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply -ManualReviewApproved @fixtureStorage)
     Assert ($clean.status -eq 'success' -and -not(Test-Path $target) -and $clean.data.summary.deletedCount -eq 1) 'A separately reviewed post-removal cleanup deletes only the selected fixture folder'
+    $restoreNamed=Read-Result (& $leftoverScript -Action Restore @leftoverReview -ConfirmApply -OutputPath (Join-Path $target 'settings.txt') @fixtureStorage)
+    Assert (@($restoreNamed.errors)[0].message -like 'This run writes or reads *' -and -not(Test-Path $target)) 'A confirmed leftover restore refuses a report path inside the folder its restore child puts back, before it restores anything'
+    $restorePreview=Read-Result (& $leftoverScript -Action Restore @leftoverReview -OutputPath (Join-Path $target 'settings.txt') @fixtureStorage)
+    Assert ($restorePreview.status -ne 'failed' -and (Test-Path (Join-Path $target 'settings.txt'))) 'An unconfirmed leftover restore publishes its report inside the folder it never restores'
+    Remove-Item -LiteralPath $target -Recurse
     $restored=Read-Result (& $leftoverScript -Action Restore -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply @fixtureStorage)
     Assert ($restored.status -eq 'success' -and [IO.File]::ReadAllText((Join-Path $target 'settings.txt')) -ceq 'original settings' -and [IO.File]::ReadAllText((Join-Path $case.directory 'app-2\settings.txt')) -ceq 'original settings') 'Post-removal file cleanup restores its backed-up contents and leaves the other app unchanged'
     $wrong=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[1].appId -ReviewPath $reviewPath -ReviewSha256 $hash -ConfirmApply @fixtureStorage)

@@ -6,7 +6,7 @@ $work=Join-Path $OutDir ('fixture-'+$id)
 New-Item -ItemType Directory -Path $work|Out-Null
 $rows=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Passed,[string]$Check,[string]$Detail=''){$rows.Add([pscustomobject]@{passed=$Passed;check=$Check;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Check+' '+$Detail}
-function Literal([string]$Text){"'"+$Text.Replace("'","''")+"'"}
+function Literal([string]$Text){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $other='S-1-5-18'
 $names=@(('RooIndustries_ResumeFixture_'+$id+'_current'),('RooIndustries_ResumeFixture_'+$id+'_other'))

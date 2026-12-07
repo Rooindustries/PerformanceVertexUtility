@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon')][string]$Scenario='All',[string]$ResponseCase='')
+﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon','ConstrainedLanguage')][string]$Scenario='All',[string]$ResponseCase='')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
@@ -247,7 +247,7 @@ end;
         }
     }
 
-    if($Scenario -eq 'All'){
+    if($Scenario -in @('All','ConstrainedLanguage')){
     $run=Invoke-Setup 'clm-none' 'Suspend' $clm $setup.Id
     Check ($run.exit -eq 0 -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'Constrained Language Mode with no governor: setup continues' ("exit="+$run.exit+" "+$run.log)
     $run=Invoke-Setup 'clm-relative' 'Suspend' ('Set-Location -LiteralPath '+(ConvertTo-Literal $work)+'; '+$clm) $setup.Id 'clm-relative.log'
@@ -277,7 +277,9 @@ end;
         Check ($reusedDone -and $liveWaiting -and $liveDone) 'The recovery wait returns at once for another process with the same ID and waits for the real setup until it exits' ("reusedDone="+$reusedDone+" liveWaiting="+$liveWaiting+" liveDone="+$liveDone)
         $setup=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
     } else {Check $false 'The recovery wait returns at once for another process with the same ID and waits for the real setup until it exits' 'no recovery action'}
+    }
 
+    if($Scenario -eq 'All'){
     Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     $run=Invoke-Setup 'nowmi-all-suspend' 'Suspend' $noTasks $setup.Id
     $task=Get-ScheduledTask -TaskName $taskName

@@ -151,7 +151,7 @@ static class DeniedReleaseChecks
     {
         var source = Path.GetFullPath(Path.Combine(repo, "backend/native/Optimizer.Core/WindowsControls.ps1"));
         var request = batch ? JsonSerializer.SerializeToUtf8Bytes(new { action = "read-batch", addresses = new[] { address } }, OperationFiles.Json) : JsonSerializer.SerializeToUtf8Bytes(new { action = "read", address }, OperationFiles.Json);
-        var script = "function Get-NetAdapter { param([switch]$IncludeHidden) }; & '" + source.Replace("'", "''", StringComparison.Ordinal) + "'";
+        var script = "function Get-NetAdapter { param([switch]$IncludeHidden) }; & " + RooIndustriesPowerShellText.Literal(source);
         var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe") : "pwsh") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var item in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(item);
         start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Convert.ToBase64String(request);

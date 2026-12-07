@@ -793,9 +793,9 @@ static class FreshnessChecks
     {
         using var resource = typeof(TweakEngine).Assembly.GetManifestResourceStream("Optimizer.Core.WindowsControls.ps1") ?? throw new FileNotFoundException("The Windows control helper is missing.");
         var script = Path.Combine(Path.GetDirectoryName(modules)!, "broken-defender-helper.ps1");
-        File.WriteAllText(script, "Import-Module Microsoft.PowerShell.Utility; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath='" + modules.Replace("'", "''", StringComparison.Ordinal) + "'\n" + new StreamReader(resource).ReadToEnd());
+        File.WriteAllText(script, "Import-Module Microsoft.PowerShell.Utility; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath=" + RooIndustriesPowerShellText.Literal(modules) + "\n" + new StreamReader(resource).ReadToEnd());
         var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var item in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes("& ([ScriptBlock]::Create([IO.File]::ReadAllText('" + script.Replace("'", "''", StringComparison.Ordinal) + "')))")) }) start.ArgumentList.Add(item);
+        foreach (var item in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes("& ([ScriptBlock]::Create([IO.File]::ReadAllText(" + RooIndustriesPowerShellText.Literal(script) + ")))")) }) start.ArgumentList.Add(item);
         start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { action = "read", address }, OperationFiles.Json));
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException("Could not start the fixture control helper.");
         var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();

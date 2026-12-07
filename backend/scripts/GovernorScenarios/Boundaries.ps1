@@ -4,7 +4,7 @@ function Invoke-HostLater([string]$CoreAction,[hashtable]$Values,[hashtable]$Env
     $requestFile=Join-Path $script:scenarioRoot ('request-'+[Guid]::NewGuid().ToString('N')+'.json')
     $output=$requestFile+'.out'
     [IO.File]::WriteAllText($requestFile,($request|ConvertTo-Json -Depth 32 -Compress),[Text.UTF8Encoding]::new($false))
-    $script=('Get-Content -LiteralPath ''{0}'' -Raw | & ''{1}'' ''{2}'' {3} - *> ''{4}''' -f $requestFile,$DotNetPath,(Join-Path $hostDirectory 'Optimizer.Host.dll'),$CoreAction,$output)
+    $script=Format-RooIndustriesScript ("Get-Content -LiteralPath 'REQUEST' -Raw | & 'DOTNET' 'HOSTDLL' "+$CoreAction+" - *> 'OUTPUT'") @{REQUEST=$requestFile;DOTNET=$DotNetPath;HOSTDLL=(Join-Path $hostDirectory 'Optimizer.Host.dll');OUTPUT=$output}
     foreach($key in $Environment.Keys){Set-Item -LiteralPath ('Env:\'+$key) -Value $Environment[$key]}
     try {$process=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))) -WindowStyle Hidden -PassThru}
     finally {foreach($key in $Environment.Keys){Remove-Item -LiteralPath ('Env:\'+$key) -ErrorAction SilentlyContinue}}
@@ -48,7 +48,7 @@ function New-GameSession($Context){
 function Start-GameSession($Session,[switch]$Later){
     $arguments=@{Action='Start';PreviewPath=$Session.file;ReviewHash=$Session.hash;SessionRoot=$Session.root;HostDirectory=$hostDirectory;DotNetPath=$DotNetPath;ConfirmApply=$true}
     if(-not $Later){return & (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') @arguments}
-    $script=('& ''{0}'' -Action Start -PreviewPath ''{1}'' -ReviewHash ''{2}'' -SessionRoot ''{3}'' -HostDirectory ''{4}'' -DotNetPath ''{5}'' -ConfirmApply *> ''{6}''' -f (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1'),$Session.file,$Session.hash,$Session.root,$hostDirectory,$DotNetPath,($Session.root+'.start.log'))
+    $script=Format-RooIndustriesScript "& 'GAMESESSION' -Action Start -PreviewPath 'PREVIEW' -ReviewHash 'REVIEWHASH' -SessionRoot 'SESSIONROOT' -HostDirectory 'HOSTDIR' -DotNetPath 'DOTNET' -ConfirmApply *> 'STARTLOG'" @{GAMESESSION=(Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1');PREVIEW=$Session.file;REVIEWHASH=$Session.hash;SESSIONROOT=$Session.root;HOSTDIR=$hostDirectory;DOTNET=$DotNetPath;STARTLOG=($Session.root+'.start.log')}
     $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))) -WindowStyle Hidden -PassThru
     $script:probes.Add($process)
     return $process

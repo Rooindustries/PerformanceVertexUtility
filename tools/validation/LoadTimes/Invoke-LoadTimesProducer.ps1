@@ -8,7 +8,7 @@ if($context.leaseHash -cne $r.leaseHash -or $r.scenario -cnotin 'migration-befor
 Assert-HandoffProtected $r.scriptPath
 $p=$null;$owned=$null;$exit=1;$status='failed';$started=[DateTime]::UtcNow.ToString('o')
 try{
-    $literal="'"+$RequestPath.Replace("'","''")+"'"
+    $literal="'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($RequestPath)+"'"
     $command='$ErrorActionPreference=''Stop'';try{$request=Get-Content -Raw -LiteralPath '+$literal+'|ConvertFrom-Json;$args=@{};foreach($property in $request.arguments.PSObject.Properties){$args[$property.Name]=$property.Value};& $request.scriptPath @args;if(-not$?){exit 1};exit 0}catch{$_|Out-String|Write-Output;exit 1}'
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $psi=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded));$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true;$psi.WorkingDirectory=$r.outDir;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true

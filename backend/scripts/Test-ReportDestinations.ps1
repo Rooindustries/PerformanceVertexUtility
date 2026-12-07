@@ -162,10 +162,29 @@ try {
     }
     $audit=Join-Path $policyState 'process-policy-audit\audit.jsonl'
     Assert (Test-Published (& (Join-Path $PSScriptRoot 'Stop-ProcessPolicySession.ps1') -BackupPath $policyBackup -StateRoot $policyState -ConfirmApply -OutputPath $audit 2>&1) $audit) 'A confirmed persistent policy restore with nothing to restore publishes its report at the audit path it never appends to'
-    foreach($start in @(@{script='Start-GameTuneSession.ps1';folder='game-tune-sessions'},@{script='Start-ProcessGovernorSession.ps1';folder='process-governor-sessions'},@{script='Start-ProcessPolicySession.ps1';folder='process-policy-sessions'})){
-        $startState=Join-Path $root ('start-'+$start.folder);$sessionRoot=Join-Path $startState $start.folder
-        Assert (Test-Collision (& (Join-Path $PSScriptRoot $start.script) -StateRoot $startState -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply -OutputPath (Join-Path $sessionRoot 'report.json') 2>&1) $sessionRoot) ($start.script+' refuses a report path inside the session root it writes its new session into, before it creates a session')
-    }
+    $standInName='RooIndustriesReportStandIn.exe';$standInExe=Join-Path $root $standInName
+    Copy-Item -LiteralPath (Join-Path $PSHOME 'powershell.exe') -Destination $standInExe
+    $standIn=Start-Process -FilePath $standInExe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120' -WindowStyle Hidden -PassThru
+    try {
+        foreach($start in @(
+            @{script='Start-GameTuneSession.ps1';folder='game-tune-sessions';profile='game-session.profile.json';args=@{TargetGameProcessName=$standInName};narrow={param($p)$p.foregroundGame.processNames=@($standInName);$p.targetGames=@();$p.safeCandidates=@();$p.rules=@()}},
+            @{script='Start-ProcessGovernorSession.ps1';folder='process-governor-sessions';profile='probalance-governor.profile.json';args=@{ForegroundProcessId=$standIn.Id};narrow={param($p)$p.governor.candidateSelectors=@($p.governor.candidateSelectors[0]);$p.governor.candidateSelectors[0].match=[pscustomobject]@{processNames=@($standInName)}}},
+            @{script='Start-ProcessPolicySession.ps1';folder='process-policy-sessions';profile='persistent-policy.profile.json';args=@{};narrow={param($p)$p.policy.rules=@($p.policy.rules[0]);$p.policy.rules[0].match=[pscustomobject]@{processNames=@($standInName)}}})){
+            $startState=Join-Path $root ('start-'+$start.folder);$sessionRoot=Join-Path $startState $start.folder;$given=$start.args
+            $standInProfile=[IO.File]::ReadAllText((Join-Path $repoRoot ('backend\profiles\'+$start.profile)))|ConvertFrom-Json
+            & $start.narrow $standInProfile;$standInProfile.protectedCatalogPath=Join-Path $repoRoot 'backend\profiles\protected-processes.json'
+            $given.ProfilePath=Join-Path $root ('stand-in-'+$start.profile);[IO.File]::WriteAllText($given.ProfilePath,($standInProfile|ConvertTo-Json -Depth 16))
+            Assert (Test-Collision (& (Join-Path $PSScriptRoot $start.script) @given -StateRoot $startState -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply -OutputPath (Join-Path $sessionRoot 'report.json') 2>&1) $sessionRoot) ($start.script+' refuses a report path inside the session root it writes its new session into, before it creates a session')
+        }
+        $applyProfile=@{ProfilePath=(Join-Path $root 'stand-in-game-session.profile.json');StateRoot=(Join-Path $root 'profile-state')}
+        $journalFolder=Join-Path $root 'profile-journal';$generation=[Guid]::NewGuid().ToString('N');$applyJournal=Join-Path $journalFolder 'apply-journal.json'
+        $promised=Join-Path $journalFolder ('process-profile-backups\'+$generation+'\backup.json')
+        Write-RooIndustriesOperationJson @{generation=$generation;path=$promised} $applyJournal
+        Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -RecoveryJournal $applyJournal -RecoveryGeneration $generation -ConfirmApply -OutputPath $promised 2>&1) @((Split-Path $promised -Parent),($applyJournal+'.lock'))) 'A confirmed process profile apply refuses a report path that names the backup its journal promises, before it takes the journal lock or changes a process'
+        $backups=Join-Path $applyProfile.StateRoot 'process-profile-backups'
+        Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -ConfirmApply -OutputPath (Join-Path $backups 'report.json') 2>&1) $backups) 'A confirmed process profile apply refuses a report path inside the backup folder it writes, before it changes a process'
+        Assert (Test-Published (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -OutputPath (Join-Path $backups 'report.json') 2>&1) (Join-Path $backups 'report.json')) 'A process profile preview publishes its report inside the backup folder it never writes'
+    } finally {if(-not $standIn.HasExited){$standIn.Kill();$null=$standIn.WaitForExit(10000)}}
     $restoreRoot=Join-Path $root 'restore-target';$restoreTarget=Join-Path $restoreRoot 'cache\kept.bin';$restoreManifest=Join-Path $root 'restore-manifest.json'
     [IO.File]::WriteAllText($restoreManifest,(@{fixtureRoot=$restoreRoot;fileBackups=@(@{source=$restoreTarget;backupPath=(Join-Path $root 'restore-backup.bin');copied=$true})}|ConvertTo-Json -Compress))
     foreach($restore in 'Restore-StutterOptimization.ps1','Restore-UninstallCleanupExecution.ps1'){

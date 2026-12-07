@@ -518,7 +518,7 @@ param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 ($Rest -join '|') | Add-Content -LiteralPath '__LOG_PATH__'
 exit 0
 '@
-    $serviceShim = $serviceShim.Replace('__LOG_PATH__', $serviceLogPath.Replace("'", "''"))
+    $serviceShim = $serviceShim.Replace('__LOG_PATH__', [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($serviceLogPath))
     Set-Content -LiteralPath $serviceShimPath -Value $serviceShim -Encoding UTF8
 
     $serviceApply = Invoke-Router @('-CapabilityId', 'system-optimizations.service-trim', '-Action', 'apply', '-ConfirmApply', '-FixtureRoot', $serviceShimPath)

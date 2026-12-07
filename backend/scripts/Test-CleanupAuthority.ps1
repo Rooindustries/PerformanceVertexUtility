@@ -6,18 +6,22 @@ function Read-Authority([switch]$Unswitched) {
     $authority=Join-Path $PSScriptRoot 'Get-CleanupAuthority.ps1'
     (& $authority -QueueJournalPath $script:journalPath -AppId 'fixture:authority' -AllowFixtureExecution:(-not $Unswitched))|ConvertFrom-Json
 }
-$root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-authority-'+[guid]::NewGuid().ToString('N'))
+$root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-authority-'+[guid]::NewGuid().ToString('N')+" O'Neil"+[char]0x2019+'s')
 $probe=$null
 try {
     New-RooIndustriesFixtureFolder $root
     $marker=Join-Path $root 'registration.txt'
     $script:journalPath=Join-Path $root 'journal.json'
     $exitGate=Join-Path $root 'finish.txt'
-    $command="while(-not(Test-Path -LiteralPath '"+$exitGate.Replace("'","''")+"')){Start-Sleep -Milliseconds 50};exit 0"
+    $started=Join-Path $root 'started.txt'
+    $command=Format-RooIndustriesScript "[IO.File]::WriteAllText('STARTED','');while(-not(Test-Path -LiteralPath 'GATE')){Start-Sleep -Milliseconds 50};exit 0" @{STARTED=$started;GATE=$exitGate}
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),('-NoProfile -NonInteractive -EncodedCommand '+$encoded))
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true
     $probe=[Diagnostics.Process]::Start($start)
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while(-not $probe.HasExited -and -not(Test-Path -LiteralPath $started) -and $clock.Elapsed.TotalSeconds -lt 60){Start-Sleep -Milliseconds 50}
+    Assert ((Test-Path -LiteralPath $started) -and -not $probe.HasExited) 'The remover probe runs a command from a folder named with both apostrophe kinds'
     $invocation=@{processId=$probe.Id;creationTimeFileTimeUtc=$probe.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()}
     $entry=@{appId='fixture:authority';entryId='entry-1';protected=$false;identity=@{kind='fixture';presencePath=$marker};exitCodePolicy='generic'}
     $state=@{appId='fixture:authority';entryId='entry-1';state='removed';attemptCount=1;registrationAbsent=$true;invocation=$invocation;

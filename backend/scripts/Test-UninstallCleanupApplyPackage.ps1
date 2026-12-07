@@ -390,6 +390,14 @@ try {
     Assert ($review.postUninstallReview.reviewRequired -and @($review.postUninstallReview.targets[0].entries | Where-Object {$_.path -like '*new user file.txt' -and $_.sha256}).Count -eq 1) 'A fresh post-vendor scan returns current content hashes for separate review'
     $replay=Read-Result (& $applyScript @a)
     Assert ($replay.executionReused -and $replay.status -eq 'cleanup-review-required' -and $replay.executionSequence.Count -eq 0) 'Replaying vendor completion neither relaunches it nor deletes leftovers'
+    $case=New-Case 'one-target'; $a=$case.args
+    $elsewhere=[IO.Directory]::CreateDirectory((Join-Path $tempRoot 'process-folder')).FullName
+    Set-Remover $case $vendorExe @($case.targets[0])
+    $case.manifest.items[0].target='cache'; $case.manifest.items[1].target='loose.txt'; Refresh-Hashes $case
+    $dotNetBefore=[Environment]::CurrentDirectory
+    Push-Location -LiteralPath $case.root
+    try { [Environment]::CurrentDirectory=$elsewhere; $relative=Read-Result (& $applyScript @a) } finally { [Environment]::CurrentDirectory=$dotNetBefore; Pop-Location }
+    Assert ($relative.status -eq 'cleanup-review-required' -and @($relative.postUninstallReview.targets[0].entries | Where-Object {$_.path -like '*new user file.txt' -and $_.sha256}).Count -eq 1 -and (Test-Path (Join-Path $case.targets[0] 'new user file.txt')) -and @(Get-ChildItem -LiteralPath $elsewhere -Force).Count -eq 0) 'A cleanup that names its targets relative to PowerShell''s folder approves, runs and freshly reviews the same leftover, whatever the process folder is'
     $handoffExe = Join-Path $tempRoot 'Roo Industries Handoff Fixture.exe'
     Add-Type -TypeDefinition @'
 using System;
@@ -563,7 +571,7 @@ function global:Start-Sleep {
     Assert ($holderRun.status -eq 'needs-reconciliation' -and $holderClaim -and -not $holderRun.summary.officialRunnerCompleted) "A remover whose untracked child still holds its output keeps its claim and needs checking ($($holderRun.status))"
     $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
     $case=New-HandoffCase 'host-killed-before-resume' 'hang'; $a=$case.args
-    $killBeforeResume="Add-Type -Path '$treeSource'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterJobReleaseForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
+    $killBeforeResume="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterJobReleaseForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
     [void](Invoke-ChildApply $a $killBeforeResume $case.root)
     $suspendedClaim=if (Test-Path -LiteralPath $claimPath) { (Read-RooIndustriesOperationJson $claimPath).data } else { $null }
     Import-RooIndustriesBulkProcessTypes
@@ -578,7 +586,7 @@ function global:Start-Sleep {
     Assert ($null -ne $suspendedClaim -and [int]$suspendedClaim.invocation.processId -gt 0 -and -not $suspendedClaim.launchConfirmed) 'A remover recorded but never resumed is claimed as not yet confirmed'
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $suspendedLeft.Count -eq 0 -and $clearedSuspended.status -eq 'cleanup-review-required' -and -not (Test-Path -LiteralPath $claimPath)) "A recorded remover that never ran is ended and its claim cleared by the next run ($($suspendedLeft.Count) left, $($clearedSuspended.status))"
     $case=New-HandoffCase 'resume-fails' 'hang'; $a=$case.args
-    $failResume="Add-Type -Path '$treeSource'`n[RooIndustries.Optimization.ProcessOutput.Launch]::SimulateResumeFailureForTests=[Func[bool]]{ `$true }"
+    $failResume="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::SimulateResumeFailureForTests=[Func[bool]]{ `$true }"
     $resumeOutput=Invoke-ChildApply $a $failResume $case.root
     Start-Sleep -Seconds 1
     $resumeLeft=@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) })
@@ -586,7 +594,7 @@ function global:Start-Sleep {
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $resumeLeft.Count -eq 0 -and -not (Test-Path -LiteralPath $claimPath) -and (($resumeOutput -join ' ') -like '*The remover could not be started*')) "A remover that fails to resume is ended before it runs and reported as not started ($($resumeLeft.Count) left)"
     $case=New-HandoffCase 'host-killed-after-create' 'hang'; $a=$case.args
     $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
-    $killAfterCreate="Add-Type -Path '$treeSource'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterCreateForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
+    $killAfterCreate="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterCreateForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
     [void](Invoke-ChildApply $a $killAfterCreate $case.root)
     $settle=[DateTime]::UtcNow.AddSeconds(10)
     while (@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) }).Count -gt 0 -and [DateTime]::UtcNow -lt $settle) { Start-Sleep -Milliseconds 100 }
@@ -758,7 +766,7 @@ try {
     if ($refreshErrors) { $refreshNote+=", errors: $refreshErrors" }
     Assert $refreshLimited "One tree refresh that finds a new member on every pass stops at its 2 s limit ($refreshNote)"
     $simulateMember='[RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=[Func[bool]]{ $true }'
-    $newMemberEachPass="Add-Type -Path '$treeSource'`n$simulateMember"
+    $newMemberEachPass="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n$simulateMember"
     $case=New-HandoffCase 'endless-helpers' 'spawner' @([DateTime]::UtcNow.AddSeconds(90).Ticks.ToString()); $a=$case.args; $a.TimeoutSeconds=3
     $watch=[Diagnostics.Stopwatch]::StartNew()
     $endless=Read-Result (Invoke-ChildApply $a $newMemberEachPass $case.root)
