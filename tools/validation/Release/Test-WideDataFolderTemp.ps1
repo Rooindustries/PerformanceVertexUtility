@@ -73,8 +73,10 @@ squat.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;O
 new DirectoryInfo(shared).Create(squat);
 File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = Launch() }));
 '@)
+    Assert-RooIndustriesValidationScript (Join-Path $work 'WideDataFolderTemp.csproj')
     $build=& $DotNetPath build (Join-Path $work 'WideDataFolderTemp.csproj') -c Release -o (Join-Path $work 'bin') -p:GovernorTestHooks=true --nologo 2>&1|Out-String
     if($LASTEXITCODE -ne 0){[IO.File]::WriteAllText((Join-Path $OutDir 'build.log'),$build);throw 'The helper runner did not build; see build.log'}
+    Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     $null=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') '-' $result 'path'
     $shared=[IO.File]::ReadAllText($result);$sharedRoot=Split-Path $shared
     if(@(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue|Where-Object {$_.PSChildName -eq '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'}).Count){throw 'Roo Industries Optimization Suite is installed here and can create the shared helper folder while the check runs; run the check on a PC without it.'}
