@@ -12,17 +12,13 @@ static class SealSwapChecks
         foreach (var at in new[] { "detached", "identified", "sealed" }) Swap(check, at);
     }
 
-    private static bool Paused(Process child, string name, string root, string at)
+    private static Process Start(string root, string name, Dictionary<string, string> env, out bool paused)
     {
-        var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(40) && !child.HasExited)
-        {
-            var secure = Directory.GetDirectories(H.Local, name + ".secure-*");
-            var legacy = Directory.GetDirectories(H.Local, name + ".legacy-*");
-            if (!Directory.Exists(root) && secure.Length == 1 && (at == "detached" || legacy.Length == 1 && File.Exists(Path.Combine(secure[0], ".migrated")))) return true;
-            Thread.Sleep(50);
-        }
-        return false;
+        var ready = env["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = name + "-" + env["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"];
+        using var reached = new EventWaitHandle(false, EventResetMode.ManualReset, ready);
+        var child = H.Start(["--child-secure-data", root], env);
+        paused = reached.WaitOne(TimeSpan.FromSeconds(40)) && !child.HasExited;
+        return child;
     }
 
     private static void Swap(Action<bool, string> check, string at)
@@ -45,14 +41,13 @@ static class SealSwapChecks
             new DirectoryInfo(canary).SetAccessControl(security);
 
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = at == "sealed" ? "sealed" : "detached" };
-            child = H.Start(["--child-secure-data", root], env);
-            var paused = Paused(child, name, root, at == "sealed" ? "sealed" : "detached");
+            child = Start(root, name, env, out var paused);
             if (at == "identified")
             {
                 child.Kill(true); child.WaitForExit(); child.Dispose();
                 env["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "identified";
-                child = H.Start(["--child-secure-data", root], env);
-                Thread.Sleep(8000);
+                child = Start(root, name, env, out var identified);
+                paused &= identified;
             }
             var secure = Directory.GetDirectories(H.Local, name + ".secure-*");
             check(paused && !child.HasExited && secure.Length == 1, "The migration is paused at " + at);
@@ -67,7 +62,12 @@ static class SealSwapChecks
                     H.Junction(Path.Combine(secure[0], at == "sealed" ? "logs" : "stale"), canary);
                 }
             }
-            if (at != "sealed") check(!swapped, at == "detached" ? "The protected copy cannot be moved aside while the migration is using it" : "An interrupted protected copy cannot be moved aside once the next start has picked it, before it is checked");
+            check(swapped == (at == "sealed"), at switch
+            {
+                "detached" => "The protected copy cannot be moved aside while the migration is using it",
+                "identified" => "An interrupted protected copy cannot be moved aside once the next start has picked it, before it is checked",
+                _ => "A sealed protected copy can be moved aside before it is put in place",
+            });
             check(child.WaitForExit(60000), "The paused migration finishes or refuses (" + at + ")");
             check(File.Exists(Path.Combine(canary, "keep.txt")) && FileLease.IdentityOf(Path.Combine(canary, "keep.txt")) == original && Directory.GetFiles(canary).Length == 1,
                 "A protected copy swapped for another folder at " + at + " never has anything written or removed through a link inside it");
