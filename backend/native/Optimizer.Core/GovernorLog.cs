@@ -132,9 +132,10 @@ public sealed record GovernorSessionConflict(string RuleId, string[] Controls, G
         && Controls.Distinct().Count() == Controls.Length && Failure is null or { Valid: true };
 }
 
-public sealed record GovernorSessionStopped(GovernorFailure Failure) : GovernorRecord
+public sealed record GovernorSessionStopped(string Task, GovernorFailure Failure) : GovernorRecord
 {
-    internal override bool Valid => Failure is { Valid: true };
+    internal override bool Valid => Task.Length == 49 && Task.StartsWith("Roo Industries Protected Session ", StringComparison.Ordinal)
+        && Task[33..].All(char.IsAsciiHexDigitUpper) && Failure is { Valid: true };
 }
 
 public static class GovernorLog
