@@ -1397,11 +1397,11 @@ static class BugReportChecks
             new GovernorAdoption(3, true),
             new GovernorRefusedChange(GovernorRecordKind.ApplyOnce, GovernorDoubt.NotComplete),
             new GovernorRefusedChange(GovernorRecordKind.GamePriority, Failure: new(GovernorException.UnauthorizedAccessException, unchecked((int)0x80070005), 5)),
-            new GovernorDamagedRules(2, [new(GovernorException.JsonException, unchecked((int)0x80131500))]),
-            new GovernorStartFailed(Failure: new(GovernorException.InvalidDataException, unchecked((int)0x80131501))),
+            new GovernorDamagedRules(2, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.EmptyDocument), new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.DuplicateMember)]),
+            new GovernorStartFailed(new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.UnsupportedVersion)),
             new GovernorCheckFailed(2, new(GovernorException.Win32Exception, unchecked((int)0x80004005), 5)),
             new GovernorOwnershipUnread(3, 812, failure, failure, 1, 2),
-            new GovernorDamagedRulesSkipped(1),
+            new GovernorDamagedRulesSkipped(1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.NoEnabledState)]),
             new GovernorCheck(4243, "133456789012345679", 9, 9, 133456789012330000, 133456789012340000, [], [], 1600, 0),
         ];
         var prefix = stamp.ToString("o") + " ";
@@ -1424,6 +1424,7 @@ static class BugReportChecks
         [
             current[6] + @" C:\Users\Carol",
             current[6].Replace("InvalidDataException", "CarolException", StringComparison.Ordinal),
+            current[6].Replace("UnsupportedVersion", "CarolReason", StringComparison.Ordinal),
             current[7].Replace(@"""retrySeconds"":2,", @"""retrySeconds"":2,""retrySeconds"":2,", StringComparison.Ordinal),
             current[1].Replace("true}", @"true,""user"":""Carol""}", StringComparison.Ordinal),
             prefix + @"Checked a matching process: C:\Users\Carol",
@@ -1452,7 +1453,7 @@ static class BugReportChecks
             File.WriteAllText(governor + ".1", Lines(new[] { torn }.Concat(rotatedKept.Take(2)).Append(legacy[6]).Concat(rotatedKept.Skip(2)).Append(legacy[7])));
             File.WriteAllText(governor, Lines(activeKept.Take(3).Concat(legacy).Concat(forged).Concat(activeKept.Skip(3)), "\r\n") + current[9]);
             File.WriteAllText(Path.Combine(logs, "app.log"), "2026-12-07 10:00:00 [backend] Process rules page opened" + Environment.NewLine);
-            const string Notes = "governor.log: 27 lines left out because they are not governor records.\ngovernor.log.1: 3 lines left out because they are not governor records.\n";
+            const string Notes = "governor.log: 28 lines left out because they are not governor records.\ngovernor.log.1: 3 lines left out because they are not governor records.\n";
             void Verify(string path, string flow, string extra = "")
             {
                 using var zip = ZipFile.OpenRead(path);

@@ -1,0 +1,13 @@
+diff --git a/backend/scripts/GovernorOwnership.Common.ps1 b/backend/scripts/GovernorOwnership.Common.ps1
+index 1973328e4..2ae19ab71 100644
+--- a/backend/scripts/GovernorOwnership.Common.ps1
++++ b/backend/scripts/GovernorOwnership.Common.ps1
+@@ -32,7 +32,7 @@ function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
+     $failure=[ordered]@{exception=$(if($type.Name -cin $script:RooIndustriesGovernorLogExceptions){$type.Name}else{'Other'});hResult=$Exception.HResult}
+     if($Exception -is [ComponentModel.Win32Exception]){$failure.win32Error=$Exception.NativeErrorCode}
+     elseif((($Exception.HResult -shr 16) -band 0xFFFF) -eq 0x8007){$failure.win32Error=$Exception.HResult -band 0xFFFF}
+-    if($reason){$failure.reason=$reason}
++    if($false){$failure.reason=$reason}
+     return $failure
+ }
+ 

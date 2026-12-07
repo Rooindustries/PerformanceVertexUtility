@@ -411,6 +411,9 @@ $counts+=Step @() $true
 [IO.File]::WriteAllText($hostPath,$noPreview)
 $counts+=Step @($locked)
 $counts+=Step @($locked,$hostPath)
+[IO.File]::WriteAllText($hostPath,'null')
+[IO.File]::WriteAllText($damaged,'null')
+$counts+=Step @()
 [IO.File]::Delete($hostPath)
 [IO.File]::WriteAllText($resultPath,(@{counts=$counts;files=@((Split-Path $locked -Leaf),(Split-Path $damaged -Leaf))}|ConvertTo-Json -Compress))
 '@
@@ -420,9 +423,11 @@ $counts+=Step @($locked,$hostPath)
     Note 'ownershipLogCauses' ([ordered]@{counts=$result.counts;causes=$causes;log=$logged.text})
     $skipped='Skipped damaged saved rules while checking which process settings the governor manages 1'
     $expected=@('previews 0, ruleFiles 1','previews 1, ruleFiles 0','hostState IOException, previews 0, ruleFiles 0','folder UnauthorizedAccessException, previews 0, ruleFiles 0',
-        'previews 1, ruleFiles 1',$skipped,'hostState IOException, previews 0, ruleFiles 1',$skipped)
-    Assert ((@($result.counts) -join ',') -eq '1,1,1,1,2,2') 'Each ownership read writes one record for its read failures, and one more for a damaged rule in the same read'
+        'previews 1, ruleFiles 1',$skipped,'hostState IOException, previews 0, ruleFiles 1',$skipped,'hostState InvalidDataException, previews 0, ruleFiles 0',$skipped)
+    Assert ((@($result.counts) -join ',') -eq '1,1,1,1,2,2,2') 'Each ownership read writes one record for its read failures, and one more for a damaged rule in the same read'
     Assert (($causes -join ' | ') -eq ($expected -join ' | ')) 'The record names each cause on its own: an unreadable rule file, an unreadable process record, an unreadable host state and an unreadable rules folder, alone and together'
+    $records=@($logged.records)
+    Assert ($records.Count -ge 2 -and $records[-2].data.hostState.reason -ceq 'EmptyDocument' -and (@($records[-1].data.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'EmptyDocument') 'A host state and a rule file holding no JSON value are logged with that reason code'
     Assert-GovernorLogSafe $logged (@($script:claimsData)+@($result.files))
 }
 
@@ -433,7 +438,7 @@ function Test-ScenarioClaimsLogTwoWriters {
     $log=Join-Path $logs 'governor.log'
     $pause=Join-Path $logs 'rotate-pause.request'
     $busy=Join-Path $logs 'write-busy.signal'
-    $seeded='2026-12-07T10:00:00.0000000Z Skipped damaged saved rules while checking which process settings the governor manages: {"rules":9}'+"`r`n"
+    $seeded='2026-12-07T10:00:00.0000000Z Skipped damaged saved rules while checking which process settings the governor manages: {"rules":9,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'+"`r`n"
     $seeded=$seeded*2400
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
@@ -449,9 +454,9 @@ if($first -ceq 'PowerShell'){
 [IO.File]::WriteAllText($readyPath,'')
 $clock=[Diagnostics.Stopwatch]::StartNew()
 while((Test-Path -LiteralPath $pausePath) -and $clock.Elapsed.TotalSeconds -lt 120){Start-Sleep -Milliseconds 5}
-Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=2})
+Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=2;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
 $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketException]::new(10061)|ForEach-Object {ConvertTo-RooIndustriesGovernorFailure $_})
-[IO.File]::WriteAllText($resultPath,(@{exceptions=$script:RooIndustriesGovernorLogExceptions;mapped=$mapped}|ConvertTo-Json -Compress -Depth 4))
+[IO.File]::WriteAllText($resultPath,(@{exceptions=$script:RooIndustriesGovernorLogExceptions;reasons=$script:RooIndustriesGovernorLogReasons;mapped=$mapped}|ConvertTo-Json -Compress -Depth 4))
 '@
     foreach($first in @('App','PowerShell')){
         [IO.File]::WriteAllText($log,$seeded)
@@ -473,9 +478,10 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
         Assert ([IO.File]::ReadAllText($log+'.1') -ceq $seeded) ('With the '+$first+' writer first, two writers meeting a full log rotate it once and the previous log is kept whole')
         $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
         Assert ($kinds.Count -eq 2 -and $kinds[0] -ceq 'Kept saved rules after a PC name change: {"keptRules":7,"discardedWorkerState":false}' -and
-            $kinds[1] -ceq 'Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2}' -and $read.leftOut -eq 0) ('With the '+$first+' writer first, the writer that waited for the busy log still adds its record next to the other one')
+            $kinds[1] -ceq 'Skipped damaged saved rules while checking which process settings the governor manages: {"rules":2,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}' -and $read.leftOut -eq 0) ('With the '+$first+' writer first, the writer that waited for the busy log still adds its record next to the other one')
         if($first -ceq 'PowerShell'){Assert (Test-Path -LiteralPath $busy) 'The app writer found the log busy while the PowerShell writer held it'}
     }
     Assert ((@($result.exceptions) -join ',') -ceq (@($read.exceptions) -join ',')) 'The PowerShell writer and the app use the same list of failure types'
+    Assert ((@($result.reasons) -join ',') -ceq (@($read.reasons) -join ',')) 'The PowerShell writer and the app use the same list of reason codes'
     Assert ((@($result.mapped|ForEach-Object {[string]$_.exception+' '+$_.win32Error}) -join ',') -ceq 'OperationCanceledException ,Win32Exception 10061') 'A failure type the list does not name is logged as its nearest listed type'
 }

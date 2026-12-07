@@ -1,15 +1,15 @@
 diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
-index 066121f2f..28fcb9ebe 100644
+index c89dc6fad..16ae803ec 100644
 --- a/backend/native/Optimizer.Core/GovernorLog.cs
 +++ b/backend/native/Optimizer.Core/GovernorLog.cs
-@@ -27,9 +27,7 @@ public sealed record GovernorFailure(GovernorException Exception, int HResult, i
+@@ -36,9 +36,7 @@ public sealed record GovernorFailure(GovernorException Exception, int HResult, i
          for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
              if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
          int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
 -        var type = error.GetType();
 -        while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
--        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32);
-+        return new(Enum.TryParse<GovernorException>(error.GetType().Name, out var type) && Enum.IsDefined(type) ? type : GovernorException.Other, error.HResult, win32);
+-        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32, reason);
++        return new(Enum.TryParse<GovernorException>(error.GetType().Name, out var type) && Enum.IsDefined(type) ? type : GovernorException.Other, error.HResult, win32, reason);
      }
  
      internal bool Valid => Exception == GovernorException.Win32Exception

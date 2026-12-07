@@ -185,23 +185,22 @@ public sealed class ProcessPolicyStore
         var directory = Path.GetDirectoryName(full)!;
         if (!string.Equals(Path.GetFileName(full), file, StringComparison.Ordinal) || !Guid.TryParseExact(Path.GetFileName(directory), "N", out _) ||
             !string.Equals(Path.GetDirectoryName(directory), Path.Combine(Root, "operations"), StringComparison.OrdinalIgnoreCase))
-            throw StateProblem(GovernorStateProblem.OutsideOperations, "A governor record points outside its protected operations folder.");
+            throw new InvalidDataException("A governor record points outside its protected operations folder.").WithReason(GovernorReason.OutsideOperations);
         return full;
     }
 
     public void ValidateState(PolicyHostState state)
     {
-        try { state.Owner.Verify(); }
-        catch (InvalidDataException error) { error.Data[nameof(GovernorStateProblem)] = GovernorStateProblem.OtherOwner; throw; }
-        if (state.SchemaVersion != 1) throw StateProblem(GovernorStateProblem.UnsupportedVersion, "Unsupported policy-host state version.");
+        state.Owner.Verify();
+        if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported policy-host state version.").WithReason(GovernorReason.UnsupportedVersion);
         foreach (var instance in state.Instances)
         {
             OperationPath(instance.PreviewPath, "preview.json");
             OperationPath(instance.JournalPath, "journal.json");
             if (!string.Equals(Path.GetDirectoryName(instance.PreviewPath), Path.GetDirectoryName(instance.JournalPath), StringComparison.OrdinalIgnoreCase))
-                throw StateProblem(GovernorStateProblem.MixedOperations, "A governor record mixes two operations.");
-            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw StateProblem(GovernorStateProblem.UnknownControl, "A governor record names an unknown process control.");
-            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw StateProblem(GovernorStateProblem.UnknownStatus, "A governor record has an unknown status.");
+                throw new InvalidDataException("A governor record mixes two operations.").WithReason(GovernorReason.MixedOperations);
+            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw new InvalidDataException("A governor record names an unknown process control.").WithReason(GovernorReason.UnknownControl);
+            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw new InvalidDataException("A governor record has an unknown status.").WithReason(GovernorReason.UnknownStatus);
         }
     }
 
@@ -399,11 +398,9 @@ public sealed class ProcessPolicyStore
 
     public static bool IsRuleId(string? id) => Guid.TryParseExact(id, "N", out _);
 
-    private static InvalidDataException StateProblem(GovernorStateProblem problem, string message) => new(message) { Data = { [nameof(GovernorStateProblem)] = problem } };
-
     private static void RequireNamed(string path, SavedProcessRule rule)
     {
-        if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
+        if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.").WithReason(GovernorReason.NameMismatch);
     }
 
     public PolicyWorkerStatus Status()
@@ -475,10 +472,10 @@ public sealed class ProcessPolicyStore
             rule.MatchMode is not ("path" or "filename") || !Path.IsPathFullyQualified(rule.ExecutablePath) ||
             string.IsNullOrWhiteSpace(Path.GetFileName(rule.ExecutablePath)) || (rule.ExecutableHash is not null && rule.ExecutableHash.Length != 64) ||
             rule.Controls is null || (rule.Controls.Count == 0 && rule.CpuSelection is null))
-            throw new InvalidDataException("The saved process rule is incomplete.");
-        if (rule.Controls.ContainsKey("cpuSets")) throw new InvalidDataException("Persistent CPU rules must store a semantic selection, not opaque CPU Set IDs.");
+            throw new InvalidDataException("The saved process rule is incomplete.").WithReason(GovernorReason.IncompleteRule);
+        if (rule.Controls.ContainsKey("cpuSets")) throw new InvalidDataException("Persistent CPU rules must store a semantic selection, not opaque CPU Set IDs.").WithReason(GovernorReason.OpaqueCpuSets);
         if (rule.Controls.ContainsKey("affinity") && rule.AffinityTopologyHash is not { Length: 64 })
-            throw new InvalidDataException("A persistent hard-affinity rule requires a reviewed topology fingerprint.");
+            throw new InvalidDataException("A persistent hard-affinity rule requires a reviewed topology fingerprint.").WithReason(GovernorReason.NoAffinityTopology);
         foreach (var pair in rule.Controls)
         {
             ProcessControlEngine.ValidateValue(pair.Key, pair.Value);
@@ -496,13 +493,13 @@ public sealed class ProcessPolicyStore
 
     private static void RequireSavable(string name, JsonElement value)
     {
-        if (UnsavableReason(name, value) is { } reason) throw new InvalidDataException(reason);
+        if (UnsavableReason(name, value) is { } reason) throw new InvalidDataException(reason).WithReason(GovernorReason.RealtimePriority);
         switch (name)
         {
             case "executionQoS":
-                var power = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Missing QoS state.");
+                var power = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Missing QoS state.").WithReason(GovernorReason.NoQosState);
                 if (((power.ControlMask | power.StateMask) & ~5u) != 0)
-                    throw new InvalidDataException("Power mode can only use the documented execution speed and timer resolution bits.");
+                    throw new InvalidDataException("Power mode can only use the documented execution speed and timer resolution bits.").WithReason(GovernorReason.UnknownPowerBits);
                 break;
         }
     }
@@ -513,20 +510,20 @@ public sealed class ProcessPolicyStore
         if (selection.Kind == "windowsDefault")
         {
             if (processors.Length > 0 || selection.Group is not null || selection.Index is not null || selection.OneThreadPerCore)
-                throw new InvalidDataException("Windows default cannot be combined with a CPU selector.");
+                throw new InvalidDataException("Windows default cannot be combined with a CPU selector.").WithReason(GovernorReason.DefaultWithSelector);
             return;
         }
         if (selection.Kind is not ("all" or "logical" or "performance" or "efficiency" or "core" or "cache" or "numa"))
-            throw new InvalidDataException("The saved CPU selection is unknown: " + selection.Kind);
-        if (selection.TopologyHash is not { Length: 64 }) throw new InvalidDataException("A saved CPU selection needs a reviewed topology fingerprint.");
+            throw new InvalidDataException("The saved CPU selection is unknown: " + selection.Kind).WithReason(GovernorReason.UnknownSelection);
+        if (selection.TopologyHash is not { Length: 64 }) throw new InvalidDataException("A saved CPU selection needs a reviewed topology fingerprint.").WithReason(GovernorReason.NoSelectionTopology);
         if (selection.Kind == "logical")
         {
-            if (processors.Length == 0) throw new InvalidDataException("The saved CPU selection chooses no processors.");
-            if (processors.Distinct().Count() != processors.Length) throw new InvalidDataException("The saved CPU selection repeats a processor.");
+            if (processors.Length == 0) throw new InvalidDataException("The saved CPU selection chooses no processors.").WithReason(GovernorReason.NoProcessors);
+            if (processors.Distinct().Count() != processors.Length) throw new InvalidDataException("The saved CPU selection repeats a processor.").WithReason(GovernorReason.RepeatedProcessor);
         }
-        else if (processors.Length > 0) throw new InvalidDataException("Explicit processors can only be saved with a logical CPU selection.");
+        else if (processors.Length > 0) throw new InvalidDataException("Explicit processors can only be saved with a logical CPU selection.").WithReason(GovernorReason.ProcessorsWithoutLogical);
         if ((selection.Kind is "core" or "cache" or "numa") ? selection.Group is null || selection.Index is null : selection.Group is not null || selection.Index is not null)
-            throw new InvalidDataException("A core, cache or NUMA selection needs a group and an index, and other selections must not set them.");
+            throw new InvalidDataException("A core, cache or NUMA selection needs a group and an index, and other selections must not set them.").WithReason(GovernorReason.SelectionPlacement);
     }
 }
 
@@ -587,7 +584,7 @@ public sealed partial class ProcessPolicyHost
         try { _state = Load(); }
         catch (Exception error)
         {
-            GovernorLog.Write(store.Root, error.Data[nameof(GovernorStateProblem)] is GovernorStateProblem problem ? new GovernorStartFailed(problem) : new GovernorStartFailed(Failure: GovernorFailure.Of(error)));
+            GovernorLog.Write(store.Root, new GovernorStartFailed(GovernorFailure.Of(error)));
             throw;
         }
     }

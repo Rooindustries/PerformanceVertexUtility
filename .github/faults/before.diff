@@ -1,265 +1,317 @@
 diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
-index 9a85ff017..066121f2f 100644
+index c89dc6fad..9a85ff017 100644
 --- a/backend/native/Optimizer.Core/GovernorLog.cs
 +++ b/backend/native/Optimizer.Core/GovernorLog.cs
-@@ -20,8 +20,6 @@ public enum GovernorRecordKind { ApplyOnce, CpuSelection, BackgroundPriorities,
+@@ -20,25 +20,18 @@ public enum GovernorRecordKind { ApplyOnce, CpuSelection, BackgroundPriorities,
  
  public enum GovernorDoubt { NotComplete, UnknownSetting, NoProcess, NoSessionState, NoSnapshot, NotSnapshot, NotRecord }
  
--public enum GovernorStateProblem { UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus }
--
- public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null)
+-public enum GovernorReason
+-{
+-    UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus, NoUserSid, EmptyDocument, DuplicateMember, NameMismatch,
+-    IncompleteRule, OpaqueCpuSets, NoAffinityTopology, RealtimePriority, NoQosState, UnknownPowerBits, DefaultWithSelector, UnknownSelection, NoSelectionTopology,
+-    NoProcessors, RepeatedProcessor, ProcessorsWithoutLogical, SelectionPlacement, NoEnabledState,
+-}
++public enum GovernorStateProblem { UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus }
+ 
+-public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null, GovernorReason? Reason = null)
++public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null)
  {
      public static GovernorFailure Of(Exception error)
-@@ -52,9 +50,9 @@ public sealed record GovernorRefusal(int Attempt, long Scheduled, long Due)
- public sealed record GovernorCheck(int ProcessId, string Created, long Check, long FirstCheck, long FirstCheckStarted, long BeforeFirstCheckStarted,
-     string[] Applied, Dictionary<string, GovernorRefusal> Refused, long Started, double ProcessorSeconds) : GovernorRecord
- {
--    internal override bool Valid => ProcessId >= 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created)
-+    internal override bool Valid => ProcessId > 0 && long.TryParse(Created, NumberStyles.None, CultureInfo.InvariantCulture, out var created) && created > 0
-         && created.ToString(CultureInfo.InvariantCulture) == Created && FirstCheck > 0 && Check >= FirstCheck && BeforeFirstCheckStarted >= 0
--        && FirstCheckStarted > 0 && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
-+        && FirstCheckStarted > 0 && FirstCheckStarted >= BeforeFirstCheckStarted && Started >= 0 && ProcessorSeconds >= 0 && ProcessorSeconds <= TimeSpan.MaxValue.TotalSeconds
-         && Applied.All(ProcessTarget.ControlNames.Contains) && Refused.All(pair => ProcessTarget.ControlNames.Contains(pair.Key) && pair.Value is { Valid: true });
- }
+     {
+-        GovernorReason? reason = null;
+-        for (var tagged = error; tagged is not null && reason is null; tagged = tagged.InnerException) reason = tagged.Data[nameof(GovernorReason)] as GovernorReason?;
+         for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
+             if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
+         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
+         var type = error.GetType();
+         while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
+-        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32, reason);
++        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32);
+     }
  
-@@ -68,9 +66,9 @@ public sealed record GovernorRefusedChange(GovernorRecordKind Record, GovernorDo
-     internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
- }
- 
--public sealed record GovernorSkippedSession(string RuleId, GovernorFailure Failure) : GovernorRecord
-+public sealed record GovernorSkippedSession(Guid RuleId, GovernorFailure Failure) : GovernorRecord
- {
--    internal override bool Valid => ProcessPolicyStore.IsRuleId(RuleId) && Failure is { Valid: true };
-+    internal override bool Valid => RuleId != Guid.Empty && Failure is { Valid: true };
- }
- 
- public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures) : GovernorRecord
-@@ -78,9 +76,9 @@ public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures)
+     internal bool Valid => Exception == GovernorException.Win32Exception
+@@ -85,9 +78,9 @@ public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures)
      internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length;
  }
  
--public sealed record GovernorStartFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
-+public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
+-public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
++public sealed record GovernorStartFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
  {
--    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
-+    internal override bool Valid => Failure is { Valid: true };
+-    internal override bool Valid => Failure is { Valid: true };
++    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
  }
  
  public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord
-@@ -192,12 +190,7 @@ public static class GovernorLog
-                     log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
-                     return;
-                 }
--                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait)
--                {
--#if GOVERNOR_TEST_HOOKS
--                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "write-busy.signal"), "");
--#endif
--                }
-+                catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait) { }
+@@ -101,9 +94,9 @@ public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, Gover
+         && (Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0);
+ }
+ 
+-public sealed record GovernorDamagedRulesSkipped(int Rules, GovernorFailure[] Failures) : GovernorRecord
++public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
+ {
+-    internal override bool Valid => new GovernorDamagedRules(Rules, Failures).Valid;
++    internal override bool Valid => Rules > 0;
+ }
+ 
+ public static class GovernorLog
+@@ -134,12 +127,6 @@ public static class GovernorLog
+         [typeof(GovernorDamagedRulesSkipped)] = "Skipped damaged saved rules while checking which process settings the governor manages",
+     };
+ 
+-    public static T WithReason<T>(this T error, GovernorReason reason) where T : Exception
+-    {
+-        error.Data[nameof(GovernorReason)] = reason;
+-        return error;
+-    }
+-
+     public static string Line(GovernorRecord record, DateTime utc) =>
+         utc.ToString(Stamp, CultureInfo.InvariantCulture) + " " + Kinds[record.GetType()] + ": " + JsonSerializer.Serialize(record, record.GetType(), Json);
+ 
+diff --git a/backend/native/Optimizer.Core/OperationFiles.cs b/backend/native/Optimizer.Core/OperationFiles.cs
+index 19a951b4f..9e47547da 100644
+--- a/backend/native/Optimizer.Core/OperationFiles.cs
++++ b/backend/native/Optimizer.Core/OperationFiles.cs
+@@ -16,14 +16,14 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
+     {
+         using var identity = WindowsIdentity.GetCurrent();
+         return new(Environment.MachineName, identity.User?.Value
+-            ?? throw new InvalidOperationException("The current Windows user SID is unavailable.").WithReason(GovernorReason.NoUserSid));
++            ?? throw new InvalidOperationException("The current Windows user SID is unavailable."));
+     }
+ 
+     public void Verify()
+     {
+         var current = Current();
+         if (!string.Equals(Machine, current.Machine, StringComparison.OrdinalIgnoreCase) || UserSid != current.UserSid)
+-            throw new InvalidDataException("This operation belongs to another PC or Windows user.").WithReason(GovernorReason.OtherOwner);
++            throw new InvalidDataException("This operation belongs to another PC or Windows user.");
+     }
+ }
+ 
+@@ -82,7 +82,7 @@ public static class OperationFiles
+     {
+         using var document = JsonDocument.Parse(bytes);
+         CheckProperties(document.RootElement);
+-        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
++        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.");
+     }
+ 
+     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+@@ -343,7 +343,7 @@ public static class OperationFiles
+             var names = new HashSet<string>(StringComparer.Ordinal);
+             foreach (var property in element.EnumerateObject())
+             {
+-                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate JSON property: " + property.Name).WithReason(GovernorReason.DuplicateMember);
++                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate JSON property: " + property.Name);
+                 CheckProperties(property.Value);
              }
          }
-         catch (IOException) { }
 diff --git a/backend/native/Optimizer.Core/ProcessPolicies.cs b/backend/native/Optimizer.Core/ProcessPolicies.cs
-index 9d2716247..796794960 100644
+index 37f7638de..9d2716247 100644
 --- a/backend/native/Optimizer.Core/ProcessPolicies.cs
 +++ b/backend/native/Optimizer.Core/ProcessPolicies.cs
-@@ -185,23 +185,22 @@ public sealed class ProcessPolicyStore
+@@ -185,22 +185,23 @@ public sealed class ProcessPolicyStore
          var directory = Path.GetDirectoryName(full)!;
          if (!string.Equals(Path.GetFileName(full), file, StringComparison.Ordinal) || !Guid.TryParseExact(Path.GetFileName(directory), "N", out _) ||
              !string.Equals(Path.GetDirectoryName(directory), Path.Combine(Root, "operations"), StringComparison.OrdinalIgnoreCase))
--            throw StateProblem(GovernorStateProblem.OutsideOperations, "A governor record points outside its protected operations folder.");
-+            throw new InvalidDataException("A governor record points outside its protected operations folder.");
+-            throw new InvalidDataException("A governor record points outside its protected operations folder.").WithReason(GovernorReason.OutsideOperations);
++            throw StateProblem(GovernorStateProblem.OutsideOperations, "A governor record points outside its protected operations folder.");
          return full;
      }
  
      public void ValidateState(PolicyHostState state)
      {
--        try { state.Owner.Verify(); }
--        catch (InvalidDataException error) { error.Data[nameof(GovernorStateProblem)] = GovernorStateProblem.OtherOwner; throw; }
--        if (state.SchemaVersion != 1) throw StateProblem(GovernorStateProblem.UnsupportedVersion, "Unsupported policy-host state version.");
-+        state.Owner.Verify();
-+        if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported policy-host state version.");
+-        state.Owner.Verify();
+-        if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported policy-host state version.").WithReason(GovernorReason.UnsupportedVersion);
++        try { state.Owner.Verify(); }
++        catch (InvalidDataException error) { error.Data[nameof(GovernorStateProblem)] = GovernorStateProblem.OtherOwner; throw; }
++        if (state.SchemaVersion != 1) throw StateProblem(GovernorStateProblem.UnsupportedVersion, "Unsupported policy-host state version.");
          foreach (var instance in state.Instances)
          {
              OperationPath(instance.PreviewPath, "preview.json");
              OperationPath(instance.JournalPath, "journal.json");
              if (!string.Equals(Path.GetDirectoryName(instance.PreviewPath), Path.GetDirectoryName(instance.JournalPath), StringComparison.OrdinalIgnoreCase))
--                throw StateProblem(GovernorStateProblem.MixedOperations, "A governor record mixes two operations.");
--            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw StateProblem(GovernorStateProblem.UnknownControl, "A governor record names an unknown process control.");
--            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw StateProblem(GovernorStateProblem.UnknownStatus, "A governor record has an unknown status.");
-+                throw new InvalidDataException("A governor record mixes two operations.");
-+            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw new InvalidDataException("A governor record names an unknown process control.");
-+            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw new InvalidDataException("A governor record has an unknown status.");
+-                throw new InvalidDataException("A governor record mixes two operations.").WithReason(GovernorReason.MixedOperations);
+-            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw new InvalidDataException("A governor record names an unknown process control.").WithReason(GovernorReason.UnknownControl);
+-            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw new InvalidDataException("A governor record has an unknown status.").WithReason(GovernorReason.UnknownStatus);
++                throw StateProblem(GovernorStateProblem.MixedOperations, "A governor record mixes two operations.");
++            if (instance.Field is { } field && !ProcessTarget.ControlNames.Contains(field)) throw StateProblem(GovernorStateProblem.UnknownControl, "A governor record names an unknown process control.");
++            if (instance.Status is not ("applying" or "active" or "conflict" or "restored" or "expired")) throw StateProblem(GovernorStateProblem.UnknownStatus, "A governor record has an unknown status.");
          }
      }
  
-@@ -318,7 +317,7 @@ public sealed class ProcessPolicyStore
-                 catch (Exception) { }
-                 if (reviewed is null || Shared(rule, fields, reviewed).Length == 0)
-                 {
--                    GovernorLog.Write(Root, new GovernorSkippedSession(rule.RuleId, GovernorFailure.Of(error)));
-+                    GovernorLog.Write(Root, new GovernorSkippedSession(Guid.ParseExact(rule.RuleId, "N"), GovernorFailure.Of(error)));
-                     continue;
-                 }
-                 throw new InvalidOperationException("A game session for " + Path.GetFileName(reviewed.GamePath) + " could not be read (" + error.Message + "). Open Games and stop or recover it before saving this rule.", error);
-@@ -339,7 +338,7 @@ public sealed class ProcessPolicyStore
-         Secure();
-         using var rootLease = PolicyRootLease.Acquire(Root);
-         using var lease = LockRules();
--        if (!IsRuleId(ruleId)) throw new InvalidDataException("Invalid process rule ID.");
-+        if (!Guid.TryParseExact(ruleId, "N", out _)) throw new InvalidDataException("Invalid process rule ID.");
-         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
-         File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
-     }
-@@ -350,57 +349,47 @@ public sealed class ProcessPolicyStore
-         var found = new List<(SavedProcessRule Rule, string Hash)>();
-         var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-         var damaged = new List<GovernorFailure>();
--        try
-+        foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
-         {
--            foreach (var path in paths.Where(path => Path.GetFileNameWithoutExtension(path) != exceptRuleId).Order(StringComparer.OrdinalIgnoreCase))
-+            try
-             {
--                try
-+                var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
-+                if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
-                 {
--                    var bytes = OperationFiles.ReadBytes<SavedProcessRule>(path);
--                    if (seen is not null && seen.TryGetValue(path, out var known) && known.Bytes.AsSpan().SequenceEqual(bytes))
--                    {
--                        RequireNamed(path, known.Rule);
--                        read.Add(path);
--                        found.Add((known.Rule, known.Hash));
--                        continue;
--                    }
--    #if GOVERNOR_TEST_HOOKS
--                    var readPause = Path.Combine(Root, "rule-read-pause.request");
--                    if (seen is not null && File.Exists(readPause) && int.TryParse(File.ReadAllText(readPause), out var held) && held > 0)
--                    {
--                        File.Delete(readPause);
--                        Thread.Sleep(Math.Min(held, 60000));
--                    }
--    #endif
--                    var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
--                    Validate(rule);
--                    RequireNamed(path, rule);
--                    var hash = OperationFiles.Hash(bytes);
--                    if (seen is not null) seen[path] = (bytes, rule, hash);
-+                    RequireNamed(path, known.Rule);
-                     read.Add(path);
--                    found.Add((rule, hash));
-+                    found.Add((known.Rule, known.Hash));
-+                    continue;
-                 }
--                catch (Exception error)
-+#if GOVERNOR_TEST_HOOKS
-+                var readPause = Path.Combine(Root, "rule-read-pause.request");
-+                if (seen is not null && File.Exists(readPause) && int.TryParse(File.ReadAllText(readPause), out var held) && held > 0)
-                 {
--                    var named = "The saved rule " + Path.GetFileName(path) + " could not be read: " + error.Message;
--                    if (unreadable is not null) unreadable.Add(named);
--                    else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
--                    else damaged.Add(GovernorFailure.Of(error));
-+                    File.Delete(readPause);
-+                    Thread.Sleep(Math.Min(held, 60000));
-                 }
-+#endif
-+                var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
-+                Validate(rule);
-+                RequireNamed(path, rule);
-+                var hash = OperationFiles.Hash(bytes);
-+                if (seen is not null) seen[path] = (bytes, rule, hash);
-+                read.Add(path);
-+                found.Add((rule, hash));
-+            }
-+            catch (Exception error)
-+            {
-+                var named = "The saved rule " + Path.GetFileName(path) + " could not be read: " + error.Message;
-+                if (unreadable is not null) unreadable.Add(named);
-+                else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
-+                else damaged.Add(GovernorFailure.Of(error));
-             }
-         }
--        finally
--        {
--            if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
--        }
-+        if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
-         if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
-         return found.ToArray();
-     }
+@@ -398,9 +399,11 @@ public sealed class ProcessPolicyStore
  
--    public static bool IsRuleId(string? id) => Guid.TryParseExact(id, "N", out _);
--
--    private static InvalidDataException StateProblem(GovernorStateProblem problem, string message) => new(message) { Data = { [nameof(GovernorStateProblem)] = problem } };
--
+     public static bool IsRuleId(string? id) => Guid.TryParseExact(id, "N", out _);
+ 
++    private static InvalidDataException StateProblem(GovernorStateProblem problem, string message) => new(message) { Data = { [nameof(GovernorStateProblem)] = problem } };
++
      private static void RequireNamed(string path, SavedProcessRule rule)
      {
-         if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
-@@ -471,7 +460,7 @@ public sealed class ProcessPolicyStore
-     private static void Validate(SavedProcessRule rule)
-     {
-         rule.Owner.Verify();
--        if (rule.SchemaVersion != 1 || !IsRuleId(rule.RuleId) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
-+        if (rule.SchemaVersion != 1 || !Guid.TryParseExact(rule.RuleId, "N", out _) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
+-        if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.").WithReason(GovernorReason.NameMismatch);
++        if (Path.GetFileNameWithoutExtension(path) != rule.RuleId) throw new InvalidDataException("Process rule filename and identity disagree.");
+     }
+ 
+     public PolicyWorkerStatus Status()
+@@ -472,10 +475,10 @@ public sealed class ProcessPolicyStore
              rule.MatchMode is not ("path" or "filename") || !Path.IsPathFullyQualified(rule.ExecutablePath) ||
              string.IsNullOrWhiteSpace(Path.GetFileName(rule.ExecutablePath)) || (rule.ExecutableHash is not null && rule.ExecutableHash.Length != 64) ||
              rule.Controls is null || (rule.Controls.Count == 0 && rule.CpuSelection is null))
-@@ -587,7 +576,7 @@ public sealed partial class ProcessPolicyHost
+-            throw new InvalidDataException("The saved process rule is incomplete.").WithReason(GovernorReason.IncompleteRule);
+-        if (rule.Controls.ContainsKey("cpuSets")) throw new InvalidDataException("Persistent CPU rules must store a semantic selection, not opaque CPU Set IDs.").WithReason(GovernorReason.OpaqueCpuSets);
++            throw new InvalidDataException("The saved process rule is incomplete.");
++        if (rule.Controls.ContainsKey("cpuSets")) throw new InvalidDataException("Persistent CPU rules must store a semantic selection, not opaque CPU Set IDs.");
+         if (rule.Controls.ContainsKey("affinity") && rule.AffinityTopologyHash is not { Length: 64 })
+-            throw new InvalidDataException("A persistent hard-affinity rule requires a reviewed topology fingerprint.").WithReason(GovernorReason.NoAffinityTopology);
++            throw new InvalidDataException("A persistent hard-affinity rule requires a reviewed topology fingerprint.");
+         foreach (var pair in rule.Controls)
+         {
+             ProcessControlEngine.ValidateValue(pair.Key, pair.Value);
+@@ -493,13 +496,13 @@ public sealed class ProcessPolicyStore
+ 
+     private static void RequireSavable(string name, JsonElement value)
+     {
+-        if (UnsavableReason(name, value) is { } reason) throw new InvalidDataException(reason).WithReason(GovernorReason.RealtimePriority);
++        if (UnsavableReason(name, value) is { } reason) throw new InvalidDataException(reason);
+         switch (name)
+         {
+             case "executionQoS":
+-                var power = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Missing QoS state.").WithReason(GovernorReason.NoQosState);
++                var power = value.Deserialize<PowerThrottling>(OperationFiles.Json) ?? throw new InvalidDataException("Missing QoS state.");
+                 if (((power.ControlMask | power.StateMask) & ~5u) != 0)
+-                    throw new InvalidDataException("Power mode can only use the documented execution speed and timer resolution bits.").WithReason(GovernorReason.UnknownPowerBits);
++                    throw new InvalidDataException("Power mode can only use the documented execution speed and timer resolution bits.");
+                 break;
+         }
+     }
+@@ -510,20 +513,20 @@ public sealed class ProcessPolicyStore
+         if (selection.Kind == "windowsDefault")
+         {
+             if (processors.Length > 0 || selection.Group is not null || selection.Index is not null || selection.OneThreadPerCore)
+-                throw new InvalidDataException("Windows default cannot be combined with a CPU selector.").WithReason(GovernorReason.DefaultWithSelector);
++                throw new InvalidDataException("Windows default cannot be combined with a CPU selector.");
+             return;
+         }
+         if (selection.Kind is not ("all" or "logical" or "performance" or "efficiency" or "core" or "cache" or "numa"))
+-            throw new InvalidDataException("The saved CPU selection is unknown: " + selection.Kind).WithReason(GovernorReason.UnknownSelection);
+-        if (selection.TopologyHash is not { Length: 64 }) throw new InvalidDataException("A saved CPU selection needs a reviewed topology fingerprint.").WithReason(GovernorReason.NoSelectionTopology);
++            throw new InvalidDataException("The saved CPU selection is unknown: " + selection.Kind);
++        if (selection.TopologyHash is not { Length: 64 }) throw new InvalidDataException("A saved CPU selection needs a reviewed topology fingerprint.");
+         if (selection.Kind == "logical")
+         {
+-            if (processors.Length == 0) throw new InvalidDataException("The saved CPU selection chooses no processors.").WithReason(GovernorReason.NoProcessors);
+-            if (processors.Distinct().Count() != processors.Length) throw new InvalidDataException("The saved CPU selection repeats a processor.").WithReason(GovernorReason.RepeatedProcessor);
++            if (processors.Length == 0) throw new InvalidDataException("The saved CPU selection chooses no processors.");
++            if (processors.Distinct().Count() != processors.Length) throw new InvalidDataException("The saved CPU selection repeats a processor.");
+         }
+-        else if (processors.Length > 0) throw new InvalidDataException("Explicit processors can only be saved with a logical CPU selection.").WithReason(GovernorReason.ProcessorsWithoutLogical);
++        else if (processors.Length > 0) throw new InvalidDataException("Explicit processors can only be saved with a logical CPU selection.");
+         if ((selection.Kind is "core" or "cache" or "numa") ? selection.Group is null || selection.Index is null : selection.Group is not null || selection.Index is not null)
+-            throw new InvalidDataException("A core, cache or NUMA selection needs a group and an index, and other selections must not set them.").WithReason(GovernorReason.SelectionPlacement);
++            throw new InvalidDataException("A core, cache or NUMA selection needs a group and an index, and other selections must not set them.");
+     }
+ }
+ 
+@@ -584,7 +587,7 @@ public sealed partial class ProcessPolicyHost
          try { _state = Load(); }
          catch (Exception error)
          {
--            GovernorLog.Write(store.Root, error.Data[nameof(GovernorStateProblem)] is GovernorStateProblem problem ? new GovernorStartFailed(problem) : new GovernorStartFailed(Failure: GovernorFailure.Of(error)));
-+            GovernorLog.Write(store.Root, new GovernorStartFailed(GovernorFailure.Of(error)));
+-            GovernorLog.Write(store.Root, new GovernorStartFailed(GovernorFailure.Of(error)));
++            GovernorLog.Write(store.Root, error.Data[nameof(GovernorStateProblem)] is GovernorStateProblem problem ? new GovernorStartFailed(problem) : new GovernorStartFailed(Failure: GovernorFailure.Of(error)));
              throw;
          }
      }
-diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
-index 7901e3082..778f94766 100644
---- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
-+++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
-@@ -311,18 +311,9 @@ public sealed class BugReportService
-             var name = Path.GetFileName(log);
-             try
-             {
--                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
--                var length = stream.Length;
--                if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
--                if (remaining <= 0) continue;
--                var bytes = new byte[Math.Min(length, remaining)];
--                stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
--                using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
--                var text = reader.ReadToEnd();
--                if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
--                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
-+                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(ReadTail(log, remaining));
-                 if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
--                if (records.Length > 0) AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
-+                AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
-             }
-             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-             {
-@@ -364,13 +355,15 @@ public sealed class BugReportService
-     private static string ReadTail(string path, long maxBytes)
-     {
-         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
--        var trimmed = stream.Length > maxBytes;
--        if (trimmed) stream.Seek(-maxBytes, SeekOrigin.End);
--        using var reader = new StreamReader(stream, Encoding.UTF8);
-+        var length = stream.Length;
-+        var cut = maxBytes < length;
-+        var bytes = new byte[cut ? Math.Max(maxBytes, 0) + 1 : length];
-+        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
-+        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
-         var text = reader.ReadToEnd();
--        if (!trimmed) return text;
-+        if (!cut) return text;
-         var newline = text.IndexOf('\n');
--        return newline >= 0 && newline < text.Length - 1 ? text[(newline + 1)..] : text;
-+        return newline >= 0 ? text[(newline + 1)..] : "";
-     }
+diff --git a/backend/native/Optimizer.Host/Program.cs b/backend/native/Optimizer.Host/Program.cs
+index e6b8237fb..0878e988b 100644
+--- a/backend/native/Optimizer.Host/Program.cs
++++ b/backend/native/Optimizer.Host/Program.cs
+@@ -250,7 +250,7 @@ try
+             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
+             var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path => GovernorLog.Records(File.ReadAllText(path))).ToArray();
+             data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
+-                exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
++                exceptions = Enum.GetNames<GovernorException>() };
+             break;
+         case "governor-log-write":
+             GovernorLog.Write(Require(request.PolicyRoot, "policy root"), new GovernorAdoption(7, false));
+diff --git a/backend/scripts/GovernorOwnership.Common.ps1 b/backend/scripts/GovernorOwnership.Common.ps1
+index 1973328e4..f4d8bac3c 100644
+--- a/backend/scripts/GovernorOwnership.Common.ps1
++++ b/backend/scripts/GovernorOwnership.Common.ps1
+@@ -12,27 +12,15 @@ $script:RooIndustriesGovernorLogExceptions=@('Other','IOException','FileNotFound
+     'UnauthorizedAccessException','InvalidDataException','JsonException','InvalidOperationException','ArgumentException','ArgumentNullException',
+     'ArgumentOutOfRangeException','FormatException','NotSupportedException','TimeoutException','OverflowException','Win32Exception','COMException',
+     'ObjectDisposedException','OperationCanceledException','KeyNotFoundException','NullReferenceException','OutOfMemoryException','AbandonedMutexException')
+-$script:RooIndustriesGovernorLogReasons=@('UnsupportedVersion','OtherOwner','OutsideOperations','MixedOperations','UnknownControl','UnknownStatus','NoUserSid','EmptyDocument','DuplicateMember','NameMismatch',
+-    'IncompleteRule','OpaqueCpuSets','NoAffinityTopology','RealtimePriority','NoQosState','UnknownPowerBits','DefaultWithSelector','UnknownSelection','NoSelectionTopology',
+-    'NoProcessors','RepeatedProcessor','ProcessorsWithoutLogical','SelectionPlacement','NoEnabledState')
+-
+-function New-RooIndustriesGovernorProblem([string]$Message,[string]$Reason) {
+-    $problem=[IO.InvalidDataException]::new($Message)
+-    $problem.Data['GovernorReason']=$Reason
+-    return $problem
+-}
  
-     private static void Add(ZipArchive zip, string name, string text)
+ function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
+     while($Exception -is [Management.Automation.MethodInvocationException] -and $Exception.InnerException){$Exception=$Exception.InnerException}
+-    $reason=$null
+-    for($tagged=$Exception;$tagged -and -not $reason;$tagged=$tagged.InnerException){if($tagged.Data['GovernorReason'] -cin $script:RooIndustriesGovernorLogReasons){$reason=$tagged.Data['GovernorReason']}}
+     for($inner=$Exception.InnerException;$inner;$inner=$inner.InnerException){if($inner -is [IO.IOException] -or $inner -is [UnauthorizedAccessException] -or $inner -is [ComponentModel.Win32Exception]){$Exception=$inner}}
+     $type=$Exception.GetType()
+     while($type.Name -cnotin $script:RooIndustriesGovernorLogExceptions -and $type.BaseType){$type=$type.BaseType}
+     $failure=[ordered]@{exception=$(if($type.Name -cin $script:RooIndustriesGovernorLogExceptions){$type.Name}else{'Other'});hResult=$Exception.HResult}
+     if($Exception -is [ComponentModel.Win32Exception]){$failure.win32Error=$Exception.NativeErrorCode}
+     elseif((($Exception.HResult -shr 16) -band 0xFFFF) -eq 0x8007){$failure.win32Error=$Exception.HResult -band 0xFFFF}
+-    if($reason){$failure.reason=$reason}
+     return $failure
+ }
+ 
+@@ -79,7 +67,7 @@ function Read-RooIndustriesGovernorJson {
+         if($null -eq $failure){
+             try {
+                 $data=$text.TrimStart([char]0xfeff)|ConvertFrom-Json -ErrorAction Stop
+-                if($null -eq $data){throw (New-RooIndustriesGovernorProblem 'The file holds no JSON value.' 'EmptyDocument')}
++                if($null -eq $data){throw [IO.InvalidDataException]::new('The file holds no JSON value.')}
+                 return [pscustomobject]@{state='read';data=$data;message=$null;failure=$null;objectRoot=$text.TrimStart([char]0xfeff).TrimStart().StartsWith('{',[StringComparison]::Ordinal)}
+             } catch {$failure=$_.Exception;$content=$true}
+         }
+@@ -238,7 +226,6 @@ function Get-RooIndustriesGovernorOwnership {
+     $rules=New-Object System.Collections.Generic.List[object]
+     $instances=New-Object System.Collections.Generic.List[object]
+     $damaged=0
+-    $damagedFailures=[ordered]@{}
+     $unreadable=0
+     $unknown=0
+     $hostFailure=$null
+@@ -253,18 +240,14 @@ function Get-RooIndustriesGovernorOwnership {
+                 if($read.state -eq 'missing'){continue}
+                 if($read.state -eq 'unreadable'){$unreadable++;continue}
+                 try {
+-                    if($read.state -ne 'read'){throw $read.failure}
++                    if($read.state -ne 'read'){throw $read.message}
+                     $rule=$read.data
+-                    if($rule.enabled -isnot [bool]){throw (New-RooIndustriesGovernorProblem 'The saved rule has no enabled state.' 'NoEnabledState')}
++                    if($rule.enabled -isnot [bool]){throw ('The saved rule '+$file.Name+' has no enabled state.')}
+                     if(-not $rule.enabled){continue}
+                     $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})
+                     if($null -ne $rule.cpuSelection){$controls+='cpuSets'}
+                     $rules.Add([pscustomobject]@{matchMode=[string]$rule.matchMode;executablePath=[string]$rule.executablePath;controls=$controls})
+-                } catch {
+-                    $damaged++
+-                    $damagedFailure=ConvertTo-RooIndustriesGovernorFailure $_.Exception
+-                    $damagedFailures[($damagedFailure|ConvertTo-Json -Compress)]=$damagedFailure
+-                }
++                } catch {$damaged++}
+             }
+         }
+         $statePath=Join-Path $root 'host.json'
+@@ -308,7 +291,7 @@ function Get-RooIndustriesGovernorOwnership {
+         $sinceDamaged=([DateTime]::UtcNow-$script:RooIndustriesGovernorDamagedLoggedAtUtc).TotalSeconds
+         if($sinceDamaged -lt 0 -or $sinceDamaged -ge 60){
+             $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow
+-            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})}
++            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged})}
+     }
+     if($failed){return $ownership}
+     $script:RooIndustriesGovernorOwnership=$ownership

@@ -18,6 +18,7 @@ jobs:
           - case: fault-k8-path
           - case: faults-report
           - case: faults-governor
+          - case: faults-reason
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,7 +36,7 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force artifacts\proof | Out-Null
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'RenamedMachine,UnreadableSession,GovernorLog,HostStateUnknownStatus,RuleFileDamagedLogged,RuleFileDamagedThenLocked,ClaimsHostStateFailsClosed,ClaimsDamagedRuleFile,GuardUnreadableHostState,ClaimsOwnershipLogCauses,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\scenarios.log
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'DamagedFileReasons,RenamedMachine,UnreadableSession,GovernorLog,HostStateUnknownStatus,RuleFileDamagedLogged,RuleFileDamagedThenLocked,ClaimsHostStateFailsClosed,ClaimsDamagedRuleFile,GuardUnreadableHostState,ClaimsOwnershipLogCauses,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\scenarios.log
           $code=$LASTEXITCODE
           if($code -ne 0 -or (Select-String -Path artifacts\proof\scenarios.log -Pattern '^FAIL ' -Quiet)){throw "governor scenarios failed ($code)"}
       - name: Governor worker test on the head
@@ -56,11 +57,10 @@ jobs:
         run: |
           $ErrorActionPreference='Continue'
           New-Item -ItemType Directory -Force artifacts\proof | Out-Null
-          git apply .github\faults\before.diff .github\faults\continue.diff
+          git apply .github\faults\before.diff
           if($LASTEXITCODE -ne 0){throw 'patch failed'}
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'HostStateUnknownStatus,RuleFileDamagedThenLocked,UnreadableSession' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\before-scenarios.log | Out-Null
-          dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report 2>&1 | Tee-Object -FilePath artifacts\proof\before-bug-report.log | Out-Null
-          $failed=@(Select-String -Path artifacts\proof\before-scenarios.log,artifacts\proof\before-bug-report.log -Pattern 'Unhandled exception|^FAIL ')
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'DamagedFileReasons,ClaimsOwnershipLogCauses' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath artifacts\proof\before-scenarios.log | Out-Null
+          $failed=@(Select-String -Path artifacts\proof\before-scenarios.log -Pattern 'Unhandled exception|^FAIL ')
           $failed | ForEach-Object { 'before: '+$_.Line }
           if($failed.Count -eq 0){throw 'the earlier code stayed green'}
           exit 0
@@ -101,7 +101,22 @@ jobs:
           foreach($fault in @('type-leaf','rotation-outside','abort-drop')){
             git apply (".github\faults\"+$fault+".diff")
             if($LASTEXITCODE -ne 0){throw "patch $fault failed"}
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'UnreadableSession,RuleFileDamagedLogged,RuleFileDamagedThenLocked,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath ("artifacts\proof\"+$fault+".log") | Out-Null
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'DamagedFileReasons,UnreadableSession,RuleFileDamagedLogged,RuleFileDamagedThenLocked,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath ("artifacts\proof\"+$fault+".log") | Out-Null
+            $failed=@(Select-String -Path ("artifacts\proof\"+$fault+".log") -Pattern 'Unhandled exception|^FAIL ')
+            $failed | ForEach-Object { $fault+': '+$_.Line }
+            git checkout -- .
+            if($failed.Count -eq 0){throw "$fault stayed green"}
+          }
+      - name: Reason faults are caught
+        if: matrix.case == 'faults-reason'
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Continue'
+          New-Item -ItemType Directory -Force artifacts\proof | Out-Null
+          foreach($fault in @('reason-mapping','ps-reason')){
+            git apply (".github\faults\"+$fault+".diff")
+            if($LASTEXITCODE -ne 0){throw "patch $fault failed"}
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario 'DamagedFileReasons,HostStateUnknownStatus,ClaimsOwnershipLogCauses,UnreadableSession,RuleFileDamagedLogged,ClaimsLogTwoWriters' -ContinueAfterFailure 2>&1 | Tee-Object -FilePath ("artifacts\proof\"+$fault+".log") | Out-Null
             $failed=@(Select-String -Path ("artifacts\proof\"+$fault+".log") -Pattern 'Unhandled exception|^FAIL ')
             $failed | ForEach-Object { $fault+': '+$_.Line }
             git checkout -- .
