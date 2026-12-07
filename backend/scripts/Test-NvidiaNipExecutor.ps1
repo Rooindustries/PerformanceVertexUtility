@@ -460,7 +460,7 @@ exit 0
             $logCountBefore = @(Get-Content -LiteralPath $checkingLog).Count
             [Environment]::CurrentDirectory = $dotNetFolder
             $spellingRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -ExecutorMode Mock -MockNvpiShimPath $checkingShim -HardwareInventoryPath $nvidiaHardware -ExportPath $spelling.export -RollbackManifestPath $spelling.manifest -ConfirmApply -UserApproved)
-            $toolSaw = @(Get-Content -LiteralPath $checkingLog | Select-Object -Skip $logCountBefore)
+            $toolSaw = @([IO.File]::ReadAllLines($checkingLog) | Select-Object -Skip $logCountBefore)
             $evidence.cases['restore-export-' + $spelling.name] = [pscustomobject]@{ result = $spellingRestore; toolSaw = $toolSaw }
             if ($spellingRestore.status -eq 'success' -and @($spellingRestore.executionSequence)[0].completed -eq $true -and $toolSaw.Count -eq 1 -and $toolSaw[0] -eq $relativeExport) {
                 Add-Pass ('Restore with a ' + $spelling.name + ' export spelling imports the full path it checked')
