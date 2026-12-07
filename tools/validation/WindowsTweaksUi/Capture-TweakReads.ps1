@@ -57,7 +57,7 @@ $helperFailures=@('BytePositionInLine','Windows control helper exited','Windows 
 $evidence=[ordered]@{label=$Label;expected=$null;rows=[ordered]@{};failures=[Collections.Generic.List[string]]::new()}
 $app=$null;$appPid=$null;$appBorn=$null;$defender=$null
 function Helpers{
- Receive-ProcessTrace
+ Receive-ProcessTrace -Drain
  $trace=$script:Harness.Trace
  if($trace.Receiver.StopError){throw ('Process-stop trace failed: '+$trace.Receiver.StopError)}
  $starts=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce -and $_.identity.traceNonce -ceq $trace.Nonce}|ForEach-Object identity)
@@ -135,7 +135,7 @@ try{
  $unexplained=@($unavailable|Where-Object {-not$_.reason})
  $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
  $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})
- $helpers=@();if($appPid){try{$helpers=@(Helpers)}catch{$evidence.failures.Add($_.Exception.Message)}}
+ $helpers=@();if($appPid){try{Stop-ProcessTrace;$helpers=@(Helpers)}catch{$evidence.failures.Add($_.Exception.Message)}}
  $unfinished=@($helpers|Where-Object {$_.exit -ne 0})
  $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;statedRefusals=$refused.Count;unavailable=$unavailable.Count;unavailableWithoutReason=$unexplained.Count;helperOutputFailures=$broken.Count;emptyOutput=$empty.Count;helpers=$helpers.Count;unfinishedHelpers=$unfinished.Count;values=[ordered]@{}}
  foreach($group in @($rows|Group-Object current|Sort-Object Count -Descending)){$evidence.counts.values[$group.Name]=$group.Count}

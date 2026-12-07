@@ -28,6 +28,9 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     [DllImport("advapi32.dll", SetLastError = true)] static extern long OpenTraceW(IntPtr logfile);
     [DllImport("advapi32.dll")] static extern int ProcessTrace(long[] handles, int count, IntPtr start, IntPtr end);
     [DllImport("advapi32.dll")] static extern int CloseTrace(long consumer);
+    [DllImport("advapi32.dll")] static extern int EventRegister(ref Guid provider, IntPtr callback, IntPtr context, out long handle);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int EventWriteString(long handle, byte level, long keyword, string text);
+    [DllImport("advapi32.dll")] static extern int EventUnregister(long handle);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int QueryDosDeviceW(string device, StringBuilder target, int size);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int processId);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
@@ -40,6 +43,9 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     readonly object gate = new object();
     readonly Queue<StartRecord> pending = new Queue<StartRecord>();
     readonly List<StopRecord> stops = new List<StopRecord>();
+    readonly HashSet<string> markers = new HashSet<string>();
+    readonly Guid markerProvider = Guid.NewGuid();
+    long markerHandle;
     readonly Dictionary<long, long> births = new Dictionary<long, long>();
     readonly Dictionary<string, string> devices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     readonly string traceNonce, name;
@@ -48,7 +54,7 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     readonly long session, consumer = -1;
     readonly Thread pump;
     volatile bool stopping;
-    bool disposed;
+    bool stopped, disposed;
     volatile string error, stopError;
     public string Error { get { return error; } }
     public string StopError { get { return stopError; } }
@@ -72,6 +78,9 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         {
             var provider = KernelProcess;
             Check(EnableTraceEx2(session, ref provider, 1, 4, 0x10, 0, 0, IntPtr.Zero));
+            var marker = markerProvider;
+            Check(EventRegister(ref marker, IntPtr.Zero, IntPtr.Zero, out markerHandle));
+            Check(EnableTraceEx2(session, ref marker, 1, 4, 0, 0, 10000, IntPtr.Zero));
             for (var offset = 0; offset < LogfileSize; offset++) Marshal.WriteByte(logfile, offset, 0);
             Marshal.WriteIntPtr(logfile, 8, loggerName);
             Marshal.WriteInt32(logfile, 28, 0x100 | 0x10000000);
@@ -106,6 +115,12 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         try
         {
             var provider = (Guid)Marshal.PtrToStructure(new IntPtr(record.ToInt64() + 24), typeof(Guid));
+            if (provider == markerProvider)
+            {
+                var text = Marshal.PtrToStringUni(Marshal.ReadIntPtr(record, 96), (Marshal.ReadInt16(record, 86) & 0xffff) / 2).TrimEnd('\0');
+                lock (gate) { markers.Add(text); Monitor.PulseAll(gate); }
+                return;
+            }
             if (provider != KernelProcess) return;
             var id = Marshal.ReadInt16(record, 40) & 0xffff;
             if (id == 2) { Stopped(record); return; }
@@ -190,16 +205,38 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     {
         lock (gate) { for (int index = 0; index < count; index++) pending.Dequeue(); }
     }
+    int Control(int code)
+    {
+        var properties = Properties();
+        try { return ControlTraceW(session, null, properties, code); }
+        finally { Marshal.FreeHGlobal(properties); }
+    }
+    public void Drain()
+    {
+        if (stopped) return;
+        if (stopping) throw new InvalidOperationException("The process trace failed to stop, so it was not drained.");
+        var nonce = Guid.NewGuid().ToString("N");
+        Check(Control(3));
+        Check(EventWriteString(markerHandle, 0, 0, nonce));
+        Check(Control(3));
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        lock (gate)
+            while (!markers.Remove(nonce))
+            {
+                if (error != null) throw new InvalidOperationException("Process-start trace failed: " + error);
+                if (DateTime.UtcNow >= deadline) throw new TimeoutException("The process trace did not deliver its drain marker within 30 seconds.");
+                Monitor.Wait(gate, 100);
+            }
+    }
     public void Stop()
     {
-        if (stopping) return;
+        if (stopped) return;
+        if (stopping) throw new InvalidOperationException("The process trace failed to stop, so it was not drained.");
         stopping = true;
-        var properties = Properties();
-        int status;
-        try { status = ControlTraceW(session, null, properties, 1); }
-        finally { Marshal.FreeHGlobal(properties); }
+        var status = Control(1);
         if (status == 0 && pump != null) pump.Join();
         Check(status);
+        stopped = true;
     }
     public static void StopSession(string traceNonce)
     {
@@ -215,13 +252,14 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        try { Stop(); }
+        try { if (!stopping) Stop(); }
         finally
         {
             try
             {
                 if (consumer != -1) CloseTrace(consumer);
                 if (pump != null) pump.Join();
+                if (markerHandle != 0) EventUnregister(markerHandle);
             }
             finally
             {

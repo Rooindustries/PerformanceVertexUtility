@@ -243,10 +243,11 @@ function Start-ProcessTrace($Anchor=$null){
  Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];$i|Add-Member trace ([pscustomobject]@{nonce=$traceNonce;subscribedAtUtc=$started.ToString('o')}) -Force}|Out-Null
  return $script:Harness.Trace
 }
-function Receive-ProcessTrace{
+function Receive-ProcessTrace([switch]$Drain){
  $trace=$script:Harness.Trace
  if(-not$trace){return}
  if($trace.Receiver.Error){throw ('Process-start trace failed: '+$trace.Receiver.Error)}
+ if($Drain){$trace.Receiver.Drain()}
  $batch=@($trace.Receiver.Pending())
  if(-not$batch.Count){return}
  Invoke-HarnessLedger {param($ledger)
@@ -276,7 +277,7 @@ function Register-HarnessTraceRefusal([int]$ProcessId,[string]$Reason,$Events){
 }
 function Test-TracedDescendant([int]$ProcessId,[switch]$PassThru,$Ancestor=$null){
  if(-not$script:Harness.Trace -or $script:Harness.Trace.Stopped -or $ProcessId -le 4){return $false}
- Receive-ProcessTrace
+ Receive-ProcessTrace -Drain
  $trace=$script:Harness.Trace;$end=[DateTime]::UtcNow.ToFileTimeUtc();$start=$trace.Start.ToFileTimeUtc()
  $entries=@(Get-HarnessEntries);$traceEvents=@($entries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $script:Harness.Nonce -and $_.identity.traceNonce -ceq $trace.Nonce});$events=@($traceEvents|Where-Object {[long]$_.identity.timeCreatedFileTimeUtc -ge $start -and [long]$_.identity.timeCreatedFileTimeUtc -le $end})
  $candidates=@($events|Where-Object {$_.identity.processId -eq $ProcessId})
@@ -813,7 +814,7 @@ function Compare-HarnessDefender($Before,$Old=$null){
  $start=[DateTime]::Parse($Before.readUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
  $events=@();$roots=@();$threats=@();$cutoff=[long]::MaxValue;$newImages=@();$from=$start;$until=$null
  if($Old){
-  Receive-ProcessTrace
+  Receive-ProcessTrace -Drain
   if($Old.from){$from=([DateTime]$Old.from).ToUniversalTime()}
   $threats=@($script:HarnessReleaseThreats[[string]$Old.version])
   $images=@($Old.images|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})

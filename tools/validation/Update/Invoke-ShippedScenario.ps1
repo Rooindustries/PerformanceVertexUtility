@@ -57,7 +57,7 @@ function Remember-Owned($Process){
  return $ownedProcess
 }
 function CollectStarts{
- Receive-ProcessTrace
+ Receive-ProcessTrace -Drain
  foreach($entry in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce})){
   if(-not$script:loggedEvents.Add($entry.identity.eventNonce)){continue}
   $p=$entry.identity
