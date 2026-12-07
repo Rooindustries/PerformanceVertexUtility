@@ -44,7 +44,7 @@ try {
             }
             'session-host-watcher' {
                 $binaries=if($Release){Stage 'session-host\backend\bin\optimizer\session'}else{Join-Path $builds ('session-host-'+$mode)}
-                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'};if($Release){Write-ReleaseFileManifest $binaries 'RooIndustries.SessionHost'}}
+                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release @shape -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'};if($Release){Write-ReleaseFileManifest $binaries 'RooIndustries.SessionHost'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
             'child-launch' {
