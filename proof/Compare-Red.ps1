@@ -12,10 +12,41 @@ $receipt='the timer startup receipt cannot be written'
 $expected=@{
     'head'=@()
     'before'=@(
-        'An upgrade move replaces every task family uninstall removes'
-        'The cutover cases finish'
-        PerMode {param($m,$l)"The $m upgrade of an install $l ends installed under the protected default"}
-        'A wizard upgrade whose move did not finish offers no way to open the app'
+        'An upgrade move replaces every task family uninstall removes, apart from timer startup, which it refreshes in place'
+        'Uninstall lists every scheduled task name the app can register, current and earlier'
+        'The upgrade moves a custom install folder with a file a standard user added to the protected default and names the reason'
+        'Moved install: only administrators can change the install folder'
+        "The silent upgrade of an install on an exFAT drive ends installed under the protected default"
+        "The silent upgrade closes the old app that was open in on an exFAT drive and starts only the new one"
+        "The silent upgrade drops the old session records of the install on an exFAT drive and names them"
+        "The silent upgrade from on an exFAT drive replaces task Performance Vertex Utility Saved Launch Settings"
+        "The silent upgrade from on an exFAT drive replaces task Roo Industries Protected Session"
+        "The silent upgrade from on an exFAT drive replaces task RooIndustriesOptimizationSuite.ProcessRules."
+        "The silent upgrade from on an exFAT drive replaces task RooIndustriesOptimizationSuite.ProcessRules."
+        "The silent upgrade from on an exFAT drive points the protected session request at the new folder"
+        "The silent upgrade from on an exFAT drive points the timer startup of another Windows user at the new folder"
+        "The silent upgrade from on an exFAT drive rewrites the timer startup of a Windows user with an earlier and a current data folder once and leaves the earlier folder alone"
+        'The exfat cases finish'
+        'The move cases finish'
+        "The clm upgrade of an install $owned ends installed under the protected default"
+        "The clm upgrade closes the old app that was open in $owned and starts only the new one"
+        "The clm upgrade drops the old session records of the install $owned and names them"
+        "The clm upgrade suspends the governors of both Windows users in the old folder $owned"
+        "The clm upgrade from $owned replaces task Performance Vertex Utility Saved Launch Settings"
+        "The clm upgrade from $owned replaces task Roo Industries Protected Session"
+        "The clm upgrade from $owned replaces task RooIndustriesOptimizationSuite.ProcessRules."
+        "The clm upgrade from $owned replaces task RooIndustriesOptimizationSuite.ProcessRules."
+        'The clm cases finish'
+        foreach($what in $listing,$register,$replace,$receipt){Cut $what}
+        "When $register during a move, that task stays disabled at the old folder and every task already replaced is enabled at the new folder"
+        "When $replace during a move, that task stays disabled at the old folder and every task already replaced is enabled at the new folder"
+        'When the timer startup receipt cannot be written during a move, the new script is in place and the receipt still names the old one'
+        'A move refused at a protected default with a file a standard user owns names the reason and keeps the old governor suspended'
+        'Retrying the move after the default was cleared ends installed under the protected default'
+        'A move whose task replacement fails partway leaves the old task disabled at the old folder and does not finish'
+        'A retry after a failed task replacement replaces the old task from the new folder and finishes the move'
+        'Uninstalling the moved install stops the governor it started from the new folder'
+        'The rollback cases finish'
     )
     'move-skipped'=@("The silent upgrade of an install $owned ends installed under the protected default","The silent upgrade closes the old app that was open in $owned","The silent upgrade drops the old session records of the install $owned","The silent upgrade suspends the governors of both Windows users in the old folder $owned","The silent upgrade from $owned replaces task RooIndustriesOptimizationSuite.ProcessRules.","The silent upgrade from $owned replaces task RooIndustriesOptimizationSuite.ProcessRules.","The silent upgrade from $owned replaces task Performance Vertex Utility Saved Launch Settings","The silent upgrade from $owned replaces task Roo Industries Protected Session","The silent upgrade from $owned points the protected session request at the new folder","The silent upgrade from $owned points the timer startup of another Windows user at the new folder",'The move cases finish')
     'protectable-ignored'=@('The upgrade of a clean earlier custom install succeeds','The upgrade of a folder others could change drops its old session records unread','Upgraded install: only administrators can change the install folder','Upgraded install: a standard user cannot add planted.txt','Upgraded install: a standard user cannot add setup\planted.txt','Upgraded install: a standard user cannot add backend\state\planted.txt')
