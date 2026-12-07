@@ -9,9 +9,10 @@ $utf8=[Text.UTF8Encoding]::new($false);$owned=[Collections.Generic.List[object]]
 $tag=[Guid]::NewGuid().ToString('N').Substring(0,6)
 $dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 if(-not$BackendSource){$BackendSource=$Source}
-& $dotnet publish (Join-Path $BackendSource 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false --artifacts-path (Join-Path $directory 'build') -o (Join-Path $directory 'probe') *> (Join-Path $directory 'probe-build.log')
+$probeDirectory=Join-Path $BackendSource ('tools\validation\ClientBoundary\bin\interrupted-apply-'+$tag)
+& $dotnet publish (Join-Path $BackendSource 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false --artifacts-path (Join-Path $directory 'build') -o $probeDirectory *> (Join-Path $directory 'probe-build.log')
 if($LASTEXITCODE){throw 'Client probe build failed'}
-$probe=Join-Path $directory 'probe\ClientBoundary.dll'
+$probe=Join-Path $probeDirectory 'ClientBoundary.dll'
 $root=Join-Path $directory 'repo';[IO.Directory]::CreateDirectory($root)|Out-Null;Copy-Item (Join-Path $BackendSource 'backend') (Join-Path $root 'backend') -Recurse
 $finishing='The last apply is still finishing. Try again in a moment.'
 
@@ -360,4 +361,4 @@ try {
  if($state.Count){Save 'backend-state' $state;throw 'App applies left files in backend\state'}
  $results.status='passed';Save 'done' $results
 }catch{$results.error=$_.Exception.Message;$results.stack=$_.ScriptStackTrace;Save 'failure' $results;throw}
-finally{for($i=$owned.Count-1;$i -ge 0;$i--){try{Stop-OwnedProcess $owned[$i]}catch{}};Save 'cleanup' @($owned|ForEach-Object {@{pid=$_.Identity.pid;image=$_.Identity.imagePath;exited=$_.process.HasExited}})}
+finally{for($i=$owned.Count-1;$i -ge 0;$i--){try{Stop-OwnedProcess $owned[$i]}catch{}};if(Test-Path -LiteralPath $probeDirectory){Remove-Item -LiteralPath $probeDirectory -Recurse -Force};Save 'cleanup' @($owned|ForEach-Object {@{pid=$_.Identity.pid;image=$_.Identity.imagePath;exited=$_.process.HasExited}})}

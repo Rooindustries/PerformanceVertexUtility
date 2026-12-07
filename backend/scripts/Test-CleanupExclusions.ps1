@@ -20,10 +20,8 @@ try {
     foreach($folder in 'scripts','profiles','uninstall'){
         Copy-Item -LiteralPath (Join-Path $backend $folder) -Destination (Join-Path $source $folder) -Recurse
     }
-    $project=Join-Path $backend 'native\Optimizer.Host\Optimizer.Host.csproj'
     $hostOutput=Join-Path $source 'bin\optimizer'
-    & $DotNetPath publish $project -c Release --self-contained false -p:GovernorTestHooks=true -o $hostOutput|Out-Null
-    if($LASTEXITCODE -ne 0){throw 'Cleanup host build failed'}
+    Publish-RooIndustriesValidationHost $DotNetPath (Split-Path $backend -Parent) $root $hostOutput @('-p:GovernorTestHooks=true')
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $original=(& $command -Action Status -DotNetPath $DotNetPath)|ConvertFrom-Json
     $target=Join-Path $root 'sample\keep'

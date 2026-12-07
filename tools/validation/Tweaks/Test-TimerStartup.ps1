@@ -12,7 +12,8 @@ if (-not $DotNetPath) {
 }
 if (Test-Path -LiteralPath $OutRoot) { throw 'The timer startup evidence directory must be new.' }
 [void][IO.Directory]::CreateDirectory($OutRoot)
-$build = Join-Path (Join-Path $OutRoot ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)) 'host'
+$fixture = Join-Path $root ('tools\validation\Tweaks\bin\timer-startup-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
+$build = Join-Path (Join-Path $fixture ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)) 'host'
 $succeeded = $false
 try {
     & $DotNetPath publish (Join-Path $root 'tools\validation\Tweaks\Tweaks.csproj') --configuration Release --runtime win-x64 --self-contained true -p:TimerStartupFixture=true -p:GovernorTestHooks=true -p:UseSharedCompilation=false --output $build 2>&1 | Tee-Object -FilePath (Join-Path $OutRoot 'publish.log')
@@ -29,6 +30,6 @@ try {
     if ($fixtureExit -ne 0) { throw 'Timer startup checks failed.' }
     $succeeded = $true
 } finally {
-    if ($succeeded -and (Test-Path -LiteralPath $build)) { [IO.Directory]::Delete($build, $true) }
-    if (-not $succeeded) { Write-Output ('Timer startup proof and fixture host retained at ' + $OutRoot) }
+    if ($succeeded -and (Test-Path -LiteralPath $fixture)) { [IO.Directory]::Delete($fixture, $true) }
+    if (-not $succeeded) { Write-Output ('Timer startup proof retained at ' + $OutRoot + ' and fixture host at ' + $build) }
 }

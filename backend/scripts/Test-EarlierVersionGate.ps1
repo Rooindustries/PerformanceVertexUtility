@@ -10,7 +10,7 @@ $id=[Guid]::NewGuid().ToString('N').Substring(0,12)
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $data=Join-Path $local ('RooIndustriesDataFix-gate-'+$id)
 $operations=Join-Path $data 'operations'
-$hostDirectory=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-gate-host-'+$id)
+$hostDirectory=Join-Path $repoRoot ('backend\bin\gate-host-'+$id)
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 function Invoke-Host([string]$Action,[hashtable]$Fields){
     $request=@{schemaVersion=1;repoRoot=$repoRoot}

@@ -77,7 +77,7 @@ function Test-BudgetEvaluation {
 function Invoke-GovernorWorker {
     param([string]$Action)
     $worker = Join-Path $PSScriptRoot 'Invoke-ProcessPolicyWorker.ps1'
-    $text = @(& $worker -Action $Action -PolicyRoot $policyRoot -DotNetPath $DotNetPath `
+    $text = @(& $worker -Action $Action -PolicyRoot $policyRoot -DotNetPath '' `
         -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
     return $text | ConvertFrom-Json
 }
@@ -461,7 +461,7 @@ public sealed class RooIndustriesFileHold : IDisposable {
 try {
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
-    $hostDirectory = Join-Path $tempRoot 'host'
+    $hostDirectory = Join-Path $repoRoot.Path ('backend\bin\resident-host-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
     $policyRoot = Join-Path $tempRoot 'process-rules'
     $hostExe = [IO.Path]::GetFullPath((Join-Path $hostDirectory 'Optimizer.Host.exe'))
     $hostProject = Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
@@ -1100,6 +1100,7 @@ try {
             Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    if ($hostDirectory -and (Test-Path -LiteralPath $hostDirectory)) { Remove-Item -LiteralPath $hostDirectory -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 Write-Host ''

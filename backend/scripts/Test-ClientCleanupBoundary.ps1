@@ -5,7 +5,7 @@ if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $DotNetPath = (Get-Command dotn
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
 if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
-$fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-boundary-' + [Guid]::NewGuid().ToString('N'))
+$fixture = Join-Path $root ('tools\validation\ClientBoundary\bin\client-boundary-' + [Guid]::NewGuid().ToString('N').Substring(0, 12))
 $markerKey = 'Software\RooIndustriesClientBoundaryFixture-' + [Guid]::NewGuid().ToString('N')
 $unmarked = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-unmarked-' + [Guid]::NewGuid().ToString('N'))
 $project = Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'

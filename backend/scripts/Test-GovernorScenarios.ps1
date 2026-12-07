@@ -32,7 +32,7 @@ $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $scriptsRoot=$PSScriptRoot
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
-$work=Join-Path (Get-RooIndustriesLocalAppData) ('rgs-'+[Guid]::NewGuid().ToString('N').Substring(0,16))
+$work=Join-Path $repoRoot ('backend\bin\rgs-'+[Guid]::NewGuid().ToString('N').Substring(0,16))
 [IO.Directory]::CreateDirectory($work)|Out-Null
 $workAcl=[Security.AccessControl.DirectorySecurity]::new()
 $workAcl.SetAccessRuleProtection($true,$false)
