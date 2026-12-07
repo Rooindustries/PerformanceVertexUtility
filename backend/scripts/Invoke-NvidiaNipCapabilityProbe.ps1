@@ -55,7 +55,7 @@ try {
         $createdProbeRoot = $true
         $resolvedExportPath = Join-Path $probeRoot 'current-profile-export.nip'
     } else {
-        $resolvedExportPath = Resolve-RooIndustriesPath $ExportPath $ExportPath
+        $resolvedExportPath = $ExportPath
         $probeRoot = Split-Path $resolvedExportPath -Parent
     }
 

@@ -144,7 +144,7 @@ try {
         }
     }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
-    $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
+    $resolvedProfilePath = if ($ProfilePath) { $ProfilePath } else { Resolve-RooIndustriesPath $defaultProfilePath }
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
 
     $previewArgs = @{ ProfilePath = $resolvedProfilePath; Preset = $Preset }
@@ -270,7 +270,7 @@ try {
             $backupPath = $journalBackupPath
         } else {
             $defaultStateRoot = Join-Path $PSScriptRoot '..\state'
-            $resolvedStateRoot = Resolve-RooIndustriesPath $StateRoot $defaultStateRoot
+            $resolvedStateRoot = if ($StateRoot) { $StateRoot } else { Resolve-RooIndustriesPath $defaultStateRoot }
             $backupPath = Join-Path (Join-Path $resolvedStateRoot (Join-Path 'process-profile-backups' $backupId)) 'backup.json'
         }
         Ensure-RooIndustriesDirectory (Split-Path $backupPath -Parent)

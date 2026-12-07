@@ -111,7 +111,7 @@ function New-ShaderCacheContract {
         backendStatus = 'real-planner-and-fixture-ready'
         dryRun = $true
         evidence = [pscustomobject]@{
-            shaderCacheRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { (Resolve-RooIndustriesPath $ShaderCacheRoot) }
+            shaderCacheRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { $ShaderCacheRoot }
             itemCount = $items.Count
             totalBytes = $bytes
             items = @($items)
@@ -142,7 +142,7 @@ function New-ServicePauseContract {
         backendStatus = 'service-runner-layer-ready'
         dryRun = $true
         evidence = [pscustomobject]@{
-            serviceInventoryPath = if ([string]::IsNullOrWhiteSpace($ServiceInventoryPath)) { $null } else { Resolve-RooIndustriesPath $ServiceInventoryPath $ServiceInventoryPath }
+            serviceInventoryPath = if ([string]::IsNullOrWhiteSpace($ServiceInventoryPath)) { $null } else { $ServiceInventoryPath }
             serviceCount = $services.Count
             candidateCount = $candidates.Count
             candidates = @($candidates)

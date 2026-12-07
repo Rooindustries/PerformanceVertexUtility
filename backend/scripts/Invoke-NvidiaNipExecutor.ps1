@@ -64,12 +64,11 @@ function Write-NvidiaRollbackManifest {
         [bool]$RealExecution
     )
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
-    $resolved = Resolve-RooIndustriesPath $Path $Path
     $Manifest.exportCompleted = $ExportCompleted
     $Manifest.importAttempted = $ImportAttempted
     $Manifest.importCompleted = $ImportCompleted
     $Manifest.nvpiExecutionAllowedNow = $RealExecution
-    Write-RooIndustriesOperationJson $Manifest $resolved
+    Write-RooIndustriesOperationJson $Manifest $Path
 }
 
 function Assert-NvidiaPathsWithoutReparsePoint {
@@ -248,7 +247,7 @@ try {
     }
 
     if ($Operation -eq 'Apply' -and $canExecute -and -not $exportRefused -and -not [string]::IsNullOrWhiteSpace($RollbackManifestPath)) {
-        $resolvedRollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
+        $resolvedRollbackManifestPath = $RollbackManifestPath
         Write-NvidiaRollbackManifest -Manifest $rollbackManifest -Path $resolvedRollbackManifestPath -ExportCompleted $exportCompleted -ImportAttempted (@($sequence | Where-Object { $_.operation -eq 'import' -and -not $_.skipped }).Count -gt 0) -ImportCompleted $importCompleted -RealExecution ($ExecutorMode -eq 'Real')
     } elseif ($Operation -eq 'Restore' -and $rollbackManifestBound) {
         $resolvedRollbackManifestPath = $resolvedRequestedRollbackManifestPath

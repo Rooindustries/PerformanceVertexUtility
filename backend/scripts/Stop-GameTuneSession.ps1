@@ -177,6 +177,7 @@ try {
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
             if ($null -eq $session) { $session = Read-RooIndustriesJsonFile $resolvedSessionPath }
             $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
+            if ($BackupPath) { $BackupPath = Resolve-RooIndustriesPath $BackupPath }
         }
     }
 
@@ -184,7 +185,7 @@ try {
         throw 'No Game Tune backup path was provided or found for the selected session.'
     }
 
-    $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
+    $resolvedBackupPath = $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.gameTune.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {

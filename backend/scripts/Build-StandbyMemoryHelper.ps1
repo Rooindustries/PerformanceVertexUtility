@@ -33,9 +33,9 @@ function Test-PathInsideTemp {
 try {
     Resolve-RooIndustriesCallerPaths @('SourcePath','HelperOutputPath')
     if ([string]::IsNullOrWhiteSpace($SourcePath)) {
-        $SourcePath = Join-Path $PSScriptRoot '..\native\StandbyMemoryHelper\RooIndustriesStandbyMemoryHelper.cs'
+        $SourcePath = Resolve-RooIndustriesPath (Join-Path $PSScriptRoot '..\native\StandbyMemoryHelper\RooIndustriesStandbyMemoryHelper.cs')
     }
-    $resolvedSource = Resolve-RooIndustriesPath $SourcePath $SourcePath
+    $resolvedSource = $SourcePath
     $resolvedOutput = if ([string]::IsNullOrWhiteSpace($HelperOutputPath)) { '' } else { $HelperOutputPath }
     $buildScriptPath = Resolve-RooIndustriesPath $PSCommandPath $PSCommandPath
     $sourceExists = Test-Path -LiteralPath $resolvedSource -PathType Leaf

@@ -21,7 +21,7 @@ function Get-ScanResult {
         [string]$InventoryPath
     )
     if (-not [string]::IsNullOrWhiteSpace($ScanPath)) {
-        return Read-RooIndustriesUninstallJsonFile (Resolve-RooIndustriesUninstallPath $ScanPath $ScanPath)
+        return Read-RooIndustriesUninstallJsonFile $ScanPath
     }
     if ([string]::IsNullOrWhiteSpace($AppId)) {
         throw 'Either -ScanPath or -AppId is required.'

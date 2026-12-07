@@ -12,7 +12,7 @@ Open-RooIndustriesReport $OutputPath
 try {
     Resolve-RooIndustriesCallerPaths @('RollbackManifestPath')
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
-    $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
+    $manifestPath = $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
     if ($AllowDisposableFixtureApply) {

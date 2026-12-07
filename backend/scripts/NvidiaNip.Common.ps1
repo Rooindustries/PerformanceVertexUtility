@@ -117,7 +117,7 @@ function Get-RooIndustriesNvidiaHardwareEvidence {
     $summary = $null
     $source = 'live-readonly-driver-summary'
     if (-not [string]::IsNullOrWhiteSpace($HardwareInventoryPath)) {
-        $summary = Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $HardwareInventoryPath $HardwareInventoryPath)
+        $summary = Read-RooIndustriesJsonFile $HardwareInventoryPath
         $source = 'provided-hardware-inventory'
     } else {
         try {
@@ -144,7 +144,7 @@ function Get-RooIndustriesNvidiaHardwareEvidence {
 
     return [pscustomobject]@{
         source = $source
-        hardwareInventoryPath = if ([string]::IsNullOrWhiteSpace($HardwareInventoryPath)) { $null } else { Resolve-RooIndustriesPath $HardwareInventoryPath $HardwareInventoryPath }
+        hardwareInventoryPath = if ([string]::IsNullOrWhiteSpace($HardwareInventoryPath)) { $null } else { $HardwareInventoryPath }
         nvidiaGpuPresent = ($matched.Count -gt 0)
         matchedGpus = @($matched.ToArray())
     }

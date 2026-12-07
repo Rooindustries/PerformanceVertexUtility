@@ -66,7 +66,7 @@ try {
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
 
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
-    $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
+    $resolvedProfilePath = if ($ProfilePath) { $ProfilePath } else { Resolve-RooIndustriesPath $defaultProfilePath }
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
     $profileId = [string](Get-RooIndustriesPropertyValue $profile 'profileId' 'game-session')
     $sessionId = New-RooIndustriesGameTuneSessionId $profileId

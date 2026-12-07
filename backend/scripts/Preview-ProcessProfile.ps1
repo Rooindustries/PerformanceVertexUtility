@@ -340,7 +340,7 @@ function New-ProcessPreviewEntry {
 try {
     Resolve-RooIndustriesCallerPaths @('ProfilePath')
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
-    $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
+    $resolvedProfilePath = if ($ProfilePath) { $ProfilePath } else { Resolve-RooIndustriesPath $defaultProfilePath }
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath
     $catalogPathValue = [string](Get-RooIndustriesPropertyValue $profile 'protectedCatalogPath' 'protected-processes.json')
     $protectedCatalogPath = if ([System.IO.Path]::IsPathRooted($catalogPathValue)) {
