@@ -190,6 +190,21 @@ try{
     $problems+=Test-Armed $o.session (Get-RequestToken $o.session)
     Add-Result 'start-during' (@($problems)+@(Stop-Real $o.session))
 
+    $o=New-StartOrder 'start-folder-removed' $true
+    $pause='^\s*try\{\$lock=\[IO\.File\]::Open\(\$lockPath'
+    Assert-PauseLine $script $pause
+    $startDir=Join-Path $o.dir 'start'
+    $live.Add($o.session)
+    $child=Start-Child $startDir $script @{Action='Start';PreviewPath=$o.session.preview;ReviewHash=$o.session.hash;SessionRoot=$o.session.root;HostDirectory=$bin;DotNetPath=$Dotnet;ConfirmApply=$true} $pause
+    $problems=@()
+    if(-not(Wait-Marker @(Join-Path $startDir 'paused') 60 $child)){$problems+='the newer start never paused before its lock'}
+    $problems+=Test-Ran (Invoke-Cleanup $o) $failed
+    if(Test-Path -LiteralPath $o.session.root){$problems+='the cleanup did not remove the empty folder before the newer start opened its lock'}
+    [IO.File]::WriteAllText((Join-Path $startDir 'resume'),'')
+    $problems+=Wait-Child $child $startDir
+    $problems+=Test-Armed $o.session (Get-RequestToken $o.session)
+    Add-Result 'start-folder-removed' (@($problems)+@(Stop-Real $o.session))
+
     $o=New-StartOrder 'start-after'
     $problems=@(Test-Ran (Invoke-Cleanup $o) $failed)+@(Test-AGone $o)
     $problems+=Start-Real $o.session

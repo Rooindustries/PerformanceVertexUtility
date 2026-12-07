@@ -235,9 +235,18 @@ if($Action -eq 'Start'){
     # A start that ends early never deletes files it didn't create: it removes the folder only if it made it, and in a folder that
     # was already there it removes just its request and the worker's error note once the worker gave up.
     $madeRoot=-not(Test-Path -LiteralPath $SessionRoot)
-    [IO.Directory]::CreateDirectory($SessionRoot)|Out-Null
     $lockPath=Join-Path $SessionRoot 'worker.lock'
-    try{$lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch{throw 'The session is still starting. Try again in a moment.'}
+    $lock=$null
+    for($attempt=1;-not $lock;$attempt++){
+        [IO.Directory]::CreateDirectory($SessionRoot)|Out-Null
+        try{$lock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
+        catch{
+            if(Test-Path -LiteralPath $SessionRoot){throw 'The session is still starting. Try again in a moment.'}
+            if($attempt -eq 3){throw 'Session startup failed: its session folder was removed each time it was made, so nothing was changed.'}
+            $madeRoot=$true
+            Start-Sleep -Milliseconds 100
+        }
+    }
     $registered=$false;$published=$false;$empty=$false
     $draftPath=Join-Path $SessionRoot ('worker-request.'+$startToken+'.tmp')
     try{
