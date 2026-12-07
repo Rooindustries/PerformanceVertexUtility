@@ -1,4 +1,5 @@
 using System;
+using Microsoft.Win32.SafeHandles;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -7,6 +8,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -78,6 +80,11 @@ public sealed class BugReportService
     private readonly IBugReportSender _sender;
     private readonly string _reportFolder;
     private readonly string _logFolder;
+#if ROO_INDUSTRIES_TEST_HOOKS
+    internal Action<int>? GovernorStep;
+#else
+    private readonly Action<int>? GovernorStep = null;
+#endif
     private readonly BugRedactor _redactor;
     private readonly Func<DateTime> _now;
     private DateTime _nextSendUtc = DateTime.MinValue;
@@ -306,25 +313,62 @@ public sealed class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
-        foreach (var log in new[] { governor, governor + ".1" })
+        var logs = new (string Name, FileStream? Stream, string? Note)[2];
+        try
         {
-            var name = Path.GetFileName(log);
-            byte[] records;
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                records = ReadGovernorLog(stream, name, notes, remaining);
+                for (var index = 0; index < logs.Length; index++)
+                {
+                    GovernorStep?.Invoke(index);
+                    logs[index] = OpenGovernorLog(index == 0 ? governor : governor + ".1");
+                }
+                if (!SameFile(logs[0].Stream, logs[1].Stream)) break;
+                logs[1].Stream!.Dispose();
+                if (attempt == 3)
+                {
+                    logs[1] = (logs[1].Name, null, " was left out because the log rotated while the report was made.\n");
+                    break;
+                }
+                logs[0].Stream!.Dispose();
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            for (var index = 0; index < logs.Length; index++)
             {
-                notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
-                continue;
+                GovernorStep?.Invoke(logs.Length + index);
+                var (name, stream, failure) = logs[index];
+                if (stream is null)
+                {
+                    notes.Append(name).Append(failure);
+                    continue;
+                }
+                byte[] records;
+                try { records = ReadGovernorLog(stream, name, notes, remaining); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    notes.Append(name).Append(" could not be read.\n");
+                    continue;
+                }
+                if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
             }
-            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+            GovernorStep?.Invoke(2 * logs.Length);
+        }
+        finally
+        {
+            foreach (var log in logs) log.Stream?.Dispose();
         }
         remaining += GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+    }
+
+    private static (string, FileStream?, string?) OpenGovernorLog(string path)
+    {
+        var name = Path.GetFileName(path);
+        try { return (name, new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), null); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return (name, null, error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+        }
     }
 
     private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
@@ -342,6 +386,21 @@ public sealed class BugReportService
         if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
         return Encoding.UTF8.GetBytes(records);
     }
+
+    private static bool SameFile(FileStream? first, FileStream? second) =>
+        first is not null && second is not null && (!GetFileInformationByHandle(first.SafeFileHandle, out var one) || !GetFileInformationByHandle(second.SafeFileHandle, out var other)
+            || one.Volume == other.Volume && one.IndexHigh == other.IndexHigh && one.IndexLow == other.IndexLow);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct FileIdentity
+    {
+        public uint Attributes;
+        public long Created, Accessed, Written;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileIdentity information);
 
     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
     {

@@ -1549,6 +1549,44 @@ static class BugReportChecks
             check(stopped is IOException { Message: FailOnceStream.Failure } && !failing.Armed,
                 "A report zip that fails while it writes the governor log stops the report instead of calling the log unreadable");
 
+            var policy = Path.Combine(fixture, "process-rules");
+            string Generation(int kept, int lines) => Lines(Enumerable.Repeat(GovernorLog.Line(new GovernorAdoption(kept, true), stamp), lines));
+            int First(ZipArchive zip, string name) => Entry(zip, name) is { } text ? ((GovernorAdoption)GovernorLog.Parse(text[..text.IndexOf('\n')].TrimEnd('\r'))!).KeptRules : 0;
+            ZipArchive Collect()
+            {
+                File.WriteAllText(governor + ".1", Generation(1, 1));
+                File.WriteAllText(governor, Generation(2, 2400));
+                var memory = new MemoryStream();
+                var budget = Budget;
+                using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) service.AddGovernorLogs(zip, ref budget);
+                return new ZipArchive(memory, ZipArchiveMode.Read);
+            }
+            var orders = new List<string>();
+            for (var step = -1; step <= 4; step++)
+            {
+                var rotated = false;
+                service.GovernorStep = at =>
+                {
+                    if (at != step || rotated) return;
+                    rotated = true;
+                    GovernorLog.Write(policy, new GovernorAdoption(3, true));
+                };
+                using var zip = Collect();
+                orders.Add(step + ":" + First(zip, "governor/governor.log") + "," + First(zip, "governor/governor.log.1") + (zip.GetEntry("governor/notes.txt") is null ? "" : "+notes"));
+            }
+            check(string.Join(" ", orders) == "-1:2,1 0:3,2 1:3,2 2:2,1 3:2,1 4:2,1",
+                "With the governor log rotating before, between or after the report opens and reads its two files, the report never holds one log twice and never skips one: " + string.Join(" ", orders));
+            service.GovernorStep = at =>
+            {
+                if (at != 1) return;
+                File.AppendAllText(governor, Generation(9, 2400));
+                GovernorLog.Write(policy, new GovernorAdoption(9, true));
+            };
+            using (var zip = Collect())
+                check(zip.GetEntry("governor/governor.log") is not null && zip.GetEntry("governor/governor.log.1") is null
+                    && Entry(zip, "governor/notes.txt") == "governor.log.1 was left out because the log rotated while the report was made.\n",
+                    "When the governor log keeps rotating while the report is made, the report keeps one log and says the rotated log was left out");
+            service.GovernorStep = null;
         }
         finally
         {
