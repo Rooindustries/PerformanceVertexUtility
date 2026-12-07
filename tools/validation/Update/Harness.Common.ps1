@@ -246,7 +246,7 @@ function Start-ProcessTrace($Anchor=$null){
 function Receive-ProcessTrace([switch]$Drain){
  $trace=$script:Harness.Trace
  if(-not$trace){return}
- if($Drain){try{$trace.Receiver.Drain()}catch{if(-not$trace.DrainError){$trace.DrainError=$_.Exception.Message};throw}}
+ if($Drain){try{$trace.Receiver.Drain()}catch{$message='Process-start trace drain failed: '+$_.Exception.Message;if(-not$trace.DrainError){$trace.DrainError=$message};throw $message}}
  if($trace.Receiver.Error){throw ('Process-start trace failed: '+$trace.Receiver.Error)}
  $batch=@($trace.Receiver.Pending())
  if(-not$batch.Count){return}
@@ -616,20 +616,20 @@ function Remove-HarnessEntry($Entry){
 }
 function Complete-HarnessInvocation([string]$Status,[switch]$Cleanup){
  $errors=[Collections.Generic.List[string]]::new()
- if($script:Harness.Trace -and $script:Harness.Trace.DrainError){$errors.Add('Process-start trace drain failed: '+$script:Harness.Trace.DrainError)};try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
+ if($script:Harness.Trace -and $script:Harness.Trace.DrainError){$errors.Add($script:Harness.Trace.DrainError)};try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
  if($Cleanup){
-  $entries=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'invocation' -and $_.state -in 'active','error'});[array]::Reverse($entries)
+  try{$entries=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'invocation' -and $_.state -in 'active','error'});[array]::Reverse($entries)}catch{$entries=@();$errors.Add($_.Exception.Message)}
   foreach($entry in $entries){if($entry.kind -eq 'trace'){continue};try{Remove-HarnessEntry $entry}catch{$errors.Add($_.Exception.Message)}}
   $traceIds=@($entries|Where-Object kind -EQ 'trace'|ForEach-Object {$_.id})
-  if($traceIds.Count){Invoke-HarnessLedger {param($ledger) foreach($id in $traceIds){(@($ledger.entries|Where-Object id -CEQ $id)[0]).state='removed'}}|Out-Null}
+  if($traceIds.Count){try{Invoke-HarnessLedger {param($ledger) foreach($id in $traceIds){(@($ledger.entries|Where-Object id -CEQ $id)[0]).state='removed'}}|Out-Null}catch{$errors.Add($_.Exception.Message)}}
  }
  if($script:Harness.Trace){try{$script:Harness.Trace.Receiver.Dispose()}catch{$errors.Add($_.Exception.Message)}; $global:RooIndustriesHarnessTraces.Remove($script:Harness.FrameId+':'+$script:Harness.Nonce);$script:Harness.Trace=$null}
- $traceNonce=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).trace.nonce} -NoWrite
+ try{$traceNonce=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).trace.nonce} -NoWrite}catch{$traceNonce=$null;$errors.Add($_.Exception.Message)}
  if($traceNonce){try{if(-not('RooIndustriesHarnessProcessTrace' -as [type])){Add-Type -Path (Get-HarnessToolPath (Join-Path $PSScriptRoot 'HarnessTrace.cs')) -ReferencedAssemblies System.dll,System.Management.dll};[RooIndustriesHarnessProcessTrace]::StopSession($traceNonce)}catch{$errors.Add('Process-start trace session was not stopped: '+$_.Exception.Message)}}
- $failed=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.state -eq 'error'})
- $previous=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).status} -NoWrite
+ try{$failed=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.state -eq 'error'})}catch{$failed=@();$errors.Add($_.Exception.Message)}
+ try{$previous=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).status} -NoWrite}catch{$previous=$null;$errors.Add($_.Exception.Message)}
  if($errors.Count -or $failed.Count -or $previous -eq 'fail'){$Status='fail'}
- Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];$i.status=$Status;$i.cleanupErrors=@($i.cleanupErrors)+@($errors)}|Out-Null
+ try{Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];$i.status=$Status;$i.cleanupErrors=@($i.cleanupErrors)+@($errors)}|Out-Null}catch{$errors.Add($_.Exception.Message);$Status='fail'}
  if($Status -eq 'fail' -and $errors.Count){throw ('Harness cleanup failed: '+($errors -join '; '))}
  return $Status
 }
@@ -896,4 +896,12 @@ function New-HarnessArchive([string]$Root,[string]$Destination,[scriptblock]$Inc
  }finally{$zip.Dispose();$file.Dispose()}
  Register-HarnessFile $Destination 'evidence-archive'|Out-Null
  return $Destination
+}
+function Invoke-HarnessFinish($Failure,[scriptblock[]]$Steps){
+ $late=[Collections.Generic.List[string]]::new()
+ foreach($step in $Steps){try{& $step $Failure|Out-Null}catch{if($Failure){$late.Add($_.Exception.Message)}else{$Failure=$_}}}
+ if(-not$Failure){return}
+ if($late.Count -and $script:Harness -and -not$script:Harness.ReadOnly){try{if(Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];if($i){$i.status='fail';$i.cleanupErrors=@($i.cleanupErrors)+@($late);$true}}){$late.Clear()}}catch{$late.Add($_.Exception.Message)}}
+ if($late.Count){throw ($Failure.Exception.Message+' Later errors: '+($late -join '; '))}
+ throw $Failure
 }

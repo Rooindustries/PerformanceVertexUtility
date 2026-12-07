@@ -62,6 +62,23 @@ def run_transport(host: str, program: str, arguments, timeout: float = COMMAND_T
         raise
 
 
+def finish(failure: BaseException | None, steps):
+    dead = isinstance(failure, (HostUnreachable, RemoteTimeout))
+    for step, remote in steps:
+        if remote and dead:
+            continue
+        try:
+            step(failure)
+        except BaseException as error:
+            dead = dead or isinstance(error, (HostUnreachable, RemoteTimeout))
+            if failure is None:
+                failure = error
+            else:
+                failure.add_note('Later error: ' + type(error).__name__ + ': ' + str(error))
+    if failure is not None:
+        raise failure
+
+
 def ps_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
@@ -379,30 +396,30 @@ def interactive_frame(host: str, machine: str, receipt: dict, script: str, argum
         f"$run={ps_literal(run)};$deadline=[DateTime]::UtcNow.AddSeconds(15)",
         "while(-not(Test-OwnedDescendant $PID)){if([DateTime]::UtcNow -gt $deadline){throw 'Wrapper is not a descendant of the owned scheduled action'};Start-Sleep -Milliseconds 50}",
         "$self=Get-HarnessProcess $PID;Invoke-HarnessLedger {param($ledger) $entry=@($ledger.entries|Where-Object id -CEQ $self.LedgerId)[0];$entry.lifetime='runner';$entry.purpose='interactive-wrapper'}|Out-Null",
-        "$p=$null;$r=$null;$exit=1;$status='failed'",
+        "$p=$null;$r=$null;$exit=1;$status='failed';$failure=$null",
         "try{",
         f"$p=Start-Process -FilePath (Get-HarnessToolPath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe')) -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {child_encoded}' -WindowStyle Hidden -RedirectStandardOutput (Get-HarnessToolPath (Join-Path $run 'child.log')) -RedirectStandardError (Get-HarnessToolPath (Join-Path $run 'child-error.log')) -PassThru",
         "$r=Register-HarnessStartedProcess $p 'interactive-child' 'runner'",
         f"if(-not$p.WaitForExit({int(minutes * 60000)})){{Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0]);throw 'Child timeout'}}",
         "$p.Refresh();$exit=$p.ExitCode;if($exit -eq 0){$status='completed'}",
-        "}catch{Write-HarnessResult $run 'wrapper-error.json' @{error=$_.Exception.ToString()}|Out-Null}finally{",
-        "if($r -and -not$p.HasExited){Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0])}",
-        "$final=if($exit -eq 0){'pass'}else{'fail'};try{$final=Complete-HarnessInvocation $final -Cleanup;if($final -ne 'pass'){$status='failed';$exit=1}}catch{$status='failed';$exit=1;Write-HarnessResult $run 'cleanup-error.json' @{error=$_.Exception.Message}|Out-Null}",
-        f"Write-HarnessResult $run 'done.json' @{{nonce='{nonce}';status=$status;childExit=$exit;childIdentity=$(if($r){{$r.Identity}}else{{$null}})}}|Out-Null",
-        "}", "exit $exit",
+        "}catch{$failure=$_}",
+        "Invoke-HarnessFinish $failure @({if($r -and -not$p.HasExited){Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0])}},{param($f) if($f){Write-HarnessResult $run 'wrapper-error.json' @{error=$f.Exception.ToString()}|Out-Null}},{param($f) if((Complete-HarnessInvocation $(if($f -or $exit -ne 0){'fail'}else{'pass'}) -Cleanup) -ne 'pass'){$script:status='failed';$script:exit=1}},",
+        f"{{param($f) if($f){{$script:status='failed';$script:exit=1}};Write-HarnessResult $run 'done.json' @{{nonce='{nonce}';status=$script:status;childExit=$script:exit;childIdentity=$(if($r){{$r.Identity}}else{{$null}})}}|Out-Null}})",
+        "exit $exit",
     ])
     wrapper_path = run + '\\wrapper-' + nonce + '.ps1'
     args = '--headless "SYSTEM_POWERSHELL" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + wrapper_path + '"'
     setup = REMOTE_GUARDS + f"\n$m=Assert-FrameSourceSnapshot {ps_literal(receipt['stagingPath'])} {ps_literal(receipt['manifestSha256'])};if($m.frameId -cne {ps_literal(receipt['frameId'])} -or $m.sid -cne {ps_literal(receipt['sid'])}){{throw 'Source run receipt scope differs'}};. {common};{scope};New-HarnessDirectory {ps_literal(run)} 'interactive-output'|Out-Null;"
     setup += f"New-HarnessText (Get-HarnessToolPath {ps_literal(wrapper_path)}) {ps_literal(wrapper)} 'interactive-wrapper-script' 'runner'|Out-Null;\n"
-    setup += f"$name={ps_literal(task_name)};$run={ps_literal(run)};$taskReceipt=$null;$completed=$null;$action=$null\n"
+    setup += f"$name={ps_literal(task_name)};$run={ps_literal(run)};$taskReceipt=$null;$completed=$null;$action=$null;$failure=$null\n"
     setup += "$user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$system=[Environment]::SystemDirectory\n"
     setup += f"$arguments={ps_literal(args)}.Replace('SYSTEM_POWERSHELL',(Join-Path $system 'WindowsPowerShell\\v1.0\\powershell.exe'))\n"
     setup += "try{\n"
     setup += f"$taskReceipt=Register-OwnedProbeTask $name (Join-Path $system 'conhost.exe') $arguments $run $(if({logon_type} -eq 5){{'S-1-5-18'}}else{{$user}}) {max(1,int(minutes)+2)} {logon_type};$taskEntry=Add-HarnessEntry 'task' $taskReceipt 'interactive-task' 'runner';Write-HarnessResult $run 'task.json' $taskReceipt|Out-Null;Assert-OwnedTaskUnchanged $taskReceipt\n"
     setup += "$trigger=[DateTime]::UtcNow;$running=(Get-OwnedTaskFolder '\\').GetTask($name).Run($null);$deadline=[DateTime]::UtcNow.AddSeconds(15);do{$matches=@(Get-CimInstance Win32_Process -Filter \"Name='conhost.exe'\"|Where-Object {$_.CreationDate.ToUniversalTime() -ge $trigger -and $_.CommandLine -and $_.CommandLine.IndexOf($arguments,[StringComparison]::Ordinal) -ge 0});if($matches.Count -gt 1){throw 'Scheduled action identity is ambiguous'};if($matches.Count -eq 1){$actionId=[int]$matches[0].ProcessId;break};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $deadline);if(-not$actionId){throw 'Exact scheduled action PID unavailable'};Assert-OwnedTaskUnchanged $taskReceipt;$action=Register-HarnessStartedProcess (Get-Process -Id $actionId) 'interactive-action' 'runner'\n"
     setup += f"$deadline=[DateTime]::UtcNow.AddMinutes({minutes+1});while([DateTime]::UtcNow -lt $deadline){{try{{$completed=Read-HarnessLatestResult 'done.json' -Nonce '{nonce}'}}catch{{$completed=$null}};if($completed){{break}};Start-Sleep -Milliseconds 250}}\n"
-    setup += "}finally{if($taskReceipt){Assert-OwnedTaskUnchanged $taskReceipt;$items=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'runner' -and $_.state -eq 'active'});[array]::Reverse($items);foreach($item in $items){Remove-HarnessEntry $item}}}\n"
+    setup += "}catch{$failure=$_}\n"
+    setup += "Invoke-HarnessFinish $failure @({if($taskReceipt){Assert-OwnedTaskUnchanged $taskReceipt;$items=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'runner' -and $_.state -eq 'active'});[array]::Reverse($items);$first=$null;foreach($item in $items){try{Remove-HarnessEntry $item}catch{if(-not$first){$first=$_}}};if($first){throw $first}}})\n"
     setup += "foreach($f in 'child.log','child-error.log'){$p=Join-Path $run $f;if(Test-HarnessPath $p){[IO.File]::ReadAllLines((Get-HarnessLongPath $p),[Text.Encoding]::UTF8)}}\n"
     setup += f"$errors=@(Get-HarnessEntries|Where-Object {{$_.nonce -ceq '{nonce}' -and $_.state -eq 'error'}});$ok=$completed -and $completed.nonce -ceq '{nonce}' -and $completed.status -ceq 'completed' -and $completed.childExit -eq 0 -and -not$errors.Count;@{{run=$run;nonce='{nonce}';frameId={ps_literal(receipt['frameId'])};task=$name;completion=$completed;passed=[bool]$ok}}|ConvertTo-Json -Depth 15 -Compress\nif(-not$ok){{exit 1}}"
     return invoke(host, machine, setup, timeout=(minutes + 2) * 60)
