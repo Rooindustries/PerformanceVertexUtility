@@ -40,7 +40,7 @@ jobs:
           $arm = '${{ matrix.arm }}'
           New-Item -ItemType Directory -Force artifacts\validation | Out-Null
           $checks = [ordered]@{
-            count = 'Two held rule files, two missing process records and one empty one are logged with how many reads each cause covers'
+            reads = 'Two held rule files, two missing process records and one empty one are logged with how many reads each cause covers'
             ruleCount = 'Each reason a saved rule was skipped for is logged with how many rules it covers'
             control = 'Game sessions whose saved readback failed with access denied, with a missing privilege, or with no value are logged apart'
             version = 'A game session from another version, one whose preview is from another version, and one whose preview changed'
@@ -55,14 +55,14 @@ jobs:
           $plan = @{
             'after' = @($targets + ',SessionReasons,ClaimsLogTwoWriters,ClaimsLogRotationKeepsPrevious,RuleFileUnreadable,RuleFailureMoves,OtherAccount,RenamedMachine,DamagedFileReasons,RuleValueReasons,RuleFileDamagedLogged,HostStateReloadFails,HostStateUnknownStatus,UnreadableSession,LaunchFieldsByName,ConfigErrorRestoreBackoff,GovernorLog', @())
             'before' = @($targets, @($checks.Keys))
-            'fault-count' = @('ClaimsOwnershipLogCauses', @('count'))
+            'fault-count' = @('ClaimsOwnershipLogCauses', @('reads'))
             'fault-control' = @('SessionReadbackErrors', @('control'))
             'fault-version' = @('SessionVersionReasons', @('version'))
             'fault-json' = @('ClaimsDamagedRuleFile', @('json'))
             'fault-privilege' = @('PrivilegeNotRestored', @('privilege'))
             'fault-leak' = @('GovernorLogLeakCheck', @('leakFixed', 'leakValues', 'leakPlanted'))
           }[$arm]
-          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $($plan[0]) -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
+          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -DotNetPath $env:DOTNET_ROOT\dotnet.exe -Scenario $($plan[0]) -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
           $code = $LASTEXITCODE
           $log = Get-Content artifacts\validation\suite.log
           $log | Where-Object { $_ -match '^(FAIL|RESULT|SCENARIO) |MEASURE (sessionVersionReasons|sessionReadbackErrors|ruleVersionReasons|leakCheck|privilegeNotRestored|damagedRuleBothWriters|ownershipLogCauses|ruleFailureMoves) ' } | ForEach-Object { "LOG $_" }
