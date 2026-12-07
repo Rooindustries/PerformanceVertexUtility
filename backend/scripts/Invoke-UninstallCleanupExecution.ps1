@@ -87,7 +87,9 @@ function Get-RooIndustriesFixtureBackupPath([object]$Item,[string]$BackupRoot) {
             if ($need -gt $reserve) { $reserve = $need }
         }
     }
-    return Join-RooIndustriesPathSegment $BackupRoot (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' ''))) 'A cleanup item id' $reserve
+    $destination = Join-RooIndustriesPathSegment $BackupRoot (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' ''))) 'A cleanup item id' $reserve
+    if ((Test-Path -LiteralPath $source) -and (Test-Path -LiteralPath $destination)) { throw 'STATE_ID_NOT_SEGMENT: A cleanup backup already uses that name, so nothing was copied or deleted.' }
+    return $destination
 }
 
 function Copy-RooIndustriesFixtureBackup {
@@ -199,7 +201,8 @@ try {
     $rollbackManifestPath = $null
 
     if ($canApplyFixture) {
-        $destinations = @($items | ForEach-Object { Get-RooIndustriesFixtureBackupPath $_ $resolvedBackupRoot })
+        $rollbackManifestPath = Join-RooIndustriesPathSegment $resolvedBackupRoot 'rollback-manifest.json' 'The cleanup rollback manifest' 7
+        $destinations = @(@($items | ForEach-Object { Get-RooIndustriesFixtureBackupPath $_ $resolvedBackupRoot }) + $rollbackManifestPath)
         if (@($destinations | Sort-Object -Unique).Count -ne $destinations.Count) { throw 'STATE_ID_NOT_SEGMENT: Two cleanup items share one backup folder name, so nothing was copied or deleted.' }
         Ensure-RooIndustriesUninstallDirectory $resolvedBackupRoot
         for ($index = 0; $index -lt $items.Count; $index++) {
@@ -214,7 +217,6 @@ try {
                 deleted = $deleted
             }) | Out-Null
         }
-        $rollbackManifestPath = Join-Path $resolvedBackupRoot 'rollback-manifest.json'
         $rollbackManifest = [pscustomobject]@{
             manifestId = 'cleanup-fixture-rollback-' + (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'appId' 'fixture'))) + '-' + (Get-RooIndustriesUninstallFileStamp)
             schemaVersion = 1

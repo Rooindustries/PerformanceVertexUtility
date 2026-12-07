@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
 
 try {
-    if ($PSBoundParameters.ContainsKey('SessionId')) { $null = Assert-RooIndustriesPathSegment $SessionId 'The process policy session id' }
+    $selectedId = if ($PSBoundParameters.ContainsKey('SessionId')) { Assert-RooIndustriesPathSegment $SessionId 'The process policy session id' }
     $resolvedStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
@@ -47,7 +47,7 @@ try {
         exit 0
     }
 
-    $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $SessionId
+    $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId
     $sessionDirectory = Split-Path $resolvedSessionPath -Parent
     $rawStatus = [string](Get-RooIndustriesPropertyValue $session 'sessionStatus' (Get-RooIndustriesPropertyValue $session 'status' 'completed'))
     $isRunning = $rawStatus -eq 'running'

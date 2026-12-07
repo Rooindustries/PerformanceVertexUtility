@@ -147,8 +147,8 @@ try {
         $latest = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind 'latest-session' 'latest-profile'
         $omitted = Invoke-InProcess $route.Status @{ StateRoot = $statusRoot }
         Add-Check ($omitted.sessionId -ceq 'latest-session' -and $omitted.status -eq 'restorable') "$($route.Status) keeps the latest session when no id is given" "$($route.Status) lost the latest session when no id was given: returned $($omitted.status) $($omitted.sessionId)"
-        foreach ($given in @('', ' ')) {
-            $label = if ($given) { 'blank' } else { 'empty' }
+        foreach ($given in @('', ' ', [string][char]0xAD)) {
+            $label = if ($given -eq [string][char]0xAD) { 'ignorable' } elseif ($given) { 'blank' } else { 'empty' }
             $blank = Invoke-InProcess $route.Status @{ SessionId = $given; StateRoot = $statusRoot }
             Add-RouteCheck "$($route.Status) refuses a supplied $label session id by name" (Test-Refused $blank) ($blank.status -eq 'restorable') "returned the latest session $($blank.sessionId)"
             foreach ($withBackup in @($false, $true)) {
@@ -158,7 +158,7 @@ try {
                 Add-RouteCheck "$($route.Stop) refuses a supplied $label session id by name $(if ($withBackup) { 'with' } else { 'without' }) a backup path" (Test-Refused $stop) ($null -ne $stop -and $stop.status -ne 'failed') "went ahead with $($stop.status) $($stop.sessionPath)"
             }
         }
-        foreach ($form in @(@('other-session', 'another id'), @(('latest-session' + [char]0x200B), 'an id that differs only by a character a linguistic comparison ignores'))) {
+        foreach ($form in @(@('other-session', 'another id'), @(('latest-session' + [char]0xAD), 'an id that differs only by a character a linguistic comparison ignores'))) {
             Write-Json (Join-Path $statusRoot "$($route.Folder)\$($form[0])\session.json") (Get-Content -LiteralPath $latest.SessionPath -Raw | ConvertFrom-Json)
             $alias = Invoke-InProcess $route.Status @{ SessionId = $form[0]; StateRoot = $statusRoot }
             Add-RouteCheck "$($route.Status) refuses a folder whose saved session has $($form[1])" (Test-Refused $alias) ($alias.status -eq 'restorable' -and $alias.sessionId -ceq 'latest-session') "returned another session's record $($alias.sessionPath)"

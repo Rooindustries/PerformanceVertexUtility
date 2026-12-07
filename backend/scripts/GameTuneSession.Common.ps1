@@ -72,7 +72,7 @@ function Resolve-RooIndustriesGameTuneSessionFile {
         return Get-RooIndustriesGameTuneSessionFileFromPath $SessionPath
     }
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
-    if ($SessionId -ne '') {
+    if ($SessionId.Length -gt 0) {
         return Join-Path (Get-RooIndustriesGameTuneSessionDirectory $resolvedStateRoot $SessionId) 'session.json'
     }
     return Get-RooIndustriesGameTuneLatestSessionFile $resolvedStateRoot
@@ -326,6 +326,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
     $rawStatus = [string](Get-RooIndustriesPropertyValue $Session 'sessionStatus' '')
     $ownerId = [int](Get-RooIndustriesPropertyValue $Session 'ownerProcessId' 0)
     $ownerStart = [string](Get-RooIndustriesPropertyValue $Session 'ownerStartTimeUtc' '')
+    $recordId = [string](Get-RooIndustriesPropertyValue $Session 'sessionId' '')
     $recoverWhenOwnerEnds = [bool](Get-RooIndustriesPropertyValue $Session 'recoverWhenOwnerEnds' $false)
     $parsedOwnerStart = [datetime]::MinValue
     $ownerIdentityUnreadable = $recoverWhenOwnerEnds -and ($ownerId -le 0 -or -not [datetime]::TryParse($ownerStart, [ref]$parsedOwnerStart))
@@ -336,7 +337,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
     $gate = Enter-RooIndustriesGovernorGate
     if ($null -eq $gate) { return $Session }
     try {
-        $Session = Read-RooIndustriesJsonFile $SessionPath
+        $Session = Read-RooIndustriesSessionRecord $SessionPath $recordId
         if ([string](Get-RooIndustriesPropertyValue $Session 'sessionStatus' '') -ne $rawStatus) { return $Session }
         if ([int](Get-RooIndustriesPropertyValue $Session 'ownerProcessId' 0) -ne $ownerId -or [string](Get-RooIndustriesPropertyValue $Session 'ownerStartTimeUtc' '') -ne $ownerStart) { return $Session }
         $Session.sessionStatus = 'failed'
@@ -349,7 +350,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
             if (-not [string]::IsNullOrWhiteSpace($backupPath)) {
                 if (-not [string]::Equals([IO.Path]::GetFullPath($backupPath), (Join-Path (Split-Path $SessionPath -Parent) 'backup.json'), [StringComparison]::OrdinalIgnoreCase)) { throw 'The interrupted session backup is outside its session folder.' }
                 $backup = Read-RooIndustriesJsonFile $backupPath
-                if ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '') -cne [string](Get-RooIndustriesPropertyValue $Session 'sessionId' '') -or
+                if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $backup 'sessionId' ''), $recordId) -ne 0 -or
                     [string](Get-RooIndustriesPropertyValue $backup 'profileId' '') -cne [string](Get-RooIndustriesPropertyValue $Session 'profileId' '')) { throw 'The interrupted session and backup do not match.' }
                 foreach ($snapshot in @(Get-RooIndustriesPropertyArray $backup 'snapshots')) {
                     $identity = Get-RooIndustriesGameTuneLiveProcessIdentity $snapshot
@@ -372,7 +373,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                     }
                 }
                 $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $SessionPath -ConfirmApply | ConvertFrom-Json
-                $Session = Read-RooIndustriesJsonFile $SessionPath
+                $Session = Read-RooIndustriesSessionRecord $SessionPath $recordId
                 if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
             } else {
                 if (Test-Path -LiteralPath (Join-Path (Split-Path $SessionPath -Parent) 'backup.json')) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }

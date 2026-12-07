@@ -72,7 +72,7 @@ function Resolve-RooIndustriesProcessGovernorSessionFile {
         return Get-RooIndustriesProcessGovernorSessionFileFromPath $SessionPath
     }
     $resolvedStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
-    if ($SessionId -ne '') {
+    if ($SessionId.Length -gt 0) {
         return Join-Path (Get-RooIndustriesProcessGovernorSessionDirectory $resolvedStateRoot $SessionId) 'session.json'
     }
     return Get-RooIndustriesProcessGovernorLatestSessionFile $resolvedStateRoot

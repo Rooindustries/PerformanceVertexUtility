@@ -42,7 +42,7 @@ function Assert-RooIndustriesFixtureKey([string]$Key) {
 }
 
 function Assert-RooIndustriesPathSegment([string]$Value,[string]$Name) {
-    $problem=if($Value -notmatch '\S'){'is empty'}
+    $problem=if($Value -notmatch '\S' -or $Value -eq ''){'is empty'}
     elseif($Value -match '[\\/]'){'holds a folder separator'}
     elseif($Value -match ':'){'holds a drive or stream colon'}
     elseif($Value -match '[\x00-\x1F<>"|?*]'){'holds a character Windows does not allow in a name'}
