@@ -16,6 +16,11 @@ $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 if($env:COMPUTERNAME -ine $ExpectedMachine -or $identity.User.Value -cne $ExpectedUserSid -or -not[Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Native target identity or elevation does not match.'}
 if($Frame -notmatch '^C:\\RooBuild\\roo-industries-start-cleanup-[a-f0-9]{32}$' -or (Test-Path -LiteralPath $Frame)){throw 'Fresh fixture frame required'}
 if(-not $Result -or $Result.StartsWith($Frame,[StringComparison]::OrdinalIgnoreCase)){throw 'Provide a result file outside the fixture frame.'}
+$data=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-start-cleanup-'+$Frame.Substring($Frame.Length-32))
+$markerKey='Software\RooIndustriesStartCleanupFixture-'+$Frame.Substring($Frame.Length-32)
+if(Test-Path -LiteralPath $data){throw 'Fresh fixture frame required'}
+. (Join-Path $Repo 'backend\scripts\Validation.Common.ps1')
+$savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 $owner=$identity.User.Value
 $tasks=New-Object Collections.Generic.List[string]
 $children=New-Object Collections.Generic.List[Diagnostics.Process]
@@ -49,7 +54,7 @@ function Get-FixtureToken([string]$Name){
 function Get-RequestToken($Session){$request=Join-Path $Session.root 'worker-request.json';if(Test-Path -LiteralPath $request){return [string](Get-Content -LiteralPath $request -Raw|ConvertFrom-Json).startToken};return $null}
 function Get-Session([string]$Root){$name='Roo Industries Protected Session '+(Get-Suffix $Root);if(-not $tasks.Contains($name)){$tasks.Add($name)};return @{root=$Root;name=$name;description='Roo Industries protected game session | '+$owner+' | '+$Root}}
 function New-Ops([string]$Name){
-    $ops=Join-Path $Frame ($Name+'\operations')
+    $ops=Join-Path $data ($Name+'\operations')
     $secured=Invoke-Host 'operations-secure' @{operationsRoot=$ops;confirm=$true}
     if($secured.status -ne 'completed'){throw ('The fixture operations folder was not secured: '+$secured.error.message)}
     return $ops
@@ -151,6 +156,8 @@ function Invoke-Script($Order,[string]$Action,[string]$Pattern=''){
 }
 
 try{
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($Frame,$data)
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
     [IO.Directory]::CreateDirectory($Frame)|Out-Null
     $bin=Join-Path $Frame 'bin'
     & $Dotnet publish (Join-Path $Repo 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -o $bin -p:GovernorTestHooks=true --nologo *> (Join-Path $Frame 'build-host.log')
@@ -240,10 +247,12 @@ try{
 
     $o=New-StartOrder 'workers'
     Remove-Item -LiteralPath (Join-Path $o.session.root 'worker-error.json')
-    $problems=@(Test-Ran (Invoke-Worker $o.session @($o.tokenA) (Join-Path $o.dir 'worker-own.log')).Trim() 'Missing preview.')
+    Invoke-Worker $o.session @($o.tokenA) (Join-Path $o.dir 'worker-own.log')|Out-Null
     $note=Join-Path $o.session.root 'worker-error.json'
+    $written=if(Test-Path -LiteralPath $note){Get-Content -LiteralPath $note -Raw|ConvertFrom-Json}
+    $problems=@(Test-Ran ([string]$written.error) 'Missing preview.')
     if($null -ne (Get-FixtureToken $o.session.name)){$problems+='a worker that refused kept its own task'}
-    if(-not(Test-Path -LiteralPath $note) -or (Get-Content -LiteralPath $note -Raw|ConvertFrom-Json).startToken -cne $o.tokenA){$problems+='a worker that refused wrote no note of its own'}
+    if($written.startToken -cne $o.tokenA){$problems+='a worker that refused wrote no note of its own'}
     Add-Result 'worker-own' $problems
     $started=@(Start-Real $o.session)
     $tokenB=Get-RequestToken $o.session
@@ -314,8 +323,10 @@ finally{
     foreach($session in @($live)){Stop-Real $session|Out-Null}
     foreach($process in $children){if(-not $process.HasExited){try{$process.Kill()}catch{}}}
     foreach($name in $tasks){Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue}
+    Restore-RooIndustriesEnvironment $savedEnvironment
+    [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
     ConvertTo-Json -InputObject $results -Depth 5|Set-Content -LiteralPath $Result
-    if(Test-Path -LiteralPath $Frame){Remove-Item -LiteralPath $Frame -Recurse -Force}
+    foreach($folder in @($Frame,$data)){if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}
 }
 $results|Format-Table -AutoSize|Out-String -Width 400
 if(@($results|Where-Object {-not $_.passed}).Count){throw ('Start cleanup orders failed; see '+$Result)}
