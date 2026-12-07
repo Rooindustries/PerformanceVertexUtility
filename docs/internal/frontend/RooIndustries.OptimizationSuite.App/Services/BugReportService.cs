@@ -1,5 +1,4 @@
 using System;
-using Microsoft.Win32.SafeHandles;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -8,7 +7,6 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -317,25 +315,23 @@ public sealed partial class BugReportService
         var logs = new (string Name, FileStream? Stream, string? Note)[2];
         try
         {
-            for (var attempt = 1; ; attempt++)
+            var held = OpenGovernorLog(governor, RooIndustries.Optimizer.GovernorLog.Hold);
+            try
             {
                 for (var index = 0; index < logs.Length; index++)
                 {
                     OnGovernorStep(index);
-                    logs[index] = OpenGovernorLog(index == 0 ? governor : governor + ".1");
+                    logs[index] = index == 0 && held.Stream is null ? held : OpenGovernorLog(index == 0 ? governor : governor + ".1", Shared);
                 }
-                if (!SameFile(logs[0].Stream, logs[1].Stream)) break;
-                logs[1].Stream!.Dispose();
-                if (attempt == 3)
-                {
-                    logs[1] = (logs[1].Name, null, " was left out because the log rotated while the report was made.\n");
-                    break;
-                }
-                logs[0].Stream!.Dispose();
+                OnGovernorStep(logs.Length);
+            }
+            finally
+            {
+                held.Stream?.Dispose();
             }
             for (var index = 0; index < logs.Length; index++)
             {
-                OnGovernorStep(logs.Length + index);
+                OnGovernorStep(logs.Length + 1 + index);
                 var (name, stream, failure) = logs[index];
                 if (stream is null)
                 {
@@ -351,7 +347,7 @@ public sealed partial class BugReportService
                 }
                 if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
             }
-            OnGovernorStep(2 * logs.Length);
+            OnGovernorStep(2 * logs.Length + 1);
         }
         finally
         {
@@ -362,10 +358,12 @@ public sealed partial class BugReportService
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
 
-    private static (string, FileStream?, string?) OpenGovernorLog(string path)
+    private static FileStream Shared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+    private static (string Name, FileStream? Stream, string? Note) OpenGovernorLog(string path, Func<string, FileStream> open)
     {
         var name = Path.GetFileName(path);
-        try { return (name, new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), null); }
+        try { return (name, open(path), null); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return (name, null, error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
@@ -388,21 +386,6 @@ public sealed partial class BugReportService
         if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
         return Encoding.UTF8.GetBytes(records);
     }
-
-    private static bool SameFile(FileStream? first, FileStream? second) =>
-        first is not null && second is not null && (!GetFileInformationByHandle(first.SafeFileHandle, out var one) || !GetFileInformationByHandle(second.SafeFileHandle, out var other)
-            || one.Volume == other.Volume && one.IndexHigh == other.IndexHigh && one.IndexLow == other.IndexLow);
-
-    [StructLayout(LayoutKind.Sequential, Pack = 4)]
-    private struct FileIdentity
-    {
-        public uint Attributes;
-        public long Created, Accessed, Written;
-        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileIdentity information);
 
     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
     {
