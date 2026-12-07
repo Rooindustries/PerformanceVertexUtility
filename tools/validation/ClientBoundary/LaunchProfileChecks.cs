@@ -1008,6 +1008,7 @@ static class LaunchProfileChecks
                 var afterRefusal = await Arm(refusedLauncher, controls);
                 Check((await App().ReadGameSessionAsync(afterRefusal.SessionRoot)).HostRunning == true && Equals(Launch("CpuPriorityClass"), 6), "The next start for the same launcher arms normally");
                 var taskTemplate = TaskXml(afterRefusal.SessionRoot);
+                var templateStart = OperationFiles.Read<JsonElement>(Path.Combine(afterRefusal.SessionRoot, "worker-request.json")).GetProperty("startId").GetString();
                 Check(GameSessionDisplay.Restored(await App().StopGameSessionAsync(afterRefusal.SessionRoot)) && NoLaunchPolicy(), "That session stops and restores as usual");
 
                 var closedLauncher = await OpenLauncher();
@@ -1022,7 +1023,7 @@ static class LaunchProfileChecks
                 var cut = await App().PreviewGameSessionAsync(cutLauncher.Id, gamePath, controls, true);
                 await CloseLauncher(cutLauncher);
                 Directory.CreateDirectory(cut.SessionRoot);
-                OperationFiles.Write(Path.Combine(cut.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = cut.SessionRoot, previewPath = cut.PreviewPath, reviewHash = cut.Hash, confirm = true });
+                OperationFiles.Write(Path.Combine(cut.SessionRoot, "worker-request.json"), new { schemaVersion = 1, startId = templateStart, repoRoot = repo, sessionRoot = cut.SessionRoot, previewPath = cut.PreviewPath, reviewHash = cut.Hash, confirm = true });
                 var cutTask = Path.Combine(root, "cut-task.xml");
                 XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, cut.SessionRoot, StringComparison.Ordinal)).Save(cutTask);
                 Check(Schtasks("/Create", "/TN", TaskName(cut.SessionRoot), "/XML", cutTask).Exit == 0, "A start cut off before its worker ran leaves its folder and sign-in task, as when the app closes mid-start");
@@ -1038,7 +1039,7 @@ static class LaunchProfileChecks
                 var leftLauncher = await OpenLauncher();
                 var left = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
                 Directory.CreateDirectory(left.SessionRoot);
-                OperationFiles.Write(Path.Combine(left.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = left.SessionRoot, previewPath = left.PreviewPath, reviewHash = left.Hash, confirm = true });
+                OperationFiles.Write(Path.Combine(left.SessionRoot, "worker-request.json"), new { schemaVersion = 1, startId = templateStart, repoRoot = repo, sessionRoot = left.SessionRoot, previewPath = left.PreviewPath, reviewHash = left.Hash, confirm = true });
                 var leftTask = Path.Combine(root, "left-task.xml");
                 XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, left.SessionRoot, StringComparison.Ordinal)).Save(leftTask);
                 Check(Schtasks("/Create", "/TN", TaskName(left.SessionRoot), "/XML", leftTask).Exit == 0, "Another start is cut off before its worker ran, while its launcher stays open");
@@ -1098,14 +1099,14 @@ static class LaunchProfileChecks
 
                 var failed = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
                 Directory.CreateDirectory(failed.SessionRoot);
-                OperationFiles.Write(Path.Combine(failed.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = failed.SessionRoot, previewPath = failed.PreviewPath, reviewHash = failed.Hash, confirm = true });
-                OperationFiles.Write(Path.Combine(failed.SessionRoot, "worker-error.json"), new { error = "An earlier worker for this start stopped before it changed anything.", type = "InvalidOperationException", hresult = "0x80131509", detail = "" });
+                OperationFiles.Write(Path.Combine(failed.SessionRoot, "worker-request.json"), new { schemaVersion = 1, startId = templateStart, repoRoot = repo, sessionRoot = failed.SessionRoot, previewPath = failed.PreviewPath, reviewHash = failed.Hash, confirm = true });
+                OperationFiles.Write(Path.Combine(failed.SessionRoot, "worker-error.json"), new { startId = templateStart, error = "An earlier worker for this start stopped before it changed anything.", type = "InvalidOperationException", hresult = "0x80131509", detail = "" });
                 var failedTask = Path.Combine(root, "failed-task.xml");
                 XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, failed.SessionRoot, StringComparison.Ordinal)).Save(failedTask);
                 Check(Schtasks("/Create", "/TN", TaskName(failed.SessionRoot), "/XML", failedTask).Exit == 0 && GameSessionDisplay.Restored(await App().ReadGameSessionAsync(failed.SessionRoot)) && !TaskExists(failed.SessionRoot),
                     "A start whose worker already gave up counts as finished, and reading it removes the sign-in task its worker couldn't remove");
                 var noted = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
-                OperationFiles.Write(Path.Combine(noted.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = noted.SessionRoot, previewPath = noted.PreviewPath, reviewHash = noted.Hash, confirm = true });
+                OperationFiles.Write(Path.Combine(noted.SessionRoot, "worker-request.json"), new { schemaVersion = 1, startId = templateStart, repoRoot = repo, sessionRoot = noted.SessionRoot, previewPath = noted.PreviewPath, reviewHash = noted.Hash, confirm = true });
                 OperationFiles.Write(Path.Combine(noted.SessionRoot, "start-cancelled.json"), new { atUtc = DateTime.UtcNow });
                 var notedTask = Path.Combine(root, "noted-task.xml");
                 XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, noted.SessionRoot, StringComparison.Ordinal)).Save(notedTask);
@@ -1181,7 +1182,7 @@ static class LaunchProfileChecks
                     openRights.AddAccessRule(new FileSystemAccessRule(standard, FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
                     new DirectoryInfo(openSession).SetAccessControl(openRights);
                     Check(PolicyRootSecurity.WriterOf(openSession) is not null && PolicyRootSecurity.WriterOf(openParent) is null, "That account can change the session folder inside the recovery folder, though not the folder above it");
-                    OperationFiles.Write(Path.Combine(holder.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = openSession, previewPath = holder.PreviewPath, reviewHash = "0", confirm = true });
+                    OperationFiles.Write(Path.Combine(holder.SessionRoot, "worker-request.json"), new { schemaVersion = 1, startId = templateStart, repoRoot = repo, sessionRoot = openSession, previewPath = holder.PreviewPath, reviewHash = "0", confirm = true });
                     var xml = Path.Combine(root, "open-task.xml");
                     XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, holder.SessionRoot, StringComparison.Ordinal)).Save(xml);
                     Check(Schtasks("/Create", "/TN", TaskName(openSession), "/XML", xml).Exit == 0, "The start's sign-in task is registered");
@@ -1249,7 +1250,7 @@ static class LaunchProfileChecks
 
                 var exited = await App().PreviewGameSessionAsync(leftLauncher.Id, gamePath, controls, true);
                 Directory.CreateDirectory(exited.SessionRoot);
-                OperationFiles.Write(Path.Combine(exited.SessionRoot, "worker-request.json"), new { schemaVersion = 1, repoRoot = repo, sessionRoot = exited.SessionRoot, previewPath = exited.PreviewPath, reviewHash = exited.Hash, confirm = true });
+                OperationFiles.Write(Path.Combine(exited.SessionRoot, "worker-request.json"), new { schemaVersion = 1, startId = templateStart, repoRoot = repo, sessionRoot = exited.SessionRoot, previewPath = exited.PreviewPath, reviewHash = exited.Hash, confirm = true });
                 var exitedTask = Path.Combine(root, "exited-task.xml");
                 XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, exited.SessionRoot, StringComparison.Ordinal)).Save(exitedTask);
                 Check(Schtasks("/Create", "/TN", TaskName(exited.SessionRoot), "/XML", exitedTask).Exit == 0, "A start whose Start already exited leaves its sign-in task for the worker");
