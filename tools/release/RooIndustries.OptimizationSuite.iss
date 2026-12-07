@@ -790,30 +790,6 @@ begin
   DeleteFile(ExpandConstant('{autodesktop}\Roo Industries Optimization Suite.lnk'));
 end;
 
-procedure RemoveOldUninstaller(const Folder: String);
-var
-  Held: THandles;
-  Physical, Problem: String;
-  Data: AnsiString;
-begin
-  if not FileExists(Folder + '\unins000.dat') then
-    exit;
-  Physical := FinalPath(Folder);
-  Problem := Physical + ' overlaps ' + ExpandConstant('{app}');
-  if not Overlaps(Physical, ExpandConstant('{app}')) and HoldFolder(Physical, True, Held, Problem) then
-    if not (LoadStringFromFile(Physical + '\unins000.dat', Data) and (Pos('{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}', Copy(Data, 1, 448)) > 0)) then
-      Problem := 'its log is not the uninstall log of {#AppName}'
-    else if RemoveEntry(Physical + '\unins000.dat', False) and (not FileExists(Physical + '\unins000.exe') or RemoveEntry(Physical + '\unins000.exe', False)) then
-      Problem := ''
-    else
-      Problem := 'Windows did not delete it';
-  ReleaseFolder(Held);
-  if Problem = '' then
-    Log('Deleted the uninstaller ' + Folder + '\unins000.exe, so it cannot remove the install that moved from there.')
-  else
-    Log('Kept the uninstaller in ' + Folder + ', because ' + Problem + '.');
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then
@@ -825,8 +801,6 @@ begin
   RemoveOldBrandShortcuts;
   if (OldInstallFolder <> '') and not RegWriteStringValue(HKLM, 'Software\RooIndustries\OptimizationSuite', 'MovedFrom', OldInstallFolder) then
     Log('Setup could not note that the install moved from ' + OldInstallFolder + '.');
-  if MovedFrom <> '' then
-    RemoveOldUninstaller(MovedFrom);
   if GovernorSuspended and InstallFolderTrusted then
   begin
     GovernorResumed := RunGovernorSetup('Resume', ExpandConstant('{app}'), '');
@@ -847,6 +821,8 @@ begin
     LogOldState(OldInstallFolder + '\backend\state');
   if GovernorResumed and (MovedFrom <> '') then
     DeleteWithoutAdminRights(MovedFrom, False);
+  if (MovedFrom <> '') and FileExists(MovedFrom + '\unins000.exe') then
+    Log('The uninstall entry now runs ' + ExpandConstant('{uninstallexe}') + '. The old uninstaller ' + MovedFrom + '\unins000.exe stays in the old folder.');
 end;
 
 procedure DeinitializeSetup();
