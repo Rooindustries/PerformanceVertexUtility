@@ -85,13 +85,19 @@ function Write-StateFile([string]$Path,[string]$Text){
     [IO.File]::WriteAllText($draft,$Text)
     if(Test-Path -LiteralPath $Path){[IO.File]::Replace($draft,$Path,[NullString]::Value)}else{[IO.File]::Move($draft,$Path)}
 }
-function Get-SavedSettingsTokens($Start){if(Test-Path -LiteralPath $Start.tokenPath){return @(([IO.File]::ReadAllText($Start.tokenPath)) -split '\s+'|Where-Object {$_})};return @()}
+$receiptNote=$null
+function Get-SavedSettingsTokens($Start){
+    if(-not(Test-Path -LiteralPath $Start.tokenPath)){return @()}
+    try{return @(([IO.File]::ReadAllText($Start.tokenPath)) -split '\s+'|Where-Object {$_})}
+    catch{$script:receiptNote='The sign-in start''s saved receipt could not be read ('+$_.Exception.Message+'), so its task was matched by its full definition instead.';return @()}
+}
 function Test-SavedSettingsTask($Start,$Task){
     if(-not $Task){return $false}
-    if($token=Get-TaskToken $Task){return @(Get-SavedSettingsTokens $Start) -ccontains $token}
+    $tokens=@(Get-SavedSettingsTokens $Start)
+    if(($token=Get-TaskToken $Task) -and -not $script:receiptNote){return $tokens -ccontains $token}
     $system=[Environment]::GetFolderPath('System');$arguments=[string]$Task.Actions[0].Arguments
     return @($Task.Actions).Count -eq 1 -and [string]$Task.Actions[0].Execute -ieq (Join-Path $system 'conhost.exe') -and
-        $arguments.StartsWith('--headless "'+(Join-Path $system 'cmd.exe')+'" /d /e:on /v:off /c set "SystemRoot=',[StringComparison]::OrdinalIgnoreCase) -and $arguments -cmatch '\?--saved-settings"\s*$' -and
+        $arguments.StartsWith('--headless "'+(Join-Path $system 'cmd.exe')+'" /d /e:on /v:off /c set "SystemRoot=',[StringComparison]::OrdinalIgnoreCase) -and $arguments -cmatch '\?--saved-settings(\?[0-9a-f]{32})?"\s*$' -and
         (Get-TaskUserSid $Task.Principal.UserId) -ceq $Start.owner -and [string]$Task.Principal.RunLevel -eq 'Highest' -and $Task.Description -ceq $Start.description
 }
 function Invoke-WithProfilesLock([string]$Root,[scriptblock]$Body){
@@ -160,7 +166,7 @@ if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
             Write-StateFile $start.tokenPath $token
         }
     }|Out-Null
-    @{schemaVersion=1;status='completed';data=@{taskName=$start.taskName;registered=[bool](Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue)}}|ConvertTo-Json -Depth 5
+    @{schemaVersion=1;status='completed';data=@{taskName=$start.taskName;registered=[bool](Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue);note=$receiptNote}}|ConvertTo-Json -Depth 5
     return
 }
 if($Action -eq 'RemoveAll'){
@@ -198,7 +204,10 @@ if($Action -eq 'RemoveAll'){
         }
     }
     $start=Get-SavedSettingsStart $OperationsRoot
-    try{Invoke-WithProfilesLock $OperationsRoot {if(Test-SavedSettingsTask $start (Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue)){Remove-SessionTask $start.taskName}}|Out-Null}
+    try{
+        Invoke-WithProfilesLock $OperationsRoot {if(Test-SavedSettingsTask $start (Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue)){Remove-SessionTask $start.taskName}}|Out-Null
+        if($receiptNote -and (Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue)){$results+=@{taskName=$start.taskName;status='kept';error=$receiptNote}}
+    }
     catch{$failed=$true;$results+=@{taskName=$start.taskName;status='failed';error=$_.Exception.Message}}
     $directories=if(Test-Path -LiteralPath $OperationsRoot){@(Get-ChildItem -LiteralPath $OperationsRoot -Directory -Filter 'game-session-*')}else{@()}
     foreach($directory in $directories){
