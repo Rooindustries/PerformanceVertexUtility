@@ -158,9 +158,11 @@ try {
                 Add-RouteCheck "$($route.Stop) refuses a supplied $label session id by name $(if ($withBackup) { 'with' } else { 'without' }) a backup path" (Test-Refused $stop) ($null -ne $stop -and $stop.status -ne 'failed') "went ahead with $($stop.status) $($stop.sessionPath)"
             }
         }
-        Write-Json (Join-Path $statusRoot "$($route.Folder)\other-session\session.json") (Get-Content -LiteralPath $latest.SessionPath -Raw | ConvertFrom-Json)
-        $alias = Invoke-InProcess $route.Status @{ SessionId = 'other-session'; StateRoot = $statusRoot }
-        Add-RouteCheck "$($route.Status) refuses a folder whose saved session has another id" (Test-Refused $alias) ($alias.status -eq 'restorable' -and $alias.sessionId -ceq 'latest-session') "returned another session's record $($alias.sessionPath)"
+        foreach ($form in @(@('other-session', 'another id'), @(('latest-session' + [char]0x200B), 'an id that differs only by a character a linguistic comparison ignores'))) {
+            Write-Json (Join-Path $statusRoot "$($route.Folder)\$($form[0])\session.json") (Get-Content -LiteralPath $latest.SessionPath -Raw | ConvertFrom-Json)
+            $alias = Invoke-InProcess $route.Status @{ SessionId = $form[0]; StateRoot = $statusRoot }
+            Add-RouteCheck "$($route.Status) refuses a folder whose saved session has $($form[1])" (Test-Refused $alias) ($alias.status -eq 'restorable' -and $alias.sessionId -ceq 'latest-session') "returned another session's record $($alias.sessionPath)"
+        }
     }
 
     $global:RooIndustriesSwap = @{ Path = ''; At = 0; Seen = 0; Decoy = '' }
