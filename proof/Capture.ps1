@@ -34,7 +34,9 @@ function Test-ScenarioPinnedHashCache {
     $beat=Get-Heartbeat
     Note 'captureMarks' $marks
     Note 'captureDiagnostics' $beat.diagnostics
-    Note 'captureTrace' @(Get-Content -LiteralPath (Join-Path $script:policyRoot 'trace.log'))
+    $reader=[IO.StreamReader]::new([IO.FileStream]::new((Join-Path $script:policyRoot 'trace.log'),'Open','Read','ReadWrite,Delete'))
+    try {$text=$reader.ReadToEnd()} finally {$reader.Dispose()}
+    Note 'captureTrace' ([string[]]@($text -split "`n"|Where-Object {$_}))
     Assert ((Get-WorkerProcess).Id -eq $workerId) 'The same governor keeps its pinned hash cache through all fixture starts'
     Note 'secondsToApplyPinnedExecutable' $times
     Assert ($times[1] -lt 0.8 -and $times[2] -lt 0.8) 'A pinned 1.5 GB executable is hashed once, so later starts get their rules quickly'
