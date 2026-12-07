@@ -20,18 +20,25 @@ public enum GovernorRecordKind { ApplyOnce, CpuSelection, BackgroundPriorities, 
 
 public enum GovernorDoubt { NotComplete, UnknownSetting, NoProcess, NoSessionState, NoSnapshot, NotSnapshot, NotRecord }
 
-public enum GovernorStateProblem { UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus }
+public enum GovernorReason
+{
+    UnsupportedVersion, OtherOwner, OutsideOperations, MixedOperations, UnknownControl, UnknownStatus, NoUserSid, EmptyDocument, DuplicateMember, NameMismatch,
+    IncompleteRule, OpaqueCpuSets, NoAffinityTopology, RealtimePriority, NoQosState, UnknownPowerBits, DefaultWithSelector, UnknownSelection, NoSelectionTopology,
+    NoProcessors, RepeatedProcessor, ProcessorsWithoutLogical, SelectionPlacement, NoEnabledState,
+}
 
-public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null)
+public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null, GovernorReason? Reason = null)
 {
     public static GovernorFailure Of(Exception error)
     {
+        GovernorReason? reason = null;
+        for (var tagged = error; tagged is not null && reason is null; tagged = tagged.InnerException) reason = tagged.Data[nameof(GovernorReason)] as GovernorReason?;
         for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
             if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
         var type = error.GetType();
         while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
-        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32);
+        return new(Enum.TryParse<GovernorException>(type.Name, out var known) ? known : GovernorException.Other, error.HResult, win32, reason);
     }
 
     internal bool Valid => Exception == GovernorException.Win32Exception
@@ -78,9 +85,9 @@ public sealed record GovernorDamagedRules(int Rules, GovernorFailure[] Failures)
     internal override bool Valid => Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length;
 }
 
-public sealed record GovernorStartFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
+public sealed record GovernorStartFailed(GovernorFailure Failure) : GovernorRecord
 {
-    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
+    internal override bool Valid => Failure is { Valid: true };
 }
 
 public sealed record GovernorCheckFailed(int RetrySeconds, GovernorFailure Failure) : GovernorRecord
@@ -94,9 +101,9 @@ public sealed record GovernorOwnershipUnread(int Attempts, long ElapsedMs, Gover
         && (Folder is not null || HostState is not null || Previews > 0 || RuleFiles > 0);
 }
 
-public sealed record GovernorDamagedRulesSkipped(int Rules) : GovernorRecord
+public sealed record GovernorDamagedRulesSkipped(int Rules, GovernorFailure[] Failures) : GovernorRecord
 {
-    internal override bool Valid => Rules > 0;
+    internal override bool Valid => new GovernorDamagedRules(Rules, Failures).Valid;
 }
 
 public static class GovernorLog
@@ -126,6 +133,12 @@ public static class GovernorLog
         [typeof(GovernorOwnershipUnread)] = "Could not read the saved rules",
         [typeof(GovernorDamagedRulesSkipped)] = "Skipped damaged saved rules while checking which process settings the governor manages",
     };
+
+    public static T WithReason<T>(this T error, GovernorReason reason) where T : Exception
+    {
+        error.Data[nameof(GovernorReason)] = reason;
+        return error;
+    }
 
     public static string Line(GovernorRecord record, DateTime utc) =>
         utc.ToString(Stamp, CultureInfo.InvariantCulture) + " " + Kinds[record.GetType()] + ": " + JsonSerializer.Serialize(record, record.GetType(), Json);

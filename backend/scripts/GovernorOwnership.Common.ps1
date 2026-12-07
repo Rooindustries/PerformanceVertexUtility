@@ -12,15 +12,27 @@ $script:RooIndustriesGovernorLogExceptions=@('Other','IOException','FileNotFound
     'UnauthorizedAccessException','InvalidDataException','JsonException','InvalidOperationException','ArgumentException','ArgumentNullException',
     'ArgumentOutOfRangeException','FormatException','NotSupportedException','TimeoutException','OverflowException','Win32Exception','COMException',
     'ObjectDisposedException','OperationCanceledException','KeyNotFoundException','NullReferenceException','OutOfMemoryException','AbandonedMutexException')
+$script:RooIndustriesGovernorLogReasons=@('UnsupportedVersion','OtherOwner','OutsideOperations','MixedOperations','UnknownControl','UnknownStatus','NoUserSid','EmptyDocument','DuplicateMember','NameMismatch',
+    'IncompleteRule','OpaqueCpuSets','NoAffinityTopology','RealtimePriority','NoQosState','UnknownPowerBits','DefaultWithSelector','UnknownSelection','NoSelectionTopology',
+    'NoProcessors','RepeatedProcessor','ProcessorsWithoutLogical','SelectionPlacement','NoEnabledState')
+
+function New-RooIndustriesGovernorProblem([string]$Message,[string]$Reason) {
+    $problem=[IO.InvalidDataException]::new($Message)
+    $problem.Data['GovernorReason']=$Reason
+    return $problem
+}
 
 function ConvertTo-RooIndustriesGovernorFailure([Exception]$Exception) {
     while($Exception -is [Management.Automation.MethodInvocationException] -and $Exception.InnerException){$Exception=$Exception.InnerException}
+    $reason=$null
+    for($tagged=$Exception;$tagged -and -not $reason;$tagged=$tagged.InnerException){if($tagged.Data['GovernorReason'] -cin $script:RooIndustriesGovernorLogReasons){$reason=$tagged.Data['GovernorReason']}}
     for($inner=$Exception.InnerException;$inner;$inner=$inner.InnerException){if($inner -is [IO.IOException] -or $inner -is [UnauthorizedAccessException] -or $inner -is [ComponentModel.Win32Exception]){$Exception=$inner}}
     $type=$Exception.GetType()
     while($type.Name -cnotin $script:RooIndustriesGovernorLogExceptions -and $type.BaseType){$type=$type.BaseType}
     $failure=[ordered]@{exception=$(if($type.Name -cin $script:RooIndustriesGovernorLogExceptions){$type.Name}else{'Other'});hResult=$Exception.HResult}
     if($Exception -is [ComponentModel.Win32Exception]){$failure.win32Error=$Exception.NativeErrorCode}
     elseif((($Exception.HResult -shr 16) -band 0xFFFF) -eq 0x8007){$failure.win32Error=$Exception.HResult -band 0xFFFF}
+    if($reason){$failure.reason=$reason}
     return $failure
 }
 
@@ -67,7 +79,7 @@ function Read-RooIndustriesGovernorJson {
         if($null -eq $failure){
             try {
                 $data=$text.TrimStart([char]0xfeff)|ConvertFrom-Json -ErrorAction Stop
-                if($null -eq $data){throw [IO.InvalidDataException]::new('The file holds no JSON value.')}
+                if($null -eq $data){throw (New-RooIndustriesGovernorProblem 'The file holds no JSON value.' 'EmptyDocument')}
                 return [pscustomobject]@{state='read';data=$data;message=$null;failure=$null;objectRoot=$text.TrimStart([char]0xfeff).TrimStart().StartsWith('{',[StringComparison]::Ordinal)}
             } catch {$failure=$_.Exception;$content=$true}
         }
@@ -226,6 +238,7 @@ function Get-RooIndustriesGovernorOwnership {
     $rules=New-Object System.Collections.Generic.List[object]
     $instances=New-Object System.Collections.Generic.List[object]
     $damaged=0
+    $damagedFailures=[ordered]@{}
     $unreadable=0
     $unknown=0
     $hostFailure=$null
@@ -240,14 +253,18 @@ function Get-RooIndustriesGovernorOwnership {
                 if($read.state -eq 'missing'){continue}
                 if($read.state -eq 'unreadable'){$unreadable++;continue}
                 try {
-                    if($read.state -ne 'read'){throw $read.message}
+                    if($read.state -ne 'read'){throw $read.failure}
                     $rule=$read.data
-                    if($rule.enabled -isnot [bool]){throw ('The saved rule '+$file.Name+' has no enabled state.')}
+                    if($rule.enabled -isnot [bool]){throw (New-RooIndustriesGovernorProblem 'The saved rule has no enabled state.' 'NoEnabledState')}
                     if(-not $rule.enabled){continue}
                     $controls=@($rule.controls.PSObject.Properties|ForEach-Object {$_.Name})
                     if($null -ne $rule.cpuSelection){$controls+='cpuSets'}
                     $rules.Add([pscustomobject]@{matchMode=[string]$rule.matchMode;executablePath=[string]$rule.executablePath;controls=$controls})
-                } catch {$damaged++}
+                } catch {
+                    $damaged++
+                    $damagedFailure=ConvertTo-RooIndustriesGovernorFailure $_.Exception
+                    $damagedFailures[($damagedFailure|ConvertTo-Json -Compress)]=$damagedFailure
+                }
             }
         }
         $statePath=Join-Path $root 'host.json'
@@ -291,7 +308,7 @@ function Get-RooIndustriesGovernorOwnership {
         $sinceDamaged=([DateTime]::UtcNow-$script:RooIndustriesGovernorDamagedLoggedAtUtc).TotalSeconds
         if($sinceDamaged -lt 0 -or $sinceDamaged -ge 60){
             $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow
-            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged})}
+            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})}
     }
     if($failed){return $ownership}
     $script:RooIndustriesGovernorOwnership=$ownership

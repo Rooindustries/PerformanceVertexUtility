@@ -16,14 +16,14 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
     {
         using var identity = WindowsIdentity.GetCurrent();
         return new(Environment.MachineName, identity.User?.Value
-            ?? throw new InvalidOperationException("The current Windows user SID is unavailable."));
+            ?? throw new InvalidOperationException("The current Windows user SID is unavailable.").WithReason(GovernorReason.NoUserSid));
     }
 
     public void Verify()
     {
         var current = Current();
         if (!string.Equals(Machine, current.Machine, StringComparison.OrdinalIgnoreCase) || UserSid != current.UserSid)
-            throw new InvalidDataException("This operation belongs to another PC or Windows user.");
+            throw new InvalidDataException("This operation belongs to another PC or Windows user.").WithReason(GovernorReason.OtherOwner);
     }
 }
 
@@ -82,7 +82,7 @@ public static class OperationFiles
     {
         using var document = JsonDocument.Parse(bytes);
         CheckProperties(document.RootElement);
-        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.");
+        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
@@ -343,7 +343,7 @@ public static class OperationFiles
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in element.EnumerateObject())
             {
-                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate JSON property: " + property.Name);
+                if (!names.Add(property.Name)) throw new InvalidDataException("Duplicate JSON property: " + property.Name).WithReason(GovernorReason.DuplicateMember);
                 CheckProperties(property.Value);
             }
         }
