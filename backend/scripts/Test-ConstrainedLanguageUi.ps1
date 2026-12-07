@@ -222,6 +222,41 @@ try {
             if(@($row.texts|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*'}).Count){throw ('The row shows the raw code: '+$seen)}
         }
     }
+    Test-Arm 'A Windows setting the helper reads itself still checks in the mode' {
+        Open-App 'windows'
+        $script:step=0
+        $script:status=''
+        $script:shown=@()
+        $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
+        [void](Wait-Until {
+            $window=Get-Window
+            if($script:step -eq 0){
+                $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+                $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('AI-generated themes in Edge')
+                $script:step=1
+            }
+            if($script:step -eq 1){
+                $row=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'windows.447cb476fb1e7015.select'))
+                if(-not $row){return $false}
+                $toggle=$row.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+                $script:step=2
+            }
+            if($script:step -eq 2){
+                $check=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
+                if(-not $check.Current.IsEnabled){return $false}
+                $check.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:step=3
+            }
+            $script:status=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksStatus')).Current.Name
+            $script:shown=Get-Texts
+            $script:step -eq 3 -and ($script:status -in @('1 change ready to review','Selected values already match') -or @($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count)
+        })
+        $seen='Status: '+$script:status+' || shown: '+($script:shown -join ' | ')
+        if($script:step -ne 3){throw ('The check never ran: '+$seen)}
+        if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
+        if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
+    }
     Test-Arm 'The last saved settings stay on and say why when turning them off is refused' {Test-SavedSettingsOff}
     Test-Arm 'Saved settings with a running session stay on, the session keeps running, and the refusal is shown' {Test-SavedSettingsOff -WithSession}
     Close-App
