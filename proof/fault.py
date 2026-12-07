@@ -4,6 +4,7 @@ arm = sys.argv[1]
 old = '2461c8c788526c609bbb34eb94ed7d7681a9fe25'
 sessions = pathlib.Path('backend/native/Optimizer.Core/ProtectedSessions.cs')
 tasks = pathlib.Path('backend/native/Optimizer.Core/ScheduledTasks.cs')
+races = pathlib.Path('tools/validation/OptimizerCore/StartRaceChecks.cs')
 
 
 def swap(path, before, after):
@@ -21,11 +22,9 @@ if arm == 'r6-old':
          '        var current = ScheduledTasks.CanRunElseRemove(StartTaskName(root), remove, ended, start);\n        Step("tasks");\n')
     swap(sessions, '        if (request is not null && (!StartNamed(request, out var named) || named != start) || Ends(FailurePath(root), request ?? RequestPath(root)) || Ends(EndedPath(root), request ?? RequestPath(root)))',
          '        var refused = request is not null && (!StartNamed(request, out var named) || named != start);\n        Step("checked");\n        if (refused || Ends(FailurePath(root), request ?? RequestPath(root)) || Ends(EndedPath(root), request ?? RequestPath(root)))')
-if arm == 'fault-reread':
-    swap(sessions, '            Step("ended");\n', '            Step("ended");\n            StartNamed(request, out start);\n')
-if arm == 'fault-unnamed':
-    swap(tasks, 'xml is not null && NamedStart.IsMatch(xml)', 'xml is not null && NamedStart.IsMatch("")')
-if arm == 'fault-checked':
-    swap(sessions, '        var ended = Ends(FailurePath(root), known, start) || Ends(EndedPath(root), known, start);\n        Step("checked");\n        if (ended || request is not null && (!StartNamed(request, out var named) || named != start))',
-         '        var refused = request is not null && (!StartNamed(request, out var named) || named != start);\n        Step("checked");\n        var now = start;\n        var ended = Ends(FailurePath(root), StartNamed(request ?? RequestPath(root), out now), now) || Ends(EndedPath(root), known, now);\n        if (ended || refused)')
+    swap(sessions, '    private static void Step(string step)', '    internal static void Step(string step)')
+    swap(tasks, '            if (!remove) return false;\n            try { Call(folder, "DeleteTask", name, 0); }',
+         '            if (!remove) return false;\n            ProtectedSessions.Step("deleting");\n            try { Call(folder, "DeleteTask", name, 0); }')
+if arm in ('r6-old', 'fault-unlocked'):
+    swap(races, 'Path.Combine(root, "worker.lock"), FileMode.OpenOrCreate', 'Path.Combine(root, "unlocked.lock"), FileMode.OpenOrCreate')
 print(subprocess.check_output(['git', 'diff', '--stat']).decode())

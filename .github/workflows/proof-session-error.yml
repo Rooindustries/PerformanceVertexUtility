@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [r6-old, fault-reread, fault-unnamed, fault-checked, clean-core, clean-gov, clean-session]
+        arm: [r6-old, fault-unlocked, clean-core, clean-gov, clean-session]
     runs-on: windows-2025
     timeout-minutes: 110
     steps:
@@ -51,10 +51,8 @@ jobs:
             'recovery-completion' = 'tools\scripts\Test-GameSessionClient.ps1 -Mode recovery-completion'
           }
           $spec = @{
-            'r6-old' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('Status never names a retry in the same folder as the start that ended (worker@before, cleanup@ended, retry@ended)', 'Status never names a retry in the same folder as the start that ended (cleanup@ended, retry@ended, worker@after, no note)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@ended, retry@removing, no ended note)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@ended, retry@removing)', 'Status never removes the sign-in tasks of a retry in the same folder (cleanup@ended, retry@removing, worker@after, failed start without an identity)', 'A late worker of a failed start never runs, whatever the order (worker@before, cleanup@before, retry@before, inside the late worker''s check)') }
-            'fault-reread' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); red = 'Status never names a retry in the same folder as the start that ended (worker@before, cleanup@ended, retry@ended)' }
-            'fault-unnamed' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); red = 'Status never removes the sign-in tasks of a retry in the same folder (cleanup@ended, retry@removing, worker@after, failed start without an identity)' }
-            'fault-checked' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); red = 'A late worker of a failed start never runs, whatever the order (worker@before, cleanup@before, retry@before, inside the late worker''s check)' }
+            'r6-old' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('Status never names a retry in the same folder as the start that ended (worker@before, cleanup@ended, retry@ended)', 'Status never names a retry in the same folder as the start that ended (cleanup@ended, retry@ended, worker@after, no note)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@ended, retry@removing, no ended note)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@ended, retry@removing)', 'Status never removes the sign-in tasks of a retry in the same folder (cleanup@ended, retry@removing, worker@after, failed start without an identity)', 'A late worker of a failed start never runs, whatever the order (worker@before, cleanup@before, retry@before, inside the late worker''s check)', 'Status never removes the sign-in tasks of a retry in the same folder (cleanup@deleting, retry@deleting, worker@after)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@before, retry@before, inside the late worker''s removal)') }
+            'fault-unlocked' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('Status never removes the sign-in tasks of a retry in the same folder (cleanup@deleting, retry@deleting, worker@after)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@before, retry@before, inside the late worker''s removal)') }
             'clean-core' = @{ runs = @('operation-files', 'governor-restore'); want = @(
               'PASS Status never names a retry in the same folder as the start that ended (worker@before, cleanup@ended, retry@ended)',
               'PASS Status never names a retry in the same folder as the start that ended (cleanup@ended, retry@ended, worker@after, no note)',
@@ -67,6 +65,10 @@ jobs:
               'PASS A retry in the same folder never stays starting once its worker is done (cleanup@ended, retry@ended, worker@after, no note)',
               'PASS A late worker of a failed start never runs, whatever the order (cleanup@removing, retry@removing, worker@after)',
               'PASS The retry''s own worker runs after a failed start in the same folder (cleanup@before, retry@before, worker@after)',
+              'PASS Status never removes the sign-in tasks of a retry in the same folder (cleanup@deleting, retry@deleting, worker@after)',
+              'PASS Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@before, retry@before, inside the late worker''s removal)',
+              'PASS The retry''s own worker runs after a failed start in the same folder (cleanup@deleting, retry@deleting, worker@after, no note)',
+              'PASS The failed start''s sign-in task that can no longer run is registered (cleanup@deleting, retry@deleting, worker@after)',
               'PASS Status with a worker already started reaching its lock at ''locked'' ends with',
               'PASS A write still in progress is never read, even once its temporary file is old',
               'PASS A rule over a control whose Apply once record was left under a temporary name waits for that Undo') }
