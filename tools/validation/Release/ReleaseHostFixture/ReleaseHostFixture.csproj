@@ -6,4 +6,7 @@
     <Compile Include="$(FixtureProgram)" Link="Program.cs" />
     <ProjectReference Include="../../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" AdditionalProperties="RooIndustriesRelease=true" />
   </ItemGroup>
+  <ItemGroup Condition="'$(RooIndustriesRelease)' == 'true'">
+    <AssemblyMetadata Include="RooIndustriesRelease" Value="true" />
+  </ItemGroup>
 </Project>

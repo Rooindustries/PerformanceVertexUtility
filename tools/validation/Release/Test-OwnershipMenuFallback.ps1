@@ -67,7 +67,10 @@ function Preview-Apply([string]$Id,[string]$Setting){
 }
 $privateRoot=Join-Path $RunRoot ('rf3-fallback-private-'+[Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($privateRoot)|Out-Null;Assert-HandoffProtected $privateRoot
-$InstallRoot=Join-Path $privateRoot 'Roo Industries fixture install';$hostFolder=Join-Path $InstallRoot 'backend\bin\optimizer';$catalogFolder=Join-Path $InstallRoot 'backend\catalogs'
+. (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
+$fixtureRoot=New-RooIndustriesProtectedFixtureRoot
+try{
+$InstallRoot=Join-Path $fixtureRoot 'Roo Industries fixture install';$hostFolder=Join-Path $InstallRoot 'backend\bin\optimizer';$catalogFolder=Join-Path $InstallRoot 'backend\catalogs'
 [IO.Directory]::CreateDirectory($catalogFolder)|Out-Null
 Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles') -Destination (Join-Path $InstallRoot 'backend') -Recurse
 $uiExe=Join-Path $InstallRoot 'app\RooIndustries.OptimizationSuite.App.exe';[IO.Directory]::CreateDirectory((Split-Path $uiExe))|Out-Null;Copy-Item -LiteralPath (Join-Path $PSHOME 'powershell.exe') -Destination $uiExe
@@ -150,6 +153,7 @@ try{
   }finally{[RooIndustriesPrivateOwnershipMount]::Unmount()}
  }
 }catch{$proofChecks.Add(@{passed=$false;check=$_.Exception.Message});'FAIL '+($_.Exception.Message)}
+}finally{Remove-RooIndustriesProtectedFixtureRoot $fixtureRoot}
 $summary=@{phase='rf3-ownership-fallback-private';machine=$env:COMPUTERNAME;passed=($cases.Count -eq 4 -and @($proofChecks|Where-Object {-not$_.passed}).Count -eq 0);checks=$proofChecks.ToArray();cases=$cases.ToArray();privateRoot=$privateRoot;realStateAccessed=$false;installedProductUsed=$false;harnessSha256=(Get-FileHash -LiteralPath $harness).Hash;hostProgramSha256=(Get-FileHash -LiteralPath $programSource).Hash;fixtureProgramSha256=(Get-FileHash -LiteralPath $fixtureProgram).Hash;durationSeconds=([DateTime]::UtcNow-$started).TotalSeconds}
 $summary|ConvertTo-Json -Depth 20|Set-Content -LiteralPath (Join-Path $OutDir 'result.json')
 exit [int](-not$summary.passed)

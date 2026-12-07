@@ -7,7 +7,10 @@ function Check([bool]$Passed,[string]$Name,[string]$Detail=''){
     $checks.Add([pscustomobject]@{passed=$Passed;check=$Name;detail=$Detail})
     $(if($Passed){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail
 }
-$install=Join-Path $OutDir 'Roo Industries fixture install'
+. (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
+$fixtureRoot=New-RooIndustriesProtectedFixtureRoot
+try {
+$install=Join-Path $fixtureRoot 'Roo Industries fixture install'
 $hostFolder=Join-Path $install 'backend\bin\optimizer'
 $catalogFolder=Join-Path $install 'backend\catalogs'
 New-Item -ItemType Directory -Path $catalogFolder -Force|Out-Null
@@ -87,6 +90,7 @@ foreach($mode in @('present','writable','linked','damaged','missing')){
     }
 }
 Move-Item -LiteralPath ($ui+'.held') -Destination $ui
+} finally {Remove-RooIndustriesProtectedFixtureRoot $fixtureRoot}
 $passed=@($checks|Where-Object {-not $_.passed}).Count -eq 0
 [pscustomobject]@{passed=$passed;checks=$checks.ToArray();source=$Source;install=$install;hostProgramSha256=(Get-FileHash -LiteralPath $programSource).Hash;fixtureProgramSha256=(Get-FileHash -LiteralPath $fixtureProgram).Hash;isolatedStatePath=$statePath}|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 exit [int](-not $passed)
