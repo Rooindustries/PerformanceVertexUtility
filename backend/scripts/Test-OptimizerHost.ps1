@@ -308,7 +308,7 @@ foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
 '@
     $authority=$authority.Replace('@LOG@',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($helperLog))
     $authority=$authority.Replace('@SCRIPTS@',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PSScriptRoot))
-    [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority)
+    [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority,[Text.UTF8Encoding]::new($true))
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
     Add-Type @'
 using System;

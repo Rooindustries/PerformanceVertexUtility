@@ -8,7 +8,7 @@ try {
     [IO.Directory]::CreateDirectory($scripts)|Out-Null
     foreach($name in 'UninstallCleanup.Common.ps1','BrandCompatibility.Common.ps1','OperationState.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts}
     $calls=Join-Path $root 'calls.log'
-    [IO.File]::WriteAllText((Join-Path $scripts 'Invoke-CleanupExclusions.ps1'),(Format-RooIndustriesScript "param([string]`$Action,[string[]]`$FileTarget)`n[IO.File]::AppendAllText('CALLS',(`$FileTarget -join ';')+[Environment]::NewLine)`n" @{CALLS=$calls}))
+    [IO.File]::WriteAllText((Join-Path $scripts 'Invoke-CleanupExclusions.ps1'),(Format-RooIndustriesScript "param([string]`$Action,[string[]]`$FileTarget)`n[IO.File]::AppendAllText('CALLS',(`$FileTarget -join ';')+[Environment]::NewLine)`n" @{CALLS=$calls}),[Text.UTF8Encoding]::new($true))
     . (Join-Path $scripts 'UninstallCleanup.Common.ps1')
 
     $localData=Join-Path $root 'local'

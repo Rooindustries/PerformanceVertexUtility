@@ -92,7 +92,7 @@ try {
     $stutterLate=Join-Path $root 'stutter-late.json';$standIn=[IO.Directory]::CreateDirectory((Join-Path $root 'stutter')).FullName
     Copy-Item -Path (Join-Path $PSScriptRoot '*.Common.ps1'),(Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -Destination $standIn
     $quote=[Management.Automation.Language.CodeGeneration];$late="'"+$quote::EscapeSingleQuotedStringContent($stutterLate)+"'"
-    [IO.File]::WriteAllText((Join-Path $standIn 'Invoke-StutterOptimizationRealExecutor.ps1'),("[IO.File]::WriteAllText("+$late+",'earlier stutter-late.json')`r`n. '"+$quote::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'OperationState.Common.ps1'))+"'`r`nOpen-RooIndustriesReport "+$late))
+    [IO.File]::WriteAllText((Join-Path $standIn 'Invoke-StutterOptimizationRealExecutor.ps1'),("[IO.File]::WriteAllText("+$late+",'earlier stutter-late.json')`r`n. '"+$quote::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'OperationState.Common.ps1'))+"'`r`nOpen-RooIndustriesReport "+$late),[Text.UTF8Encoding]::new($true))
     $childRefused=Invoke-Outer 'Invoke-StutterOptimization.ps1' ('-OptimizationId timer-resolution -OutputPath "'+$stutterLate+'"') $standIn
     Assert (Test-OuterRefused $childRefused $stutterLate) 'The stutter parent exits nonzero with its child''s refusal when the destination appears after the parent took it'
     $stutterFresh=Join-Path $root 'stutter-fresh.json'
