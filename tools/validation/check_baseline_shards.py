@@ -7,8 +7,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = 'tools/scripts/baseline-shards.json'
-GOVERNOR = 'Test-GovernorScenarios.ps1'
-LAYOUT = (f'baseline.yml: every windows row but -TestName {GOVERNOR} must run only -ExcludeTestName {GOVERNOR}'
+SPLIT = ('Test-GovernorScenarios.ps1', 'Test-InstallFolderRights.ps1')
+LAYOUT = (f'baseline.yml: every windows row but -TestName {" or ".join(SPLIT)} must run only -ExcludeTestName {",".join(SPLIT)}'
           ' -ShardCount N -ShardIndex I, I = 0..N-1 once each, with -BuildFrontend on index 0 only')
 
 
@@ -37,13 +37,13 @@ def suites(root):
     rows, shared = [], set()
     for entry in workflow['jobs']['windows']['strategy']['matrix']['include']:
         found = options(entry['arguments'])
-        if found.get('-testname') == GOVERNOR:
+        if found.get('-testname') in SPLIT:
             continue
         rows.append((str(found.pop('-shardindex', '')), entry['shard'], found.pop('-buildfrontend', None)))
         shared.add(tuple(sorted(found.items())))
     common = dict(min(shared)) if len(shared) == 1 else {}
     count = str(common.pop('-shardcount', ''))
-    if common != {'-excludetestname': GOVERNOR} or not count.isdigit():
+    if common != {'-excludetestname': ','.join(SPLIT)} or not count.isdigit():
         return None
     if sorted(index for index, _, _ in rows) != sorted(map(str, range(int(count)))):
         return None
@@ -53,7 +53,7 @@ def suites(root):
 
 
 def expected(root):
-    return sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name != GOVERNOR)
+    return sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name not in SPLIT)
 
 
 def check(root):
@@ -81,7 +81,7 @@ def coverage(root, folder):
     for path in sorted(Path(folder).glob('**/summary.json')):
         summary = json.loads(path.read_text(encoding='utf-8-sig'))
         index = summary['shardIndex']
-        records = [test for test in summary['tests'] if test['test'] != GOVERNOR]
+        records = [test for test in summary['tests'] if test['test'] not in SPLIT]
         if shards and records:
             seconds = sum(test['seconds'] for test in records)
             print(f'{shards[index]}: planned {loads[index] / 60:.1f} min, tests ran {seconds / 60:.1f} min')

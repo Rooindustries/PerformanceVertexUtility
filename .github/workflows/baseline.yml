@@ -64,12 +64,18 @@ jobs:
             arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 0
           - shard: governor-2
             arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
+          - shard: install-folder-1
+            arguments: -TestName Test-InstallFolderRights.ps1 -ScenarioShardCount 3 -ScenarioShardIndex 0
+          - shard: install-folder-2
+            arguments: -TestName Test-InstallFolderRights.ps1 -ScenarioShardCount 3 -ScenarioShardIndex 1
+          - shard: install-folder-3
+            arguments: -TestName Test-InstallFolderRights.ps1 -ScenarioShardCount 3 -ScenarioShardIndex 2
           - shard: suites-1
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 3 -ShardIndex 0 -BuildFrontend
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1,Test-InstallFolderRights.ps1 -ShardCount 3 -ShardIndex 0 -BuildFrontend
           - shard: suites-2
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 3 -ShardIndex 1
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1,Test-InstallFolderRights.ps1 -ShardCount 3 -ShardIndex 1
           - shard: suites-3
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 3 -ShardIndex 2
+            arguments: -ExcludeTestName Test-GovernorScenarios.ps1,Test-InstallFolderRights.ps1 -ShardCount 3 -ShardIndex 2
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -93,23 +99,31 @@ jobs:
         with:
           name: windows-validation-${{ matrix.shard }}
           path: artifacts/validation/
-  governor-shards:
+  scenario-shards:
     needs: windows
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Test-GovernorScenarios
+            shards: governor
+          - suite: Test-InstallFolderRights
+            shards: install-folder
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: windows-validation-governor-*
+          pattern: windows-validation-${{ matrix.shards }}-*
           path: shards
-      - name: Every governor scenario ran in exactly one shard
+      - name: Every ${{ matrix.suite }} scenario ran in exactly one shard
         shell: bash
         run: |
           shopt -s globstar
-          pwsh -NoProfile -File backend/scripts/Test-GovernorScenarios.ps1 -List | sort > "$RUNNER_TEMP/expected"
-          test -s "$RUNNER_TEMP/expected" || { echo 'The governor suite listed no scenarios.'; exit 1; }
-          cat shards/**/Test-GovernorScenarios.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
+          pwsh -NoProfile -File backend/scripts/${{ matrix.suite }}.ps1 -List | sort > "$RUNNER_TEMP/expected"
+          test -s "$RUNNER_TEMP/expected" || { echo '${{ matrix.suite }} listed no scenarios.'; exit 1; }
+          cat shards/**/${{ matrix.suite }}.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
           diff "$RUNNER_TEMP/expected" "$RUNNER_TEMP/ran" || { echo '< ran in no shard, > ran more than once'; exit 1; }
   suite-shards:
     needs: windows

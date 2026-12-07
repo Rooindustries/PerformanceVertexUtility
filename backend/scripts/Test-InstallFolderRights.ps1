@@ -1,8 +1,17 @@
-param([string]$Source=(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),[string[]]$Section=@())
+param([string]$Source=(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),[string[]]$Section=@(),[switch]$List,[ValidateRange(1,64)][int]$ShardCount=1,[ValidateRange(0,63)][int]$ShardIndex=0)
 $ErrorActionPreference='Stop'
+$sections=@([Management.Automation.Language.Parser]::ParseFile($PSCommandPath,[ref]$null,[ref]$null).FindAll({param($node)$node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Section'},$true)|ForEach-Object {$_.CommandElements[1].Value})
+if($ShardIndex -ge $ShardCount){throw 'ShardIndex must be lower than ShardCount.'}
+if($ShardCount -gt 1){
+    if($Section.Count){throw 'Pick sections or a shard, not both.'}
+    $group=0
+    foreach($name in $sections){if($name -in 'move','rollback'){$group++};if($group % $ShardCount -eq $ShardIndex){$Section+=$name}}
+    if(-not $Section.Count){throw 'There are fewer section groups than shards.'}
+}
+if($List){if($Section.Count){$Section}else{$sections};return}
 $script:Failed=0
 function Check([bool]$Passed,[string]$Message,[string]$Detail=''){if($Passed){Write-Output ('PASS '+$Message)}else{$script:Failed++;Write-Output ('FAIL '+$Message+$(if($Detail){': '+$Detail}))}}
-function Section([string]$Name,[scriptblock]$Body){if($Section.Count -and $Name -notin $Section){return};try {& $Body} catch {Check $false ('The '+$Name+' cases finish') ([string]$_)}}
+function Section([string]$Name,[scriptblock]$Body){if($Section.Count -and $Name -notin $Section){return};try {& $Body} catch {Check $false ('The '+$Name+' cases finish') ([string]$_)};Write-Output ('RESULT '+$Name)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Installing setup needs administrator rights';return}
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){Write-Output 'SKIP Setup installs the app and adds a Windows user only on disposable GitHub-hosted runners';return}
 Section 'tasks' {
