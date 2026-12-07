@@ -17,7 +17,14 @@ function Resolve-RooIndustriesProcessPolicyRuntimeStateRoot {
 }
 
 function Get-RooIndustriesProcessPolicyAuditPath {
-    param([string]$StateRoot)
+    param(
+        [string]$StateRoot,
+        [object]$Session = $null
+    )
+    $sessionStateRoot = [string](Get-RooIndustriesPropertyValue $Session 'stateRoot' '')
+    if ([string]::IsNullOrWhiteSpace($StateRoot) -and -not [string]::IsNullOrWhiteSpace($sessionStateRoot) -and $sessionStateRoot -ne (Resolve-RooIndustriesProcessPolicyStateRoot '')) {
+        $StateRoot = Split-Path $sessionStateRoot -Parent
+    }
     return Join-Path (Join-Path (Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot) $script:RooIndustriesProcessPolicyAuditFolderName) 'audit.jsonl'
 }
 
@@ -88,11 +95,12 @@ function New-RooIndustriesProcessPolicyAuditRow {
 function Add-RooIndustriesProcessPolicyAuditRows {
     param(
         [string]$StateRoot,
+        [object]$Session = $null,
         [object[]]$Rows
     )
     $items = @(Get-RooIndustriesArray $Rows)
     if ($items.Count -eq 0) { return $null }
-    $path = Get-RooIndustriesProcessPolicyAuditPath $StateRoot
+    $path = Get-RooIndustriesProcessPolicyAuditPath $StateRoot $Session
     Ensure-RooIndustriesDirectory (Split-Path $path -Parent)
     foreach ($row in $items) {
         ($row | ConvertTo-Json -Depth 24 -Compress) | Add-Content -LiteralPath $path -Encoding UTF8

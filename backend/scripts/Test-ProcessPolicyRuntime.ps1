@@ -516,6 +516,60 @@ function Invoke-PolicySingleControlValidation {
     }
 }
 
+function Invoke-PolicyAuditScript {
+    param(
+        [string]$ArmRoot,
+        [bool]$Constrained,
+        [string]$Script,
+        [string]$Arguments
+    )
+    $temp = Join-Path $ArmRoot 'temp'
+    $command = "`$env:TMP='$temp'; `$env:TEMP='$temp'; `$env:ROO_INDUSTRIES_PROCESS_POLICY_STATE_ROOT=`$null; "
+    if ($Constrained) { $command += "`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'; " }
+    $command += "try { & '$(Join-Path $ArmRoot "backend\scripts\$Script")' $Arguments; exit `$LASTEXITCODE } catch { `$_.Exception.Message; exit 1 }"
+    $output = Join-Path $ArmRoot "$Script.out"
+    $process = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',$command)) -WindowStyle Hidden -RedirectStandardOutput $output -RedirectStandardError "$output.err" -Wait -PassThru
+    $result = try { Get-Content -LiteralPath $output -Raw | ConvertFrom-Json } catch { $null }
+    return [pscustomobject]@{ exitCode = $process.ExitCode; result = $result }
+}
+
+function Test-PolicyAuditFile {
+    param(
+        [string]$LiveRoot,
+        [string]$Arm,
+        [string]$ProbeName,
+        [string]$TargetValue
+    )
+    $armRoot = Join-Path $LiveRoot $Arm
+    $scripts = Join-Path $armRoot 'backend\scripts'
+    New-Item -ItemType Directory -Path $scripts, (Join-Path $armRoot 'temp') -Force | Out-Null
+    Copy-Item -Path (Join-Path $PSScriptRoot '*.ps1') -Destination $scripts
+    $profilePath = Join-Path $armRoot 'profile.json'
+    Write-PolicySingleControlValidationProfile -Path $profilePath -LiveRoot $LiveRoot -ProbeName $ProbeName -Control 'priorityClass' -TargetValue $TargetValue
+    $stateArgument = if ($Arm -eq 'root') { " -StateRoot '$(Join-Path $armRoot 'state')'" } else { '' }
+    $constrained = $Arm -eq 'clm'
+    $start = Invoke-PolicyAuditScript $armRoot $constrained 'Start-ProcessPolicySession.ps1' "-ProfilePath '$profilePath' -PollIntervalSeconds 1 -MaxDurationSeconds 2 -ConfirmApply -IncludeCommandLine$stateArgument"
+    $auditFiles = @(Get-ChildItem -LiteralPath $armRoot -Filter 'audit.jsonl' -Recurse -File)
+    if ($constrained -and $start.exitCode -ne 0 -and $auditFiles.Count -eq 0) {
+        return Add-Pass "Constrained Language mode refused the persistent policy session visibly: exit=$($start.exitCode)"
+    }
+    $startAudit = [string](Get-RooIndustriesPropertyValue $start.result 'auditPath' '')
+    $stop = $null
+    $rows = @()
+    if ($start.exitCode -eq 0 -and $startAudit) {
+        $stop = Invoke-PolicyAuditScript $armRoot $constrained 'Stop-ProcessPolicySession.ps1' "-SessionPath '$($start.result.sessionPath)' -ConfirmApply"
+        $rows = @(Get-Content -LiteralPath $startAudit | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.sessionId -eq $start.result.sessionId })
+    }
+    $applyCount = @($rows | Where-Object { $_.action -eq 'sessionApply' }).Count
+    $restoreCount = @($rows | Where-Object { $_.action -eq 'sessionRestore' }).Count
+    $stopAudit = [string](Get-RooIndustriesPropertyValue $stop.result 'auditPath' '')
+    if ($stop.exitCode -eq 0 -and $applyCount -gt 0 -and $restoreCount -gt 0 -and $stopAudit -eq $startAudit) {
+        Add-Pass "Persistent policy start and stop ($Arm) wrote apply and restore rows to one audit file: apply=$applyCount restore=$restoreCount"
+    } else {
+        Add-Failure "Persistent policy start and stop ($Arm) split or lost audit rows: startExit=$($start.exitCode) stopExit=$($stop.exitCode) apply=$applyCount restore=$restoreCount start=$startAudit stop=$stopAudit"
+    }
+}
+
 $requiredFiles = @(
     'backend\profiles\persistent-policy.profile.json',
     'backend\scripts\ProcessPolicy.Common.ps1',
@@ -600,6 +654,7 @@ $launchProbe = $null
 $relaunchProbeFirst = $null
 $relaunchProbeSecond = $null
 $protectedProbe = $null
+$auditProbe = $null
 $sessionProc = $null
 try {
     New-Item -ItemType Directory -Path $liveRoot -Force | Out-Null
@@ -663,6 +718,17 @@ try {
     } else {
         Add-Failure "Persistent policy all-control coverage was incomplete: $coverageCount of 4 controls reported"
     }
+
+    $auditProbeExe = Join-Path $liveRoot 'RooIndustriesPolicyAuditProbe.exe'
+    Copy-Item -LiteralPath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination $auditProbeExe -Force
+    $auditProbe = Start-Process -FilePath $auditProbeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-all-control-priorityClass'; Start-Sleep -Seconds 120")) -WindowStyle Hidden -PassThru
+    Start-Sleep -Milliseconds 700
+    $auditTarget = if ([string](Get-RooIndustriesProcessControlState $auditProbe.Id $null).priorityClass -eq 'BelowNormal') { 'Normal' } else { 'BelowNormal' }
+    foreach ($arm in @('root','no-root','clm')) {
+        Test-PolicyAuditFile -LiveRoot $liveRoot -Arm $arm -ProbeName 'RooIndustriesPolicyAuditProbe.exe' -TargetValue $auditTarget
+    }
+    Stop-RooIndustriesValidationProcess $auditProbe
+    $auditProbe = $null
 
     $sessionProfilePath = Join-Path $liveRoot 'policy-session-profile.json'
     $stateRoot = Join-Path $liveRoot 'state'
@@ -800,7 +866,7 @@ try {
     if ($sessionProc -and -not $sessionProc.HasExited) {
         Wait-Process -Id $sessionProc.Id -Timeout 2 -ErrorAction SilentlyContinue
     }
-    foreach ($probe in @($existingProbe, $launchProbe, $relaunchProbeFirst, $relaunchProbeSecond, $protectedProbe)) {
+    foreach ($probe in @($existingProbe, $launchProbe, $relaunchProbeFirst, $relaunchProbeSecond, $protectedProbe, $auditProbe)) {
         if ($probe -and -not $probe.HasExited) {
             Stop-RooIndustriesValidationProcess $probe
         }
@@ -819,6 +885,7 @@ $leftoverProbeNames = @(
     'RooIndustriesPolicyLaunchProbe',
     'RooIndustriesPolicyRelaunchProbe',
     'RooIndustriesPolicyProtectedProbe',
+    'RooIndustriesPolicyAuditProbe',
     'RooIndustriesPolicyControlPriorityProbe',
     'RooIndustriesPolicyControlAffinityProbe',
     'RooIndustriesPolicyControlIoProbe',

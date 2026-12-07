@@ -11,21 +11,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessPolicyRules.Common.ps1')
 
-function Resolve-PolicyRestoreAuditStateRoot {
-    param(
-        [string]$ProvidedStateRoot,
-        [object]$Session
-    )
-    if (-not [string]::IsNullOrWhiteSpace($ProvidedStateRoot)) { return $ProvidedStateRoot }
-    $sessionStateRoot = [string](Get-RooIndustriesPropertyValue $Session 'stateRoot' '')
-    if ([string]::IsNullOrWhiteSpace($sessionStateRoot)) { return $ProvidedStateRoot }
-    $leaf = Split-Path $sessionStateRoot -Leaf
-    if ($leaf -eq $script:RooIndustriesProcessPolicyStateFolderName) {
-        return Split-Path $sessionStateRoot -Parent
-    }
-    return $sessionStateRoot
-}
-
 function New-PolicyRestorePreview {
     param(
         [object]$Snapshot,
@@ -147,7 +132,6 @@ try {
     $skipped = New-Object System.Collections.Generic.List[object]
     $restored = New-Object System.Collections.Generic.List[object]
     $auditRows = New-Object System.Collections.Generic.List[object]
-    $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
     if ($ConfirmApply) {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
@@ -246,7 +230,7 @@ try {
         'Persistent policy restore preview completed. No process changes were applied.'
     }
     $backupMetadata = New-RooIndustriesProcessPolicyBackupMetadata $backup $resolvedBackupPath
-    $auditPath = Add-RooIndustriesProcessPolicyAuditRows -StateRoot $auditStateRoot -Rows @($auditRows.ToArray())
+    $auditPath = Add-RooIndustriesProcessPolicyAuditRows -StateRoot $StateRoot -Session $session -Rows @($auditRows.ToArray())
     $result = [pscustomobject]@{
         resultId = "process-policy-restore-$(Get-RooIndustriesFileStamp)"
         status = if ($status -eq 'completed' -and $ConfirmApply) { 'rolledBack' } elseif ($status -eq 'preview') { 'preview' } else { $status }
