@@ -201,8 +201,8 @@ function Test-GovernorPayload($Parts,[string]$Root){
     $hostDirectory=$appRootPath+'\backend\bin\optimizer'
     $request=$Root+'\worker-request.json'
     if($Parts.Count -eq 3){return $Parts[0] -ieq ($hostDirectory+'\Optimizer.Host.exe') -and $Parts[1] -ceq 'policy-run' -and $Parts[2] -ieq $request}
-    if($Parts.Count -eq 4 -and $Parts[1] -ieq ($hostDirectory+'\Optimizer.Host.dll') -and $Parts[2] -ceq 'policy-run' -and $Parts[3] -ieq $request -and (Test-GovernorDotNet $Parts[0])){
-        if($script:GovernorDevelopment -and (Test-GovernorFramework $hostDirectory)){return $true}
+    if($Parts.Count -eq 4 -and $Parts[1] -ieq ($hostDirectory+'\Optimizer.Host.dll') -and $Parts[2] -ceq 'policy-run' -and $Parts[3] -ieq $request){
+        if($script:GovernorDevelopment -and (Test-GovernorDotNet $Parts[0]) -and (Test-GovernorFramework $hostDirectory)){return $true}
         return 'legacy'
     }
     return $false
@@ -383,7 +383,7 @@ if($full){
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
 }
-$ownRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')).TrimEnd('\')
+$ownRoot=(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent).TrimEnd('\')
 if(-not $script:GovernorDevelopment -and (Split-Path $PSScriptRoot -Leaf) -ieq 'scripts' -and (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) -ieq 'backend' -and $appRootPath -ine $ownRoot){throw ('The installed setup script only works on its own app folder: '+$ownRoot)}
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
@@ -412,7 +412,8 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
         foreach($task in $tasks){
             if($task.legacy){
                 Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /DISABLE|Out-Null
-                Write-Log ('Left governor task '+$task.taskName+' disabled because it starts an external .NET runtime; saving the rules in the app sets it up again');continue
+                if($script:SchtasksExit -eq 0){Write-Log ('Left governor task '+$task.taskName+' disabled because it starts an external .NET runtime; saving the rules in the app sets it up again')}else{$failures++;Write-Log ('Could not disable governor task '+$task.taskName+', which starts an external .NET runtime')}
+                continue
             }
             $recorded=@($saved|Where-Object {$null -ne $_ -and $_.taskName -eq $task.taskName -and $_.taskPath -eq $task.taskPath -and $_.userSid -eq $task.userSid -and [string]$_.policyRoot -ieq $task.policyRoot})
             if(-not ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))){Write-Log ('Left governor task '+$task.taskName+' disabled because its rules are paused or missing');continue}
@@ -667,11 +668,12 @@ switch($Action){
                 $records.Add($item)
             }
         }
-        foreach($task in @($live|Where-Object {$_.legacy -and -not $_.disabled})){
-            Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
-            Write-Log ('Disabled governor task '+$task.taskName+' because it starts an external .NET runtime; it is set up again with the installed helper')
-        }
         $failures=0
+        foreach($task in @($live|Where-Object {$_.legacy})){
+            $state='';try {$state=[string](Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -ErrorAction Stop).State} catch {}
+            if($state -eq 'Disabled'){Write-Log ('Disabled governor task '+$task.taskName+' because it starts an external .NET runtime; it is set up again with the installed helper')}else{$failures++;Write-Log ('Could not disable governor task '+$task.taskName+', which starts an external .NET runtime')}
+        }
+        $currentWorker=(Test-Path -LiteralPath $workerScript) -and ([IO.File]::ReadAllText($workerScript) -match 'Get-RooIndustriesHostLaunch')
         try {
             $dataRoot=Get-RooIndustriesLocalDataRoot
             foreach($root in @(Join-Path $dataRoot 'process-rules')){
@@ -687,22 +689,16 @@ switch($Action){
         foreach($record in $records){
             if($null -eq $record){continue}
             try {
-                if($record.userSid -eq $me){
-                    $supportsSync=(Test-Path -LiteralPath $workerScript) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")
-                    if($supportsSync){
-                        $result=Invoke-Worker 'Sync' $record.policyRoot
-                        Write-Log ('Governor synced for '+$record.policyRoot+': registered='+$result.data.registered+' enabled='+$result.data.enabled+' running='+$result.data.worker.hostRunning+' paused='+$result.data.paused)
-                    } elseif($record.wasRunning){
-                        & $workerScript -Action Start -PolicyRoot $record.policyRoot -ConfirmApply|Out-Null
-                        Write-Log ('Earlier governor restarted for '+$record.policyRoot)
-                    } elseif($record.enabled -and -not $record.legacy -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)) {
-                        Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
-                    }
-                } elseif($record.taskName -and (Test-Path -LiteralPath $hostExe) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")){
+                if($record.userSid -eq $me -and $currentWorker){
+                    $result=Invoke-Worker 'Sync' $record.policyRoot
+                    Write-Log ('Governor synced for '+$record.policyRoot+': registered='+$result.data.registered+' enabled='+$result.data.enabled+' running='+$result.data.worker.hostRunning+' paused='+$result.data.paused)
+                } elseif($record.userSid -ne $me -and $currentWorker -and $record.taskName -and (Test-Path -LiteralPath $hostExe)){
                     Register-OtherGovernor $record
+                } elseif($record.legacy){
+                    Write-Log ('Left governor task '+$record.taskName+' disabled because this version of the app cannot set it up with its installed helper')
                 } elseif($record.enabled -and -not $record.legacy -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){
                     Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
-                    Write-Log ('Re-enabled the governor task of another Windows user '+$record.userSid)
+                    Write-Log ('Re-enabled governor task '+$record.taskName+' of Windows user '+$record.userSid)
                 }
             } catch {
                 $failures++
