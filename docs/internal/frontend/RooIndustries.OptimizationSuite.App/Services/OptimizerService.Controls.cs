@@ -216,12 +216,7 @@ public sealed partial class OptimizerService
         var hostDirectory = Path.GetDirectoryName(host)!;
         var bundled = RooIndustries.Optimizer.RuntimeEnvironment.Release;
         string? dotnet = null;
-        if (bundled)
-        {
-            dotnet = Path.Combine(hostDirectory, "Optimizer.Host.exe");
-            try { RooIndustries.Optimizer.RuntimeEnvironment.AssertBundled(dotnet); }
-            catch (Exception error) when (error is FileNotFoundException or InvalidDataException) { AppLog.Write("helper", error.Message); throw; }
-        }
+        if (bundled) dotnet = Path.Combine(hostDirectory, "Optimizer.Host.exe");
         else if (!File.Exists(host))
         {
             AppLog.Write("helper", "Missing " + host);
@@ -236,7 +231,7 @@ public sealed partial class OptimizerService
             var userRuntime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "dotnet.exe");
             dotnet = File.Exists(userRuntime) ? userRuntime : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
         }
-        if (!File.Exists(dotnet))
+        if (!RooIndustries.Optimizer.RuntimeEnvironment.Release && !File.Exists(dotnet))
         {
             AppLog.Write("helper", "Missing " + dotnet);
             throw new FileNotFoundException(bundled ? "Some app files are missing. Reinstall the app." : "This app needs the Microsoft .NET 8 Desktop Runtime. Install it from Microsoft, then reopen the app.", dotnet);
@@ -252,7 +247,12 @@ public sealed partial class OptimizerService
         RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
         if (!RooIndustries.Optimizer.RuntimeEnvironment.Release) start.Environment["ROO_INDUSTRIES_UI_EXE"] = Environment.ProcessPath;
         foreach (var argument in bundled ? new[] { action, "-" } : new[] { host, action, "-" }) start.ArgumentList.Add(argument);
-        using var process = await Task.Run(() => Process.Start(start)).ConfigureAwait(false) ?? throw new InvalidOperationException("The optimizer helper did not start.");
+        using var process = await Task.Run(() =>
+        {
+            try { RooIndustries.Optimizer.RuntimeEnvironment.BeforeStart(start.FileName, "app"); }
+            catch (Exception error) when (error is FileNotFoundException or InvalidDataException or UnauthorizedAccessException) { AppLog.Write("helper", error.Message); throw; }
+            return Process.Start(start);
+        }).ConfigureAwait(false) ?? throw new InvalidOperationException("The optimizer helper did not start.");
         HostPriority.Value?.Register(process);
         using var stop = new CancellationTokenSource();
         using var abandon = new CancellationTokenSource();
