@@ -18,7 +18,7 @@ public sealed class BackendLocator
         RepoRoot = ResolveRepoRoot();
     }
 
-    public static bool Installed => File.Exists(Path.Combine(AppContext.BaseDirectory, "hostpolicy.dll"));
+    public static bool Installed => RooIndustries.Optimizer.RuntimeEnvironment.Release || File.Exists(Path.Combine(AppContext.BaseDirectory, "hostpolicy.dll"));
 
     private static void ClearInstalledOverrides()
     {

@@ -59,6 +59,21 @@ public static class RuntimeEnvironment
     public static readonly bool Release = false;
 #endif
 
+    public static (string Executable, string? Assembly) SelfLaunch()
+    {
+        var assembly = System.Reflection.Assembly.GetEntryAssembly()?.Location;
+        if (string.IsNullOrEmpty(assembly)) throw new InvalidDataException("The helper assembly is missing.");
+        if (Release)
+        {
+            var executable = Path.ChangeExtension(assembly, ".exe");
+            foreach (var file in new[] { executable, Path.Combine(Path.GetDirectoryName(assembly)!, "hostpolicy.dll") })
+                if (!File.Exists(file)) throw new FileNotFoundException("App files are missing or damaged: " + Path.GetFileName(file) + " is missing. Install the app again.", file);
+            return (executable, null);
+        }
+        var process = Environment.ProcessPath ?? throw new InvalidDataException("The helper executable is unavailable.");
+        return (process, Path.GetFileNameWithoutExtension(process).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? assembly : null);
+    }
+
     private static readonly string[] MachineNames = ["OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION"];
     private static readonly string[] DeveloperPrefixes = [BrandCompatibility.LegacyEnvironmentPrefix];
     private static readonly string[] DeveloperNames = ["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_X86", "DOTNET_ROOT_ARM64", "DOTNET_ROOT(x86)"];

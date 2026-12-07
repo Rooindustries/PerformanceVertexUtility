@@ -271,7 +271,7 @@ public static class GovernorProbe
         var parts = arguments[prefix.Length..^1].Split('?');
         var request = Path.Combine(expected.PolicyRoot, "worker-request.json");
         return parts is [var host, "policy-run", var bundledRequest] && Same(host, Path.Combine(hostDirectory, "Optimizer.Host.exe")) && Same(bundledRequest, request)
-            || parts is [var dotnet, var dll, "policy-run", var developmentRequest] && Same(Path.GetFileName(dotnet), "dotnet.exe") && Same(dll, Path.Combine(hostDirectory, "Optimizer.Host.dll")) && Same(developmentRequest, request);
+            || !RooIndustries.Optimizer.RuntimeEnvironment.Release && parts is [var dotnet, var dll, "policy-run", var developmentRequest] && Same(Path.GetFileName(dotnet), "dotnet.exe") && Same(dll, Path.Combine(hostDirectory, "Optimizer.Host.dll")) && Same(developmentRequest, request);
     }
 
     private static bool OwnedBy(string user, string sid)

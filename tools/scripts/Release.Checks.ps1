@@ -100,6 +100,9 @@ function Test-ForbiddenReleaseScript([string]$RelativePath) {
     return $false
 }
 
+$script:DevelopmentScriptsLine = '$script:RooIndustriesRelease=$false'
+$script:ReleaseScriptsLine = '$script:RooIndustriesRelease=$true'
+
 function Copy-ReleaseScripts([string]$RepoRoot, [string]$Stage) {
     $source = Join-Path $RepoRoot 'backend\scripts'
     $target = Join-Path $Stage 'backend\scripts'
@@ -109,6 +112,10 @@ function Copy-ReleaseScripts([string]$RepoRoot, [string]$Stage) {
         if (-not (Test-Path -LiteralPath (Get-ReleaseToolPath $file) -PathType Leaf)) { throw "shipped-scripts.txt lists $name, which is not in backend\scripts." }
         Copy-Item -LiteralPath (Get-ReleaseToolPath $file) -Destination (Get-ReleaseToolPath (Join-Path $target $name))
     }
+    $common = Get-ReleaseToolPath (Join-Path $target 'BrandCompatibility.Common.ps1')
+    $text = [IO.File]::ReadAllText($common)
+    if (([regex]::Matches($text, [regex]::Escape($script:DevelopmentScriptsLine))).Count -ne 1) { throw "BrandCompatibility.Common.ps1 must contain $script:DevelopmentScriptsLine exactly once." }
+    [IO.File]::WriteAllText($common, $text.Replace($script:DevelopmentScriptsLine, $script:ReleaseScriptsLine), [Text.UTF8Encoding]::new($false))
 }
 
 function Copy-ReleaseData([string]$RepoRoot, [string]$Stage) {
@@ -167,6 +174,7 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
     $listed = @(Get-ReleaseScriptNames $RepoRoot)
     foreach ($name in $staged) { if ($listed -notcontains $name) { throw "The release stage contains $name, which shipped-scripts.txt does not list." } }
     foreach ($name in $listed) { if ($staged -notcontains $name) { throw "The release stage is missing $name, which shipped-scripts.txt lists." } }
+    if (-not [IO.File]::ReadAllText((Get-ReleaseToolPath (Join-Path $scripts 'BrandCompatibility.Common.ps1'))).Contains($script:ReleaseScriptsLine)) { throw 'The release stage scripts are not marked as a release build.' }
     $calls = Get-ReleaseScriptCalls $RepoRoot $Stage
     foreach ($name in ($calls.Keys | Sort-Object)) { if ($staged -notcontains $name) { throw "The product calls $name (see $($calls[$name])), but the release stage does not contain it." } }
 }

@@ -154,9 +154,9 @@ public static class TimerControl
         var assembly = Assembly.GetEntryAssembly()?.Location ?? throw new InvalidDataException("Timer worker packaging is unavailable.");
         var launch = new TimerLaunch(OperationOwner.Current(), Guid.NewGuid().ToString("N"), roots.Control, assembly, OperationFiles.HashFile(assembly));
         var path = Path.Combine(autostart ? roots.State : roots.Control, "launch.json");
-        var executable = Environment.ProcessPath ?? throw new InvalidDataException("Timer host executable is unavailable.");
+        var (executable, entry) = RuntimeEnvironment.SelfLaunch();
         var command = new StringBuilder().Append('"').Append(executable).Append('"');
-        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) command.Append(" \"").Append(assembly).Append('"');
+        if (entry is not null) command.Append(" \"").Append(entry).Append('"');
         command.Append(" --timer-worker \"").Append(path).Append('"');
         var userToken = Split(roots) && PolicyRootSecurity.SplitToken() && !AllowElevatedWorker;
         OperationFiles.Write(path, launch);

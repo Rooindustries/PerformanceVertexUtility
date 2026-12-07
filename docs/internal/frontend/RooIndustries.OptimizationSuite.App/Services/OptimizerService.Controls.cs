@@ -218,7 +218,7 @@ public sealed partial class OptimizerService
             AppLog.Write("helper", "Missing " + host);
             throw new FileNotFoundException(AppLog.MissingFiles, host);
         }
-        var dotnet = RooIndustries.Optimizer.BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_DOTNET_EXE");
+        var dotnet = RooIndustries.Optimizer.RuntimeEnvironment.Release ? null : RooIndustries.Optimizer.BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_DOTNET_EXE");
         var hostDirectory = Path.GetDirectoryName(host)!;
         var bundled = string.IsNullOrWhiteSpace(dotnet) && File.Exists(Path.Combine(hostDirectory, "hostpolicy.dll"));
         if (bundled) dotnet = Path.Combine(hostDirectory, "Optimizer.Host.exe");

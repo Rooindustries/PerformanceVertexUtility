@@ -195,7 +195,7 @@ function Test-GovernorPayload($Parts,[string]$Root){
     $hostDirectory=$appRootPath+'\backend\bin\optimizer'
     $request=$Root+'\worker-request.json'
     if($Parts.Count -eq 3){return $Parts[0] -ieq ($hostDirectory+'\Optimizer.Host.exe') -and $Parts[1] -ceq 'policy-run' -and $Parts[2] -ieq $request}
-    if($Parts.Count -eq 4 -and $Parts[1] -ieq ($hostDirectory+'\Optimizer.Host.dll') -and $Parts[2] -ceq 'policy-run' -and $Parts[3] -ieq $request){return Test-GovernorDotNet $Parts[0] $hostDirectory}
+    if($Parts.Count -eq 4 -and $script:RooIndustriesRelease -eq $false -and $Parts[1] -ieq ($hostDirectory+'\Optimizer.Host.dll') -and $Parts[2] -ceq 'policy-run' -and $Parts[3] -ieq $request){return Test-GovernorDotNet $Parts[0] $hostDirectory}
     return $false
 }
 

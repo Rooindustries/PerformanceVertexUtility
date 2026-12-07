@@ -368,10 +368,10 @@ static void StartProtectedWatch(string repoRoot, string root, string operationId
 {
     var path = Path.Combine(root, "watch-request.json");
     OperationFiles.Write(path, new { schemaVersion = 1, repoRoot, sessionRoot = root, operationId, confirm = true });
-    var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+    var (executable, entry) = RuntimeEnvironment.SelfLaunch();
+    var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true };
     RuntimeEnvironment.Apply(start);
-    if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase))
-        start.ArgumentList.Add(System.Reflection.Assembly.GetEntryAssembly()!.Location);
+    if (entry is not null) start.ArgumentList.Add(entry);
     start.ArgumentList.Add("protected-session-watch"); start.ArgumentList.Add(path);
     using var watcher = Process.Start(start) ?? throw new InvalidOperationException("The recovery watcher did not start.");
 }

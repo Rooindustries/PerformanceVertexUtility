@@ -36,8 +36,10 @@ try
             {
                 var path = Path.Combine(directory, "watch-request.json");
                 OperationFiles.Write(path, request with { OperationId = operationId });
-                var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+                var (executable, entry) = RuntimeEnvironment.SelfLaunch();
+                var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true };
                 RuntimeEnvironment.Apply(start);
+                if (entry is not null) start.ArgumentList.Add(entry);
                 start.ArgumentList.Add("watch"); start.ArgumentList.Add(path);
                 using var watcher = Process.Start(start) ?? throw new InvalidOperationException("The recovery watcher did not start.");
             }, CancellationToken.None);

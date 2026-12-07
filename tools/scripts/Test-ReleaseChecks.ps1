@@ -30,6 +30,11 @@ try {
     [IO.Directory]::CreateDirectory($work) | Out-Null
     $stage = New-Stage $repoRoot 'real'
     Assert-ReleaseScripts $repoRoot $stage
+    $common = Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1'
+    $marked = [IO.File]::ReadAllText($common)
+    Assert ($marked.Contains($script:ReleaseScriptsLine) -and -not $marked.Contains($script:DevelopmentScriptsLine)) 'The staged shared script is marked as a release build'
+    [IO.File]::WriteAllText($common, $marked.Replace($script:ReleaseScriptsLine, $script:DevelopmentScriptsLine))
+    try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'not marked as a release build') 'The build refuses a stage whose scripts are not marked as a release build' } finally { [IO.File]::WriteAllText($common, $marked) }
     $listed = @(Get-ReleaseScriptNames $repoRoot)
     $staged = @(Get-ChildItem -LiteralPath (Join-Path $stage 'backend\scripts') -File -Recurse | ForEach-Object { $_.Name })
     Assert ($staged.Count -eq $listed.Count -and $staged.Count -gt 50) ('The release stage holds exactly the ' + $staged.Count + ' listed scripts')
