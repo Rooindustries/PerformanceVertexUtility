@@ -1,0 +1,52 @@
+name: proof-gph
+on:
+  push:
+    branches: [servi/proof-gph-a]
+permissions:
+  contents: read
+jobs:
+  arm:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [main]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Apply the arm
+        shell: powershell
+        run: |
+          python proof\fault.py '${{ matrix.arm }}'
+          if ($LASTEXITCODE) { exit 1 }
+          git log -1 --format='head %H'
+          git status --short
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Scenarios
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $gov = (@('PinnedHashCache') * 15) -join ','
+          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $gov -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content artifacts\validation\suite.log | Where-Object { $_ -match '^(FAIL|RESULT|SUMMARY) |MEASURE (secondsToApply|captureMarks|captureDiagnostics)' } | ForEach-Object { "LOG $_" }
+          "RESULT suite exit $code"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.arm }}
+          path: artifacts/validation/
+          if-no-files-found: ignore
