@@ -79,6 +79,7 @@ function Start-Child([string]$Dir,[string]$File,[hashtable]$Arguments,[string]$P
     $children.Add($process)
     return $process
 }
+function Assert-PauseLine([string]$File,[string]$Pattern){if(-not(Select-String -LiteralPath $File -Pattern $Pattern -Quiet)){throw ('The cleanup pause point was not found in '+$File)}}
 function Wait-Child($Process){if(-not $Process.WaitForExit(90000)){throw 'A fixture process did not finish.'}}
 function Wait-Pause($Process,[string[]]$Markers){
     $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -122,6 +123,7 @@ try{
     Add-Result 'start-before' (Test-Survived $o.session $o.tokenB)
 
     $o=New-StartOrder 'start-during'
+    Assert-PauseLine $o.cleanup '^\s*Remove-SessionTask \$taskName\s*$|Remove-StartTask \$SessionRoot \$startToken -Ended -Files'
     [IO.File]::WriteAllText((Join-Path $o.session.root 'remove-pause.request'),'3000')
     $child=Start-Child $o.dir $o.cleanup @{} '^\s*Remove-SessionTask \$taskName\s*$'
     $problems=Wait-Pause $child @((Join-Path $o.dir 'paused'),(Join-Path $o.session.root 'remove-paused'))
@@ -164,8 +166,10 @@ try{
         $dir=New-Order $case.order
         $o=@{dir=$dir;ops=(Join-Path $dir 'operations')}
         $session=Get-Session (Join-Path $o.ops 'game-session-fixture\session')
+        $pause=if($case.newer){'Remove-SessionTask \$leftover\.TaskName|Remove-StartTask \(@\(\[string\]\$leftover'}else{''}
+        if($pause){Assert-PauseLine $script $pause}
         Set-FixtureTask $session.name $session.description (New-Token)
-        $child=Invoke-Script $o 'RemoveAll' $(if($case.newer){'Remove-SessionTask \$leftover\.TaskName|Remove-StartTask \(@\(\[string\]\$leftover'}else{''})
+        $child=Invoke-Script $o 'RemoveAll' $pause
         $problems=@()
         if($case.newer){
             $problems+=@(Wait-Pause $child @(Join-Path $dir 'paused'))
