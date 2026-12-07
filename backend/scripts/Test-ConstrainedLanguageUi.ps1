@@ -51,6 +51,84 @@ function Wait-Until([scriptblock]$Done){
     if($last){Write-Warning ('The last check before the timeout failed: '+$last.Exception.Message)}
     $false
 }
+function Get-Sha([string]$Path){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-','')}finally{$sha.Dispose()}
+}
+function Write-Json([string]$Path,$Value){[IO.File]::WriteAllText($Path,(ConvertTo-Json $Value -Depth 8),[Text.UTF8Encoding]::new($false))}
+function New-Preview([string]$Id){
+    [ordered]@{
+        schemaVersion=1;operationId=$Id;owner=$script:owner
+        launcher=[ordered]@{processId=4;creationTimeFileTimeUtc='1';executablePath=(Join-Path $work ('launcher-'+$Id+'.exe'))}
+        launcherHash='A'*64;gamePath=(Join-Path $work ('game-'+$Id+'.exe'));gameHash='B'*64;gameLength=1
+        gameModifiedAtUtc='2026-01-01T00:00:00Z';topologyHash='C'*64
+        originalAffinity=[ordered]@{group=0;mask='0x1'};controls=[ordered]@{cpuPriority='High'}
+        originalLaunchSettings=[ordered]@{imageKeyExisted=$false;optionsKeyExisted=$false;values=@{}}
+        launcherChanges=$null;acceptLauncherScope=$true
+    }
+}
+function New-SavedSettings{
+    $id=[guid]::NewGuid().ToString('N')
+    $folder=Join-Path $operations ('launch-profile-'+$id)
+    New-Item -ItemType Directory -Force -Path $folder|Out-Null
+    $preview=Join-Path $folder 'reviewed-preview.json'
+    Write-Json $preview (New-Preview $id)
+    Write-Json (Join-Path $folder 'profile.json') ([ordered]@{schemaVersion=1;profileId=$id;owner=$script:owner;enabled=$true;reviewHash=(Get-Sha $preview)})
+    [pscustomobject]@{Id=$id;Folder=$folder}
+}
+function New-ActiveSession($Saved,$Worker){
+    $folder=Join-Path $operations ('game-session-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path (Join-Path $folder 'session')|Out-Null
+    [IO.File]::WriteAllText((Join-Path $folder 'launch-profile.txt'),$Saved.Id)
+    $preview=Join-Path $folder 'preview.json'
+    Write-Json $preview (New-Preview $Saved.Id)
+    Write-Json (Join-Path $folder 'session\session.json') ([ordered]@{
+        schemaVersion=1;preview=(New-Preview $Saved.Id);previewPath=$preview;reviewHash=(Get-Sha $preview)
+        host=[ordered]@{processId=$Worker.Id;creationTimeFileTimeUtc=[string]$Worker.StartTime.ToFileTimeUtc();executablePath=$Worker.Path}
+        status='waiting';registryStatus='none';jobStatus='none';desiredAffinity=[ordered]@{group=0;mask='0x1'}
+        launcherJournal=$null;games=@();errors=@();updatedAtUtc=[DateTime]::UtcNow.ToString('o')
+    })
+    $folder
+}
+function Get-Contents([string[]]$Folders){
+    @(Get-ChildItem -LiteralPath $Folders -Recurse -File|Sort-Object FullName|ForEach-Object {$_.FullName+'='+(Get-Sha $_.FullName)})
+}
+function Test-SavedSettingsOff([switch]$WithSession){
+    Close-App
+    $saved=New-SavedSettings
+    $folders=@($saved.Folder)
+    $worker=$null
+    try{
+        if($WithSession){
+            $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 900' -WindowStyle Hidden -PassThru
+            $folders+=New-ActiveSession $saved $worker
+        }
+        $before=Get-Contents $folders
+        Open-App 'profiles'
+        $script:clicked=$false
+        $script:shown=@()
+        [void](Wait-Until {
+            if(-not $script:clicked){
+                $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
+                $off.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:clicked=$true
+            }
+            $script:shown=Get-Texts
+            @($script:shown|Where-Object {$_ -clike 'Couldn''t turn off*' -or $_ -clike 'Saved settings turned off*'}).Count
+        })
+        Close-App
+        $seen='Shown: '+($script:shown -join ' | ')
+        if(@($script:shown|Where-Object {$_ -clike 'Saved settings turned off*'}).Count){throw ('A refusal was reported as turned off. '+$seen)}
+        if(-not ($script:shown -ccontains 'Couldn''t turn off the saved settings.') -or -not @($script:shown|Where-Object {$_ -clike ($sentence+'*')}).Count){throw ('The refusal was not shown. '+$seen)}
+        $after=Get-Contents $folders
+        if(Compare-Object $before $after -CaseSensitive){throw ('The saved settings or the session changed: '+($after -join ' | '))}
+        if($worker -and $worker.HasExited){throw 'The planted session host ended.'}
+    } finally {
+        Close-App
+        if($worker -and -not $worker.HasExited){[void](Stop-RooIndustriesProcess $worker.Id $worker.StartTime 1 $worker.Path 10000)}
+        foreach($folder in $folders){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
+    }
+}
 function Test-Arm([string]$Name,[scriptblock]$Body){
     try{& $Body;Write-Output ('PASS '+$Name)}
     catch{$failures.Add($Name);Write-Output ('FAIL '+$Name+': '+$_.Exception.Message)}
@@ -82,6 +160,8 @@ try {
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE='ConstrainedLanguage'
+    $operations=Join-Path $data 'operations'
+    $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
         Open-App 'dashboard'
         $script:shown=@()
@@ -142,6 +222,8 @@ try {
             if(@($row.texts|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*'}).Count){throw ('The row shows the raw code: '+$seen)}
         }
     }
+    Test-Arm 'The last saved settings stay on and say why when turning them off is refused' {Test-SavedSettingsOff}
+    Test-Arm 'Saved settings with a running session stay on, the session keeps running, and the refusal is shown' {Test-SavedSettingsOff -WithSession}
     Close-App
     if($failures.Count){throw ($failures.Count.ToString()+' check(s) failed: '+($failures -join '; '))}
 } finally {

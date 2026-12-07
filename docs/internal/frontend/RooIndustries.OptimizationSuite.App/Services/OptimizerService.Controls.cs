@@ -108,7 +108,7 @@ public sealed partial class OptimizerService
     public async Task<CleanupPart> PreviewDeepCleanupAsync(string queueJournalPath, string appId, string[] itemIds, bool acceptKeyRecreation)
     {
         await EarlierVersionConsent.RequireAsync(queueJournalPath);
-        var directory = await NewOperationDirectoryAsync("cleanup");
+        var directory = await NewScriptOperationDirectoryAsync("cleanup");
         var path = Path.Combine(directory, "preview.json");
         await RunCoreAsync<ApplicationCleanupPreview>("cleanup-preview", new()
         {
@@ -120,7 +120,7 @@ public sealed partial class OptimizerService
 
     public async Task<CleanupBatchReview> PreviewCleanupBatchAsync(CleanupPart[] applications)
     {
-        var directory = await NewOperationDirectoryAsync("cleanup-batch");
+        var directory = await NewScriptOperationDirectoryAsync("cleanup-batch");
         var path = Path.Combine(directory, "preview.json");
         var plan = await RunCoreAsync<CleanupBatchPreview>("cleanup-batch-preview", new() { ["cleanupOperations"] = applications, ["outputPath"] = path });
         return new(plan, path, Hash(path), Path.Combine(directory, "journal.json"));
