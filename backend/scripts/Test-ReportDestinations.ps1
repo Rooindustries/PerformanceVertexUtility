@@ -89,7 +89,7 @@ try {
     }
     $stutterLate=Join-Path $root 'stutter-late.json';$standIn=[IO.Directory]::CreateDirectory((Join-Path $root 'stutter')).FullName
     Copy-Item -Path (Join-Path $PSScriptRoot '*.Common.ps1'),(Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -Destination $standIn
-    [IO.File]::WriteAllText((Join-Path $standIn 'Invoke-StutterOptimizationRealExecutor.ps1'),("[IO.File]::WriteAllText('"+$stutterLate+"','earlier stutter-late.json')`r`n. '"+(Join-Path $PSScriptRoot 'OperationState.Common.ps1')+"'`r`nOpen-RooIndustriesReport '"+$stutterLate+"'"))
+    [IO.File]::WriteAllText((Join-Path $standIn 'Invoke-StutterOptimizationRealExecutor.ps1'),("[IO.File]::WriteAllText('"+$stutterLate.Replace("'","''")+"','earlier stutter-late.json')`r`n. '"+(Join-Path $PSScriptRoot 'OperationState.Common.ps1').Replace("'","''")+"'`r`nOpen-RooIndustriesReport '"+$stutterLate.Replace("'","''")+"'"))
     $childRefused=Invoke-Outer 'Invoke-StutterOptimization.ps1' ('-OptimizationId timer-resolution -OutputPath "'+$stutterLate+'"') $standIn
     Assert (Test-OuterRefused $childRefused $stutterLate) 'The stutter parent exits nonzero with its child''s refusal when the destination appears after the parent took it'
     $stutterFresh=Join-Path $root 'stutter-fresh.json'
@@ -126,6 +126,10 @@ try {
         Assert ((Test-Path -LiteralPath $handed) -and @(Get-ChildItem -LiteralPath $laterFolder -Force).Count -eq 0) ($handoff.name+' hands its child the report path it decided at entry, so the report lands there after PowerShell''s folder changes')
         Remove-Item -LiteralPath $handed
     }
+
+    $ready=Join-Path $root 'host-ready.json'
+    $selfReady=Read-Result (& (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1') -ReadyPath $ready -OutputPath $ready 2>&1)
+    Assert ($LASTEXITCODE -ne 0 -and @($selfReady.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($selfReady.errors)[0].message -like 'This run keeps track of its work*' -and -not(Test-Path -LiteralPath $ready)) 'The footprint measure refuses a report path that names its own ready file before it starts'
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'

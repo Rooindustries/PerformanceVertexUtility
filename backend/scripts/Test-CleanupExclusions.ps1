@@ -26,6 +26,13 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Cleanup host build failed'}
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $original=(& $command -Action Status -DotNetPath $DotNetPath)|ConvertFrom-Json
+    $savedPath=$env:PATH
+    $bareFolder=Join-Path $root 'bare-command'
+    [IO.Directory]::CreateDirectory($bareFolder)|Out-Null
+    Push-Location -LiteralPath $bareFolder
+    $env:PATH=(Split-Path $DotNetPath -Parent)+';'+$env:PATH
+    try {$bare=(& $command -Action Status -DotNetPath (Split-Path $DotNetPath -Leaf))|ConvertFrom-Json}finally{$env:PATH=$savedPath;Pop-Location}
+    Assert ($bare.data.revision -eq $original.data.revision) 'A bare dotnet command name runs through PATH, not PowerShell''s folder'
     $target=Join-Path $root 'sample\keep'
     [IO.Directory]::CreateDirectory($target)|Out-Null
     $sentinel=Join-Path $target 'data.txt'

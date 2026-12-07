@@ -462,6 +462,28 @@ try {
         Add-Failure 'Cleanup executor did not block missing disposable-fixture flag'
     }
 
+    $ownManifest = Join-Path $fixtureRoot '_roo-cleanup-backup\rollback-manifest.json'
+    $ownFile = & (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialFixturePath -CleanupManifestPath $manifestFixturePath -FixtureRoot $fixtureRoot -OutputPath $ownManifest -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved
+    $ownFileJson = ($ownFile -join [Environment]::NewLine) | ConvertFrom-Json
+    if (@($ownFileJson.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($ownFileJson.errors)[0].message -like 'This run keeps track of its work*' -and -not (Test-Path -LiteralPath $ownManifest) -and (Test-Path -LiteralPath $cacheFolder) -and (Test-Path -LiteralPath $looseFile)) {
+        Add-Pass 'Cleanup executor refuses a report path that names its rollback manifest before it deletes anything'
+    } else {
+        Add-Failure 'Cleanup executor accepted a report path that names its rollback manifest'
+    }
+
+    $processFolder = [Environment]::CurrentDirectory
+    Push-Location -LiteralPath (Split-Path $fixtureRoot -Parent)
+    [Environment]::CurrentDirectory = $PSScriptRoot
+    try {
+        $relativePreview = (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialFixturePath -CleanupManifestPath $manifestFixturePath -FixtureRoot (Split-Path $fixtureRoot -Leaf)) -join [Environment]::NewLine | ConvertFrom-Json
+    } finally { [Environment]::CurrentDirectory = $processFolder; Pop-Location }
+    $relativeRoot = @($relativePreview.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' }) | Select-Object -First 1
+    if ($relativePreview.status -eq $fixturePreviewJson.status -and $relativeRoot.evidence.fixtureRoot -eq $fixtureRoot -and $relativeRoot.blocking -eq $false) {
+        Add-Pass 'Cleanup executor reads a relative fixture root from PowerShell''s folder'
+    } else {
+        Add-Failure 'Cleanup executor read a relative fixture root from another folder'
+    }
+
     $fixtureApply = & (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialFixturePath -CleanupManifestPath $manifestFixturePath -FixtureRoot $fixtureRoot -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved
     $fixtureApplyJson = ($fixtureApply -join [Environment]::NewLine) | ConvertFrom-Json
     if ($fixtureApplyJson.status -eq 'success' -and $fixtureApplyJson.summary.deletedCount -eq 2 -and $fixtureApplyJson.capabilities.canRunUninstallers -eq $false -and (Test-Path -LiteralPath $fixtureApplyJson.rollback.rollbackManifestPath) -and -not (Test-Path -LiteralPath $cacheFolder) -and -not (Test-Path -LiteralPath $looseFile)) {

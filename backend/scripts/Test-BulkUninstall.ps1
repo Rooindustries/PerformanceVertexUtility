@@ -276,7 +276,19 @@ public class RooIndustriesBulkFixture {
         $leftoverJournal=Join-Path $leftoverPhysical 'journal.json'
         $linkedLeftovers=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $leftoverJournal -AppId example -OutputPath (Join-Path $leftoverLink 'journal.json'))
         Assert ($linkedLeftovers.status -eq 'failed' -and $linkedLeftovers.errors[0].message -eq 'Reviewed inputs, output files and journals must use separate paths.' -and -not(Test-Path $leftoverJournal)) 'A leftover scan whose output names its journal through a directory junction refuses and creates nothing at the journal'
+        $race=@{calls=0}
+        $creating=Set-PSBreakpoint -Command Get-RooIndustriesPathKeys -Action {$race.calls++;if($race.calls -eq 2){[IO.File]::WriteAllText($leftoverJournal,'queue journal')}}
+        try {$raced=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $leftoverJournal -AppId example -OutputPath (Join-Path $leftoverLink 'journal.json'))}finally{Remove-PSBreakpoint $creating}
+        Assert ($race.calls -ge 2 -and $raced.status -eq 'failed' -and $raced.errors[0].message -eq 'Reviewed inputs, output files and journals must use separate paths.' -and [IO.File]::ReadAllText($leftoverJournal) -ceq 'queue journal') 'A leftover scan refuses its journal as the output when the journal appears between the two path reads'
+        $hardLink=Join-Path $leftoverPhysical 'journal-link.json'
+        New-Item -ItemType HardLink -Path $hardLink -Target $leftoverJournal|Out-Null
+        $linkedReview=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $leftoverJournal -ReviewPath $hardLink -AppId example)
+        Assert ($linkedReview.status -eq 'failed' -and $linkedReview.errors[0].message -eq 'Reviewed inputs, output files and journals must use separate paths.') 'A leftover scan refuses a review that is a hard link to its journal'
+        Remove-Item -LiteralPath $hardLink,$leftoverJournal
     } finally {[IO.Directory]::Delete($leftoverLink)}
+    $plainStatus=Read-Result (& $runScript -Action Status -JournalPath $a.JournalPath)
+    $strictStatus=Read-Result (& {Set-StrictMode -Version Latest;& $runScript -Action Status -JournalPath $a.JournalPath})
+    Assert ($strictStatus.status -eq $plainStatus.status -and (@($strictStatus.errors).message -join '|') -ceq (@($plainStatus.errors).message -join '|')) 'A queue status with no report path runs the same under the strictest PowerShell mode'
     $lease=Lock-RooIndustriesOperation $a.JournalPath
     try{$busy=Read-Result (& $runScript @a)}finally{$lease.Dispose()}
     Assert ($busy.status -eq 'failed' -and -not(Test-Path $case.counter)) 'Concurrent queue invocation cannot dispatch through an occupied journal lease'
@@ -597,7 +609,7 @@ function global:Get-FileHash {
     Assert ($guide.Count -eq 3) 'The guide builds three operation folders: CPU Set preview, bulk plan and leftover preview'
     foreach($index in 0..2){
         $paths=foreach($round in 1,2){
-            $value=& ([scriptblock]::Create(($guide[$index] -split '=',2)[1].Replace('C:\RooIndustriesOperations',$case.directory)))
+            $value=& ([scriptblock]::Create(($guide[$index] -split '=',2)[1].Replace("'C:\RooIndustriesOperations'","'"+$case.directory.Replace("'","''")+"'")))
             $report=$(if($value -like '*.json'){$value}else{Join-Path $value 'preview.json'})
             $ran=Read-Result (& $guideRuns[$index] $report)
             Assert ($ran.status -ne 'failed' -and (Test-Path -LiteralPath $report)) ('The guide''s command writes its report to a fresh path on run '+$round+': '+$guide[$index].Trim())
