@@ -405,8 +405,8 @@ function Start-HarnessExplorerProcess([string]$Image,[string]$Arguments,[string]
   $owned|Add-Member ExplorerLaunchUtc $started;$owned|Add-Member ExplorerParent $parent
   return $owned
  }finally{
-  [Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null
-  if($pending -and ($pending.IsCompleted -or $pending.AsyncWaitHandle.WaitOne(5000))){$call.Runspace.Dispose();$call.Dispose()}
+  try{[Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null}
+  finally{if($pending -and ($pending.IsCompleted -or $pending.AsyncWaitHandle.WaitOne(5000))){try{$call.Runspace.Dispose()}finally{$call.Dispose()}}}
  }
 }
 function Test-OwnedDescendant([int]$ProcessId,[switch]$PassThru,$Ancestor=$null){

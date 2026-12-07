@@ -183,10 +183,16 @@ public sealed class RooIndustriesHarnessProcessTrace : IDisposable
         try { Stop(); }
         finally
         {
-            if (consumer != -1) CloseTrace(consumer);
-            if (pump != null) pump.Join();
-            Marshal.FreeHGlobal(loggerName);
-            Marshal.FreeHGlobal(logfile);
+            try
+            {
+                if (consumer != -1) CloseTrace(consumer);
+                if (pump != null) pump.Join();
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(loggerName);
+                Marshal.FreeHGlobal(logfile);
+            }
         }
     }
 }

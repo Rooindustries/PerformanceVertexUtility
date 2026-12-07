@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $nonce=Initialize-HarnessInvocation 'trace-ownership' $OutRoot
 Ensure-HarnessOutputDirectory $OutRoot
 $directory=New-HarnessEvidenceDirectory $OutRoot 'trace-ownership'
-$main=$script:Harness;$rows=[Collections.Generic.List[object]]::new();$status='fail';$foreign=$null;$leak=$null
+$main=$script:Harness;$rows=[Collections.Generic.List[object]]::new();$status='fail';$foreign=$null;$leak=$null;$failure=$null
 function Wait-Trace([scriptblock]$Action,[string]$Name){$until=[DateTime]::UtcNow.AddSeconds(20);do{$value=& $Action;if($value){return $value};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $until);throw ('Trace fixture timed out: '+$Name)}
 function New-TraceFolder([string]$Path,[string]$Dacl){New-HarnessDirectory $Path 'trace-fixture'|Out-Null;$plain=Get-HarnessPlainPath $Path;$security=[IO.Directory]::GetAccessControl($plain,'Access');$security.SetSecurityDescriptorSddlForm($Dacl,'Access');[IO.Directory]::SetAccessControl($plain,$security)}
 function ExplorerDialogs([string]$Image){Add-Type -AssemblyName UIAutomationClient;@(Get-Process explorer|ForEach-Object {[RooIndustriesHarnessWindow]::VisibleWindows($_.Id)}|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)}|Where-Object {$_.Current.Name -ieq $Image})}
@@ -130,9 +130,14 @@ public static class RooTraceParent {
  if($refusal -cne 'Explorer did not start the fixture and its launch call did not return; error dialogs closed: 1; call returned after close: True' -or $seconds -gt 60 -or $left){throw ('Explorer launch of an unreadable image did not fail cleanly: '+$refusal+' seconds='+$seconds+' dialogsLeft='+$left)}
  $rows.Add(@{check='v Explorer launch of an image its user cannot open fails within the deadline and leaves no dialog';status='pass';observed=@{image=$closedImage;refusal=$refusal;seconds=$seconds;dialogsLeft=$left}})
  $status='pass'
-}finally{
- if($foreign){$script:Harness=$foreign;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}
- if($leak){try{$script:Harness=$main;Stop-HarnessProcess $owner}finally{$script:Harness=$leak;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}finally{$script:Harness=$main}}}
- $status=Complete-HarnessInvocation $status -Cleanup
- Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null
+}catch{$failure=$_}finally{
+ if($foreign){$script:Harness=$foreign;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}finally{$script:Harness=$main}}
+ if($leak){
+  try{$script:Harness=$main;Stop-HarnessProcess $owner}catch{if(-not$failure){$failure=$_}}
+  $script:Harness=$leak;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}finally{$script:Harness=$main}
+ }
+ if($failure){$status='fail'}
+ try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if(-not$failure){$failure=$_};$status='fail'}
+ try{Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}catch{if(-not$failure){$failure=$_}}
+ if($failure){throw $failure}
 }

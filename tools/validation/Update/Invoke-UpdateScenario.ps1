@@ -444,15 +444,15 @@ try{
  'Scenario '+$Scenario+' completed'
 }catch{$script:scenarioStatus='fail';Save 'failure.json' @{error=$_.Exception.ToString();texts=if($script:window){@(Texts)}else{@()};processStarts=@(ProcessStarts)};throw}
 finally{
- if($script:cacheLock){$script:cacheLock.Dispose();$script:cacheLock=$null}
  $cleanupErrors=[Collections.Generic.List[string]]::new()
+ if($script:cacheLock){try{$script:cacheLock.Dispose()}catch{$cleanupErrors.Add($_.Exception.Message)};$script:cacheLock=$null}
  if($settingsAttributes -ne $null){try{[IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),($settingsAttributes -band (-bnot [IO.FileAttributes]::ReadOnly)));[IO.File]::WriteAllBytes((Get-HarnessLongPath $settingsPath),$settingsOriginal);[IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),$settingsAttributes)}catch{$cleanupErrors.Add($_.Exception.Message)}}
  try{Register-HarnessCache $NextVersion|Out-Null}catch{$cleanupErrors.Add($_.Exception.Message)}
- Save 'process-starts.json' @(ProcessStarts)
+ try{Save 'process-starts.json' @(ProcessStarts)}catch{$cleanupErrors.Add($_.Exception.Message)}
  try{StopApp}catch{$cleanupErrors.Add($_.Exception.Message)}
  if($script:defender){try{$defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender;foreach($reason in $defender.failures){$cleanupErrors.Add($reason)}}catch{$cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}}
  if($cleanupErrors.Count){$script:scenarioStatus='fail'}
- $status=Complete-HarnessInvocation $script:scenarioStatus -Cleanup
+ try{$status=Complete-HarnessInvocation $script:scenarioStatus -Cleanup}catch{$cleanupErrors.Add($_.Exception.Message);$status='fail'}
  Save 'invocation.json' @{status=$status;nonce=$nonce;cleanupErrors=@($cleanupErrors)}
  if($cleanupErrors.Count){throw ('Cleanup failed: '+($cleanupErrors -join '; '))}
 }
