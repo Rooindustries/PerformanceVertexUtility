@@ -95,7 +95,7 @@ try {
 
         $stateFolder = Join-Path $tempRoot "$kind-state"
         $crafted = New-SessionFixture (Join-Path $stateFolder $(if ($kind -eq 'game') { 'game-tune-sessions' } else { 'process-governor-sessions' })) $kind "$kind-crafted" "$kind-crafted-profile"
-        $outsideId = "..\..\$kind-outside"
+        $outsideId = "..\..\$kind-outside."
         $outsideSession = Join-Path $tempRoot "$kind-outside\session.json"
         $craftedBackup = Get-Content -LiteralPath $crafted.BackupPath -Raw | ConvertFrom-Json
         $craftedBackup.sessionId = $outsideId
@@ -109,8 +109,8 @@ try {
         Add-Check ($escape.ExitCode -ne 0 -and [string]$escape.Json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash -eq $outsideHash -and -not (Test-Path -LiteralPath (Join-Path $tempRoot "$kind-outside\events.jsonl"))) "$kind restore refuses a saved session id that is not one folder name" "$kind restore followed a saved session id outside its state folder"
     }
     $policyOutput = Join-Path $tempRoot 'policy-outside.json'
-    Write-Json (Join-Path $tempRoot 'policy-outside\session.json') ([pscustomobject]@{ schemaVersion = 1; sessionId = '..\..\policy-outside'; profileId = 'policy-profile'; sessionStatus = 'completed'; status = 'completed'; restorable = $true })
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Get-ProcessPolicySessionStatus.ps1') -SessionId '..\..\policy-outside' -StateRoot (Join-Path $tempRoot 'policy-state') -OutputPath $policyOutput | Out-Null
+    Write-Json (Join-Path $tempRoot 'policy-outside\session.json') ([pscustomobject]@{ schemaVersion = 1; sessionId = '..\..\policy-outside.'; profileId = 'policy-profile'; sessionStatus = 'completed'; status = 'completed'; restorable = $true })
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Get-ProcessPolicySessionStatus.ps1') -SessionId '..\..\policy-outside.' -StateRoot (Join-Path $tempRoot 'policy-state') -OutputPath $policyOutput | Out-Null
     $policy = Get-Content -LiteralPath $policyOutput -Raw | ConvertFrom-Json
     Add-Check ($policy.status -eq 'failed' -and [string]$policy.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') 'process policy status refuses a session id that is not one folder name' 'process policy status read a session outside its state folder'
 } finally {
