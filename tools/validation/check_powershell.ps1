@@ -134,6 +134,190 @@ try { Exit-RooIndustriesGovernorGate $gate } catch { $failure = $_.Exception.Mes
     if ($observed.failure -or -not $observed.balanced) { '{0}:{1}: GovernorGateFixture: the real Exit-RooIndustriesGovernorGate did not release and dispose the fake gate exactly once. {2}' -f $fixture, $builder.Extent.StartLineNumber, $observed.failure }
 }
 
+function Get-OldReleaseEndFailures([string]$Root, [string[]]$Files) {
+    $common = 'tools/validation/Update/Harness.Common.ps1'
+    $tokens = $null
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
+    foreach ($relative in @($Files | Where-Object { $_ -like 'tools/validation/Update/*' -and $_ -ne $common })) {
+        $scenario = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $relative), [ref]$tokens, [ref]$parseErrors)
+        if ($null -eq $scenario.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Compare-HarnessDefender' }, $true)) { continue }
+        $writes = @($scenario.FindAll({ param($node) ($node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.MemberExpressionAst] -and @('app', 'fresh', 'until', 'pressed') -contains $node.Left.Member.Extent.Text) -or ($node -is [System.Management.Automation.Language.HashtableAst] -and @($node.KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text }) -contains 'version' -and @($node.KeyValuePairs | Where-Object { @('app', 'fresh', 'until', 'pressed') -contains $_.Item1.Extent.Text }).Count) }, $true))
+        foreach ($write in $writes) { '{0}:{1}: OldReleaseEnd: only Set-HarnessOldReleaseEnd records what ends an old release.' -f $relative, $write.Extent.StartLineNumber }
+        $clauses = @($scenario.FindAll({ param($node) $node -is [System.Management.Automation.Language.SwitchStatementAst] }, $true) | ForEach-Object { @($_.Clauses | ForEach-Object { $_.Item2 }) + @($_.Default | Where-Object { $_ }) })
+        $assigned = { param($node, [string]$left) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq $left }
+        $starts = @($scenario.FindAll({ param($node) ((& $assigned $node '$script:installPressed') -and $node.Right.Extent.Text -ne '$null') -or ((& $assigned $node '$script:launchAfter') -and $node.Right.Extent.Text -eq '$script:installPressed') -or ($node -is [System.Management.Automation.Language.CommandAst] -and @('Start-OwnedProcess', 'Wizard') -contains $node.GetCommandName() -and ($node.GetCommandName() -eq 'Wizard' -or $node.Extent.Text -match '-Purpose\s+setup\b')) }, $true))
+        foreach ($start in $starts) {
+            $scope = @($clauses | Where-Object { $_.Extent.StartOffset -le $start.Extent.StartOffset -and $start.Extent.EndOffset -le $_.Extent.EndOffset } | Sort-Object { $_.Extent.EndOffset - $_.Extent.StartOffset } | Select-Object -First 1)
+            $scope = if ($scope.Count) { $scope[0] } else { $scenario }
+            if ($start -is [System.Management.Automation.Language.CommandAst] -and $start.GetCommandName() -eq 'Wizard') {
+                $opened = $scope.Find({ param($node) (& $assigned $node '$script:defenderOld') -and $node.Right.Extent.Text.StartsWith('@{') -and $node.Extent.StartOffset -lt $start.Extent.StartOffset }, $true)
+                $owned = $scope.Find({ param($node) (& $assigned $node '$script:defenderOld.images') -and $node.Extent.StartOffset -gt $start.Extent.StartOffset }, $true)
+                if (-not $opened -or $owned) { continue }
+            }
+            $pressed = $scope.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Set-HarnessOldReleaseEnd' -and $node.Extent.Text -match '\s-Press\b' -and $node.Extent.StartOffset -lt $start.Extent.StartOffset }, $true)
+            if (-not $pressed) { '{0}:{1}: OldReleaseEnd: this scenario starts the new setup or relaunches the app without Set-HarnessOldReleaseEnd -Press before it.' -f $relative, $start.Extent.StartLineNumber }
+        }
+    }
+    $names = @('Set-HarnessOldReleaseEnd', 'Compare-HarnessDefender', 'Get-HarnessDetectionRoot', 'Get-HarnessProcessRoot', 'Test-HarnessImageUnder')
+    $functions = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $node.Name }, $true))
+    if ($functions.Count -ne $names.Count) { return "${common}:1: OldReleaseEnd: Harness.Common.ps1 must define $($names -join ', ')." }
+    $shell = [powershell]::Create()
+    try {
+        $null = $shell.AddScript((($functions | ForEach-Object { $_.Extent.Text }) -join "`n") + "`n" + @'
+function Start-Sleep {}
+function Receive-ProcessTrace {}
+function Get-HarnessLongPath([string]$Path) { $Path }
+function Get-HarnessEntries { $script:Entries }
+function Get-HarnessDefender { @{ readUtc = $script:T0.AddMinutes(10).ToString('o'); realTime = $true; behavior = $true; detections = @() } }
+function Get-MpThreat { [pscustomobject]@{ ThreatID = 1; ThreatName = 'Behavior:Win32/PShellCobStager.A' } }
+function Get-MpThreatDetection { $script:Detections }
+function At([int]$Seconds) { $script:T0.AddSeconds($Seconds).ToFileTimeUtc() }
+function Owned([int]$Id, [int]$Born, [string]$Image) { [pscustomobject]@{ nonce = 'n'; kind = 'process'; identity = [pscustomobject]@{ pid = $Id; creationTimeFileTimeUtc = (At $Born); imagePath = $Image } } }
+function Traced([int]$Id, [int]$Born, [int]$Parent, [int]$ParentBorn, [string]$Image = 'C:\Windows\powershell.exe') { [pscustomobject]@{ nonce = 'n'; kind = 'trace'; identity = [pscustomobject]@{ processId = $Id; processName = $Image.Substring($Image.LastIndexOf('\') + 1); imagePath = $Image; creationTimeFileTimeUtc = (At $Born); timeCreatedFileTimeUtc = (At $Born); parentProcessId = $Parent; parentCreationTimeFileTimeUtc = (At $ParentBorn) } } }
+function Detected([string]$Id, [int]$Seconds, [int]$Process, [int]$Born) { [pscustomobject]@{ DetectionID = $Id; ThreatID = 1; InitialDetectionTime = $script:T0.AddSeconds($Seconds); Resources = @("process:_pid:$Process,ProcessStart:$(At $Born)"); ProcessName = 'powershell.exe'; ActionSuccess = $true } }
+function Get-Date { $script:T0.AddSeconds($script:Clock) }
+$script:T0 = [DateTime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+$script:Harness = @{ Nonce = 'n' }
+$script:HarnessReleaseThreats = @{ '0.11.2-beta' = @('Behavior:Win32/PShellCobStager.A') }
+$before = @{ readUtc = $script:T0.ToString('o'); realTime = $true; behavior = $true; detections = @() }
+$installer = 'C:\Updates\next\setup.exe'
+$script:Entries = @((Owned 200 5 'C:\Install\App.exe'), (Owned 300 61 'C:\Install\App.exe'), (Traced 201 10 200 5), (Traced 202 25 200 5), (Traced 400 30 200 5 $installer), (Traced 301 62 300 61), (Traced 203 35 200 5))
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'after-setup' 40 202 25), (Detected 'relaunched-app' 63 301 62), (Detected 'born-late' 29 203 35))
+$update = @{ version = '0.11.2-beta'; images = @('C:\Install') }
+Set-HarnessOldReleaseEnd $update @{ process = [pscustomobject]@{ HasExited = $true; ExitTime = $script:T0.AddSeconds(60) } } $installer
+$updated = Compare-HarnessDefender $before $update
+$script:Entries = @((Owned 200 5 'C:\Install\App.exe'), (Traced 201 10 200 5), (Traced 202 25 200 5))
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'after-press' 40 202 25))
+$pressed = @{ version = '0.11.2-beta'; images = @('C:\Install') }
+Set-HarnessOldReleaseEnd $pressed @{ process = [pscustomobject]@{ HasExited = $false } } $installer
+$script:Clock = 30
+Set-HarnessOldReleaseEnd $pressed -Press
+$script:Clock = 45
+Set-HarnessOldReleaseEnd $pressed -Press
+$held = Compare-HarnessDefender $before $pressed
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'after-exit' 40 202 25))
+$exit = @{ version = '0.11.2-beta'; images = @('C:\Install') }
+Set-HarnessOldReleaseEnd $exit @{ process = [pscustomobject]@{ HasExited = $true; ExitTime = $script:T0.AddSeconds(30) } } $installer
+$exited = Compare-HarnessDefender $before $exit
+$script:Entries = @((Owned 210 5 'C:\Install\Host.exe'), (Owned 400 30 $installer), (Traced 212 19 210 5), (Traced 211 25 210 5))
+$script:Detections = @((Detected 'before-setup' 20 212 19), (Detected 'after-setup' 40 211 25))
+$manual = @{ version = '0.11.2-beta'; images = @('C:\Install') }
+Set-HarnessOldReleaseEnd $manual -Installer $installer
+$installed = Compare-HarnessDefender $before $manual
+function Rehearse($Entries) {
+    $script:Entries = @((Owned 200 5 'C:\Install\App.exe'), (Traced 201 10 200 5), (Traced 204 33 200 5)) + $Entries
+    $rehearsal = @{ version = '0.11.2-beta'; images = @('C:\Install') }
+    Set-HarnessOldReleaseEnd $rehearsal @{ process = [pscustomobject]@{ HasExited = $true; ExitTime = $script:T0.AddSeconds(47) } } $installer
+    $script:Clock = 30
+    Set-HarnessOldReleaseEnd $rehearsal -Press
+    Compare-HarnessDefender $before $rehearsal
+}
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'post-press-helper' 35 204 33), (Detected 'setup-child' 43 401 42))
+$rehearsed = Rehearse @((Traced 400 40 200 5 $installer), (Traced 401 42 400 40))
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'post-press-helper' 35 204 33), (Detected 'missed-setup-child' 43 401 42))
+$missed = Rehearse @((Traced 401 42 400 40), (Traced 402 44 400 40 $installer))
+$script:Detections = @((Detected 'old-helper' 11 201 10), (Detected 'post-press-helper' 35 204 33))
+$untraced = Rehearse @()
+foreach ($case in @(@{ name = 'update'; result = $updated }, @{ name = 'press'; result = $held }, @{ name = 'exit'; result = $exited }, @{ name = 'manual-install'; result = $installed }, @{ name = 'rehearsal'; result = $rehearsed }, @{ name = 'missed-setup'; result = $missed }, @{ name = 'no-setup-start'; result = $untraced })) {
+    [pscustomobject]@{ name = $case.name; old = @($case.result.detections | Where-Object { $_.old } | ForEach-Object { $_.id }) -join ','; failed = @($case.result.detections | Where-Object { -not $_.old } | ForEach-Object { $_.id }) -join ','; end = [string]$case.result.oldRelease.end }
+}
+'@)
+        $observed = @($shell.Invoke())
+        foreach ($problem in $shell.Streams.Error) { "${common}:1: OldReleaseEnd: the old-release check failed to run: $problem" }
+    } finally {
+        $shell.Dispose()
+    }
+    $expected = @{ 'update' = @('old-helper', 'after-setup,relaunched-app,born-late', 'setupStart'); 'press' = @('old-helper', 'after-press', 'pressed'); 'exit' = @('old-helper', 'after-exit', 'appExit'); 'manual-install' = @('before-setup', 'after-setup', 'setupStart'); 'rehearsal' = @('old-helper,post-press-helper', 'setup-child', 'setupStart'); 'missed-setup' = @('old-helper,post-press-helper', 'missed-setup-child', 'setupStart'); 'no-setup-start' = @('old-helper', 'post-press-helper', 'pressed') }
+    foreach ($name in $expected.Keys) {
+        $row = @($observed | Where-Object { $_.name -eq $name })
+        if ($row.Count -ne 1 -or $row[0].old -ne $expected[$name][0] -or $row[0].failed -ne $expected[$name][1] -or $row[0].end -ne $expected[$name][2]) { '{0}:1: OldReleaseEnd: in the {1} case the old release must keep {2}, fail {3} and end at {4}, but it kept "{5}", failed "{6}" and ended at "{7}".' -f $common, $name, $expected[$name][0], $expected[$name][1], $expected[$name][2], $row.old, $row.failed, $row.end }
+    }
+}
+
+function Get-ProgramDataFailures([string]$Root) {
+    $common = 'backend/scripts/BrandCompatibility.Common.ps1'
+    $tokens = $null
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
+    $function = $tree.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-RooIndustriesProgramData' }, $true)
+    $hive = '[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)'
+    $windows = "[Environment]::GetFolderPath('Windows')"
+    if (-not $function -or ($function.Extent.Text.Split($hive).Count - 1) -ne 1 -or ($function.Extent.Text.Split($windows).Count - 1) -ne 1) { return "${common}:1: ProgramData: Get-RooIndustriesProgramData must read ProfileList through one OpenBaseKey call and the Windows folder once." }
+    $cases = [ordered]@{ 'C:\ProgramData' = $true; 'z:/Data' = $true; '\\server\share' = $true; '\\?\C:\ProgramData' = $true; 'C:ProgramData' = $false; '\ProgramData' = $false; "$([char]0x212A):\ProgramData" = $false; "$([char]0x0130):\ProgramData" = $false; "$([char]0x0131):\ProgramData" = $false }
+    foreach ($culture in 'en-US', 'tr-TR') {
+        $shell = [powershell]::Create()
+        try {
+            $null = $shell.AddScript("param(`$Culture, `$Values)`n" + $function.Extent.Text.Replace($hive, 'Get-FakeMachine').Replace($windows, "'C:\Windows'") + "`n" + @'
+[Threading.Thread]::CurrentThread.CurrentCulture = $Culture
+function Get-FakeMachine {
+    $key = [pscustomobject]@{} | Add-Member -PassThru ScriptMethod GetValue { $script:Value } | Add-Member -PassThru ScriptMethod Dispose { }
+    [pscustomobject]@{ Key = $key } | Add-Member -PassThru ScriptMethod OpenSubKey { $this.Key } | Add-Member -PassThru ScriptMethod Dispose { }
+}
+foreach ($value in $Values) { $script:Value = $value; [pscustomobject]@{ value = $value; kept = (Get-RooIndustriesProgramData) -ceq $value } }
+'@).AddArgument($culture).AddArgument([string[]]$cases.Keys)
+            $observed = @($shell.Invoke())
+            foreach ($problem in $shell.Streams.Error) { "${common}:1: ProgramData: the ProfileList check failed to run under ${culture}: $problem" }
+        } finally {
+            $shell.Dispose()
+        }
+        foreach ($value in $cases.Keys) {
+            $row = @($observed | Where-Object { $_.value -ceq $value })
+            if ($row.Count -ne 1 -or $row[0].kept -ne $cases[$value]) { '{0}:1: ProgramData: under {1}, ProfileList ProgramData "{2}" must be {3} like Path.IsPathFullyQualified on Windows, but it was {4}.' -f $common, $culture, $value, $(if ($cases[$value]) { 'used' } else { 'refused' }), $(if ($row.Count -eq 1 -and $row[0].kept) { 'used' } else { 'refused' }) }
+        }
+    }
+}
+
+function Get-UserFolderFailures([string]$Root) {
+    $common = 'backend/scripts/BrandCompatibility.Common.ps1'
+    $tokens = $null
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
+    $function = $tree.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-RooIndustriesUserFolder' }, $true)
+    $fakes = [ordered]@{ '[IO.Directory]::Exists(' = '[FakeIO]::Exists('; '[IO.Path]::GetFullPath(' = '[FakeIO]::GetFullPath('; '[IO.DriveInfo]::new(' = '[FakeIO]::Drive('; '[IO.DirectoryInfo]::new(' = '[FakeIO]::Folder(' }
+    if (-not $function -or @($fakes.Keys | Where-Object { -not $function.Extent.Text.Contains($_) }).Count) { return "${common}:1: UserFolder: Get-RooIndustriesUserFolder must check folders through $($fakes.Keys -join ', ')." }
+    $text = $function.Extent.Text
+    foreach ($name in $fakes.Keys) { $text = $text.Replace($name, $fakes[$name]) }
+    $letters = [ordered]@{ 'C' = $true; 'z' = $true; "$([char]0x212A)" = $false; "$([char]0x0130)" = $false; "$([char]0x0131)" = $false }
+    foreach ($culture in 'en-US', 'tr-TR') {
+        $shell = [powershell]::Create()
+        try {
+            $null = $shell.AddScript("param(`$Culture, `$Letters)`n" + $text + "`n" + @'
+class FakeIO {
+    static [bool] Exists([string]$Path) { return $true }
+    static [string] GetFullPath([string]$Path) { return $Path }
+    static [object] Drive([string]$Root) { return [pscustomobject]@{ DriveType = 'Fixed' } }
+    static [object] Folder([string]$Path) { return [pscustomobject]@{ Attributes = [IO.FileAttributes]::Directory; Parent = $null } }
+}
+[Threading.Thread]::CurrentThread.CurrentCulture = $Culture
+$script:RooIndustriesInstallRoot = 'C:\Program Files\Roo Industries'
+function Get-Item([string]$LiteralPath) {
+    if (-not $LiteralPath.EndsWith('User Shell Folders')) { return 'hive' }
+    if ($null -eq $script:Local) { return $null }
+    [pscustomobject]@{} | Add-Member -PassThru ScriptMethod GetValue { $script:Local } | Add-Member -PassThru ScriptMethod GetValueKind { 'String' }
+}
+foreach ($letter in $Letters) {
+    foreach ($where in 'profile', 'local') {
+        $script:Local = if ($where -eq 'local') { $letter + ':\Data' } else { $null }
+        $profile = if ($where -eq 'profile') { $letter + ':\Users\a' } else { 'C:\Users\a' }
+        [pscustomobject]@{ letter = $letter; where = $where; kept = $(try { $null = Get-RooIndustriesUserFolder -Sid 'S-1-5-21-1' -Profile $profile; $true } catch { $false }) }
+    }
+}
+'@).AddArgument($culture).AddArgument([string[]]$letters.Keys)
+            $observed = @($shell.Invoke())
+            foreach ($problem in $shell.Streams.Error) { "${common}:1: UserFolder: the user folder check failed to run under ${culture}: $problem" }
+        } finally {
+            $shell.Dispose()
+        }
+        foreach ($letter in $letters.Keys) {
+            foreach ($where in 'profile', 'local') {
+                $row = @($observed | Where-Object { $_.letter -ceq $letter -and $_.where -eq $where })
+                if ($row.Count -ne 1 -or $row[0].kept -ne $letters[$letter]) { '{0}:1: UserFolder: under {1}, a {2} on drive "{3}" must be {4} like the app''s C# rule (ASCII drive letters only), but it was {5}.' -f $common, $culture, $where, $letter, $(if ($letters[$letter]) { 'used' } else { 'refused' }), $(if ($row.Count -eq 1 -and $row[0].kept) { 'used' } else { 'refused' }) }
+            }
+        }
+    }
+}
+
 function Test-GovernorGateFixtureControls {
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('governor-gate-check-' + [Guid]::NewGuid().ToString('N'))
     $copied = @('backend/scripts/GovernorOwnership.Common.ps1', 'tools/validation/Background/RestoreSimulation.Common.ps1')
@@ -181,6 +365,9 @@ try {
     Test-PowerShellControls | ForEach-Object { $failures.Add($_) }
     Get-GovernorGateFixtureFailures -Root $root -Files $files | ForEach-Object { $failures.Add($_) }
     Test-GovernorGateFixtureControls | ForEach-Object { $failures.Add($_) }
+    Get-OldReleaseEndFailures -Root $root -Files $files | ForEach-Object { $failures.Add($_) }
+    Get-ProgramDataFailures -Root $root | ForEach-Object { $failures.Add($_) }
+    Get-UserFolderFailures -Root $root | ForEach-Object { $failures.Add($_) }
 } catch {
     $failures.Add($_.Exception.Message)
 }

@@ -27,12 +27,6 @@ function Join-RooIndustriesBackendExecutorArguments {
     return ($parts.ToArray() -join ' ')
 }
 
-function Resolve-RooIndustriesPowerShellExePath {
-    $candidate = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-    if (-not (Test-Path -LiteralPath $candidate)) { throw 'Windows PowerShell was not found in the Windows system folder.' }
-    return $candidate
-}
-
 function Invoke-RooIndustriesBackendHiddenProcess {
     param(
         [Parameter(Mandatory = $true)]
@@ -152,10 +146,12 @@ function Invoke-RooIndustriesBackendPowerShellShim {
     if (-not (Test-Path -LiteralPath $resolvedShim)) {
         throw "Mock shim not found: $resolvedShim"
     }
-    $shimArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $resolvedShim) + @(Get-RooIndustriesArray $Arguments)
+    $start = Get-RooIndustriesPowerShellStart $resolvedShim @(Get-RooIndustriesArray $Arguments)
+    $Environment = $Environment.Clone()
+    foreach ($name in $start.environment.Keys) { $Environment[$name] = $start.environment[$name] }
     return Invoke-RooIndustriesBackendHiddenProcess `
-        -FilePath (Resolve-RooIndustriesPowerShellExePath) `
-        -Arguments $shimArgs `
+        -FilePath $start.filePath `
+        -Arguments $start.arguments `
         -TimeoutSeconds $TimeoutSeconds `
         -WorkingDirectory $WorkingDirectory `
         -Environment $Environment

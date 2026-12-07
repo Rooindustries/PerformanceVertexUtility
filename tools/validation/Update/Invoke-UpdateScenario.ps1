@@ -231,7 +231,12 @@ if(-not$NextVersion){
  $NextVersion='{0}.{1}.{2}{3}' -f $match.Groups[1].Value,$match.Groups[2].Value,([int64]$match.Groups[3].Value+1),$match.Groups[4].Value
 }
 Initialize-HarnessCache $updates @($ExpectedVersion,$NextVersion)
+$script:defender=$null;$script:defenderOld=$null
 try{
+ $script:defender=Get-HarnessDefender
+ if(-not($script:defender.realTime -and $script:defender.behavior)){throw 'Defender real-time and behavior monitoring must be on for this scenario.'}
+ $installedAtStart=$(try{Version}catch{$null})
+ if($installedAtStart -and $installedAtStart -notin @($ExpectedVersion,$NextVersion)){$script:defenderOld=@{version=$installedAtStart;images=@($install)}}
  switch($Scenario){
   'seed' {
    Launch;WaitFor {@(Texts) -contains 'Start here'} 120 '0.10 Home'|Out-Null;StopApp
@@ -256,6 +261,7 @@ try{
    if($installSnapshot){Save 'install-preservation-before.json' $installSnapshot}
    $script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle})
    Assert-HarnessInstallStart $exe
+   Set-HarnessOldReleaseEnd $script:defenderOld -Installer $InstallerPath -Press
    $setupOwned=Start-OwnedProcess -FilePath $InstallerPath -ArgumentList ('/SUPPRESSMSGBOXES /NORESTART /LOG="'+(Join-Path $directory ('setup-'+$nonce+'.log'))+'"') -WindowStyle Normal -Purpose setup
    $setup=$setupOwned.process
    $script:setupReceipts.Add($setupOwned);Save 'owned-setup.json' @($script:setupReceipts.Identity)
@@ -363,7 +369,8 @@ try{
       foreach($i in 0..4){$path=Join-Path $updates ('install-retention-'+$nonce+'-'+$i+'.log');New-HarnessText $path 'owned log retention fixture' 'retention-fixture'|Out-Null;[IO.File]::SetLastWriteTimeUtc((Get-HarnessLongPath $path),[DateTime]::UtcNow.AddMinutes(-10+$i))}
      }
      $prior=0
-     $prior=$script:app.Id;Click 'UpdateInstallButton';WaitFor {ByName 'Install'} 60 'confirmation'|Out-Null;Shot 'confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle});$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install')
+     Set-HarnessOldReleaseEnd $script:defenderOld $script:owned (Join-Path (Join-Path $updates $NextVersion) ('RooIndustries-OptimizationSuite-'+$NextVersion+'-setup.exe'))
+     $prior=$script:app.Id;Click 'UpdateInstallButton';WaitFor {ByName 'Install'} 60 'confirmation'|Out-Null;Shot 'confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle});Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install')
       WaitFor {CollectOwnedStarts;if($script:app.HasExited){return $true};if((StatusText) -like "Couldn't install the update.*"){throw (StatusText)}} 90 'old app exits'|Out-Null
      if($Scenario -eq 'copy-failure'){
       $script:window=WaitFor {$A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {($_.Current.Name -like '*Setup*Performance Vertex Utility*' -or $_.Current.Name -like '*Setup*Roo Industries*') -and $_.Current.ClassName -eq 'TWizardForm'}|ForEach-Object {Register-HarnessWindow $_}|Select-Object -First 1} 180 'interactive recovery setup'
@@ -443,6 +450,7 @@ finally{
  try{Register-HarnessCache $NextVersion|Out-Null}catch{$cleanupErrors.Add($_.Exception.Message)}
  Save 'process-starts.json' @(ProcessStarts)
  try{StopApp}catch{$cleanupErrors.Add($_.Exception.Message)}
+ if($script:defender){try{$defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender;foreach($reason in $defender.failures){$cleanupErrors.Add($reason)}}catch{$cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}}
  if($cleanupErrors.Count){$script:scenarioStatus='fail'}
  $status=Complete-HarnessInvocation $script:scenarioStatus -Cleanup
  Save 'invocation.json' @{status=$status;nonce=$nonce;cleanupErrors=@($cleanupErrors)}

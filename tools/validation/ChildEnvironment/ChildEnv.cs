@@ -59,12 +59,9 @@ sealed class ChildEnv : IDisposable
         var commonFiles = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
         var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         var drive = Path.GetPathRoot(profile)!.TrimEnd('\\');
-        var root = DataFolder.Root;
-        var protectedTemp = Path.Combine(root, "temp");
-        var secured = Directory.Exists(protectedTemp) && DataFolder.Secured(root);
         var elevated = PolicyRootSecurity.Elevated();
-        var temp = secured ? protectedTemp : elevated ? Path.Combine(Windows, "Temp") : RooIndustries.Optimizer.RuntimeEnvironment.UserTemp;
-        TempBranch = secured ? "data-folder temp " + protectedTemp : elevated ? "Windows temp " + temp : "user temp " + temp;
+        var temp = elevated ? RooIndustries.Optimizer.RuntimeEnvironment.SharedTempFolder : RooIndustries.Optimizer.RuntimeEnvironment.UserTemp;
+        TempBranch = (elevated ? "shared temp " : "user temp ") + temp;
         var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["SystemRoot"] = Windows, ["windir"] = Windows, ["SystemDrive"] = Path.GetPathRoot(Windows)!.TrimEnd('\\'), ["ComSpec"] = Path.Combine(System32, "cmd.exe"),

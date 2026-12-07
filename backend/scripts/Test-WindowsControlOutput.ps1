@@ -19,13 +19,16 @@ trap {
  break
 }
 function Run-Helper([string]$body,[int]$timeout=15000){
- $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
- $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
- $start.Arguments='-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$body=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ROO_INDUSTRIES_OUTPUT_TEST)); & ([ScriptBlock]::Create($body))'))
- $start.EnvironmentVariables['ROO_INDUSTRIES_OUTPUT_TEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($providers+[Environment]::NewLine+$body))
- $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
- $process=[RooIndustriesJobChild]::Start($start)
- try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw ($process.Error+$process.Output)};return $process.Output}finally{$process.Dispose()}
+ $file=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-output-'+[guid]::NewGuid().ToString('N')+'.ps1')
+ try{
+  [IO.File]::WriteAllText($file,$providers+[Environment]::NewLine+$body,[Text.UTF8Encoding]::new($true))
+  $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
+  $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+  $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& '''+$file+'''"'
+  $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
+  $process=[RooIndustriesJobChild]::Start($start)
+  try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw ($process.Error+$process.Output)};return $process.Output}finally{$process.Dispose()}
+ }finally{[IO.File]::Delete($file)}
 }
 $fixed=Run-Helper $source
 $parsed=$fixed|ConvertFrom-Json

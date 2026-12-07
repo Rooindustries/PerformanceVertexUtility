@@ -45,9 +45,10 @@ try {
             $rawArguments=Get-RooIndustriesMsiUninstallArguments $productCode -Quiet:$Quiet;$mode='raw'
             $exitPolicy='windows-installer'
         } elseif ($identity.kind -eq 'appx') {
-            $exe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-            $command='$ProgressPreference=''SilentlyContinue''; try { '+(Get-RooIndustriesAppxRemoveCommand $identity)+'; exit 0 } catch { [Console]::Error.WriteLine((@{message=$_.Exception.Message;hresult=$_.Exception.HResult;errorId=$_.FullyQualifiedErrorId;details=$_.ErrorDetails.Message}|ConvertTo-Json -Compress)); exit 1 }'
-            $arguments=@('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))
+            $remover=Join-Path $PSScriptRoot 'Remove-RooIndustriesAppx.ps1'
+            $start=Get-RooIndustriesPowerShellStart $remover
+            $exe=$start.filePath
+            $arguments=$start.arguments
         } else {
             $command=[string](Get-RooIndustriesUninstallPropertyValue $app 'uninstallString' '')
             if($Quiet){$command=[string](Get-RooIndustriesUninstallPropertyValue $app 'quietUninstallString' '');if(-not $command){throw 'This app did not publish a quiet removal command.'}}
@@ -68,6 +69,7 @@ try {
             risk=$classification.risk; dependencyReasons=@($classification.reasons)
         }
         $entry.commandLine=Get-RooIndustriesBulkCommandLine $entry
+        if ($identity.kind -eq 'appx') {$entry|Add-Member -NotePropertyName scriptSha256 -NotePropertyValue (Get-RooIndustriesBulkExecutableHash $remover)}
         $entries.Add($entry)|Out-Null
     }
     $result.status='preview'

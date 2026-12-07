@@ -87,6 +87,7 @@ function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1) {
         if(-not [IO.File]::Exists($common)){$common=Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1'}
         . $common
     }
+    Import-RooIndustriesProcessStop
     $image=[RooIndustriesValidationOwnership.Native]::Plain($Identity.imagePath)
     if((Stop-RooIndustriesProcess ([int]$Identity.pid) $Identity.creationTimeFileTimeUtc $Precision $image 5000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
