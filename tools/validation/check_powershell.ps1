@@ -74,49 +74,92 @@ function Test-PowerShellControls {
     }
 }
 
-$script:FullLanguageRoutes = @('Invoke-GovernorSetup.ps1')
+$script:LanguageGuardExempt = 'tools/validation/language-guard-exempt.txt'
+
+function Test-LanguageGuardConstant($Node) {
+    $allowed = 'ConstantExpressionAst', 'StringConstantExpressionAst', 'ExpandableStringExpressionAst', 'ArrayLiteralAst', 'ArrayExpressionAst', 'StatementBlockAst', 'PipelineAst', 'CommandExpressionAst', 'UnaryExpressionAst', 'ParenExpressionAst', 'VariableExpressionAst'
+    foreach ($child in $Node.FindAll({ $true }, $true)) {
+        if ($allowed -notcontains $child.GetType().Name) { return $false }
+        if ($child -is [System.Management.Automation.Language.VariableExpressionAst] -and -not ($child.VariablePath.DriveName -eq 'env' -or @('true', 'false', 'null', 'PSScriptRoot') -contains $child.VariablePath.UserPath)) { return $false }
+    }
+    $true
+}
 
 function Get-LanguageGuardFailures([string]$Root) {
     $stop = "`$ErrorActionPreference = 'Stop'"
-    $guard = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
-    foreach ($name in @(Get-Content -LiteralPath (Join-Path $Root 'tools/release/shipped-scripts.txt') | ForEach-Object { $_.Trim() } | Where-Object { $_ -like '*.ps1' })) {
-        $relative = 'backend/scripts/' + $name
+    $exempt = @(Get-Content -LiteralPath (Join-Path $Root $script:LanguageGuardExempt) | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $scripts = @(Get-ChildItem -LiteralPath (Join-Path $Root 'backend/scripts') -Filter '*.ps1' -File | ForEach-Object { 'backend/scripts/' + $_.Name }) + @(Get-ChildItem -LiteralPath $Root -Filter 'LeanClientOptimizer.ps1' -File | ForEach-Object { $_.Name })
+    foreach ($name in $exempt) {
+        if ($scripts -notcontains ('backend/scripts/' + $name)) { '{0}: LanguageGuard: {1} is exempt but is not a script in backend/scripts.' -f $script:LanguageGuardExempt, $name }
+    }
+    foreach ($relative in $scripts) {
+        $name = Split-Path $relative -Leaf
+        if ($relative -like 'backend/scripts/Test-*.ps1') { continue }
         $tokens = $null
         $parseErrors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $relative), [ref]$tokens, [ref]$parseErrors)
-        $loads = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -eq 'FullLanguage.Common.ps1' }, $true)
-        $first = @(@($ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock) | Where-Object { $_ } | ForEach-Object { $_.Statements } | Select-Object -First 2)
-        if ($name -like '*.Common.ps1' -or $script:FullLanguageRoutes -contains $name) {
-            if ($loads) { '{0}:{1}: LanguageGuard: only entry scripts load FullLanguage.Common.ps1; a common file or a Constrained Language route that loads it refuses the routes built for that mode.' -f $relative, $loads.Extent.StartLineNumber }
-        } elseif ($first.Count -lt 2 -or $first[0].Extent.Text -cne $stop -or $first[1].Extent.Text -cne $guard) {
-            '{0}:{1}: LanguageGuard: a shipped entry script starts with $ErrorActionPreference = ''Stop'' and then loads FullLanguage.Common.ps1, or is listed in FullLanguageRoutes.' -f $relative, $(if ($first.Count) { $first[0].Extent.StartLineNumber } else { 1 })
+        $loads = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -like '*FullLanguage.Common.ps1' }, $true)
+        if ($exempt -contains $name) {
+            if ($loads) { '{0}:{1}: LanguageGuard: an exempt file does not load FullLanguage.Common.ps1; a shared file or a Constrained Language route that loads it refuses the routes built for that mode.' -f $relative, $loads.Extent.StartLineNumber }
+            continue
         }
+        $guard = if ($relative -eq 'LeanClientOptimizer.ps1') { ". (Join-Path `$PSScriptRoot 'backend\scripts\FullLanguage.Common.ps1')" } else { ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')" }
+        $blocks = @(@($ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock) | Where-Object { $_ })
+        $first = @($blocks | ForEach-Object { $_.Statements } | Select-Object -First 2)
+        if ($first.Count -lt 2 -or $first[0].Extent.Text -cne $stop -or $first[1].Extent.Text -cne $guard) {
+            '{0}:{1}: LanguageGuard: an entry script starts with $ErrorActionPreference = ''Stop'' and then loads FullLanguage.Common.ps1, or is named in {2}.' -f $relative, $(if ($first.Count) { $first[0].Extent.StartLineNumber } else { 1 }), $script:LanguageGuardExempt
+        }
+        $early = @()
+        if ($ast.DynamicParamBlock) { $early += , @($ast.DynamicParamBlock, 'dynamicparam') }
+        foreach ($using in @($ast.UsingStatements | Where-Object { $_.UsingStatementKind -ne 'Namespace' })) { $early += , @($using, 'using module or assembly') }
+        if ($ast.ScriptRequirements -and (@($ast.ScriptRequirements.RequiredModules).Count -or @($ast.ScriptRequirements.RequiredAssemblies).Count)) { $early += , @($ast, '#requires with modules or assemblies') }
+        foreach ($type in @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeDefinitionAst] }, $true))) { $early += , @($type, 'a class or enum') }
+        foreach ($trap in @($blocks | ForEach-Object { $_.Traps } | Where-Object { $_ })) { $early += , @($trap, 'a script-level trap') }
+        if ($ast.ParamBlock) {
+            foreach ($attribute in @($ast.ParamBlock.Attributes) + @($ast.ParamBlock.Parameters | ForEach-Object { $_.Attributes })) {
+                if ($attribute.Find({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockExpressionAst] }, $true)) { $early += , @($attribute, 'an attribute that runs a script block') }
+            }
+            foreach ($parameter in @($ast.ParamBlock.Parameters | Where-Object { $_.DefaultValue -and -not (Test-LanguageGuardConstant $_.DefaultValue) })) { $early += , @($parameter.DefaultValue, 'a parameter default that is not a constant, $PSScriptRoot or an $env: read') }
+        }
+        foreach ($item in $early) { '{0}:{1}: LanguageGuard: {2} runs before FullLanguage.Common.ps1 can refuse Constrained Language.' -f $relative, $item[0].Extent.StartLineNumber, $item[1] }
     }
 }
 
 function Test-LanguageGuardControls {
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('language-guard-check-' + [Guid]::NewGuid().ToString('N'))
-    $guard = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
+    $guard = "`$ErrorActionPreference = 'Stop'`n. (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
     $cases = @(
-        @{ File = 'Guarded.ps1'; Source = "param([string]`$OutputPath)`n`$ErrorActionPreference = 'Stop'`n$guard"; Expected = $null },
-        @{ File = 'GuardFirst.ps1'; Source = "param([string]`$OutputPath)`n$guard`n`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/GuardFirst.ps1:2: LanguageGuard: *' },
-        @{ File = 'Bare.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/Bare.ps1:1: LanguageGuard: *' },
-        @{ File = 'Late.ps1'; Source = "param([string]`$OutputPath)`n[Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)`n$guard"; Expected = 'backend/scripts/Late.ps1:2: LanguageGuard: *' },
-        @{ File = 'Loads.Common.ps1'; Source = $guard; Expected = 'backend/scripts/Loads.Common.ps1:1: LanguageGuard: *' },
-        @{ File = 'Invoke-GovernorSetup.ps1'; Source = "param([string]`$Action)`n`$full = `$true"; Expected = $null },
-        @{ File = 'Invoke-GovernorSetup.ps1'; Source = "param([string]`$Action)`n$guard"; Expected = 'backend/scripts/Invoke-GovernorSetup.ps1:2: LanguageGuard: *' }
+        @{ File = 'backend/scripts/Guarded.ps1'; Source = "param([string]`$OutputPath = '', [string]`$Path = `$env:TEMP, [string]`$Root = `$PSScriptRoot, [int[]]`$Ids = @(1, -2), [switch]`$Force)`n$guard"; Expected = $null },
+        @{ File = 'LeanClientOptimizer.ps1'; Source = "param([string]`$Action = 'ListModules')`n`$ErrorActionPreference = 'Stop'`n. (Join-Path `$PSScriptRoot 'backend\scripts\FullLanguage.Common.ps1')"; Expected = $null },
+        @{ File = 'LeanClientOptimizer.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'LeanClientOptimizer.ps1:1: LanguageGuard: *' },
+        @{ File = 'backend/scripts/Test-Anything.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = $null },
+        @{ File = 'backend/scripts/Bare.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/Bare.ps1:1: LanguageGuard: *' },
+        @{ File = 'backend/scripts/GuardFirst.ps1'; Source = "param([string]`$OutputPath)`n. (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')`n`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/GuardFirst.ps1:2: LanguageGuard: *' },
+        @{ File = 'backend/scripts/Late.ps1'; Source = "param([string]`$OutputPath)`n[Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)`n$guard"; Expected = 'backend/scripts/Late.ps1:2: LanguageGuard: *' },
+        @{ File = 'backend/scripts/Dynamic.ps1'; Source = "[CmdletBinding()]param()`ndynamicparam { [void][IO.Directory]::CreateDirectory('x') }`nend {`n$guard`n}"; Expected = 'backend/scripts/Dynamic.ps1:2: LanguageGuard: dynamicparam *' },
+        @{ File = 'backend/scripts/Module.ps1'; Source = "using module .\Loaded.psm1`n$guard"; Expected = 'backend/scripts/Module.ps1:1: LanguageGuard: using module *' },
+        @{ File = 'backend/scripts/Requires.ps1'; Source = "#requires -Modules Loaded`n$guard"; Expected = 'backend/scripts/Requires.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Class.ps1'; Source = "$guard`nclass Early { static [int] `$Value = 1 }"; Expected = 'backend/scripts/Class.ps1:3: LanguageGuard: a class *' },
+        @{ File = 'backend/scripts/Trap.ps1'; Source = "$guard`ntrap { continue }"; Expected = 'backend/scripts/Trap.ps1:3: LanguageGuard: a script-level trap *' },
+        @{ File = 'backend/scripts/Default.ps1'; Source = "param([string]`$Path = (Join-Path `$env:TEMP 'x'))`n$guard"; Expected = 'backend/scripts/Default.ps1:1: LanguageGuard: a parameter default *' },
+        @{ File = 'backend/scripts/Member.ps1'; Source = "param([string]`$Path = [IO.Path]::GetTempPath())`n$guard"; Expected = 'backend/scripts/Member.ps1:1: LanguageGuard: a parameter default *' },
+        @{ File = 'backend/scripts/Validate.ps1'; Source = "param([ValidateScript({ `$true })][string]`$Path)`n$guard"; Expected = 'backend/scripts/Validate.ps1:1: LanguageGuard: an attribute *' },
+        @{ File = 'backend/scripts/Shared.Common.ps1'; Source = 'function Get-Shared {}'; Expected = 'backend/scripts/Shared.Common.ps1:1: LanguageGuard: an entry script *' },
+        @{ File = 'backend/scripts/Loads.Common.ps1'; Exempt = 'Loads.Common.ps1'; Source = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"; Expected = 'backend/scripts/Loads.Common.ps1:1: LanguageGuard: an exempt file *' },
+        @{ File = 'backend/scripts/Route.ps1'; Exempt = 'Route.ps1'; Source = "param([string]`$Action)`n`$full = `$true"; Expected = $null },
+        @{ File = 'backend/scripts/Route.ps1'; Exempt = 'Route.ps1', 'Gone.Common.ps1'; Source = "`$full = `$true"; Expected = 'tools/validation/language-guard-exempt.txt: LanguageGuard: Gone.Common.ps1 *' }
     )
     try {
         foreach ($case in $cases) {
             [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'backend/scripts'))
-            [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'tools/release'))
-            [IO.File]::WriteAllText((Join-Path $temporary 'tools/release/shipped-scripts.txt'), $case.File + "`n", [Text.UTF8Encoding]::new($false))
-            [IO.File]::WriteAllText((Join-Path $temporary ('backend/scripts/' + $case.File)), $case.Source, [Text.UTF8Encoding]::new($false))
+            [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'tools/validation'))
+            [IO.File]::WriteAllText((Join-Path $temporary $script:LanguageGuardExempt), ((@($case.Exempt) | Where-Object { $_ }) -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $temporary $case.File), $case.Source, [Text.UTF8Encoding]::new($false))
             $observed = @(Get-LanguageGuardFailures -Root $temporary)
             if ($null -eq $case.Expected) {
                 if ($observed.Count) { "Negative control failed: $($case.File) produced $($observed -join '; ')" }
             } elseif (-not @($observed | Where-Object { $_ -like $case.Expected }).Count) {
-                "Negative control failed: $($case.File) did not produce $($case.Expected)"
+                "Negative control failed: $($case.File) did not produce $($case.Expected); got $($observed -join '; ')"
             }
             [IO.Directory]::Delete($temporary, $true)
         }

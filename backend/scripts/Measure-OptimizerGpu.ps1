@@ -6,7 +6,8 @@ param(
     [uint32]$DeviceId=0x7550,
     [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent

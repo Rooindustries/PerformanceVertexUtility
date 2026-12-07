@@ -1,7 +1,6 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-$allowed=@('Invoke-GovernorSetup.ps1')
 $failures=[Collections.Generic.List[string]]::new()
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-language-guard-'+[guid]::NewGuid().ToString('N'))
 function Quote([string]$Text){"'"+$Text.Replace("'","''")+"'"}
@@ -40,26 +39,25 @@ function Invoke-Entry([string]$Path,[string]$Label,[string[]]$Arguments,[bool]$W
 $saved=@{}
 foreach($name in 'TEMP','TMP','LOCALAPPDATA','APPDATA'){$saved[$name]=[Environment]::GetEnvironmentVariable($name)}
 try{
-    $names=@(Get-Content -LiteralPath (Join-Path $root 'tools\release\shipped-scripts.txt')|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '*.ps1' -and $_ -notlike '*.Common.ps1' -and $_ -notin $allowed})
-    $names+=@('Start-ProcessPolicySession','Stop-ProcessPolicySession','Get-ProcessPolicyAuditHistory','Get-ProcessPolicySessionStatus')|ForEach-Object {$_+'.ps1'}
-    $names+=@('Invoke-StutterOptimizationExecutor','Invoke-UninstallCleanupExecution')|ForEach-Object {$_+'.ps1'}
-    if($names.Count -lt 40){throw ('Only '+$names.Count+' shipped entry scripts were found')}
+    $exempt=@(Get-Content -LiteralPath (Join-Path $root 'tools\validation\language-guard-exempt.txt')|ForEach-Object {$_.Trim()}|Where-Object {$_})
+    $paths=@(Get-ChildItem -LiteralPath (Join-Path $root 'backend\scripts') -Filter '*.ps1' -File|Where-Object {$_.Name -notlike 'Test-*.ps1' -and $_.Name -notin $exempt}|ForEach-Object FullName)+@(Join-Path $root 'LeanClientOptimizer.ps1')
+    if($paths.Count -lt 70){throw ('Only '+$paths.Count+' entry scripts were found')}
     $lone=$null
-    foreach($name in $names){
-        $path=Join-Path $root ('backend\scripts\'+$name)
+    foreach($path in $paths){
+        $name=Split-Path $path -Leaf
         $tree=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$null)
         $arguments=@(Get-Arguments $path)
         $outputs=@($false)
-        if(@($tree.ParamBlock.Parameters|Where-Object {$_.Name.VariablePath.UserPath -eq 'OutputPath'}).Count){$outputs+=$true;if(-not $lone){$lone=@{Name=$name;Arguments=$arguments}}}
+        if(@($tree.ParamBlock.Parameters|Where-Object {$_.Name.VariablePath.UserPath -eq 'OutputPath'}).Count){$outputs+=$true;if(-not $lone){$lone=@{Path=$path;Arguments=$arguments}}}
         foreach($withOutput in $outputs){
             Invoke-Entry $path ($name+$(if($withOutput){' with OutputPath'}else{''})+' in Constrained Language') $arguments $withOutput $true 'FULL_LANGUAGE_REQUIRED'
         }
     }
     $folder=Join-Path $work 'without-guard'
     [void][IO.Directory]::CreateDirectory($folder)
-    Copy-Item -LiteralPath (Join-Path $root ('backend\scripts\'+$lone.Name)) -Destination $folder
+    Copy-Item -LiteralPath $lone.Path -Destination $folder
     foreach($constrained in $true,$false){
-        Invoke-Entry (Join-Path $folder $lone.Name) ($lone.Name+' without its guard file in '+$(if($constrained){'Constrained'}else{'Full'})+' Language') $lone.Arguments $true $constrained 'CommandNotFoundException'
+        Invoke-Entry (Join-Path $folder (Split-Path $lone.Path -Leaf)) ((Split-Path $lone.Path -Leaf)+' without its guard file in '+$(if($constrained){'Constrained'}else{'Full'})+' Language') $lone.Arguments $true $constrained 'CommandNotFoundException'
     }
 }finally{
     foreach($key in @($saved.Keys)){[Environment]::SetEnvironmentVariable($key,$saved[$key])}

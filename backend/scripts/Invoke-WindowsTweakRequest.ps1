@@ -3,7 +3,8 @@ param(
     [string]$RequestPath='', [switch]$ConfirmApply, [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,
     [string]$FixturePath='', [switch]$AllowFixtureExecution
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if($FixturePath -and -not $AllowFixtureExecution){throw 'FixturePath requires AllowFixtureExecution.'}
 if(-not $RequestPath){
