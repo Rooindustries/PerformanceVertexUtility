@@ -699,7 +699,7 @@ switch($Action){
         Remove-Watchdog
         if(Test-Path -LiteralPath $hostExe){
             try {foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}}
-            catch {Write-Log ('Timer tasks kept because ownership could not be checked: '+$_.Exception.Message)}
+            catch {Write-Log ('Timer tasks could not be removed: '+$_.Exception.Message);$timerLeft=$true}
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
         foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
@@ -718,6 +718,7 @@ switch($Action){
         $workersLeft=@(Get-Workers).Count
         Write-Log ('Governor tasks left: '+$left+'; governor processes left: '+$(if($script:WorkersKnown){$workersLeft}else{'unknown'}))
         if($left -gt 0){exit 3}
+        if($timerLeft){exit 4}
     }
 }
 exit 0

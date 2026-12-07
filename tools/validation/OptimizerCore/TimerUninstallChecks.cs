@@ -56,7 +56,8 @@ static partial class DataFolderChecks
             var script = (string)generate.Invoke(null, [assembly, launcher, true, timer])!;
             var earlier = (string)typeof(TimerStartupControl).GetMethod("EarlierStartupScript", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [assembly, launcher, true, timer])!;
             check(earlier != script, "The earlier timer script format differs from the current one for an install folder named with a typographic apostrophe");
-            foreach (var scenario in new[] { "exact", "earlier-format", "different-byte", "unprotected-receipt", "different-root", "older-version" })
+            var outcomes = new List<(bool Passed, string Name)>();
+            foreach (var scenario in new[] { "exact", "earlier-format", "different-byte", "unprotected-receipt", "different-root", "older-version", "busy-brief", "busy-held" })
             {
                 var scriptPath = Path.Combine(timer, "startup.ps1");
                 File.WriteAllText(scriptPath, scenario switch { "different-byte" => script + "\n", "earlier-format" => earlier, _ => script }, new UTF8Encoding(false));
@@ -113,14 +114,19 @@ static partial class DataFolderChecks
                     acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.Modify, AccessControlType.Allow));
                     new FileInfo(receiptPath).SetAccessControl(acl);
                 }
-                var messages = H.Has(typeof(TimerStartupControl), "RemoveForInstall") ? (string[])H.Api(typeof(TimerStartupControl), "RemoveForInstall", install)! : Array.Empty<string>();
+                var messages = Array.Empty<string>(); Exception? thrown = null;
+                if (scenario.StartsWith("busy", StringComparison.Ordinal)) thrown = ContendedUninstall(install, Path.Combine(parent, "other install"), scenario == "busy-held", out messages);
+                else messages = H.Has(typeof(TimerStartupControl), "RemoveForInstall") ? (string[])H.Api(typeof(TimerStartupControl), "RemoveForInstall", install)! : Array.Empty<string>();
                 foreach (var message in messages) Console.WriteLine("MEASURE " + scenario + " " + message);
+                Console.WriteLine("MEASURE " + scenario + " thrown=" + thrown?.Message);
                 var remaining = Find();
                 try
                 {
-                    var removes = scenario is "exact" or "earlier-format";
-                    check(removes ? remaining is null : remaining is not null, "Timer uninstall " + scenario + (removes ? " removes the exact protected task" : " keeps the task"));
-                    if (scenario == "older-version") check(messages.Any(message => message.Contains("kept: older-version timer task", StringComparison.Ordinal)), "An older-version timer task is explicitly logged as kept");
+                    var removes = scenario is "exact" or "earlier-format" or "busy-brief";
+                    outcomes.Add((removes ? remaining is null && thrown is null : remaining is not null, "Timer uninstall " + scenario + (removes ? " removes the exact protected task" : " keeps the task")));
+                    if (scenario == "busy-held") outcomes.Add((thrown is IOException { Message: "Another timer startup change is still running. Try again in a moment." } && messages.Length == 0,
+                        "Timer uninstall fails visibly instead of reporting the task as kept when another timer startup change holds its guard past the wait"));
+                    if (scenario == "older-version") outcomes.Add((messages.Any(message => message.Contains("kept: older-version timer task", StringComparison.Ordinal)), "An older-version timer task is explicitly logged as kept"));
                     if (remaining is not null && ((string)GetTaskProperty(remaining, "Xml")! != originalXml || (string)CallTaskMember(remaining, "GetSecurityDescriptor", 7)! != originalSddl)) throw new InvalidOperationException("The timer fixture changed unexpectedly; cleanup refused.");
                 }
                 finally { if (remaining is not null) Marshal.FinalReleaseComObject(remaining); }
@@ -128,6 +134,7 @@ static partial class DataFolderChecks
                 registered = false;
                 File.Delete(receiptPath); File.Delete(scriptPath);
             }
+            foreach (var outcome in outcomes) check(outcome.Passed, outcome.Name);
         }
         catch (Exception error)
         {
@@ -145,6 +152,33 @@ static partial class DataFolderChecks
             H.Delete(parent);
         }
         check(!Directory.Exists(parent) && FindTaskAbsent(name), "Timer uninstall fixtures, private hive and exact task are removed");
+    }
+
+    private static Exception? ContendedUninstall(string install, string other, bool heldPastWait, out string[] messages)
+    {
+        var hook = typeof(TimerStartupControl).GetProperty("GuardHeldForTest", BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("Timer uninstall contention checks require GovernorTestHooks=true.");
+        var wait = typeof(TimerStartupControl).GetField("guardWait", BindingFlags.NonPublic | BindingFlags.Static);
+        var previous = wait?.GetValue(null);
+        using var held = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
+        Directory.CreateDirectory(other);
+        hook.SetValue(null, (Action)(() => { hook.SetValue(null, null); held.Set(); release.Wait(); }));
+        if (heldPastWait) wait?.SetValue(null, TimeSpan.FromSeconds(1));
+        var competing = new Thread(() =>
+        {
+            try { Console.WriteLine("MEASURE competing uninstall " + string.Join("; ", (string[])H.Api(typeof(TimerStartupControl), "RemoveForInstall", other)!)); }
+            catch (Exception error) { Console.WriteLine("MEASURE competing uninstall failed: " + error.Message); }
+        });
+        competing.Start();
+        try
+        {
+            if (!held.Wait(TimeSpan.FromSeconds(60))) throw new TimeoutException("The competing uninstall never took the timer startup guard.");
+            if (!heldPastWait) new Thread(() => { Thread.Sleep(1000); release.Set(); }).Start();
+            messages = (string[])H.Api(typeof(TimerStartupControl), "RemoveForInstall", install)!;
+            return null;
+        }
+        catch (Exception error) when (error is not TimeoutException) { messages = []; return error; }
+        finally { release.Set(); competing.Join(); hook.SetValue(null, null); wait?.SetValue(null, previous); }
     }
 
     private static void WarmTimerUninstallDispatch(object scheduler, object folder, string name, string sid, string parent, ref bool registered)

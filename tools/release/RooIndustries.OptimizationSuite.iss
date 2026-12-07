@@ -347,6 +347,8 @@ begin
     Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then
       SuppressibleMsgBox(SetupFolderRefusal + ' The Governor was not removed; after restoring the setting, run the uninstaller again.', mbError, MB_OK, IDOK)
+    else if Code = 4 then
+      SuppressibleMsgBox('The timer''s sign-in task could not be removed. Restart Windows, then check Task Scheduler for tasks named RooIndustries.Timer and delete them.', mbError, MB_OK, IDOK)
     else if Code <> 0 then
       SuppressibleMsgBox('The Governor could not be removed completely. Restart Windows, then check Task Scheduler for tasks named RooIndustriesOptimizationSuite.ProcessRules and delete them.', mbError, MB_OK, IDOK);
   end;

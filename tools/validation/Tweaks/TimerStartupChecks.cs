@@ -236,48 +236,149 @@ static class TimerStartupChecks
 
     private static void RefreshOrders(string control, WindowsControlStore store, ControlAddress startup, Action<bool, string> check)
     {
-        const string busy = "Another timer startup change is still running. Try again in a moment.";
-        var hook = typeof(TimerStartupControl).GetProperty("RefreshCheckingForTest", BindingFlags.NonPublic | BindingFlags.Static)
+        PropertyInfo Hook(string name) => typeof(TimerStartupControl).GetProperty(name, BindingFlags.NonPublic | BindingFlags.Static)
             ?? throw new InvalidOperationException("Timer startup checks require GovernorTestHooks=true.");
         var script = Path.Combine(control, "startup.ps1"); var receipt = Path.Combine(control, "startup.json");
         byte[] scriptBytes = [], receiptBytes = [];
-        void Enable()
+        var outcomes = new List<(bool Passed, string Name)>();
+        void Fresh()
         {
-            var now = store.Read(startup);
-            if (!now.Value.GetBoolean()) store.Write(now, ControlValues.From(true));
+            try { var now = store.Read(startup); if (now.Value.GetBoolean() || now.LostLease) store.Write(now, ControlValues.From(false)); }
+            catch (Exception)
+            {
+                dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!; scheduler.Connect();
+                try { scheduler.GetFolder(@"\").DeleteTask(TaskName, 0); } catch (COMException) { } catch (FileNotFoundException) { }
+                finally { Marshal.FinalReleaseComObject(scheduler); }
+                File.Delete(script); File.Delete(receipt);
+            }
+            store.Write(store.Read(startup), ControlValues.From(true));
             (scriptBytes, receiptBytes) = (File.ReadAllBytes(script), File.ReadAllBytes(receipt));
         }
-        bool Kept() => File.Exists(script) && File.ReadAllBytes(script).AsSpan().SequenceEqual(scriptBytes) &&
-            File.Exists(receipt) && File.ReadAllBytes(receipt).AsSpan().SequenceEqual(receiptBytes) && store.Read(startup).Value.GetBoolean();
+        byte[] Stale()
+        {
+            var stale = scriptBytes.Concat("# earlier helper\n"u8.ToArray()).ToArray();
+            File.WriteAllBytes(script, stale);
+            OperationFiles.Write(receipt, OperationFiles.Read<TimerStartupReceipt>(receipt) with { ScriptHash = OperationFiles.Hash(stale) });
+            return stale;
+        }
+        bool Same(string path, byte[] bytes) => File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes);
+        bool On() => store.Read(startup).Value.GetBoolean();
+        bool Off() => !store.Read(startup).Value.GetBoolean() && !File.Exists(script) && !File.Exists(receipt);
         string Refresh(out Exception? thrown)
         {
             thrown = null;
             try { return TimerStartupControl.Refresh(startup); }
             catch (Exception error) { thrown = error; return ""; }
         }
-        Enable();
-        Exception? toggle = null;
-        hook.SetValue(null, (Action)(() =>
+        void Order(string name, Func<string> run)
         {
-            hook.SetValue(null, null);
+            string detail;
+            try { detail = run(); }
+            catch (Exception error) { detail = "unexpected " + error; }
+            finally { foreach (var hook in new[] { "RefreshCheckingForTest", "GuardHeldForTest", "ScriptReplacingForTest" }) typeof(TimerStartupControl).GetProperty(hook, BindingFlags.NonPublic | BindingFlags.Static)?.SetValue(null, null); }
+            Console.WriteLine((detail == "" ? "ORDER PASS " : "ORDER FAIL ") + name + (detail == "" ? "" : ": " + detail));
+            outcomes.Add((detail == "", name));
+        }
+
+        Order("A timer startup toggle during the refresh check waits for it, then turns startup off", () =>
+        {
+            Fresh();
+            Exception? toggle = null; Thread? off = null;
+            Hook("RefreshCheckingForTest").SetValue(null, (Action)(() =>
+            {
+                off = new Thread(() =>
+                {
+                    try { store.Write(store.Read(startup), ControlValues.From(false)); }
+                    catch (Exception error) { toggle = error; }
+                });
+                off.Start(); off.Join(TimeSpan.FromSeconds(5));
+            }));
+            var answer = Refresh(out var failure);
+            off?.Join();
+            return answer == "timer startup is current" && failure is null && toggle is null && Off() ? "" : "answer=" + answer + " refresh=" + failure?.Message + " toggle=" + toggle?.Message;
+        });
+
+        Order("A refresh during a timer startup change waits for the change and answers from its result", () =>
+        {
+            Fresh();
+            using var held = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
+            var hook = Hook("GuardHeldForTest");
+            hook.SetValue(null, (Action)(() => { hook.SetValue(null, null); held.Set(); release.Wait(); }));
+            Exception? toggle = null;
             var off = new Thread(() =>
             {
                 try { store.Write(store.Read(startup), ControlValues.From(false)); }
                 catch (Exception error) { toggle = error; }
             });
-            off.Start(); off.Join();
-        }));
-        string answer; Exception? failure;
-        try { answer = Refresh(out failure); }
-        finally { hook.SetValue(null, null); }
-        check(answer == "timer startup is current" && failure is null && toggle is IOException { Message: busy } && Kept(),
-            "A timer startup toggle during the refresh check is refused clearly and the script, receipt and task stay in place" + (failure is null ? "" : ": " + failure.Message));
-        Enable();
-        using (OperationFiles.Lock(Path.Combine(control, "startup"))) answer = Refresh(out failure);
-        check(answer == "" && failure is IOException { Message: busy } && Kept(),
-            "A refresh during a timer startup change is refused clearly and leaves the script, receipt and task in place" + (failure is null ? ": " + answer : ""));
-        var last = store.Read(startup);
-        if (last.Value.GetBoolean()) store.Write(last, ControlValues.From(false));
+            off.Start();
+            string answer = ""; Exception? failure = null;
+            try
+            {
+                if (!held.Wait(TimeSpan.FromSeconds(60))) return "the toggle never took the startup guard";
+                var refresh = new Thread(() => answer = Refresh(out failure));
+                refresh.Start();
+                Thread.Sleep(1000);
+                release.Set();
+                refresh.Join();
+            }
+            finally { release.Set(); off.Join(); }
+            return answer == "timer startup is off" && failure is null && toggle is null && Off() ? "" : "answer=" + answer + " refresh=" + failure?.Message + " toggle=" + toggle?.Message;
+        });
+
+        Order("A stale script is rewritten while a product read holds it open, and the read keeps the complete earlier script", () =>
+        {
+            Fresh();
+            var stale = Stale();
+            var open = typeof(OperationFiles).GetMethod("OpenShared", BindingFlags.NonPublic | BindingFlags.Static)!;
+            string answer; Exception? failure; byte[] read;
+            using (var reader = (FileStream)open.Invoke(null, [script, null])!)
+            {
+                answer = Refresh(out failure);
+                read = new byte[reader.Length]; reader.ReadExactly(read);
+            }
+            return answer.StartsWith("refreshed:", StringComparison.Ordinal) && failure is null && read.AsSpan().SequenceEqual(stale) && Same(script, scriptBytes) && On()
+                ? "" : "answer=" + answer + " refresh=" + failure?.Message + " readerKeptEarlier=" + read.AsSpan().SequenceEqual(stale);
+        });
+
+        Order("A sign-in action launched during a script rewrite reads the complete earlier script and does not stop the rewrite", () =>
+        {
+            Fresh();
+            var stale = Stale();
+            byte[]? launched = null; Exception? launchFailure = null; Thread? closing = null;
+            var hook = Hook("ScriptReplacingForTest");
+            hook.SetValue(null, (Action)(() =>
+            {
+                hook.SetValue(null, null);
+                try
+                {
+                    var action = new FileStream(script, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    launched = new byte[action.Length]; action.ReadExactly(launched);
+                    closing = new Thread(() => { Thread.Sleep(1000); action.Dispose(); });
+                    closing.Start();
+                }
+                catch (Exception error) { launchFailure = error; }
+            }));
+            var answer = Refresh(out var failure);
+            closing?.Join();
+            return answer.StartsWith("refreshed:", StringComparison.Ordinal) && failure is null && launched is not null && launched.AsSpan().SequenceEqual(stale) && Same(script, scriptBytes) && On()
+                ? "" : "answer=" + answer + " refresh=" + failure?.Message + " launch=" + (launchFailure?.Message ?? (launched is null ? "not reached" : "read " + launched.Length + " bytes"));
+        });
+
+        Order("A receipt removed after the guarded read leaves the refresh answering from the receipt it validated", () =>
+        {
+            Fresh();
+            Hook("RefreshCheckingForTest").SetValue(null, (Action)(() => File.Delete(receipt)));
+            var answer = Refresh(out var failure);
+            File.WriteAllBytes(receipt, receiptBytes);
+            return answer == "timer startup is current" && failure is null && Same(script, scriptBytes) && On() ? "" : "answer=" + answer + " refresh=" + failure?.Message;
+        });
+
+        try
+        {
+            var last = store.Read(startup);
+            if (last.Value.GetBoolean() || last.LostLease) store.Write(last, ControlValues.From(false));
+        }
+        finally { foreach (var outcome in outcomes) check(outcome.Passed, outcome.Name); }
     }
 
     private static void TraceStartupScript(string control)
