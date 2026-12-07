@@ -505,3 +505,37 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
     Assert ((@($result.reasons) -join ',') -ceq (@($read.reasons) -join ',')) 'The PowerShell writer and the app use the same list of reason codes'
     Assert ((@($result.mapped|ForEach-Object {[string]$_.exception+' '+$_.win32Error}) -join ',') -ceq 'OperationCanceledException ,Win32Exception 10061') 'A failure type the list does not name is logged as its nearest listed type'
 }
+
+function Test-ScenarioClaimsLogRotationKeepsPrevious {
+    Initialize-ClaimsRedirect
+    $logs=Join-Path $script:claimsRules 'logs'
+    [IO.Directory]::CreateDirectory($logs)|Out-Null
+    $log=Join-Path $logs 'governor.log'
+    $kind='Skipped damaged saved rules while checking which process settings the governor manages: '
+    $seeded=('2026-12-07T10:00:00.0000000Z '+$kind+'{"rules":9,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'+"`r`n")*2400
+    $previous='2026-12-07T09:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":1,"discardedWorkerState":false}'+"`r`n"
+    [IO.File]::WriteAllText($log,$seeded)
+    [IO.File]::WriteAllText($log+'.1',$previous)
+    $body=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=[int]$rules;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})
+[IO.File]::WriteAllText($resultPath,'{}')
+'@
+    $written={param($Rules) $kind+'{"rules":'+$Rules+',"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'}
+    $report=[IO.FileStream]::new($log+'.1','Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $other=[IO.FileStream]::new($log,'Open','Read','ReadWrite')
+    try {Invoke-ClaimsChild $body @{rules='2'}|Out-Null} finally {$report.Dispose();$other.Dispose()}
+    $kept=[IO.File]::Exists($log+'.1') -and [IO.File]::ReadAllText($log+'.1') -ceq $previous
+    $active=[IO.File]::ReadAllText($log)
+    $lines=@([IO.File]::ReadAllLines($log))
+    Note 'rotationBlocked' ([ordered]@{rotatedKept=$kept;activeLines=$lines.Count;last=$lines[-1]})
+    Assert $kept 'A rotation that cannot finish while a report reads the previous governor log keeps the previous log whole'
+    Assert ($active.StartsWith($seeded) -and $lines.Count -eq 2401 -and $lines[-1].Substring(29) -ceq (& $written 2)) 'The active governor log keeps every record when its rotation cannot finish, the new one included'
+    Invoke-ClaimsChild $body @{rules='3'}|Out-Null
+    $rotated=@([IO.File]::ReadAllLines($log+'.1'))
+    $lines=@([IO.File]::ReadAllLines($log))
+    Assert ([IO.File]::ReadAllText($log+'.1').StartsWith($seeded) -and $rotated.Count -eq 2401 -and $rotated[-1].Substring(29) -ceq (& $written 2) -and $lines.Count -eq 1 -and $lines[0].Substring(29) -ceq (& $written 3)) 'The next write rotates the governor log once nothing holds it, and no record is lost'
+    $writer=[IO.FileStream]::new($log,'Open','ReadWrite',([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+    try {$read=try {Core 'governor-log-read' @{} $script:claimsRules} catch {$null}} finally {$writer.Dispose()}
+    Assert ($read -and @($read.records).Count -eq 2402 -and $read.leftOut -eq 0) 'The test log reader reads both governor logs while a writer holds the active log'
+}
