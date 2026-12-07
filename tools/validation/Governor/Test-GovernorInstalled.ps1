@@ -18,6 +18,7 @@ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($manifest.protocol -cne 'roo-industries-source-snapshot/v2' -or $manifest.machine -ine $env:COMPUTERNAME -or $manifest.sid -cne $sid -or $manifest.frameId -cne $FixtureId){throw 'Source fixture scope differs'}
 foreach($file in $manifest.files.PSObject.Properties){$path=[IO.Path]::GetFullPath((Join-Path $Source $file.Name));if(-not$path.StartsWith($Source+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Source traversal'};Assert-GiProtected ([IO.Path]::GetDirectoryName($path));if((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint -or (Get-FileHash -LiteralPath $path).Hash -ine $file.Value){throw ('Staged source changed: '+$file.Name)}}
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $Source 'tools\validation\Shared\SharedRead.Common.ps1')
 function Get-GiDirectoryId([string]$Path){$handle=[RooIndustriesValidationOwnership.Native]::CreateFile($Path,0,7,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero);try{if($handle.IsInvalid){throw 'Cannot identify fixture folder'};[RooIndustriesValidationOwnership.Native]::FileId($handle)}finally{$handle.Dispose()}}
 $runRoot=Split-Path $Source -Parent
 if((Split-Path $Work -Parent) -ine $runRoot -or (Split-Path $Work -Leaf) -cne ('gi-'+$FixtureId)){throw 'GI work must be this source frame GUID child'}
@@ -223,9 +224,9 @@ function Describe-State {
     $result.hostRunning=$status.hostRunning;$result.stateStatus=$status.state.status;$result.hostPid=$status.state.host.processId;$result.hostIdentity=$status.state.host
     $result.instances=@($status.state.instances|ForEach-Object {[ordered]@{pid=$_.process.processId;status=$_.status;journal=$_.journalPath}})
     Mark 'instances'
-    $result.ruleFiles=@(if(Test-Path -LiteralPath (Join-Path $policyRoot 'rules')){Get-ChildItem -LiteralPath (Join-Path $policyRoot 'rules') -Filter *.json|ForEach-Object {[ordered]@{name=$_.Name;sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}}})
+    $result.ruleFiles=@(if(Test-Path -LiteralPath (Join-Path $policyRoot 'rules')){Get-ChildItem -LiteralPath (Join-Path $policyRoot 'rules') -Filter *.json|ForEach-Object {[ordered]@{name=$_.Name;sha256=$(try{$stream=Open-SharedRead $_.FullName;(Get-FileHash -InputStream $stream).Hash}finally{$stream.Dispose()})}}})
     Mark 'rules'
-    $result.governorJson=if(Test-Path -LiteralPath (Join-Path $policyRoot 'governor.json')){[IO.File]::ReadAllText((Join-Path $policyRoot 'governor.json'))}else{$null}
+    $result.governorJson=if(Test-Path -LiteralPath (Join-Path $policyRoot 'governor.json')){Read-SharedText (Join-Path $policyRoot 'governor.json')}else{$null}
     $acl=if(Test-Path -LiteralPath $policyRoot){Get-Acl -LiteralPath $policyRoot}else{$null}
     $result.rootOwner=if($acl){$acl.Owner}else{$null};$result.rootProtected=if($acl){$acl.AreAccessRulesProtected}else{$null}
     $result.rootAccess=if($acl){@($acl.Access|ForEach-Object {''+$_.IdentityReference+':'+$_.FileSystemRights+':'+$_.AccessControlType+':'+$_.IsInherited})}else{$null}

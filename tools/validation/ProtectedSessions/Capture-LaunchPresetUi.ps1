@@ -87,7 +87,7 @@ function ClaimReviews{
   if(@(Get-HarnessEntries|Where-Object {$_.kind -eq 'folder' -and $_.identity.path -ieq $folder.FullName}).Count){continue}
   $preview=Join-Path $folder.FullName 'preview.json'
   if(-not(Test-Path -LiteralPath $preview -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $folder.FullName 'session'))){continue}
-  $plan=[IO.File]::ReadAllText($preview)|ConvertFrom-Json
+  $plan=Read-SharedText $preview|ConvertFrom-Json
   if($plan.launcher.processId -eq $launcher.Identity.pid -and $plan.gamePath -ieq $gamePath){Add-HarnessEntry 'folder' (Get-HarnessFolderIdentity $folder.FullName) 'game-session-review' 'invocation'|Out-Null;$evidence.claimedReviews++}
  }
 }

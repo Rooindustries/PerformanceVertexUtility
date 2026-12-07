@@ -71,7 +71,7 @@ sealed class FixtureScope
                             if(route=="native" && (!field.TryGetProperty("journalPath",out var requiredJournal) || requiredJournal.ValueKind!=JsonValueKind.String || string.IsNullOrWhiteSpace(requiredJournal.GetString())))throw new InvalidDataException("Fixture native control lacks its recovery journal.");
                             if(field.TryGetProperty("journalPath",out var journalPath) && journalPath.ValueKind!=JsonValueKind.Null){
                                 var journal=Path.GetFullPath(journalPath.GetString()!);if(!journal.StartsWith(Root.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Fixture recovery journal is outside its root.");
-                                using var saved=JsonDocument.Parse(File.ReadAllText(journal));if(saved.RootElement.GetProperty("status").GetString() is not ("restored" or "expired"))throw new InvalidOperationException("Fixture has unfinished native journal: "+journal);
+                                using var saved=JsonDocument.Parse(OperationFiles.ReadAllText(journal));if(saved.RootElement.GetProperty("status").GetString() is not ("restored" or "expired"))throw new InvalidOperationException("Fixture has unfinished native journal: "+journal);
                                 identity.Verify(saved.RootElement.GetProperty("preview").GetProperty("identity").Deserialize<RunningProcess>(OperationFiles.Json)??throw new InvalidDataException("Fixture journal identity is invalid."));
                             }
                         }

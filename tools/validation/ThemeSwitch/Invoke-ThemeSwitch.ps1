@@ -98,7 +98,7 @@ function ProcessState{Nav 'Games';[ordered]@{status=Text 'ProcessStatus';review=
 function Priority{[string](Get-Process -Id $fixture.Identity.pid).PriorityClass}
 function Same($before,$after){($before|ConvertTo-Json -Depth 5 -Compress) -ceq ($after|ConvertTo-Json -Depth 5 -Compress)}
 function AccentKeys([string]$label,[string]$when,[string]$theme){
- $lines=@(if([IO.File]::Exists((Get-HarnessLongPath $keysFile))){(Read-HarnessText $keysFile) -split "`r?`n" -ne ''})
+ $path=Get-HarnessLongPath $keysFile;$lines=@(if([IO.File]::Exists($path)){Read-SharedLines $path})
  $last=if($lines.Count -gt $script:keysSeen){$lines[-1] -split "`t"}else{@('none','none','')};$script:keysSeen=$lines.Count
  $found=@($last[2] -split ','|Where-Object {$_ -like 'SystemAccentColor*'}|Sort-Object);$want=@($(if($theme -eq 'black-gold'){$goldKeys})|Sort-Object)
  Check $label ($last[0] -eq $when -and $last[1] -eq $theme -and ($found -join ',') -ceq ($want -join ',')) @{when=$last[0];theme=$last[1];accentKeys=$found}
@@ -152,7 +152,7 @@ function CleanOperations{
  $mine=[Collections.Generic.List[string]]::new()
  foreach($entry in @([IO.Directory]::GetFileSystemEntries($folder))){
   $name=[IO.Path]::GetFileName($entry);if($name -in $operationsBefore -or $name -eq 'process-active.txt'){continue}
-  $preview=[IO.Path]::Combine($entry,'preview.json');$plan=if([IO.File]::Exists($preview)){[IO.File]::ReadAllText($preview)|ConvertFrom-Json}
+  $preview=[IO.Path]::Combine($entry,'preview.json');$plan=if([IO.File]::Exists($preview)){Read-SharedText $preview|ConvertFrom-Json}
   $owned=if($name -match '^process-[0-9a-f]{32}$'){$plan -and $fixture -and $fixture.process.HasExited -and [string]$plan.identity.executablePath -and [IO.Path]::GetFullPath([string]$plan.identity.executablePath) -ieq [IO.Path]::GetFullPath($fixturePath)}
    elseif($name -match '^removal-[0-9a-f]{32}$'){$plan -and $plan.actionId -eq 'apps.bulkUninstall.preview' -and $plan.dryRun -eq $true -and -not[IO.File]::Exists([IO.Path]::Combine($entry,'journal.json'))}
    else{$false}
@@ -160,7 +160,7 @@ function CleanOperations{
   [IO.Directory]::Delete($entry,$true);$report.removed.Add($name);$mine.Add((Join-Path $operations $name)+'\')
  }
  $pointer=Get-HarnessLongPath (Join-Path $operations 'process-active.txt')
- $target=if([IO.File]::Exists($pointer)){[IO.File]::ReadAllText($pointer).Trim()}
+ $target=if([IO.File]::Exists($pointer)){(Read-SharedText $pointer).Trim()}
  $ours=$target -and @($mine|Where-Object {$target.StartsWith($_,[StringComparison]::OrdinalIgnoreCase)}).Count
  if($pointerBytes -and ($ours -or $null -eq $target)){[IO.File]::WriteAllBytes($pointer,$pointerBytes);$report.pointer='restored'}
  elseif($ours){[IO.File]::Delete($pointer);$report.pointer='removed'}
@@ -171,9 +171,9 @@ function CleanOperations{
 try{
  $root=Get-RooIndustriesLocalDataRoot
  if(-not[IO.Directory]::Exists((Get-HarnessLongPath $root))){throw 'This PC has no app data folder; open the installed app once before running this check.'}
- $settingsPath=Join-Path $root 'settings.json';if([IO.File]::Exists((Get-HarnessLongPath $settingsPath))){$settingsBytes=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))}
+ $settingsPath=Join-Path $root 'settings.json';if([IO.File]::Exists((Get-HarnessLongPath $settingsPath))){$settingsBytes=Read-HarnessBytes $settingsPath}
  $operations=Join-Path $root 'operations';$folder=Get-HarnessLongPath $operations;$pointer=Get-HarnessLongPath (Join-Path $operations 'process-active.txt')
- if([IO.File]::Exists($pointer)){$pointerBytes=[IO.File]::ReadAllBytes($pointer)}
+ if([IO.File]::Exists($pointer)){$pointerBytes=Read-SharedBytes $pointer}
  $operationsBefore=@(if([IO.Directory]::Exists($folder)){[IO.Directory]::GetFileSystemEntries($folder)|ForEach-Object {[IO.Path]::GetFileName($_)}})
  Initialize-HarnessBuildFolders $Source
  $helper=Join-Path $Source 'backend\bin\optimizer';New-HarnessDirectory $helper 'theme-helper-build'|Out-Null
@@ -218,7 +218,7 @@ try{
   $next=if($i+1 -lt $themes.Count){$themes[$i+1]}else{$theme}
   if((Alive) -and $next.id -ne $theme.id){try{Theme $next.name}catch{}}
   Close
-  $saved=([IO.File]::ReadAllText((Get-HarnessLongPath $settingsPath))|ConvertFrom-Json).themeId
+  $saved=(Read-HarnessText $settingsPath|ConvertFrom-Json).themeId
   Check ('The chosen theme is saved'+$where) ($saved -eq $next.id) $saved
   if($saved -ne $next.id){SaveTheme $next.id}
  }

@@ -114,7 +114,7 @@ try {
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
     Set-Acl -LiteralPath $OutDir -AclObject $acl
     . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
-    . (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
+    . (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Xml.Linq
     Add-Type @'
 using System;
@@ -365,7 +365,7 @@ public static class SecondAccountNative {
     }
     function Capture-TimerWorker([string]$Name, [DateTime]$StartedAfter, [string]$LaunchKind) {
         $sessionPath = if ($LaunchKind -ceq 'worker') { Join-Path $script:ControlRoot 'session.json' } else { Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json' }
-        $session = Read-RooIndustriesSharedText $sessionPath | ConvertFrom-Json
+        $session = Read-SharedText $sessionPath | ConvertFrom-Json
         if (-not $session.acquired -or $session.released -or $null -ne $session.error -or
             $null -eq $session.acquireStatus -or $session.acquireStatus -lt 0 -or
             $session.launch.owner.userSid -cne $script:AccountSid -or $session.launch.owner.machine -ine $env:COMPUTERNAME -or
@@ -389,7 +389,7 @@ public static class SecondAccountNative {
         Save-Json ($Name + '-worker.json') ([ordered]@{identity=$owned.Identity;sid=$script:AccountSid;parentPid=$row.ParentProcessId;commandLine=$row.CommandLine;session=$session})
         if ($LaunchKind -ceq 'autostart') {
             $launchPath = Join-Path (Split-Path $sessionPath -Parent) 'launch.json'
-            $launch = Read-RooIndustriesSharedText $launchPath | ConvertFrom-Json
+            $launch = Read-SharedText $launchPath | ConvertFrom-Json
             if ($args[2] -ine $launchPath -or $session.executable -ine $hostExe -or
                 $launch.owner.userSid -cne $script:AccountSid -or $launch.owner.machine -ine $env:COMPUTERNAME -or
                 $launch.root -ine $script:ControlRoot -or $launch.assemblyPath -ine (Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll') -or
@@ -753,7 +753,7 @@ public static class SecondAccountNative {
                 if ($script:ControlRoot) {
                     foreach ($sessionPath in @((Join-Path $script:ControlRoot 'session.json'), (Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json'))) {
                         if (-not (Test-Path -LiteralPath $sessionPath)) { continue }
-                        $session = Read-RooIndustriesSharedText $sessionPath | ConvertFrom-Json
+                        $session = Read-SharedText $sessionPath | ConvertFrom-Json
                         $known = @($script:Processes | Where-Object {
                             $_.Identity.pid -eq $session.processId -and $_.Identity.creationTimeFileTimeUtc -ceq [string]$session.creationTime
                         })
@@ -768,7 +768,7 @@ public static class SecondAccountNative {
         foreach ($path in @(Get-ChildItem -LiteralPath $OutDir -File -Filter 'old-*.host-process.json' -ErrorAction SilentlyContinue)) {
             try {
                 if (Test-Path -LiteralPath ($path.FullName -replace '\.host-process\.json$', '.exit')) { continue }
-                $identity = Read-RooIndustriesSharedText $path.FullName | ConvertFrom-Json
+                $identity = Read-SharedText $path.FullName | ConvertFrom-Json
                 Stop-OwnedProcessIdentity $identity
             } catch { Check $false 'an exact old Host invocation could not be stopped safely' $_.Exception.Message }
         }

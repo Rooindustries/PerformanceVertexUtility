@@ -377,6 +377,7 @@ function Test-ScenarioClaimsOwnershipLogCauses {
     Initialize-ClaimsRedirect
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+. (Join-Path $scriptsRoot '..\..\tools\validation\Shared\SharedRead.Common.ps1')
 $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
 $rules=Join-Path $root 'rules'
 $hostPath=Join-Path $root 'host.json'
@@ -391,7 +392,7 @@ function Step([string[]]$Hold,[bool]$Deny=$false){
     $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::MinValue
     $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::MinValue
     $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
-    $before=if(Test-Path -LiteralPath $log){@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '').Count}else{0}
+    $before=if(Test-Path -LiteralPath $log){@(Read-SharedLines $log).Count}else{0}
     $streams=@($Hold|ForEach-Object {[IO.File]::Open($_,'Open','Read','None')})
     $folder=[IO.DirectoryInfo]::new($rules)
     $denial=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'ListDirectory','Deny')
@@ -402,7 +403,7 @@ function Step([string[]]$Hold,[bool]$Deny=$false){
         foreach($stream in $streams){$stream.Dispose()}
         if($Deny){[void]$acl.RemoveAccessRule($denial);$folder.SetAccessControl($acl)}
     }
-    return @((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '').Count-$before
+    return @(Read-SharedLines $log).Count-$before
 }
 $counts=@()
 $counts+=Step @($locked)
@@ -493,7 +494,7 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
         } finally {[IO.File]::Delete($pause)}
         $result=Wait-ClaimsChild $child
         $read=Core 'governor-log-read' @{} $script:claimsRules
-        $lines=@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '')
+        $lines=@(Read-SharedLines $log)
         Note ('twoWriters'+$first) ([ordered]@{log=$lines;rotatedBytes=([IO.FileInfo]::new($log+'.1')).Length;appWaited=(Test-Path -LiteralPath $busy);mapped=$result.mapped})
         Assert ((Read-RooIndustriesSharedText ($log+'.1')) -ceq $seeded) ('With the '+$first+' writer first, two writers meeting a full log rotate it once and the previous log is kept whole')
         $kinds=@($lines|ForEach-Object {$_.Substring(29)}|Sort-Object)
@@ -527,13 +528,13 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
     try {Invoke-ClaimsChild $body @{rules='2'}|Out-Null} finally {$report.Dispose();$other.Dispose()}
     $kept=[IO.File]::Exists($log+'.1') -and (Read-RooIndustriesSharedText ($log+'.1')) -ceq $previous
     $active=Read-RooIndustriesSharedText $log
-    $lines=@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '')
+    $lines=@(Read-SharedLines $log)
     Note 'rotationBlocked' ([ordered]@{rotatedKept=$kept;activeLines=$lines.Count;last=$lines[-1]})
     Assert $kept 'A rotation that cannot finish while a report reads the previous governor log keeps the previous log whole'
     Assert ($active.StartsWith($seeded) -and $lines.Count -eq 2401 -and $lines[-1].Substring(29) -ceq (& $written 2)) 'The active governor log keeps every record when its rotation cannot finish, the new one included'
     Invoke-ClaimsChild $body @{rules='3'}|Out-Null
-    $rotated=@((Read-RooIndustriesSharedText ($log+'.1')) -split "`r?`n" -ne '')
-    $lines=@((Read-RooIndustriesSharedText $log) -split "`r?`n" -ne '')
+    $rotated=@(Read-SharedLines ($log+'.1'))
+    $lines=@(Read-SharedLines $log)
     Assert ((Read-RooIndustriesSharedText ($log+'.1')).StartsWith($seeded) -and $rotated.Count -eq 2401 -and $rotated[-1].Substring(29) -ceq (& $written 2) -and $lines.Count -eq 1 -and $lines[0].Substring(29) -ceq (& $written 3)) 'The next write rotates the governor log once nothing holds it, and no record is lost'
     $writer=[IO.FileStream]::new($log,'Open','ReadWrite',([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
     try {$read=try {Core 'governor-log-read' @{} $script:claimsRules} catch {$null}} finally {$writer.Dispose()}

@@ -4,7 +4,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
-. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
 $script:AppReceipt = $null
 $script:SecondaryAppReceipts = [Collections.Generic.List[object]]::new()
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
@@ -105,7 +105,7 @@ function App-Log {
     $candidate = Join-Path $root ($folder + '\logs\app.log')
     if (Test-Path $candidate) { return $candidate }
 }
-function Hook-Count { $log = App-Log; if ($log) { @((Read-RooIndustriesSharedText $log) -split "`r?`n" | Select-String '\[test\] test hooks enabled').Count } else { 0 } }
+function Hook-Count { $log = App-Log; if ($log) { @(Read-SharedLines $log ([Text.Encoding]::Default) | Select-String '\[test\] test hooks enabled').Count } else { 0 } }
 function Tweaks-Settled([double]$seconds) {
     WaitFor { $r = ById 'WindowsTweaksRefresh'; $s = ById 'WindowsTweaksStatus'; if ($r -and $r.Current.IsEnabled -and $s -and $s.Current.Name -notmatch '^Loading|checking Windows features') { $s.Current.Name } } $seconds 'Windows tweaks settled'
 }

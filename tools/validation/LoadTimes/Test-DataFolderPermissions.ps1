@@ -57,6 +57,7 @@ try {
     $inner = Join-Path $env:TEMP 'roo-industries-standard-token.ps1'
     $targets = ($paths.Keys | ForEach-Object { "'" + $_ + "'='" + $paths[$_].Replace("'", "''") + "'" }) -join ';'
     $log = (Join-Path $paths['logs'] 'app.log').Replace("'", "''")
+    $sharedRead = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')).Replace("'", "''")
     @"
 `$ErrorActionPreference='Stop'
 `$out=[ordered]@{groups=@(whoami /groups | Select-String 'S-1-5-32-544' | ForEach-Object { [string]`$_ })}
@@ -66,7 +67,7 @@ foreach(`$key in `$targets.Keys){
   try { Set-Content -LiteralPath `$file -Value 'standard token probe' -ErrorAction Stop; `$out[`$key]='WROTE '+`$file } catch { `$out[`$key]='DENIED '+`$_.Exception.Message }
   try { `$out[`$key+'List']='LISTED '+@(Get-ChildItem -LiteralPath `$targets[`$key] -Force -ErrorAction Stop).Count } catch { `$out[`$key+'List']='LIST FAILED '+`$_.Exception.Message }
 }
-try { `$out['logRead']='READ '+@(Get-Content -LiteralPath '$log' -TotalCount 1 -ErrorAction Stop).Count } catch { `$out['logRead']='FAILED '+`$_.Exception.Message }
+try { . '$sharedRead'; `$out['logRead']='READ '+@(Read-SharedLines '$log' ([Text.Encoding]::Default) | Select-Object -First 1).Count } catch { `$out['logRead']='FAILED '+`$_.Exception.Message }
 `$out | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '$results' -Encoding UTF8
 "@ | Set-Content -LiteralPath $inner -Encoding UTF8
     & runas.exe /trustlevel:0x20000 ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $inner + '"')

@@ -6,7 +6,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
-. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
 $script:AppReceipt = $null
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 $ProgressPreference = 'SilentlyContinue'
@@ -131,7 +131,7 @@ function Data-Root {
     if ((Test-Path -LiteralPath $legacy -PathType Container) -and -not ($markers -and $null -ne $markers.GetValue($current.ToUpperInvariant()) -and $null -eq $markers.GetValue($legacy.ToUpperInvariant()))) { $legacy } else { $current }
 }
 function Log-Since($before) { $all = @(Log-Lines); if($before.Count -eq 0){return $all}; $last=[Array]::LastIndexOf([object[]]$all,[object]$before[-1]); if($last -lt 0){throw 'The app log rotated or changed; this check cannot establish its log boundary.'}; @($all | Select-Object -Skip ($last+1)) }
-function Log-Lines { $path = Join-Path (Data-Root) 'logs\app.log'; if (Test-Path -LiteralPath $path) { @((Read-RooIndustriesSharedText $path) -split "`r?`n" -ne '') } else { @() } }
+function Log-Lines { $path = Join-Path (Data-Root) 'logs\app.log'; if (Test-Path -LiteralPath $path) { @(Read-SharedLines $path) } else { @() } }
 function Flush-Starts {
     foreach ($e in @(Get-Event -SourceIdentifier RooIndustriesHelperStartWatch -ErrorAction SilentlyContinue)) {
         $n = $e.SourceEventArgs.NewEvent

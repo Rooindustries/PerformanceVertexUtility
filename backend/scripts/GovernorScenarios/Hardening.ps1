@@ -165,7 +165,7 @@ function Test-ScenarioHostStateUnknownStatus {
     $status=Core 'policy-status'
     $after=(Read-RooIndustriesOperationJson $statePath).data
     $kept=@($after.instances|Where-Object {$_.process.processId -eq $b.Id})
-    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
+    $text=if(Test-Path -LiteralPath $log){Read-RooIndustriesSharedText $log}else{''}
     Note 'unknownStatus' ([ordered]@{running=$status.hostRunning;records=@($after.instances).Count;recordStatus=$(if($kept.Count -gt 0){$kept[0].status});priority=(Read-Field $b 'cpuPriority');log=$text})
     Assert ($status.hostRunning -ne $true) 'The governor does not start while a saved record has an unknown status'
     Assert ((Read-Field $b 'cpuPriority') -eq 'Idle') 'The app named by the unknown record is not enforced'

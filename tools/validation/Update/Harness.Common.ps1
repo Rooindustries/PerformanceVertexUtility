@@ -86,11 +86,11 @@ function Get-HarnessTree([string]$Root,[switch]$FilesOnly,[ValidateRange(1,21474
   }
  }
 }
-function Open-HarnessSharedRead([string]$Path){[IO.FileStream]::new((Get-HarnessLongPath $Path),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite, Delete')}
-function Read-HarnessText([string]$Path){$reader=[IO.StreamReader]::new((Open-HarnessSharedRead $Path),[Text.Encoding]::UTF8);try{$reader.ReadToEnd()}finally{$reader.Dispose()}}
-function Read-HarnessBytes([string]$Path){$stream=Open-HarnessSharedRead $Path;try{$copy=[IO.MemoryStream]::new();$stream.CopyTo($copy);return ,$copy.ToArray()}finally{$stream.Dispose()}}
+. (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
+function Read-HarnessText([string]$Path){Read-SharedText (Get-HarnessLongPath $Path)}
+function Read-HarnessBytes([string]$Path){Read-SharedBytes (Get-HarnessLongPath $Path)}
 function Get-HarnessFileSha256([string]$Path){
- $stream=Open-HarnessSharedRead $Path;$sha=[Security.Cryptography.SHA256]::Create()
+ $stream=Open-SharedRead (Get-HarnessLongPath $Path);$sha=[Security.Cryptography.SHA256]::Create()
  try{return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}finally{$sha.Dispose();$stream.Dispose()}
 }
 function Test-HarnessVisiblePath($Item,[string]$Root){

@@ -38,6 +38,7 @@ $backend=Split-Path $App -Parent
 while($backend -and -not(Test-Path -LiteralPath (Join-Path $backend 'backend\scripts\BrandCompatibility.Common.ps1'))){$backend=Split-Path $backend -Parent}
 if(-not $backend){throw 'The app''s backend scripts were not found above the app.'}
 . (Join-Path $backend 'backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
 $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $savedPath=Join-Path $OutRoot 'saved.json'
@@ -99,7 +100,7 @@ function Open-AppWindow{
 }
 function SignInStart{@(Get-ScheduledTask -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -and $_.Description -ieq ('Performance Vertex Utility saved launch settings | '+$owner+' | '+$operations)})}
 function Profiles{@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations,'launch-profile-*')})}
-function State([string]$Root){$file=Join-Path $Root 'state.json';if([IO.File]::Exists($file)){Read-RooIndustriesSharedText $file|ConvertFrom-Json}}
+function State([string]$Root){$file=Join-Path $Root 'state.json';if([IO.File]::Exists($file)){Read-SharedText $file|ConvertFrom-Json}}
 $status='fail'
 try{
  if($Phase -eq 'Save'){
@@ -135,7 +136,7 @@ try{
   Shot 'saved'
   $profile=@(Profiles)
   Expect 'saved' ($profile.Count -eq 1) 'one set of saved launch settings'
-  $preview=[IO.File]::ReadAllText((Join-Path $profile[0] 'reviewed-preview.json'))|ConvertFrom-Json
+  $preview=Read-SharedText (Join-Path $profile[0] 'reviewed-preview.json')|ConvertFrom-Json
   $evidence.controls=$preview.controls
   $task=@(SignInStart)
   Expect 'saved' ($task.Count -eq 1 -and "$($task[0].Actions[0].Arguments)".Contains($App+'?--saved-settings')) 'Save adds the sign-in start for this app'
@@ -171,7 +172,7 @@ try{
   if($null -ne $wanted.priorityBoost){Expect 'game' ($seen.boost -eq [bool]$wanted.priorityBoost) ('the game''s priority boost is '+$wanted.priorityBoost)}
   $window=$null;Shot 'game-running'
   $session=Join-Path $state.sessionRoot 'session.json'
-  if([IO.File]::Exists($session)){$evidence.sessionStatus=([IO.File]::ReadAllText($session)|ConvertFrom-Json).status}
+  if([IO.File]::Exists($session)){$evidence.sessionStatus=(Read-SharedText $session|ConvertFrom-Json).status}
  }
  if($Phase -eq 'TurnOff'){
   $before=@(AppProcesses|ForEach-Object {$_.Id})

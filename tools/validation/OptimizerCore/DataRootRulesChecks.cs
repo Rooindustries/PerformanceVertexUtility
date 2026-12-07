@@ -254,7 +254,7 @@ static partial class DataFolderChecks
             check(gone, "The worker has ended");
 
             Directory.CreateDirectory(victim);
-            File.WriteAllText(Path.Combine(victim, "session.json"), File.ReadAllText(Path.Combine(state, "session.json")));
+            File.WriteAllText(Path.Combine(victim, "session.json"), OperationFiles.ReadAllText(Path.Combine(state, "session.json")));
             var renamed = H.Standard("rename", state, state + "-moved");
             check(renamed == "RENAMED", "A standard user moves the state folder away (" + renamed + ")");
             var linked = H.Standard("junction-new", state, victim);

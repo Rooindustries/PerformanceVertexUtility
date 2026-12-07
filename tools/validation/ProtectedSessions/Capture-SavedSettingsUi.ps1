@@ -214,14 +214,14 @@ try{
  $profileRoot=@([IO.Directory]::GetDirectories($operations,'launch-profile-*')|Where-Object {$before -notcontains $_})
  if($profileRoot.Count -ne 1){throw 'Save for next time did not save one set of launch settings.'}
  $savedPreview=Join-Path $profileRoot[0] 'reviewed-preview.json';$profileFile=Join-Path $profileRoot[0] 'profile.json'
- $realGame=([IO.File]::ReadAllText($savedPreview)|ConvertFrom-Json).gamePath
+ $realGame=((Read-SharedText $savedPreview)|ConvertFrom-Json).gamePath
  Expect 'saved' ($realGame -ieq $gamePath) 'settings saved for a game picked through a junction keep its real path'
  $json={param($value) ($value|ConvertTo-Json).Trim('"')}
  $utf8=[Text.UTF8Encoding]::new($false)
- [IO.File]::WriteAllText($savedPreview,[IO.File]::ReadAllText($savedPreview).Replace('"'+(& $json $realGame)+'"','"'+(& $json $legacyGame)+'"'),$utf8)
- $sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($savedPreview))).Replace('-','')}finally{$sha.Dispose()}
- [IO.File]::WriteAllText($profileFile,([regex]'"reviewHash": "[0-9A-Fa-f]{64}"').Replace([IO.File]::ReadAllText($profileFile),'"reviewHash": "'+$hash+'"',1),$utf8)
- if(([IO.File]::ReadAllText($savedPreview)|ConvertFrom-Json).gamePath -cne $legacyGame -or ([IO.File]::ReadAllText($profileFile)|ConvertFrom-Json).reviewHash -cne $hash){throw 'The saved settings could not be rewritten the way an earlier version saved them.'}
+ [IO.File]::WriteAllText($savedPreview,(Read-SharedText $savedPreview).Replace('"'+(& $json $realGame)+'"','"'+(& $json $legacyGame)+'"'),$utf8)
+ $sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash((Read-SharedBytes $savedPreview))).Replace('-','')}finally{$sha.Dispose()}
+ [IO.File]::WriteAllText($profileFile,([regex]'"reviewHash": "[0-9A-Fa-f]{64}"').Replace((Read-SharedText $profileFile),'"reviewHash": "'+$hash+'"',1),$utf8)
+ if(((Read-SharedText $savedPreview)|ConvertFrom-Json).gamePath -cne $legacyGame -or ((Read-SharedText $profileFile)|ConvertFrom-Json).reviewHash -cne $hash){throw 'The saved settings could not be rewritten the way an earlier version saved them.'}
  $launcherRoot=Fixture 'launcher-legacy'
  $owned.Add((Start-OwnedProcess $launcherPath ('--launcher "'+$launcherRoot+'"') 'Hidden' 'saved-launcher-fixture'))
  WaitFor {Test-Path -LiteralPath (Join-Path $launcherRoot 'launcher-ready.json')} 30 'the launcher fixture'|Out-Null

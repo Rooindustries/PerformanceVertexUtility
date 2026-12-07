@@ -159,7 +159,7 @@ function Test-ScenarioGameSessionWaitsForLauncherLock {
         $mutex.Dispose()
     }
     $started=(Read-RooIndustriesOperationJson $state).data
-    Note 'sessionStartWhileHeld' ([ordered]@{status=$started.status;errors=$started.errors;log=[IO.File]::ReadAllText($session.root+'.start.log')})
+    Note 'sessionStartWhileHeld' ([ordered]@{status=$started.status;errors=$started.errors;log=(Read-RooIndustriesSharedText ($session.root+'.start.log'))})
     Assert ($started.status -eq 'armed' -and (Read-Field $context.launcher 'memoryPriority') -eq 2) 'A game session started while another operation briefly holds the launcher waits and applies its launcher setting'
 }
 

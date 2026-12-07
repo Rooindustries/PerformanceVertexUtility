@@ -268,7 +268,7 @@ try{
  $missing=@($seed|Where-Object {-not$now.ContainsKey($_.path)}|ForEach-Object path)
  $changed=@($seed|Where-Object {$now.ContainsKey($_.path) -and $now[$_.path] -ine $_.sha256}|ForEach-Object path)
  Check 'data folder files kept' @{asFound=$seed.Count;missing=$missing;changed=$changed} ($missing.Count -eq 0 -and $changed.Count -eq 0)
- $setupLog=[IO.File]::ReadAllText((Get-HarnessLongPath $pending.logPath))
+ $setupLog=Read-HarnessText $pending.logPath
  $errors=@($setupLog -split "`n"|Where-Object {$_ -match '(?i)\berror\b|\bexception\b' -and $_ -notmatch '^\d{4}-\d{2}-\d{2} .*?\s+(Dest filename|Source filename): '})
  Check 'update setup log has no errors' $errors ($errors.Count -eq 0)
  $rows=@($oracle.files|ForEach-Object {$p=Join-Path $install $_.path;@{path=$_.path;match=([IO.File]::Exists((Get-HarnessLongPath $p)) -and (Get-HarnessFileSha256 $p) -ieq $_.sha256)}})

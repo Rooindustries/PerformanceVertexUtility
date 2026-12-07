@@ -179,7 +179,7 @@ static class DataRootHarness
 
     public static long Length(string path) => File.Exists(Long(path)) ? new FileInfo(Long(path)).Length : -1;
 
-    public static string? Read(string path) { try { return File.ReadAllText(Long(path)); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; } }
+    public static string? Read(string path) { try { return OperationFiles.ReadAllText(Long(path)); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; } }
 
     public static string[] Names(string folder) => Directory.Exists(folder) ? Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(folder, path)).OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray() : [];
 

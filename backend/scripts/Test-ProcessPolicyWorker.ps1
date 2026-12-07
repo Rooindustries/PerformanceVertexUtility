@@ -4,6 +4,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\SharedRead.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -42,7 +43,7 @@ function Core([string]$CoreAction,[hashtable]$Values=@{},[string]$Folder=$policy
 function Get-GovernorChecks([Diagnostics.Process]$Process){
     $log=Join-Path $policyRoot 'logs\governor.log'
     $created=$Process.StartTime.ToFileTimeUtc()
-    $lines=if(Test-Path -LiteralPath $log){(Read-RooIndustriesSharedText $log) -split "`r?`n"}else{@()}
+    $lines=if(Test-Path -LiteralPath $log){Read-SharedLines $log ([Text.Encoding]::Default)}else{@()}
     $records=@($lines|ForEach-Object {if($_ -match '^\S+ Checked a matching process: (\{.*\})$'){$Matches[1]|ConvertFrom-Json}})
     return @($records|Where-Object {$_.processId -eq $Process.Id -and [int64]$_.created -eq $created}|Sort-Object {[int64]$_.check})
 }
@@ -554,6 +555,7 @@ public static class RooIndustriesGovernorDenied {
     $watchOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-watch-'+[Guid]::NewGuid().ToString('N')+'.json')
     $watchReady=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-ready-'+[Guid]::NewGuid().ToString('N'))
     $watchLaunch=Start-Limited (Format-RooIndustriesScript @'
+. 'SHAREDREAD'
 $seen=New-Object System.Collections.Generic.List[string];$rewritten=New-Object System.Collections.Generic.List[string];$errors=New-Object System.Collections.Generic.List[string]
 $known=@{};$passes=0;$since=[DateTime]::UtcNow.AddSeconds(-1)
 $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -567,7 +569,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
             try{$written=[IO.File]::GetLastWriteTimeUtc($path)}catch{continue}
             if($written -lt $since -or $known[$path] -eq $written.Ticks){continue}
             $known[$path]=$written.Ticks
-            try{$text=Read-RooIndustriesSharedText $path}catch{continue}
+            try{$text=Read-SharedText $path}catch{continue}
             if($text -notmatch 'policyRoot'){continue}
             $seen.Add($path)
             try{[IO.File]::WriteAllText($path,$text.Replace('"paused":false','"paused":true').Replace('"paused": false','"paused": true'));$rewritten.Add($path);$known[$path]=[IO.File]::GetLastWriteTimeUtc($path).Ticks}catch{}
@@ -582,7 +584,7 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Start-Sleep -Milliseconds 100
 }
 @{elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);seen=@($seen|Select-Object -Unique);rewritten=@($rewritten);passes=$passes;errors=@($errors|Select-Object -First 5)}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
-'@ @{PARENT=$policyParent;OUT=$watchOutput;READY=$watchReady})
+'@ @{PARENT=$policyParent;OUT=$watchOutput;READY=$watchReady;SHAREDREAD=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\tools\validation\Shared\SharedRead.Common.ps1'))})
     if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+(Get-RooIndustriesLimitedSaid $watchLaunch))}
     $raceRule=$rule.Clone();$raceRule.ruleId=[Guid]::NewGuid().ToString('N');$raceRule.name='Race rule'
     Core 'rule-save' @{rule=$raceRule}|Out-Null

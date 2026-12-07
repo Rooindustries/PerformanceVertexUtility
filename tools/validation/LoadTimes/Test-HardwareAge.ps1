@@ -4,7 +4,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
-. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
 $script:AppReceipt = $null
 $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -62,7 +62,7 @@ function App-Log {
 function Hardware-Reads {
     $log = App-Log
     if (-not (Test-Path $log)) { return 0 }
-    @((Read-RooIndustriesSharedText $log) -split "`r?`n" | Select-String '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[timing\] Get-DriverHardwareSummary\.ps1' | Where-Object { [datetime]::ParseExact($_.Matches[0].Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', $null) -ge $script:Started }).Count
+    @(Read-SharedLines $log ([Text.Encoding]::Default) | Select-String '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[timing\] Get-DriverHardwareSummary\.ps1' | Where-Object { [datetime]::ParseExact($_.Matches[0].Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', $null) -ge $script:Started }).Count
 }
 
 try {
