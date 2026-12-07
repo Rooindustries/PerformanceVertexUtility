@@ -87,27 +87,26 @@ public static class OperationFiles
 
     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
 
-    public static string RequireNew(string path)
+    public static void RequireNew(string path)
     {
-        path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
         if (Path.Exists(path)) throw new ReportNotWrittenException("Something is already saved at the output path, so nothing was changed: " + path, null, null);
-        return path;
     }
 
     public static void WriteReport<T>(string path, T value) where T : notnull => WriteReport(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), value);
 
     public static void WriteReport(string path, byte[] bytes, object result)
     {
-        try { WriteBytes(path, bytes, replace: false); }
+        try { Publish(path, bytes, replace: false); }
         catch (Exception error) { throw new ReportNotWrittenException("Nothing was written to the output path " + path + ": " + error.Message, result, error); }
     }
 
-    public static void WriteBytes(string path, byte[] bytes, bool replace = true)
+    public static void WriteBytes(string path, byte[] bytes) => Publish(Path.GetFullPath(path), bytes, replace: true);
+
+    static void Publish(string path, byte[] bytes, bool replace)
     {
-        path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif

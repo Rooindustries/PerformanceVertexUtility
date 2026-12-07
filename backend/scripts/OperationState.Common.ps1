@@ -1,6 +1,7 @@
 # Durable operation files shared by the CPU Set and uninstall queue executors.
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $script:RooIndustriesReport = $null
+if (-not (Get-Variable RooIndustriesDecidedPaths -ErrorAction Ignore)) { $script:RooIndustriesDecidedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal) }
 function Assert-RooIndustriesDistinctOperationPaths {
     param([string[]]$Paths)
     $seen=@{}
@@ -15,10 +16,13 @@ function Assert-RooIndustriesDistinctOperationPaths {
 function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
     if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $DefaultPath }
     if ([string]::IsNullOrWhiteSpace($Path)) { throw 'A file path is required.' }
+    if ($RooIndustriesDecidedPaths.Contains($Path)) { return $Path }
     $provider = $null; $drive = $null
     $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
     if ($provider.Name -ne 'FileSystem') { throw ('The path must be a file system path: ' + $Path) }
-    return [IO.Path]::GetFullPath($full)
+    $full = [IO.Path]::GetFullPath($full)
+    $null = $RooIndustriesDecidedPaths.Add($full)
+    return $full
 }
 
 function Resolve-RooIndustriesCallerPaths([string[]]$Names, [switch]$Later) {

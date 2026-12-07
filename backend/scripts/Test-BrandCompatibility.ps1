@@ -9,7 +9,9 @@ $current='Roo Industries Protected Session fixture'
 $legacy='Roo Protected Session fixture'
 $description='Roo Industries protected game session | owner | root'
 $oldDescription='Roo protected game session | owner | root'
-function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
+$missed=[Collections.Generic.List[string]]::new()
+function Check([bool]$Passed,[string]$Message){if(-not $Passed){$missed.Add($Message);Write-Output ('FAIL '+$Message)}else{Write-Output ('PASS '+$Message)}}
+function Switch-LetterCase([string]$Text){-join @($Text.ToCharArray()|ForEach-Object {if([char]::IsUpper($_)){[char]::ToLowerInvariant($_)}else{[char]::ToUpperInvariant($_)}})}
 Check ($null -eq (Find-RooIndustriesCompatibleTask $current $legacy $description $oldDescription)) 'Missing worker registrations do not invent a session'
 $script:fixtureTasks=@([pscustomobject]@{TaskName=$current;Description=$description})
 Check ((Find-RooIndustriesCompatibleTask $current $legacy $description $oldDescription).TaskName -ceq $current) 'The current worker name is recognized'
@@ -44,7 +46,7 @@ try{
     Check ($scheduled.Count -eq 1) 'Saved launch settings register one sign-in task'
     $saved=$scheduled[0];$at=$saved.Description.LastIndexOf(' | ')+3;$registered=$saved.Description
     foreach($case in @(
-        @{name='the folder in other letter case';description=$saved.Description.Substring(0,$at)+$saved.Description.Substring($at).ToLowerInvariant();same=$true},
+        @{name='the folder in other letter case';description=$saved.Description.Substring(0,$at)+(Switch-LetterCase $saved.Description.Substring($at));same=$true},
         @{name='the product and owner in other letter case';description=$saved.Description.Substring(0,$at).ToLowerInvariant()+$saved.Description.Substring($at);same=$false})){
         Check ($case.description -cne $registered -and $case.description -ieq $registered) ('The fixture for '+$case.name+' changes the letter case of at least one letter and nothing else')
         $saved.Description=$case.description;$script:fixtureTasks=@($saved);$scheduled.Clear()
@@ -52,3 +54,4 @@ try{
         Check (($scheduled.Count -eq 0) -eq $case.same) ('Saved launch settings registered with '+$case.name+' are '+$(if($case.same){'kept as they are'}else{'registered again'}))
     }
 }finally{Remove-Item -LiteralPath $operations -Recurse -Force -ErrorAction SilentlyContinue}
+if($missed.Count){throw ('Brand compatibility checks failed: '+($missed -join ' | '))}

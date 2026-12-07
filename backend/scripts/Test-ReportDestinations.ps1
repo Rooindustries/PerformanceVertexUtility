@@ -199,9 +199,46 @@ exit 0
             $given=$run.args;if($run.script -ne 'Invoke-OptimizerRequest.ps1'){$given.OutputPath=$lookupMove.taken}
             $moving=Set-PSBreakpoint -Script $common -Line $resolveLine -Action {if($Path -ceq $lookupMove.unrelated -and (Test-Path -LiteralPath $lookupMove.taken)){Move-Item -LiteralPath $lookupMove.taken -Destination $lookupMove.aside}}
             try {$ran=Read-Result (& (Join-Path $PSScriptRoot $run.script) @given 2>&1)}finally{Remove-PSBreakpoint $moving}
-            Assert ($LASTEXITCODE -ne 0 -and @($ran.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Test-Kept $lookupMove.taken $lookupMove.aside)) ($run.script+' refuses its occupied report path before it reads '+$elsewhere+', so moving the file away at that lookup leaves no new report there')
+            Assert ($LASTEXITCODE -ne 0 -and (Test-Refused $ran $lookupMove.taken) -and -not(Test-Path -LiteralPath $lookupMove.aside)) ($run.script+' refuses its occupied report path without looking up '+$elsewhere+', so the occupied file stays where it was')
         }
     }
+    $rollbackTaken=New-Earlier 'rollback-report.json';$rollbackFile=Join-Path $root 'rollback-manifest.json'
+    $rollbackText=@{exportPath=(Join-Path $root 'rollback-export.nip')}|ConvertTo-Json -Compress
+    $nvidiaRoutes=@(@{script='Invoke-NvidiaNipExecutor.ps1';args=@{Operation='Restore'}},@{script='Restore-NvidiaNipProfile.ps1';args=@{}})
+    foreach($route in $nvidiaRoutes){
+        foreach($elsewhere in ([string]$unmapped+':\missing\rollback.json'),'Env:\TEMP'){
+            foreach($name in 'RollbackManifestPath','ExportPath'){
+                [IO.File]::WriteAllText($rollbackFile,$rollbackText)
+                $given=$route.args.Clone();$given.OutputPath=$rollbackTaken;$given.RollbackManifestPath=$rollbackFile;$given[$name]=$elsewhere
+                $ran=try{Read-Result (& (Join-Path $PSScriptRoot $route.script) @given 2>&1)}catch{$null}
+                Assert ($LASTEXITCODE -ne 0 -and (Test-Refused $ran $rollbackTaken)) ($route.script+' keeps its occupied report refusal when its '+$name+' '+$elsewhere+' cannot be looked up')
+            }
+        }
+        foreach($rollbackTurn in @(@{name='unreadable';text='not JSON'},@{name='naming another export';text=(@{exportPath=(Join-Path $root 'other-export.nip')}|ConvertTo-Json -Compress)})){
+            $misses=@()
+            for($step=1;;$step++){
+                [IO.File]::WriteAllText($rollbackFile,$rollbackText)
+                $rollbackStep=@{at=$step;hits=0}
+                $changing=Set-PSBreakpoint -Command Resolve-RooIndustriesPath,Get-RooIndustriesPathKey,Read-RooIndustriesJsonFile,Test-Path -Action {$rollbackStep.hits++;if($rollbackStep.hits -eq $rollbackStep.at){[IO.File]::WriteAllText($rollbackFile,$rollbackTurn.text)}}
+                $given=$route.args.Clone();$given.OutputPath=$rollbackTaken;$given.RollbackManifestPath=$rollbackFile
+                try{$ran=try{Read-Result (& (Join-Path $PSScriptRoot $route.script) @given 2>&1)}catch{$null}}finally{Remove-PSBreakpoint $changing}
+                if(-not($LASTEXITCODE -ne 0 -and (Test-Refused $ran $rollbackTaken))){$misses+=$step}
+                if($rollbackStep.hits -lt $step){break}
+            }
+            Assert ($misses.Count -eq 0) ($route.script+' keeps its occupied report refusal and the occupied file when its rollback manifest turns '+$rollbackTurn.name+' at any lookup or read; missed at step '+($misses -join ', '))
+        }
+    }
+
+    $onceHome=[IO.Directory]::CreateDirectory((Join-Path $root 'once-home')).FullName;$onceRequest=Join-Path $onceHome 'once-request.json'
+    [IO.File]::WriteAllText($onceRequest,(@{schemaVersion=1;inputPath='once-plan.json';reviewSha256=('0'*64);journalPath='once-queue.json';outputPath='once-report.json'}|ConvertTo-Json -Compress))
+    $onceSeen=@{given=[Collections.Generic.List[string]]::new();made=[Collections.Generic.List[string]]::new()}
+    $resolverLine=(Select-String -LiteralPath $common -SimpleMatch 'GetUnresolvedProviderPathFromPSPath($Path').LineNumber
+    $decidedLine=(Select-String -LiteralPath $common -SimpleMatch '$RooIndustriesDecidedPaths.Add($full)').LineNumber
+    $counting=@((Set-PSBreakpoint -Script $common -Line $resolverLine -Action {$onceSeen.given.Add($Path)}),(Set-PSBreakpoint -Script $common -Line $decidedLine -Action {$onceSeen.made.Add($full)}))
+    Push-Location -LiteralPath $onceHome
+    try{$null=& $dispatcher -Feature BulkUninstall -Action Apply -RequestPath $onceRequest 2>&1}finally{Remove-PSBreakpoint $counting;Pop-Location}
+    $again=@($onceSeen.given|Where-Object {$onceSeen.made -ccontains $_})
+    Assert ($onceSeen.made -ccontains (Join-Path $onceHome 'once-queue.json') -and $onceSeen.made -ccontains (Join-Path $onceHome 'once-report.json') -and $onceSeen.made -ccontains (Join-Path $onceHome 'once-plan.json') -and $again.Count -eq 0) ('The request dispatcher and bulk removal resolve each path of a relative request once and pass that full path on, resolved again: '+($again -join ', '))
 
     $startHome=[IO.Directory]::CreateDirectory((Join-Path $root 'start-home')).FullName;$startSession=Join-Path $root 'start-session'
     $startLog=Join-Path $root 'start-host.txt';$startHost=Join-Path $fakeHost 'start-host.ps1'

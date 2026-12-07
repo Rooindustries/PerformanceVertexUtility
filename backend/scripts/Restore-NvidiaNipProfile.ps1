@@ -20,11 +20,10 @@ $OutputPath = ''
 try {
     $pathFailure = Resolve-RooIndustriesCallerPaths @('RollbackManifestPath','ExportPath') -Later
     $saved = Read-RooIndustriesNvidiaRollbackManifest $RollbackManifestPath
-    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath $RooIndustriesReport.full $saved.exportPath
-    Open-RooIndustriesReport $requestedOutputPath
+    Assert-RooIndustriesNvidiaReportFree @($ExportPath, $RollbackManifestPath, $saved.exportPath)
     $OutputPath = $requestedOutputPath
     if ($pathFailure) { throw $pathFailure }
-    Assert-RooIndustriesNvidiaSeparateFiles $ExportPath $RollbackManifestPath
+    Assert-RooIndustriesNvidiaSeparateFiles $RollbackManifestPath @($ExportPath, $saved.exportPath)
     if ($saved.failure) { throw $saved.failure }
     Resolve-RooIndustriesCallerPaths @('CatalogPath','HardwareInventoryPath','NvpiExecutablePath')
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath

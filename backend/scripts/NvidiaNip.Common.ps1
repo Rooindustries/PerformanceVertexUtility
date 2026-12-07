@@ -12,18 +12,38 @@ function Read-RooIndustriesNvidiaNipCatalog {
     return Read-RooIndustriesJsonFile (Get-RooIndustriesNvidiaNipCatalogPath $CatalogPath)
 }
 
+$script:RooIndustriesNvidiaSeparateFilesRefusal = 'The export, rollback manifest and output paths must be three different files. Nothing was changed.'
+$script:RooIndustriesNvidiaLinkRefusal = 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
+
 function Assert-RooIndustriesNvidiaSeparateFiles {
-    param([string]$ExportPath, [string]$RollbackManifestPath, [string]$OutputPath = '', [string]$ManifestExportPath = '')
-    $keys = @(@($ExportPath, $RollbackManifestPath, $ManifestExportPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
-    $taken = if ($OutputPath) { $keys -ccontains (Get-RooIndustriesPathKey $OutputPath) } else { @($keys | Select-Object -Unique).Count -ne $keys.Count }
-    if ($taken) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
+    param([string]$RollbackManifestPath, [string[]]$ExportPaths, [string]$OutputPath = '')
+    $exports = @($ExportPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ } | Select-Object -Unique)
+    $keys = @($exports) + @(@($RollbackManifestPath, $OutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ })
+    if (@($keys | Select-Object -Unique).Count -ne $keys.Count) { throw $script:RooIndustriesNvidiaSeparateFilesRefusal }
+}
+
+function Assert-RooIndustriesNvidiaReportFree {
+    param([string[]]$Paths, [scriptblock]$Check = {})
+    $report = $script:RooIndustriesReport
+    if ($null -eq $report) { return }
+    $taken = $false
+    try {
+        & $Check
+        $key = Get-RooIndustriesPathKey $report.full
+        $taken = @($Paths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-RooIndustriesPathKey $_ }) -ccontains $key
+    } catch {
+        if (-not $report.refusal -or $_.Exception.Message -ceq $script:RooIndustriesNvidiaLinkRefusal) { throw }
+    }
+    if ($taken) { throw $script:RooIndustriesNvidiaSeparateFilesRefusal }
+    Open-RooIndustriesReport $report.path
 }
 
 function Read-RooIndustriesNvidiaRollbackManifest {
-    param([string]$Path)
+    param([string]$Path, [switch]$IfPresent)
     $read = [pscustomobject]@{ manifest = $null; exportPath = ''; failure = $null }
     if (-not $Path) { return $read }
     try {
+        if ($IfPresent -and -not (Test-Path -LiteralPath $Path)) { return $read }
         $read.manifest = Read-RooIndustriesJsonFile $Path
         $export = [string](Get-RooIndustriesPropertyValue $read.manifest 'exportPath' '')
         if ($export) { $read.exportPath = Resolve-RooIndustriesPath $export }

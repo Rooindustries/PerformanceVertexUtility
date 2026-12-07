@@ -145,7 +145,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         foreach (var item in selection)
             if (item.Exists != true || item.Protected || item.SharedOwners.Count != 0 || !item.OwnershipComplete || item.Error is not null)
                 throw new InvalidDataException("This leftover is protected, shared or has incomplete ownership evidence: " + item.Target);
-        var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
+        var directory = Path.GetDirectoryName(outputPath)!;
         var operationId = Guid.NewGuid().ToString("N");
         if (registrationsFolder is not null) operationId = operationId[..12] + ApplicationCleanupRegistrations.MappedVersion + operationId[13..];
         CleanupAuthority Authority()

@@ -246,11 +246,10 @@ try {
     if (@($directRefusals | Where-Object { $_.status -eq 'failed' -and @($_.errors).Count -eq 1 -and $_.errors[0].message -eq 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }).Count -eq 2 -and -not (Test-Path -LiteralPath $absentExportPath)) {
         Add-Pass 'The direct restore preview refuses the absent export its rollback manifest names as its output, twice, and leaves it absent'
     } else { Add-Failure 'The direct restore preview must refuse the absent export its rollback manifest names as its output and leave it absent' }
-    $separateRefusal = 'The export, rollback manifest and output paths must be three different files. Nothing was changed.'
     $restoreScript = Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1'
     $jsonCommon = Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1'
     $jsonReadLine = (Select-String -LiteralPath $jsonCommon -SimpleMatch 'function Read-RooIndustriesJsonFile').LineNumber + 2
-    $swapExport = Join-Path $tempRoot 'swap-export.nip'; $swapManifest = Join-Path $tempRoot 'swap-rollback.json'
+    $swapExport = Join-Path $tempRoot 'swap-export.nip'; $swapManifest = Join-Path $tempRoot 'swap-rollback.json'; $swapReport = Join-Path $tempRoot 'swap-report.json'
     $absentManifest.exportPath = $absentExportPath; $firstManifestText = $absentManifest | ConvertTo-Json -Depth 16
     $absentManifest.exportPath = $swapExport; $swappedManifestText = $absentManifest | ConvertTo-Json -Depth 16
     $swapMisses = @()
@@ -258,37 +257,28 @@ try {
         [IO.File]::WriteAllText($swapManifest, $firstManifestText)
         $manifestSwap = @{ at = $step; hits = 0 }
         $swapping = Set-PSBreakpoint -Script $jsonCommon -Line $jsonReadLine -Action { if ($Path -ceq $swapManifest) { $manifestSwap.hits++; if ($manifestSwap.hits -eq $manifestSwap.at) { [IO.File]::WriteAllText($swapManifest, $swappedManifestText) } } }
-        try { $swapped = ConvertFrom-ScriptJson (& $restoreScript -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $swapManifest -OutputPath $swapExport) } finally { Remove-PSBreakpoint $swapping }
+        try { $swapped = ConvertFrom-ScriptJson (& $restoreScript -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $swapManifest -OutputPath $swapReport) } finally { Remove-PSBreakpoint $swapping }
+        Remove-Item -LiteralPath $swapReport -Force -ErrorAction SilentlyContinue
         if ($manifestSwap.hits -lt $step) { break }
-        if (-not ($swapped.status -eq 'failed' -and @($swapped.errors).Count -eq 1 -and $swapped.errors[0].message -eq $separateRefusal -and -not (Test-Path -LiteralPath $swapExport))) { $swapMisses += $step }
-        Remove-Item -LiteralPath $swapExport -Force -ErrorAction SilentlyContinue
+        if (-not ($swapped.status -ne 'failed' -and [string]$swapped.rollbackManifest.exportPath -ceq [string]@($swapped.command.arguments)[-1])) { $swapMisses += $step }
     }
-    Remove-Item -LiteralPath $swapExport -Force -ErrorAction SilentlyContinue
     if ($swapMisses.Count -eq 0) {
-        Add-Pass 'The direct restore preview checks the export of the rollback manifest it uses, so a manifest swapped at any read leaves its export absent with the three-files message'
-    } else { Add-Failure ('The direct restore preview must check the export of the rollback manifest it uses; a manifest swapped at read ' + ($swapMisses -join ', ') + ' let its report fill that export') }
+        Add-Pass 'The direct restore preview reads its rollback manifest once and builds its command from the export that read named, so a manifest swapped at any read cannot split them'
+    } else { Add-Failure ('The direct restore preview must build its command from the rollback manifest it reports; a manifest swapped at read ' + ($swapMisses -join ', ') + ' split them') }
 
     $relativeHome = [IO.Directory]::CreateDirectory((Join-Path $tempRoot 'relative-home')).FullName
-    $relativeLater = [IO.Directory]::CreateDirectory((Join-Path $tempRoot 'relative-later')).FullName
-    $relativeManifest = Join-Path $tempRoot 'relative-rollback.json'; $relativeOutput = Join-Path $relativeLater 'relative-export.nip'
+    $relativeManifest = Join-Path $tempRoot 'relative-rollback.json'; $relativeReport = Join-Path $tempRoot 'relative-report.json'
     $absentManifest.exportPath = 'relative-export.nip'
     [IO.File]::WriteAllText($relativeManifest, ($absentManifest | ConvertTo-Json -Depth 16))
-    $outputAsJson = ($relativeOutput | ConvertTo-Json).Trim('"')
-    $relativeMisses = @()
-    for ($step = 1; ; $step++) {
-        $pathStep = @{ at = $step; hits = 0 }
-        $moving = Set-PSBreakpoint -Command Resolve-RooIndustriesPath -Action { $pathStep.hits++; if ($pathStep.hits -eq $pathStep.at) { Set-Location -LiteralPath $relativeLater } }
-        Push-Location -LiteralPath $relativeHome
-        try { $relative = ConvertFrom-ScriptJson (& $restoreScript -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $relativeManifest -OutputPath $relativeOutput) } finally { Remove-PSBreakpoint $moving; Pop-Location }
-        $refused = $relative.status -eq 'failed' -and @($relative.errors).Count -eq 1 -and $relative.errors[0].message -eq $separateRefusal -and -not (Test-Path -LiteralPath $relativeOutput)
-        $elsewhere = (Test-Path -LiteralPath $relativeOutput) -and -not [IO.File]::ReadAllText($relativeOutput).Contains($outputAsJson)
-        if (-not ($refused -or $elsewhere)) { $relativeMisses += $step }
-        Remove-Item -LiteralPath $relativeOutput -Force -ErrorAction SilentlyContinue
-        if ($pathStep.hits -lt $step) { break }
-    }
-    if ($relativeMisses.Count -eq 0) {
-        Add-Pass 'The direct restore preview resolves a relative export in its rollback manifest once, so moving PowerShell at any path step never puts its report into the export it uses'
-    } else { Add-Failure ('The direct restore preview must resolve a relative export once; moving PowerShell at path step ' + ($relativeMisses -join ', ') + ' put its report into the export it uses') }
+    $pathCommon = Join-Path $PSScriptRoot 'OperationState.Common.ps1'
+    $resolverLine = (Select-String -LiteralPath $pathCommon -SimpleMatch 'GetUnresolvedProviderPathFromPSPath($Path').LineNumber
+    $exportResolutions = @{ count = 0 }
+    $counting = Set-PSBreakpoint -Script $pathCommon -Line $resolverLine -Action { if ($Path -ceq 'relative-export.nip') { $exportResolutions.count++ } }
+    Push-Location -LiteralPath $relativeHome
+    try { $relative = ConvertFrom-ScriptJson (& $restoreScript -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $relativeManifest -OutputPath $relativeReport) } finally { Remove-PSBreakpoint $counting; Pop-Location }
+    if ($exportResolutions.count -eq 1 -and [string]@($relative.command.arguments)[-1] -ceq (Join-Path $relativeHome 'relative-export.nip')) {
+        Add-Pass 'The direct restore preview resolves the relative export in its rollback manifest once and builds its command from that full path'
+    } else { Add-Failure ('The direct restore preview must resolve the relative export in its rollback manifest once; it resolved it ' + $exportResolutions.count + ' times') }
 
     $sameLeaf = Join-Path $tempRoot 'same-absent-leaf.nip'; $takenOutput = Join-Path $tempRoot 'taken-output.json'
     [IO.File]::WriteAllText($takenOutput, 'earlier output')
@@ -473,7 +463,26 @@ try {
         Add-Failure 'NVIDIA NIP restore accepted a missing rollback export'
     }
 
-    $restore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -ExecutorMode Mock -MockNvpiShimPath $successShim -HardwareInventoryPath $nvidiaHardware -ExportPath $exportPath -RollbackManifestPath $rollbackPath -ConfirmApply -UserApproved)
+    $manifestReads = @{ count = 0 }
+    $reading = Set-PSBreakpoint -Script $jsonCommon -Line $jsonReadLine -Action { if ($Path -ceq $rollbackPath) { $manifestReads.count++ } }
+    try { $restore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -ExecutorMode Mock -MockNvpiShimPath $successShim -HardwareInventoryPath $nvidiaHardware -ExportPath $exportPath -RollbackManifestPath $rollbackPath -ConfirmApply -UserApproved) } finally { Remove-PSBreakpoint $reading }
+    if ($manifestReads.count -eq 1) {
+        Add-Pass 'The restore executor reads its rollback manifest once for the whole run'
+    } else { Add-Failure ('The restore executor must read its rollback manifest once for the whole run; it read it ' + $manifestReads.count + ' times') }
+    foreach ($route in @(@{ name = 'Invoke-NvidiaNipExecutor.ps1'; args = @{ Operation = 'Restore'; ExecutorMode = 'Mock'; MockNvpiShimPath = $successShim; ConfirmApply = $true; UserApproved = $true } }, @{ name = 'Restore-NvidiaNipProfile.ps1'; args = @{} })) {
+        $routeArgs = $route.args; $boundReport = Join-Path $tempRoot ('bound-report-' + $route.name + '.json')
+        $bound = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot $route.name) @routeArgs -HardwareInventoryPath $nvidiaHardware -ExportPath $exportPath -RollbackManifestPath $rollbackPath -OutputPath $boundReport)
+        $command = if ($route.args.Operation) { @($bound.executionSequence)[0].command } else { $bound.command }
+        $restored = if ($route.args.Operation) { $bound.status -eq 'success' -and @($bound.executionSequence)[0].completed -eq $true } else { $bound.summary.restoreSupported -eq $true }
+        if ($restored -and [string]@($command.arguments)[-1] -ceq $exportPath -and (Test-Path -LiteralPath $boundReport)) {
+            Add-Pass ($route.name + ' restores a valid rollback manifest with its matching explicit export and writes its report')
+        } else { Add-Failure ($route.name + ' must restore a valid rollback manifest with its matching explicit export and write its report') }
+        $global:LASTEXITCODE = 0
+        $unusable = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot $route.name) @routeArgs -HardwareInventoryPath $nvidiaHardware -ExportPath $exportPath -RollbackManifestPath $rollbackPath -OutputPath 'Env:\TEMP')
+        if ($LASTEXITCODE -eq 1 -and @($unusable.errors).Count -eq 1 -and $unusable.errors[0].code -eq 'REPORT_NOT_WRITTEN' -and $unusable.errors[0].message -like '*must be a file system path*') {
+            Add-Pass ($route.name + ' answers a report path outside the file system with that refusal when the explicit and manifest exports match')
+        } else { Add-Failure ($route.name + ' must answer a report path outside the file system with that refusal when the explicit and manifest exports match') }
+    }
     if ($restore.status -eq 'success' -and $restore.summary.exportAttempted -eq $false -and $restore.summary.importAttempted -eq $true -and @($restore.executionSequence)[0].operation -eq 'restore-import') {
         Add-Pass 'NVIDIA NIP restore executor imports only the exact manifest-bound rollback export'
     } else {
