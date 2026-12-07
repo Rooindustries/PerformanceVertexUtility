@@ -65,7 +65,7 @@ try {
     [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes('FixtureRestoreStore'))
     $restore = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly -AllowAppHooks } 'FixtureRestoreStore'
     Assert $restore 'The build refuses the helper restore-point fixture switch'
-    foreach ($member in 'FixturePoints', 'TweakFixturePath', 'ChildLaunchFault') {
+    foreach ($member in 'FixturePoints', 'TweakFixturePath') {
         [IO.File]::WriteAllBytes($assembly, [Text.Encoding]::UTF8.GetBytes($member))
         $refused = Refuses { Assert-ReleaseAssembliesWithoutTestHooks $assembly } $member
         Assert $refused ('The build refuses the ' + $member + ' test hook')

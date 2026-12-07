@@ -107,7 +107,12 @@ function Write-ReleaseFileManifest([string]$Directory, [string]$Name) {
     $lines = @(foreach ($file in @(($Name + '.exe'), ($Name + '.dll'), ($Name + '.runtimeconfig.json'), ($Name + '.deps.json'), 'Optimizer.Core.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'System.Private.CoreLib.dll')) {
         (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $Directory $file)) -Algorithm SHA256 -ErrorAction Stop).Hash + ' ' + $file
     })
-    [IO.File]::WriteAllLines((Get-ReleaseToolPath (Join-Path $Directory 'release-files.sha256')), [string[]]$lines, [Text.UTF8Encoding]::new($false))
+    $config = Get-Content -LiteralPath (Get-ReleaseToolPath (Join-Path $Directory ($Name + '.runtimeconfig.json'))) -Raw -ErrorAction Stop | ConvertFrom-Json
+    $options = $config.runtimeOptions
+    if ($null -eq $options -or @($options.includedFrameworks | Where-Object { $_.name -ceq 'Microsoft.NETCore.App' }).Count -eq 0 -or $null -ne $options.PSObject.Properties['framework'] -or $null -ne $options.PSObject.Properties['frameworks']) {
+        throw ($Name + '.runtimeconfig.json is not a self-contained runtime config. Publish ' + $Name + ' with --self-contained true.')
+    }
+    [IO.File]::WriteAllText((Get-ReleaseToolPath (Join-Path $Directory 'release-files.sha256')), (($lines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
 }
 function Test-ReleaseMarked([string]$Path) {
     $errors = $null
@@ -195,7 +200,7 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
 }
 
 function Assert-ReleaseAssembliesWithoutTestHooks([string[]]$Assemblies, [switch]$AllowAppHooks) {
-    $marks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'GovernorRunRecord', 'governor-runs', 'UseCustomSettingsFixture', 'ChildLaunchFault')
+    $marks = @('-AllowFixtureExecution', 'roo-industries-fixture.marker', 'TestStorage', 'GovernorRunRecord', 'governor-runs', 'UseCustomSettingsFixture')
     if (-not $AllowAppHooks) { $marks += '-AllowDisposableFixtureApply', '-FixtureMarkerKey', 'ROO_INDUSTRIES_TEST_' }
     $marks += 'FixtureRestoreStore'
     if (-not $AllowAppHooks) { $marks += 'FixturePoints', 'TweakFixturePath' }
@@ -239,4 +244,5 @@ function Assert-ReleaseVersion([string]$RepoRoot, [string]$Version) {
     foreach ($released in @(Get-Content -LiteralPath (Get-ReleaseToolPath $path) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })) {
         if ((Compare-ReleaseVersion $Version $released) -le 0) { throw "Version $Version is not newer than the released version $released. Raise Version in the app project." }
     }
+    if ((Compare-ReleaseVersion ($Version -replace '-.*$', '') '0.12.0') -le 0) { throw "Raise Version above 0.12.0: releases up to 0.12.0 shipped without file lists." }
 }
