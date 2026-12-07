@@ -396,7 +396,7 @@ function Test-ScenarioGovernorLogLeakCheck {
     $results=[ordered]@{
         fixedText=(& $verdict $clean @('PC','Rules','IO'))
         valueKinds=(& $verdict $clean @('TRUE','32','07T10','2026'))
-        pathLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"path":"C:\\Users\\PC\\game.exe"}')) @('PC'))
+        pathLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"path":"D:\\Games\\PC\\game.exe"}')) @('PC'))
         messageLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"win32Error":32,"count":1,"message":"Access to the path is denied"}]}')) @('Access to the path'))
         escapedLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"a":1,"A":2,"\u0052\u0037BOX":1}')) @('R7BOX'))
     }
