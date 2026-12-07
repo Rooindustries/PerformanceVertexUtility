@@ -305,9 +305,9 @@ try {
     $nativeBoundary = Join-Path $protectedHost 'native-boundary.cmd'
     Set-Content -LiteralPath $nativeBoundary -Encoding ASCII -Value @('@echo off', 'more > "%~dp0%2.request"', 'echo {"status":"failed","error":{"message":"NATIVE_BOUNDARY_REACHED"}}', 'exit /b 1')
     $nativeRequest = Join-Path $protectedHost 'protected-session-check.request'
-    function Invoke-ProtectedStart([string]$PreviewPath) {
+    function Invoke-ProtectedStart([string]$PreviewPath, [string]$Boundary = $nativeBoundary) {
         Remove-Item -LiteralPath $nativeRequest -Force -ErrorAction SilentlyContinue
-        $message = try { & (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Start -PreviewPath $PreviewPath -ReviewHash 'unreviewed' -HostDirectory $protectedHost -DotNetPath $nativeBoundary -ConfirmApply | Out-Null; '' } catch { $_.Exception.Message }
+        $message = try { & (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Start -PreviewPath $PreviewPath -ReviewHash 'unreviewed' -HostDirectory $protectedHost -DotNetPath $Boundary -ConfirmApply | Out-Null; '' } catch { $_.Exception.Message }
         $request = if (Test-Path -LiteralPath $nativeRequest) { Get-Content -LiteralPath $nativeRequest -Raw | ConvertFrom-Json } else { $null }
         return [pscustomobject]@{ Message = $message; Request = $request }
     }
@@ -321,6 +321,11 @@ try {
         if ($form[0] -eq 'canonical') { Add-Check ($reached -and (Test-SamePath ([string]$start.Request.previewPath) $protectedPreview)) 'protected Start passes the id the app makes on to the native check' "protected Start did not reach the native check with the id the app makes: $($start.Message)" }
         else { Add-RouteCheck "protected Start refuses a $($form[0]) id before the native check" ($start.Message -clike 'STATE_ID_NOT_SEGMENT: The protected session id*' -and $null -eq $start.Request) ($null -ne $start.Request) "sent it to the native check: $($start.Message)" }
     }
+    $ignorableBoundary = Join-Path $protectedHost 'ignorable-boundary.cmd'
+    Set-Content -LiteralPath $ignorableBoundary -Encoding ASCII -Value @('@echo off', 'more > "%~dp0%2.request"', 'if "%2"=="protected-session-check" goto check', 'echo {"status":"failed","error":{"message":"NATIVE_BOUNDARY_REACHED"}}', 'exit /b 1', ':check', "echo {""status"":""completed"",""data"":{""operationId"":""$canonical\u00ad""}}")
+    Write-Json $protectedPreview ([pscustomobject]@{ operationId = $canonical })
+    $ignorable = Invoke-ProtectedStart $protectedPreview $ignorableBoundary
+    Add-RouteCheck 'protected Start refuses a checked preview id that differs only by an ignorable character' ($ignorable.Message -clike 'STATE_ID_MISMATCH:*') ($null -ne $ignorable.Request -and $ignorable.Message -notlike 'STATE_ID_MISMATCH:*') "went on past the native check: $($ignorable.Message)"
     $processFolder = Join-Path $tempRoot 'protected-process'
     $shellFolder = Join-Path $tempRoot 'protected-shell'
     Write-Json (Join-Path $processFolder 'preview.json') ([pscustomobject]@{ operationId = $canonical })
