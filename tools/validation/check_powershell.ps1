@@ -105,14 +105,15 @@ function Get-LanguageGuardFailures([string]$Root) {
         }
         $guard = if ($relative -eq 'LeanClientOptimizer.ps1') { ". (Join-Path `$PSScriptRoot 'backend\scripts\FullLanguage.Common.ps1')" } else { ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')" }
         $blocks = @(@($ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock) | Where-Object { $_ })
-        $first = @($blocks | ForEach-Object { $_.Statements } | Select-Object -First 2)
+        $first = @($blocks | Select-Object -First 1 | ForEach-Object { $_.Statements } | Select-Object -First 2)
         if ($first.Count -lt 2 -or $first[0].Extent.Text -cne $stop -or $first[1].Extent.Text -cne $guard) {
             '{0}:{1}: LanguageGuard: an entry script starts with $ErrorActionPreference = ''Stop'' and then loads FullLanguage.Common.ps1, or is named in {2}.' -f $relative, $(if ($first.Count) { $first[0].Extent.StartLineNumber } else { 1 }), $script:LanguageGuardExempt
         }
         $early = @()
         if ($ast.DynamicParamBlock) { $early += , @($ast.DynamicParamBlock, 'dynamicparam') }
         foreach ($using in @($ast.UsingStatements | Where-Object { $_.UsingStatementKind -ne 'Namespace' })) { $early += , @($using, 'using module or assembly') }
-        if ($ast.ScriptRequirements -and (@($ast.ScriptRequirements.RequiredModules).Count -or @($ast.ScriptRequirements.RequiredAssemblies).Count)) { $early += , @($ast, '#requires with modules or assemblies') }
+        if (-not $ast.BeginBlock -and $ast.ProcessBlock -and $ast.EndBlock) { '{0}:{1}: LanguageGuard: the guard sits in a process block, which an empty pipeline skips while the end block still runs; put it first in a begin block.' -f $relative, $ast.ProcessBlock.Extent.StartLineNumber }
+        foreach ($requires in @($tokens | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -match '^#requires\s' -and $_.Text -notmatch '^#requires\s+-v[a-z]*\s+[\d.]+\s*$' })) { $early += , @($requires, '#requires other than -Version') }
         foreach ($type in @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeDefinitionAst] }, $true))) { $early += , @($type, 'a class or enum') }
         foreach ($trap in @($blocks | ForEach-Object { $_.Traps } | Where-Object { $_ })) { $early += , @($trap, 'a script-level trap') }
         if ($ast.ParamBlock) {
@@ -139,6 +140,15 @@ function Test-LanguageGuardControls {
         @{ File = 'backend/scripts/Dynamic.ps1'; Source = "[CmdletBinding()]param()`ndynamicparam { [void][IO.Directory]::CreateDirectory('x') }`nend {`n$guard`n}"; Expected = 'backend/scripts/Dynamic.ps1:2: LanguageGuard: dynamicparam *' },
         @{ File = 'backend/scripts/Module.ps1'; Source = "using module .\Loaded.psm1`n$guard"; Expected = 'backend/scripts/Module.ps1:1: LanguageGuard: using module *' },
         @{ File = 'backend/scripts/Requires.ps1'; Source = "#requires -Modules Loaded`n$guard"; Expected = 'backend/scripts/Requires.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Admin.ps1'; Source = "#requires -RunAsAdministrator`n$guard"; Expected = 'backend/scripts/Admin.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/SnapIn.ps1'; Source = "#requires -PSSnapin Loaded`n$guard"; Expected = 'backend/scripts/SnapIn.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Shell.ps1'; Source = "#requires -ShellId Loaded`n$guard"; Expected = 'backend/scripts/Shell.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Edition.ps1'; Source = "#requires -PSEdition Desktop`n$guard"; Expected = 'backend/scripts/Edition.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Version.ps1'; Source = "#requires -Version 5.1`n$guard"; Expected = $null },
+        @{ File = 'backend/scripts/Begin.ps1'; Source = "begin {`n$guard`n}`nprocess { `$_ }`nend { 'done' }"; Expected = $null },
+        @{ File = 'backend/scripts/Process.ps1'; Source = "process {`n$guard`n}"; Expected = $null },
+        @{ File = 'backend/scripts/ProcessEnd.ps1'; Source = "process {`n$guard`n}`nend { 'done' }"; Expected = 'backend/scripts/ProcessEnd.ps1:1: LanguageGuard: the guard sits in a process block*' },
+        @{ File = 'backend/scripts/EmptyBegin.ps1'; Source = "begin { }`nprocess {`n$guard`n}"; Expected = 'backend/scripts/EmptyBegin.ps1:1: LanguageGuard: an entry script *' },
         @{ File = 'backend/scripts/Class.ps1'; Source = "$guard`nclass Early { static [int] `$Value = 1 }"; Expected = 'backend/scripts/Class.ps1:3: LanguageGuard: a class *' },
         @{ File = 'backend/scripts/Trap.ps1'; Source = "$guard`ntrap { continue }"; Expected = 'backend/scripts/Trap.ps1:3: LanguageGuard: a script-level trap *' },
         @{ File = 'backend/scripts/Default.ps1'; Source = "param([string]`$Path = (Join-Path `$env:TEMP 'x'))`n$guard"; Expected = 'backend/scripts/Default.ps1:1: LanguageGuard: a parameter default *' },
