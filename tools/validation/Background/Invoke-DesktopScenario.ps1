@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRo
 $ErrorActionPreference='Stop'
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $Source 'tools\validation\Shared\SharedRead.Common.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,System.Windows.Forms
 Add-Type -Path (Join-Path $Source 'tools\validation\Background\Oracle.cs')
 Add-Type @'
@@ -63,7 +64,7 @@ try {
    Activate (ById 'ProcessCoresExpander');Toggle 'ProcessHardAffinity';SetValue 'ProcessAffinityMask' '0xFFF'
    $before=Read $target;Save 'before.json' $before;InvokeId 'ProcessPreview';WaitFor {(ById 'ProcessApply').Current.IsEnabled} 60 'review';Shot 'review'
    $previewFile=Get-ChildItem (Join-Path (Get-RooIndustriesLocalDataRoot) 'operations') -Filter preview.json -Recurse|Where-Object {$_.Directory.Name -like 'process-*' -and $_.CreationTimeUtc -gt $app.StartTime.ToUniversalTime()}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1
-   $preview=Read-RooIndustriesSharedText $previewFile.FullName|ConvertFrom-Json;Save 'verified-review.json' $preview
+   $preview=Read-SharedText $previewFile.FullName ([Text.Encoding]::Default)|ConvertFrom-Json;Save 'verified-review.json' $preview
    if($preview.identity.processId -ne $target.Id -or $preview.desired.cpuPriority -ne 'High' -or $preview.desired.ioPriority -ne 3 -or $preview.desired.affinity.mask -ne '0xFFF'){throw 'Review does not match the owned PID and exact requested controls'}
    InvokeId 'ProcessApply';WaitFor {(ById 'ProcessRestore').Current.IsEnabled} 60 'applied'|Out-Null;$immediate=(ById 'ProcessDetail').Current.Name;Save 'immediate-result-detail.json' $immediate;Shot 'immediate-result';Start-Sleep 10;Shot 'partial-result';$later=(ById 'ProcessDetail').Current.Name;Save 'later-result-detail.json' $later;Save 'apply-journal.json' (Read-RooIndustriesSharedText (Join-Path $previewFile.DirectoryName 'journal.json')|ConvertFrom-Json);$after=Read $target;Save 'after.json' $after
    Save 'result-display-check.json' @{immediate=$immediate;afterTenSeconds=$later;immediateNamesControls=($immediate -match 'CPU priority:' -and $immediate -match 'Disk priority:' -and $immediate -match 'CPU cores:');retained=($immediate -ceq $later)}
@@ -113,7 +114,7 @@ try {
    $names=@(Options $combo|ForEach-Object {$_.Current.Name});Save 'presets.json' $names
    Choose $combo 'Lower background apps'
    Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'lower review'|Out-Null;Shot 'lower-review'
-   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'lower recovery saved'|Out-Null;$profileRecoveryOwned=Read-RooIndustriesSharedText $recoveryPath|ConvertFrom-Json
+   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'lower recovery saved'|Out-Null;$profileRecoveryOwned=Read-SharedText $recoveryPath ([Text.Encoding]::Default)|ConvertFrom-Json
    WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'pending Apply disabled'|Out-Null
    Save 'lower-after.json' (Read $backgroundFixture);Shot 'lower-pending'
    if($Scenario -eq 'recovery-ui'){
@@ -140,7 +141,7 @@ try {
    WaitFor {-not(Test-Path $recoveryPath) -and (Button 'Apply').Current.IsEnabled} 90 'lower restored'|Out-Null
    $restored=Read $backgroundFixture;Save 'lower-restored.json' $restored;foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){if([string]$before.$field -cne [string]$restored.$field){throw ('UI lower restore differs: '+$field)}}
    Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'placement review'|Out-Null;Shot 'placement-review'
-   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'placement recovery saved'|Out-Null;$profileRecoveryOwned=Read-RooIndustriesSharedText $recoveryPath|ConvertFrom-Json
+   Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'placement recovery saved'|Out-Null;$profileRecoveryOwned=Read-SharedText $recoveryPath ([Text.Encoding]::Default)|ConvertFrom-Json
    WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'placement pending'|Out-Null;Shot 'placement-applied'
    Save 'placement-after.json' (Read $backgroundFixture)
    Activate (WaitFor {$button=ProcessButton 'Restore';if($button.Current.IsEnabled){$button}} 45 'placement Restore enabled')

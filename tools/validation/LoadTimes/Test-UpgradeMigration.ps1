@@ -81,9 +81,9 @@ function Timer-Registration($Task, [string]$ControlRoot) {
 }
 function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [DateTime]$StartedAfter, [ValidateSet('worker','autostart')][string]$LaunchKind = 'worker') {
     $taskReceipt = Timer-Registration $Task $ControlRoot
-    $state = Read-SharedText $SessionPath | ConvertFrom-Json
+    $state = Read-SharedText $SessionPath ([Text.Encoding]::Default) | ConvertFrom-Json
     $launchPath = Join-Path $(if ($LaunchKind -ceq 'autostart') { Split-Path $SessionPath -Parent } else { $ControlRoot }) 'launch.json'
-    $launch = Read-SharedText $launchPath | ConvertFrom-Json
+    $launch = Read-SharedText $launchPath ([Text.Encoding]::Default) | ConvertFrom-Json
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
     if ($launch.owner.machine -ine $env:COMPUTERNAME -or $launch.owner.userSid -cne $sid -or $launch.root -ine $ControlRoot -or $launch.assemblyPath -ine $assembly -or $launch.assemblyHash -ine (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash -or
@@ -512,7 +512,7 @@ try {
         [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
         if (Test-Path -LiteralPath $timerSession) {
-            $priorTimerState = Read-SharedText $timerSession | ConvertFrom-Json
+            $priorTimerState = Read-SharedText $timerSession ([Text.Encoding]::Default) | ConvertFrom-Json
             if ($priorTimerState.acquired -and -not $priorTimerState.released -and (Get-Process -Id $priorTimerState.processId -ErrorAction SilentlyContinue)) {
                 $priorTimer = Timer-Ownership $timerTasks[0] $timerControl $timerSession ([DateTime]::MinValue)
                 Stop-OwnedProcessIdentity $priorTimer.process
@@ -534,7 +534,7 @@ try {
             Check ($sharedStartup.Count -eq 0) 'no other profile claims the upgraded timer-startup before the timer profile undo' ('otherClaims=' + $sharedStartup.Count)
             if ($sharedStartup.Count -gt 0) { throw 'The timer-startup is shared with another profile; refusing a restore that cannot stop it.' }
             Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech'
-            $timerReleased = Read-SharedText $timerSession | ConvertFrom-Json
+            $timerReleased = Read-SharedText $timerSession ([Text.Encoding]::Default) | ConvertFrom-Json
             Check ($timerProcess.WaitForExit(30000) -and $timerReleased.released -and $null -ne $timerReleased.releaseStatus -and $timerReleased.releaseStatus -ge 0 -and $timerReleased.creationTime -ceq $timerOutput.process.creationTimeFileTimeUtc -and $null -eq $timerReleased.error) 'the existing timer profile cleanup stops the exact sign-in worker and confirms its native release' ('pid=' + $timerOutput.process.pid + ' released=' + $timerReleased.released + ' releaseStatus=' + $timerReleased.releaseStatus)
             Check (@(Get-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path -ErrorAction SilentlyContinue).Count -eq 0) 'the timer profile cleanup removes the exact upgraded sign-in task' $timerTaskReceipt.name
         } finally { $timerProcess.Dispose() }

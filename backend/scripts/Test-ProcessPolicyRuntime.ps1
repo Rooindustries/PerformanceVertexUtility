@@ -4,6 +4,7 @@ Set-RooIndustriesValidationNormalPriority
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\SharedRead.Common.ps1')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
@@ -132,7 +133,7 @@ function Wait-PolicySessionChanged {
                 Select-Object -First 1
             if ($sessionFile) {
                 try {
-                    $sessionState = Read-RooIndustriesSharedText $sessionFile.FullName | ConvertFrom-Json
+                    $sessionState = Read-SharedText $sessionFile.FullName ([Text.Encoding]::Default) | ConvertFrom-Json
                     $match = @($sessionState.changedItems | Where-Object { $_.processId -eq $ProcessId }) | Select-Object -First 1
                     if ($match) { return $true }
                 } catch { }
