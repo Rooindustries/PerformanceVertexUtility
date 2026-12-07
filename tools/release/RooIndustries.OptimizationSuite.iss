@@ -130,6 +130,7 @@ function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, T
 function GetFinalPathNameByHandle(Handle: Integer; Buffer: String; Size, Flags: DWORD): DWORD; external 'GetFinalPathNameByHandleW@kernel32.dll stdcall';
 function GetFileInformationByHandle(Handle: Integer; var Info: TByHandleInfo): BOOL; external 'GetFileInformationByHandle@kernel32.dll stdcall';
 function SetFileInformationByHandle(Handle: Integer; InfoClass: Integer; var Info: DWORD; Size: DWORD): BOOL; external 'SetFileInformationByHandle@kernel32.dll stdcall';
+function ReadFile(Handle: Integer; Buffer: AnsiString; Size: DWORD; var Done: DWORD; Overlapped: DWORD): BOOL; external 'ReadFile@kernel32.dll stdcall';
 function SaferCreateLevel(Scope, Level, Flags: DWORD; var Handle: THandle; Reserved: DWORD): BOOL; external 'SaferCreateLevel@advapi32.dll stdcall';
 function SaferComputeTokenFromLevel(Level, InToken: THandle; var OutToken: THandle; Flags, Reserved: DWORD): BOOL; external 'SaferComputeTokenFromLevel@advapi32.dll stdcall';
 function SaferCloseLevel(Level: THandle): BOOL; external 'SaferCloseLevel@advapi32.dll stdcall';
@@ -514,13 +515,25 @@ begin
   CloseHandle(Handle);
 end;
 
+function DeleteByHandle(Handle: Integer): Boolean;
+var
+  Flag: DWORD;
+begin
+  Flag := $11;
+  Result := SetFileInformationByHandle(Handle, 21, Flag, 4);
+  if not Result then
+  begin
+    Flag := 1;
+    Result := SetFileInformationByHandle(Handle, 4, Flag, 4);
+  end;
+end;
+
 function RemoveEntry(const Path: String; Top: Boolean): Boolean;
 var
   Handle: Integer;
   Info: TByHandleInfo;
   Find: TFindRec;
   Base: String;
-  Flag: DWORD;
 begin
   Handle := CreateFile(Path, $10080, 3, 0, 3, $02200000, 0);
   if Handle = -1 then
@@ -552,13 +565,7 @@ begin
       finally
         FindClose(Find);
       end;
-    Flag := $11;
-    Result := SetFileInformationByHandle(Handle, 21, Flag, 4);
-    if not Result then
-    begin
-      Flag := 1;
-      Result := SetFileInformationByHandle(Handle, 4, Flag, 4);
-    end;
+    Result := DeleteByHandle(Handle);
   end;
   if not Result then
     Log('Left ' + Path + ' in place: ' + SysErrorMessage(DLLGetLastError));
@@ -790,25 +797,73 @@ begin
   DeleteFile(ExpandConstant('{autodesktop}\Roo Industries Optimization Suite.lnk'));
 end;
 
+function OpenUninstallerFile(const Path: String; var Handle: Integer; var Problem: String): Boolean;
+var
+  Info: TByHandleInfo;
+begin
+  Handle := CreateFile(Path, $10081, 1, 0, 3, $00200000, 0);
+  Result := Handle <> -1;
+  if not Result then
+  begin
+    Problem := 'setup could not open ' + Path + ': ' + SysErrorMessage(DLLGetLastError);
+    exit;
+  end;
+  Result := GetFileInformationByHandle(Handle, Info);
+  if not Result or ((Info.Attributes and $410) <> 0) then
+  begin
+    Problem := Path + ' is not a regular file';
+    Result := False;
+  end
+  else if Info.Links <> 1 then
+  begin
+    Problem := Path + ' has more than one link';
+    Result := False;
+  end;
+end;
+
+function DeleteHeld(var Handle: Integer; const Path: String; var Problem: String): Boolean;
+begin
+  Result := DeleteByHandle(Handle);
+  if not Result then
+    Problem := 'Windows did not delete ' + Path + ': ' + SysErrorMessage(DLLGetLastError);
+  CloseHandle(Handle);
+  Handle := -1;
+end;
+
 procedure RemoveOldUninstaller(const Folder: String);
 var
   Held: THandles;
   Physical, Problem: String;
   Data: AnsiString;
+  Logged, Uninstaller: Integer;
+  Done: DWORD;
+  Passed: Boolean;
 begin
   if not FileExists(Folder + '\unins000.dat') then
     exit;
   Physical := FinalPath(Folder);
   Problem := Physical + ' overlaps ' + ExpandConstant('{app}');
-  if not Overlaps(Physical, ExpandConstant('{app}')) and HoldFolder(Physical, True, Held, Problem) then
-    if not (LoadStringFromFile(Physical + '\unins000.dat', Data) and (Pos('{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}', Copy(Data, 1, 448)) > 0)) then
-      Problem := 'its log is not the uninstall log of {#AppName}'
-    else if RemoveEntry(Physical + '\unins000.dat', False) and (not FileExists(Physical + '\unins000.exe') or RemoveEntry(Physical + '\unins000.exe', False)) then
-      Problem := ''
+  Logged := -1;
+  Uninstaller := -1;
+  Passed := not Overlaps(Physical, ExpandConstant('{app}')) and HoldFolder(Physical, True, Held, Problem) and OpenUninstallerFile(Physical + '\unins000.dat', Logged, Problem);
+  if Passed then
+  begin
+    SetLength(Data, 448);
+    Passed := ReadFile(Logged, Data, 448, Done, 0);
+    Passed := Passed and (Pos('{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}', Copy(Data, 1, Done)) > 0);
+    if Passed then
+      Passed := DeleteHeld(Logged, Physical + '\unins000.dat', Problem)
     else
-      Problem := 'Windows did not delete it';
+      Problem := 'its log is not the uninstall log of {#AppName}';
+  end;
+  if Passed and FileExists(Physical + '\unins000.exe') then
+    Passed := OpenUninstallerFile(Physical + '\unins000.exe', Uninstaller, Problem) and DeleteHeld(Uninstaller, Physical + '\unins000.exe', Problem);
+  if Logged <> -1 then
+    CloseHandle(Logged);
+  if Uninstaller <> -1 then
+    CloseHandle(Uninstaller);
   ReleaseFolder(Held);
-  if Problem = '' then
+  if Passed then
     Log('Deleted the uninstaller ' + Folder + '\unins000.exe, so it cannot remove the install that moved from there.')
   else
     Log('Kept the uninstaller in ' + Folder + ', because ' + Problem + '.');
