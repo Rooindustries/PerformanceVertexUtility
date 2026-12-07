@@ -148,7 +148,7 @@ public static class GovernorDisplay
     {
         var (summary, worker) = (snapshot.Summary, snapshot.Worker);
         var retry = CanRetry(snapshot, state) ? RetryHint : "";
-        return state switch
+        return AppLog.Refusal(worker.Error) ?? AppLog.Refusal(summary.RulesError) ?? state switch
         {
             "running" => (summary.EnabledRules == 1 ? "1 rule is on." : summary.EnabledRules + " rules are on.")
                 + (worker.State?.Errors.FirstOrDefault(error => summary.UnreadableRules?.Contains(error) != true) is { Length: > 0 } problem ? " " + problem.TrimEnd('.') + "." : "")
@@ -725,7 +725,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         ShowSignIn(false);
         GovernorState = "notResponding";
         GovernorHeadline = GovernorDisplay.NotResponding;
-        GovernorDetail = "The governor's status could not be read: " + error.Message.TrimEnd('.') + ".";
+        GovernorDetail = AppLog.Refusal(error.Message) ?? "The governor's status could not be read: " + error.Message.TrimEnd('.') + ".";
         RetryAvailable = false;
         GovernorRules.Clear();
     }

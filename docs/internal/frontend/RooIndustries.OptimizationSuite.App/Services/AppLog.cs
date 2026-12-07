@@ -24,7 +24,7 @@ public static class AppLog
 
     public const string FullLanguageRequired = "Windows locks down PowerShell on this PC (Constrained Language mode), so this can't run here. Nothing was changed.";
 
-    public static string? Refusal(string? detail) => detail?.Contains("FULL_LANGUAGE_REQUIRED", StringComparison.Ordinal) == true ? FullLanguageRequired : null;
+    public static string? Refusal(string? detail) => detail is not null && (detail.Contains("FULL_LANGUAGE_REQUIRED", StringComparison.Ordinal) || detail.Contains(FullLanguageRequired, StringComparison.Ordinal)) ? FullLanguageRequired : null;
 
     public static string Explain(string source, string? detail, string fallback)
     {

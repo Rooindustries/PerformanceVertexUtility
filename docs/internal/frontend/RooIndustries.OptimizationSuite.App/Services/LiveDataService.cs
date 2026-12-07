@@ -372,8 +372,8 @@ public sealed partial class LiveDataService
         return result;
     }
 
-    public async Task<GameTuneSessionStatus?> GetGameTuneSessionStatusAsync(CancellationToken ct = default)
-        => DeserializeResult<GameTuneSessionStatus>(await GetGameTuneSessionStatusResultAsync(ct).ConfigureAwait(false)).Value;
+    public async Task<LiveDataResult<GameTuneSessionStatus>> GetGameTuneSessionStatusAsync(CancellationToken ct = default)
+        => DeserializeResult<GameTuneSessionStatus>(await GetGameTuneSessionStatusResultAsync(ct).ConfigureAwait(false));
 
     public Task<LiveDataResult<string>> RunProcessGovernorSessionResultAsync(bool confirmApply, int maxDurationSeconds, int pollIntervalSeconds, int sampleIntervalMilliseconds, CancellationToken ct = default)
     {
@@ -404,8 +404,8 @@ public sealed partial class LiveDataService
     public Task<LiveDataResult<string>> GetProcessGovernorSessionStatusResultAsync(CancellationToken ct = default)
         => RunBackendScriptResultAsync("Get-ProcessGovernorSessionStatus.ps1", ct);
 
-    public Task<ProcessGovernorSessionStatus?> GetProcessGovernorSessionStatusAsync(CancellationToken ct = default)
-        => RunAsync<ProcessGovernorSessionStatus>("Get-ProcessGovernorSessionStatus.ps1", ct);
+    public Task<LiveDataResult<ProcessGovernorSessionStatus>> GetProcessGovernorSessionStatusAsync(CancellationToken ct = default)
+        => RunResultAsync<ProcessGovernorSessionStatus>("Get-ProcessGovernorSessionStatus.ps1", ct);
 
     public async Task<DriverHardwareSummary?> GetDriverHardwareAsync(CancellationToken ct = default, bool fresh = false)
         => (await GetDriverHardwareResultAsync(ct, fresh)).Value;
@@ -1363,7 +1363,7 @@ public sealed partial class LiveDataService
             if (string.IsNullOrWhiteSpace(stderr)) AppLog.Write("backend", Path.GetFileName(scriptPath) + " reported: " + AppLog.ScriptIssues(stdout));
             var plain = AppLog.Explain("backend", stderr, "");
             var code = " (code " + process.ExitCode + ")";
-            return new(stdout, plain.Length == 0 ? "Something went wrong" + code + ". Details were saved to the app log (Settings, Open logs folder)." : plain + code);
+            return new(stdout, AppLog.Refusal(plain) ?? (plain.Length == 0 ? "Something went wrong" + code + ". Details were saved to the app log (Settings, Open logs folder)." : plain + code));
         }
         if (string.IsNullOrWhiteSpace(stdout) && !string.IsNullOrWhiteSpace(stderr))
         {

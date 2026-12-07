@@ -13,7 +13,6 @@ $appOut=Join-Path $work 'app\'
 $data=Join-Path $work 'data'
 $markerKey='Software\RooIndustriesConstrainedFixture-'+[guid]::NewGuid().ToString('N')
 $sentence='Windows locks down PowerShell on this PC (Constrained Language mode), so this can''t run here. Nothing was changed.'
-$expected=$sentence+' (code 1)'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -135,7 +134,7 @@ function Test-Arm([string]$Name,[scriptblock]$Body){
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
-$setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE')
+$setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -167,7 +166,7 @@ try {
         $script:shown=@()
         [void](Wait-Until {$script:shown=Get-Texts;@($script:shown|Where-Object {$_ -like '*Constrained Language*'}).Count})
         $refusal=@($script:shown|Where-Object {$_ -like '*Constrained Language*'})
-        if($refusal.Count -ne 1 -or $refusal[0] -cne $expected){throw ('Shown: '+($script:shown -join ' | '))}
+        if($refusal.Count -ne 1 -or $refusal[0] -cne $sentence){throw ('Shown: '+($script:shown -join ' | '))}
     }
     Test-Arm 'The helper''s provider script refuses first and the helper passes the refusal on' {
         $request='{"schemaVersion":1,"repoRoot":'+(ConvertTo-Json $appRoot)+',"queueJournalPath":"fixture","appId":"fixture"}'
@@ -176,6 +175,36 @@ try {
         $ErrorActionPreference='Stop'
         $message=[string]($reply|ConvertFrom-Json).error.message
         if($message -notmatch 'FULL_LANGUAGE_REQUIRED' -or $message -match 'core types'){throw ('Reply: '+$reply)}
+    }
+    Test-Arm 'Remove apps shows the refusal in place of its retry text' {
+        Open-App 'uninstall'
+        $script:status=''
+        $script:shown=@()
+        [void](Wait-Until {
+            $script:status=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'RemovalStatus')).Current.Name
+            $script:shown=Get-Texts
+            $script:status -like "Couldn't*"
+        })
+        $retry=@($script:shown|Where-Object {$_ -like '*try again*' -or $_ -like '*(code *' -or $_ -like '*FULL_LANGUAGE_REQUIRED*'})
+        if(-not ($script:shown -ccontains $sentence) -or $retry.Count){throw ('Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
+    }
+    Test-Arm 'Installing a ready update is refused with the same sentence' {
+        $env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0'
+        try{Open-App 'tools'}finally{Remove-Item Env:ROO_INDUSTRIES_TEST_UPDATE_READY}
+        $script:pressed=$false
+        $script:banner=@()
+        [void](Wait-Until {
+            $window=Get-Window
+            if(-not $script:pressed){
+                $install=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'UpdateBannerInstall'))
+                if(-not $install -or -not $install.Current.IsEnabled){return $false}
+                $install.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:pressed=$true
+            }
+            $script:banner=Get-Names ($window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'UpdateBanner'))) $CT::Text
+            $script:banner -ccontains $sentence
+        })
+        if(-not ($script:banner -ccontains $sentence)){throw ('Pressed: '+$script:pressed+' || banner: '+($script:banner -join ' | '))}
     }
     Test-Arm 'The BIOS page reads the motherboard, is refused first and says why' {
         Open-App 'tools'

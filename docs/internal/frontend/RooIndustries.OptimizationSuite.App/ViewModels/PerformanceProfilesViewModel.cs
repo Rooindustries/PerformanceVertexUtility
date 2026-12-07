@@ -111,11 +111,11 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             PlacementAvailable = false;
             PlacementReason = placement.Error ?? "CPU topology could not be read.";
         }
-        var classification = await App.Live.GetProcessClassificationAsync();
-        var processes = classification?.Processes;
+        var classificationResult = await App.Live.GetProcessClassificationResultAsync();
+        var processes = classificationResult.Value?.Processes;
         if (processes is null || processes.Count == 0)
         {
-            ErrorMessage = "We couldn't read your processes yet. Close and reopen to try again.";
+            ErrorMessage = AppLog.Refusal(classificationResult.Error) ?? "We couldn't read your processes yet. Close and reopen to try again.";
             return;
         }
 

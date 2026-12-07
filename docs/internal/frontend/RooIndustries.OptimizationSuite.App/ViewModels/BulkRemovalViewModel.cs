@@ -554,7 +554,7 @@ public partial class BulkRemovalViewModel : ObservableObject
     private static string Plain(string message, Exception error)
     {
         AppLog.Write(nameof(BulkRemovalViewModel), error.ToString());
-        return error.Message is RunningChanges.Installing or AppLog.TimedOut or AppLog.MissingFiles ? error.Message : message;
+        return AppLog.Refusal(error.Message) ?? (error.Message is RunningChanges.Installing or AppLog.TimedOut or AppLog.MissingFiles ? error.Message : message);
     }
     private void Log(string detail) { if (!string.IsNullOrWhiteSpace(detail) && _logged.Add(detail)) AppLog.Write(nameof(BulkRemovalViewModel), detail); }
     private void RefreshCommands()

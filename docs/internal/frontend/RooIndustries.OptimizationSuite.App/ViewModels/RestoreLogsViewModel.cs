@@ -21,8 +21,11 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     public ObservableCollection<AuditRow> HistoryRows { get; } = new();
     public bool HasHistory => HistoryRows.Count > 0;
 
+    private string? _refusal;
+
     protected override async Task LoadCoreAsync()
     {
+        _refusal = null;
         var sessionRead = App.Live.GetGameTuneSessionStatusAsync();
         var governorRead = App.Live.GetProcessGovernorSessionStatusAsync();
         var gamesRead = App.Operations.ReadGameSessionsAsync();
@@ -30,9 +33,12 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var rulesRead = ReadRulesAsync();
         var windows = await windowsRead;
         var rules = await rulesRead;
-        var session = await sessionRead;
-        var governor = await governorRead;
+        var sessionResult = await sessionRead;
+        var governorResult = await governorRead;
+        var session = sessionResult.Value;
+        var governor = governorResult.Value;
         var games = await gamesRead;
+        _refusal ??= AppLog.Refusal(sessionResult.Error) ?? AppLog.Refusal(governorResult.Error) ?? games.Select(game => AppLog.Refusal(game.Worker.Error)).FirstOrDefault(text => text is not null);
 
         BuildRestore(
             session?.DryRun == false || session?.Status == "notFound" ? RecoveryAvailable(session.Status, session.Restorable) : null,
@@ -41,14 +47,14 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         IsEmpty = false;
     }
 
-    private static async Task<TweakRecovery?> ReadWindowsAsync()
+    private async Task<TweakRecovery?> ReadWindowsAsync()
     {
-        try { return await App.Operations.ReadWindowsRecoveryAsync(); } catch (Exception) { return null; }
+        try { return await App.Operations.ReadWindowsRecoveryAsync(); } catch (Exception error) { _refusal ??= AppLog.Refusal(error.Message); return null; }
     }
 
-    private static async Task<GovernorSnapshot?> ReadRulesAsync()
+    private async Task<GovernorSnapshot?> ReadRulesAsync()
     {
-        try { return await App.Operations.ReadGovernorAsync(); } catch (Exception) { return null; }
+        try { return await App.Operations.ReadGovernorAsync(); } catch (Exception error) { _refusal ??= AppLog.Refusal(error.Message); return null; }
     }
 
     private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules)
@@ -69,7 +75,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var restart = windows?.Pending is { Phase: "awaiting-restart" } pending && windows.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
         RestoreHeadline = restart ? "A Windows feature change needs a restart. After you restart, press Review recovery in Windows tweaks to finish it." : windows?.Pending is not null ? "A Windows change didn't finish. Press Review recovery in Windows tweaks." : restorable
             ? "You've got changes you can undo. Each row tells you where."
-            : unavailable ? "Couldn't check everything. Open this page again to retry."
+            : unavailable ? _refusal ?? "Couldn't check everything. Open this page again to retry."
                 : Nothing + ".";
         RestoreState = windows?.Pending is not null ? "medium" : restorable && !unavailable ? "safe" : unavailable ? "medium" : "neutral";
 
@@ -181,7 +187,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     private static string SessionText(ProtectedSessionStatus status)
     {
         if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session · open Games" : CouldNotCheck;
-        if (status.HostRunning is null || status.Error is not null) return "Couldn't check this session · open Games";
+        if (status.HostRunning is null || status.Error is not null) return AppLog.Refusal(status.Error) ?? "Couldn't check this session · open Games";
         if (GameSessionDisplay.Restored(status)) return state.Games.Any(game => !game.Exited && game.Fields.Any(field => field.Status == "restartRequired"))
             ? "Settings put back · restart the game to clear its launch priorities" : "Settings put back";
         return status.HostRunning == false ? "Didn't finish putting settings back · press Recover settings in Games" : "On · press Stop and restore in Games to undo";
