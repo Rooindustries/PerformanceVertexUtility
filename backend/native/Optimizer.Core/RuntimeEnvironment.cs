@@ -74,6 +74,7 @@ public static class RuntimeEnvironment
         + (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULES") is { Length: > 0 } modules
             ? "Import-Module " + string.Join(",", modules.Split(';').Select(PowerShellLiteral)) + "; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath=" +
                 PowerShellLiteral(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH") ?? Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"))) + "; " : "")
+        + (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LANGUAGE_MODE") is { Length: > 0 } mode ? "$ExecutionContext.SessionState.LanguageMode=" + PowerShellLiteral(mode) + "; " : "")
 #endif
         ;
 
@@ -89,10 +90,8 @@ public static class RuntimeEnvironment
             if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
                 throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
         for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
-        start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return "$rooIndustriesValues=@(for($rooIndustriesIndex=0;$rooIndustriesIndex -lt [int]$env:" + ValuePrefix + "COUNT;$rooIndustriesIndex++){" +
-            "[string][Environment]::GetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex); [Environment]::SetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex,[NullString]::Value)}); " +
-            "$env:" + ValuePrefix + "COUNT=$null; " + body;
+        var names = Enumerable.Range(0, values.Count).Select(index => "$env:" + ValuePrefix + index).ToArray();
+        return "$rooIndustriesValues=@(" + string.Join(",", names.Select(name => "[string]" + name)) + "); " + string.Concat(names.Select(name => name + "=$null; ")) + body;
     }
 
     public static string PowerShellScript(ProcessStartInfo start, string script, IEnumerable<(string Name, object Value)> parameters)
@@ -123,7 +122,7 @@ public static class RuntimeEnvironment
 
     // Runs a script so that its terminating error reaches the caller as the plain message on the error stream. Windows
     // PowerShell would write it as a CLIXML block, wrapped at the console width, and the app could only say something went wrong.
-    public static string PowerShellCall(string invocation) => "try{" + invocation + "}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}";
+    public static string PowerShellCall(string invocation) => "try{" + invocation + "}catch{if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){throw};[Console]::Error.WriteLine($_.Exception.Message);exit 1}";
 
     private static readonly Lazy<string> TokenProfile = new(() =>
     {

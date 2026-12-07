@@ -22,10 +22,15 @@ public static class AppLog
     public static string Folder => Path.Combine(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot, "logs");
     public static string FilePath => Path.Combine(Folder, "app.log");
 
+    public const string FullLanguageRequired = "Windows locks down PowerShell on this PC (Constrained Language mode), so this can't run here. Nothing was changed.";
+
+    public static string? Refusal(string? detail) => detail?.Contains("FULL_LANGUAGE_REQUIRED", StringComparison.Ordinal) == true ? FullLanguageRequired : null;
+
     public static string Explain(string source, string? detail, string fallback)
     {
         detail = PowerShellErrors(detail);
         Write(source, detail);
+        if (Refusal(detail) is { } refusal) return refusal;
         var line = (detail ?? "").Split('\n').Select(value => value.Trim()).FirstOrDefault(value => value.Length > 0) ?? "";
         var script = line.IndexOf(".ps1 : ", StringComparison.OrdinalIgnoreCase);
         if (script >= 0) line = line[(script + 7)..].Trim();

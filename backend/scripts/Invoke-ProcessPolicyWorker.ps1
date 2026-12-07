@@ -5,6 +5,7 @@ param(
     [string]$HostDirectory='',
     [switch]$ConfirmApply
 )
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $ProgressPreference='SilentlyContinue'

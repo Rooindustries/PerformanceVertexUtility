@@ -295,7 +295,7 @@ public sealed partial class OptimizerService
         {
             var message = result.TryGetProperty("error", out var error) ? error.GetProperty("message").GetString() : null;
             AppLog.Write("helper", action + " failed: " + (message ?? Encoding.UTF8.GetString(text.Span)));
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(message) ? AppLog.Failed : message);
+            throw new InvalidOperationException(AppLog.Refusal(message) ?? (string.IsNullOrWhiteSpace(message) ? AppLog.Failed : message));
         }
         return result.GetProperty("data").Deserialize<T>(OperationFiles.Json) ?? throw new InvalidDataException("The optimizer helper returned no operation data.");
     }

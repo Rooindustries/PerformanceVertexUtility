@@ -4,6 +4,7 @@ param(
     [int]$TimeoutSeconds = 10,
     [string]$OutputPath = ''
 )
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
 $ErrorActionPreference = 'Stop'
 

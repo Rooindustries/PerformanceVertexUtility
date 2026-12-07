@@ -14,6 +14,7 @@ param(
     [switch]$UserApproved,
     [switch]$AllowDisposableFixtureApply
 )
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')

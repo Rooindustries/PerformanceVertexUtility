@@ -6,6 +6,7 @@ BrandCompatibility.Common.ps1
 Build-StandbyMemoryHelper.ps1
 BulkUninstall.Common.ps1
 CpuSets.Common.ps1
+FullLanguage.Common.ps1
 GameTuneSession.Common.ps1
 Get-AppClassification.ps1
 Get-BugReportDiskKind.ps1

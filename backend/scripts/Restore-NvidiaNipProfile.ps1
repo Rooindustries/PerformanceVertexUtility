@@ -10,6 +10,7 @@ param(
     [switch]$AllowFutureNvpiExecution,
     [switch]$UserApproved
 )
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')

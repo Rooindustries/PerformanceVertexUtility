@@ -6,6 +6,7 @@ param(
     [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,
     [switch]$ConfirmApply
 )
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')

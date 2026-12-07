@@ -4,6 +4,7 @@ param(
     [string]$FixtureUninstallKey='',
     [switch]$AllowFixtureExecution
 )
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')

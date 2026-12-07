@@ -74,6 +74,55 @@ function Test-PowerShellControls {
     }
 }
 
+$script:FullLanguageRoutes = @('Invoke-GovernorSetup.ps1')
+
+function Get-LanguageGuardFailures([string]$Root) {
+    $guard = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
+    foreach ($name in @(Get-Content -LiteralPath (Join-Path $Root 'tools/release/shipped-scripts.txt') | ForEach-Object { $_.Trim() } | Where-Object { $_ -like '*.ps1' })) {
+        $relative = 'backend/scripts/' + $name
+        $tokens = $null
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $relative), [ref]$tokens, [ref]$parseErrors)
+        $loads = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -eq 'FullLanguage.Common.ps1' }, $true)
+        $first = @(@($ast.BeginBlock, $ast.ProcessBlock, $ast.EndBlock) | Where-Object { $_ } | ForEach-Object { $_.Statements } | Select-Object -First 1)
+        if ($name -like '*.Common.ps1' -or $script:FullLanguageRoutes -contains $name) {
+            if ($loads) { '{0}:{1}: LanguageGuard: only entry scripts load FullLanguage.Common.ps1; a common file or a Constrained Language route that loads it refuses the routes built for that mode.' -f $relative, $loads.Extent.StartLineNumber }
+        } elseif (-not $first.Count -or $first[0].Extent.Text -cne $guard) {
+            '{0}:{1}: LanguageGuard: a shipped entry script loads FullLanguage.Common.ps1 as its first statement, or is listed in FullLanguageRoutes.' -f $relative, $(if ($first.Count) { $first[0].Extent.StartLineNumber } else { 1 })
+        }
+    }
+}
+
+function Test-LanguageGuardControls {
+    $temporary = Join-Path ([IO.Path]::GetTempPath()) ('language-guard-check-' + [Guid]::NewGuid().ToString('N'))
+    $guard = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
+    $cases = @(
+        @{ File = 'Guarded.ps1'; Source = "param([string]`$OutputPath)`n$guard`n`$ErrorActionPreference = 'Stop'"; Expected = $null },
+        @{ File = 'Bare.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/Bare.ps1:1: LanguageGuard: *' },
+        @{ File = 'Late.ps1'; Source = "param([string]`$OutputPath)`n[Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)`n$guard"; Expected = 'backend/scripts/Late.ps1:2: LanguageGuard: *' },
+        @{ File = 'Loads.Common.ps1'; Source = $guard; Expected = 'backend/scripts/Loads.Common.ps1:1: LanguageGuard: *' },
+        @{ File = 'Invoke-GovernorSetup.ps1'; Source = "param([string]`$Action)`n`$full = `$true"; Expected = $null },
+        @{ File = 'Invoke-GovernorSetup.ps1'; Source = "param([string]`$Action)`n$guard"; Expected = 'backend/scripts/Invoke-GovernorSetup.ps1:2: LanguageGuard: *' }
+    )
+    try {
+        foreach ($case in $cases) {
+            [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'backend/scripts'))
+            [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'tools/release'))
+            [IO.File]::WriteAllText((Join-Path $temporary 'tools/release/shipped-scripts.txt'), $case.File + "`n", [Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $temporary ('backend/scripts/' + $case.File)), $case.Source, [Text.UTF8Encoding]::new($false))
+            $observed = @(Get-LanguageGuardFailures -Root $temporary)
+            if ($null -eq $case.Expected) {
+                if ($observed.Count) { "Negative control failed: $($case.File) produced $($observed -join '; ')" }
+            } elseif (-not @($observed | Where-Object { $_ -like $case.Expected }).Count) {
+                "Negative control failed: $($case.File) did not produce $($case.Expected)"
+            }
+            [IO.Directory]::Delete($temporary, $true)
+        }
+    } finally {
+        if ([IO.Directory]::Exists($temporary)) { [IO.Directory]::Delete($temporary, $true) }
+    }
+}
+
 function Get-GovernorGateFixtureFailures([string]$Root, [string[]]$Files) {
     $real = 'backend/scripts/GovernorOwnership.Common.ps1'
     $fixture = 'tools/validation/Background/RestoreSimulation.Common.ps1'
@@ -181,6 +230,8 @@ try {
     Test-PowerShellControls | ForEach-Object { $failures.Add($_) }
     Get-GovernorGateFixtureFailures -Root $root -Files $files | ForEach-Object { $failures.Add($_) }
     Test-GovernorGateFixtureControls | ForEach-Object { $failures.Add($_) }
+    Get-LanguageGuardFailures -Root $root | ForEach-Object { $failures.Add($_) }
+    Test-LanguageGuardControls | ForEach-Object { $failures.Add($_) }
 } catch {
     $failures.Add($_.Exception.Message)
 }
