@@ -153,6 +153,7 @@ static class TimerStartupChecks
             Marshal.FinalReleaseComObject(registered); registered = null;
             ControlExecution.Rollback(plan, 1, store);
             check(!store.Read(startup).Value.GetBoolean() && !store.Read(startup).LostLease, "Startup restoration removes the exact owned registration and receipt");
+            RefreshOrders(control, store, startup, check);
         }
         catch (Exception error)
         {
@@ -231,6 +232,52 @@ static class TimerStartupChecks
             File.Delete(Path.Combine(control, "startup-worker-probe.json"));
             Directory.Delete(probeRoot, true);
         }
+    }
+
+    private static void RefreshOrders(string control, WindowsControlStore store, ControlAddress startup, Action<bool, string> check)
+    {
+        const string busy = "Another timer startup change is still running. Try again in a moment.";
+        var hook = typeof(TimerStartupControl).GetProperty("RefreshCheckingForTest", BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("Timer startup checks require GovernorTestHooks=true.");
+        var script = Path.Combine(control, "startup.ps1"); var receipt = Path.Combine(control, "startup.json");
+        byte[] scriptBytes = [], receiptBytes = [];
+        void Enable()
+        {
+            var now = store.Read(startup);
+            if (!now.Value.GetBoolean()) store.Write(now, ControlValues.From(true));
+            (scriptBytes, receiptBytes) = (File.ReadAllBytes(script), File.ReadAllBytes(receipt));
+        }
+        bool Kept() => File.Exists(script) && File.ReadAllBytes(script).AsSpan().SequenceEqual(scriptBytes) &&
+            File.Exists(receipt) && File.ReadAllBytes(receipt).AsSpan().SequenceEqual(receiptBytes) && store.Read(startup).Value.GetBoolean();
+        string Refresh(out Exception? thrown)
+        {
+            thrown = null;
+            try { return TimerStartupControl.Refresh(startup); }
+            catch (Exception error) { thrown = error; return ""; }
+        }
+        Enable();
+        Exception? toggle = null;
+        hook.SetValue(null, (Action)(() =>
+        {
+            hook.SetValue(null, null);
+            var off = new Thread(() =>
+            {
+                try { store.Write(store.Read(startup), ControlValues.From(false)); }
+                catch (Exception error) { toggle = error; }
+            });
+            off.Start(); off.Join();
+        }));
+        string answer; Exception? failure;
+        try { answer = Refresh(out failure); }
+        finally { hook.SetValue(null, null); }
+        check(answer == "timer startup is current" && failure is null && toggle is IOException { Message: busy } && Kept(),
+            "A timer startup toggle during the refresh check is refused clearly and the script, receipt and task stay in place" + (failure is null ? "" : ": " + failure.Message));
+        Enable();
+        using (OperationFiles.Lock(Path.Combine(control, "startup"))) answer = Refresh(out failure);
+        check(answer == "" && failure is IOException { Message: busy } && Kept(),
+            "A refresh during a timer startup change is refused clearly and leaves the script, receipt and task in place" + (failure is null ? ": " + answer : ""));
+        var last = store.Read(startup);
+        if (last.Value.GetBoolean()) store.Write(last, ControlValues.From(false));
     }
 
     private static void TraceStartupScript(string control)

@@ -14,6 +14,9 @@ public sealed record TimerStartupReceipt([property: JsonRequired] OperationOwner
 
 public static class TimerStartupControl
 {
+#if GOVERNOR_TEST_HOOKS
+    private static Action? RefreshCheckingForTest { get; set; }
+#endif
     private static (string Root, string Name) Target(ControlAddress address)
     {
         if (address.Property != "enabled") throw new InvalidDataException("Unknown timer startup control.");
@@ -23,6 +26,11 @@ public static class TimerStartupControl
         return (root, name);
     }
     private static string ReceiptPath(string root) => Path.Combine(root, "startup.json");
+    private static FileStream Guard(string root)
+    {
+        try { return OperationFiles.Lock(Path.Combine(root, "startup")); }
+        catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) { throw new IOException("Another timer startup change is still running. Try again in a moment.", error); }
+    }
     private static TimerStartupReceipt? Receipt(string root, string name)
     {
         TimerStartupReceipt receipt;
@@ -100,7 +108,7 @@ public static class TimerStartupControl
                             var root = Path.Combine(operations, OperationsFolder.TimerFolder);
                             if (!PolicyRootSecurity.AdministratorOnlyEntry(operations, true) || !PolicyRootSecurity.AdministratorOnlyEntry(root, true)) { older = true; continue; }
                             using var operationLease = PolicyRootLease.Acquire(operations, OperationsFolder.Kind, deep: false);
-                            using var guard = OperationFiles.Lock(Path.Combine(root, "startup"));
+                            using var guard = Guard(root);
                             var receiptPath = ReceiptPath(root); var scriptPath = Path.Combine(root, "startup.ps1");
                             if (!File.Exists(receiptPath) || !PolicyRootSecurity.AdministratorOnlyEntry(receiptPath, false) || !PolicyRootSecurity.AdministratorOnlyEntry(scriptPath, false)) { older = true; continue; }
                             var receipt = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
@@ -195,17 +203,26 @@ public static class TimerStartupControl
         }
         finally { if (found is not null) Marshal.FinalReleaseComObject(found); Marshal.FinalReleaseComObject(scheduler); }
     }
-    public static void Write(TweakControlRead before, JsonElement desired)
+    private static (string Root, string Name) Prepare(ControlAddress address)
     {
-        var target = Target(before.Address);
-        if (before.Address.Target == "system") OperationsFolder.Ensure(Path.GetDirectoryName(target.Root)!);
+        var target = Target(address);
+        if (address.Target == "system") OperationsFolder.Ensure(Path.GetDirectoryName(target.Root)!);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(target.Root);
 #endif
         Directory.CreateDirectory(target.Root);
-        if (before.Address.Target == "system") OperationsFolder.RequireControlFolder(target.Root);
-        using var guard = OperationFiles.Lock(Path.Combine(target.Root, "startup"));
+        if (address.Target == "system") OperationsFolder.RequireControlFolder(target.Root);
+        return target;
+    }
+    public static void Write(TweakControlRead before, JsonElement desired)
+    {
+        var target = Prepare(before.Address);
+        using var guard = Guard(target.Root);
         if (!Read(before.Address).Same(before)) throw new InvalidDataException("Timer startup state changed after review.");
+        Change(target, desired.GetBoolean());
+    }
+    private static void Change((string Root, string Name) target, bool enabled)
+    {
         var scheduler = ConnectScheduler(); dynamic service = scheduler; object? found = null;
         try
         {
@@ -219,7 +236,7 @@ public static class TimerStartupControl
                 if (retained is not null) { Marshal.FinalReleaseComObject(retained); throw new IOException("The owned startup task remains after removal."); }
                 File.Delete(existingScript); File.Delete(ReceiptPath(target.Root));
             }
-            if (!desired.GetBoolean()) { RemoveOwned(); return; }
+            if (!enabled) { RemoveOwned(); return; }
             var (assembly, dotnet, bundled) = StartupLauncher();
             var script = StartupScript(assembly, dotnet, bundled, target.Root);
             var scriptPath = Path.Combine(target.Root, "startup.ps1");
@@ -273,14 +290,20 @@ public static class TimerStartupControl
     public static string RefreshInstalled()
     {
         if (!PolicyRootSecurity.Elevated()) throw new UnauthorizedAccessException(OperationsFolder.NotAdministrator);
-        var address = new ControlAddress("timer-startup", "system", "enabled");
-        var target = Target(address);
-        if (!File.Exists(ReceiptPath(target.Root))) return "timer startup is not set up";
-        var before = Read(address);
-        if (!before.Value.GetBoolean()) return "timer startup is off";
+        return Refresh(new ControlAddress("timer-startup", "system", "enabled"));
+    }
+    internal static string Refresh(ControlAddress address)
+    {
+        if (!File.Exists(ReceiptPath(Target(address).Root))) return "timer startup is not set up";
+        var target = Prepare(address);
+        using var guard = Guard(target.Root);
+        if (!Read(address).Value.GetBoolean()) return "timer startup is off";
         var (assembly, dotnet, bundled) = StartupLauncher();
-        if (File.ReadAllBytes(Path.Combine(target.Root, "startup.ps1")).AsSpan().SequenceEqual(new UTF8Encoding(false).GetBytes(StartupScript(assembly, dotnet, bundled, target.Root)))) return "timer startup is current";
-        using (var on = JsonDocument.Parse("true")) Write(before, on.RootElement);
+#if GOVERNOR_TEST_HOOKS
+        RefreshCheckingForTest?.Invoke();
+#endif
+        if (Receipt(target.Root, target.Name)!.ScriptHash == OperationFiles.Hash(new UTF8Encoding(false).GetBytes(StartupScript(assembly, dotnet, bundled, target.Root)))) return "timer startup is current";
+        Change(target, true);
         return "refreshed: timer startup " + target.Name;
     }
     public static void RequireOwned(string root)
