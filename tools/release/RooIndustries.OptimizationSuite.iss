@@ -102,7 +102,20 @@ var
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
 
+type
+  TFileInformation = record
+    Attributes: DWORD;
+    CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh: DWORD;
+    VolumeSerial: DWORD;
+    SizeHigh, SizeLow: DWORD;
+    Links: DWORD;
+    IndexHigh, IndexLow: DWORD;
+  end;
+
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function OpenEntry(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): DWORD; external 'CreateFileW@kernel32.dll stdcall';
+function ReadEntry(Handle: DWORD; var Information: TFileInformation): BOOL; external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function CloseEntry(Handle: DWORD): BOOL; external 'CloseHandle@kernel32.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -182,7 +195,7 @@ begin
     '$ErrorActionPreference=''Stop'';$c=$env:ROO_INDUSTRIES_SETUP_APP;if($c -notmatch ''^[A-Za-z]:\\'' -or -not(Get-CimInstance Win32_LogicalDisk -Filter DriveType=3|Where-Object DeviceID -eq $c.Substring(0,2))){exit 5};' +
     '$t=$c;$m=0x500D0156;$i=1;$n=0;function A($s){$s -in ''SY'',''BA'',''S-1-5-18'',''S-1-5-32-544'',''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''};' +
     '$r=@{GA=0x10000000;GW=0x40000000;GR=2147483648;GX=0x20000000;FA=0x1F01FF;FW=0x120116;FR=0x120089;FX=0x1200A0;SD=0x10000;RC=0x20000;WD=0x40000;WO=0x80000;CC=1;DC=2;LC=4;SW=8;RP=16;WP=32;DT=64;LO=128;CR=256};' +
-    'function W($c,$m,$i){$o=Get-Item -LiteralPath $c -Force;if(([int64]$o.Attributes -band 1024) -or $o.LinkType -eq ''HardLink''){exit 3};$d=(Get-Acl -LiteralPath $c).Sddl;if($d -notmatch ''^O:(.+?)G:'' -or -not(A $Matches[1])){exit 4};' +
+    'function W($c,$m,$i){$o=Get-Item -LiteralPath $c -Force;if([int64]$o.Attributes -band 1024){exit 3};$d=(Get-Acl -LiteralPath $c).Sddl;if($d -notmatch ''^O:(.+?)G:'' -or -not(A $Matches[1])){exit 4};' +
     'if($d -notmatch ''G:.+?D:'' -or $d -match ''NO_ACCESS_CONTROL''){exit 4};' +
     'foreach($e in $d -split ''\(''){if($e -match ''^X?A;(\w*);(\w*);[^;]*;[^;]*;([^;)]+)''){$g=$Matches[1] -split ''(..)'';$v=$Matches[2];$s=$Matches[3];$x=0;' +
     'if($v -like ''0x*''){$x=[int64]$v}else{foreach($k in $v -split ''(..)'' -ne ''''){$x=$x -bor $(if($null -ne $r[$k]){$r[$k]}else{$m})}};' +
@@ -194,6 +207,60 @@ begin
   Result := Code;
 end;
 
+function FirstLinkedEntry(const Path: String; var Count: Integer): String;
+var
+  Handle: DWORD;
+  Information: TFileInformation;
+  Known: Boolean;
+  Found: TFindRec;
+begin
+  Result := Path;
+  Handle := OpenEntry(Path, $80, 7, 0, 3, $02200000, 0);
+  if Handle = $FFFFFFFF then
+    exit;
+  Known := ReadEntry(Handle, Information);
+  CloseEntry(Handle);
+  Count := Count + 1;
+  if not Known or ((Information.Attributes and $400) <> 0) or (((Information.Attributes and $10) = 0) and (Information.Links <> 1)) then
+    exit;
+  Result := '';
+  if (Information.Attributes and $10) = 0 then
+    exit;
+  if not FindFirst(Path + '\*', Found) then
+  begin
+    Result := Path;
+    exit;
+  end;
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') then
+        Result := FirstLinkedEntry(Path + '\' + Found.Name, Count);
+    until (Result <> '') or not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function AppFolderLinks: DWORD;
+var
+  Count: Integer;
+  Entry: String;
+  Started: DWORD;
+begin
+  Result := 0;
+  if not DirExists(ExpandConstant('{app}')) then
+    exit;
+  Count := 0;
+  Started := GetTickCount;
+  Entry := FirstLinkedEntry(ExpandConstant('{app}'), Count);
+  Log('Checked ' + IntToStr(Count) + ' items in the app folder for links in ' + IntToStr(GetTickCount - Started) + ' ms.');
+  if Entry <> '' then
+  begin
+    Log('This item is a link or could not be checked: ' + Entry);
+    Result := 3;
+  end;
+end;
+
 function AppFolderRefusal: String;
 var
   Code: DWORD;
@@ -202,6 +269,8 @@ begin
   Code := 1;
   try
     Code := AppFolderScript;
+    if Code = 0 then
+      Code := AppFolderLinks;
   except
     Code := 1;
     if SetupFolderRefusal <> '' then

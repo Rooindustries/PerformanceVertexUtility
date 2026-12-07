@@ -225,9 +225,9 @@ $wrapper
     if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The Program Files fixture folder could not be given to administrators'}
     Add-Type -Namespace RooProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
     $owned=@('owned','owned-parent')
-    $layout=@('protected','file-writable','file-symlink','file-hardlink','retry')
+    $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
-    function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
+    function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){try{(Get-FileHash -LiteralPath $_.FullName).Hash}catch{'unreadable'}})}) -join "`n"}
     function Start-ProofSetup([string]$Name){
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -248,8 +248,8 @@ $wrapper
         return @($code,$text)
     }
     $refusal='The app folder .* passes through a link, or a standard Windows user owns it or can change it'
-    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','retry','null-acl',
-        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','protected-constrained','owned-constrained','file-hardlink-constrained','retry-constrained')
+    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','null-acl',
+        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','protected-constrained','owned-constrained','file-hardlink-constrained','file-hardlink-unreadable-constrained','retry-constrained')
     $ran=0
     foreach($run in $runs){
         $ran++
@@ -324,11 +324,15 @@ $wrapper
                 icacls.exe $(if($case -eq 'owned-parent'){$top}else{$app}) /setowner ('*'+$me) /T /C /Q|Out-Null
                 if($LASTEXITCODE -ne 0){throw 'The install folder fixture could not be handed to the signed-in account'}
             }
-            if($case -in 'file-symlink','file-hardlink','retry'){
+            if($case -in 'file-symlink','file-hardlink','file-hardlink-unreadable','retry'){
                 New-RooIndustriesAdminCanary $canary
                 $planted=Join-Path $app $(if($case -eq 'file-symlink'){'backend\bin\cache.txt'}elseif($case -eq 'retry'){'link.txt'}else{'backend\bin\outside.txt'})
                 cmd.exe /d /c ('mklink '+$(if($case -ne 'file-symlink'){'/H '}else{''})+'"'+$planted+'" "'+(Join-Path $canary 'keep.txt')+'"')|Out-Null
                 if($LASTEXITCODE -ne 0){throw ('The fixture link could not be made: '+$planted)}
+                if($case -eq 'file-hardlink-unreadable'){
+                    icacls.exe (Join-Path $canary 'keep.txt') /deny '*S-1-5-32-544:(RD)' /Q|Out-Null
+                    if($LASTEXITCODE -ne 0){throw 'The linked file could not be closed to reads by administrators'}
+                }
                 $canaryAcl=(Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl
             }
             if($case -eq 'null-acl'){
@@ -360,7 +364,11 @@ $wrapper
             $untouched=$(if($case -in $owned -or $case -in $layout){(Get-TreeState $top) -ceq $before}else{-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))})
             if($case -in 'link','under-link','child-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
             elseif($writers.ContainsKey($case)){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
-            elseif($case -in 'file-symlink','file-hardlink','retry'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and ((Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl) -ceq $canaryAcl}
+            elseif($case -in 'file-symlink','file-hardlink','file-hardlink-unreadable','retry'){
+                $untouched=$untouched -and ((Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl) -ceq $canaryAcl
+                if($case -eq 'file-hardlink-unreadable'){icacls.exe (Join-Path $canary 'keep.txt') /remove:d '*S-1-5-32-544' /Q|Out-Null;$untouched=$untouched -and $LASTEXITCODE -eq 0}
+                $untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and [IO.File]::ReadAllText((Join-Path $canary 'keep.txt')) -ceq 'canary'
+            }
             elseif($case -eq 'null-acl'){$untouched=$untouched -and (Get-Acl -LiteralPath $app).Sddl -match 'NO_ACCESS_CONTROL'}
             elseif($case -eq 'child-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'backend\scripts\keep.txt'))}
             elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
