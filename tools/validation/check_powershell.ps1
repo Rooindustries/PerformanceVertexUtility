@@ -248,26 +248,30 @@ function Get-DrainRecordFailures([string]$Root) {
     $tokens = $null
     $parseErrors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $tour), [ref]$tokens, [ref]$parseErrors)
+    $shared = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'tools/validation/Update/Harness.Common.ps1'), [ref]$tokens, [ref]$parseErrors)
+    $finish = @($shared.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-HarnessFinish' }, $true))
+    if ($finish.Count -ne 1) { return 'tools/validation/Update/Harness.Common.ps1:1: DrainRecord: Harness.Common.ps1 must define Invoke-HarnessFinish.' }
     $try = $tree.Find({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] -and $node.Finally -and $null -ne $node.Finally.Find({ param($inner) $inner -is [System.Management.Automation.Language.CommandAst] -and $inner.GetCommandName() -eq 'Receive-ProcessTrace' }, $true) }, $true)
     if ($null -eq $try) { return "${tour}:1: DrainRecord: the tour's cleanup no longer drains the process trace." }
     $early = $try.Body.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-HarnessResult' -and @($node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.Value -eq 'receipt.json' }).Count }, $true)
     if ($early) { '{0}:{1}: DrainRecord: the tour writes receipt.json before its cleanup drains the process trace.' -f $tour, $early.Extent.StartLineNumber }
     $shell = [powershell]::Create()
     try {
-        $null = $shell.AddScript(@'
+        $null = $shell.AddScript($finish[0].Extent.Text + "`n" + @'
 function Receive-ProcessTrace { if ($script:Mode -like '*drain') { throw 'drain failed' } }
 function Get-HarnessEntries { @() }
 function Test-OwnedDescendant { $true }
 function Write-HarnessResult($Directory, $Name, $Value) { if ($script:Mode -eq 'receipt' -and $Name -eq 'receipt.json') { throw 'receipt failed' }; $script:Written.Add($Name) }
-function Complete-HarnessInvocation([string]$Status, [switch]$Cleanup) { $script:Completed = $Status; $Status }
-foreach ($case in 'drain/pass', 'receipt/pass', 'clean/pass', 'drain/fail', 'recorder/pass', 'recorder-drain/pass', 'recorder/fail') {
+function Complete-HarnessInvocation([string]$Status, [switch]$Cleanup) { $script:Completed = $Status; if ($script:Mode -eq 'complete') { 'fail' } else { $Status } }
+foreach ($case in 'drain/pass', 'receipt/pass', 'clean/pass', 'drain/fail', 'recorder/pass', 'recorder-drain/pass', 'recorder/fail', 'complete/pass') {
 $script:Mode, $status = $case -split '/'
 $script:Written = [Collections.Generic.List[string]]::new()
 $script:Completed = $null
 $script:recorder = if ($script:Mode -like 'recorder*') { [pscustomobject]@{ Count = 0 } | Add-Member -PassThru ScriptMethod Dispose { throw 'dispose failed' } } else { $null }
 $receipt = @{ status = 'pass' }
 $thrown = $null
-'@ + "`ntry { try { if (`$status -ne 'pass') { throw 'tour failed' } } finally { . " + $try.Finally.Extent.Text + " } } catch { `$thrown = `$_.Exception.Message }`n" + @'
+$failure = $null
+'@ + "`ntry { try { if (`$status -ne 'pass') { throw 'tour failed' } } " + (@($try.CatchClauses | ForEach-Object { $_.Extent.Text }) -join ' ') + " finally { . " + $try.Finally.Extent.Text + " } } catch { `$thrown = `$_.Exception.Message }`n" + @'
 [pscustomobject]@{ mode = $case; completed = $script:Completed; written = @($script:Written) -join ','; thrown = [string]$thrown }
 }
 '@)
@@ -276,7 +280,7 @@ $thrown = $null
     } finally {
         $shell.Dispose()
     }
-    $expected = [ordered]@{ 'drain/pass' = @('fail', 'failure.json', 'drain failed'); 'receipt/pass' = @('fail', 'failure.json', 'receipt failed'); 'clean/pass' = @('pass', 'receipt.json', ''); 'drain/fail' = @('fail', 'failure.json', 'tour failed'); 'recorder/pass' = @('fail', 'failure.json', '*dispose failed*'); 'recorder-drain/pass' = @('fail', 'failure.json', '*dispose failed*'); 'recorder/fail' = @('fail', 'failure.json', 'tour failed') }
+    $expected = [ordered]@{ 'drain/pass' = @('fail', 'failure.json', 'drain failed'); 'receipt/pass' = @('pass', 'failure.json', 'receipt failed'); 'clean/pass' = @('pass', 'receipt.json', ''); 'drain/fail' = @('fail', 'failure.json', 'tour failed Later errors: drain failed'); 'recorder/pass' = @('fail', 'failure.json', '*dispose failed*'); 'recorder-drain/pass' = @('fail', 'failure.json', '*dispose failed* Later errors: drain failed'); 'recorder/fail' = @('fail', 'failure.json', 'tour failed Later errors: *dispose failed*'); 'complete/pass' = @('pass', 'failure.json', 'The harness invocation completed as fail.') }
     foreach ($mode in $expected.Keys) {
         $row = @($observed | Where-Object { $_.mode -eq $mode })
         if ($row.Count -ne 1 -or $row[0].completed -ne $expected[$mode][0] -or $row[0].written -ne $expected[$mode][1] -or $row[0].thrown -notlike $expected[$mode][2]) { '{0}:{1}: DrainRecord: in the {2} case cleanup must record the invocation as {3}, write only {4} and throw "{5}"; it recorded {6}, wrote {7} and threw "{8}".' -f $tour, $try.Finally.Extent.StartLineNumber, $mode, $expected[$mode][0], $expected[$mode][1], $expected[$mode][2], $row.completed, $row.written, $row.thrown }
