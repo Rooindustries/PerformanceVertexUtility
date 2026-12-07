@@ -1434,6 +1434,10 @@ static class BugReportChecks
             new GovernorOwnershipUnread(3, 812, failure, failure, 1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.EmptyDocument)], 2, [failure, new(GovernorException.UnauthorizedAccessException, unchecked((int)0x80070005), 5)]),
             new GovernorDamagedRulesSkipped(1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.NoEnabledState)]),
             new GovernorCheck(4243, "133456789012345679", 9, 9, 133456789012330000, 133456789012340000, [], [], 1600, 0),
+            new GovernorRulesUnusable(null, 2, [new(GovernorException.JsonException, unchecked((int)0x80131500))]),
+            new GovernorReloadFailed(new(GovernorException.JsonException, unchecked((int)0x80131500))),
+            new GovernorSessionConflict("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f", ["gpuPriority"], failure),
+            new GovernorReloadFailed(new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.OtherOwner)),
         ];
         var prefix = stamp.ToString("o") + " ";
         string Skipped(string ruleId) => prefix + @"Skipped a game session that could not be read: {""ruleId"":""" + ruleId + @""",""failure"":{""exception"":""IOException"",""hResult"":-2147024864,""win32Error"":32}}";
@@ -1471,6 +1475,12 @@ static class BugReportChecks
             current[8].Replace(@"""attempts"":3", @"""attempts"":0", StringComparison.Ordinal),
             current[3].Replace(@"""win32Error"":5", @"""win32Error"":6", StringComparison.Ordinal),
             current[4].Replace("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f", "Carol", StringComparison.Ordinal),
+            prefix + @"The running governor could not use saved rules: {""rules"":1,""failures"":[null]}",
+            current[11].Replace(@"""rules"":2,""failures"":[{""exception"":""JsonException"",""hResult"":-2146233088}]", @"""rules"":2,""failures"":[{""exception"":""JsonException"",""hResult"":-2146233088},{""exception"":""JsonException"",""hResult"":-2146233088}]", StringComparison.Ordinal),
+            prefix + "The governor stopped because its saved state could not be reloaded: {}",
+            current[12].Replace(@"""hResult"":-2146233088", @"""hResult"":-2147024891", StringComparison.Ordinal),
+            prefix + @"Refused a rule change because a game session controls the same settings: {""ruleId"":""4f1c2d3e-5a6b-7c8d-9e0f-1a2b3c4d5e6f""}",
+            current[13].Replace(@"[""gpuPriority""]", @"[""gpuPriority"",""gpuPriority""]", StringComparison.Ordinal),
         ];
         var torn = current[5][40..];
         check(current.All(line => GovernorLog.Parse(line) is not null) && legacy.Concat(forged).Append(torn).Append(current[0][..^1]).All(line => GovernorLog.Parse(line) is null),
@@ -1484,7 +1494,7 @@ static class BugReportChecks
             File.WriteAllText(governor + ".1", Lines(new[] { torn }.Concat(rotatedKept.Take(2)).Append(legacy[6]).Concat(rotatedKept.Skip(2)).Append(legacy[7])));
             File.WriteAllText(governor, Lines(activeKept.Take(3).Concat(legacy).Concat(forged).Concat(activeKept.Skip(3)), "\r\n") + current[9]);
             File.WriteAllText(Path.Combine(logs, "app.log"), "2026-12-07 10:00:00 [backend] Process rules page opened" + Environment.NewLine);
-            const string Notes = "governor.log: 28 lines left out because they are not governor records.\ngovernor.log.1: 3 lines left out because they are not governor records.\n";
+            const string Notes = "governor.log: 34 lines left out because they are not governor records.\ngovernor.log.1: 3 lines left out because they are not governor records.\n";
             void Verify(string path, string flow, string extra = "")
             {
                 using var zip = ZipFile.OpenRead(path);

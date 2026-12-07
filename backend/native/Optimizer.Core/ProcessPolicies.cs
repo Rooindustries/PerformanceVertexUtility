@@ -315,17 +315,21 @@ public sealed class ProcessPolicyStore
                 ProtectedSessionPreview? reviewed = null;
                 try { reviewed = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(session, "reviewed-preview.json")); }
                 catch (Exception) { }
-                if (reviewed is null || Shared(rule, fields, reviewed).Length == 0)
+                if (reviewed is null || Shared(rule, fields, reviewed) is not { Length: > 0 } held)
                 {
                     GovernorLog.Write(Root, new GovernorSkippedSession(rule.RuleId, GovernorFailure.Of(error)));
                     continue;
                 }
+                GovernorLog.Write(Root, new GovernorSessionConflict(rule.RuleId, held, GovernorFailure.Of(error)));
                 throw new InvalidOperationException("A game session for " + Path.GetFileName(reviewed.GamePath) + " could not be read (" + error.Message + "). Open Games and stop or recover it before saving this rule.", error);
             }
             var shared = Shared(rule, fields, preview);
             if (shared.Length > 0)
+            {
+                GovernorLog.Write(Root, new GovernorSessionConflict(rule.RuleId, shared));
                 throw new InvalidOperationException("A game session for " + Path.GetFileName(preview.GamePath) + " already controls " + string.Join(", ", shared) +
                     ". Stop that game session first, or save this rule without those settings.");
+            }
         }
     }
 
@@ -343,7 +347,7 @@ public sealed class ProcessPolicyStore
         File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
-    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null)
+    public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<(string Rule, GovernorFailure Failure)>? failures = null)
     {
         var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
         var found = new List<(SavedProcessRule Rule, string Hash)>();
@@ -382,7 +386,11 @@ public sealed class ProcessPolicyStore
                 catch (Exception error)
                 {
                     var named = "The saved rule " + Path.GetFileName(path) + " could not be read: " + error.Message;
-                    if (unreadable is not null) unreadable.Add(named);
+                    if (unreadable is not null)
+                    {
+                        unreadable.Add(named);
+                        failures?.Add((path, GovernorFailure.Of(error)));
+                    }
                     else if (error is IOException or UnauthorizedAccessException) throw new InvalidDataException(named, error);
                     else damaged.Add(GovernorFailure.Of(error));
                 }
@@ -542,6 +550,7 @@ public sealed partial class ProcessPolicyHost
     private readonly List<string> _pruned = [];
     private readonly Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)> _ruleFiles = new(StringComparer.OrdinalIgnoreCase);
     private long _rulesFailing = -1;
+    private (GovernorFailure? Folder, (string Rule, GovernorFailure Failure)[] Rules)? _rulesLogged;
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Retry> _retries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Gate> _gates = new(StringComparer.Ordinal);
@@ -660,7 +669,20 @@ public sealed partial class ProcessPolicyHost
 #endif
         using var lease = OperationFiles.Lock(Path.Combine(_store.Root, "worker"));
         if (duration is null) SweepHeartbeatTemporaries();
-        _state = Load();
+#if GOVERNOR_TEST_HOOKS
+        var reloadPause = Path.Combine(_store.Root, "state-reload-pause.request");
+        if (File.Exists(reloadPause) && int.TryParse(File.ReadAllText(reloadPause), out var reloadHeld) && reloadHeld > 0)
+        {
+            File.Delete(reloadPause);
+            Thread.Sleep(Math.Min(reloadHeld, 60000));
+        }
+#endif
+        try { _state = Load(); }
+        catch (Exception error)
+        {
+            GovernorLog.Write(_store.Root, new GovernorReloadFailed(GovernorFailure.Of(error)));
+            throw;
+        }
         using (var self = new ProcessTarget(Environment.ProcessId)) _state.Host = self.Identity();
         _state.Status = "running";
         var clock = Stopwatch.StartNew();
@@ -762,6 +784,13 @@ public sealed partial class ProcessPolicyHost
         return request.Host == _state.Host;
     }
 
+    private void LogRules(GovernorFailure? folder, (string Rule, GovernorFailure Failure)[] failed)
+    {
+        if (_rulesLogged is { } last && last.Folder == folder && last.Rules.SequenceEqual(failed)) return;
+        GovernorLog.Write(_store.Root, new GovernorRulesUnusable(folder, failed.Length, failed.Select(rule => rule.Failure).Distinct().ToArray()));
+        _rulesLogged = (folder, failed);
+    }
+
     public PolicyHostState Tick()
     {
         BeginCheck();
@@ -770,10 +799,12 @@ public sealed partial class ProcessPolicyHost
         _state.Issues = [];
         (SavedProcessRule Rule, string Hash)[] rules;
         var unreadable = new List<string>();
-        try { rules = _store.ReadRules(null, unreadable, _ruleFiles); }
+        var failures = new List<(string Rule, GovernorFailure Failure)>();
+        try { rules = _store.ReadRules(null, unreadable, _ruleFiles, failures); }
         catch (Exception error)
         {
             if (_rulesFailing < 0) _rulesFailing = Now;
+            LogRules(GovernorFailure.Of(error), []);
             _state.Errors.Add("Saved rules could not be read: " + error.Message);
             if (Now - _rulesFailing < RuleReadGrace)
             {
@@ -788,9 +819,14 @@ public sealed partial class ProcessPolicyHost
             return _state;
         }
         _unreadableRules = unreadable.Count;
-        if (unreadable.Count == 0) _rulesFailing = -1;
+        if (unreadable.Count == 0)
+        {
+            _rulesFailing = -1;
+            _rulesLogged = null;
+        }
         else
         {
+            LogRules(null, [.. failures]);
             if (_rulesFailing < 0) _rulesFailing = Now;
             _state.Errors.AddRange(unreadable);
             if (Now - _rulesFailing < RuleReadGrace)

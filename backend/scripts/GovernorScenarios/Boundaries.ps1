@@ -350,6 +350,9 @@ function Test-ScenarioLaunchFieldsByName {
     try {Save-Rule (New-Rule $ruleProbe @{cpuPriority='AboveNormal'} 'Path rule again')|Out-Null} catch {$saveRefused=$_.Exception.Message}
     Note 'ruleWhileSessionForSameFileName' $saveRefused
     Assert ($saveRefused -like 'A game session for RooIndustriesGovernorGame.exe already controls cpuPriority*') 'A path rule is refused while a game session sets launch CPU priority for the same file name elsewhere'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'Refused a rule change because a game session controls the same settings'|Where-Object {(@($_.controls) -join ',') -eq 'cpuPriority' -and $null -eq $_.failure}).Count -eq 1) 'The refusal is logged with the setting the game session holds'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'RooIndustriesGovernorGame','Path rule again')
 }
 
 function Test-ScenarioUnreadableSession {
@@ -381,9 +384,13 @@ function Test-ScenarioUnreadableSession {
     Copy-Item -LiteralPath $session.file -Destination (Join-Path $session.root 'reviewed-preview.json')
     [IO.File]::WriteAllText((Join-Path $session.root 'session.json'),'not json',[Text.UTF8Encoding]::new($false))
     $error2=$null
-    try {Save-Rule (New-Rule $context.game @{gpuPriority=1} 'Game rule')|Out-Null} catch {$error2=$_.Exception.Message}
+    $gameRule=New-Rule $context.game @{gpuPriority=1} 'Game rule'
+    try {Save-Rule $gameRule|Out-Null} catch {$error2=$_.Exception.Message}
     Note 'matching' $error2
     Assert ($error2 -like 'A game session for RooIndustriesGovernorGame.exe could not be read*') 'A broken session for the same game and field still blocks the rule'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'Refused a rule change because a game session controls the same settings'|Where-Object {$_.ruleId -ceq $gameRule.ruleId -and (@($_.controls) -join ',') -eq 'gpuPriority' -and $_.failure.exception -ceq 'JsonException' -and $null -ne $_.failure.hResult}).Count -eq 1) 'The refusal over a broken session is logged with the rule ID, the setting and the JSON failure type'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'RooIndustriesGovernorGame','Game rule')
     Remove-Item -LiteralPath (Join-Path $session.root 'session.json') -Force
 }
 
