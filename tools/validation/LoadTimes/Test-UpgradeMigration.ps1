@@ -548,11 +548,16 @@ try {
         $startupReceipt = Get-Content -LiteralPath (Join-Path $timerControl 'startup.json') -Raw | ConvertFrom-Json
         Check ($startupReceipt.scriptHash -ceq $startupHash) 'the refreshed sign-in timer script SHA256 matches its created ownership receipt' ('script=' + $startupHash + ' receipt=' + $startupReceipt.scriptHash)
         $receiptPath = Join-Path $timerControl 'startup.json'
-        $receiptText = [IO.File]::ReadAllText($receiptPath)
-        [IO.File]::WriteAllBytes($startupPath, $startupBytes + [Text.Encoding]::ASCII.GetBytes("`r`n"))
-        [IO.File]::WriteAllText($receiptPath, $receiptText.Replace($startupHash, (Get-FileHash -LiteralPath $startupPath).Hash))
-        $clmRun, $clmText = Invoke-ConstrainedSetup 'Resume'
-        $clmRefreshed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($startupPath)) -ceq [Convert]::ToBase64String($startupBytes)
+        $receiptBytes = [IO.File]::ReadAllBytes($receiptPath)
+        try {
+            [IO.File]::WriteAllBytes($startupPath, $startupBytes + [Text.Encoding]::ASCII.GetBytes("`r`n"))
+            [IO.File]::WriteAllText($receiptPath, [IO.File]::ReadAllText($receiptPath).Replace($startupHash, (Get-FileHash -LiteralPath $startupPath).Hash))
+            $clmRun, $clmText = Invoke-ConstrainedSetup 'Resume'
+            $clmRefreshed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($startupPath)) -ceq [Convert]::ToBase64String($startupBytes)
+        } finally {
+            [IO.File]::WriteAllBytes($startupPath, $startupBytes)
+            [IO.File]::WriteAllBytes($receiptPath, $receiptBytes)
+        }
         Check ($clmRun.ExitCode -eq 0 -and $clmRefreshed -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$')) 'an upgrade setup in Constrained Language refreshes the existing sign-in timer script from its receipt' ('exit=' + $clmRun.ExitCode + ' refreshed=' + $clmRefreshed + ' :: ' + $clmText)
         if (-not $clmRefreshed) { throw 'Constrained Language setup left the sign-in timer script stale; refusing to start the task.' }
         $timerTaskReceipt = Timer-Registration (Get-ScheduledTask -TaskName $state.timerTask -TaskPath '\') $timerControl
