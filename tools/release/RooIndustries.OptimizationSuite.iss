@@ -670,7 +670,7 @@ begin
       if Left = '' then
         Log(Problem + 'the scheduled tasks, shortcuts and uninstall entry were removed.')
       else
-        Log(Problem + 'these are still there because they could not be removed: ' + Left + '. Everything else of the app outside the folder was removed.');
+        Log(Problem + 'these could not be removed: ' + Left + '. Everything else of the app outside the folder was removed.');
       Abort;
     end;
     Code := 1;
