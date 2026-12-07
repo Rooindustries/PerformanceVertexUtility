@@ -25,55 +25,55 @@
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 331,
+    "line": 337,
     "text": "$text=Get-Content -LiteralPath (Get-HarnessToolPath $download) -Raw",
     "reason": "Owned fixture deliberately exercises this cmdlet with a plain bounded tool path; native readback verifies the effect."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 333,
+    "line": 339,
     "text": "$copy=Join-Path $tools 'cmdlet-copy.txt';Copy-Item -LiteralPath (Get-HarnessToolPath $download) -Destination (Get-HarnessToolPath $copy)",
     "reason": "Owned fixture deliberately exercises this cmdlet with a plain bounded tool path; native readback verifies the effect."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 335,
+    "line": 341,
     "text": "$hash=(Get-FileHash -LiteralPath (Get-HarnessToolPath $copy) -Algorithm SHA256).Hash",
     "reason": "Owned fixture deliberately exercises this cmdlet with a plain bounded tool path; native readback verifies the effect."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 338,
+    "line": 344,
     "text": "$children=@(Get-ChildItem -LiteralPath (Get-HarnessToolPath $tools) -File)",
     "reason": "Owned fixture deliberately exercises this cmdlet with a plain bounded tool path; native readback verifies the effect."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 342,
+    "line": 348,
     "text": "Remove-Item -LiteralPath (Get-HarnessToolPath $copy)",
     "reason": "Owned fixture deliberately exercises this cmdlet with a plain bounded tool path; native readback verifies the effect."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 268,
+    "line": 270,
     "text": "$refusals=@('Invoke-WebRequest -OutFile','Add-Type -OutputAssembly','Start-Process working directory and argument','Get-AuthenticodeSignature','Set-Location','Get-Acl','Expand-Archive','New-Item junction','script invocation','external executable','Get-Content','Copy-Item','Get-FileHash','Get-ChildItem','Remove-Item','Resolve-Path')",
     "reason": "Display-only fixture category/observation; no filesystem cmdlet is called in this statement."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 337,
+    "line": 343,
     "text": "Passed 'tool boundary Copy-Item normal paths' $hash;Passed 'tool boundary Get-FileHash normal path' $hash",
     "reason": "Display-only fixture category/observation; no filesystem cmdlet is called in this statement."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 339,
+    "line": 345,
     "text": "if($children.Name -notcontains 'cmdlet-copy.txt'){throw 'Tool children missed a file'};Passed 'tool boundary Get-ChildItem normal path' $children.Count",
     "reason": "Display-only fixture category/observation; no filesystem cmdlet is called in this statement."
   },
   {
     "file": "tools/validation/Update/Invoke-HarnessChecks.ps1",
-    "line": 344,
+    "line": 350,
     "text": "if(Test-HarnessPath $copy){throw 'Tool Remove-Item left its owned file'};Passed 'tool boundary Remove-Item normal path' $copy",
     "reason": "Display-only fixture category/observation; no filesystem cmdlet is called in this statement."
   },
