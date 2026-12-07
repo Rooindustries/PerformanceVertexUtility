@@ -11,12 +11,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: 'repeat branch 1', prep: '', times: 1, shard: 'false', scenario: 'ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst'}
-          - {label: 'repeat branch 2', prep: '', times: 1, shard: 'false', scenario: 'ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst'}
-          - {label: 'repeat branch 3', prep: '', times: 1, shard: 'false', scenario: 'ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst'}
-          - {label: 'repeat branch 4', prep: '', times: 1, shard: 'false', scenario: 'ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst'}
-          - {label: 'repeat main 1', prep: 'd171468c4=backend', times: 1, shard: 'false', scenario: 'ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst'}
-          - {label: 'repeat main 2', prep: 'd171468c4=backend', times: 1, shard: 'false', scenario: 'ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst,ClaimsGameBackupFirst'}
+          - {label: 'race branch', cmd: './.proof/race.ps1'}
+          - {label: 'race main', cmd: './.proof/race.ps1 -Ref d171468c4'}
+          - {label: 'timing main and branch on one runner', cmd: './.proof/timing.ps1'}
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
@@ -36,7 +33,7 @@ jobs:
       - name: Protect the app data folder as the app does on first start
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - name: Run
-        run: .\.proof\diag.ps1 -Prep '${{ matrix.prep }}' -Times ${{ matrix.times }} -Scenario '${{ matrix.scenario }}' -Shard:$${{ matrix.shard }}
+        run: ${{ matrix.cmd }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
