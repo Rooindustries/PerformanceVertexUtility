@@ -133,8 +133,8 @@ try {
         foreach($given in 'ReviewReport:\drive-facts.json','relative-facts.json'){
             $written=Join-Path $root (Split-Path $given -Leaf)
             Push-Location -LiteralPath $root
-            try {$null=& $systemFacts -OutputPath $given;$first=[IO.File]::ReadAllText($written);$again=Read-Result (& $systemFacts -OutputPath $given 2>&1)}finally{Pop-Location}
-            Assert ($null -ne ($first|ConvertFrom-Json) -and @($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($written) -ceq $first) ('System facts publish to the PowerShell path '+$given+' and refuse it once it exists')
+            try {$null=& $systemFacts -OutputPath $given;$first=if(Test-Path -LiteralPath $written){[IO.File]::ReadAllText($written)};$again=Read-Result (& $systemFacts -OutputPath $given 2>&1)}finally{Pop-Location}
+            Assert ($first -and $null -ne ($first|ConvertFrom-Json) -and @($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($written) -ceq $first) ('System facts publish to the PowerShell path '+$given+' and refuse it once it exists')
         }
     } finally {Remove-PSDrive ReviewReport}
 
