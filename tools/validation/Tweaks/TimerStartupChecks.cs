@@ -486,6 +486,18 @@ static class TimerStartupChecks
             return answer.StartsWith("refreshed:", StringComparison.Ordinal) && failure is null && Current() ? "" : "answer=" + answer + " refresh=" + failure?.Message;
         });
 
+        Order("Turning timer startup on while the app is being uninstalled is refused and leaves it off", () =>
+        {
+            Fresh(); store.Write(store.Read(startup), ControlValues.From(false));
+            var marker = Path.Combine(Path.GetDirectoryName(Assembly.GetEntryAssembly()!.Location)!, "uninstalling");
+            File.WriteAllBytes(marker, []);
+            Exception? failure = null;
+            try { store.Write(store.Read(startup), ControlValues.From(true)); }
+            catch (Exception error) { failure = error; }
+            finally { File.Delete(marker); }
+            return failure is InvalidOperationException { Message: "The app is being uninstalled, so timer startup was not turned on." } && Off() ? "" : "toggle=" + failure?.Message + " on=" + On();
+        });
+
         try
         {
             var last = store.Read(startup);

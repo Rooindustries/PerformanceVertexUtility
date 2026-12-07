@@ -123,6 +123,13 @@ try
             if (action == "tweak-restore" && !OperationFiles.Read<TweakPlan>(tweakPreview, tweakHash).Restore)
                 throw new InvalidDataException("Restore requires a reviewed empty selection for the profile.");
             if (action == "tweak-restore") RequireEarlierReceipts();
+#if GOVERNOR_TEST_HOOKS
+            if (request.FixturePath is not null && File.Exists(request.FixturePath + ".hold"))
+            {
+                Console.Out.WriteLine("ROO_INDUSTRIES_HOLD"); Console.Out.Flush();
+                while (File.Exists(request.FixturePath + ".hold")) Thread.Sleep(100);
+            }
+#endif
             var tweakApplied = Tweaks(request).Apply(tweakPreview, tweakHash, request.AcceptDataLoss == true);
             if (action == "tweak-restore" && request.FixturePath is null) CustomTweaks.PruneOwnership(tweakApplied.State);
             data = tweakApplied;

@@ -160,9 +160,41 @@ try {
     Assert ($restored.status -eq 'completed' -and $restored.data.state.profiles.Count -eq 0) 'Explicit empty selection restores the profile through the public wrapper'
     $raw=[IO.File]::ReadAllText($fixture)|ConvertFrom-Json
     Assert (@($raw.keys.PSObject.Properties).Count -eq 0) 'Public restore removes the fixture-created setting keys'
+    $lost=Join-Path $work 'lost-pipe.json';$lostRequest=Join-Path $work 'lost-pipe-request.json';$heldAt=Join-Path $work 'lost-pipe-held.txt'
+    $null=& $wrapper -Action Preview -FixturePath $fixture -ProfileId 'lost-pipe' -PresetId 'explorer-details' -OutputPath $lost -DotNetPath $DotNetPath
+    $lostHash=(Get-FileHash -LiteralPath $lost).Hash
+    Save $lostRequest @{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;previewPath=$lost;reviewHash=$lostHash;confirm=$true}
+    $parentExe=Join-Path $work 'pipe-parent.exe'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $parentExe -TypeDefinition @'
+using System; using System.Diagnostics; using System.IO; using System.Threading;
+public static class PipeParent {
+    public static void Main(string[] args) {
+        var child = Process.Start(new ProcessStartInfo(args[0], "\"" + args[1] + "\" tweak-apply -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true });
+        child.StandardInput.Write(File.ReadAllText(args[2])); child.StandardInput.Close();
+        child.ErrorDataReceived += (s, e) => { }; child.BeginErrorReadLine();
+        string line;
+        while ((line = child.StandardOutput.ReadLine()) != null) if (line == "ROO_INDUSTRIES_HOLD") { File.WriteAllText(args[3], child.Id.ToString()); break; }
+        Thread.Sleep(600000);
+    }
+}
+'@
+    [IO.File]::WriteAllText($fixture+'.hold','')
+    $pipeParent=Start-Process -FilePath $parentExe -ArgumentList @('"'+$DotNetPath+'"','"'+$hostDll+'"','"'+$lostRequest+'"','"'+$heldAt+'"') -WindowStyle Hidden -PassThru
+    $null=$pipeParent.Handle
+    $deadline=[DateTime]::UtcNow.AddSeconds(120)
+    while(-not (Test-Path -LiteralPath $heldAt) -and -not $pipeParent.HasExited -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
+    Assert (Test-Path -LiteralPath $heldAt) 'The real helper is held in a Windows Tweaks apply its parent started with piped output'
+    $changing=[Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText($heldAt));$null=$changing.Handle
+    $pipeParent.Kill();[void]$pipeParent.WaitForExit(15000)
+    [IO.File]::Delete($fixture+'.hold')
+    Assert ($changing.WaitForExit(60000) -and $changing.ExitCode -eq 0) 'The real helper whose parent closed mid-change finishes the apply past its lost output'
+    $retry=Read-Json (& $wrapper -Action Apply -FixturePath $fixture -PreviewPath $lost -ReviewHash $lostHash -ConfirmApply -DotNetPath $DotNetPath)
+    $written=@(([IO.File]::ReadAllText($fixture)|ConvertFrom-Json).keys.PSObject.Properties).Count -gt 0
+    Assert ($written -and $retry.status -eq 'completed' -and $retry.data.replayed) 'Its settings are in the fixture and its journal recorded the apply, so a retry writes nothing again'
     $sourceAfter=Get-SourceBuildState
     Assert ($sourceAfter -ceq $sourceBefore) 'The run leaves the source build files untouched'
 } finally {
+    foreach($open in @($pipeParent,$changing)){if($open){try{if(-not $open.HasExited){$open.Kill();[void]$open.WaitForExit(15000)}}catch{};$open.Dispose()}}
     foreach($link in $links){
         try {$attributes=[IO.File]::GetAttributes($link[1])}
         catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {continue}
