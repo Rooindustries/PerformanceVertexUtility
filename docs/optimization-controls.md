@@ -34,7 +34,7 @@ The app runs the compiled .NET 8 Windows x64 helper `Optimizer.Host` and passes 
 |---|---|---|
 | Direct process controls | `process-status`, `process-preview`, `process-apply`, `process-restore` | PID; controls/semantic selection for preview; preview path/hash and journal for apply; journal for restore |
 | Rules | `rules-list`, `rule-save`, `rule-delete` | Policy root; complete rule or rule ID |
-| Worker | `policy-run`, `policy-stop`, `policy-status`, `policy-summary`, `policy-secure`, `policy-pause`, `governor-log` | Policy root; `paused` for pause, `message` for the log |
+| Worker | `policy-run`, `policy-stop`, `policy-status`, `policy-summary`, `policy-secure`, `policy-pause` | Policy root; `paused` for pause |
 | Application cleanup | `cleanup-authority`, `cleanup-scan`, `cleanup-preview`, `cleanup-apply`, `cleanup-restore` | Queue journal/app ID; selected item IDs for preview; reviewed paths/hashes for execution |
 | Cleanup batches | `cleanup-batch-preview`, `cleanup-batch-apply`, `cleanup-batch-cancel`, `cleanup-batch-restore` | Application operation references or batch review/journal; cancellation ID when resuming a stopped batch |
 
