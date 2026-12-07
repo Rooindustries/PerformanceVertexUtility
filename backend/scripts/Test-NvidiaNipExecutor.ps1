@@ -445,20 +445,24 @@ try {
     $legacyMetadata = ConvertFrom-ScriptJson (& $restoreScript @selected -RollbackManifestPath $legacyManifestPath)
     $stickyPath = Join-Path $tempRoot 'sticky-output.json'
     $movedPath = Join-Path $tempRoot 'sticky-moved.json'
-    foreach ($forced in $false, $true) {
+    $unreadableManifestPath = Join-Path $tempRoot 'unreadable-rollback.json'
+    [IO.File]::WriteAllText($unreadableManifestPath, 'not JSON')
+    $laterWork = @{ commands = @() }
+    foreach ($manifest in $legacyManifestPath, $unreadableManifestPath) {
         foreach ($run in @(@{ Script = $restoreScript; Extra = @{}; AtEntry = $true }, @{ Script = $executorScript; AtEntry = $false; Extra = $mock + @{ Operation = 'Restore'; ConfirmApply = $true; UserApproved = $true } })) {
             [IO.File]::WriteAllText($stickyPath, 'earlier report')
             Remove-Item -LiteralPath $movedPath -Force -ErrorAction SilentlyContinue
-            $extra = $run.Extra
-            $breakpoint = Set-PSBreakpoint -Command Assert-NvidiaPathsWithoutReparsePoint, Read-RooIndustriesNvidiaNipCatalog -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath; if ($forced) { function global:ConvertTo-Json { throw 'Forced failure after the start refusal.' } } } }
+            $extra = $run.Extra; $laterWork.commands = @()
+            $moving = Set-PSBreakpoint -Command Assert-NvidiaPathsWithoutReparsePoint -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath } }
+            $later = Set-PSBreakpoint -Command Read-RooIndustriesNvidiaNipCatalog, Get-RooIndustriesNvidiaNipProfile, Invoke-NvidiaExecutorCommand, Write-NvidiaRollbackManifest -Action { $laterWork.commands += $_.Command }
             $caught = ''; $out = @(); $global:LASTEXITCODE = 0
-            try { $out = @(& $run.Script @selected @extra -RollbackManifestPath $legacyManifestPath -OutputPath $stickyPath 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint $breakpoint; Remove-Item function:ConvertTo-Json -ErrorAction SilentlyContinue }
+            try { $out = @(& $run.Script @selected @extra -RollbackManifestPath $manifest -OutputPath $stickyPath 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint $moving, $later }
             $refusal = $null
             try { $refusal = (@($out | Where-Object { $_ -is [string] }) -join "`n") | ConvertFrom-Json } catch {}
-            $refused = $LASTEXITCODE -eq 1 -and $null -ne $refusal -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN'
-            $label = (Split-Path $run.Script -Leaf) + ' refused at the start writes nothing and keeps the earlier file, forced failure: ' + $forced
-            $kept = if ($run.AtEntry) { $caught -eq '' -and $refused -and -not (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($stickyPath) -ceq 'earlier report' } else { (($caught -like 'Forced failure*') -eq $forced) -and ($forced -or $refused) -and -not (Test-Path -LiteralPath $stickyPath) -and (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($movedPath) -ceq 'earlier report' }
-            if ($kept) { Add-Pass $label } else { Add-Failure $label }
+            $refused = $caught -eq '' -and $LASTEXITCODE -eq 1 -and $null -ne $refusal -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN' -and $laterWork.commands.Count -eq 0
+            $label = (Split-Path $run.Script -Leaf) + ' refused at the start runs nothing more, writes nothing and keeps the earlier file, manifest: ' + (Split-Path $manifest -Leaf)
+            $kept = if ($run.AtEntry) { -not (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($stickyPath) -ceq 'earlier report' } else { -not (Test-Path -LiteralPath $stickyPath) -and (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($movedPath) -ceq 'earlier report' }
+            if ($refused -and $kept) { Add-Pass $label } else { Add-Failure ($label + ' (later commands: ' + ($laterWork.commands -join ', ') + ')') }
         }
     }
     $legacyRestore = ConvertFrom-ScriptJson (& $executorScript @selected @mock -Operation Restore `
