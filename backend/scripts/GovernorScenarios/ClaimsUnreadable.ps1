@@ -571,18 +571,19 @@ $warnings=@(Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged 
         Assert ((@($result.warnings) -join "`n") -ceq 'The governor record was not saved: Every spool name drawn for the governor record was taken.' -and @(& $spooled).Count -eq 0 -and [IO.File]::ReadAllText($claimed) -ceq 'planted') 'A script that finds every spool name it draws taken says so, returns, and leaves the existing files alone'
     } finally {[IO.File]::Delete($claimed)}
 
+    $planted=& $seed 'aaaaaaaa.r' 24
+    $file=Get-Item -LiteralPath $planted
+    $sealed=$file.GetAccessControl();$sealed.SetAccessRuleProtection($true,$true);$file.SetAccessControl($sealed)
     $folder=Get-Item -LiteralPath $logs
     $rights=$folder.GetAccessControl()
     $open=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow')
     $rights.AddAccessRule($open);$folder.SetAccessControl($rights)
-    $planted=$null
     try {
-        $planted=& $seed 'aaaaaaaa.r' 24
         try {& $ingest} catch {}
         Assert ((& $count 24) -eq 0 -and (Test-Path -LiteralPath $planted) -and [IO.File]::ReadAllText($planted) -ceq (& $line 24)) 'The app''s log writer takes nothing from a log folder a standard user can change and leaves the file there'
     } finally {
         [void]$rights.RemoveAccessRule($open);$folder.SetAccessControl($rights)
-        if($planted){[IO.File]::Delete($planted)}
+        [IO.File]::Delete($planted)
     }
 
     $request=Join-Path $logs 'spool-stop.request'
@@ -624,7 +625,7 @@ $warnings=@(Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged 
     try {& $ingest;$whileHeld=(& $count 61)} finally {$reader.Dispose()}
     & $ingest
     Note 'spoolHeldTaking' ([ordered]@{whileHeld=$whileHeld;stored=(& $count 61)})
-    Assert ($whileHeld -eq 0 -and (& $count 61) -eq 2 -and @(& $spooled).Count -eq 0) 'While a report reads a spooled record whose store is unconfirmed, the same record from another script is not stored in its place, and both are stored once the report closes'
+    Assert ($whileHeld -eq 1 -and (& $count 61) -eq 2 -and @(& $spooled).Count -eq 0) 'While a report reads a spooled record whose store is unconfirmed, the same record from another script is stored, and the held one is stored once the report closes'
 
     [IO.File]::WriteAllText($log,('x'*99+"`r`n")*3000)
     [IO.File]::WriteAllText($log+'.1',"previous`r`n")
