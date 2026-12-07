@@ -357,6 +357,11 @@ def validate(root: Path, contracts_only: bool = False):
         for label, passed in fixture_cleanup_negative_controls().items():
             if not passed:
                 failures.append(f'Negative control failed: {label} did not match the fixture cleanup check result')
+        file_writers = runpy.run_path(str(Path(__file__).with_name('check_file_writers.py')))
+        failures.extend(file_writers['check'](root))
+        for label, passed in file_writers['negative_controls']().items():
+            if not passed:
+                failures.append(f'Negative control failed: {label} did not match the file writer check result')
         failures.extend(runpy.run_path(str(Path(__file__).with_name('check_workflow_runners.py')))['check'](root))
         failures.extend(runpy.run_path(str(Path(__file__).with_name('check_receipt_compat.py')))['check'](root))
         fixture_switches = runpy.run_path(str(Path(__file__).with_name('check_fixture_switches.py')))
