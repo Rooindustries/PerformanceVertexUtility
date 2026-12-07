@@ -1,9 +1,15 @@
 #if GOVERNOR_TEST_HOOKS
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using RooIndustries.Optimizer;
 
 static class GovernorSpoolOrderChecks
 {
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateHardLink(string link, string existing, IntPtr security);
+
     const string Kind = "Skipped damaged saved rules while checking which process settings the governor manages: ";
     static readonly GovernorRecord Native = new GovernorAdoption(7, false);
 
@@ -88,11 +94,60 @@ static class GovernorSpoolOrderChecks
             foreach (var letter in "abcdef") Plant(budget, new string(letter, 8) + ".r", Spooled(10 + letter - 'a'));
             GovernorLog.Write(budget, Native);
             check(Waiting(budget) == 2 && Enumerable.Range(10, 6).Sum(rules => Copies(budget, Spooled(rules))) == 4, "One write stores at most four spooled records and leaves the rest waiting");
+
+            var renamed = Fresh(parent, ++index);
+            var listed = Plant(renamed, "aaaaaaaa.r", Spooled(16));
+            GovernorLog.ListedForTest = entry =>
+            {
+                GovernorLog.ListedForTest = null;
+                File.Move(entry, Path.Combine(Logs(renamed), "aaaaaaaa.5.taking"));
+            };
+            try
+            {
+                using var report = new GovernorLog.Spool(Logs(renamed));
+                check(!File.Exists(listed) && report.Unread == 0 && !report.Refused && report.Records(null) == Spooled(16) + "\n",
+                    "An entry renamed between the report's list and open is read once under its new name");
+            }
+            finally { GovernorLog.ListedForTest = null; }
+
+            var arriving = Fresh(parent, ++index);
+            var full = Path.Combine(Logs(arriving), "governor.log");
+            File.WriteAllText(full, new string('x', (int)GovernorLog.Limit) + Environment.NewLine);
+            GovernorLog.RenamingForTest = next =>
+            {
+                GovernorLog.RenamingForTest = null;
+                File.WriteAllText(next, Spooled(17) + Environment.NewLine);
+            };
+            try { GovernorLog.Write(arriving, Native); }
+            finally { GovernorLog.RenamingForTest = null; }
+            check(File.ReadAllText(full + ".1") == Spooled(17) + Environment.NewLine && File.ReadAllLines(full)[^1][29..] == NativeText,
+                "An archive that arrives between the rotation check and the rename is kept, and the record goes to the active log");
+
+            var linked = Fresh(parent, ++index);
+            var shared = Plant(linked, "aaaaaaaa.r", Spooled(18));
+            if (!CreateHardLink(Path.Combine(linked, "link"), shared, IntPtr.Zero)) throw new InvalidOperationException("The spool hard link could not be created.");
+            Plant(linked, "bbbbbbbb.r", Spooled(19));
+            Rejected(linked, shared, Spooled(18), Spooled(19), "A spool entry with a second hard link is left in place, never stored, and the report notes it", check);
+
+            var open = Fresh(parent, ++index);
+            var loose = Plant(open, "aaaaaaaa.r", Spooled(20));
+            var security = new FileInfo(loose).GetAccessControl();
+            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Write, AccessControlType.Allow));
+            new FileInfo(loose).SetAccessControl(security);
+            Plant(open, "bbbbbbbb.r", Spooled(21));
+            Rejected(open, loose, Spooled(20), Spooled(21), "A spool entry that a non-administrator can write is left in place, never stored, and the report notes it", check);
         }
         finally
         {
             if (Directory.Exists(parent)) Directory.Delete(parent, true);
         }
+    }
+
+    static void Rejected(string root, string entry, string text, string beside, string message, Action<bool, string> check)
+    {
+        GovernorLog.Write(root, Native);
+        using var report = new GovernorLog.Spool(Logs(root));
+        check(Copies(root, text) == 0 && File.Exists(entry) && File.ReadAllText(entry) == text && Copies(root, beside) == 1 && report.Unread == 1 && report.Records(null) == "", message);
     }
 
     static string NativeText => GovernorLog.Line(Native, DateTime.UtcNow)[29..];

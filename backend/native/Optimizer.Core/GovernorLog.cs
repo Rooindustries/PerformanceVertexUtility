@@ -337,6 +337,9 @@ public static class GovernorLog
     }
 
     public sealed class SpoolStopped : Exception;
+
+    internal static Action<string>? ListedForTest;
+    internal static Action<string>? RenamingForTest;
 #endif
 
     private static string? Spooled(SafeFileHandle file)
@@ -391,6 +394,9 @@ public static class GovernorLog
                         SafeFileHandle? file = null;
                         try
                         {
+#if GOVERNOR_TEST_HOOKS
+                            ListedForTest?.Invoke(entry);
+#endif
                             file = NativeFiles.OpenSpooled(entry, false);
                             var line = Checked(file, entry) ? Spooled(file) : null;
                             if (line is null) Unread++;
@@ -447,6 +453,9 @@ public static class GovernorLog
                 using var archive = NativeFiles.OpenFile(path + ".1", true);
                 if (!Checked(archive, path + ".1") || !NativeFiles.DeleteHandle(archive)) return false;
             }
+#if GOVERNOR_TEST_HOOKS
+            RenamingForTest?.Invoke(path + ".1");
+#endif
             return OperationFiles.Rename(moving, NativeFiles.Extended(path + ".1"), OperationFiles.RenameInfo, 0);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
