@@ -44,14 +44,15 @@ $guidRules=[ordered]@{
     'is not an id the app generated'=@($guid.ToUpperInvariant(),('{'+$guid+'}'),(' '+$guid),($guid+[char]10),$guid.Substring(1),'game-session')
 }
 $aliasParent=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-alias-'+[Guid]::NewGuid().ToString('N'))
+$aliasJunction=Join-Path $aliasParent 'link-session'
 try{
     $aliasFolder=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'alias-session') -Force
     $shortName=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($aliasFolder.FullName).ShortName
     $elsewhere=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'elsewhere') -Force
     Set-Content -LiteralPath (Join-Path $elsewhere.FullName 'record.json') -Value '{}' -Encoding UTF8
-    New-Item -ItemType Junction -Path (Join-Path $aliasParent 'link-session') -Target $elsewhere.FullName|Out-Null
+    New-Item -ItemType Junction -Path $aliasJunction -Target $elsewhere.FullName|Out-Null
     try{New-Item -ItemType SymbolicLink -Path (Join-Path $aliasParent 'link-record.json') -Target (Join-Path $elsewhere.FullName 'record.json')|Out-Null}catch{Write-Output ('FAIL The link rule for link-record.json needs an administrator shell: '+$_.Exception.Message)}
-}catch{Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue;throw}
+}catch{if(Test-Path -LiteralPath $aliasJunction){[IO.Directory]::Delete($aliasJunction)};Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue;throw}
 $aliasRules=[ordered]@{
     'its own name'=@('alias-session')
     'is another spelling of a folder with a different name'=@('ALIAS-SESSION','Alias-Session')+@($shortName|Where-Object{$_ -cne 'alias-session'})
@@ -74,7 +75,7 @@ $probe=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-segment-'+[Guid]::N
 try{
     Set-Content -LiteralPath $probe -Value $lines -Encoding UTF8
     $out=@(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $probe)
-}finally{Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue;Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue}
+}finally{Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue;if(Test-Path -LiteralPath $aliasJunction){[IO.Directory]::Delete($aliasJunction)};Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue}
 $failed=@()
 foreach($rule in @($rules.Keys)+@($pathRules.Keys)+@($guidRules.Keys)+@($aliasRules.Keys)){
     $bad=@(for($i=0;$i -lt $expected.Count;$i++){if($expected[$i].StartsWith($rule+'|') -and [string]$out[$i] -cne $expected[$i]){[string]$out[$i]}})

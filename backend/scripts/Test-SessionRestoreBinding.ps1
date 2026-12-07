@@ -65,6 +65,7 @@ $stateBefore = if (Test-Path -LiteralPath $stateRoot) { @(Get-ChildItem -Literal
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-session-binding-' + [guid]::NewGuid().ToString('N'))
 $unreadable = Join-Path $tempRoot 'cleanup-name-before-read\unreadable'
 $fixture = $null
+$junctions = New-Object System.Collections.Generic.List[string]
 try {
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
     foreach ($kind in @('game', 'governor')) {
@@ -203,7 +204,7 @@ try {
             Add-RouteCheck "$($run[0]) refuses $($run[1]) that is another spelling of its folder's name" (Test-Refused $aliasResult) ($null -ne $aliasResult -and $aliasResult.status -ne 'failed') "went ahead with $($aliasResult.status) $($aliasResult.sessionPath)"
         }
         $linkTarget = New-SessionFixture (Join-Path $tempRoot "link-target-$($route.Folder)") $route.Kind 'link-session' 'link-profile'
-        New-Item -ItemType Junction -Path (Join-Path $statusRoot "$($route.Folder)\link-session") -Target (Split-Path $linkTarget.SessionPath -Parent) | Out-Null
+        $junctions.Add((New-Item -ItemType Junction -Path (Join-Path $statusRoot "$($route.Folder)\link-session") -Target (Split-Path $linkTarget.SessionPath -Parent)).FullName)
         $recordTarget = New-SessionFixture (Join-Path $tempRoot "record-target-$($route.Folder)") $route.Kind 'record-session' 'record-profile'
         $recordFolder = New-Item -ItemType Directory -Path (Join-Path $statusRoot "$($route.Folder)\record-session") -Force
         try { New-Item -ItemType SymbolicLink -Path (Join-Path $recordFolder.FullName 'session.json') -Target $recordTarget.SessionPath | Out-Null } catch { Add-Check $false '' "The symbolic link record row for $($route.Status) needs an administrator shell: $($_.Exception.Message)" }
@@ -337,7 +338,7 @@ try {
     $scanFolder = New-InterruptedFixture (Join-Path $tempRoot 'recover-link-folder') 'scan-junction'
     Remove-Item -LiteralPath $scanLinked.BackupPath -Force
     try { New-Item -ItemType SymbolicLink -Path $scanLinked.BackupPath -Target $scanBackup.BackupPath | Out-Null } catch { Add-Check $false '' "The linked backup recovery row needs an administrator shell: $($_.Exception.Message)" }
-    New-Item -ItemType Junction -Path (Join-Path $linkScanFolder 'scan-junction') -Target (Split-Path $scanFolder.SessionPath -Parent) | Out-Null
+    $junctions.Add((New-Item -ItemType Junction -Path (Join-Path $linkScanFolder 'scan-junction') -Target (Split-Path $scanFolder.SessionPath -Parent)).FullName)
     $linkedBytes = (Get-Bytes $scanBackup.BackupPath) + (Get-Bytes $scanLinked.SessionPath)
     $folderBytes = Get-Bytes $scanFolder.SessionPath
     $linkScan = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = (Split-Path $linkScanFolder -Parent); RecoverInterrupted = $true }
@@ -461,6 +462,7 @@ try {
     if (Test-Path -LiteralPath Function:\Convert-Path) { Remove-Item -LiteralPath Function:\Convert-Path -Force }
     if (Test-Path -LiteralPath $unreadable) { & icacls.exe $unreadable /remove:d '*S-1-1-0' | Out-Null }
     if ($fixture -and -not $fixture.HasExited) { $fixture.Kill(); [void]$fixture.WaitForExit(5000) }
+    foreach ($junction in $junctions) { [IO.Directory]::Delete($junction) }
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
 $stateAfter = if (Test-Path -LiteralPath $stateRoot) { @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse).Count } else { 0 }

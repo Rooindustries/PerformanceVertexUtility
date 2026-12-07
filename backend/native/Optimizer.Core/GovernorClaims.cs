@@ -456,7 +456,10 @@ internal static class GovernorClaims
 
     private static bool Linked(string directory, string path, string feature, Evidence evidence)
     {
-        if (!new DirectoryInfo(directory).Attributes.HasFlag(FileAttributes.ReparsePoint) && !new FileInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+        var folder = new DirectoryInfo(directory).Attributes;
+        var file = new FileInfo(path).Attributes;
+        if ((int)folder == -1 || (int)file == -1) return true;
+        if (!folder.HasFlag(FileAttributes.ReparsePoint) && !file.HasFlag(FileAttributes.ReparsePoint)) return false;
         evidence.Doubts.Add(new(feature, path, "it is a link to another place", OriginalFields, GovernorDoubt.NotRecord));
         return true;
     }
