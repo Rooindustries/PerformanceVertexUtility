@@ -325,7 +325,7 @@ public sealed partial class OptimizerService
     private static string? ProfileOf(string sessionRoot)
     {
         var marker = Path.Combine(Path.GetDirectoryName(sessionRoot)!, ProfileMarker);
-        try { return File.Exists(marker) && File.ReadAllText(marker).Trim() is var id && Guid.TryParseExact(id, "N", out _) ? id : null; }
+        try { return File.Exists(marker) && OperationFiles.ReadAllText(marker).Trim() is var id && Guid.TryParseExact(id, "N", out _) ? id : null; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 

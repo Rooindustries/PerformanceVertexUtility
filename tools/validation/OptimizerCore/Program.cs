@@ -43,6 +43,7 @@ if (args is [var storageMode, var storagePath] && TestStorageExitChecks.Modes.Co
 if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChecks.Child(cutPath, cutMode is ["bytes"]); return; }
 if (args is ["--cut-writers", var cutDirectory, var cutLabel, var cutScripts, var cutGovernor, var cutSetups]) { WriterCutChecks.Run(Check, cutDirectory, cutLabel, cutScripts, cutGovernor, cutSetups == "setups"); return; }
 #if GOVERNOR_TEST_HOOKS
+if (args is ["--shared-reads"]) { SharedReadChecks.Run(Check); return; }
 if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); TestStorageExitChecks.Run(Check); return; }
 #else
 if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); return; }
@@ -248,6 +249,7 @@ ReplaceFaultChecks.Run(Check);
 KilledWriterChecks.Run(Check);
 #if GOVERNOR_TEST_HOOKS
 TestStorageExitChecks.Run(Check);
+SharedReadChecks.Run(Check);
 #endif
 RegistryChecks.Run(Check);
 RegistryConflictChecks.Run(Check);
