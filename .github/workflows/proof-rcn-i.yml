@@ -1,0 +1,33 @@
+name: Proof rcn i
+on:
+  push:
+    branches: ['servi/proof-rcn-i']
+permissions:
+  contents: read
+jobs:
+  proof:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: 'diag branch', prep: '', times: 2}
+          - {label: 'diag main', prep: 'd171468c4=backend', times: 1}
+          - {label: 'diag branch with main session script', prep: 'd171468c4=backend/scripts/Start-GameTuneSession.ps1', times: 1}
+          - {label: 'diag branch with main preview script', prep: 'd171468c4=backend/scripts/Preview-ProcessProfile.ps1', times: 1}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Protect the app data folder as the app does on first start
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Run
+        run: .\.proof\diag.ps1 -Prep '${{ matrix.prep }}' -Times ${{ matrix.times }}
