@@ -131,7 +131,7 @@ try{
  $notRead=@($rows|Where-Object {$_.current -like 'Checking*' -or $_.current -in "Not checked","Couldn't check","Not read"})
  $refused=@($notRead|Where-Object {$texts=$_.texts;@($refusals|Where-Object {$texts -ccontains $_}).Count})
  $unread=@($notRead|Where-Object {$_ -notin $refused})
- $unavailable=@($rows|Where-Object current -CEQ 'Not available here'|ForEach-Object {$row=$_;[ordered]@{id=$row.id;row=@($row.texts|Where-Object {$_ -like '*: current value *'})[0];reason=@($row.texts|Where-Object {(@($reasons)+@($stated[$row.id])) -ccontains $_})[0]}})
+ $unavailable=@($rows|Where-Object current -CEQ 'Not available here'|ForEach-Object {$row=$_;[ordered]@{id=$row.id;row=@($row.texts|Where-Object {$_ -like '*: current value *'})[0];reason=@($row.texts|Where-Object {(@($reasons)+@($stated[$row.id]|Where-Object {$_})) -ccontains $_})[0]}})
  $unexplained=@($unavailable|Where-Object {-not$_.reason})
  $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
  $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})

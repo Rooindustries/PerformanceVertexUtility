@@ -816,7 +816,7 @@ function Compare-HarnessDefender($Before,$Old=$null){
  if($Old){
   Receive-ProcessTrace -Drain
   if($Old.from){$from=([DateTime]$Old.from).ToUniversalTime()}
-  $threats=@($script:HarnessReleaseThreats[[string]$Old.version])
+  $threats=@($script:HarnessReleaseThreats[[string]$Old.version]|Where-Object {$_})
   $images=@($Old.images|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})
   $newImages=@($Old.fresh|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})
   $entries=@(Get-HarnessEntries|Where-Object nonce -CEQ $script:Harness.Nonce)
