@@ -62,11 +62,11 @@ catch (Exception error)
     var request = args is [_, var requestPath, ..] && Path.IsPathFullyQualified(requestPath) ? Path.GetFullPath(requestPath) : null;
     var startRoot = root ?? Path.GetDirectoryName(request);
     if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) ProtectedSessions.RemoveStartTask(startRoot, startId);
-    if (!recorded && request is not null && startRoot is not null) LogUnrecorded(request, startRoot, error);
+    if (!recorded && request is not null && startRoot is not null) LogUnrecorded(request, error);
     Environment.ExitCode = 1;
 }
 
-static void LogUnrecorded(string request, string root, Exception error)
+static void LogUnrecorded(string request, Exception error)
 {
     try
     {
