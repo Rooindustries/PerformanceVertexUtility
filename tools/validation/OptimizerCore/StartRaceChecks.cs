@@ -5,7 +5,9 @@ using RooIndustries.Optimizer;
 static class StartRaceChecks
 {
     static readonly string[] Orders = ["before", "read", "lookup", "locked", "removing", "decided", "after"];
-    static readonly string[] Points = ["before", "lookup", "locked", "removing", "after"];
+    static readonly string[] Points = ["before", "lookup", "locked", "named", "tasks", "ended", "removing", "after"];
+    static readonly (string Name, bool Failed, bool Ended, bool Legacy, bool Late)[] Notes =
+        [("", true, true, false, true), (", no ended note", true, false, false, true), (", no note", false, false, false, false), (", failed start without an identity", true, false, true, false)];
 
     public static void Run(Action<bool, string> check)
     {
@@ -16,7 +18,8 @@ static class StartRaceChecks
         {
             OperationsFolder.Ensure(operations);
             foreach (var order in Orders) Order(check, operations, order);
-            foreach (var schedule in Schedules()) Retry(check, operations, schedule);
+            foreach (var notes in Notes)
+                foreach (var (schedule, inside) in Schedules(notes.Late, notes.Name == "")) Retry(check, operations, schedule, inside, notes);
         }
         finally { DataRootHarness.Forget(data, operations); DataRootHarness.Delete(data); DataRootHarness.Sweep(id); }
     }
@@ -78,7 +81,7 @@ static class StartRaceChecks
         }
     }
 
-    static IEnumerable<(string Event, int Point)[]> Schedules()
+    static IEnumerable<((string Event, int Point)[] Schedule, bool Inside)> Schedules(bool early, bool inside)
     {
         foreach (var events in new[] { new[] { "worker", "cleanup", "retry" }, ["cleanup", "worker", "retry"], ["cleanup", "retry", "worker"] })
             for (var first = 0; first < Points.Length; first++)
@@ -86,22 +89,27 @@ static class StartRaceChecks
                     for (var third = second; third < Points.Length; third++)
                     {
                         (string Event, int Point)[] schedule = [(events[0], first), (events[1], second), (events[2], third)];
-                        if (schedule.All(item => item.Event != "worker" || Points[item.Point] is "before" or "lookup" or "after")) yield return schedule;
+                        var worker = Array.FindIndex(schedule, item => item.Event == "worker");
+                        if (Points[schedule[worker].Point] is not ("after" or "before" or "lookup") || !early && Points[schedule[worker].Point] != "after") continue;
+                        yield return (schedule, false);
+                        if (inside && worker < 2 && schedule[worker + 1].Point == schedule[worker].Point) yield return (schedule, true);
                     }
     }
 
-    static void Retry(Action<bool, string> check, string operations, (string Event, int Point)[] schedule)
+    static void Retry(Action<bool, string> check, string operations, (string Event, int Point)[] schedule, bool inside, (string Name, bool Failed, bool Ended, bool Legacy, bool Late) notes)
     {
-        var label = string.Join(", ", schedule.Select(item => item.Event + "@" + Points[item.Point]));
+        var label = string.Join(", ", schedule.Select(item => item.Event + "@" + Points[item.Point])) + (inside ? ", inside the late worker's check" : "") + notes.Name;
         var root = Path.Combine(operations, "game-session-" + Guid.NewGuid().ToString("N"), "session");
         var task = ProtectedSessions.StartTaskName(root);
         var tasks = new[] { task, BrandCompatibility.LegacyGameTaskPrefix + task[^16..] };
         var journal = Path.Combine(root, "session.json");
         var request = Path.Combine(root, "worker-request.json");
         var failure = Path.Combine(root, "worker-error.json");
-        var (failed, retry) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        var ended = Path.Combine(root, "start-ended.json");
+        var (failed, retry) = (notes.Legacy ? null : Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
         string? late = null;
-        string Work(string start)
+        var (locked, lateAt) = (false, -1);
+        string Work(string? start)
         {
             for (var until = DateTime.UtcNow.AddSeconds(30); ; Thread.Sleep(10))
                 try { new ProtectedSessions(_ => false).Run(Path.Combine(root, "reviewed-preview.json"), "0", root, request, (_, _) => { }, CancellationToken.None, start: start); return "ran"; }
@@ -109,9 +117,9 @@ static class StartRaceChecks
                 catch (InvalidOperationException error) { return "refused: " + error.Message; }
                 catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && DateTime.UtcNow < until) { }
         }
-        void Do(string name)
+        void Do(string name, int point)
         {
-            if (name == "worker") late = Work(failed);
+            if (name == "worker") { lateAt = point; late = Work(failed); lateAt = -1; }
             else if (name == "cleanup")
             {
                 foreach (var each in tasks) Schtasks("/Delete", "/TN", each, "/F");
@@ -120,21 +128,24 @@ static class StartRaceChecks
             }
             else
             {
-                foreach (var each in tasks) Schtasks("/Create", "/TN", each, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c rem " + retry, "/F");
+                foreach (var each in tasks) Schtasks("/Create", "/TN", each, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c rem ?" + retry, "/F");
                 OperationFiles.Write(request, new { schemaVersion = 1, startId = retry });
             }
         }
         var pending = new Queue<(string Event, int Point)>(schedule);
-        void Reach(int point) { while (pending.Count > 0 && pending.Peek().Point <= point) Do(pending.Dequeue().Event); }
+        void Reach(int point) { while (pending.Count > 0 && pending.Peek().Point <= point) { var (name, at) = pending.Dequeue(); Do(name, at); } }
         try
         {
             Directory.CreateDirectory(root);
             OperationFiles.Write(request, new { schemaVersion = 1, startId = failed });
-            OperationFiles.Write(failure, new { error = "The game session is managed by a Governor rule.", startId = failed });
-            OperationFiles.Write(Path.Combine(root, "start-ended.json"), new { atUtc = DateTime.UtcNow, startId = failed });
+            if (notes.Failed) OperationFiles.Write(failure, new { error = "The game session is managed by a Governor rule.", startId = failed });
+            if (notes.Ended) OperationFiles.Write(ended, new { atUtc = DateTime.UtcNow, startId = failed });
             ProtectedSessions.Steps = step =>
             {
                 if (step == "run") { OperationFiles.Write(journal, new { schemaVersion = 1 }); throw new OperationCanceledException(); }
+                if (step == "locked") locked = true;
+                if (step == "checked" && inside && lateAt >= 0) Reach(lateAt);
+                if (step == "tasks" && !locked) return;
                 if (Array.IndexOf(Points, step) is > 0 and var point) Reach(point);
             };
             Reach(0);
@@ -143,11 +154,15 @@ static class StartRaceChecks
             catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { read = "journal"; }
             Reach(Points.Length - 1);
             var kept = tasks.Select(name => Schtasks("/Query", "/TN", name) == 0).ToArray();
+            var stamped = File.Exists(ended) ? OperationFiles.Read<System.Text.Json.JsonElement>(ended).TryGetProperty("startId", out var id) ? id.ToString() : "" : "none";
             var retried = Work(retry);
-            Console.WriteLine("MEASURE startRetry " + label + " late=" + late + " read=" + read + " task=" + kept[0] + " legacyTask=" + kept[1] + " retry=" + retried);
+            var settled = File.Exists(journal) || new ProtectedSessions(_ => false).Status(root).HostRunning == false;
+            Console.WriteLine("MEASURE startRetry " + label + " late=" + late + " read=" + read + " task=" + kept[0] + " legacyTask=" + kept[1] + " ended=" + stamped + " retry=" + retried + " settled=" + settled);
             check(late?.StartsWith("refused: ", StringComparison.Ordinal) == true, "A late worker of a failed start never runs, whatever the order (" + label + ")");
             check(kept.All(exists => exists), "Status never removes the sign-in tasks of a retry in the same folder (" + label + ")");
             check(retried == "saved", "The retry's own worker runs after a failed start in the same folder (" + label + ")");
+            check(stamped != retry, "Status never names a retry in the same folder as the start that ended (" + label + ")");
+            check(settled, "A retry in the same folder never stays starting once its worker is done (" + label + ")");
         }
         finally
         {
