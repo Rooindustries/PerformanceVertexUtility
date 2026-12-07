@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][string]$OutDir,[string]$DotNetPath=(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'))
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+. (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name+$(if(-not$Passed -and $Detail){' :: '+$Detail})}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Run the check as an administrator.'}
@@ -130,15 +131,34 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         try{$ps=$ps|ConvertFrom-Json}catch{$ps=[pscustomobject]@{crash=$ps}}
         return @{ps=$ps;cs=$cs.first;text=(@{ps=$ps;cs=$cs}|ConvertTo-Json -Compress -Depth 4)}
     }
+    function Get-TaskProcesses($Out,$Tree){
+        $all=@(Get-CimInstance Win32_Process)
+        $live=@{};foreach($row in $all){$live[$row.ProcessId]=$row.CreationDate}
+        $add={param($row)$key=[string]$row.ProcessId+'|'+$row.CreationDate.Ticks;if(-not$Tree.Contains($key)){$Tree[$key]=[pscustomobject]@{processId=$row.ProcessId;created=$row.CreationDate;precision=10;image=$row.ExecutablePath}}}
+        foreach($row in $all){if($row.CommandLine -and $row.CommandLine.Contains($Out)){& $add $row}}
+        for($i=0;$i -lt $Tree.Count;$i++){
+            $parent=$Tree[$i];$now=$live[$parent.processId]
+            foreach($row in $all){if($row.ParentProcessId -eq $parent.processId -and $row.CreationDate -gt $parent.created -and (-not$now -or $now -eq $parent.created -or $row.CreationDate -lt $now)){& $add $row}}
+        }
+        @($Tree.Values|Where-Object {$live[$_.processId] -eq $_.created})
+    }
+    function Stop-TaskProcesses($Out,$Tree){
+        do{
+            $outcomes=@(Stop-RooIndustriesProcesses @(Get-TaskProcesses $Out $Tree) 15000)
+            $left=@($outcomes|Where-Object {$_.result -notin 'Stopped','Gone'})
+            if($left.Count){throw 'Process '+$left[0].target.processId+' the task started did not stop: '+$left[0].result+' '+$left[0].code}
+        }while(@($outcomes|Where-Object {$_.result -eq 'Stopped'}).Count)
+    }
     function Invoke-AsTask($Principal){
         $out=Join-Path $task ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
         $action=New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out)
         Register-ScheduledTask -TaskName $taskName -Action $action -Principal $Principal -Force|Out-Null
+        $tree=[ordered]@{}
         try{
             Start-ScheduledTask -TaskName $taskName
             $until=[DateTime]::UtcNow.AddSeconds(180)
-            while(-not(Test-Path -LiteralPath $out) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 500}
-        }finally{try{Stop-ScheduledTask -TaskName $taskName}finally{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}}
+            while(-not(Test-Path -LiteralPath $out) -and [DateTime]::UtcNow -lt $until){$null=Get-TaskProcesses $out $tree;Start-Sleep -Milliseconds 500}
+        }finally{try{try{Stop-ScheduledTask -TaskName $taskName}finally{Stop-TaskProcesses $out $tree}}finally{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}}
         if(-not(Test-Path -LiteralPath $out)){return @{ps=$null;cs=$null;temp=$null;user=$null;text='the task wrote no result in 180 s'}}
         $run=[IO.File]::ReadAllText($out)|ConvertFrom-Json
         try{$ps=$run.ps|ConvertFrom-Json}catch{$ps=[pscustomobject]@{crash=$run.ps}}
