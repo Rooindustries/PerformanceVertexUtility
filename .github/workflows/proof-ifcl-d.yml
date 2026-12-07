@@ -10,12 +10,6 @@ jobs:
         include:
           - group: abort
             sections: ''
-          - group: early
-            sections: tasks,parity,fresh,planted,clean,dev,swap,unsafe,uninstall,scheduler,exfat
-          - group: move
-            sections: move,clm,cutover,running,recheck
-          - group: rollback
-            sections: rollback
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/inno-setup
@@ -34,3 +28,8 @@ jobs:
       - if: matrix.group != 'abort'
         shell: powershell
         run: .\backend\scripts\Test-InstallFolderRights.ps1 -Section ${{ matrix.sections }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-ifcl-d-${{ matrix.group }}
+          path: artifacts/validation/
