@@ -16,7 +16,7 @@ $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 if($env:COMPUTERNAME -ine $ExpectedMachine -or $identity.User.Value -cne $ExpectedUserSid -or -not[Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Native target identity or elevation does not match.'}
 if($Frame -notmatch '^C:\\RooBuild\\roo-industries-start-cleanup-[a-f0-9]{32}$' -or (Test-Path -LiteralPath $Frame)){throw 'Fresh fixture frame required'}
 if(-not $Result -or $Result.StartsWith($Frame,[StringComparison]::OrdinalIgnoreCase)){throw 'Provide a result file outside the fixture frame.'}
-$data=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-start-cleanup-'+$Frame.Substring($Frame.Length-32))
+$data=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-industries-start-cleanup-'+$Frame.Substring($Frame.Length-32))
 $markerKey='Software\RooIndustriesStartCleanupFixture-'+$Frame.Substring($Frame.Length-32)
 if(Test-Path -LiteralPath $data){throw 'Fresh fixture frame required'}
 . (Join-Path $Repo 'backend\scripts\Validation.Common.ps1')

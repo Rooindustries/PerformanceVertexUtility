@@ -179,6 +179,13 @@
       "reason": "Protected session task description that cleanup matches."
     },
     {
+      "text": "\"Roo Industries protected game session | \"",
+      "files": [
+        "backend/native/Optimizer.Core/ProtectedSessions.cs"
+      ],
+      "reason": "Protected session task description; session status checks that a start task is its own before ending or removing it."
+    },
+    {
       "text": "\"Take ownership with Roo Industries\"",
       "files": [
         "backend/catalogs/windows-tweaks.json"
