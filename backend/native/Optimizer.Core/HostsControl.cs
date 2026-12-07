@@ -5,6 +5,9 @@ namespace RooIndustries.Optimizer;
 
 public static class HostsControl
 {
+#if GOVERNOR_TEST_HOOKS
+    private static Action<bool>? LeaseHeldForTest { get; set; }
+#endif
     private static string Target(ControlAddress address)
     {
         if (address.Property != "adobe-block") throw new InvalidDataException("Unknown hosts control.");
@@ -21,11 +24,17 @@ public static class HostsControl
     public static TweakControlRead Read(ControlAddress address)
     {
         using var lease = FileLease.OpenContent(Target(address));
+#if GOVERNOR_TEST_HOOKS
+        LeaseHeldForTest?.Invoke(false);
+#endif
         return Snapshot(address, lease);
     }
     public static void Write(TweakControlRead before, JsonElement desired)
     {
         using var lease = FileLease.OpenContent(Target(before.Address), writable: true);
+#if GOVERNOR_TEST_HOOKS
+        LeaseHeldForTest?.Invoke(true);
+#endif
         if (!Snapshot(before.Address, lease).Same(before)) throw new InvalidDataException("The hosts file changed after review.");
         var original = lease.ReadContent(); var bytes = HostsBlock.Bytes(desired);
         _ = HostsBlock.Read(bytes);

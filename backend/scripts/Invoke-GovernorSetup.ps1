@@ -67,6 +67,10 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
 
 function Read-SetupCopy([string]$Path){
     if(Test-Path -LiteralPath $Path -PathType Container){return Get-Content -LiteralPath $Path -Raw -Encoding UTF8}
+    if($full){
+        $reader=[IO.StreamReader]::new([IO.FileStream]::new((Convert-Path -LiteralPath $Path),'Open','Read','ReadWrite, Delete'),[Text.Encoding]::UTF8)
+        try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
+    }
     $copy=Join-Path $env:TEMP ('roo-industries-setup-'+(New-Guid)+'.json')
     try {Copy-Item -LiteralPath $Path -Destination $copy;Get-Content -LiteralPath $copy -Raw -Encoding UTF8}
     finally {Remove-Item -LiteralPath $copy -Force -ErrorAction SilentlyContinue}

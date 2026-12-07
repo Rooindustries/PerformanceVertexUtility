@@ -53,6 +53,7 @@ public sealed class FileLease : IDisposable
     }
 
     public static FileLease Open(string path, bool writable = false) => new(path, writable, false, false, false);
+    public static FileLease OpenShared(string path) => new(path, false, false, false, false, shareDelete: true);
     public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
     public static FileLease OpenForRestore(string path) => new(path, true, false, false, true);
     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
@@ -67,7 +68,7 @@ public sealed class FileLease : IDisposable
         }
         finally { pin.Free(); }
     }
-    public static FileLease OpenContent(string path, bool writable = false) => new(path, writable, false, false, false, content: true);
+    public static FileLease OpenContent(string path, bool writable = false) => new(path, writable, false, false, false, shareDelete: !writable, content: true);
     public byte[] ReadContent()
     {
         var size = Standard(_handle);

@@ -6,6 +6,9 @@ namespace RooIndustries.Optimizer;
 
 public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 {
+#if GOVERNOR_TEST_HOOKS
+    private static Action<string>? CapturingForTest { get; set; }
+#endif
     public FileCleanupPreview Preview(string appId, string providerIdentityHash, string[] roots, bool ownershipReviewed)
     {
         currentAuthority().Verify(appId, providerIdentityHash);
@@ -255,7 +258,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         while (pending.TryDequeue(out var path))
         {
             if (files.Count >= 100000 || Depth(path) > 128) throw new InvalidDataException("File cleanup review exceeded its entry or depth limit.");
-            using var source = FileLease.Open(path);
+            using var source = FileLease.OpenShared(path);
+#if GOVERNOR_TEST_HOOKS
+            CapturingForTest?.Invoke(path);
+#endif
             var snapshot = source.Capture();
             files.Add(snapshot);
             if (snapshot.Directory) foreach (var child in source.Children()) pending.Enqueue(child);
