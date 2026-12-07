@@ -22,7 +22,7 @@ function Invoke-Stop([string]$Script, [string]$SessionId, [string]$SessionPath, 
 }
 function Invoke-InProcess([string]$Name, [hashtable]$Arguments) {
     $output = Join-Path $tempRoot ([guid]::NewGuid().ToString('N') + '.json')
-    try { & (Join-Path $PSScriptRoot $Name) @Arguments -OutputPath $output | Out-Null } catch { }
+    try { & (Join-Path $PSScriptRoot $Name) @Arguments -OutputPath $output | Out-Null } catch { if (-not (Test-Path -LiteralPath $output)) { Add-Check $false '' "$Name stopped without writing its result: $($_.Exception.Message)" } }
     if (Test-Path -LiteralPath $output) { return Get-Content -LiteralPath $output -Raw | ConvertFrom-Json }
     return $null
 }
