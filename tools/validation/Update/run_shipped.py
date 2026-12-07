@@ -59,10 +59,13 @@ class Journey:
                       subprocess.run(argv, cwd=ROOT, capture_output=True, text=True))
         except subprocess.CalledProcessError as error:
             output = (error.stdout or '') + (error.stderr or '')
-            if log:
-                Path(log).parent.mkdir(parents=True, exist_ok=True)
-                Path(log).write_text(output)
-            raise RuntimeError('Network command failed: ' + output) from None
+
+            def write(f):
+                if log:
+                    Path(log).parent.mkdir(parents=True, exist_ok=True)
+                    Path(log).write_text(output)
+
+            windows.finish(error if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)) else RuntimeError('Network command failed: ' + output), [(write, False)])
         if log:
             Path(log).parent.mkdir(parents=True, exist_ok=True)
             Path(log).write_text(result.stdout + result.stderr)
@@ -74,11 +77,11 @@ class Journey:
         try:
             result = windows.invoke(host, machine, script, timeout=timeout)
         except subprocess.CalledProcessError as error:
-            Path(log).parent.mkdir(parents=True, exist_ok=True)
-            Path(log).write_text((error.stdout or '') + (error.stderr or ''))
-            if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)):
-                raise
-            raise RuntimeError(f'Windows command failed; evidence: {log}') from None
+            def write(f):
+                Path(log).parent.mkdir(parents=True, exist_ok=True)
+                Path(log).write_text((error.stdout or '') + (error.stderr or ''))
+
+            windows.finish(error if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)) else RuntimeError(f'Windows command failed; evidence: {log}'), [(write, False)])
         Path(log).parent.mkdir(parents=True, exist_ok=True)
         Path(log).write_text(result.stdout)
         return result.stdout
@@ -94,7 +97,7 @@ class Journey:
             completion = windows.completion(result.stdout)
             return {'status': 'pass' if completion['passed'] else 'fail', 'nonce': completion['nonce'], 'frameId': receipt['frameId'], 'seconds': time.monotonic() - started, 'evidence': str(log)}
         except subprocess.CalledProcessError as error:
-            log.write_text((error.stdout or '') + (error.stderr or ''))
+            windows.finish(error if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)) else None, [(lambda f: log.write_text((error.stdout or '') + (error.stderr or '')), False)])
             failed = {'status': 'fail', 'seconds': time.monotonic() - started, 'evidence': str(log)}
             try:
                 completion = windows.completion(error.stdout or '')
@@ -296,10 +299,9 @@ New-HarnessArchive $frame $destination {
             try:
                 resume = ['--skip-build', '--skip-contracts', '--from-scenario', self.args.p1_from_scenario] if self.args.p1_from_scenario else []
                 _, seconds = self.command(base + ['--scenario', 'all', '--out-dir', full, *resume], self.out / 'p1' / ('all-resume.log' if resume else 'all.log'))
-            except Exception:
+            except BaseException as error:
                 rows.append({'check': 'all', 'status': 'fail', 'frameId': receipt['frameId'], 'evidence': 'all.log'})
-                self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'status': 'fail', 'source': self.binding(), 'checks': rows})
-                raise
+                windows.finish(error, [(lambda f: self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'status': 'fail', 'source': self.binding(), 'checks': rows}), False)])
             rows.append({'check': 'all', 'status': 'pass', 'frameId': receipt['frameId'], 'seconds': seconds, 'evidence': 'all/pc-artifacts'})
             self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'source': self.binding(), 'checks': rows})
         stage = receipt['runRoot'] + '\\b\\A\\work-' + self.source_version() + '\\stage'
@@ -321,10 +323,9 @@ New-HarnessArchive $frame $destination {
                 raise RuntimeError('Existing builds symlink differs from this receipt.')
             try:
                 _, seconds = self.command(base + ['--scenario', scenario, '--skip-build', '--out-dir', target, *extra], self.out / 'p1' / (name + '.log'))
-            except Exception:
+            except BaseException as error:
                 rows.append({'check': name, 'status': 'fail', 'frameId': receipt['frameId'], 'evidence': name + '.log'})
-                self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'status': 'fail', 'source': self.binding(), 'checks': rows})
-                raise
+                windows.finish(error, [(lambda f: self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'status': 'fail', 'source': self.binding(), 'checks': rows}), False)])
             rows.append({'check': name, 'status': 'pass', 'frameId': receipt['frameId'], 'seconds': seconds, 'evidence': name + '/pc-artifacts'})
             self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'source': self.binding(), 'checks': rows})
         required = ['all', 'contracts', 'transport-http', 'transport-disconnect', 'settings-readonly', 'timer-ready', 'timer-read-failure', 'manual-timeout']
@@ -368,8 +369,7 @@ New-HarnessArchive $frame $destination {
             probe = receipt['runRoot'] + r'\q'
             result = self.desktop(host, machine, receipt, 'tools/validation/Update/Build-ReleaseCandidate.ps1', {'Source': receipt['stagingPath'], 'OutRoot': probe, 'ProbeOnly': True}, 'p2b/build-probe', 10)
             if result['status'] != 'pass':
-                self.collect(host, machine, receipt, part)
-                raise RuntimeError('Candidate launch probe build failed.')
+                windows.finish(RuntimeError('Candidate launch probe build failed.'), [(lambda f: self.collect(host, machine, receipt, part), True)])
             fields['HandoffProbe'] = probe + r'\probe\UpdateProbe.exe'
         if part == 'p3':
             alpha = receipt['runRoot'] + r'\a'
@@ -381,20 +381,19 @@ New-HarnessArchive $frame $destination {
             build = self.desktop(host, machine, receipt, 'tools/validation/Update/Build-ShippedAlpha.ps1', {'Source': receipt['stagingPath'], 'OutRoot': alpha, 'PublishedVersion': published_version, 'AlphaVersion': alpha_version, 'PublishedApp': published_app}, 'p3/build-alpha', 15)
             self.save(self.out / 'p3/build-receipt.json', build)
             if build['status'] != 'pass':
-                self.collect(host, machine, receipt, part)
-                raise RuntimeError('Production-feed alpha build failed.')
+                windows.finish(RuntimeError('Production-feed alpha build failed.'), [(lambda f: self.collect(host, machine, receipt, part), True)])
             alpha_fields = dict(fields, Part='p3-alpha', AlphaInstaller=alpha + '\\release\\RooIndustries-OptimizationSuite-' + alpha_version + '-setup.exe')
             result = self.desktop(host, machine, receipt, 'tools/validation/Update/Invoke-ShippedScenario.ps1', alpha_fields, 'p3/install-alpha', 15)
             if result['status'] != 'pass':
-                self.collect(host, machine, receipt, part)
-                raise RuntimeError('Alpha installation/preservation failed.')
+                windows.finish(RuntimeError('Alpha installation/preservation failed.'), [(lambda f: self.collect(host, machine, receipt, part), True)])
         result = self.desktop(host, machine, receipt, 'tools/validation/Update/Invoke-ShippedScenario.ps1', fields, part, 25)
-        self.save(self.out / part / 'run.json', result)
-        self.collect(host, machine, receipt, part)
-        if result.get('nonce'):
-            self.save(self.out / part / 'receipt.json', windows.read_result(host, machine, receipt, 'receipt.json', result['nonce']))
-        if result['status'] != 'pass':
-            raise RuntimeError(f'{part} stopped; see receipt and failure.json. Product code stays unchanged.')
+        failed = None if result['status'] == 'pass' else RuntimeError(f'{part} stopped; see receipt and failure.json. Product code stays unchanged.')
+
+        def pc_receipt(f):
+            if result.get('nonce'):
+                self.save(self.out / part / 'receipt.json', windows.read_result(host, machine, receipt, 'receipt.json', result['nonce']))
+
+        windows.finish(failed, [(lambda f: self.save(self.out / part / 'run.json', result), False), (lambda f: self.collect(host, machine, receipt, part), True), (pc_receipt, True)])
 
 
 def main():
