@@ -74,6 +74,9 @@ internal static class NativeFiles
     public static SafeFileHandle OpenFile(string path, bool forDelete = false)
         => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, OpenReparsePoint | NoRecallAnonymous);
 
+    public static SafeFileHandle OpenRequest(string path)
+        => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize, 0x1, OpenReparsePoint | NoRecallAnonymous);
+
     public static SafeFileHandle OpenEntry(string path, bool forDelete)
         => Open(path, ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);
 

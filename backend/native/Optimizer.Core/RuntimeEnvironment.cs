@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimizer;
 
@@ -203,14 +204,41 @@ public static class RuntimeEnvironment
         return own;
     }
 
-    public static void RequireProtectedRequest(string path, bool rules)
+    public static void RequireProtectedFolder(string path, bool rules)
     {
         if (!Release) return;
         if (!rules) OperationsFolder.ContainingRoot(path);
         else if (PolicyRootSecurity.Problem(Path.GetDirectoryName(PolicyRootSecurity.Normalize(path))!, ProtectedFolder.Rules, deep: false) is not null)
             throw new UnauthorizedAccessException("The governor request must be stored in its protected rules folder.");
-        if (!PolicyRootSecurity.AdministratorOnlyEntry(path, false))
-            throw new UnauthorizedAccessException("The request file is a link or someone other than an administrator can change it, so it is not used.");
+    }
+
+    public sealed record ProtectedRequest(byte[] Bytes, SafeFileHandle? Pin) : IDisposable
+    {
+        public void Dispose() => Pin?.Dispose();
+    }
+
+    public static ProtectedRequest ReadRequest(string path)
+    {
+        if (!Release) return new(OperationFiles.ReadAllBytes(path), null);
+        var handle = NativeFiles.OpenRequest(path);
+        try
+        {
+            if (!PolicyRootSecurity.AdministratorOnly(handle, path, false))
+                throw new UnauthorizedAccessException("The request file is a link or someone other than an administrator can change it, so it is not used.");
+            var bytes = new byte[checked((int)NativeFiles.Info(handle).Length)];
+            for (var read = 0; read < bytes.Length;)
+            {
+                var count = RandomAccess.Read(handle, bytes.AsSpan(read), read);
+                if (count == 0) throw new EndOfStreamException("The request file ended early.");
+                read += count;
+            }
+            return new(bytes, handle);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
     }
 
     public static string OwnershipReviewExecutable()

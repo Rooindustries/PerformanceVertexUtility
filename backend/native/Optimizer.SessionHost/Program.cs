@@ -10,15 +10,16 @@ try
 {
     RuntimeEnvironment.RequireClean();
     if (args.Length != 2 || args[0] is not ("run" or "watch")) throw new ArgumentException("Provide run/watch and a request file.");
-    RuntimeEnvironment.RequireProtectedRequest(args[1], rules: false);
-    located = true;
-    if (RuntimeEnvironment.Release) RuntimeEnvironment.OwnRoot(OperationFiles.Deserialize<SessionRequest>(OperationFiles.ReadAllBytes(args[1])).RepoRoot);
+    RuntimeEnvironment.RequireProtectedFolder(args[1], rules: false);
+    located = RuntimeEnvironment.Release;
+    using var held = RuntimeEnvironment.ReadRequest(args[1]);
+    var request = OperationFiles.Deserialize<SessionRequest>(held.Bytes);
+    request = request with { RepoRoot = RuntimeEnvironment.OwnRoot(request.RepoRoot) };
     accepted = true;
+    if (request.SchemaVersion != 1 || !request.Confirm || !Path.IsPathFullyQualified(request.SessionRoot)) throw new InvalidDataException("Incomplete confirmed session request.");
     RuntimeEnvironment.Establish();
     using var requestLease = OperationsFolder.LeaseContaining(args[1]);
-    var request = OperationFiles.Read<SessionRequest>(args[1]);
-    if (request.SchemaVersion != 1 || !request.Confirm || !Path.IsPathFullyQualified(request.SessionRoot)) throw new InvalidDataException("Incomplete confirmed session request.");
-    request = request with { RepoRoot = RuntimeEnvironment.OwnRoot(request.RepoRoot) };
+    held.Dispose();
     root = Path.GetFullPath(request.SessionRoot);
     using var protectedRoot = OperationsFolder.LeaseContaining(root);
     var catalog = OperationFiles.Read<JsonElement>(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
@@ -58,7 +59,7 @@ catch (Exception error)
     if (root is not null) OperationFiles.Write(Path.Combine(root, note), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() });
     else Console.Error.WriteLine(error.Message);
     if (located && !accepted) OperationFiles.WriteNote(args[1], note, error);
-    var startRoot = root ?? (accepted && args is ["run", var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
+    var startRoot = root ?? ((accepted || !RuntimeEnvironment.Release) && args is ["run", var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
     if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
     Environment.ExitCode = 1;
 }
