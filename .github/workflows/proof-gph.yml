@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [main]
+        arm: [head, main, fault-cache, fault-slowhit, fault-gate]
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -38,12 +38,27 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           New-Item -ItemType Directory -Force artifacts\validation | Out-Null
-          $gov = (@('PinnedHashCache') * 15) -join ','
+          $arm = '${{ matrix.arm }}'
+          $gov = @{ 'head' = (@('PinnedHashCache') * 12) + @('ClaimsGateOnlyForEnabling') * 3 + @('PinnedUnreadable'); 'main' = @('PinnedHashCache') * 12; 'fault-cache' = @('PinnedHashCache') * 2; 'fault-slowhit' = @('PinnedHashCache') * 2; 'fault-gate' = @('ClaimsGateOnlyForEnabling') }[$arm] -join ','
           cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $gov -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
           $code = $LASTEXITCODE
-          Get-Content artifacts\validation\suite.log | Where-Object { $_ -match '^(FAIL|RESULT|SUMMARY) |MEASURE (secondsToApply|captureMarks|captureDiagnostics)' } | ForEach-Object { "LOG $_" }
+          $log = Get-Content artifacts\validation\suite.log
+          $log | Where-Object { $_ -match '^(FAIL|RESULT|SUMMARY) |MEASURE (secondsToApply|pinnedHashCounts|whileGateHeld|captureMarks|captureDiagnostics)' } | ForEach-Object { "LOG $_" }
           "RESULT suite exit $code"
-          exit 0
+          if ($arm -eq 'main') { exit 0 }
+          $read = 'A pinned 1.5 GB executable is read once'
+          $late = 'Later starts get their rule within the check'
+          $held = 'finish while the governor gate is held'
+          $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })
+          $want = @{ 'head' = @(); 'fault-cache' = @($read); 'fault-slowhit' = @($late); 'fault-gate' = @($held) }[$arm]
+          $deny = @{ 'head' = @(); 'fault-cache' = @(); 'fault-slowhit' = @($read); 'fault-gate' = @() }[$arm]
+          $missing = @($want | Where-Object { $w = $_; @($fails | Where-Object { $_.Contains($w) }).Count -eq 0 })
+          $wrong = @($deny | Where-Object { $d = $_; @($fails | Where-Object { $_.Contains($d) }).Count -gt 0 })
+          "RESULT expected red: $($want -join ' | '), missing: $($missing.Count), must stay green but red: $($wrong.Count), FAIL lines: $($fails.Count)"
+          $fails | ForEach-Object { "FAILLINE $_" }
+          if ($arm -eq 'head') { if ($code -or $fails.Count) { exit 1 } else { exit 0 } }
+          if ($code -and -not $missing.Count -and -not $wrong.Count) { exit 0 }
+          exit 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

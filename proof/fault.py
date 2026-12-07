@@ -32,3 +32,11 @@ if arm == 'main':
     subprocess.check_call(['git', 'checkout', 'fdb26845cc52183f1d27ee424f5446f6c564326e', '--', 'backend'])
     trace()
     shutil.copy('proof/Capture.ps1', 'backend/scripts/GovernorScenarios/Zz.Capture.ps1')
+
+hit = '        if (_hashes.TryGetValue(key, out var hash)) return hash;\n'
+if arm == 'fault-cache':
+    swap(policies, hit, '        _hashes.Clear();\n' + hit)
+if arm == 'fault-slowhit':
+    swap(policies, hit, '        if (_hashes.TryGetValue(key, out var hash)) { OperationFiles.HashFile(path, Progress); return hash; }\n')
+if arm == 'fault-gate':
+    swap(policies, '        using var gate = paused ? null : Gate();\n', '        using var gate = Gate();\n')
