@@ -398,7 +398,7 @@ public sealed class ProcessPolicyStore
         }
         finally
         {
-            if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, damaged.Distinct().ToArray()));
+            if (damaged.Count > 0) GovernorLog.Write(Root, new GovernorDamagedRules(damaged.Count, GovernorFailure.Tally(damaged)));
         }
         if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
         return found.ToArray();
@@ -476,7 +476,8 @@ public sealed class ProcessPolicyStore
     private static void Validate(SavedProcessRule rule)
     {
         rule.Owner.Verify();
-        if (rule.SchemaVersion != 1 || !IsRuleId(rule.RuleId) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
+        if (rule.SchemaVersion != 1) throw new InvalidDataException("Unsupported saved process rule version.").WithReason(GovernorReason.UnsupportedVersion);
+        if (!IsRuleId(rule.RuleId) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
             rule.MatchMode is not ("path" or "filename") || !Path.IsPathFullyQualified(rule.ExecutablePath) ||
             string.IsNullOrWhiteSpace(Path.GetFileName(rule.ExecutablePath)) || (rule.ExecutableHash is not null && rule.ExecutableHash.Length != 64) ||
             rule.Controls is null || (rule.Controls.Count == 0 && rule.CpuSelection is null))
@@ -704,6 +705,9 @@ public sealed partial class ProcessPolicyHost
                 var wait = 500;
                 try
                 {
+#if GOVERNOR_TEST_HOOKS
+                    PrivilegeScope.SimulateRestoreFailure = PrivilegeScope.SimulateDisableFailure = File.Exists(Path.Combine(_store.Root, "privilege-restore-fail.request")) ? () => true : null;
+#endif
                     if (swept == TimeSpan.MinValue || clock.Elapsed - swept > TimeSpan.FromMinutes(10)) { SweepOperations(); swept = clock.Elapsed; }
                     Tick();
                     failures = 0;
@@ -787,7 +791,7 @@ public sealed partial class ProcessPolicyHost
     private void LogRules(GovernorFailure? folder, (string Rule, GovernorFailure Failure)[] failed)
     {
         if (_rulesLogged is { } last && last.Folder == folder && last.Rules.SequenceEqual(failed)) return;
-        GovernorLog.Write(_store.Root, new GovernorRulesUnusable(folder, failed.Length, failed.Select(rule => rule.Failure).Distinct().ToArray()));
+        GovernorLog.Write(_store.Root, new GovernorRulesUnusable(folder, failed.Length, GovernorFailure.Tally(failed.Select(rule => rule.Failure))));
         _rulesLogged = (folder, failed);
     }
 

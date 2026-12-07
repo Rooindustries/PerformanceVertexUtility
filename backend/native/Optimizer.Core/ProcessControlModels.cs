@@ -6,9 +6,15 @@ namespace RooIndustries.Optimizer;
 
 public sealed record ApiError(string Api, string CodeKind, long Code, string Access, string Message);
 
-public sealed class ControlReadException(ApiError error) : Exception(error.Message)
+public sealed class ControlReadException : Exception
 {
-    public ApiError Error { get; } = error;
+    public ControlReadException(ApiError error) : base(error.Message)
+    {
+        Error = error;
+        HResult = error.CodeKind switch { "win32" => unchecked((int)0x80070000) | (int)(error.Code & 0xFFFF), "ntstatus" => unchecked((int)error.Code) | 0x10000000, _ => HResult };
+    }
+
+    public ApiError Error { get; }
 }
 
 public static class ProcessFailures

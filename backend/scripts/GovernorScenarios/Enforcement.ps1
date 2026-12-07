@@ -756,7 +756,7 @@ function Test-ScenarioRuleFileUnreadable {
     Assert-GovernorLogSafe $logged @($script:policyRoot,$ruleB.ruleId,'Rule B')
     [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"schemaVersion"\s*:\s*1','"schemaVersion":2'),[Text.UTF8Encoding]::new($false))
     Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures|Where-Object {$_.exception -ceq 'InvalidDataException'}).Count -gt 0}).Count -gt 0} 10 250)) 'A rule file that fails in a new way at the same count is logged again'
-    Assert (@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -ceq 'InvalidDataException' -and $_.failures[0].reason -ceq 'IncompleteRule'}).Count -eq 1) 'A rule that fails validation is logged with its reason'
+    Assert (@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -ceq 'InvalidDataException' -and $_.failures[0].reason -ceq 'UnsupportedVersion'}).Count -eq 1) 'A rule that fails validation is logged with its reason'
     [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"controls"\s*:\s*\{','"controls":{"cpuSets":[1],'),[Text.UTF8Encoding]::new($false))
     Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.rules -eq 1 -and $_.failures[0].reason -ceq 'OpaqueCpuSets'}).Count -gt 0} 10 250)) 'A rule that fails validation for another reason at the same count is logged again'
     $rules=Join-Path $script:policyRoot 'rules'
@@ -893,7 +893,7 @@ function Test-ScenarioRuleFailureMoves {
     & $put $ids[0] $incomplete;& $put $ids[1] $incomplete;& $put $ids[2] $opaque
     $kind='The running governor could not use saved rules'
     $threeRules={@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$null -eq $_.folder -and $_.rules -eq 3})}
-    $first=Wait-Until {@(& $threeRules|Where-Object {(@($_.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'IncompleteRule,OpaqueCpuSets'}).Count -gt 0} 10 250
+    $first=Wait-Until {@(& $threeRules|Where-Object {(@($_.failures|ForEach-Object {[string]$_.reason+' '+$_.count}) -join ',') -ceq 'UnsupportedVersion 2,OpaqueCpuSets 1'}).Count -gt 0} 10 250
     $logged=@(& $threeRules).Count
     & $put $ids[1] $opaque
     $again=if($null -ne $first){Wait-Until {@(& $threeRules).Count -gt $logged} 10 250}

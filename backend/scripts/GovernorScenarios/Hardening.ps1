@@ -300,26 +300,111 @@ function Test-ScenarioRuleValueReasons {
     Assert-GovernorLogSafe $logged @($script:policyParent,'Value rule')
 }
 
+function Write-SessionState([string]$Preview,[string]$PreviewPath,[string]$Hash,[int]$Version=1,[string]$Games='[]'){
+    $root=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session')
+    [IO.Directory]::CreateDirectory($root)|Out-Null
+    $state='{"schemaVersion":'+$Version+',"preview":'+$Preview+',"previewPath":'+(ConvertTo-Json $PreviewPath)+',"reviewHash":"'+$Hash+'","host":{"processId":4,"creationTimeFileTimeUtc":"1","executablePath":"C:\\Windows\\notepad.exe"},'+
+        '"status":"stopped","registryStatus":"unchanged","jobStatus":"none","desiredAffinity":{"group":0,"mask":"1"},"launcherJournal":null,"games":'+$Games+',"errors":[],"updatedAtUtc":"2026-12-07T10:00:00Z"}'
+    [IO.File]::WriteAllText((Join-Path $root 'session.json'),$state,[Text.UTF8Encoding]::new($false))
+}
+
+function Get-SkippedSessions([string]$Name){
+    $unrelated=New-Rule (Copy-Probe ('RooIndustriesGovernor'+$Name+'.exe') $Name) @{cpuPriority='AboveNormal'} 'Session reason rule'
+    Save-Rule $unrelated|Out-Null
+    $logged=Read-GovernorRecords
+    return [pscustomobject]@{logged=$logged;failures=@(Get-GovernorRecords $logged 'Skipped a game session that could not be read'|Where-Object {$_.ruleId -ceq $unrelated.ruleId}|ForEach-Object {$_.failure})}
+}
+
 function Test-ScenarioSessionReasons {
     $context=New-GameContext
     $session=New-GameSession $context
     $preview=[IO.File]::ReadAllText($session.file)
     $unknown=([regex]'"controls":\s*\{').Replace($preview,'"controls": {"unknownControl": 1, ',1)
     $cases=@(@($preview,'',$session.hash),@($unknown,$session.file,$session.hash),@($preview,$session.file,('0'*64)))
-    foreach($case in $cases){
-        $root=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session')
-        [IO.Directory]::CreateDirectory($root)|Out-Null
-        $state='{"schemaVersion":1,"preview":'+$case[0]+',"previewPath":'+(ConvertTo-Json $case[1])+',"reviewHash":"'+$case[2]+'","host":{"processId":4,"creationTimeFileTimeUtc":"1","executablePath":"C:\\Windows\\notepad.exe"},'+
-            '"status":"stopped","registryStatus":"unchanged","jobStatus":"none","desiredAffinity":{"group":0,"mask":"1"},"launcherJournal":null,"games":[],"errors":[],"updatedAtUtc":"2026-12-07T10:00:00Z"}'
-        [IO.File]::WriteAllText((Join-Path $root 'session.json'),$state,[Text.UTF8Encoding]::new($false))
-    }
-    $unrelated=New-Rule (Copy-Probe 'RooIndustriesGovernorSessionReasons.exe' 'unrelated') @{cpuPriority='AboveNormal'} 'Session reason rule'
-    Save-Rule $unrelated|Out-Null
-    $logged=Read-GovernorRecords
-    $reasons=(@(Get-GovernorRecords $logged 'Skipped a game session that could not be read'|Where-Object {$_.ruleId -ceq $unrelated.ruleId}|ForEach-Object {$_.failure.reason}|Sort-Object) -join ',')
+    foreach($case in $cases){Write-SessionState $case[0] $case[1] $case[2]}
+    $skipped=Get-SkippedSessions 'SessionReasons'
+    $logged=$skipped.logged
+    $reasons=(@($skipped.failures|ForEach-Object {$_.reason}|Sort-Object) -join ',')
     Note 'sessionReasons' ([ordered]@{reasons=$reasons;log=$logged.text})
     Assert ($reasons -ceq 'IncompleteSessionState,ReviewedBytesChanged,UnknownSessionControl') 'Game sessions with incomplete recovery state, an unknown control and changed reviewed bytes are logged with three different reason codes'
     Assert-GovernorLogSafe $logged @($script:policyParent,'Session reason rule')
+}
+
+function Test-ScenarioSessionVersionReasons {
+    $context=New-GameContext
+    $session=New-GameSession $context
+    $preview=[IO.File]::ReadAllText($session.file)
+    Write-SessionState $preview $session.file $session.hash 2
+    Write-SessionState (([regex]'"schemaVersion":\s*1').Replace($preview,'"schemaVersion": 2',1)) $session.file $session.hash
+    Write-SessionState (([regex]'"gameLength":\s*\d+').Replace($preview,'"gameLength": 1',1)) $session.file $session.hash
+    $skipped=Get-SkippedSessions 'SessionVersions'
+    $reasons=(@($skipped.failures|ForEach-Object {$_.reason}|Sort-Object) -join ',')
+    Note 'sessionVersionReasons' ([ordered]@{reasons=$reasons;log=$skipped.logged.text})
+    Assert ($reasons -ceq 'SessionSourceChanged,UnsupportedVersion,UnsupportedVersion') 'A game session from another version, one whose preview is from another version, and one whose preview changed are each logged with the code for their own cause'
+    Assert-GovernorLogSafe $skipped.logged @($script:policyParent,'Session reason rule')
+}
+
+function Test-ScenarioSessionReadbackErrors {
+    $context=New-GameContext
+    $session=New-GameSession $context
+    $preview=[IO.File]::ReadAllText($session.file)
+    $message='QuillReadbackMessage'
+    $game=ConvertTo-Json ($preview|ConvertFrom-Json).gamePath
+    foreach($apiError in @('{"api":"QuillApi","codeKind":"win32","code":5,"access":"0x1000","message":"'+$message+'"}','{"api":"QuillApi","codeKind":"win32","code":1314,"access":"0x1000","message":"'+$message+'"}','null')){
+        $value=if($apiError -ceq 'null'){'null'}else{'3'}
+        $games='[{"identity":{"processId":5,"creationTimeFileTimeUtc":"1","executablePath":'+$game+'},"fields":[{"name":"gpuPriority","route":"native","status":"applied","observed":{"known":true,"value":'+$value+',"error":'+$apiError+'}}],"exited":false}]'
+        Write-SessionState $preview $session.file $session.hash 1 $games
+    }
+    $skipped=Get-SkippedSessions 'SessionReadback'
+    $failures=@($skipped.failures|ForEach-Object {[string]$_.exception+'/'+$_.win32Error+'/'+$_.reason}|Sort-Object)
+    Note 'sessionReadbackErrors' ([ordered]@{failures=$failures;log=$skipped.logged.text})
+    Assert (($failures -join ',') -ceq 'ControlReadException/1314/OriginalUnknown,ControlReadException/5/OriginalUnknown,InvalidDataException//OriginalUnknown') 'Game sessions whose saved readback failed with access denied, with a missing privilege, or with no value are logged apart, each with its Windows error and reason'
+    Assert-GovernorLogSafe $skipped.logged @($script:policyParent,'Session reason rule',$message,'QuillApi')
+}
+
+function Test-ScenarioRuleVersionReasons {
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $path=Copy-Probe 'RooIndustriesGovernorVersionRule.exe' 'versions'
+    foreach($change in @(@{schemaVersion=2},@{schemaVersion=2},@{name=' '})){
+        $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Version rule'
+        $rule.revision=[Guid]::NewGuid().ToString('N')
+        foreach($key in $change.Keys){$rule[$key]=$change[$key]}
+        [IO.File]::WriteAllText((Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')),($rule|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+    }
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionSecond.exe' 'second') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $logged=Read-GovernorRecords
+    $record=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 3})[-1]
+    $failures=@($record.failures|ForEach-Object {[string]$_.reason+' '+$_.count}|Sort-Object)
+    Note 'ruleVersionReasons' ([ordered]@{failures=$failures;log=$logged.text})
+    Assert ((@($failures|ForEach-Object {$_.Split(' ')[0]}) -join ',') -ceq 'IncompleteRule,UnsupportedVersion') 'A saved rule from another version and a saved rule with no name are logged with different reason codes'
+    Assert (($failures -join ',') -ceq 'IncompleteRule 1,UnsupportedVersion 2') 'Each reason a saved rule was skipped for is logged with how many rules it covers'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'Version rule')
+}
+
+function Test-ScenarioGovernorLogLeakCheck {
+    $logs=Join-Path $script:policyRoot 'logs'
+    [IO.Directory]::CreateDirectory($logs)|Out-Null
+    $log=Join-Path $logs 'governor.log'
+    $clean=@('2026-12-07T10:00:00.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true}',
+        '2026-12-07T10:00:01.0000000Z Skipped damaged saved rules: {"rules":32,"failures":[{"exception":"IOException","hResult":-2147024864,"win32Error":32,"count":32}]}')
+    $verdict={param([string[]]$Lines,[string[]]$Private)
+        [IO.File]::WriteAllText($log,(($Lines -join "`r`n")+"`r`n"),[Text.UTF8Encoding]::new($false))
+        $verdicts=New-Object System.Collections.Generic.List[object]
+        function Assert([bool]$Condition,[string]$Message){$verdicts.Add([pscustomobject]@{passed=$Condition;check=$Message})}
+        Assert-GovernorLogSafe (Read-GovernorRecords) $Private
+        return @($verdicts|Where-Object {$_.check.StartsWith('The governor log holds no')})[0].passed}
+    $results=[ordered]@{
+        fixedText=(& $verdict $clean @('PC','Rules','IO'))
+        valueKinds=(& $verdict $clean @('TRUE','32','07T10','2026'))
+        pathLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"path":"C:\\Users\\PC\\game.exe"}')) @('PC'))
+        messageLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"win32Error":32,"count":1,"message":"Access to the path is denied"}]}')) @('Access to the path'))
+        escapedLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"a":1,"A":2,"\u0052\u0037BOX":1}')) @('R7BOX'))
+    }
+    [IO.File]::Delete($log)
+    Note 'leakCheck' $results
+    Assert ($results.fixedText -eq $true) 'A short PC or user name that only appears in fixed record text is not reported as a leak'
+    Assert ($results.valueKinds -eq $true) 'A name that only matches a Boolean, a number or a timestamp is not reported as a leak'
+    Assert ($results.pathLeak -eq $false -and $results.messageLeak -eq $false -and $results.escapedLeak -eq $false) 'A path, an exception message or an escaped name planted in a record is reported as a leak'
 }
 
 function Test-ScenarioRuleFileDamagedThenLocked {

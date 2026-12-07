@@ -54,6 +54,25 @@ function Start-GameSession($Session,[switch]$Later){
     return $process
 }
 
+function Test-ScenarioPrivilegeNotRestored {
+    $path=Copy-Probe 'RooIndustriesGovernorPrivilege.exe' 'privilege'
+    $request=Join-Path $script:policyRoot 'privilege-restore-fail.request'
+    $script:cleanups.Add({Remove-Item -LiteralPath $request -Force -ErrorAction SilentlyContinue}.GetNewClosure())
+    [IO.File]::WriteAllText($request,'')
+    $system=Start-SystemProcess $path '900'
+    Save-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Privilege rule' 'filename')|Out-Null
+    Worker 'Sync'|Out-Null
+    $kind='A governor check failed and will be retried'
+    $logged=Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored'}).Count -gt 0} 30 500
+    Remove-Item -LiteralPath $request -Force
+    $recovered=Wait-Until {@((Get-GovernorState).issues|Where-Object {$_.processId -eq $system.Id -and $_.kind -eq 'otherAccount'}).Count -gt 0} 30 500
+    $read=Read-GovernorRecords
+    Note 'privilegeNotRestored' ([ordered]@{records=@(Get-GovernorRecords $read $kind|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5});recovered=$recovered})
+    Assert ($null -ne $logged -and @(Get-GovernorRecords $read $kind|Where-Object {$_.failure.reason -ceq 'PrivilegeNotRestored' -and $_.failure.exception -ceq 'Win32Exception' -and $null -ne $_.failure.win32Error}).Count -gt 0) 'A privilege the governor could not return to its previous state is logged as a failed check with its own reason'
+    Assert ($null -ne $recovered) 'Once the privilege can be returned again, the governor reports the other account''s app as before'
+    Assert-GovernorLogSafe $read @($script:policyParent,'RooIndustriesGovernorPrivilege','Privilege rule')
+}
+
 function Test-ScenarioOtherAccount {
     $path=Copy-Probe 'RooIndustriesGovernorOther.exe' 'other'
     $system=Start-SystemProcess $path '900'

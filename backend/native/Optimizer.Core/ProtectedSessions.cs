@@ -695,7 +695,8 @@ public sealed class ProtectedSessions
             string.IsNullOrWhiteSpace(plan.GamePath) || plan.GameHash is not { Length: 64 } || plan.LauncherHash is not { Length: 64 } || plan.TopologyHash is not { Length: 64 })
             throw new InvalidDataException("Required session identity or original state is missing.").WithReason(GovernorReason.NoSessionIdentity);
         plan.Owner.Verify();
-        if (plan.SchemaVersion != 1 || !Guid.TryParseExact(plan.OperationId, "N", out _) || !plan.AcceptLauncherScope || !Path.IsPathFullyQualified(plan.GamePath) || plan.Controls.Count == 0)
+        if (plan.SchemaVersion != 1) throw new InvalidDataException("Unsupported protected-session preview version.").WithReason(GovernorReason.UnsupportedVersion);
+        if (!Guid.TryParseExact(plan.OperationId, "N", out _) || !plan.AcceptLauncherScope || !Path.IsPathFullyQualified(plan.GamePath) || plan.Controls.Count == 0)
             throw new InvalidDataException("Incomplete protected-session preview.").WithReason(GovernorReason.IncompleteSessionPreview);
         foreach (var pair in plan.Controls)
         {
@@ -720,10 +721,11 @@ public sealed class ProtectedSessions
     private static ProtectedSessionState ReadState(string root)
     {
         var state = OperationFiles.Read<ProtectedSessionState>(StatePath(root));
+        if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported session recovery state version.").WithReason(GovernorReason.UnsupportedVersion);
         if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.").WithReason(GovernorReason.IncompleteSessionState);
         ValidatePlan(state.Preview);
         var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash);
-        if (state.SchemaVersion != 1 || JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.").WithReason(GovernorReason.SessionSourceChanged);
+        if (JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.").WithReason(GovernorReason.SessionSourceChanged);
         ValidateState(root, state);
         return state;
     }

@@ -68,14 +68,39 @@ function Read-GovernorRecords([string]$Folder=$script:policyRoot){
     $raw=@(@('governor.log.1','governor.log')|ForEach-Object {Join-Path $Folder ('logs\'+$_)}|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {
         $stream=[IO.FileStream]::new($_,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         try {[IO.StreamReader]::new($stream).ReadToEnd()} finally {$stream.Dispose()}})
-    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;text=($raw -join "`n")}
+    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;text=($raw -join "`n");exceptions=@($read.exceptions);reasons=@($read.reasons)}
 }
 
 function Get-GovernorRecords($Read,[string]$Kind){return @($Read.records|Where-Object {$_.kind -eq $Kind}|ForEach-Object {$_.data})}
 
+function Add-GovernorLogText($Value,$Fixed,$Texts,[switch]$Learn,[string]$Key){
+    if($Value -is [string]){if($Learn){if($Key -cin @('exception','reason','record','applied','controls')){[void]$Fixed.Add($Value)}}elseif(-not $Fixed.Contains($Value)){$Texts.Add($Value)}}
+    elseif($Value -is [Management.Automation.PSCustomObject]){foreach($property in $Value.PSObject.Properties){
+        if($Learn){[void]$Fixed.Add($property.Name)}elseif(-not $Fixed.Contains($property.Name)){$Texts.Add($property.Name)}
+        Add-GovernorLogText $property.Value $Fixed $Texts -Learn:$Learn $property.Name}}
+    elseif($Value -is [array]){foreach($item in $Value){Add-GovernorLogText $item $Fixed $Texts -Learn:$Learn $Key}}
+}
+
 function Assert-GovernorLogSafe($Read,[string[]]$Private){
     Assert ($Read.leftOut -eq 0 -and @($Read.records).Count -gt 0) 'Every governor log line parses in full as a known record'
-    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$_ -and ((Test-HasText $Read.text $_) -or (Test-HasText $Read.text (ConvertTo-Json ([string]$_) -Compress).Trim('"')))})
+    $fixed=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach($code in @($Read.exceptions)+@($Read.reasons)){[void]$fixed.Add($code)}
+    foreach($record in @($Read.records)){Add-GovernorLogText $record.data $fixed $null -Learn}
+    $kinds=@($Read.records|ForEach-Object {$_.kind+': '}|Sort-Object -Unique)
+    $texts=New-Object System.Collections.Generic.List[string]
+    foreach($line in @($Read.text -split "`r?`n"|Where-Object {$_})){
+        $rest=$line -creplace '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{7}Z ',''
+        $kind=@($kinds|Where-Object {$rest.StartsWith($_,[StringComparison]::Ordinal)})[0]
+        $data=$null
+        if($kind){try {$data=$rest.Substring($kind.Length)|ConvertFrom-Json -ErrorAction Stop} catch {}}
+        if($data -is [Management.Automation.PSCustomObject]){Add-GovernorLogText $data $fixed $texts;continue}
+        if($kind){$rest=$rest.Substring($kind.Length)}
+        $texts.Add($rest)
+        $texts.Add([regex]::Replace($rest,'\\u([0-9A-Fa-f]{4})',{param($match) [string][char][Convert]::ToInt32($match.Groups[1].Value,16)}))
+    }
+    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$_}|Where-Object {$name=[string]$_
+        $pattern='(?<![\p{L}\p{N}])('+[regex]::Escape($name)+'|'+[regex]::Escape((ConvertTo-Json $name -Compress).Trim('"'))+')(?![\p{L}\p{N}])'
+        @($texts|Where-Object {$_ -match $pattern}).Count -gt 0})
     Assert ($found.Count -eq 0) ('The governor log holds no path, file or rule name, PC name or profile'+$(if($found.Count -gt 0){': '+($found -join ', ')}))
 }
 
