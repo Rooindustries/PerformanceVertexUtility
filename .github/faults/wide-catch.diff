@@ -1,0 +1,19 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index 578984eed..8dea55536 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -314,13 +314,13 @@ public sealed class BugReportService
+             {
+                 using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                 records = ReadGovernorLog(stream, name, notes, remaining);
++                if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+             }
+             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+             {
+                 notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+                 continue;
+             }
+-            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+         }
+         remaining += GovernorNotesRoom;
+         var note = Encoding.UTF8.GetBytes(notes.ToString());

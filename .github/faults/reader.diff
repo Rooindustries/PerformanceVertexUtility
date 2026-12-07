@@ -1,0 +1,16 @@
+diff --git a/backend/native/Optimizer.Host/Program.cs b/backend/native/Optimizer.Host/Program.cs
+index 6a47ced18..085df21e2 100644
+--- a/backend/native/Optimizer.Host/Program.cs
++++ b/backend/native/Optimizer.Host/Program.cs
+@@ -249,10 +249,7 @@ try
+         case "governor-log-read":
+             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
+             var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path =>
+-            {
+-                using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+-                return GovernorLog.Records(reader.ReadToEnd());
+-            }).ToArray();
++GovernorLog.Records(File.ReadAllText(path))).ToArray();
+             data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
+                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
+             break;

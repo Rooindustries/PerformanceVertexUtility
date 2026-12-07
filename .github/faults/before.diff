@@ -1,0 +1,89 @@
+diff --git a/backend/native/Optimizer.Host/Program.cs b/backend/native/Optimizer.Host/Program.cs
+index 6a47ced18..e6b8237fb 100644
+--- a/backend/native/Optimizer.Host/Program.cs
++++ b/backend/native/Optimizer.Host/Program.cs
+@@ -248,11 +248,7 @@ try
+ #if GOVERNOR_TEST_HOOKS
+         case "governor-log-read":
+             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
+-            var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path =>
+-            {
+-                using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+-                return GovernorLog.Records(reader.ReadToEnd());
+-            }).ToArray();
++            var governorReads = new[] { governorLog + ".1", governorLog }.Where(File.Exists).Select(path => GovernorLog.Records(File.ReadAllText(path))).ToArray();
+             data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
+                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
+             break;
+diff --git a/backend/scripts/GovernorOwnership.Common.ps1 b/backend/scripts/GovernorOwnership.Common.ps1
+index 91d7ee77a..b9e0c33dc 100644
+--- a/backend/scripts/GovernorOwnership.Common.ps1
++++ b/backend/scripts/GovernorOwnership.Common.ps1
+@@ -57,10 +57,7 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
+             $stream=[IO.FileStream]::new($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+             try {
+                 if($stream.Length -gt 262144){
+-                    try {
+-                        if(-not ('RooIndustriesGovernorLogFile' -as [type])){Add-Type -TypeDefinition 'public static class RooIndustriesGovernorLogFile { [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)] public static extern bool MoveFileEx(string from, string to, int flags); }'}
+-                        if([RooIndustriesGovernorLogFile]::MoveFileEx($path,$path+'.1',1)){continue}
+-                    } catch {}
++                    try {[IO.File]::Delete($path+'.1');[IO.File]::Move($path,$path+'.1');continue} catch {}
+                 }
+                 $lead=''
+                 if($stream.Length -gt 0){$stream.Position=$stream.Length-1;if($stream.ReadByte() -ne 10){$lead=[Environment]::NewLine}}
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index 578984eed..e8560213a 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -309,40 +309,31 @@ public sealed class BugReportService
+         foreach (var log in new[] { governor, governor + ".1" })
+         {
+             var name = Path.GetFileName(log);
+-            byte[] records;
+             try
+             {
+                 using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+-                records = ReadGovernorLog(stream, name, notes, remaining);
++                var length = stream.Length;
++                if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
++                if (remaining <= 0) continue;
++                var bytes = new byte[Math.Min(length, remaining)];
++                stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
++                using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
++                var text = reader.ReadToEnd();
++                if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
++                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
++                if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
++                if (records.Length > 0) AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
+             }
+             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+             {
+                 notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+-                continue;
+             }
+-            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+         }
+         remaining += GovernorNotesRoom;
+         var note = Encoding.UTF8.GetBytes(notes.ToString());
+         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+     }
+ 
+-    private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
+-    {
+-        var length = stream.Length;
+-        var cut = length > remaining;
+-        if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+-        if (remaining <= 0) return [];
+-        var bytes = new byte[cut ? remaining + 1 : length];
+-        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+-        var read = stream.ReadAtLeast(bytes, bytes.Length, false);
+-        var newline = cut ? Array.IndexOf(bytes, (byte)'\n', 0, read) : -1;
+-        var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, read - newline - 1);
+-        var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
+-        if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+-        return Encoding.UTF8.GetBytes(records);
+-    }
+-
+     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
+     {
+         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);

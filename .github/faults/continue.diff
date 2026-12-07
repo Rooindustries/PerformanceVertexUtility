@@ -1,0 +1,13 @@
+diff --git a/tools/validation/AppSweepUi/Program.cs b/tools/validation/AppSweepUi/Program.cs
+index 356e023d4..26489d90f 100644
+--- a/tools/validation/AppSweepUi/Program.cs
++++ b/tools/validation/AppSweepUi/Program.cs
+@@ -8,7 +8,7 @@ using RooIndustries.Optimizer;
+ var count = 0;
+ void Check(bool condition, string message)
+ {
+-    if (!condition) throw new InvalidOperationException(message);
++    if (!condition) { Console.WriteLine("FAIL " + message); Environment.ExitCode = 1; return; }
+     count++;
+     Console.WriteLine("PASS " + message);
+ }
