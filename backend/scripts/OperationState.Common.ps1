@@ -34,7 +34,7 @@ function Get-RooIndustriesOperationTemporaries([string]$Full) {
 }
 
 function Test-RooIndustriesOperationComplete([string]$Path, [string]$ExpectedSha256 = '') {
-    $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    $share = [IO.FileShare]::Read -bor [IO.FileShare]::Delete
     try {
         $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
         $buffer = [IO.MemoryStream]::new()
@@ -77,7 +77,7 @@ function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$Expecte
 function Remove-RooIndustriesOperationJson([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     foreach ($staged in @(Get-RooIndustriesOperationTemporaries $full)) {
-        try { $closed = [IO.File]::Open($staged.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read); $closed.Dispose() } catch { continue }
+        try { $closed = [IO.File]::Open($staged.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::Read -bor [IO.FileShare]::Delete)); $closed.Dispose() } catch { continue }
         if (Test-RooIndustriesOperationComplete $staged.FullName) { [IO.File]::Delete($staged.FullName) }
     }
     if ([IO.File]::Exists($full)) { [IO.File]::Delete($full) }

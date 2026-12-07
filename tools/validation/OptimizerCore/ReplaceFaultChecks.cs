@@ -58,6 +58,18 @@ static class ReplaceFaultChecks
             check(lost is FileNotFoundException && File.Exists(live) && !File.Exists(genuine) && File.ReadAllBytes(unrelated).SequenceEqual(unrelatedBytes),
                 "A deleted record takes its finished staged copy with it, so the next read finds nothing, while a write still in progress and a file of another kind stay: " + lost?.Message);
             File.Delete(live);
+            recovered = null;
+            using (var writer = new FileStream(live, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                writer.Write(JsonSerializer.SerializeToUtf8Bytes(new Snapshot(9, "writing"), OperationFiles.Json));
+                writer.Flush();
+                File.SetLastWriteTimeUtc(writer.SafeFileHandle, DateTime.UtcNow.AddSeconds(-30));
+                lost = null;
+                try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
+            }
+            File.Delete(live);
+            check(lost is FileNotFoundException && recovered is null,
+                "A write still in progress is never read, even once its temporary file is old: " + (recovered is null ? lost?.Message : "read generation " + recovered.Generation));
             var kept = Path.Combine(root, "journal.invalid");
             OperationFiles.Delete<Snapshot>(Path.Combine(root, "journal.json"), kept);
             check(!File.Exists(cased) && OperationFiles.Read<Snapshot>(kept).Generation == 7 && !File.Exists(Path.Combine(root, "journal.json")),
