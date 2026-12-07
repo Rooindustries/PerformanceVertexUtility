@@ -19,6 +19,10 @@ function Invoke-Stop([string]$Script, [string]$SessionId, [string]$SessionPath, 
     $json = if (Test-Path -LiteralPath $OutputPath) { Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json } else { $null }
     return [pscustomobject]@{ ExitCode = $exitCode; Json = $json }
 }
+function Invoke-Status([string]$Name, [string]$SessionId, [string]$StateRoot, [string]$OutputPath) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $Name) -SessionId $SessionId -StateRoot $StateRoot -OutputPath $OutputPath | Out-Null
+    return Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json
+}
 function New-SessionFixture([string]$Root, [string]$Kind, [string]$SessionId, [string]$ProfileId) {
     $directory = Join-Path $Root $SessionId
     $sessionPath = Join-Path $directory 'session.json'
@@ -106,13 +110,23 @@ try {
         Write-Json $outsideSession $decoy
         $outsideHash = (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash
         $escape = Invoke-Stop $script '' '' $crafted.BackupPath (Join-Path $tempRoot "$kind-outside.json") -Confirm -StateRoot $stateFolder
-        Add-Check ($escape.ExitCode -ne 0 -and [string]$escape.Json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash -eq $outsideHash -and -not (Test-Path -LiteralPath (Join-Path $tempRoot "$kind-outside\events.jsonl"))) "$kind restore refuses a saved session id that is not one folder name" "$kind restore followed a saved session id outside its state folder"
+        $rewritten = (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash -ne $outsideHash -or (Test-Path -LiteralPath (Join-Path $tempRoot "$kind-outside\events.jsonl"))
+        Add-Check ($escape.ExitCode -ne 0 -and [string]$escape.Json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' -and -not $rewritten) "$kind restore refuses a saved session id that is not one folder name" "$kind restore followed a saved session id outside its state folder: decoy rewritten=$rewritten"
     }
     $policyOutput = Join-Path $tempRoot 'policy-outside.json'
     Write-Json (Join-Path $tempRoot 'policy-outside\session.json') ([pscustomobject]@{ schemaVersion = 1; sessionId = '..\..\policy-outside.'; profileId = 'policy-profile'; sessionStatus = 'completed'; status = 'completed'; restorable = $true })
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Get-ProcessPolicySessionStatus.ps1') -SessionId '..\..\policy-outside.' -StateRoot (Join-Path $tempRoot 'policy-state') -OutputPath $policyOutput | Out-Null
     $policy = Get-Content -LiteralPath $policyOutput -Raw | ConvertFrom-Json
-    Add-Check ($policy.status -eq 'failed' -and [string]$policy.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') 'process policy status refuses a session id that is not one folder name' 'process policy status read a session outside its state folder'
+    Add-Check ($policy.status -eq 'failed' -and [string]$policy.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') 'process policy status refuses a session id that is not one folder name' "process policy status read a session outside its state folder: returned $($policy.status) $($policy.sessionPath)"
+    foreach ($route in @(@('Get-GameTuneSessionStatus.ps1', 'game-tune-sessions'), @('Get-ProcessGovernorSessionStatus.ps1', 'process-governor-sessions'), @('Get-ProcessPolicySessionStatus.ps1', 'process-policy-sessions'))) {
+        $statusRoot = Join-Path $tempRoot ('status-' + $route[1])
+        $latest = New-SessionFixture (Join-Path $statusRoot $route[1]) 'game' 'latest-session' 'latest-profile'
+        $blank = Invoke-Status $route[0] ' ' $statusRoot (Join-Path $statusRoot 'blank.json')
+        Add-Check ($blank.status -eq 'failed' -and [string]$blank.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') "$($route[0]) refuses a blank session id by name" "$($route[0]) answered a blank session id: returned $($blank.status) $($blank.sessionPath)"
+        Write-Json (Join-Path $statusRoot "$($route[1])\other-session\session.json") (Get-Content -LiteralPath $latest.SessionPath -Raw | ConvertFrom-Json)
+        $alias = Invoke-Status $route[0] 'other-session' $statusRoot (Join-Path $statusRoot 'alias.json')
+        Add-Check ($alias.status -eq 'failed' -and [string]$alias.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') "$($route[0]) refuses a folder whose saved session has another id" "$($route[0]) answered with another session's record: returned $($alias.status) $($alias.sessionPath)"
+    }
 } finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }

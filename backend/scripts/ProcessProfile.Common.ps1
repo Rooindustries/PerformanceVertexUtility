@@ -40,6 +40,14 @@ function Resolve-RooIndustriesPath {
     return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
 }
 
+function Get-RooIndustriesSessionFileById([string]$Directory,[string]$SessionId) {
+    $file = Join-Path $Directory 'session.json'
+    if ((Test-Path -LiteralPath $file) -and [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile $file) 'sessionId' '') -cne $SessionId) {
+        throw 'STATE_ID_NOT_SEGMENT: The session saved under that id has a different id, so it was not used.'
+    }
+    return $file
+}
+
 function Read-RooIndustriesJsonFile {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) {

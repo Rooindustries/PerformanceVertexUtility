@@ -76,6 +76,10 @@ function New-RooIndustriesCleanupExecutionGate {
     }
 }
 
+function Get-RooIndustriesFixtureBackupName([object]$Item) {
+    return Assert-RooIndustriesPathSegment (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' ''))) 'A cleanup item id'
+}
+
 function Copy-RooIndustriesFixtureBackup {
     param(
         [object]$Item,
@@ -83,8 +87,7 @@ function Copy-RooIndustriesFixtureBackup {
     )
     $itemId = [string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' '')
     $source = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
-    $safeId = ConvertTo-RooIndustriesStableId $itemId
-    $destination = Join-Path $BackupRoot $safeId
+    $destination = Join-Path $BackupRoot (Get-RooIndustriesFixtureBackupName $Item)
     $linked = Test-RooIndustriesCleanupReparsePath $source -Recurse
     $linked = $linked -or (Test-RooIndustriesCleanupReparsePath $destination)
     if ($linked) { throw "Fixture target is reached through a link: $source" }
@@ -187,6 +190,8 @@ try {
     $rollbackManifestPath = $null
 
     if ($canApplyFixture) {
+        $backupNames = @($items | ForEach-Object { Get-RooIndustriesFixtureBackupName $_ })
+        if (@($backupNames | Sort-Object -Unique).Count -ne $backupNames.Count) { throw 'STATE_ID_NOT_SEGMENT: Two cleanup items share one backup folder name, so nothing was copied or deleted.' }
         Ensure-RooIndustriesUninstallDirectory $resolvedBackupRoot
         foreach ($item in $items) {
             $backup = Copy-RooIndustriesFixtureBackup $item $resolvedBackupRoot

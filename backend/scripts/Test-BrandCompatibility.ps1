@@ -22,21 +22,30 @@ $script:fixtureTasks=@([pscustomobject]@{TaskName=$legacy;Description=$oldDescri
 $rejected=$false;try{Find-RooIndustriesCompatibleTask $current $legacy $description $oldDescription|Out-Null}catch{$rejected=$true}
 Check $rejected 'Ambiguous old and new registrations cannot silently select a worker'
 $common=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'),[ref]$null,[ref]$null)
-$segment=$common.Find({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -ceq 'Assert-RooIndustriesPathSegment'},$true)
+$functions=@($common.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Assert-RooIndustriesPathSegment','Assert-RooIndustriesGuidSegment'},$true)|ForEach-Object {$_.Extent.Text})
+$guid='0123456789abcdef0123456789abcdef'
 $rules=[ordered]@{
-    'a generated id'=@('game-tune-overwatch-stream-session-20261208-101500','process-governor-probalance-governor-20261208-101500','process-policy-persistent-policy-20261208-101500','process-profile-overwatch-stream-session-20261208-101500','0123456789abcdef0123456789abcdef','console','com10')
-    'is empty'=@('','   ')
+    'a generated id'=@('game-tune-overwatch-stream-session-20261208-101500','process-governor-probalance-governor-20261208-101500','process-policy-persistent-policy-20261208-101500','process-profile-overwatch-stream-session-20261208-101500',$guid,'console','com10','nul-session')
+    'is empty'=@('','   ',[string][char]9)
     'holds a folder separator'=@('..\outside','a/b','\\?\x','\\.\x')
     'holds a drive or stream colon'=@('C:','session:stream')
-    'ends in a dot or space'=@('.','..','session.','.. ')
-    'is a Windows device name'=@('NUL','con.json','CONOUT$','LPT1',('COM'+[char]0xB9))
+    'holds a character Windows does not allow in a name'=@(('a'+[char]0+'b'),('a'+[char]9+'b'),'a<b','a>b','a"b','a|b','a?b','a*b')
+    'ends in a dot or space'=@('.','..','session.','.. ','session ')
+    'is a Windows device name'=@('NUL','con.json','nul .json','CON..txt','CONOUT$','LPT1',('COM'+[char]0xB9))
 }
-$lines=@("`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'",$(if($segment){$segment.Extent.Text}))
+$guidRules=[ordered]@{
+    'a generated guid'=@($guid)
+    'is not an id the app generated'=@($guid.ToUpperInvariant(),('{'+$guid+'}'),(' '+$guid),($guid+[char]10),$guid.Substring(1),'game-session')
+}
+$lines=@("`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")+$functions
 $expected=@()
-foreach($rule in $rules.Keys){
-    foreach($value in $rules[$rule]){
-        $lines+="try{`$null=Assert-RooIndustriesPathSegment '"+$value.Replace("'","''")+"' 'The id';'"+$rule+"|ok'}catch{'"+$rule+"|'+`$_.Exception.Message}"
-        $expected+=$(if($rule -ceq 'a generated id'){$rule+'|ok'}else{$rule+'|STATE_ID_NOT_SEGMENT: The id '+$rule+', so it was not used as a folder name.'})
+foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a generated id'},@{rules=$guidRules;check='Assert-RooIndustriesGuidSegment';ok='a generated guid'})){
+    foreach($rule in $set.rules.Keys){
+        foreach($value in $set.rules[$rule]){
+            $literal='(-join [char[]]@('+(@([int[]][char[]]$value) -join ',')+'))'
+            $lines+="try{`$null="+$set.check+' '+$literal+" 'The id';'"+$rule+"|ok'}catch{'"+$rule+"|'+`$_.Exception.Message}"
+            $expected+=$(if($rule -ceq $set.ok){$rule+'|ok'}else{$rule+'|STATE_ID_NOT_SEGMENT: The id '+$rule+', so it was not used as a folder name.'})
+        }
     }
 }
 $lines+='[string]$ExecutionContext.SessionState.LanguageMode'
@@ -46,9 +55,9 @@ try{
     $out=@(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $probe)
 }finally{Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue}
 $failed=@()
-foreach($rule in $rules.Keys){
+foreach($rule in @($rules.Keys)+@($guidRules.Keys)){
     $bad=@(for($i=0;$i -lt $expected.Count;$i++){if($expected[$i].StartsWith($rule+'|') -and [string]$out[$i] -cne $expected[$i]){[string]$out[$i]}})
-    if($bad.Count -gt 0){$failed+=$rule;Write-Output ('FAIL The shared id check '+$rule+': '+($bad -join '; '))}else{Write-Output ('PASS The shared id check: '+$rule)}
+    if($bad.Count -gt 0){$failed+=$rule;Write-Output ('FAIL The id rule '+$rule+': '+($bad -join '; '))}else{Write-Output ('PASS The id rule: '+$rule)}
 }
-Check ([string]$out[-1] -ceq 'ConstrainedLanguage') 'The shared id check runs in Constrained Language mode'
-Check ($failed.Count -eq 0) ('Every shared id check rule holds '+($failed -join ', '))
+Check ([string]$out[-1] -ceq 'ConstrainedLanguage') 'The id rules ran under Constrained Language'
+Check ($failed.Count -eq 0) ('Every id rule holds '+($failed -join ', '))

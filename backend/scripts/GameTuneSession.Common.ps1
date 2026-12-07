@@ -72,8 +72,8 @@ function Resolve-RooIndustriesGameTuneSessionFile {
         return Get-RooIndustriesGameTuneSessionFileFromPath $SessionPath
     }
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
-    if (-not [string]::IsNullOrWhiteSpace($SessionId)) {
-        return Join-Path (Get-RooIndustriesGameTuneSessionDirectory $resolvedStateRoot $SessionId) 'session.json'
+    if ($SessionId -ne '') {
+        return Get-RooIndustriesSessionFileById (Get-RooIndustriesGameTuneSessionDirectory $resolvedStateRoot $SessionId) $SessionId
     }
     return Get-RooIndustriesGameTuneLatestSessionFile $resolvedStateRoot
 }

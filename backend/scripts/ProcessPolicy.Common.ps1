@@ -201,8 +201,8 @@ function Resolve-RooIndustriesProcessPolicySessionFile {
         return Get-RooIndustriesProcessPolicySessionFileFromPath $SessionPath
     }
     $resolvedStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
-    if (-not [string]::IsNullOrWhiteSpace($SessionId)) {
-        return Join-Path (Get-RooIndustriesProcessPolicySessionDirectory $resolvedStateRoot $SessionId) 'session.json'
+    if ($SessionId -ne '') {
+        return Get-RooIndustriesSessionFileById (Get-RooIndustriesProcessPolicySessionDirectory $resolvedStateRoot $SessionId) $SessionId
     }
     return Get-RooIndustriesProcessPolicyLatestSessionFile $resolvedStateRoot
 }
