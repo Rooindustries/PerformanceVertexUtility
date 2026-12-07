@@ -101,8 +101,9 @@ try {
     if ($ConfirmApply) {
         $resolvedGameTuneStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
         $sessionDirectory = Get-RooIndustriesGameTuneSessionDirectory $resolvedGameTuneStateRoot $sessionId
+        $sessionFiles = Get-RooIndustriesSessionFilePaths $sessionDirectory
         Ensure-RooIndustriesDirectory $sessionDirectory
-        $sessionStatePath = Join-RooIndustriesSessionFile $sessionDirectory 'session.json'
+        $sessionStatePath = $sessionFiles.Session
     }
 
     $changed = New-Object System.Collections.Generic.List[object]
@@ -133,7 +134,7 @@ try {
     if (-not $ConfirmApply) {
         $warnings.Add((New-RooIndustriesIssue 'GAME_TUNE_DRY_RUN' 'Game Tune session ran in dry-run mode. No process priority changes were applied.' 'info' 'performance.gameTune' $profileId $false 'Rerun with -ConfirmApply only after reviewing the per-poll preview.' $null)) | Out-Null
     } else {
-        Add-RooIndustriesGameTuneLogFileEntry $sessionDirectory (New-RooIndustriesLog 'Confirmed Game Tune session state initialized.')
+        Add-RooIndustriesGameTuneLogFileEntry $sessionFiles.Events (New-RooIndustriesLog 'Confirmed Game Tune session state initialized.')
     }
 
     $state = [pscustomobject]@{
@@ -329,7 +330,7 @@ try {
                     }
                 }
                 $backupManifest.snapshots = @($snapshots.ToArray())
-                $backupPath = Join-RooIndustriesSessionFile $sessionDirectory 'backup.json'
+                $backupPath = $sessionFiles.Backup
                 Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
                 $state.backupManifestPath = $backupPath
                 $state.restorable = $true
@@ -393,7 +394,7 @@ try {
             $logEntry = New-RooIndustriesLog "Game Tune poll $pollIndex completed with $($pollChanged.Count) changed item(s), $($pollWouldApply.Count) dry-run item(s), and $($pollSkipped.Count) skipped item(s)."
             $logs.Add($logEntry) | Out-Null
             if ($ConfirmApply -and -not $gateMissed) {
-                Add-RooIndustriesGameTuneLogFileEntry $sessionDirectory $logEntry
+                Add-RooIndustriesGameTuneLogFileEntry $sessionFiles.Events $logEntry
                 $state.pollCount = $pollIndex
                 $state.changedItems = @($changed.ToArray())
                 $state.skippedItems = @($skipped.ToArray())

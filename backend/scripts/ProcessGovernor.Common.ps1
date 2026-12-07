@@ -34,12 +34,12 @@ function Write-RooIndustriesProcessGovernorJsonFile {
 
 function Add-RooIndustriesProcessGovernorLogFileEntry {
     param(
-        [string]$SessionDirectory,
+        [string]$EventsPath,
         [object]$Entry
     )
-    if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
-    Ensure-RooIndustriesDirectory $SessionDirectory
-    ($Entry | ConvertTo-Json -Depth 12 -Compress) | Add-Content -LiteralPath (Join-RooIndustriesSessionFile $SessionDirectory 'events.jsonl') -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($EventsPath)) { return }
+    Ensure-RooIndustriesDirectory (Split-Path $EventsPath -Parent)
+    ($Entry | ConvertTo-Json -Depth 12 -Compress) | Add-Content -LiteralPath $EventsPath -Encoding UTF8
 }
 
 function Get-RooIndustriesProcessGovernorSessionFileFromPath {

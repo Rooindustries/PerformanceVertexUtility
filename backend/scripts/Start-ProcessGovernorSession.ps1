@@ -330,9 +330,10 @@ try {
     $sessionId = New-RooIndustriesProcessGovernorSessionId $profileId
     $resolvedGovernorStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessGovernorSessionDirectory $resolvedGovernorStateRoot $sessionId
+    $sessionFiles = Get-RooIndustriesSessionFilePaths $sessionDirectory
     Ensure-RooIndustriesDirectory $sessionDirectory
-    $sessionStatePath = Join-RooIndustriesSessionFile $sessionDirectory 'session.json'
-    $backupPath = Join-RooIndustriesSessionFile $sessionDirectory 'backup.json'
+    $sessionStatePath = $sessionFiles.Session
+    $backupPath = $sessionFiles.Backup
 
     $changed = New-Object System.Collections.Generic.List[object]
     $skipped = New-Object System.Collections.Generic.List[object]
@@ -391,7 +392,7 @@ try {
         logs = @()
     }
     Write-GovernorSessionState $state $sessionDirectory
-    Add-RooIndustriesProcessGovernorLogFileEntry $sessionDirectory (New-RooIndustriesLog 'Confirmed process governor session state initialized.')
+    Add-RooIndustriesProcessGovernorLogFileEntry $sessionFiles.Events (New-RooIndustriesLog 'Confirmed process governor session state initialized.')
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $pollIndex = 0
@@ -608,7 +609,7 @@ try {
                 $polls.Add($poll) | Out-Null
                 $logEntry = New-RooIndustriesLog "Process governor poll $pollIndex completed with $($pollChanged.Count) restraint(s), $($pollRestored.Count) restore(s), and $($pollSkipped.Count) skip(s)."
                 $logs.Add($logEntry) | Out-Null
-                Add-RooIndustriesProcessGovernorLogFileEntry $sessionDirectory $logEntry
+                Add-RooIndustriesProcessGovernorLogFileEntry $sessionFiles.Events $logEntry
 
                 $state.pollCount = $pollIndex
                 $state.changedItems = @($changed.ToArray())
@@ -689,7 +690,7 @@ try {
             $polls.Add($finalPoll) | Out-Null
             $logEntry = New-RooIndustriesLog "Process governor final calm sample completed with $($finalPollRestored.Count) restore(s) and $($finalPollSkipped.Count) skip(s)."
             $logs.Add($logEntry) | Out-Null
-            Add-RooIndustriesProcessGovernorLogFileEntry $sessionDirectory $logEntry
+            Add-RooIndustriesProcessGovernorLogFileEntry $sessionFiles.Events $logEntry
         }
     }
 

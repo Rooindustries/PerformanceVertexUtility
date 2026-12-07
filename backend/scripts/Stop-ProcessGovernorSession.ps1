@@ -201,6 +201,7 @@ try {
             throw 'The process governor session and backup identity do not match.'
         }
     }
+    $sessionFiles = if ($ConfirmApply -and $resolvedSessionPath) { Get-RooIndustriesSessionFilePaths (Split-Path $resolvedSessionPath -Parent) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $preview = New-Object System.Collections.Generic.List[object]
@@ -393,7 +394,7 @@ try {
         $session.skippedItems = $skippedOut
         $session.completedAtUtc = Get-RooIndustriesUtcStamp
         Write-RooIndustriesProcessGovernorJsonFile $session $resolvedSessionPath
-        Add-RooIndustriesProcessGovernorLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
+        Add-RooIndustriesProcessGovernorLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath

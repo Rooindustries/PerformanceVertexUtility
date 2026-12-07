@@ -215,6 +215,7 @@ try {
             throw 'The Game Tune session and backup identity do not match.'
         }
     }
+    $sessionFiles = if ($ConfirmApply -and $resolvedSessionPath) { Get-RooIndustriesSessionFilePaths (Split-Path $resolvedSessionPath -Parent) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $executionPairs = New-Object System.Collections.Generic.List[object]
@@ -488,7 +489,7 @@ try {
         $session | Add-Member -NotePropertyName leftAsSetItems -NotePropertyValue @($leftAsSetItems.ToArray()) -Force
         $session.completedAtUtc = Get-RooIndustriesUtcStamp
         Write-RooIndustriesGameTuneJsonFile $session $resolvedSessionPath
-        Add-RooIndustriesGameTuneLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
+        Add-RooIndustriesGameTuneLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath

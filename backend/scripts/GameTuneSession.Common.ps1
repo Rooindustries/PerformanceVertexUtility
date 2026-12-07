@@ -34,12 +34,12 @@ function Write-RooIndustriesGameTuneJsonFile {
 
 function Add-RooIndustriesGameTuneLogFileEntry {
     param(
-        [string]$SessionDirectory,
+        [string]$EventsPath,
         [object]$Entry
     )
-    if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
-    Ensure-RooIndustriesDirectory $SessionDirectory
-    ($Entry | ConvertTo-Json -Depth 12 -Compress) | Add-Content -LiteralPath (Join-RooIndustriesSessionFile $SessionDirectory 'events.jsonl') -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($EventsPath)) { return }
+    Ensure-RooIndustriesDirectory (Split-Path $EventsPath -Parent)
+    ($Entry | ConvertTo-Json -Depth 12 -Compress) | Add-Content -LiteralPath $EventsPath -Encoding UTF8
 }
 
 function Get-RooIndustriesGameTuneSessionFileFromPath {
@@ -333,6 +333,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
     if ($rawStatus -eq 'running') { if (-not $ownerIdentityUnreadable -and -not $ownerEnded -and -not $workerEnded) { return $Session } }
     elseif ($rawStatus -ne 'completed' -or (-not $ownerEnded -and -not $ownerIdentityUnreadable) -or -not $recoverWhenOwnerEnds -or -not [bool](Get-RooIndustriesPropertyValue $Session 'restorable' $false)) { return $Session }
     $null = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $Session 'sessionId' '')) 'The Game Tune session id'
+    $sessionFiles = Get-RooIndustriesSessionFilePaths (Split-Path $SessionPath -Parent)
     $gate = Enter-RooIndustriesGovernorGate
     if ($null -eq $gate) { return $Session }
     try {
@@ -375,7 +376,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                 $Session = Read-RooIndustriesJsonFile $SessionPath
                 if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
             } else {
-                if (Test-Path -LiteralPath (Join-RooIndustriesSessionFile (Split-Path $SessionPath -Parent) 'backup.json')) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
+                if (Test-Path -LiteralPath $sessionFiles.Backup) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
                 $Session.sessionStatus = 'completed'
                 $Session.status = 'completed'
             }

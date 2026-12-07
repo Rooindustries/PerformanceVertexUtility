@@ -232,13 +232,15 @@ try {
                 $label = "a session $name that is a symbolic link to another file"
             }
             $targetBytes = Get-Bytes $targetFile
+            $fileSessionBytes = Get-Bytes $fileSession.SessionPath
             if ($name -eq 'events.jsonl') {
                 $fileStatus = Invoke-InProcess $route.Status @{ SessionId = $fileId; StateRoot = $statusRoot }
                 Add-RouteCheck "$($route.Status) refuses $label" (Test-Refused $fileStatus) ($null -ne $fileStatus -and $fileStatus.status -ne 'failed') "read the events behind the link ($($fileStatus.status))"
             }
             $fileStop = Invoke-InProcess $route.Stop @{ SessionId = $fileId; StateRoot = $statusRoot; ConfirmApply = $true }
             $fileRefused = if ($name -eq 'outside') { Test-Mismatch $fileStop } else { Test-Refused $fileStop }
-            Add-RouteCheck "a confirmed $($route.Stop) refuses $label and leaves the file it names as it was" ($fileRefused -and (Get-Bytes $targetFile) -ceq $targetBytes) (($null -ne $fileStop -and $fileStop.status -ne 'failed') -or (Get-Bytes $targetFile) -cne $targetBytes) "went ahead with $($fileStop.status) or changed $targetFile"
+            $fileKept = (Get-Bytes $targetFile) -ceq $targetBytes -and (Get-Bytes $fileSession.SessionPath) -ceq $fileSessionBytes
+            Add-RouteCheck "a confirmed $($route.Stop) refuses $label before changing anything and leaves the file it names and its session as they were" ($fileRefused -and $fileKept) (($null -ne $fileStop -and $fileStop.status -ne 'failed') -or -not $fileKept) "went ahead with $($fileStop.status) or changed $targetFile or its session"
         }
         if ($route.Stop -eq 'Stop-ProcessPolicySession.ps1') {
             foreach ($pair in @(@('policy-pair', 'sessionId', 'other-policy', 'holds another session id'), @('policy-profile-pair', 'profileId', "policy-pair-profile$([char]0xAD)", 'holds a profile id that differs only by an ignorable character'), @('policy-no-session', 'sessionId', $null, 'leaves out the session id'), @('policy-no-profile', 'profileId', $null, 'leaves out the profile id'), @('policy-no-profile-either', 'profileId', $null, 'leaves out the profile id as the session does', $true))) {
@@ -334,15 +336,14 @@ try {
     Remove-Item -LiteralPath $scanLinked.BackupPath -Force
     try { New-Item -ItemType SymbolicLink -Path $scanLinked.BackupPath -Target $scanBackup.BackupPath | Out-Null } catch { Add-Check $false '' "The linked backup recovery row needs an administrator shell: $($_.Exception.Message)" }
     New-Item -ItemType Junction -Path (Join-Path $linkScanFolder 'scan-junction') -Target (Split-Path $scanFolder.SessionPath -Parent) | Out-Null
-    $linkedBytes = Get-Bytes $scanBackup.BackupPath
+    $linkedBytes = (Get-Bytes $scanBackup.BackupPath) + (Get-Bytes $scanLinked.SessionPath)
     $folderBytes = Get-Bytes $scanFolder.SessionPath
-    $null = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = (Split-Path $linkScanFolder -Parent); RecoverInterrupted = $true }
-    $linkedSaved = Get-Content -LiteralPath $scanLinked.SessionPath -Raw | ConvertFrom-Json
-    $linkNamed = @($linkedSaved.errors | Where-Object { [string]$_.message -clike 'STATE_ID_NOT_SEGMENT:*' }).Count -eq 1
+    $linkScan = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = (Split-Path $linkScanFolder -Parent); RecoverInterrupted = $true }
+    $linkNamed = @($linkScan.errors | Where-Object { [string]$_.message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Test-SamePath ([string]$_.target) $scanLinked.SessionPath) }).Count -eq 1
     $plainRecovered = -not (Get-Content -LiteralPath $scanPlain.SessionPath -Raw | ConvertFrom-Json).restorable
-    $linkedChanged = -not $linkedSaved.restorable -or (Get-Bytes $scanBackup.BackupPath) -cne $linkedBytes
+    $linkedChanged = (Get-Bytes $scanBackup.BackupPath) + (Get-Bytes $scanLinked.SessionPath) -cne $linkedBytes
     $folderChanged = (Get-Bytes $scanFolder.SessionPath) -cne $folderBytes
-    Add-RouteCheck 'Game Tune recovery scan refuses by name a session whose backup.json is a symbolic link, keeps it restorable with the file behind it as it was and still recovers the others' ($linkNamed -and $plainRecovered -and -not $linkedChanged) $linkedChanged "restored through the linked backup; named=$linkNamed recovered=$plainRecovered"
+    Add-RouteCheck 'Game Tune recovery scan refuses by name a session whose backup.json is a symbolic link before changing anything, leaves that session and the file behind it as they were and still recovers the others' ($linkNamed -and $plainRecovered -and -not $linkedChanged) $linkedChanged "restored through the linked backup; named=$linkNamed recovered=$plainRecovered"
     Add-RouteCheck 'Game Tune recovery scan skips a session folder that is a junction and leaves the session behind it as it was' ($plainRecovered -and -not $folderChanged) $folderChanged 'recovered the session behind the junction'
 
     New-RooIndustriesFixtureFolder $tempRoot

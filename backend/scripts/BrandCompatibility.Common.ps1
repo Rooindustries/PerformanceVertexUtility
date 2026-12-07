@@ -67,6 +67,14 @@ function Join-RooIndustriesSessionFile([string]$SessionDirectory,[string]$Name) 
     return Join-RooIndustriesPathSegment $SessionDirectory $Name ('The session file '+$Name) 0
 }
 
+function Get-RooIndustriesSessionFilePaths([string]$SessionDirectory) {
+    return [pscustomobject]@{
+        Session = Join-RooIndustriesSessionFile $SessionDirectory 'session.json'
+        Backup = Join-RooIndustriesSessionFile $SessionDirectory 'backup.json'
+        Events = Join-RooIndustriesSessionFile $SessionDirectory 'events.jsonl'
+    }
+}
+
 function Resolve-RooIndustriesSessionBackupFile([string]$SessionPath,[string]$SavedPath) {
     if ([string]::IsNullOrWhiteSpace($SavedPath)) { return '' }
     $expected = Join-RooIndustriesSessionFile (Split-Path $SessionPath -Parent) 'backup.json'

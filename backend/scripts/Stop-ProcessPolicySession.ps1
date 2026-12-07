@@ -135,6 +135,7 @@ try {
     if ($null -ne $session -and (-not (Test-RooIndustriesSameId $sessionIdValue ([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''))) -or -not (Test-RooIndustriesSameId $profileId ([string](Get-RooIndustriesPropertyValue $session 'profileId' ''))))) {
         throw 'STATE_ID_MISMATCH: The backup this session names belongs to another session, so nothing was restored.'
     }
+    $sessionFiles = if ($ConfirmApply -and $resolvedSessionPath) { Get-RooIndustriesSessionFilePaths (Split-Path $resolvedSessionPath -Parent) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $preview = New-Object System.Collections.Generic.List[object]
@@ -299,7 +300,7 @@ try {
         $session.skippedItems = @($skipped.ToArray())
         $session.completedAtUtc = Get-RooIndustriesUtcStamp
         Write-RooIndustriesProcessPolicyJsonFile $session $resolvedSessionPath
-        Add-RooIndustriesProcessPolicyLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
+        Add-RooIndustriesProcessPolicyLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
