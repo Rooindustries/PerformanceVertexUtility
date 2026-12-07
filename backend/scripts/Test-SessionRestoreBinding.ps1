@@ -165,9 +165,10 @@ try {
         }
     }
 
-    $global:RooIndustriesSwap = @{ Path = ''; At = 0; Seen = 0; Decoy = '' }
+    $global:RooIndustriesSwap = @{ Path = ''; At = 0; Seen = 0; Decoy = ''; Join = ''; Joined = '' }
     function global:Test-Path {
         $swap = $global:RooIndustriesSwap
+        if ($swap.Join -and @($args | Where-Object { "$_".StartsWith($swap.Join, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { $swap.Joined = "$($args[-1])"; throw 'START_JOIN_REACHED' }
         if ($swap.Path -and $args -contains $swap.Path) {
             $swap.Seen++
             if ($swap.Seen -eq $swap.At) { Copy-Item -LiteralPath $swap.Decoy -Destination $swap.Path -Force }
@@ -197,6 +198,19 @@ try {
         $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
         $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
         Add-RouteCheck "$($route[0]) uses only the session record it checked, whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "returned the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
+    }
+    foreach ($start in @(@('Start-GameTuneSession.ps1', 'game-session', 'game-tune-sessions', 'game-tune-', 'The Game Tune session id'), @('Start-ProcessGovernorSession.ps1', 'probalance-governor', 'process-governor-sessions', 'process-governor-', 'The governor session id'), @('Start-ProcessPolicySession.ps1', 'persistent-policy', 'process-policy-sessions', 'process-policy-', 'The process policy session id'))) {
+        $startState = Join-Path $tempRoot ('start-' + $start[1])
+        $joinParent = [IO.Path]::GetFullPath((Join-Path $startState $start[2])) + '\'
+        $startProfile = Get-Content -LiteralPath (Join-Path $repoRoot "backend\profiles\$($start[1]).profile.json") -Raw | ConvertFrom-Json
+        $startProfile | Add-Member -Force -NotePropertyMembers @{ profileId = 's' * (240 - $joinParent.Length - $start[3].Length - 16); protectedCatalogPath = (Join-Path $repoRoot 'backend\profiles\protected-processes.json') }
+        $startProfilePath = Join-Path $tempRoot "$($start[1]).profile.json"
+        Write-Json $startProfilePath $startProfile
+        $global:RooIndustriesSwap.Join = $joinParent; $global:RooIndustriesSwap.Joined = ''
+        $json = Invoke-InProcess $start[0] @{ ProfilePath = $startProfilePath; StateRoot = $startState; ConfirmApply = $true }
+        $global:RooIndustriesSwap.Join = ''
+        $joined = $global:RooIndustriesSwap.Joined
+        Add-RouteCheck "$($start[0]) refuses a session id that makes its folder path too long before making anything" ([string]$json.errors[0].message -clike "STATE_ID_NOT_SEGMENT: $($start[4]) *" -and -not (Test-Path -LiteralPath $startState)) ($joined -ne '') "went on to make its session folder $joined"
     }
     Remove-Item -LiteralPath Function:\Test-Path -Force
     Remove-Variable -Name RooIndustriesSwap -Scope Global
