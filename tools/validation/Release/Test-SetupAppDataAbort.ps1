@@ -68,6 +68,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $Source 'assets\brand\roo-industries\favicon.ico') -Destination (Join-Path $stage 'assets\brand\roo-industries\favicon.ico')
     Copy-Item -LiteralPath (Join-Path $Source 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
     [IO.File]::WriteAllText((Join-Path $stage 'proof-payload.txt'),'replacement payload')
+    New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
+    foreach($name in 'unins000.dat','app\RooIndustries.OptimizationSuite.App.exe'){[IO.File]::WriteAllText((Join-Path $stage $name),'installed layout')}
     $recorder=@'
 param([string]$Action)
 [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'),$Action+"`r`n")
@@ -105,11 +107,18 @@ begin
   Result := '';
   if ExpandConstant('{param:proofclm}') = '1' then Result := '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage'';';
 end;
-function AppFolderRefusal: String;
+function ProofRegistered(var Path: String): Boolean;
+begin
+  Path := ExpandConstant('{param:proofregistered}');
+  Result := Path <> '';
+end;
+function OwnInstall: Boolean;
 '@
     $checkStart="'`$ErrorActionPreference=''Stop'';"
-    if(-not $code.Contains('function AppFolderRefusal: String;') -or -not $code.Contains($checkStart)){throw 'The app folder check was not found in the installer script'}
-    $code=$code.Replace('function AppFolderRefusal: String;',$language).Replace($checkStart,'ProofLanguage + '+$checkStart)
+    $registry="RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1', 'Inno Setup: App Path', Registered)"
+    $defaultFolder="'{autopf}\Roo Industries\Optimization Suite'"
+    foreach($part in 'function OwnInstall: Boolean;',$checkStart,$registry,$defaultFolder){if(-not $code.Contains($part)){throw ('The app folder check was not found in the installer script: '+$part)}}
+    $code=$code.Replace('function OwnInstall: Boolean;',$language).Replace($checkStart,'ProofLanguage + '+$checkStart).Replace($registry,'ProofRegistered(Registered)').Replace($defaultFolder,"'{param:proofdefault}'")
     $wrapper=@'
 var
   ProofWork, ProofUninstall: String;
@@ -164,6 +173,8 @@ OutputBaseFilename=SetupEventProof
 [Files]
 $setupFiles
 Source: "{#SourceDir}\proof-payload.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\unins000.dat"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\app\{#AppExe}"; DestDir: "{app}\app"; Flags: ignoreversion
 [Code]
 $code
 $wrapper
@@ -181,6 +192,9 @@ $wrapper
         $hive=Join-Path $work ($(if($case -eq 'valid'){'redirect-string'}else{$case})+'-setup-users.hive')
         $caseRoot=Join-Path $admin $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
+        icacls.exe $caseRoot /setowner '*S-1-5-32-544' /T /C /Q|Out-Null;$given=$LASTEXITCODE
+        icacls.exe $caseRoot /reset /T /C /Q|Out-Null
+        if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture folder could not be given to administrators'}
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
         try{
@@ -209,15 +223,21 @@ $wrapper
         }
         if($case -eq 'valid'){$validHive=$hive;$validSid=$sid}
     }
-    $writers=@{'user-writable'='*S-1-5-32-545:(OI)(CI)M';'owner-writable'=('*'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+':(OI)(CI)M');'service-writable'='*S-1-5-80-880578595-1860270145-482643319-2788375705-1540778122:(OI)(CI)M';'attribute-writable'='*S-1-5-32-545:(WA)'}
+    $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $writers=@{'user-writable'='*S-1-5-32-545:(OI)(CI)M';'owner-writable'=('*'+$me+':(OI)(CI)M');'service-writable'='*S-1-5-80-880578595-1860270145-482643319-2788375705-1540778122:(OI)(CI)M';'attribute-writable'='*S-1-5-32-545:(WA)'}
     $free=@([char[]](90..68)|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[0]
     $programFiles=Join-Path $env:ProgramFiles ('roo-industries-setup-proof-'+[Guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $programFiles|Out-Null
+    icacls.exe $programFiles /setowner '*S-1-5-32-544'|Out-Null;$given=$LASTEXITCODE
+    icacls.exe $programFiles /reset|Out-Null
+    if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The Program Files fixture folder could not be given to administrators'}
+    Add-Type -Namespace RooProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
+    $owned=@('owned','owned-not-ours','owned-link','null-acl-ours')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
-    foreach($run in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair',
-        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained')){
+    foreach($run in @('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','owned','owned-not-ours','owned-link','null-acl','null-acl-ours',
+        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','owned-constrained')){
         $case=$run -replace '-constrained$',''
         $constrained=[int]($run -ne $case)
-        $caseRoot=$(if($case -in 'default','repair'){Join-Path $programFiles ('default'+$run.Substring($case.Length))}else{Join-Path $admin $run})
+        $caseRoot=$(if($case -in 'default','repair'){Join-Path $programFiles ('default'+$run.Substring($case.Length))}elseif($case -in $owned){Join-Path $programFiles $run}else{Join-Path $admin $run})
         if($case -ne 'repair'){New-Item -ItemType Directory -Path $caseRoot|Out-Null}
         $canary=Join-Path $caseRoot 'canary'
         $app=Join-Path $caseRoot 'app'
@@ -253,8 +273,41 @@ $wrapper
             $app=[string]$free+':\'+(Split-Path $admin -Leaf)+'\app'
         }elseif($case -eq 'quoted'){
             $app=Join-Path $caseRoot ('O'+[char]0x2019+'Neil''s caf'+[char]0xE9+'\app');New-Item -ItemType Directory -Path $app|Out-Null
+        }elseif($case -in $owned){
+            $top=$(if($case -eq 'owned'){Join-Path $caseRoot 'Roo Industries'}else{$app})
+            if($case -eq 'owned'){$app=Join-Path $top 'Optimization Suite'}
+            foreach($sub in 'app','backend\bin','backend\scripts','setup'){New-Item -ItemType Directory -Path (Join-Path $app $sub) -Force|Out-Null}
+            foreach($name in 'unins000.dat','app\RooIndustries.OptimizationSuite.App.exe','backend\bin\keep.txt','backend\scripts\old.ps1','setup\keep.txt'){[IO.File]::WriteAllText((Join-Path $app $name),'canary')}
+            [IO.File]::WriteAllText((Join-Path $app 'proof-payload.txt'),'original payload')
+        }elseif($case -eq 'null-acl'){
+            New-Item -ItemType Directory -Path $app|Out-Null
         }
-        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($run+'-inno.log'))+'"'))
+        if($case -in 'quoted','default','null-acl' -or $case -in $owned){
+            icacls.exe $caseRoot /setowner '*S-1-5-32-544' /T /C /Q|Out-Null;$given=$LASTEXITCODE
+            icacls.exe $caseRoot /reset /T /C /Q|Out-Null
+            if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture folder could not be given to administrators'}
+        }
+        if($case -in 'owned','owned-not-ours','owned-link'){
+            icacls.exe $top /grant ('*'+$me+':(OI)(CI)F') /Q|Out-Null;$granted=$LASTEXITCODE
+            icacls.exe $top /setowner ('*'+$me) /T /C /Q|Out-Null
+            if($granted -ne 0 -or $LASTEXITCODE -ne 0){throw 'The install folder fixture could not be handed to the signed-in account'}
+        }
+        if($case -eq 'owned-link'){
+            New-RooIndustriesAdminCanary $canary
+            icacls.exe (Join-Path $canary 'keep.txt') /setowner ('*'+$me) /Q|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The canary file could not be handed to the signed-in account'}
+            New-RooIndustriesJunction (Join-Path $app 'backend\bin\cache') $canary
+            $canaryAcl=(Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl
+        }
+        if($case -in 'null-acl','null-acl-ours'){
+            $descriptor=[IntPtr]::Zero
+            if(-not([RooProof.Acl]::ConvertStringSecurityDescriptorToSecurityDescriptor('D:NO_ACCESS_CONTROL',1,[ref]$descriptor,[IntPtr]::Zero) -and [RooProof.Acl]::SetFileSecurity($app,4,$descriptor))){throw 'The app folder fixture could not be left without a permission list'}
+            if((Get-Acl -LiteralPath $app).Sddl -notmatch 'NO_ACCESS_CONTROL'){throw 'The app folder fixture still has a permission list'}
+        }
+        $proof=''
+        if($case -in 'default','repair','owned','owned-link','null-acl-ours'){$proof+=' /proofregistered="'+$app+'"'}
+        if($case -eq 'owned'){$proof+=' /proofdefault="'+$app+'"'}
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+$proof+' /LOG="'+(Join-Path $OutDir ($run+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
         try{
             if(-not $child.WaitForExit($setupLimit)){
@@ -271,9 +324,17 @@ $wrapper
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))
         [IO.File]::WriteAllText((Join-Path $OutDir ($run+'-report.txt')),$report+"`nexit="+$exit,[Text.UTF8Encoding]::new($false))
         $mode=$(if($constrained){' in Constrained Language'}else{''})
-        if($case -in 'quoted','default','repair'){
-            $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it'}
+        if($case -in 'quoted','default','repair','owned','null-acl-ours'){
+            $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it';owned='Our install folder owned by the signed-in account installs, and uninstall goes ahead from it';'null-acl-ours'='Our install folder with no permission list installs, and uninstall goes ahead from it'}
             Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ($passes[$case]+$mode) $report
+            if($case -in 'owned','null-acl-ours'){
+                $log=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
+                $given=$log.IndexOf('Giving the app folder back to administrators: '+$(if($case -eq 'owned'){$top}else{$app}))
+                $firstFile=$log.IndexOf('-- File entry --')
+                Check ($given -ge 0 -and $firstFile -gt $given) ($case+' install folder is given back to administrators before setup writes into it'+$mode) $log
+                $held=@(foreach($path in @($top,$app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))|Select-Object -Unique){$sddl=(Get-Acl -LiteralPath $path).Sddl;if($sddl -notmatch '^O:BA' -or $sddl.Contains($me) -or $sddl -match 'NO_ACCESS_CONTROL'){$path+' '+$sddl}})
+                Check (-not $held.Count -and [IO.File]::ReadAllText((Join-Path $app 'backend\bin\keep.txt')) -ceq 'canary') ($case+' install folder and everything setup keeps in it end up owned by administrators, with no permission for the signed-in account, and keep their contents'+$mode) ($held -join '; ')
+            }
             continue
         }
         if($case -eq 'missing-drive'){
@@ -285,6 +346,11 @@ $wrapper
         $untouched=-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))
         if($case -in 'link','under-link','child-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
         elseif($writers.ContainsKey($case)){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
+        elseif($case -in 'owned-not-ours','owned-link'){
+            $untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt')) -and (Get-Acl -LiteralPath $app).Sddl -match ('^O:'+$me+'G:')
+            if($case -eq 'owned-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and ((Get-Acl -LiteralPath $canary).Sddl+'|'+(Get-Acl -LiteralPath (Join-Path $canary 'keep.txt')).Sddl) -ceq $canaryAcl}
+        }
+        elseif($case -eq 'null-acl'){$untouched=$untouched -and (Get-Acl -LiteralPath $app).Sddl -match 'NO_ACCESS_CONTROL'}
         elseif($case -eq 'child-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'backend\scripts\keep.txt'))}
         elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
         else{$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
@@ -294,6 +360,7 @@ $wrapper
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
     Remove-RooIndustriesFixtureLinks $work
     if($admin){Remove-RooIndustriesFixtureLinks $admin;if(Test-Path -LiteralPath $admin){Remove-Item -LiteralPath $admin -Recurse -Force -ErrorAction Continue}}
+    if($programFiles){Remove-RooIndustriesFixtureLinks $programFiles}
     if($programFiles -and (Test-Path -LiteralPath $programFiles)){Remove-Item -LiteralPath $programFiles -Recurse -Force -ErrorAction Continue}
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
