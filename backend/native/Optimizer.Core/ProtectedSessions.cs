@@ -101,10 +101,10 @@ public sealed class ProtectedSessions
     private static bool Starting(string root)
     {
         var request = RequestPath(root);
-        bool Ended() => File.Exists(CancelPath(root)) || Ends(FailurePath(root), request) || Ends(EndedPath(root), request);
-        if (!File.Exists(request)) return false;
-        var ended = Ended();
-        if (!ended && Runnable(root, false, false)) return true;
+        bool Ended(string? start) => File.Exists(CancelPath(root)) || Ends(FailurePath(root), true, start) || Ends(EndedPath(root), true, start);
+        if (!StartNamed(request, out var seen)) return false;
+        var ended = Ended(seen);
+        if (!ended && Runnable(root, false, false, seen)) return true;
         Step("lookup");
         PolicyRootLease? folder = null;
         FileStream lease;
@@ -114,19 +114,21 @@ public sealed class ProtectedSessions
         using (lease)
         {
             Step("locked");
-            if (File.Exists(StatePath(root)) || !File.Exists(request)) return false;
-            if (!Ended() && Runnable(root, false, false)) return true;
-            StartNamed(request, out var start);
-            try { if (!Ends(EndedPath(root), request)) OperationFiles.Write(EndedPath(root), new { atUtc = DateTime.UtcNow, startId = start }); }
+            if (File.Exists(StatePath(root)) || !StartNamed(request, out var start)) return false;
+            Step("named");
+            if (!Ended(start) && Runnable(root, false, false, start)) return true;
+            Step("ended");
+            try { if (!Ends(EndedPath(root), true, start)) OperationFiles.Write(EndedPath(root), new { atUtc = DateTime.UtcNow, startId = start }); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
             Step("removing");
             Runnable(root, true, true, start);
             return false;
         }
     }
-    private static bool Runnable(string root, bool remove, bool ended, string? start = null)
+    private static bool Runnable(string root, bool remove, bool ended, string? start)
     {
         var current = ScheduledTasks.CanRunElseRemove(StartTaskName(root), remove, ended, start);
+        Step("tasks");
         return ScheduledTasks.CanRunElseRemove(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root), remove, ended, start) is not false || current is not false;
     }
     public static void RemoveStartTask(string root, string? start) => ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
@@ -137,7 +139,7 @@ public sealed class ProtectedSessions
         try { start = OperationFiles.Read<JsonElement>(path) is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty("startId", out var named) ? named.GetString() : null; return true; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException) { return false; }
     }
-    private static bool Ends(string note, string request) => File.Exists(note) && (!StartNamed(note, out var ended) || !StartNamed(request, out var started) || ended == started);
+    private static bool Ends(string note, bool known, string? start) => File.Exists(note) && (!known || !StartNamed(note, out var ended) || ended == start);
     [System.Diagnostics.Conditional("GOVERNOR_TEST_HOOKS")]
     private static void Step(string step)
     {
@@ -299,7 +301,10 @@ public sealed class ProtectedSessions
         using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
-        if (request is not null && (!StartNamed(request, out var named) || named != start) || Ends(FailurePath(root), request ?? RequestPath(root)) || Ends(EndedPath(root), request ?? RequestPath(root)))
+        var known = request is not null || StartNamed(RequestPath(root), out start);
+        var ended = Ends(FailurePath(root), known, start) || Ends(EndedPath(root), known, start);
+        Step("checked");
+        if (ended || request is not null && (!StartNamed(request, out var named) || named != start))
             throw new InvalidOperationException("This start already stopped before it changed anything.");
         Step("run");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
