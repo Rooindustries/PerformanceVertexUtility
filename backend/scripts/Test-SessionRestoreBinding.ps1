@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
@@ -44,6 +45,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $stateRoot = Join-Path $repoRoot 'backend\state'
 $stateBefore = if (Test-Path -LiteralPath $stateRoot) { @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse).Count } else { 0 }
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-session-binding-' + [guid]::NewGuid().ToString('N'))
+$fixture = $null
 try {
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
     foreach ($kind in @('game', 'governor')) {
@@ -127,7 +129,72 @@ try {
         $alias = Invoke-Status $route[0] 'other-session' $statusRoot (Join-Path $statusRoot 'alias.json')
         Add-Check ($alias.status -eq 'failed' -and [string]$alias.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') "$($route[0]) refuses a folder whose saved session has another id" "$($route[0]) answered with another session's record: returned $($alias.status) $($alias.sessionPath)"
     }
+
+    New-RooIndustriesFixtureFolder $tempRoot
+    $fixtureExe = Join-Path $tempRoot 'RooStateIdFixture.exe'
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $fixtureExe
+    $fixture = Start-Process -FilePath $fixtureExe -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru
+    $applyProfile = Get-Content -LiteralPath (Join-Path $repoRoot 'backend\profiles\game-session.profile.json') -Raw | ConvertFrom-Json
+    $applyProfile.protectedCatalogPath = Join-Path $repoRoot 'backend\profiles\protected-processes.json'
+    $applyProfile.foregroundGame.processNames = @(); $applyProfile.targetGames = @()
+    $applyProfile.rules = @(@{ ruleId = 'state-id-fixture'; enabled = $true; match = @{ processNames = @('RooStateIdFixture.exe') }; action = @{ actionType = 'setPriority'; priorityClass = 'BelowNormal' } })
+    $applyProfilePath = Join-Path $tempRoot 'apply-profile.json'
+    function Invoke-Apply([string]$Name, [string]$ProfileId, [string[]]$Recovery = @()) {
+        $applyProfile.profileId = $ProfileId
+        Write-Json $applyProfilePath $applyProfile
+        $fixture.PriorityClass = 'Normal'
+        $output = Join-Path $tempRoot "$Name.json"
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') -ProfilePath $applyProfilePath -StateRoot (Join-Path $tempRoot 'apply-state') -OutputPath $output -ConfirmApply @Recovery | Out-Null
+        $fixture.Refresh()
+        $json = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+        return [pscustomobject]@{ Refused = [string]$json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*'; Priority = [string]$fixture.PriorityClass }
+    }
+    $byId = Invoke-Apply 'apply-profile-id' 'x\..\..\..\escape'
+    $escaped = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter 'escape-*').Count -gt 0
+    Add-Check ($byId.Refused -and -not $escaped -and $byId.Priority -eq 'Normal') 'profile apply refuses a profile id that is not one folder name before changing the process' "profile apply wrote its backup outside the state folder: escaped=$escaped priority=$($byId.Priority)"
+    $generation = [guid]::NewGuid().ToString('N')
+    $journal = Join-Path $tempRoot 'apply-journal\process-apply.json'
+    $spacedBackup = Join-Path $tempRoot "apply-journal\process-profile-backups\ $generation\backup.json"
+    Write-Json $journal ([pscustomobject]@{ generation = " $generation"; path = $spacedBackup })
+    $byJournal = Invoke-Apply 'apply-journal' 'state-id-fixture' @('-RecoveryJournal', $journal, '-RecoveryGeneration', " $generation")
+    $written = Test-Path -LiteralPath $spacedBackup
+    Add-Check ($byJournal.Refused -and -not $written -and $byJournal.Priority -eq 'Normal') 'profile apply refuses a generation that is not the id the app made' "profile apply used a generation the app did not make: backup written=$written priority=$($byJournal.Priority)"
+    $lockFolder = Join-Path $tempRoot 'apply-journal-unlocked'
+    $beforeLock = Invoke-Apply 'apply-before-lock' 'state-id-fixture' @('-RecoveryJournal', (Join-Path $lockFolder 'process-apply.json'), '-RecoveryGeneration', $generation.ToUpperInvariant())
+    $locked = Test-Path -LiteralPath $lockFolder
+    Add-Check ($beforeLock.Refused -and -not $locked) 'profile apply checks the generation before taking the apply lock' "profile apply took the apply lock before checking the generation: lock folder made=$locked"
+
+    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'))) {
+        $cleanupRoot = Join-Path $tempRoot $case[0]
+        $items = @(foreach ($index in 1, 2) {
+            $target = Join-Path $cleanupRoot "leftover-$index.txt"
+            Write-Json $target 'fixture leftover'
+            [pscustomobject]@{ itemId = $case[$index]; type = 'file'; target = $target; protected = $false }
+        })
+        Write-Json (Join-Path $cleanupRoot 'official.json') ([pscustomobject]@{ commands = @() })
+        Write-Json (Join-Path $cleanupRoot 'manifest.json') ([pscustomobject]@{ manifestId = $case[0]; appId = 'fixture:state-id'; items = $items })
+        $output = Join-Path $cleanupRoot 'result.json'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $cleanupRoot 'official.json') -CleanupManifestPath (Join-Path $cleanupRoot 'manifest.json') -FixtureRoot $cleanupRoot -OutputPath $output -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved | Out-Null
+        $cleanup = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+        $kept = @($items | Where-Object { Test-Path -LiteralPath $_.target }).Count
+        $backedUp = Test-Path -LiteralPath (Join-Path $cleanupRoot '_roo-cleanup-backup')
+        Add-Check ([string]$cleanup.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' -and $kept -eq 2 -and -not $backedUp) "$($case[0]) checks every backup name before the first copy or delete" "$($case[0]) copied or deleted before checking every backup name: kept $kept of 2, backup folder made=$backedUp"
+    }
+
+    $protectedHost = Join-Path $tempRoot 'protected-host'
+    foreach ($name in 'Optimizer.Host.dll', 'hostpolicy.dll', 'Optimizer.Host.exe') { Write-Json (Join-Path $protectedHost $name) '' }
+    $protectedPreview = Join-Path $tempRoot 'protected-preview.json'
+    $operation = [guid]::NewGuid()
+    $canonical = $operation.ToString('N')
+    foreach ($form in @(@('canonical', $canonical), @('upper case', $canonical.ToUpperInvariant()), @('leading space', " $canonical"), @('trailing newline', "$canonical`n"), @('braced', $operation.ToString('B')), @('dashed', $operation.ToString('D')), @('parent folder', "..\$canonical"))) {
+        Write-Json $protectedPreview ([pscustomobject]@{ operationId = $form[1] })
+        $message = try { & (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Start -PreviewPath $protectedPreview -ReviewHash 'unreviewed' -HostDirectory $protectedHost -ConfirmApply | Out-Null; '' } catch { $_.Exception.Message }
+        $refused = $message -clike 'STATE_ID_NOT_SEGMENT: The protected session id*'
+        if ($form[0] -eq 'canonical') { Add-Check (-not $refused) 'protected Start passes the id the app makes on to the native check' "protected Start refused the id the app makes: $message" }
+        else { Add-Check $refused "protected Start refuses a $($form[0]) id before the native check" "protected Start sent a $($form[0]) id to the native check: $message" }
+    }
 } finally {
+    if ($fixture -and -not $fixture.HasExited) { $fixture.Kill(); [void]$fixture.WaitForExit(5000) }
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
 $stateAfter = if (Test-Path -LiteralPath $stateRoot) { @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse).Count } else { 0 }
