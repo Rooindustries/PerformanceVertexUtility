@@ -12,7 +12,6 @@ function Add-DnsClientDohServerAddress {
  $script:entry
 }
 '@
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 trap {
  $said=[RooIndustriesJobChild]::Report()

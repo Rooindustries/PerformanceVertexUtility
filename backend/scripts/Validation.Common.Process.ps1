@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $RooIndustriesJobChildSource = Join-Path $PSScriptRoot '..\..\tools\validation\Shared\JobChild.cs'
 if ($null -eq ('RooIndustriesJobChild' -as [type])) {
     Add-Type -Path $RooIndustriesJobChildSource -IgnoreWarnings

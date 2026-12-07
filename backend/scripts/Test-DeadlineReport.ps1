@@ -1,5 +1,4 @@
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 $root = Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-deadline-report-' + [Guid]::NewGuid().ToString('N'))
 $common = Join-Path $PSScriptRoot 'Validation.Common.Process.ps1'
