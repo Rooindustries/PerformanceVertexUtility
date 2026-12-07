@@ -233,7 +233,7 @@ if($Scenario -eq 'RequestFiles'){
         $setupAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'),[ref]$tokens,[ref]$errors)
         foreach($name in 'Save-SetupFile','Save-SetupFileByMove','Set-SetupOwner','Test-SetupTemporary'){
             $definition=$setupAst.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
-            . ([scriptblock]::Create($definition.Extent.Text))
+            if($definition){. ([scriptblock]::Create($definition.Extent.Text))}
         }
         foreach($writer in 'Save-SetupFile','Save-SetupFileByMove'){
             $setupFile=Join-Path $caseRoot ($writer+'.json')
