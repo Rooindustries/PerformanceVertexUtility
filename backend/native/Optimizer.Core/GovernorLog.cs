@@ -218,7 +218,7 @@ public static class GovernorLog
             bool whole;
             using (var earlier = Open(path + ".1", out var earlierError))
             {
-                whole = Identity(path) == Identity(active);
+                whole = Identity(active) is { } held && Identity(path) == held;
                 if (whole) read((Path.GetFileName(path) + ".1", earlier, earlierError));
             }
             if (!whole && attempt < 3) continue;
@@ -234,9 +234,9 @@ public static class GovernorLog
         catch (Exception caught) when (caught is IOException or UnauthorizedAccessException) { error = caught; return null; }
     }
 
-    private static (uint, ulong)? Identity(FileStream? stream) => stream is null ? null : NativeFiles.Identity(stream.SafeFileHandle);
+    private static string? Identity(FileStream? stream) => stream is null ? null : NativeFiles.Identity(stream.SafeFileHandle);
 
-    private static (uint, ulong)? Identity(string path)
+    private static string? Identity(string path)
     {
         using var stream = Open(path, out _);
         return Identity(stream);
