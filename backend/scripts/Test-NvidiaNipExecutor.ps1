@@ -446,15 +446,19 @@ try {
     $stickyPath = Join-Path $tempRoot 'sticky-output.json'
     $movedPath = Join-Path $tempRoot 'sticky-moved.json'
     foreach ($forced in $false, $true) {
-        foreach ($run in @(@{ Script = $restoreScript; Extra = @{} }, @{ Script = $executorScript; Extra = $mock + @{ Operation = 'Restore'; ConfirmApply = $true; UserApproved = $true } })) {
+        foreach ($run in @(@{ Script = $restoreScript; Extra = @{}; AtEntry = $true }, @{ Script = $executorScript; AtEntry = $false; Extra = $mock + @{ Operation = 'Restore'; ConfirmApply = $true; UserApproved = $true } })) {
             [IO.File]::WriteAllText($stickyPath, 'earlier report')
             Remove-Item -LiteralPath $movedPath -Force -ErrorAction SilentlyContinue
             $extra = $run.Extra
             $breakpoint = Set-PSBreakpoint -Command Assert-NvidiaPathsWithoutReparsePoint, Read-RooIndustriesNvidiaNipCatalog -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath; if ($forced) { function global:ConvertTo-Json { throw 'Forced failure after the start refusal.' } } } }
-            $caught = ''
-            try { $null = & $run.Script @selected @extra -RollbackManifestPath $legacyManifestPath -OutputPath $stickyPath 2>&1 } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint $breakpoint; Remove-Item function:ConvertTo-Json -ErrorAction SilentlyContinue }
-            $label = (Split-Path $run.Script -Leaf) + ' refused at the start writes nothing after its destination is moved away, forced failure: ' + $forced
-            if ((($caught -like 'Forced failure*') -eq $forced) -and -not (Test-Path -LiteralPath $stickyPath) -and (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($movedPath) -ceq 'earlier report') { Add-Pass $label } else { Add-Failure $label }
+            $caught = ''; $out = @(); $global:LASTEXITCODE = 0
+            try { $out = @(& $run.Script @selected @extra -RollbackManifestPath $legacyManifestPath -OutputPath $stickyPath 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint $breakpoint; Remove-Item function:ConvertTo-Json -ErrorAction SilentlyContinue }
+            $refusal = $null
+            try { $refusal = (@($out | Where-Object { $_ -is [string] }) -join "`n") | ConvertFrom-Json } catch {}
+            $refused = $LASTEXITCODE -eq 1 -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN'
+            $label = (Split-Path $run.Script -Leaf) + ' refused at the start writes nothing and keeps the earlier file, forced failure: ' + $forced
+            $kept = if ($run.AtEntry) { $caught -eq '' -and $refused -and -not (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($stickyPath) -ceq 'earlier report' } else { (($caught -like 'Forced failure*') -eq $forced) -and ($forced -or $refused) -and -not (Test-Path -LiteralPath $stickyPath) -and (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($movedPath) -ceq 'earlier report' }
+            if ($kept) { Add-Pass $label } else { Add-Failure $label }
         }
     }
     $legacyRestore = ConvertFrom-ScriptJson (& $executorScript @selected @mock -Operation Restore `
