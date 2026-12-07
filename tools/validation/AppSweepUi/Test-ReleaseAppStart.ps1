@@ -12,7 +12,10 @@ function Check([bool]$Passed,[string]$Name,[string]$Detail=''){
     $(if($Passed){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail
 }
 $DotNetPath=(Get-Command dotnet.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
-$markerKey='Software\RooIndustriesReleaseAppStart-'+[Guid]::NewGuid().ToString('N')
+$markerKey='Software\RooIndustriesReleaseAppStartFixture-'+[Guid]::NewGuid().ToString('N')
+$work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-app-start-'+[Guid]::NewGuid().ToString('N').Substring(0,12))
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope]
 $watch='RooIndustriesReleaseAppStart-'+[Guid]::NewGuid().ToString('N')
 $saved=Save-RooIndustriesEnvironment @('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','ROO_INDUSTRIES_TEST_CHILD_LAUNCH')
 $fixture=$null;$app=$null;$watching=$false
@@ -24,11 +27,12 @@ function Stop-App{
 function Get-State([string]$Data){
     $log=-join @(Get-ChildItem -LiteralPath $Data -Recurse -Filter 'app.log' -File -ErrorAction SilentlyContinue|ForEach-Object {try{[IO.File]::ReadAllText($_.FullName)}catch{''}})
     $started=@(Get-Event -SourceIdentifier $watch -ErrorAction SilentlyContinue|Where-Object {$_.SourceEventArgs.NewEvent.ParentProcessID -eq $script:app.Id}).Count -gt 0
-    [pscustomobject]@{log=$log;started=$started;exited=$script:app.HasExited}
+    $dialog=try{-join @($A::RootElement.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$script:app.Id))|ForEach-Object {$_.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::Text))}|ForEach-Object {$_.Current.Name+"`n"})}catch{''}
+    [pscustomobject]@{log=$log;started=$started;exited=$script:app.HasExited;dialog=$dialog}
 }
 function Invoke-Arm([string]$Name,[string]$Launch,[scriptblock]$Done){
-    $data=Join-Path $OutDir ('data-'+$Name)
-    New-Item -ItemType Directory -Path $data|Out-Null
+    $data=Join-Path $work ('data-'+$Name)
+    New-Item -ItemType Directory -Force -Path $data|Out-Null
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
     $env:ROO_INDUSTRIES_TEST_CHILD_LAUNCH=$Launch
     Get-Event -SourceIdentifier $watch -ErrorAction SilentlyContinue|Remove-Event
@@ -41,7 +45,8 @@ function Invoke-Arm([string]$Name,[string]$Launch,[scriptblock]$Done){
     }finally{Stop-App}
 }
 try {
-    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey)
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
+    New-RooIndustriesFixtureFolder $work
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
     $fixture=New-RooIndustriesProtectedFixtureRoot
     $release=Join-Path $fixture 'release'
@@ -71,18 +76,19 @@ try {
     $state=Invoke-Arm 'clean' '' {param($s)$s.started}
     Check ($state.started -and $state.log -notmatch [regex]::Escape($damaged)) 'Release app, clean bundles: the helper starts and nothing is logged as damaged' $state.log
 
-    $state=Invoke-Arm 'damage' 'damage=app:Optimizer.Core.dll' {param($s)$s.log -match '\[helper\]'}
-    Check (-not $state.started -and $state.log -match ('\[helper\] '+$damaged+': Optimizer\.Core\.dll does not match')) 'Release app, helper damaged as it starts: no helper starts and the app log names Optimizer.Core.dll under helper' $state.log
+    $state=Invoke-Arm 'damage' 'damage=app:Optimizer.Core.dll' {param($s)$s.dialog -match $damaged -or $s.exited}
+    Check (-not $state.started -and $state.dialog -match ($damaged+': Optimizer\.Core\.dll does not match')) 'Release app, helper damaged as the first open secures the data folder: no helper starts and the open error names Optimizer.Core.dll' $state.dialog
     foreach($path in $originals.Keys){[IO.File]::WriteAllBytes($path,$originals[$path])}
 
     Remove-Item -LiteralPath $hostExe
-    $state=Invoke-Arm 'missing' '' {param($s)$s.log -match '\[helper\]'}
-    Check (-not $state.started -and $state.log -match ('\[helper\] '+$damaged+': Optimizer\.Host\.exe is missing')) 'Release app, helper exe deleted: the app log names Optimizer.Host.exe as missing under helper, not the generic text' $state.log
+    $state=Invoke-Arm 'missing' '' {param($s)$s.dialog -match $damaged -or $s.exited}
+    Check (-not $state.started -and $state.dialog -match ($damaged+': Optimizer\.Host\.exe is missing')) 'Release app, helper exe deleted: the open error names Optimizer.Host.exe as missing, not the generic text' $state.dialog
     foreach($path in $originals.Keys){[IO.File]::WriteAllBytes($path,$originals[$path])}
 
     foreach($name in $cores.Keys){
         [IO.File]::AppendAllText($cores[$name],' ')
-        $state=Invoke-Arm ('bundle-'+$name) '' {param($s)$s.log -match '\[bundle\]'}
+        Remove-Item -LiteralPath (Join-Path $work 'data-clean\logs') -Recurse -Force -ErrorAction SilentlyContinue
+        $state=Invoke-Arm 'clean' '' {param($s)$s.log -match '\[bundle\]'}
         $lines=@([regex]::Matches($state.log,'\[bundle\][^\r\n]*')|ForEach-Object {$_.Value})
         Check (-not $state.exited -and $lines.Count -eq 1 -and $lines[0] -match 'Optimizer\.Core\.dll does not match') ('Release app start, '+$name+' bundle damaged: the app keeps running and the app log names Optimizer.Core.dll once under bundle') ($lines -join ' | ')
         foreach($path in $originals.Keys){[IO.File]::WriteAllBytes($path,$originals[$path])}
@@ -93,7 +99,7 @@ try {
     try{Stop-App}finally{
         if($watching){Unregister-Event -SourceIdentifier $watch -ErrorAction SilentlyContinue}
         Restore-RooIndustriesEnvironment $saved
-        try{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}finally{Remove-RooIndustriesProtectedFixtureRoot $fixture}
+        try{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}finally{try{Remove-RooIndustriesProtectedFixtureRoot $fixture}finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}}
     }
 }
 $passed=@($checks|Where-Object {-not $_.passed}).Count -eq 0 -and $checks.Count -gt 0
