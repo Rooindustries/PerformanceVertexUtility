@@ -342,7 +342,8 @@ function Get-DrainBackstopFailures([string]$Root) {
     $tokens = $null
     $parseErrors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
-    $names = @('Receive-ProcessTrace', 'Stop-ProcessTrace', 'Complete-HarnessInvocation')
+    $names = @('Start-ProcessTrace', 'Receive-ProcessTrace', 'Stop-ProcessTrace', 'Complete-HarnessInvocation')
+    if (-not ('RooIndustriesHarnessProcessTrace' -as [type])) { Add-Type -TypeDefinition 'public class RooIndustriesHarnessProcessTrace { public static int Fails; public string Error; public RooIndustriesHarnessProcessTrace(string nonce) { } public void Drain() { if (Fails-- > 0) throw new System.InvalidOperationException("drain failed"); } public object[] Pending() { return new object[0]; } public void Acknowledge(int count) { } public void Stop() { } public void Dispose() { } public static void StopSession(string nonce) { } }' }
     $functions = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $node.Name }, $true))
     if ($functions.Count -ne $names.Count) { return "${common}:1: DrainBackstop: Harness.Common.ps1 must define $($names -join ', ')." }
     $shell = [powershell]::Create()
@@ -352,7 +353,7 @@ function Get-HarnessEntries { @() }
 function Invoke-HarnessLedger([scriptblock]$Action, [switch]$NoWrite) { & $Action $script:Ledger }
 $script:Ledger = [pscustomobject]@{ invocations = @() }
 $global:RooIndustriesHarnessTraces = @{}
-foreach ($case in @(@('clean', 0, 'pass'), @('once', 1, 'pass'), @('twice', 2, 'pass'), @('fail', 1, 'fail'), @('isolation', 0, 'pass'))) {
+foreach ($case in @(@('clean', 0, 'pass'), @('once', 1, 'pass'), @('twice', 2, 'pass'), @('fail', 1, 'fail'))) {
     $name, $fails, $status = $case
     $receiver = [pscustomobject]@{ Error = $null; Fails = $fails; Drains = 0 } | Add-Member -PassThru ScriptMethod Drain { $this.Drains++; if ($this.Drains -le $this.Fails) { throw ('drain failed ' + $this.Drains) } } | Add-Member -PassThru ScriptMethod Pending { , @() } | Add-Member -PassThru ScriptMethod Stop { } | Add-Member -PassThru ScriptMethod Dispose { }
     $script:Ledger.invocations = @($script:Ledger.invocations) + @([pscustomobject]@{ nonce = $name; status = 'running'; cleanupErrors = @(); trace = $null })
@@ -363,6 +364,22 @@ foreach ($case in @(@('clean', 0, 'pass'), @('once', 1, 'pass'), @('twice', 2, '
     $invocation = @($script:Ledger.invocations | Where-Object nonce -CEQ $name)[0]
     [pscustomobject]@{ name = $name; status = $invocation.status; errors = @($invocation.cleanupErrors); drained = [string]@($drained)[0]; thrown = [string]$thrown }
 }
+$script:Harness = @{ Nonce = 'isolation-first'; FrameId = 'f'; ReadOnly = $false }
+$started = [DateTime]::UtcNow.ToString('o')
+$script:Ledger.invocations = @($script:Ledger.invocations) + @([pscustomobject]@{ nonce = 'isolation-first'; status = 'running'; startedAtUtc = $started; cleanupErrors = @() }, [pscustomobject]@{ nonce = 'isolation'; status = 'running'; startedAtUtc = $started; cleanupErrors = @() })
+$first = Start-ProcessTrace
+[RooIndustriesHarnessProcessTrace]::Fails = 1
+try { Receive-ProcessTrace -Drain } catch { $null = $_ }
+try { $null = Complete-HarnessInvocation 'pass' } catch { $null = $_ }
+$cleared = -not $script:Harness.Trace -and -not $global:RooIndustriesHarnessTraces.ContainsKey('f:isolation-first')
+$script:Harness.Nonce = 'isolation'
+$second = Start-ProcessTrace
+$stale = [object]::ReferenceEquals($second, $first) -or [object]::ReferenceEquals($second.Receiver, $first.Receiver) -or [bool]$second.DrainError -or @($global:RooIndustriesHarnessTraces.Keys) -cne 'f:isolation' -or @($global:RooIndustriesHarnessTraces.Keys).Count -ne 1
+$thrown = $null
+try { $null = Complete-HarnessInvocation 'pass' } catch { $thrown = $_.Exception.Message }
+$invocation = @($script:Ledger.invocations | Where-Object nonce -CEQ 'isolation')[0]
+$after = -not $script:Harness.Trace -and -not $global:RooIndustriesHarnessTraces.Count
+[pscustomobject]@{ name = 'isolation'; status = $(if ($cleared -and -not $stale -and $after) { $invocation.status } else { "first cleared: $cleared; second stale: $stale; second cleared: $after" }); errors = @($invocation.cleanupErrors); drained = ''; thrown = [string]$thrown }
 '@)
         $observed = @($shell.Invoke())
         foreach ($problem in $shell.Streams.Error) { "${common}:1: DrainBackstop: the backstop check failed to run: $problem" }
@@ -375,8 +392,56 @@ foreach ($case in @(@('clean', 0, 'pass'), @('once', 1, 'pass'), @('twice', 2, '
     }
     foreach ($name in 'once', 'twice', 'fail') {
         $row = @($observed | Where-Object { $_.name -eq $name })
-        $errors = if ($row.Count -eq 1) { @($row[0].errors) } else { @() }
-        if ($row.Count -ne 1 -or $row[0].status -ne 'fail' -or -not $row[0].drained -or [string]$errors[0] -cne "Process-start trace drain failed: $($row[0].drained)" -or ($errors -join '; ') -like '*drain failed 2*' -or $row[0].thrown -cne "Harness cleanup failed: $($errors -join '; ')") { '{0}:1: DrainBackstop: in the {1} case, after a swallowed drain error, completing the invocation must record fail with the first drain error "{2}" first and throw it; it recorded {3} with "{4}" and threw "{5}".' -f $common, $name, $row.drained, $row.status, ($errors -join '; '), $row.thrown }
+        $errors = @(if ($row.Count -eq 1) { $row[0].errors })
+        if ($row.Count -ne 1 -or $row[0].status -ne 'fail' -or $row[0].drained -cnotlike 'Process-start trace drain failed: *drain failed 1*' -or [string]$errors[0] -cne $row[0].drained -or ($errors -join '; ') -like '*drain failed 2*' -or $row[0].thrown -cne "Harness cleanup failed: $($errors -join '; ')") { '{0}:1: DrainBackstop: in the {1} case, after a swallowed drain error, completing the invocation must record fail with the first drain error "{2}" first and throw it; it recorded {3} with "{4}" and threw "{5}".' -f $common, $name, $row.drained, $row.status, ($errors -join '; '), $row.thrown }
+    }
+}
+
+function Get-FinishStepFailures([string]$Root) {
+    $common = 'tools/validation/Update/Harness.Common.ps1'
+    $tokens = $null
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
+    $finish = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-HarnessFinish' }, $true))
+    if ($finish.Count -ne 1) { return "${common}:1: FinishStep: Harness.Common.ps1 must define Invoke-HarnessFinish." }
+    $shell = [powershell]::Create()
+    try {
+        $null = $shell.AddScript($finish[0].Extent.Text + "`n" + @'
+function Invoke-HarnessLedger([scriptblock]$Action, [switch]$NoWrite) { if ($script:LedgerFails) { throw 'ledger failed' }; & $Action $script:Ledger }
+function Fail([string]$Message) { try { throw $Message } catch { $_ } }
+$steps = @(
+    { param($f) $script:Ran.Add('cleanup=' + [string]$f); if ($case -in 'first', 'message', 'ledger') { throw 'cleanup failed' } },
+    { param($f) $script:Ran.Add('receipt=' + [string]$f); if ($case -ne 'clean') { throw 'receipt failed' } },
+    { param($f) $script:Ran.Add('record=' + [string]$f); if ($case -eq 'late') { throw 'record failed' } }
+)
+foreach ($case in 'first', 'message', 'ledger', 'late', 'clean') {
+    $script:Ledger = [pscustomobject]@{ invocations = @([pscustomobject]@{ nonce = 'n'; status = 'pass'; cleanupErrors = @() }) }
+    $script:LedgerFails = $case -eq 'ledger'
+    $script:Harness = if ($case -ne 'message') { @{ Nonce = 'n'; ReadOnly = $false } } else { $null }
+    $script:Ran = [Collections.Generic.List[string]]::new()
+    $failure = if ($case -in 'first', 'message', 'ledger') { Fail 'first failed' } else { $null }
+    $thrown = ''
+    $same = $false
+    try { Invoke-HarnessFinish $failure $steps } catch { $thrown = $_.Exception.Message; $same = $null -ne $failure -and [object]::ReferenceEquals($_.Exception, $failure.Exception) }
+    $invocation = $script:Ledger.invocations[0]
+    [pscustomobject]@{ name = $case; observed = '{0} | {1} | {2} | {3} | {4}' -f $thrown, (@($invocation.cleanupErrors) -join '; '), $invocation.status, ($script:Ran -join ', '), $same }
+}
+'@)
+        $observed = @($shell.Invoke())
+        foreach ($problem in $shell.Streams.Error) { "${common}:1: FinishStep: the finish step check failed to run: $problem" }
+    } finally {
+        $shell.Dispose()
+    }
+    $expected = [ordered]@{
+        first = 'first failed | cleanup failed; receipt failed | fail | cleanup=first failed, receipt=first failed, record=first failed | True'
+        message = 'first failed Later errors: cleanup failed; receipt failed |  | pass | cleanup=first failed, receipt=first failed, record=first failed | False'
+        ledger = 'first failed Later errors: cleanup failed; receipt failed; ledger failed |  | pass | cleanup=first failed, receipt=first failed, record=first failed | False'
+        late = 'receipt failed | record failed | fail | cleanup=, receipt=, record=receipt failed | False'
+        clean = ' |  | pass | cleanup=, receipt=, record= | False'
+    }
+    foreach ($name in $expected.Keys) {
+        $row = @($observed | Where-Object { $_.name -eq $name })
+        if ($row.Count -ne 1 -or $row[0].observed -cne $expected[$name]) { '{0}:1: FinishStep: in the {1} case every step must run, the first error must be thrown and later errors appended; expected "{2}", observed "{3}".' -f $common, $name, $expected[$name], $row.observed }
     }
 }
 
@@ -531,6 +596,7 @@ try {
     Get-DrainRecordFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-RefusalDrainFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-DrainBackstopFailures -Root $root | ForEach-Object { $failures.Add($_) }
+    Get-FinishStepFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-ProgramDataFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-UserFolderFailures -Root $root | ForEach-Object { $failures.Add($_) }
 } catch {
