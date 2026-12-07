@@ -16,6 +16,8 @@ jobs:
           - {label: 'before arms', steps: 'before-stutter:file=7cf2c7d8e=backend/scripts/Invoke-StutterOptimization.ps1:Test-ReportDestinations.ps1,before-probe:file=7cf2c7d8e=backend/scripts/Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1:Test-ReportDestinations.ps1,before-facts:file=7cf2c7d8e=backend/scripts/Get-CleanupToolFacts.ps1:Test-ReportDestinations.ps1'}
           - {label: 'faults nvidia rerun', steps: 'late-entry:patch=late-entry:Test-NvidiaNipExecutor.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,work-after-refusal:patch=work-after-refusal:Test-NvidiaNipExecutor.ps1,nvidia-string-compare:patch=nvidia-string-compare:Test-NvidiaNipExecutor.ps1,nvidia-manifest-dotnet:patch=nvidia-manifest-dotnet:Test-NvidiaNipExecutor.ps1,nvidia-raw-export:patch=nvidia-raw-export:Test-NvidiaNipExecutor.ps1,nvidia-raw-output:patch=nvidia-raw-output:Test-NvidiaNipExecutor.ps1'}
           - {label: 'app sweep rerun', steps: 'head::frontend'}
+          - {label: 'head suites 1 rerun', steps: 'head::shard0'}
+          - {label: 'taskname rerun', steps: 'taskname::taskname'}
     runs-on: windows-2025
     timeout-minutes: 180
     defaults:
