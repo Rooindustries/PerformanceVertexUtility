@@ -216,6 +216,8 @@ try {
             throw 'The Game Tune session and backup identity do not match.'
         }
     }
+    $eventsPath = if ($resolvedSessionPath) { Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl' }
+    Assert-RooIndustriesReportNotControl @($resolvedBackupPath, $resolvedSessionPath, $eventsPath)
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $executionPairs = New-Object System.Collections.Generic.List[object]

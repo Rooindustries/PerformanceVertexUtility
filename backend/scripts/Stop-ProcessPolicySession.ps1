@@ -149,6 +149,9 @@ try {
     $restored = New-Object System.Collections.Generic.List[object]
     $auditRows = New-Object System.Collections.Generic.List[object]
     $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
+    $eventsPath = if ($resolvedSessionPath) { Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl' }
+    $ownFiles = @((Get-RooIndustriesProcessPolicyAuditPath $auditStateRoot), $resolvedBackupPath, $resolvedSessionPath, $eventsPath)
+    Assert-RooIndustriesReportNotControl $ownFiles
     if ($ConfirmApply) {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {

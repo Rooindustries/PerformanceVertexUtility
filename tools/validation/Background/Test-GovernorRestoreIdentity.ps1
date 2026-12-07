@@ -5,6 +5,7 @@ Add-Type -Path (Join-Path $Source 'tools\validation\Background\Oracle.cs')
 $directory=Join-Path $OutRoot 'restore-identity';[IO.Directory]::CreateDirectory($directory)|Out-Null
 $utf8=[Text.UTF8Encoding]::new($false);$p=$null;$owned=$null
 function Save([string]$name,$value){[IO.File]::WriteAllText((Join-Path $directory ($name+'.json')),($value|ConvertTo-Json -Depth 40),$utf8)}
+function Quote([string]$Text){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
 function Read{$p.Refresh();@{pid=$p.Id;priorityClass=[string]$p.PriorityClass;affinityMask=$p.ProcessorAffinity.ToInt64();ioPriority=[RooIndustriesBackgroundOracle]::Io($p);memoryPriority=[RooIndustriesBackgroundOracle]::Memory($p)}}
 try{
  $path=Join-Path $directory 'RooFixtureWebHelperIdentity.exe';Copy-Item "$env:SystemRoot\System32\PING.EXE" $path;$p=Start-Process $path -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru;$owned=New-OwnedProcess $p;$p.PriorityClass='BelowNormal';[RooIndustriesBackgroundOracle]::SetIo($p,1);[RooIndustriesBackgroundOracle]::SetMemory($p,2)
@@ -17,8 +18,8 @@ try{
  $original=Join-Path $Source 'backend\scripts\Stop-ProcessGovernorSession.ps1';$text=[IO.File]::ReadAllText($original)
  $needle='$identity = Get-RooIndustriesProcessGovernorLiveIdentity $entry'
  if(-not$text.Contains($needle)){throw 'Restore no longer reopens through the verified identity path'}
- $text=$text.Replace(". (Join-Path `$PSScriptRoot 'ProcessGovernor.Common.ps1')",(". '"+(Join-Path $Source 'backend\scripts\ProcessGovernor.Common.ps1')+"'"))
- $record='($entry | ConvertTo-Json -Depth 30) | Set-Content -LiteralPath '''+(Join-Path $directory 'valid-entry-before-reopen.json')+''' -Encoding UTF8;'
+ $text=$text.Replace(". (Join-Path `$PSScriptRoot 'ProcessGovernor.Common.ps1')",('. '+(Quote (Join-Path $Source 'backend\scripts\ProcessGovernor.Common.ps1'))))
+ $record='($entry | ConvertTo-Json -Depth 30) | Set-Content -LiteralPath '+(Quote (Join-Path $directory 'valid-entry-before-reopen.json'))+' -Encoding UTF8;'
  $text=$text.Replace($needle,($record+' $entry.processStartTimeUtc = ''2000-01-01T00:00:00.0000000Z'';' + "`n            "+$needle))
  $driver=Join-Path $directory 'restore-after-identity-change.ps1';[IO.File]::WriteAllText($driver,$text,$utf8)
  Save 'instrumentation' @{source=$original;sourceSha256=(Get-FileHash $original).Hash;driver=$driver;driverSha256=(Get-FileHash $driver).Hash;injectedInput='Only restore entry start time changes after preview, immediately before reopening';physicalPidReuse=$false}

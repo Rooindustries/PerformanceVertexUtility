@@ -100,7 +100,7 @@ function Get-RecoveryEnables {
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
     return @(if($recovery){@($recovery.Actions)|Where-Object {[string]$_.Arguments -match '/Change .*/ENABLE'}}).Count
 }
-function ConvertTo-Literal([string]$Text){return "'"+$Text.Replace("'","''")+"'"}
+function ConvertTo-Literal([string]$Text){return "'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
 function Invoke-Setup([string]$Name,[string]$Action,[string]$Prefix,[int]$SetupId,[string]$LogArgument=''){
     $state=Join-Path $work 'state.json'
     $log=Join-Path $work ($Name+'.log')
@@ -124,7 +124,7 @@ function Test-Path {
 }
 
 '@
-$fixtureOnly=$fixtureOnly.Replace('CURRENT_RULES',(Join-Path $local 'RooIndustriesOptimizationSuite\process-rules\rules').Replace("'","''")).Replace('LEGACY_RULES',(Join-Path $local 'RooOptimizationSuite\process-rules\rules').Replace("'","''"))
+$fixtureOnly=$fixtureOnly.Replace('CURRENT_RULES',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $local 'RooIndustriesOptimizationSuite\process-rules\rules'))).Replace('LEGACY_RULES',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $local 'RooOptimizationSuite\process-rules\rules')))
 $clm='$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; '
 $noWmi='function Get-CimInstance { throw ''WMI is unavailable'' }; function Invoke-CimMethod { throw ''WMI is unavailable'' }; '
 $noTasks=$noWmi+'function Get-ScheduledTask { }; function Disable-ScheduledTask { throw ''WMI is unavailable'' }; function Enable-ScheduledTask { throw ''WMI is unavailable'' }; function Register-ScheduledTask { throw ''WMI is unavailable'' }; '
@@ -220,8 +220,8 @@ end;
                 New-Item -ItemType Directory -Force -Path $case.local|Out-Null
                 $hive=Join-Path $work ($case.name+'.hive')
                 $hiveSource=Join-Path $repo 'tools\validation\SetupMigration\FixtureHive.cs'
-                $prefix="Add-Type -Path '"+$hiveSource+"'; "
-                $prefix+='$h=[SetupMigrationHive]::new('+"'"+$hive+"','"+$case.local+"'); "
+                $prefix='Add-Type -Path '+(ConvertTo-Literal $hiveSource)+'; '
+                $prefix+='$h=[SetupMigrationHive]::new('+(ConvertTo-Literal $hive)+','+(ConvertTo-Literal $case.local)+'); '
                 $run=Invoke-Setup $case.name 'Suspend' $prefix $setup.Id
                 Check $(if($case.accepted){$run.exit -eq 0}else{$run.exit -ne 0 -and $run.log -match 'AppData'}) ('Setup '+$(if($case.accepted){'accepts AppData beside'}else{'refuses AppData inside'})+' a custom install outside Program Files') ('exit='+$run.exit+' '+$run.log)
             }
@@ -372,7 +372,7 @@ end;
         [IO.File]::WriteAllText((Join-Path $decoyTasks $taskName),$decoyXml,[Text.Encoding]::Unicode)
         foreach($mode in @(@{name='nowmi';prefix=$noTasks},@{name='clm';prefix=$clm})){
             Set-Fixture $false $true $false
-            $prefix='@()|ConvertTo-Json|Out-Null; '+$mode.prefix+'$env:SystemRoot='''+$decoyWindows.Replace("'","''")+'''; '
+            $prefix='@()|ConvertTo-Json|Out-Null; '+$mode.prefix+'$env:SystemRoot='+(ConvertTo-Literal $decoyWindows)+'; '
             $run=Invoke-Setup ($mode.name+'-systemroot-decoy-suspend') 'Suspend' $prefix $setup.Id
             $state=[string](Get-ScheduledTask -TaskName $taskName).State
             Check ($run.exit -eq 0 -and $state -eq 'Disabled' -and $run.log -match 'Suspended 1 governor tasks' -and $run.log -notmatch ('Ignoring.*'+[regex]::Escape($taskName))) ('RV2e: scheduler XML stays authoritative under poisoned SystemRoot with a fabricated native task file ('+$mode.name+')') ('exit='+$run.exit+' state='+$state+' '+$run.log)
@@ -505,7 +505,7 @@ public static class RooIndustriesSetupResponseHelper {
         $selectedResponses++
         Set-Fixture $false $true $false
         $null=Invoke-Setup ($response.name+'-suspend') 'Suspend' '' $setup.Id
-        $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+"if(`$PolicyRoot -ine '"+$policyRoot.Replace("'","''")+"'){throw 'Worker request escaped fixture'}; "+$response.body
+        $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+"if(`$PolicyRoot -ine "+(ConvertTo-Literal $policyRoot)+"){throw 'Worker request escaped fixture'}; "+$response.body
         [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'),$body,[Text.UTF8Encoding]::new($true))
         $run=Invoke-Setup ($response.name+'-resume') 'Resume' '' $setup.Id
         $recovery=[bool](Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)

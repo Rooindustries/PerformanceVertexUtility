@@ -204,7 +204,8 @@ try{
  if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
  $log=Join-Path $directory 'high-io.log';$runner=Join-Path $directory 'run-high-io.ps1'
  $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
- New-HarnessText $runner ("`$ErrorActionPreference='Continue'`n& '"+$shell+"' -NoProfile -ExecutionPolicy Bypass -File '"+(Join-Path $Source 'backend\scripts\Test-ProtectedGameSessions.ps1')+"' -DotNetPath '"+$dotnet[0]+"' -HighIo -InspectSeconds "+$InspectSeconds+" 2>&1|ForEach-Object {[IO.File]::AppendAllText('"+$log+"',[string]`$_+[Environment]::NewLine)}`n[IO.File]::AppendAllText('"+$log+"','RUNNER EXIT '+`$LASTEXITCODE+[Environment]::NewLine)") 'high-io-runner'|Out-Null
+ function Quote([string]$Text){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
+ New-HarnessText $runner ("`$ErrorActionPreference='Continue'`n& "+(Quote $shell)+" -NoProfile -ExecutionPolicy Bypass -File "+(Quote (Join-Path $Source 'backend\scripts\Test-ProtectedGameSessions.ps1'))+" -DotNetPath "+(Quote $dotnet[0])+" -HighIo -InspectSeconds "+$InspectSeconds+" 2>&1|ForEach-Object {[IO.File]::AppendAllText("+(Quote $log)+",[string]`$_+[Environment]::NewLine)}`n[IO.File]::AppendAllText("+(Quote $log)+",'RUNNER EXIT '+`$LASTEXITCODE+[Environment]::NewLine)") 'high-io-runner'|Out-Null
  $test=Start-OwnedProcess (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$runner+'"') 'Hidden' 'high-io-test'
  $taskManager=Start-OwnedProcess (Join-Path ([Environment]::SystemDirectory) 'Taskmgr.exe') '' 'Normal' 'task-manager'
  WaitFor {@(Windows ([int]$taskManager.Identity.pid)|Where-Object {$_.Current.ClassName -eq 'TaskManagerWindow'})[0]} 30 'Task Manager'|Out-Null

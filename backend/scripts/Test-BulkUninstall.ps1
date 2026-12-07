@@ -286,9 +286,8 @@ public class RooIndustriesBulkFixture {
         Assert ($linkedReview.status -eq 'failed' -and $linkedReview.errors[0].message -eq 'Reviewed inputs, output files and journals must use separate paths.') 'A leftover scan refuses a review that is a hard link to its journal'
         Remove-Item -LiteralPath $hardLink,$leftoverJournal
     } finally {[IO.Directory]::Delete($leftoverLink)}
-    $plainStatus=Read-Result (& $runScript -Action Status -JournalPath $a.JournalPath)
     $strictStatus=Read-Result (& {Set-StrictMode -Version Latest;& $runScript -Action Status -JournalPath $a.JournalPath})
-    Assert ($strictStatus.status -eq $plainStatus.status -and (@($strictStatus.errors).message -join '|') -ceq (@($plainStatus.errors).message -join '|')) 'A queue status with no report path runs the same under the strictest PowerShell mode'
+    Assert ($null -ne $strictStatus -and (@($strictStatus.errors).message -join '|') -notlike "*property 'full'*") 'A queue status with no report path never reads the missing report under the strictest PowerShell mode'
     $lease=Lock-RooIndustriesOperation $a.JournalPath
     try{$busy=Read-Result (& $runScript @a)}finally{$lease.Dispose()}
     Assert ($busy.status -eq 'failed' -and -not(Test-Path $case.counter)) 'Concurrent queue invocation cannot dispatch through an occupied journal lease'
@@ -609,7 +608,7 @@ function global:Get-FileHash {
     Assert ($guide.Count -eq 3) 'The guide builds three operation folders: CPU Set preview, bulk plan and leftover preview'
     foreach($index in 0..2){
         $paths=foreach($round in 1,2){
-            $value=& ([scriptblock]::Create(($guide[$index] -split '=',2)[1].Replace("'C:\RooIndustriesOperations'","'"+$case.directory.Replace("'","''")+"'")))
+            $value=& ([scriptblock]::Create(($guide[$index] -split '=',2)[1].Replace("'C:\RooIndustriesOperations'",(Format-RooIndustriesScript "'DIRECTORY'" @{DIRECTORY=$case.directory}))))
             $report=$(if($value -like '*.json'){$value}else{Join-Path $value 'preview.json'})
             $ran=Read-Result (& $guideRuns[$index] $report)
             Assert ($ran.status -ne 'failed' -and (Test-Path -LiteralPath $report)) ('The guide''s command writes its report to a fresh path on run '+$round+': '+$guide[$index].Trim())

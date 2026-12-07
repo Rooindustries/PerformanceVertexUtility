@@ -89,7 +89,8 @@ try {
     }
     $stutterLate=Join-Path $root 'stutter-late.json';$standIn=[IO.Directory]::CreateDirectory((Join-Path $root 'stutter')).FullName
     Copy-Item -Path (Join-Path $PSScriptRoot '*.Common.ps1'),(Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -Destination $standIn
-    [IO.File]::WriteAllText((Join-Path $standIn 'Invoke-StutterOptimizationRealExecutor.ps1'),("[IO.File]::WriteAllText('"+$stutterLate.Replace("'","''")+"','earlier stutter-late.json')`r`n. '"+(Join-Path $PSScriptRoot 'OperationState.Common.ps1').Replace("'","''")+"'`r`nOpen-RooIndustriesReport '"+$stutterLate.Replace("'","''")+"'"))
+    $quote=[Management.Automation.Language.CodeGeneration];$late="'"+$quote::EscapeSingleQuotedStringContent($stutterLate)+"'"
+    [IO.File]::WriteAllText((Join-Path $standIn 'Invoke-StutterOptimizationRealExecutor.ps1'),("[IO.File]::WriteAllText("+$late+",'earlier stutter-late.json')`r`n. '"+$quote::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'OperationState.Common.ps1'))+"'`r`nOpen-RooIndustriesReport "+$late))
     $childRefused=Invoke-Outer 'Invoke-StutterOptimization.ps1' ('-OptimizationId timer-resolution -OutputPath "'+$stutterLate+'"') $standIn
     Assert (Test-OuterRefused $childRefused $stutterLate) 'The stutter parent exits nonzero with its child''s refusal when the destination appears after the parent took it'
     $stutterFresh=Join-Path $root 'stutter-fresh.json'
@@ -130,6 +131,18 @@ try {
     $ready=Join-Path $root 'host-ready.json'
     $selfReady=Read-Result (& (Join-Path $PSScriptRoot 'Measure-RooIndustriesBackendFootprint.ps1') -ReadyPath $ready -OutputPath $ready 2>&1)
     Assert ($LASTEXITCODE -ne 0 -and @($selfReady.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and @($selfReady.errors)[0].message -like 'This run keeps track of its work*' -and -not(Test-Path -LiteralPath $ready)) 'The footprint measure refuses a report path that names its own ready file before it starts'
+    $tuneFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'tune-session')).FullName;$tuneBackup=Join-Path $root 'tune-backup.json';$tuneSession=Join-Path $tuneFolder 'session.json'
+    [IO.File]::WriteAllText($tuneBackup,(@{actionId='performance.gameTune.startSession';dryRun=$false;sessionId='report-events';profileId='report-events';snapshots=@()}|ConvertTo-Json -Compress))
+    [IO.File]::WriteAllText($tuneSession,(@{sessionId='report-events';profileId='report-events';backupManifestPath=$tuneBackup}|ConvertTo-Json -Compress))
+    $policyBackup=Join-Path $root 'policy-backup.json';$policyState=Join-Path $root 'policy-state'
+    [IO.File]::WriteAllText($policyBackup,(@{sessionId='report-audit';profileId='report-audit';snapshots=@()}|ConvertTo-Json -Compress))
+    foreach($own in @(
+        @{name='Game Tune restore';script='Stop-GameTuneSession.ps1';args=@{SessionPath=$tuneSession};path=(Join-Path $tuneFolder 'events.jsonl')},
+        @{name='The persistent policy restore';script='Stop-ProcessPolicySession.ps1';args=@{BackupPath=$policyBackup;StateRoot=$policyState};path=(Join-Path $policyState 'process-policy-audit\audit.jsonl')})){
+        $given=$own.args
+        $refused=Read-Result (& (Join-Path $PSScriptRoot $own.script) @given -OutputPath $own.path 2>&1)
+        Assert ($LASTEXITCODE -ne 0 -and @($refused.errors)[0].message -like 'This run keeps track of its work*' -and -not(Test-Path -LiteralPath $own.path)) ($own.name+' refuses a report path that names the log it appends to before it starts')
+    }
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'

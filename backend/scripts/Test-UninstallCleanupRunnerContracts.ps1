@@ -228,13 +228,13 @@ try {
 
     $relativeManifestPath = Join-Path $tempRoot 'cleanup-manifest-relative.json'
     $relativeManifest = ($cleanupManifest | ConvertTo-Json -Depth 16) | ConvertFrom-Json
-    foreach ($item in @($relativeManifest.items)) { $item.target = Split-Path $item.target -Leaf }
+    foreach ($item in @($relativeManifest.items | Where-Object { $_.type -eq 'file' })) { $item.target = Split-Path $item.target -Leaf }
     ($relativeManifest | ConvertTo-Json -Depth 16) | Set-Content -LiteralPath $relativeManifestPath -Encoding UTF8
     $processFolder = [Environment]::CurrentDirectory
     Push-Location -LiteralPath $tempRoot
     [Environment]::CurrentDirectory = [System.IO.Path]::GetTempPath()
     try {
-        $relativeRun = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $relativeManifestPath -ExactTargetAllowlist @('', (Split-Path $leftoverFolder -Leaf), (Split-Path $leftoverFile -Leaf)) @approvals)
+        $relativeRun = ConvertFrom-ScriptJson (& $runner -OfficialPreviewPath $officialPath -CleanupManifestPath $relativeManifestPath -ExactTargetAllowlist @('', (Split-Path $leftoverFolder -Leaf), $leftoverFile) @approvals)
     } finally { [Environment]::CurrentDirectory = $processFolder; Pop-Location }
     $relativeGate = @($relativeRun.gates | Where-Object { $_.gateId -eq 'exact-target-allowlist' }) | Select-Object -First 1
     if ($relativeGate -and $relativeGate.blocking -eq $false -and $relativeRun.summary.leftoverRunnerCompletedCount -eq 2) {

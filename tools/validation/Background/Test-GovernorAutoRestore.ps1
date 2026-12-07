@@ -5,6 +5,7 @@ Add-Type -Path (Join-Path $Source 'tools\validation\Background\Oracle.cs')
 $directory=Join-Path $OutRoot 'auto-restore';[IO.Directory]::CreateDirectory($directory)|Out-Null
 $utf8=[Text.UTF8Encoding]::new($false);$p=$null;$worker=$null;$owned=$null;$workerOwned=$null;$job=[IntPtr]::Zero
 function Save([string]$name,$value){[IO.File]::WriteAllText((Join-Path $directory ($name+'.json')),($value|ConvertTo-Json -Depth 40),$utf8)}
+function Quote([string]$Text){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
 try{
  $path=Join-Path $directory 'RooFixtureUpdaterAuto.exe';Copy-Item "$env:SystemRoot\System32\PING.EXE" $path;$p=Start-Process $path -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru;$owned=New-OwnedProcess $p
  $p.PriorityClass='Normal';[RooIndustriesBackgroundOracle]::SetIo($p,2);[RooIndustriesBackgroundOracle]::SetMemory($p,5)
@@ -13,7 +14,7 @@ try{
  $profile.governor.thresholds.totalCpuPressureThresholdPercent=0;$profile.governor.thresholds.perProcessCpuThresholdPercent=0;$profile.governor.thresholds.timeOverThresholdSeconds=0;$profile.governor.thresholds.minimumRestraintSeconds=0;$profile.governor.thresholds.restoreCpuThresholdPercent=100;$profile.governor.thresholds.cooldownAfterRestoreSeconds=120
  Save 'profile' $profile
  $state=Join-Path $directory 'state';$script=Join-Path $directory 'start.ps1';$output=Join-Path $directory 'start-result.json'
- $text='$ErrorActionPreference=''Stop''; & '''+(Join-Path $Source 'backend\scripts\Start-ProcessGovernorSession.ps1')+''' -ProfilePath '''+(Join-Path $directory 'profile.json')+''' -StateRoot '''+$state+''' -ConfirmApply -MaxDurationSeconds 12 -PollIntervalSeconds 1 -SampleIntervalMilliseconds 250 -OutputPath '''+$output+''''
+ $text='$ErrorActionPreference=''Stop''; & '+(Quote (Join-Path $Source 'backend\scripts\Start-ProcessGovernorSession.ps1'))+' -ProfilePath '+(Quote (Join-Path $directory 'profile.json'))+' -StateRoot '+(Quote $state)+' -ConfirmApply -MaxDurationSeconds 12 -PollIntervalSeconds 1 -SampleIntervalMilliseconds 250 -OutputPath '+(Quote $output)
  [IO.File]::WriteAllText($script,$text,$utf8)
  $worker=Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$script+'"') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $directory 'worker.log') -RedirectStandardError (Join-Path $directory 'worker-error.log') -PassThru;$workerOwned=New-OwnedProcess $worker
  $deadline=[DateTime]::UtcNow.AddSeconds(30);$sessionFile=$null

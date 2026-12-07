@@ -691,7 +691,7 @@ function global:Get-FileHash {
     cmd.exe /c rmdir "$binDir" | Out-Null
     Assert ($linkedJunction -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path -LiteralPath $claimPath) -and (($linkedOutput -join ' ') -like '*reached through a link*')) 'A remover path that becomes a link after the review gate is refused inside the launch lease'
     $waitShell=[powershell]::Create()
-    [void]$waitShell.AddScript(". '" + (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1') + "'`n" + '$tree=[pscustomobject]@{Count=1}; $tree | Add-Member ScriptMethod Refresh { $this.Count++ }; $tree | Add-Member ScriptMethod Live { ,@() }; Wait-RooIndustriesRemoverTree ([pscustomobject]@{Id=0;HasExited=$true}) $tree 2 $null; $tree.Count')
+    [void]$waitShell.AddScript((Format-RooIndustriesScript ". 'COMMON'`n" @{COMMON=(Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')}) + '$tree=[pscustomobject]@{Count=1}; $tree | Add-Member ScriptMethod Refresh { $this.Count++ }; $tree | Add-Member ScriptMethod Live { ,@() }; Wait-RooIndustriesRemoverTree ([pscustomobject]@{Id=0;HasExited=$true}) $tree 2 $null; $tree.Count')
     $waitWatch=[Diagnostics.Stopwatch]::StartNew()
     $waitHandle=$waitShell.BeginInvoke()
     $waitFinished=$waitHandle.AsyncWaitHandle.WaitOne(30000)

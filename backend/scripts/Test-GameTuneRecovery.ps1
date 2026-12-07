@@ -39,16 +39,15 @@ function Interrupted([string]$Name, [switch]$AppOwner, [int]$Duration = 120) {
     $profile = Join-Path $directory 'profile.json'
     $state = Join-Path $directory 'state'
     $reviewPath = Join-Path $directory 'review.json'
-    $scripts = $PSScriptRoot.Replace("'", "''")
     $profileData = [pscustomobject]@{ schemaVersion = 1; profileId = 'recovery-probe'; name = 'Recovery probe'; profileKind = 'process-controls'; foregroundGame = @{ ruleId = 'recovery-game'; processNames = @('RooIndustriesRecoveryProbe.exe'); priorityClass = 'AboveNormal'; reason = 'Disposable recovery probe.' }; protectedCatalogPath = (Join-Path $PSScriptRoot '..\profiles\protected-processes.json'); targetGames = @(); rules = @(); safeCandidates = @(); protectedCompanions = @(); protectedPreviewProcessNames = @() }
     Write-RooIndustriesOperationJson $profileData $profile
     $review = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json
     $reviewArgs = ''
     if ($null -ne $review.review) {
         Write-RooIndustriesOperationJson $review.review $reviewPath
-        $reviewArgs = " -ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
+        $reviewArgs = " -ReviewPath 'REVIEW' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
     }
-    $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' -PollIntervalSeconds 1 -MaxDurationSeconds 120$reviewArgs -ConfirmApply"
+    $command = Format-RooIndustriesScript "& 'SCRIPTS\Start-GameTuneSession.ps1' -ProfilePath 'PROFILE' -StateRoot 'STATE' -PollIntervalSeconds 1 -MaxDurationSeconds 120$reviewArgs -ConfirmApply" @{ SCRIPTS = $PSScriptRoot; PROFILE = $profile; STATE = $state; REVIEW = $reviewPath }
     $appController = $null
     if ($AppOwner) {
         $appController = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 600' -WindowStyle Hidden -PassThru

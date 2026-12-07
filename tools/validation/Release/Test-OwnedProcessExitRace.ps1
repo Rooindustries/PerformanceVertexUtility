@@ -10,6 +10,7 @@ if(Test-Path -LiteralPath $stopSource){Add-Type -Path $stopSource,(Join-Path $So
 function Win32([object]$Thrown,[int]$Code){$Thrown -is [ComponentModel.Win32Exception] -and $Thrown.NativeErrorCode -eq $Code}
 $checks=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$checks.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
+function Quote([string]$Text){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
 $actor=Start-Process -FilePath (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') -ArgumentList '/d','/c','ping -n 3 127.0.0.1 >nul' -PassThru -WindowStyle Hidden
 $owned=New-OwnedProcess $actor
 $script:exitedSnapshot=[Diagnostics.Process]::GetProcessById($actor.Id)
@@ -135,7 +136,7 @@ New-Item -ItemType Directory -Path $flat|Out-Null
 Copy-Item -LiteralPath (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1') -Destination (Join-Path $flat 'ownership.ps1')
 Copy-Item -LiteralPath (Join-Path $Source 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $flat -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $flat -ErrorAction SilentlyContinue
-$flatScript=". '"+(Join-Path $flat 'ownership.ps1')+"';`$p=Start-Process -FilePath '"+$ping+"' -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden;try{Stop-OwnedProcess (New-OwnedProcess `$p);if(-not `$p.WaitForExit(5000)){exit 2}}finally{if(-not `$p.HasExited){`$p.Kill()}}"
+$flatScript='. '+(Quote (Join-Path $flat 'ownership.ps1'))+";`$p=Start-Process -FilePath "+(Quote $ping)+" -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden;try{Stop-OwnedProcess (New-OwnedProcess `$p);if(-not `$p.WaitForExit(5000)){exit 2}}finally{if(-not `$p.HasExited){`$p.Kill()}}"
 $ErrorActionPreference='Continue'
 $flatOutput=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $flatScript 2>&1|ForEach-Object {[string]$_}) -join ' '
 $flatExit=$LASTEXITCODE

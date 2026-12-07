@@ -475,8 +475,9 @@ end;
  if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Get-HarnessLongPath $hosts))) -cne [Convert]::ToBase64String($original)){throw 'Hosts cleanup changed unrelated bytes.'}
  Passed 'hosts cleanup preserves BOM, UTF-8 and original line endings' 'byte-identical after marked line removal'
  Add-HarnessHostsLine $hosts $line $marker
- $writerCode='$ErrorActionPreference="Stop";for($i=0;$i -lt 100;$i++){try{$f=[IO.FileStream]::new((Get-HarnessLongPath "'+$hosts+'"),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);$f.Position=$f.Length;$b=[Text.Encoding]::ASCII.GetBytes("SECOND-WRITER");$f.Write($b,0,$b.Length);$f.Dispose();exit 0}catch [IO.IOException]{Start-Sleep -Milliseconds 50}};exit 1'
- $writerCode='. "'+(Get-HarnessToolPath (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1'))+'";function Get-HarnessLongPath {'+${function:Get-HarnessLongPath}.ToString()+'};'+$writerCode
+ $quote=[Management.Automation.Language.CodeGeneration]
+ $writerCode='$ErrorActionPreference="Stop";for($i=0;$i -lt 100;$i++){try{$f=[IO.FileStream]::new((Get-HarnessLongPath '''+$quote::EscapeSingleQuotedStringContent($hosts)+'''),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None);$f.Position=$f.Length;$b=[Text.Encoding]::ASCII.GetBytes("SECOND-WRITER");$f.Write($b,0,$b.Length);$f.Dispose();exit 0}catch [IO.IOException]{Start-Sleep -Milliseconds 50}};exit 1'
+ $writerCode='. '''+$quote::EscapeSingleQuotedStringContent((Get-HarnessToolPath (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')))+''';function Get-HarnessLongPath {'+${function:Get-HarnessLongPath}.ToString()+'};'+$writerCode
  $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($writerCode));$script:competingWriter=$null
  Remove-HarnessHostsLine $hosts $line $marker {
   $script:competingWriter=Start-OwnedProcess -FilePath powershell.exe -ArgumentList ('-NoProfile -EncodedCommand '+$encoded) -Purpose competing-hosts-writer

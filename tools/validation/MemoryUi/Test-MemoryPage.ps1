@@ -124,7 +124,8 @@ function LimitedRead([string]$Script){
  [IO.Directory]::CreateDirectory($work)|Out-Null
  try{
   $json=Join-Path $work 'read.json';$who=Join-Path $work 'who.txt'
-  $command="[IO.File]::WriteAllText('"+$who+"',[string]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)+' '+(whoami /groups /fo csv|ConvertFrom-Csv|Where-Object {`$_.'Group Name' -like 'Mandatory Label\*'}).'Group Name');`$text=(& '"+$Script+"' 2>`$null|Out-String);[IO.File]::WriteAllText('"+$json+"',`$text);exit `$LASTEXITCODE"
+  function Quote([string]$Text){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
+  $command="[IO.File]::WriteAllText("+(Quote $who)+",[string]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)+' '+(whoami /groups /fo csv|ConvertFrom-Csv|Where-Object {`$_.'Group Name' -like 'Mandatory Label\*'}).'Group Name');`$text=(& "+(Quote $Script)+" 2>`$null|Out-String);[IO.File]::WriteAllText("+(Quote $json)+",`$text);exit `$LASTEXITCODE"
   $shell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $code=[RooIndustriesMemoryUser]::Run('"'+$shell+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)),$work,240000)
   $parsed=$null;try{$parsed=[IO.File]::ReadAllText($json)|ConvertFrom-Json}catch{}

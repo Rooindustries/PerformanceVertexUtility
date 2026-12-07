@@ -15,7 +15,7 @@ $lockName = $lockFunction.Body.Find({ param($node) $node -is [Management.Automat
 $lockBody = $lockFunction.Body.Extent.Text
 $lockStart = $lockName.Extent.StartOffset - $lockFunction.Body.Extent.StartOffset
 $lockEnd = $lockName.Extent.EndOffset - $lockFunction.Body.Extent.StartOffset
-${function:Enter-TestChangeLock} = [scriptblock]::Create($lockBody.Substring(1, $lockStart - 1) + "'" + $testChangeLock + "'" + $lockBody.Substring($lockEnd, $lockBody.Length - $lockEnd - 1))
+${function:Enter-TestChangeLock} = [scriptblock]::Create($lockBody.Substring(1, $lockStart - 1) + (Format-RooIndustriesScript "'LOCK'" @{ LOCK = $testChangeLock }) + $lockBody.Substring($lockEnd, $lockBody.Length - $lockEnd - 1))
 function Invoke-HarnessWithTestLock {
     Set-Alias Enter-ChangeLock Enter-TestChangeLock
     . $HarnessPath @args
