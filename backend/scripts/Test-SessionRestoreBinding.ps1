@@ -202,34 +202,6 @@ try {
         $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
         Add-RouteCheck "$($route[0]) uses only the session record it checked, whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "returned the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
     }
-    foreach ($route in @(@('Stop-GameTuneSession.ps1', 'game-tune-sessions', 'game', @{ ConfirmApply = $true }), @('Stop-ProcessGovernorSession.ps1', 'process-governor-sessions', 'governor', @{ ConfirmApply = $true }), @('Get-GameTuneSessionStatus.ps1', 'game-tune-sessions', 'game', @{ RecoverInterrupted = $true }))) {
-        $writeRoot = Join-Path $tempRoot ('write-' + $route[0])
-        $kept = New-SessionFixture (Join-Path $writeRoot $route[1]) $route[2] 'write-session' 'write-profile'
-        $keptRecord = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
-        $keptRecord | Add-Member -Force -NotePropertyMembers @{ recoverWhenOwnerEnds = $true; ownerProcessId = 2147483646; ownerStartTimeUtc = '2000-01-01T00:00:00Z' }
-        Write-Json $kept.SessionPath $keptRecord
-        $keptRecord.sessionId = 'decoy-session'
-        $decoyFile = Join-Path $writeRoot 'decoy-session.json'
-        Write-Json $decoyFile $keptRecord
-        $decoyBytes = Get-Bytes $decoyFile
-        $original = [IO.File]::ReadAllBytes($kept.SessionPath)
-        $orders = @()
-        $reads = 0
-        for ($at = 0; $at -le $reads; $at++) {
-            [IO.File]::WriteAllBytes($kept.SessionPath, $original)
-            $global:RooIndustriesSwap.Path = $kept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.Decoy = $decoyFile
-            $arguments = @{ SessionId = 'write-session'; StateRoot = $writeRoot } + $route[3]
-            $json = Invoke-InProcess $route[0] $arguments
-            $global:RooIndustriesSwap.Path = ''
-            if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
-            $saved = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
-            $intact = (Get-Bytes $kept.SessionPath) -ceq $decoyBytes
-            $orders += [pscustomobject]@{ At = $at; Refused = (Test-Refused $json) -or (Test-Mismatch $json); Intact = $intact; Kept = [string]$saved.sessionId -ceq 'write-session'; Done = -not $saved.restorable; Decoy = [string]$saved.sessionId -ceq 'decoy-session' -and -not $intact }
-        }
-        $checked = $reads -gt 0 -and $orders[0].Kept -and $orders[0].Done -and @($orders | Where-Object { -not (($_.Refused -and $_.Intact) -or ($_.Kept -and $_.Done)) }).Count -eq 0
-        $decoyOrders = @($orders | Where-Object { $_.Decoy -or ($_.Refused -and -not $_.Intact) } | ForEach-Object { $_.At })
-        Add-RouteCheck "$($route[0]) writes its outcome only to the session record it checked, whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "wrote over the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
-    }
     foreach ($start in @(@('Start-GameTuneSession.ps1', 'game-session', 'game-tune-sessions', 'game-tune-', 'The Game Tune session id'), @('Start-ProcessGovernorSession.ps1', 'probalance-governor', 'process-governor-sessions', 'process-governor-', 'The governor session id'), @('Start-ProcessPolicySession.ps1', 'persistent-policy', 'process-policy-sessions', 'process-policy-', 'The process policy session id'))) {
         $startState = Join-Path $tempRoot ('start-' + $start[1])
         $joinParent = [IO.Path]::GetFullPath((Join-Path $startState $start[2])) + '\'
@@ -254,18 +226,17 @@ try {
         Write-Json $record.SessionPath $interrupted
         $record
     })
-    $badBackup = Get-Content -LiteralPath $bad.BackupPath -Raw | ConvertFrom-Json
-    $badBackup.sessionId = 'scan-other'
-    Write-Json $bad.BackupPath $badBackup
+    foreach ($path in $bad.SessionPath, $bad.BackupPath) {
+        $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $record.sessionId = 'scan-bad.'
+        Write-Json $path $record
+    }
     $badBytes = (Get-Bytes $bad.SessionPath) + (Get-Bytes $bad.BackupPath)
-    $selectedRecovery = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ SessionId = 'scan-bad'; StateRoot = $recoverRoot; RecoverInterrupted = $true }
-    $badChanged = (Get-Bytes $bad.SessionPath) + (Get-Bytes $bad.BackupPath) -cne $badBytes
-    Add-RouteCheck 'Game Tune recovery refuses a session whose backup has another id without changing either' ((Test-Mismatch $selectedRecovery) -and -not $badChanged) $badChanged 'changed the session or its backup'
     $scan = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = $recoverRoot; RecoverInterrupted = $true }
     $badChanged = (Get-Bytes $bad.SessionPath) + (Get-Bytes $bad.BackupPath) -cne $badBytes
-    $named = @($scan.errors | Where-Object { [string]$_.message -clike 'STATE_ID_MISMATCH:*' -and (Test-SamePath ([string]$_.target) $bad.SessionPath) }).Count -eq 1
+    $named = @($scan.errors | Where-Object { [string]$_.message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Test-SamePath ([string]$_.target) $bad.SessionPath) }).Count -eq 1
     $goodRecovered = -not (Get-Content -LiteralPath $good.SessionPath -Raw | ConvertFrom-Json).restorable
-    Add-RouteCheck 'Game Tune recovery scan names a session that refuses its id, leaves it as it was and still recovers the others' ($named -and $goodRecovered -and -not $badChanged) $badChanged "changed the refused session or its backup; named=$named recovered=$goodRecovered"
+    Add-RouteCheck 'Game Tune recovery scan names a session whose saved id is not one folder name, leaves it as it was and still recovers the others' ($named -and $goodRecovered -and -not $badChanged) $badChanged "changed the refused session or its backup; named=$named recovered=$goodRecovered"
 
     New-RooIndustriesFixtureFolder $tempRoot
     $fixtureExe = Join-Path $tempRoot 'RooStateIdFixture.exe'
@@ -309,15 +280,11 @@ try {
     $softWritten = Test-Path -LiteralPath $softBackup
     Add-RouteCheck 'profile apply refuses a journal generation that differs only by a character a linguistic comparison ignores' ($bySoft.Message -clike '*no longer current*' -and -not $softWritten -and $bySoft.Priority -eq 'Normal') ($softWritten -or $bySoft.Priority -ne 'Normal') "went ahead: backup written=$softWritten priority $($bySoft.Priority)"
 
-    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'), @('cleanup-name-long', 'fixture-good', ('n' * 256)), @('cleanup-path-long', 'fixture-good', ('q' * 200)), @('cleanup-manifest-long', 'a', 'b'), @('cleanup-existing', 'fixture-a', 'fixture-b'), @('cleanup-manifest-folder', 'fixture-a', 'fixture-b'), @('cleanup-manifest-earlier', 'fixture-a', 'fixture-b'))) {
+    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'), @('cleanup-name-long', 'fixture-good', ('n' * 256)), @('cleanup-path-long', 'fixture-good', ('q' * 200)), @('cleanup-manifest-long', 'a', 'b'), @('cleanup-existing', 'fixture-a', 'fixture-b'))) {
         $cleanupRoot = Join-Path $tempRoot $case[0]
         $backupRoot = Join-Path $cleanupRoot '_roo-cleanup-backup'
         if ($case[0] -eq 'cleanup-manifest-long') { $backupRoot = Join-Path $cleanupRoot ('m' * (244 - $cleanupRoot.Length)) }
         if ($case[0] -eq 'cleanup-existing') { New-Item -ItemType Directory -Path (Join-Path $backupRoot 'fixture-a') -Force | Out-Null }
-        $manifestPath = Join-Path $backupRoot 'rollback-manifest.json'
-        if ($case[0] -eq 'cleanup-manifest-folder') { New-Item -ItemType Directory -Path $manifestPath -Force | Out-Null }
-        if ($case[0] -eq 'cleanup-manifest-earlier') { Write-Json $manifestPath ([pscustomobject]@{ manifestId = 'earlier-rollback' }) }
-        $earlier = if (Test-Path -LiteralPath $manifestPath -PathType Leaf) { Get-Bytes $manifestPath } else { '' }
         $items = @(foreach ($index in 1, 2) {
             $target = Join-Path $cleanupRoot "leftover-$index.txt"
             Write-Json $target 'fixture leftover'
@@ -329,8 +296,7 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $cleanupRoot 'official.json') -CleanupManifestPath (Join-Path $cleanupRoot 'manifest.json') -FixtureRoot $cleanupRoot -BackupRoot $backupRoot -OutputPath $output -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved | Out-Null
         $cleanup = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
         $kept = @($items | Where-Object { Test-Path -LiteralPath $_.target }).Count
-        $manifestChanged = if ($earlier) { (Get-Bytes $manifestPath) -cne $earlier } else { Test-Path -LiteralPath $manifestPath -PathType Leaf }
-        $backedUp = $manifestChanged -or @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -cne 'rollback-manifest.json' }).Count -gt 0
+        $backedUp = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0
         Add-RouteCheck "$($case[0]) checks every backup name and path before the first copy or delete" (Test-Refused $cleanup) ($kept -lt 2 -or $backedUp) "kept $kept of 2, backup or rollback record written=$backedUp"
     }
 

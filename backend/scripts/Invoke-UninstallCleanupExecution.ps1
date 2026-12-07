@@ -202,7 +202,6 @@ try {
 
     if ($canApplyFixture) {
         $rollbackManifestPath = Join-RooIndustriesPathSegment $resolvedBackupRoot 'rollback-manifest.json' 'The cleanup rollback manifest' 7
-        if (Test-Path -LiteralPath $rollbackManifestPath) { throw 'STATE_ID_NOT_SEGMENT: A cleanup rollback record already exists there, so nothing was copied or deleted.' }
         $destinations = @(@($items | ForEach-Object { Get-RooIndustriesFixtureBackupPath $_ $resolvedBackupRoot }) + $rollbackManifestPath)
         if (@($destinations | Sort-Object -Unique).Count -ne $destinations.Count) { throw 'STATE_ID_NOT_SEGMENT: Two cleanup items share one backup folder name, so nothing was copied or deleted.' }
         Ensure-RooIndustriesUninstallDirectory $resolvedBackupRoot

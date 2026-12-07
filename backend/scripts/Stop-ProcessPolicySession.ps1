@@ -286,7 +286,8 @@ try {
         logs = @((New-RooIndustriesLog $summary))
     }
 
-    if ($ConfirmApply -and $null -ne $session) {
+    if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
+        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = $false
