@@ -5,7 +5,7 @@ using RooIndustries.Optimizer;
 static class StartRaceChecks
 {
     static readonly string[] Orders = ["before", "read", "lookup", "locked", "removing", "decided", "after"];
-    static readonly string[] Points = ["before", "lookup", "locked", "named", "tasks", "ended", "removing", "after"];
+    static readonly string[] Points = ["before", "lookup", "locked", "named", "tasks", "ended", "removing", "deleting", "after"];
     static readonly (string Name, bool Failed, bool Ended, bool Legacy, bool Late)[] Notes =
         [("", true, true, false, true), (", no ended note", true, false, false, true), (", no note", false, false, false, false), (", failed start without an identity", true, false, true, false)];
 
@@ -81,7 +81,7 @@ static class StartRaceChecks
         }
     }
 
-    static IEnumerable<((string Event, int Point)[] Schedule, bool Inside)> Schedules(bool early, bool inside)
+    static IEnumerable<((string Event, int Point)[] Schedule, string Inside)> Schedules(bool early, bool inside)
     {
         foreach (var events in new[] { new[] { "worker", "cleanup", "retry" }, ["cleanup", "worker", "retry"], ["cleanup", "retry", "worker"] })
             for (var first = 0; first < Points.Length; first++)
@@ -91,14 +91,15 @@ static class StartRaceChecks
                         (string Event, int Point)[] schedule = [(events[0], first), (events[1], second), (events[2], third)];
                         var worker = Array.FindIndex(schedule, item => item.Event == "worker");
                         if (Points[schedule[worker].Point] is not ("after" or "before" or "lookup") || !early && Points[schedule[worker].Point] != "after") continue;
-                        yield return (schedule, false);
-                        if (inside && worker < 2 && schedule[worker + 1].Point == schedule[worker].Point) yield return (schedule, true);
+                        yield return (schedule, "");
+                        if (inside && worker < 2 && schedule[worker + 1].Point == schedule[worker].Point)
+                            foreach (var step in new[] { "checked", "deleting" }) yield return (schedule, step);
                     }
     }
 
-    static void Retry(Action<bool, string> check, string operations, (string Event, int Point)[] schedule, bool inside, (string Name, bool Failed, bool Ended, bool Legacy, bool Late) notes)
+    static void Retry(Action<bool, string> check, string operations, (string Event, int Point)[] schedule, string inside, (string Name, bool Failed, bool Ended, bool Legacy, bool Late) notes)
     {
-        var label = string.Join(", ", schedule.Select(item => item.Event + "@" + Points[item.Point])) + (inside ? ", inside the late worker's check" : "") + notes.Name;
+        var label = string.Join(", ", schedule.Select(item => item.Event + "@" + Points[item.Point])) + (inside == "checked" ? ", inside the late worker's check" : inside == "deleting" ? ", inside the late worker's removal" : "") + notes.Name;
         var root = Path.Combine(operations, "game-session-" + Guid.NewGuid().ToString("N"), "session");
         var task = ProtectedSessions.StartTaskName(root);
         var tasks = new[] { task, BrandCompatibility.LegacyGameTaskPrefix + task[^16..] };
@@ -109,28 +110,50 @@ static class StartRaceChecks
         var (failed, retry) = (notes.Legacy ? null : Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
         string? late = null;
         var (locked, lateAt) = (false, -1);
+        var moving = Task.CompletedTask;
+        using var blocked = new ManualResetEventSlim();
         string Work(string? start)
         {
             for (var until = DateTime.UtcNow.AddSeconds(30); ; Thread.Sleep(10))
                 try { new ProtectedSessions(_ => false).Run(Path.Combine(root, "reviewed-preview.json"), "0", root, request, (_, _) => { }, CancellationToken.None, start: start); return "ran"; }
                 catch (OperationCanceledException) { return "saved"; }
-                catch (InvalidOperationException error) { return "refused: " + error.Message; }
+                catch (InvalidOperationException error)
+                {
+                    if (!File.Exists(journal)) ProtectedSessions.RemoveStartTask(root, start);
+                    return "refused: " + error.Message;
+                }
                 catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && DateTime.UtcNow < until) { }
+        }
+        void Locked(Action action)
+        {
+            FileStream held;
+            for (var until = DateTime.UtcNow.AddSeconds(30); ; Thread.Sleep(10))
+                try { held = new FileStream(Path.Combine(root, "worker.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose); break; }
+                catch (Exception error) when (error is UnauthorizedAccessException or IOException && DateTime.UtcNow < until) { if ((error.HResult & 0xffff) is 32 or 33) blocked.Set(); }
+            blocked.Reset();
+            using (held) action();
+        }
+        void Move(Action action)
+        {
+            moving = moving.ContinueWith(_ => Locked(action), TaskScheduler.Default);
+            SpinWait.SpinUntil(() => moving.IsCompleted || blocked.IsSet, TimeSpan.FromSeconds(10));
         }
         void Do(string name, int point)
         {
-            if (name == "worker") { lateAt = point; late = Work(failed); lateAt = -1; }
+            if (name == "worker") { moving.Wait(); lateAt = point; late = Work(failed); lateAt = -1; moving.Wait(); }
             else if (name == "cleanup")
-            {
-                foreach (var each in tasks) Schtasks("/Delete", "/TN", each, "/F");
-                OperationFiles.Delete<System.Text.Json.JsonElement>(request);
-                OperationFiles.Delete<System.Text.Json.JsonElement>(failure);
-            }
+                Move(() =>
+                {
+                    foreach (var each in tasks) Schtasks("/Delete", "/TN", each, "/F");
+                    OperationFiles.Delete<System.Text.Json.JsonElement>(request);
+                    OperationFiles.Delete<System.Text.Json.JsonElement>(failure);
+                });
             else
-            {
-                foreach (var each in tasks) Schtasks("/Create", "/TN", each, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c rem ?" + retry, "/F");
-                OperationFiles.Write(request, new { schemaVersion = 1, startId = retry });
-            }
+                Move(() =>
+                {
+                    foreach (var each in tasks) Schtasks("/Create", "/TN", each, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c rem ?" + retry, "/F");
+                    OperationFiles.Write(request, new { schemaVersion = 1, startId = retry });
+                });
         }
         var pending = new Queue<(string Event, int Point)>(schedule);
         void Reach(int point) { while (pending.Count > 0 && pending.Peek().Point <= point) { var (name, at) = pending.Dequeue(); Do(name, at); } }
@@ -138,14 +161,16 @@ static class StartRaceChecks
         {
             Directory.CreateDirectory(root);
             OperationFiles.Write(request, new { schemaVersion = 1, startId = failed });
+            check(Schtasks("/Create", "/TN", task, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c rem ?" + failed, "/F") == 0 && Schtasks("/Change", "/TN", task, "/DISABLE") == 0,
+                "The failed start's sign-in task that can no longer run is registered (" + label + ")");
             if (notes.Failed) OperationFiles.Write(failure, new { error = "The game session is managed by a Governor rule.", startId = failed });
             if (notes.Ended) OperationFiles.Write(ended, new { atUtc = DateTime.UtcNow, startId = failed });
             ProtectedSessions.Steps = step =>
             {
                 if (step == "run") { OperationFiles.Write(journal, new { schemaVersion = 1 }); throw new OperationCanceledException(); }
+                if (lateAt >= 0) { if (step == inside) Reach(lateAt); return; }
                 if (step == "locked") locked = true;
-                if (step == "checked" && inside && lateAt >= 0) Reach(lateAt);
-                if (step == "tasks" && !locked) return;
+                if (step is "tasks" or "deleting" && !locked) return;
                 if (Array.IndexOf(Points, step) is > 0 and var point) Reach(point);
             };
             Reach(0);
@@ -153,6 +178,7 @@ static class StartRaceChecks
             try { read = new ProtectedSessions(_ => false).Status(root).HostRunning is true ? "starting" : "ended"; }
             catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { read = "journal"; }
             Reach(Points.Length - 1);
+            moving.Wait();
             var kept = tasks.Select(name => Schtasks("/Query", "/TN", name) == 0).ToArray();
             var stamped = File.Exists(ended) ? OperationFiles.Read<System.Text.Json.JsonElement>(ended).TryGetProperty("startId", out var id) ? id.ToString() : "" : "none";
             var retried = Work(retry);
@@ -166,6 +192,7 @@ static class StartRaceChecks
         }
         finally
         {
+            SpinWait.SpinUntil(() => moving.IsCompleted, TimeSpan.FromSeconds(40));
             ProtectedSessions.Steps = null;
             foreach (var name in tasks) if (Schtasks("/Query", "/TN", name) == 0) Schtasks("/Delete", "/TN", name, "/F");
         }
