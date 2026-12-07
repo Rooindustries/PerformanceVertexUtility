@@ -12,10 +12,8 @@ $ProgressPreference='SilentlyContinue'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if($Action -eq 'Save' -and -not $ConfirmApply){throw 'Confirm the new cleanup exclusion list before saving it.'}
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
-$launch=Get-RooIndustriesHostLaunch (Join-Path $root 'backend\bin\optimizer') $DotNetPath
+$launch=Get-RooIndustriesHostLaunch (Join-Path $root 'backend\bin\optimizer') $DotNetPath 'Build the cleanup host with backend\scripts\Build-OptimizerHost.ps1 before using exclusions.'
 $DotNetPath=$launch.path;$hostArgs=$launch.arguments
-$hostDll=Join-Path $root 'backend\bin\optimizer\Optimizer.Host.dll'
-if(-not(Test-Path $hostDll)){throw 'Build the cleanup host with backend\scripts\Build-OptimizerHost.ps1 before using exclusions.'}
 $request=@{schemaVersion=1;repoRoot=$root}
 $coreAction='cleanup-exclusions-'+$Action.ToLowerInvariant()
 if($Action -eq 'Save'){

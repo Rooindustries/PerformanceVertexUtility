@@ -213,22 +213,26 @@ public sealed partial class OptimizerService
         using var change = confirmed ? DataGeneration.BeginChange() : null;
         var root = _locator.RepoRoot ?? throw new InvalidOperationException(AppLog.MissingFiles);
         var host = Path.Combine(root, "backend", "bin", "optimizer", "Optimizer.Host.dll");
-        if (!File.Exists(host))
+        var hostDirectory = Path.GetDirectoryName(host)!;
+        var bundled = RooIndustries.Optimizer.RuntimeEnvironment.Release;
+        string? dotnet = null;
+        if (bundled)
+        {
+            dotnet = Path.Combine(hostDirectory, "Optimizer.Host.exe");
+            try { RooIndustries.Optimizer.RuntimeEnvironment.AssertBundled(dotnet); }
+            catch (Exception error) when (error is FileNotFoundException or InvalidDataException) { AppLog.Write("helper", error.Message); throw; }
+        }
+        else if (!File.Exists(host))
         {
             AppLog.Write("helper", "Missing " + host);
             throw new FileNotFoundException(AppLog.MissingFiles, host);
         }
-        var dotnet = RooIndustries.Optimizer.RuntimeEnvironment.Release ? null : RooIndustries.Optimizer.BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_DOTNET_EXE");
-        var hostDirectory = Path.GetDirectoryName(host)!;
-        var bundled = string.IsNullOrWhiteSpace(dotnet) && File.Exists(Path.Combine(hostDirectory, "hostpolicy.dll"));
-        if (bundled) dotnet = Path.Combine(hostDirectory, "Optimizer.Host.exe");
+        else dotnet = RooIndustries.Optimizer.BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_DOTNET_EXE");
+        if (!bundled && string.IsNullOrWhiteSpace(dotnet) && File.Exists(Path.Combine(hostDirectory, "hostpolicy.dll"))) { bundled = true; dotnet = Path.Combine(hostDirectory, "Optimizer.Host.exe"); }
+        else if (!bundled && dotnet is { } name && !string.IsNullOrWhiteSpace(name) && name.IndexOfAny(['\\', '/', ':']) < 0)
+            dotnet = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).Select(folder => Path.Combine(folder, name)).FirstOrDefault(File.Exists) ?? name;
         else if (string.IsNullOrWhiteSpace(dotnet))
         {
-            if (RooIndustries.Optimizer.RuntimeEnvironment.Release)
-            {
-                AppLog.Write("helper", "Missing " + Path.Combine(hostDirectory, "hostpolicy.dll"));
-                throw new FileNotFoundException(AppLog.MissingFiles, host);
-            }
             var userRuntime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "dotnet.exe");
             dotnet = File.Exists(userRuntime) ? userRuntime : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "dotnet.exe");
         }

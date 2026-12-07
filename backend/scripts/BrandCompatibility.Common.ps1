@@ -261,20 +261,39 @@ function Get-RooIndustriesDevelopmentDotNet {
     if(Test-Path -LiteralPath $candidate){return $candidate}
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
 }
-function Get-RooIndustriesHostLaunch([string]$HostDirectory,[string]$DotNetPath) {
-    if($script:RooIndustriesRelease){
-        $HostDirectory=[IO.Path]::GetFullPath((Join-Path $script:RooIndustriesScriptsRoot '..\bin\optimizer'))
-        foreach($name in @('Optimizer.Host.exe','Optimizer.Host.dll','hostpolicy.dll','Optimizer.Host.runtimeconfig.json')){
-            if(-not (Test-Path -LiteralPath (Join-Path $HostDirectory $name) -PathType Leaf)){throw ('App files are missing or damaged: '+$name+' is missing. Install the app again.')}
-        }
-        $options=$null
-        try {$options=(Get-Content -LiteralPath (Join-Path $HostDirectory 'Optimizer.Host.runtimeconfig.json') -Raw -ErrorAction Stop|ConvertFrom-Json).runtimeOptions} catch {}
-        if(-not $options -or -not $options.includedFrameworks -or $options.framework -or $options.frameworks){throw 'App files are missing or damaged: Optimizer.Host.runtimeconfig.json does not match the installed app. Install the app again.'}
-        return [pscustomobject]@{directory=$HostDirectory;path=(Join-Path $HostDirectory 'Optimizer.Host.exe');arguments=@()}
+function Test-RooIndustriesDevelopment {
+    return $script:RooIndustriesRelease -is [bool] -and -not $script:RooIndustriesRelease -and (Test-Path -LiteralPath (Join-Path $script:RooIndustriesScriptsRoot '..\native\Optimizer.Core\Optimizer.Core.csproj') -PathType Leaf)
+}
+function Get-RooIndustriesInstallRoot {
+    if($script:RooIndustriesRelease -isnot [bool] -or -not $script:RooIndustriesRelease){throw 'App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.'}
+    return [IO.Path]::GetFullPath((Join-Path $script:RooIndustriesScriptsRoot '..\..')).TrimEnd('\')
+}
+function Assert-RooIndustriesBundledProgram([string]$Executable) {
+    $directory=Split-Path $Executable -Parent
+    $name=[IO.Path]::GetFileNameWithoutExtension($Executable)
+    foreach($file in @(($name+'.exe'),($name+'.dll'),($name+'.runtimeconfig.json'),'Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){
+        if(-not (Test-Path -LiteralPath (Join-Path $directory $file) -PathType Leaf)){throw ('App files are missing or damaged: '+$file+' is missing. Install the app again.')}
     }
+    $options=$null
+    try {$options=(Get-Content -LiteralPath (Join-Path $directory ($name+'.runtimeconfig.json')) -Raw -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop).runtimeOptions} catch {}
+    $keys=@(if($options -is [pscustomobject]){$options.PSObject.Properties.Name})
+    $included=@(if($keys -contains 'includedFrameworks' -and $options.includedFrameworks -is [array]){$options.includedFrameworks})
+    $valid=@($included|Where-Object {$_ -is [pscustomobject] -and $_.name -is [string] -and $_.name -and $_.version -is [string] -and $_.version})
+    if($keys -contains 'framework' -or $keys -contains 'frameworks' -or $included.Count -eq 0 -or $valid.Count -ne $included.Count -or -not @($valid|Where-Object {$_.name -ceq 'Microsoft.NETCore.App'}).Count){throw ('App files are missing or damaged: '+$name+'.runtimeconfig.json does not match the installed app. Install the app again.')}
+}
+function Get-RooIndustriesHostLaunch([string]$HostDirectory,[string]$DotNetPath,[string]$BuildMessage) {
+    if(-not (Test-RooIndustriesDevelopment)){
+        $executable=Join-Path (Get-RooIndustriesInstallRoot) 'backend\bin\optimizer\Optimizer.Host.exe'
+        Assert-RooIndustriesBundledProgram $executable
+        return [pscustomobject]@{directory=(Split-Path $executable -Parent);path=$executable;arguments=@()}
+    }
+    $HostDirectory=[IO.Path]::GetFullPath($HostDirectory)
+    $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
+    if(-not (Test-Path -LiteralPath $hostDll)){throw $BuildMessage}
+    if($DotNetPath -and $DotNetPath -notmatch '[\\/:]'){$DotNetPath=(Get-Command $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source}
     if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path $HostDirectory 'hostpolicy.dll'))){return [pscustomobject]@{directory=$HostDirectory;path=(Join-Path $HostDirectory 'Optimizer.Host.exe');arguments=@()}}
     if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $HostDirectory}
-    [pscustomobject]@{directory=$HostDirectory;path=$DotNetPath;arguments=@(Join-Path $HostDirectory 'Optimizer.Host.dll')}
+    [pscustomobject]@{directory=$HostDirectory;path=[IO.Path]::GetFullPath($DotNetPath);arguments=@($hostDll)}
 }
 
 function Stop-RooIndustriesProcess([int]$ProcessId,$Created,[long]$Precision,[string]$Image,[int]$TimeoutMilliseconds) {

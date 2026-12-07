@@ -16,6 +16,7 @@ $powershell=Join-Path $PSHOME 'powershell.exe'
 $full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
+$script:GovernorDevelopment=$false
 $localAppData=''
 $nativeSystem=Join-Path (Split-Path $system -Parent) 'System32'
 $env:SystemRoot=Split-Path $nativeSystem -Parent
@@ -179,13 +180,18 @@ function Get-GovernorArguments([string]$Text){
     return $parts
 }
 
-function Test-GovernorDotNet([string]$Executable,[string]$HostDirectory){
+function Test-GovernorDotNet([string]$Executable){
     if((Split-Path $Executable -Leaf) -ine 'dotnet.exe' -or (Resolve-PathText $Executable) -ine $Executable){return $false}
     try {
         $file=Get-Item -LiteralPath $Executable -ErrorAction Stop
         if($file.PSIsContainer -or $file.VersionInfo.OriginalFilename -notin @('dotnet.exe','.NET Host','.NET Core Host')){return $false}
         $signature=Get-AuthenticodeSignature -LiteralPath $Executable -ErrorAction Stop
-        if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)'){return $false}
+        return $signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '(?:^|,\s*)O=Microsoft Corporation(?:,|$)'
+    } catch {return $false}
+}
+
+function Test-GovernorFramework([string]$HostDirectory){
+    try {
         $options=(Get-Content -LiteralPath (Join-Path $HostDirectory 'Optimizer.Host.runtimeconfig.json') -Raw -ErrorAction Stop|ConvertFrom-Json).runtimeOptions
         return @(@($options.framework)+@($options.frameworks)|Where-Object {$_.name -eq 'Microsoft.NETCore.App' -and $_.version -is [string] -and $_.version}).Count -gt 0
     } catch {return $false}
@@ -195,7 +201,10 @@ function Test-GovernorPayload($Parts,[string]$Root){
     $hostDirectory=$appRootPath+'\backend\bin\optimizer'
     $request=$Root+'\worker-request.json'
     if($Parts.Count -eq 3){return $Parts[0] -ieq ($hostDirectory+'\Optimizer.Host.exe') -and $Parts[1] -ceq 'policy-run' -and $Parts[2] -ieq $request}
-    if($Parts.Count -eq 4 -and $script:RooIndustriesRelease -eq $false -and $Parts[1] -ieq ($hostDirectory+'\Optimizer.Host.dll') -and $Parts[2] -ceq 'policy-run' -and $Parts[3] -ieq $request){return Test-GovernorDotNet $Parts[0] $hostDirectory}
+    if($Parts.Count -eq 4 -and $Parts[1] -ieq ($hostDirectory+'\Optimizer.Host.dll') -and $Parts[2] -ceq 'policy-run' -and $Parts[3] -ieq $request -and (Test-GovernorDotNet $Parts[0])){
+        if($script:GovernorDevelopment -and (Test-GovernorFramework $hostDirectory)){return $true}
+        return 'legacy'
+    }
     return $false
 }
 
@@ -318,7 +327,8 @@ function Get-GovernorTasks {
                 $hasRules=@(Get-ChildItem -LiteralPath (Join-Path $root 'rules') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
                 $enabled=$enabled -or (-not $paused -and $hasRules)
             }
-            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem)}
+            $legacy=-not $problem -and 'legacy' -ceq (Test-GovernorAction $task $root)
+            @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem);legacy=$legacy}
         } catch {Write-Log ('Ignoring a task that could not be read: '+$task.taskName+' ('+$_.Exception.Message+')')}
     }
 }
@@ -337,7 +347,7 @@ function Register-Watchdog($Tasks){
         $actions+='<Exec><Command>'+(ConvertTo-XmlText $powershell)+'</Command><Arguments>'+(ConvertTo-XmlText ('-NoProfile -NonInteractive -Command "'+$wait+'"'))+'</Arguments></Exec>'
         $triggers+='<TimeTrigger><StartBoundary>'+[DateTime]::Now.AddMinutes(2).ToString('s')+'</StartBoundary><Enabled>true</Enabled></TimeTrigger>'
     } else {Write-Log 'The setup process could not be identified, so setup recovery waits for the next restart'}
-    foreach($task in @($Tasks|Where-Object {$_.enabled})){$actions+='<Exec><Command>'+(ConvertTo-XmlText $schtasks)+'</Command><Arguments>'+(ConvertTo-XmlText ('/Change /TN "'+$task.taskPath+$task.taskName+'" /ENABLE'))+'</Arguments></Exec>'}
+    foreach($task in @($Tasks|Where-Object {$_.enabled -and -not $_.legacy})){$actions+='<Exec><Command>'+(ConvertTo-XmlText $schtasks)+'</Command><Arguments>'+(ConvertTo-XmlText ('/Change /TN "'+$task.taskPath+$task.taskName+'" /ENABLE'))+'</Arguments></Exec>'}
     $actions+='<Exec><Command>'+(ConvertTo-XmlText $schtasks)+'</Command><Arguments>'+(ConvertTo-XmlText ('/Delete /TN "\'+$watchdog+'" /F'))+'</Arguments></Exec>'
     $definition='<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo><Description>Roo Industries Governor setup recovery</Description></RegistrationInfo><Triggers>'+$triggers+'</Triggers><Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT3H</ExecutionTimeLimit><Enabled>true</Enabled></Settings><Actions Context="Author">'+$actions+'</Actions></Task>'
     $file=Join-Path (Split-Path $StatePath -Parent) 'governor-recovery.xml'
@@ -346,7 +356,7 @@ function Register-Watchdog($Tasks){
     $code=$script:SchtasksExit
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     if($code -ne 0){Write-Log ('Task Scheduler could not register setup recovery (exit '+$code+')');return $false}
-    Write-Log ('Registered setup recovery for '+@($Tasks|Where-Object {$_.enabled}).Count+' governor tasks')
+    Write-Log ('Registered setup recovery for '+@($Tasks|Where-Object {$_.enabled -and -not $_.legacy}).Count+' governor tasks')
     return $true
 }
 
@@ -368,11 +378,13 @@ $me=(Get-CurrentUser).sid
 $script:RooIndustriesInstallRoot=$appRootPath
 if($full){
     $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
-    if(Test-Path -LiteralPath $common -PathType Leaf){. $common;$script:SetupCommonLoaded=$true;$localAppData=Get-RooIndustriesLocalAppData}else{$script:SchedulerOnly=$true;$localAppData=Get-UserLocalFolder $me;if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}}
+    if(Test-Path -LiteralPath $common -PathType Leaf){. $common;$script:SetupCommonLoaded=$true;$script:GovernorDevelopment=Test-RooIndustriesDevelopment;$localAppData=Get-RooIndustriesLocalAppData}else{$script:SchedulerOnly=$true;$localAppData=Get-UserLocalFolder $me;if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}}
 }else{
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
 }
+$ownRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')).TrimEnd('\')
+if(-not $script:GovernorDevelopment -and (Split-Path $PSScriptRoot -Leaf) -ieq 'scripts' -and (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) -ieq 'backend' -and $appRootPath -ine $ownRoot){throw ('The installed setup script only works on its own app folder: '+$ownRoot)}
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
 if($full){try {$visible=@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue)} catch {$visible=$null}}
@@ -398,6 +410,10 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
         if($StatePath -and (Test-Path -LiteralPath $StatePath)){$saved=@((Read-SetupJson $StatePath))}
         $failures=0;$resumed=0
         foreach($task in $tasks){
+            if($task.legacy){
+                Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /DISABLE|Out-Null
+                Write-Log ('Left governor task '+$task.taskName+' disabled because it starts an external .NET runtime; saving the rules in the app sets it up again');continue
+            }
             $recorded=@($saved|Where-Object {$null -ne $_ -and $_.taskName -eq $task.taskName -and $_.taskPath -eq $task.taskPath -and $_.userSid -eq $task.userSid -and [string]$_.policyRoot -ieq $task.policyRoot})
             if(-not ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))){Write-Log ('Left governor task '+$task.taskName+' disabled because its rules are paused or missing');continue}
             $resumed++
@@ -431,6 +447,7 @@ function Save-Records($Records){
 }
 
 function Start-HostProcess([string]$HostAction,[string]$Json,[string]$Path){
+    if(-not $script:GovernorDevelopment){Assert-RooIndustriesBundledProgram $hostExe}
     $ErrorActionPreference='Continue'
     $output=if($Path){@(& $hostExe $HostAction $Path 2>&1)}else{@($Json|& $hostExe $HostAction '-' 2>&1)}
     $code=$global:LASTEXITCODE
@@ -600,6 +617,7 @@ function Register-OtherGovernor($Record){
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
+    if(-not (Test-RooIndustriesDevelopment)){Assert-RooIndustriesBundledProgram $hostExe}
     $execute=New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',$request) (Split-Path $hostExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $Record.userSid -LogonType Interactive -RunLevel Highest
     $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 6
@@ -645,8 +663,13 @@ switch($Action){
                 $match=@($live|Where-Object {$_.taskName -eq $item.taskName -and $_.taskPath -eq $item.taskPath -and $_.userSid -eq $item.userSid -and $_.policyRoot -ieq [string]$item.policyRoot})
                 if($match.Count -ne 1){Write-Log ('Ignoring a setup record that does not match a trusted governor task: '+$item.taskName);continue}
                 $item|Add-Member -NotePropertyName description -NotePropertyValue $match[0].description -Force
+                $item|Add-Member -NotePropertyName legacy -NotePropertyValue $match[0].legacy -Force
                 $records.Add($item)
             }
+        }
+        foreach($task in @($live|Where-Object {$_.legacy -and -not $_.disabled})){
+            Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null
+            Write-Log ('Disabled governor task '+$task.taskName+' because it starts an external .NET runtime; it is set up again with the installed helper')
         }
         $failures=0
         try {
@@ -672,19 +695,19 @@ switch($Action){
                     } elseif($record.wasRunning){
                         & $workerScript -Action Start -PolicyRoot $record.policyRoot -ConfirmApply|Out-Null
                         Write-Log ('Earlier governor restarted for '+$record.policyRoot)
-                    } elseif($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)) {
+                    } elseif($record.enabled -and -not $record.legacy -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)) {
                         Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
                     }
                 } elseif($record.taskName -and (Test-Path -LiteralPath $hostExe) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")){
                     Register-OtherGovernor $record
-                } elseif($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){
+                } elseif($record.enabled -and -not $record.legacy -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){
                     Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
                     Write-Log ('Re-enabled the governor task of another Windows user '+$record.userSid)
                 }
             } catch {
                 $failures++
                 Write-Log ('Could not resume the governor for Windows user '+$record.userSid+' at '+$record.policyRoot+': '+$_.Exception.Message)
-                if($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null}
+                if($record.enabled -and -not $record.legacy -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null}
             }
         }
         if(Test-Path -LiteralPath $hostExe){

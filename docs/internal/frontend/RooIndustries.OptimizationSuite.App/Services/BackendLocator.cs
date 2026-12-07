@@ -37,6 +37,7 @@ public sealed class BackendLocator
 
     private static string? ResolveRepoRoot()
     {
+        if (RooIndustries.Optimizer.RuntimeEnvironment.Release) return Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
         var overrideRoot = RooIndustries.Optimizer.BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_BACKEND_ROOT");
         if (!string.IsNullOrWhiteSpace(overrideRoot) && IsRepoRoot(overrideRoot))
         {

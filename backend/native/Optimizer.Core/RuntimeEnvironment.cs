@@ -54,10 +54,43 @@ public static class RuntimeEnvironment
     ];
 
 #if ROO_INDUSTRIES_RELEASE
-    public static readonly bool Release = true;
+    private static readonly bool ReleaseBuild = true;
 #else
-    public static readonly bool Release = false;
+    private static readonly bool ReleaseBuild = false;
 #endif
+    public static readonly bool Release = ReleaseBuild || !SourceCheckout();
+
+    private static bool SourceCheckout()
+    {
+        var source = typeof(RuntimeEnvironment).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false).Cast<System.Reflection.AssemblyMetadataAttribute>().FirstOrDefault(item => item.Key == "RooIndustriesSource")?.Value;
+        if (string.IsNullOrEmpty(source) || !File.Exists(Path.Combine(source, "backend", "native", "Optimizer.Core", "Optimizer.Core.csproj"))) return false;
+        return Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static void AssertBundled(string executable)
+    {
+        var directory = Path.GetDirectoryName(executable)!;
+        var name = Path.GetFileNameWithoutExtension(executable);
+        foreach (var file in new[] { name + ".exe", name + ".dll", name + ".runtimeconfig.json", "Optimizer.Core.dll", "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll" })
+            if (!File.Exists(Path.Combine(directory, file))) throw new FileNotFoundException("App files are missing or damaged: " + file + " is missing. Install the app again.", Path.Combine(directory, file));
+        var config = Path.Combine(directory, name + ".runtimeconfig.json");
+        if (!BundledRuntime(config)) throw new InvalidDataException("App files are missing or damaged: " + Path.GetFileName(config) + " does not match the installed app. Install the app again.");
+        if (!ReleaseBuild) throw new InvalidDataException("App files are missing or damaged: Optimizer.Core.dll does not match the installed app. Install the app again.");
+    }
+
+    private static bool BundledRuntime(string config)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(config));
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object || !document.RootElement.TryGetProperty("runtimeOptions", out var options) || options.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+            if (options.TryGetProperty("framework", out _) || options.TryGetProperty("frameworks", out _) || !options.TryGetProperty("includedFrameworks", out var included) || included.ValueKind != System.Text.Json.JsonValueKind.Array || included.GetArrayLength() == 0) return false;
+            static bool Text(System.Text.Json.JsonElement item, string key) => item.TryGetProperty(key, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrEmpty(value.GetString());
+            if (included.EnumerateArray().Any(item => item.ValueKind != System.Text.Json.JsonValueKind.Object || !Text(item, "name") || !Text(item, "version"))) return false;
+            return included.EnumerateArray().Any(item => item.GetProperty("name").GetString() == "Microsoft.NETCore.App");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return false; }
+    }
 
     public static (string Executable, string? Assembly) SelfLaunch()
     {
@@ -66,8 +99,7 @@ public static class RuntimeEnvironment
         if (Release)
         {
             var executable = Path.ChangeExtension(assembly, ".exe");
-            foreach (var file in new[] { executable, Path.Combine(Path.GetDirectoryName(assembly)!, "hostpolicy.dll") })
-                if (!File.Exists(file)) throw new FileNotFoundException("App files are missing or damaged: " + Path.GetFileName(file) + " is missing. Install the app again.", file);
+            AssertBundled(executable);
             return (executable, null);
         }
         var process = Environment.ProcessPath ?? throw new InvalidDataException("The helper executable is unavailable.");

@@ -6,6 +6,7 @@ using RooIndustries.Optimizer;
 
 try
 {
+    if (RuntimeEnvironment.Release) RuntimeEnvironment.SelfLaunch();
 #if GOVERNOR_TEST_HOOKS
     if (args is ["--timer-worker" or "--timer-autostart", var timerPath] && TestStorage.DataTree is not null) TestStorage.UnlinkedTree(timerPath);
 #endif

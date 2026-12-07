@@ -6,6 +6,7 @@ using RooIndustries.Optimizer;
 string? root = null;
 try
 {
+    if (RuntimeEnvironment.Release) RuntimeEnvironment.SelfLaunch();
     RuntimeEnvironment.RequireClean();
     RuntimeEnvironment.Establish();
     if (args.Length != 2 || args[0] is not ("run" or "watch")) throw new ArgumentException("Provide run/watch and a request file.");

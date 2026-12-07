@@ -103,6 +103,14 @@ function Test-ForbiddenReleaseScript([string]$RelativePath) {
 $script:DevelopmentScriptsLine = '$script:RooIndustriesRelease=$false'
 $script:ReleaseScriptsLine = '$script:RooIndustriesRelease=$true'
 
+function Test-ReleaseMarked([string]$Path) {
+    $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$errors)
+    if ($errors.Count) { return $false }
+    $assignments = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -ieq 'script:RooIndustriesRelease' }, $true))
+    return $assignments.Count -eq 1 -and $assignments[0].Parent.Parent -eq $ast -and $assignments[0].Operator -eq 'Equals' -and $assignments[0].Right.Extent.Text -ceq '$true'
+}
+
 function Copy-ReleaseScripts([string]$RepoRoot, [string]$Stage) {
     $source = Join-Path $RepoRoot 'backend\scripts'
     $target = Join-Path $Stage 'backend\scripts'
@@ -174,7 +182,8 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
     $listed = @(Get-ReleaseScriptNames $RepoRoot)
     foreach ($name in $staged) { if ($listed -notcontains $name) { throw "The release stage contains $name, which shipped-scripts.txt does not list." } }
     foreach ($name in $listed) { if ($staged -notcontains $name) { throw "The release stage is missing $name, which shipped-scripts.txt lists." } }
-    if (-not [IO.File]::ReadAllText((Get-ReleaseToolPath (Join-Path $scripts 'BrandCompatibility.Common.ps1'))).Contains($script:ReleaseScriptsLine)) { throw 'The release stage scripts are not marked as a release build.' }
+    if (-not (Test-ReleaseMarked (Get-ReleaseToolPath (Join-Path $scripts 'BrandCompatibility.Common.ps1')))) { throw 'The release stage scripts are not marked as a release build.' }
+    if (Test-Path -LiteralPath (Get-ReleaseToolPath (Join-Path $Stage 'backend\native\Optimizer.Core\Optimizer.Core.csproj'))) { throw 'The release stage contains the source checkout marker Optimizer.Core.csproj.' }
     $calls = Get-ReleaseScriptCalls $RepoRoot $Stage
     foreach ($name in ($calls.Keys | Sort-Object)) { if ($staged -notcontains $name) { throw "The product calls $name (see $($calls[$name])), but the release stage does not contain it." } }
 }

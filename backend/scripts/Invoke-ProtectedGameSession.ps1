@@ -9,11 +9,8 @@ $dotNetOverride=$DotNetPath
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
-$hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
-if(-not(Test-Path -LiteralPath $hostDll)){throw 'Build-OptimizerHost.ps1 must build the native session helper first.'}
-$launch=Get-RooIndustriesHostLaunch $HostDirectory $DotNetPath
+$launch=Get-RooIndustriesHostLaunch $HostDirectory $DotNetPath 'Build-OptimizerHost.ps1 must build the native session helper first.'
 $HostDirectory=$launch.directory;$DotNetPath=$launch.path;$hostArgs=$launch.arguments
-$DotNetPath=[IO.Path]::GetFullPath($DotNetPath)
 if($Action -notin @('Preview','Status') -and -not $ConfirmApply){throw 'Review the protected-session operation before using -ConfirmApply.'}
 function Test-Restored($Worker){return $Worker -and $Worker.restored -eq $true}
 # A worker removes its own task after a start that ended, so a task that is already gone counts as removed.
@@ -95,6 +92,7 @@ if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
     $start=Get-SavedSettingsStart ([IO.Path]::GetFullPath($OperationsRoot).TrimEnd('\','/'))
     $existing=Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue
     if($Action -eq 'WatchAtSignIn'){
+        if(-not (Test-RooIndustriesDevelopment)){$AppPath=Join-Path (Get-RooIndustriesInstallRoot) 'app\RooIndustries.OptimizationSuite.App.exe';Assert-RooIndustriesBundledProgram $AppPath}
         if(-not $AppPath){throw 'Provide the app program that starts at sign-in.'}
         $AppPath=[IO.Path]::GetFullPath($AppPath)
         if(-not(Test-Path -LiteralPath $AppPath -PathType Leaf) -or [IO.Path]::GetExtension($AppPath) -ne '.exe'){throw 'App files are missing or damaged. Install the app again.'}
@@ -193,6 +191,7 @@ if($Action -eq 'Start'){
     if(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json')){throw 'This session already has recovery state. Stop/recover it, then create a new preview and session directory.'}
     $workerExe=Join-Path $HostDirectory 'session\RooIndustries.SessionHost.exe'
     if(-not(Test-Path -LiteralPath $workerExe)){throw 'The app''s background session program is missing, so nothing was changed. Reinstall the app, then try again.'}
+    if(-not (Test-RooIndustriesDevelopment)){Assert-RooIndustriesBundledProgram $workerExe}
     $requestPath=Join-Path $SessionRoot 'worker-request.json'
     $execute=New-RooIndustriesElevatedTaskAction $workerExe @('run',$requestPath) (Split-Path $workerExe -Parent)
     $principal=New-ScheduledTaskPrincipal -UserId $owner -LogonType Interactive -RunLevel Highest

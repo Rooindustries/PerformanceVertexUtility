@@ -35,6 +35,10 @@ try {
     Assert ($marked.Contains($script:ReleaseScriptsLine) -and -not $marked.Contains($script:DevelopmentScriptsLine)) 'The staged shared script is marked as a release build'
     [IO.File]::WriteAllText($common, $marked.Replace($script:ReleaseScriptsLine, $script:DevelopmentScriptsLine))
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'not marked as a release build') 'The build refuses a stage whose scripts are not marked as a release build' } finally { [IO.File]::WriteAllText($common, $marked) }
+    [IO.File]::WriteAllText($common, $marked + "`nfunction Reset-Mark { `$script:RooIndustriesRelease=`$false }`n# `$script:RooIndustriesRelease=`$true`n")
+    try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'not marked as a release build') 'The build refuses a stage whose release mark is assigned again' } finally { [IO.File]::WriteAllText($common, $marked) }
+    [IO.File]::WriteAllText($common, $marked.Replace($script:ReleaseScriptsLine, '# ' + $script:ReleaseScriptsLine))
+    try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'not marked as a release build') 'The build refuses a stage whose release mark is only text' } finally { [IO.File]::WriteAllText($common, $marked) }
     $listed = @(Get-ReleaseScriptNames $repoRoot)
     $staged = @(Get-ChildItem -LiteralPath (Join-Path $stage 'backend\scripts') -File -Recurse | ForEach-Object { $_.Name })
     Assert ($staged.Count -eq $listed.Count -and $staged.Count -gt 50) ('The release stage holds exactly the ' + $staged.Count + ' listed scripts')

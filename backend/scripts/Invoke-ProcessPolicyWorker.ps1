@@ -21,10 +21,8 @@ finally {$hash.Dispose()}
 $taskName='RooIndustriesOptimizationSuite.ProcessRules.'+$suffix
 $description='Roo Industries process rules | '+$owner.userSid+' | '+$PolicyRoot
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
-if(-not(Test-Path -LiteralPath (Join-Path $HostDirectory 'Optimizer.Host.dll'))){throw 'Build the policy worker with Build-OptimizerHost.ps1 before starting saved rules.'}
-$launch=Get-RooIndustriesHostLaunch $HostDirectory $DotNetPath
+$launch=Get-RooIndustriesHostLaunch $HostDirectory $DotNetPath 'Build the policy worker with Build-OptimizerHost.ps1 before starting saved rules.'
 $HostDirectory=$launch.directory;$DotNetPath=$launch.path;$hostArgs=$launch.arguments
-$DotNetPath=[IO.Path]::GetFullPath($DotNetPath)
 $requestPath=Join-Path $PolicyRoot 'worker-request.json'
 $task=Find-RooIndustriesCompatibleTask $taskName ($script:RooIndustriesLegacyIdentity.policyTask+$suffix) $description ($script:RooIndustriesLegacyIdentity.policyDescription+$owner.userSid+' | '+$PolicyRoot)
 if($task){$taskName=$task.TaskName;$description=$task.Description}
