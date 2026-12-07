@@ -217,11 +217,10 @@ public static class GovernorLog
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             using var active = Open(path, out var activeError);
-            (FileStream?, long, Exception?) activeAtSnapshot;
+            var activeAtSnapshot = Sample(active, activeError);
             using (var earlier = Open(path + ".1", out var earlierError))
             {
                 if (!Same(path, active, activeError) || !Same(path + ".1", earlier, earlierError)) continue;
-                activeAtSnapshot = Sample(active, activeError);
                 logs.Add(Tail(name + ".1", Sample(earlier, earlierError), room));
             }
             logs.Add(Tail(name, activeAtSnapshot, room));
