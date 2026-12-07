@@ -191,6 +191,15 @@ public static class RuntimeEnvironment
         return directory.Name.Equals("app", StringComparison.OrdinalIgnoreCase) ? directory.Parent!.FullName : directory.FullName;
     }
 
+    public static string OwnRoot(string requested)
+    {
+        if (!Release) return requested;
+        var own = InstallFolder();
+        if (!string.Equals(PolicyRootSecurity.CanonicalPath(requested), PolicyRootSecurity.CanonicalPath(own), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The request names a folder other than this helper's installation folder.");
+        return own;
+    }
+
     public static string OwnershipReviewExecutable()
     {
         var root = InstallFolder();

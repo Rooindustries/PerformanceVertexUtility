@@ -113,24 +113,34 @@ if($Scenario -eq 'RequestFiles'){
     }
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
-        $releaseHost=Join-Path $caseRoot 'release-host'
+        $install=Join-Path $caseRoot 'install'
+        $releaseHost=Join-Path $install 'backend\bin\optimizer'
         $build=Join-Path $caseRoot 'build'
         Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true')
         $dll=Join-Path $releaseHost 'Optimizer.Host.dll'
         $applyActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore','cleanup-exclusions-save','rule-save','policy-stop','tweak-preview','tweak-catalog')
-        $bareRepo=Join-Path $caseRoot 'bare-repo'
-        [IO.Directory]::CreateDirectory((Join-Path $bareRepo 'backend\profiles'))|Out-Null
-        $profiles=Join-Path $repoRoot 'backend\profiles\protected-processes.json'
-        Copy-Item -LiteralPath $profiles -Destination (Join-Path $bareRepo 'backend\profiles')
+        [IO.Directory]::CreateDirectory((Join-Path $install 'backend\profiles'))|Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'backend\profiles\protected-processes.json') -Destination (Join-Path $install 'backend\profiles')
+        $otherRoot='The request names a folder other than this helper''s installation folder.'
+        $other=Join-Path $caseRoot 'other'
+        [IO.Directory]::CreateDirectory((Join-Path $other 'backend\profiles'))|Out-Null
+        [IO.Directory]::CreateDirectory((Join-Path $other 'backend\scripts'))|Out-Null
+        [IO.File]::WriteAllText((Join-Path $other 'backend\profiles\protected-processes.json'),'{"protectedProcesses":[]}')
+        $ran=Join-Path $other 'backend\scripts\ran.txt'
+        [IO.File]::WriteAllText((Join-Path $other 'backend\scripts\Get-CleanupAuthority.ps1'),"[IO.File]::WriteAllText((Join-Path `$PSScriptRoot 'ran.txt'),'ran')`r`n'{}'`r`n")
+        $catalogRoute=Invoke-HostRaw $dll 'process-status' '-' (@{schemaVersion=1;repoRoot=$other;processId=$PID}|ConvertTo-Json -Compress)
+        Assert ($catalogRoute.exit -ne 0 -and $catalogRoute.message -ceq $otherRoot) 'An installed helper refuses a request that names another folder for its protected process list'
+        $scriptRoute=Invoke-HostRaw $dll 'cleanup-authority' '-' (@{schemaVersion=1;repoRoot=$other;queueJournalPath=(Join-Path $caseRoot 'queue.json');appId='fixture'}|ConvertTo-Json -Compress)
+        Assert ($scriptRoute.exit -ne 0 -and $scriptRoute.message -ceq $otherRoot -and -not(Test-Path -LiteralPath $ran)) 'An installed helper refuses a request that names another folder for its provider script and starts no script'
         $bareFixture=Join-Path $caseRoot 'tweak-fixture.json'
         foreach($name in $applyActions){
-            $body=@{schemaVersion=1;repoRoot=$bareRepo;confirm=$true;fixturePath=$bareFixture}|ConvertTo-Json -Compress
+            $body=@{schemaVersion=1;repoRoot=$install;confirm=$true;fixturePath=$bareFixture}|ConvertTo-Json -Compress
             $file=Join-Path $caseRoot ($name+'.json')
             [IO.File]::WriteAllText($file,$body)
             $viaFile=Invoke-HostRaw $dll $name $file ''
             Assert ($viaFile.exit -ne 0 -and $viaFile.status -eq 'failed' -and $viaFile.message -ceq $stdinOnly) ('A release helper refuses a request file for '+$name)
             $viaInput=Invoke-HostRaw $dll $name '-' $body
-            Assert ($viaInput.message -cne $stdinOnly) ('A release helper still reads the same request from standard input for '+$name)
+            Assert ($viaInput.message -cne $stdinOnly -and $viaInput.message -cne $otherRoot) ('A release helper still reads the same request from standard input for '+$name)
         }
         $echoRoot=Join-Path $caseRoot 'echo-root'
         [IO.Directory]::CreateDirectory((Join-Path $echoRoot 'backend\scripts'))|Out-Null
@@ -146,18 +156,21 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($echoed -ceq $echoBody) 'The tweak request script hands the Host the request text on standard input, not its bytes as numbers'
         $policyRoot=Join-Path $caseRoot 'policy'
         $policyFile=Join-Path $caseRoot 'worker-request.json'
-        [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
+        [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
         $policy=Invoke-HostRaw $dll 'policy-run' $policyFile ''
         Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper still reads the scheduled governor request but only from its protected rules folder'
+        [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$other;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
+        $policyRoute=Invoke-HostRaw $dll 'policy-run' $policyFile ''
+        Assert ($policyRoute.exit -ne 0 -and $policyRoute.message -ceq $otherRoot) 'An installed helper refuses a scheduled governor request that names another folder'
         $watchFile=Join-Path $caseRoot 'watch-request.json'
-        [IO.File]::WriteAllText($watchFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;sessionRoot=$caseRoot;operationId='fixture'}|ConvertTo-Json -Compress))
+        [IO.File]::WriteAllText($watchFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;sessionRoot=$caseRoot;operationId='fixture'}|ConvertTo-Json -Compress))
         $watch=Invoke-HostRaw $dll 'protected-session-watch' $watchFile ''
         Assert ($watch.exit -ne 0 -and $watch.message -cne $stdinOnly) 'A release helper still reads a session request file but refuses it outside the protected recovery folder'
         $runFile=Join-Path $caseRoot 'run-request.json'
-        [IO.File]::WriteAllText($runFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;sessionRoot=$caseRoot}|ConvertTo-Json -Compress))
+        [IO.File]::WriteAllText($runFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;sessionRoot=$caseRoot}|ConvertTo-Json -Compress))
         $run=Invoke-HostRaw $dll 'protected-session-run' $runFile ''
         Assert ($run.exit -ne 0 -and $run.message -cne $stdinOnly) 'A release helper still reads a session run file but refuses it outside the protected recovery folder'
-        $statusBody=(@{schemaVersion=1;repoRoot=$repoRoot}|ConvertTo-Json -Compress)
+        $statusBody=(@{schemaVersion=1;repoRoot=$install}|ConvertTo-Json -Compress)
         foreach($set in @(@{name='DOTNET_NOLOGO';value='1'},@{name='COMPlus_ROO_INDUSTRIES_UNKNOWN_KNOB';value='1'},@{name='dotnet_gcserver';value='1'},@{name='COREHOST_TRACE';value='1'},@{name='COR_ENABLE_PROFILING';value='1'},@{name='CORECLR_ENABLE_PROFILING';value='1'})){
             [Environment]::SetEnvironmentVariable($set.name,$set.value,'Process')
             try {$refused=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable($set.name,$null,'Process')}

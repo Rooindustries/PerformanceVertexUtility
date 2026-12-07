@@ -32,12 +32,12 @@ try {
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $fixture
             }
             'host-*' {
-                $binaries=Join-Path $work ('host-'+$mode)
+                $binaries=Join-Path $work ('host-'+$mode+'\backend\bin\optimizer')
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
             'session-host-watcher' {
-                $binaries=Join-Path $work ('session-host-'+$mode)
+                $binaries=Join-Path $work ('session-host-'+$mode+'\backend\bin\optimizer\session')
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }

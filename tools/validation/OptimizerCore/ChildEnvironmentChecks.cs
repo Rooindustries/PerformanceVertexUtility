@@ -418,6 +418,14 @@ static class ChildEnvironmentChecks
         try
         {
             File.Copy(Path.Combine(ChildEnv.RepoRoot(), "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
+            var installed = Path.Combine(fixture, "backend", "bin", "optimizer");
+            foreach (var file in Directory.EnumerateFiles(hostDirectory, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(installed, Path.GetRelativePath(hostDirectory, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target);
+            }
+            hostDirectory = installed;
             var owner = OperationOwner.Current();
             var answer = JsonSerializer.Serialize(new CleanupAuthority { AppId = appId, ProviderIdentityHash = "fixture-hash", Owner = owner, ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true }, OperationFiles.Json);
             var script = Path.Combine(fixture, "backend", "scripts", "Get-CleanupAuthority.ps1");
@@ -484,9 +492,29 @@ static class ChildEnvironmentChecks
             var preview = new ProtectedSessions(_ => false).Preview(launcher.Id, game, new() { ["priorityBoost"] = JsonSerializer.SerializeToElement(true) }, true);
             var previewPath = Path.Combine(operations, "preview.json");
             OperationFiles.Write(previewPath, preview);
+            var install = Path.GetFullPath(Path.Combine(binaries, sessionHost ? @"..\..\..\.." : @"..\..\.."));
+            Directory.CreateDirectory(Path.Combine(install, "backend", "profiles"));
+            File.Copy(Path.Combine(ChildEnv.RepoRoot(), "backend", "profiles", "protected-processes.json"), Path.Combine(install, "backend", "profiles", "protected-processes.json"), true);
             var requestPath = Path.Combine(operations, "request.json");
-            var common = new Dictionary<string, object?> { ["schemaVersion"] = 1, ["repoRoot"] = ChildEnv.RepoRoot(), ["sessionRoot"] = session, ["confirm"] = true, ["previewPath"] = previewPath, ["reviewHash"] = OperationFiles.HashFile(previewPath) };
+            var common = new Dictionary<string, object?> { ["schemaVersion"] = 1, ["repoRoot"] = install + "\\", ["sessionRoot"] = session, ["confirm"] = true, ["previewPath"] = previewPath, ["reviewHash"] = OperationFiles.HashFile(previewPath) };
             OperationFiles.Write(requestPath, common);
+            var other = Path.Combine(root, "other");
+            Directory.CreateDirectory(Path.Combine(other, "backend", "profiles"));
+            File.WriteAllText(Path.Combine(other, "backend", "profiles", "protected-processes.json"), "{\"protectedProcesses\":[]}");
+            var otherSession = Path.Combine(operations, "session-other");
+            Directory.CreateDirectory(otherSession);
+            var otherRequest = Path.Combine(operations, "other-request.json");
+            OperationFiles.Write(otherRequest, new { schemaVersion = 1, repoRoot = other, sessionRoot = otherSession, confirm = true });
+            var otherStart = new ProcessStartInfo(sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            ForRelease(otherStart);
+            if (!sessionHost) otherStart.ArgumentList.Add(Path.Combine(binaries, "Optimizer.Host.dll"));
+            foreach (var argument in sessionHost ? new[] { "run", otherRequest } : ["protected-session-run", otherRequest]) otherStart.ArgumentList.Add(argument);
+            using (var otherRun = RooIndustriesJobChild.Start(otherStart))
+            {
+                otherRun.Finish(120000, "The " + kind);
+                var refusedOther = otherRun.ExitCode != 0 && (otherRun.Output + otherRun.Error).Contains("The request names a folder other than this helper's installation folder.", StringComparison.Ordinal);
+                check(RuntimeEnvironment.Release ? refusedOther : !refusedOther, "An " + (RuntimeEnvironment.Release ? "installed " + kind + " refuses" : "unreleased " + kind + " still accepts") + " a session request that names another folder: " + otherRun.Output.Trim() + otherRun.Error.Trim());
+            }
             ChildEnv.Run(check, mode, null, env =>
             {
                 try
@@ -503,6 +531,8 @@ static class ChildEnvironmentChecks
                         try { if (File.Exists(watchPath)) ready = OperationFiles.Read<ProtectedWatchReady>(watchPath); }
                         catch (Exception error) when (error is IOException or JsonException or InvalidDataException) { }
                     check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + runner.Output + runner.Error : "no watch.json: " + runner.Output + runner.Error) + ")" : ""));
+                    var handed = OperationFiles.Read<JsonElement>(Path.Combine(session, "watch-request.json")).GetProperty("repoRoot").GetString();
+                    check(handed == (RuntimeEnvironment.Release ? install : install + "\\"), "The " + kind + " hands its recovery watcher " + (RuntimeEnvironment.Release ? "its own installation folder" : "the requested folder") + ": " + handed);
                     var own = ProcessEnvironmentReader.Read(runner.Id);
                     ChildEnv.Report(check, kind + " own environment", env, own, Verify(env, own, expectedImage));
                     var seen = ProcessEnvironmentReader.Read(ready!.Watcher.ProcessId);

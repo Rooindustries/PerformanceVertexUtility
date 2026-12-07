@@ -12,6 +12,7 @@ try
     using var requestLease = OperationsFolder.LeaseContaining(args[1]);
     var request = OperationFiles.Read<SessionRequest>(args[1]);
     if (request.SchemaVersion != 1 || !request.Confirm || !Path.IsPathFullyQualified(request.SessionRoot)) throw new InvalidDataException("Incomplete confirmed session request.");
+    request = request with { RepoRoot = RuntimeEnvironment.OwnRoot(request.RepoRoot) };
     root = Path.GetFullPath(request.SessionRoot);
     using var protectedRoot = OperationsFolder.LeaseContaining(root);
     var catalog = OperationFiles.Read<JsonElement>(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
