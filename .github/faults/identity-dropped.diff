@@ -1,0 +1,13 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index b94da2a21..71fc0c062 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -323,7 +323,7 @@ public sealed class BugReportService
+                     GovernorStep?.Invoke(index);
+                     logs[index] = OpenGovernorLog(index == 0 ? governor : governor + ".1");
+                 }
+-                if (!SameFile(logs[0].Stream, logs[1].Stream)) break;
++                if (!SameFile(logs[0].Stream, null)) break;
+                 logs[1].Stream!.Dispose();
+                 if (attempt == 3)
+                 {

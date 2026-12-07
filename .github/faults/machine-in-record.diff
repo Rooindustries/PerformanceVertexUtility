@@ -1,0 +1,14 @@
+diff --git a/backend/native/Optimizer.Core/GovernorLog.cs b/backend/native/Optimizer.Core/GovernorLog.cs
+index 61a97e82f..e8c54dc03 100644
+--- a/backend/native/Optimizer.Core/GovernorLog.cs
++++ b/backend/native/Optimizer.Core/GovernorLog.cs
+@@ -212,7 +212,8 @@ public static class GovernorLog
+                         if (log.ReadByte() != '\n') lead = Environment.NewLine;
+                     }
+                     log.Position = log.Length;
+-                    log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
++                    var line = Line(record, DateTime.UtcNow);
++                    log.Write(Encoding.UTF8.GetBytes(lead + line + Environment.NewLine + line[..^1] + ",\"machine\":\"" + Environment.MachineName + "\"}" + Environment.NewLine));
+                     return;
+                 }
+                 catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait)

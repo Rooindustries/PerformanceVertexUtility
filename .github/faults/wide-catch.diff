@@ -1,0 +1,19 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index b94da2a21..3bc8dbac7 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -342,13 +342,12 @@ public sealed class BugReportService
+                     continue;
+                 }
+                 byte[] records;
+-                try { records = ReadGovernorLog(stream, name, notes, remaining); }
++                try { records = ReadGovernorLog(stream, name, notes, remaining); if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining); }
+                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                 {
+                     notes.Append(name).Append(" could not be read.\n");
+                     continue;
+                 }
+-                if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
+             }
+             GovernorStep?.Invoke(2 * logs.Length);
+         }

@@ -1,0 +1,13 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+index b94da2a21..a0c931861 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs
+@@ -377,7 +377,7 @@ public sealed class BugReportService
+         var cut = length > remaining;
+         if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+         if (remaining <= 0) return [];
+-        var bytes = new byte[cut ? remaining + 1 : length];
++        var bytes = new byte[cut ? remaining : length];
+         stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+         var read = stream.ReadAtLeast(bytes, bytes.Length, false);
+         var newline = cut ? Array.IndexOf(bytes, (byte)'\n', 0, read) : -1;
