@@ -248,14 +248,13 @@ try
 #if GOVERNOR_TEST_HOOKS
         case "governor-log-read":
             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
-            (string Records, int LeftOut)[] governorReads = [];
-            var governorWhole = GovernorLog.ReadPair(governorLog, (active, earlier) => governorReads = new[] { earlier, active }.Select(log => log.Error switch
+            var governorReads = new List<(string Records, int LeftOut)>();
+            var governorWhole = GovernorLog.ReadPair(governorLog, log => governorReads.Add(log.Error switch
             {
                 null => GovernorLog.Records(new StreamReader(log.Stream!, leaveOpen: true).ReadToEnd()),
                 FileNotFoundException or DirectoryNotFoundException => ("", 0),
                 _ => throw log.Error,
-            }).ToArray());
-            if (!governorWhole) governorReads = governorReads[1..];
+            }));
             data = new { whole = governorWhole, records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
             break;

@@ -210,16 +210,20 @@ public static class GovernorLog
 
     public const string EarlierChanged = "the earlier log changed during collection; older part left out";
 
-    public static bool ReadPair(string path, Action<(string Name, FileStream? Stream, Exception? Error), (string Name, FileStream? Stream, Exception? Error)> read)
+    public static bool ReadPair(string path, Action<(string Name, FileStream? Stream, Exception? Error)> read)
     {
         for (var attempt = 1; ; attempt++)
         {
             using var active = Open(path, out var activeError);
-            using var earlier = Open(path + ".1", out var earlierError);
-            var held = (Active: Identity(active), Earlier: Identity(earlier));
-            read((Path.GetFileName(path), active, activeError), (Path.GetFileName(path) + ".1", earlier, earlierError));
-            if ((held.Active is null || held.Active != held.Earlier) && Identity(path) == held.Active && Identity(path + ".1") == held.Earlier) return true;
-            if (attempt == 3) return false;
+            bool whole;
+            using (var earlier = Open(path + ".1", out var earlierError))
+            {
+                whole = Identity(path) == Identity(active);
+                if (whole) read((Path.GetFileName(path) + ".1", earlier, earlierError));
+            }
+            if (!whole && attempt < 3) continue;
+            read((Path.GetFileName(path), active, activeError));
+            return whole;
         }
     }
 

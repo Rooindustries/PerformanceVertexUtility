@@ -306,13 +306,12 @@ public sealed class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var room = remaining;
-        (string Name, byte[] Records, string Notes)[] logs = [];
-        var whole = RooIndustries.Optimizer.GovernorLog.ReadPair(governor, (active, earlier) =>
-        {
-            var newest = ReadGovernorLog(active, room);
-            logs = [newest, ReadGovernorLog(earlier, room - newest.Records.LongLength)];
-        });
-        if (!whole) logs = [logs[0] with { Notes = logs[0].Notes + logs[1].Name + ": " + RooIndustries.Optimizer.GovernorLog.EarlierChanged + ".\n" }];
+        var tails = new List<(string Name, Stream? Stream, Exception? Error)>();
+        var whole = RooIndustries.Optimizer.GovernorLog.ReadPair(governor, log => tails.Insert(0, ReadGovernorTail(log, room)));
+        var newest = ReadGovernorLog(tails[0], room);
+        (string Name, byte[] Records, string Notes)[] logs = whole
+            ? [newest, ReadGovernorLog(tails[1], room - newest.Records.LongLength)]
+            : [newest with { Notes = newest.Notes + newest.Name + ".1: " + RooIndustries.Optimizer.GovernorLog.EarlierChanged + ".\n" }];
         foreach (var log in logs)
             if (log.Records.Length > 0) AddBytes(zip, "governor/" + log.Name, log.Records, ref remaining);
         remaining += GovernorNotesRoom;
@@ -320,7 +319,22 @@ public sealed class BugReportService
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
 
-    private static (string Name, byte[] Records, string Notes) ReadGovernorLog((string Name, FileStream? Stream, Exception? Error) log, long remaining)
+    private static (string Name, Stream? Stream, Exception? Error) ReadGovernorTail((string Name, FileStream? Stream, Exception? Error) log, long room)
+    {
+        try
+        {
+            if (log.Stream is null) return log;
+            var tail = new byte[Math.Min(log.Stream.Length, Math.Max(room, 0) + 1)];
+            log.Stream.Seek(-tail.LongLength, SeekOrigin.End);
+            return (log.Name, new MemoryStream(tail, 0, log.Stream.ReadAtLeast(tail, tail.Length, false)), null);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return (log.Name, null, error);
+        }
+    }
+
+    private static (string Name, byte[] Records, string Notes) ReadGovernorLog((string Name, Stream? Stream, Exception? Error) log, long remaining)
     {
         var (name, stream, error) = log;
         var notes = new StringBuilder();
