@@ -394,17 +394,23 @@ function Test-ScenarioGovernorLogLeakCheck {
         Assert-GovernorLogSafe (Read-GovernorRecords) $Private
         return @($verdicts|Where-Object {$_.check.StartsWith('The governor log holds no')})[0].passed}
     $results=[ordered]@{
-        fixedText=(& $verdict $clean @('PC','Rules','IO'))
+        fixedText=(& $verdict $clean @('PC','Rules','IO','IOException'))
         valueKinds=(& $verdict $clean @('TRUE','32','07T10','2026'))
         pathLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"path":"D:\\Games\\PC\\game.exe"}')) @('PC'))
         messageLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"win32Error":32,"count":1,"message":"Access to the path is denied"}]}')) @('Access to the path'))
         escapedLeak=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"a":1,"A":2,"\u0052\u0037BOX":1}')) @('R7BOX'))
+        codeInFreeField=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"win32Error":32,"count":1,"message":"IOException"}]}')) @('IOException'))
+        codeInOtherSet=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"EmptyDocument","hResult":-2147024864,"count":1}]}')) @('EmptyDocument'))
+        userInFreeField=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Kept saved rules after a PC name change: {"keptRules":0,"discardedWorkerState":true,"note":'+(ConvertTo-Json $env:USERNAME)+'}')) @())
+        userInCodeField=(& $verdict ($clean+@('2026-12-07T10:00:02.0000000Z Skipped damaged saved rules: {"rules":1,"failures":[{"exception":"IOException","hResult":-2147024864,"reason":'+(ConvertTo-Json $env:USERNAME)+',"count":1}]}')) @())
     }
     [IO.File]::Delete($log)
     Note 'leakCheck' $results
     Assert ($results.fixedText -eq $true) 'A short PC or user name that only appears in fixed record text is not reported as a leak'
     Assert ($results.valueKinds -eq $true) 'A name that only matches a Boolean, a number or a timestamp is not reported as a leak'
     Assert ($results.pathLeak -eq $false -and $results.messageLeak -eq $false -and $results.escapedLeak -eq $false) 'A path, an exception message or an escaped name planted in a record is reported as a leak'
+    Assert ($results.codeInFreeField -eq $false -and $results.codeInOtherSet -eq $false) 'A private name equal to a fixed code is reported as a leak in a free field or in a field whose own set does not hold it'
+    Assert ($results.userInFreeField -eq $false -and $results.userInCodeField -eq $false) 'The bare Windows user name is reported as a leak in any field'
 }
 
 function Test-ScenarioRuleFileDamagedThenLocked {
