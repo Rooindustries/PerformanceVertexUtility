@@ -278,8 +278,11 @@ try {
     $locked = Test-Path -LiteralPath $lockFolder
     Add-RouteCheck 'profile apply checks the generation before taking the apply lock' $beforeLock.Refused $locked 'made the lock folder first'
 
-    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'), @('cleanup-name-long', 'fixture-good', ('n' * 256)), @('cleanup-path-long', 'fixture-good', ('q' * 200)))) {
+    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'), @('cleanup-name-long', 'fixture-good', ('n' * 256)), @('cleanup-path-long', 'fixture-good', ('q' * 200)), @('cleanup-manifest-long', 'a', 'b'), @('cleanup-existing', 'fixture-a', 'fixture-b'))) {
         $cleanupRoot = Join-Path $tempRoot $case[0]
+        $backupRoot = Join-Path $cleanupRoot '_roo-cleanup-backup'
+        if ($case[0] -eq 'cleanup-manifest-long') { $backupRoot = Join-Path $cleanupRoot ('m' * (244 - $cleanupRoot.Length)) }
+        if ($case[0] -eq 'cleanup-existing') { New-Item -ItemType Directory -Path (Join-Path $backupRoot 'fixture-a') -Force | Out-Null }
         $items = @(foreach ($index in 1, 2) {
             $target = Join-Path $cleanupRoot "leftover-$index.txt"
             Write-Json $target 'fixture leftover'
@@ -288,11 +291,11 @@ try {
         Write-Json (Join-Path $cleanupRoot 'official.json') ([pscustomobject]@{ commands = @() })
         Write-Json (Join-Path $cleanupRoot 'manifest.json') ([pscustomobject]@{ manifestId = $case[0]; appId = 'fixture:state-id'; items = $items })
         $output = Join-Path $cleanupRoot 'result.json'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $cleanupRoot 'official.json') -CleanupManifestPath (Join-Path $cleanupRoot 'manifest.json') -FixtureRoot $cleanupRoot -OutputPath $output -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved | Out-Null
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath (Join-Path $cleanupRoot 'official.json') -CleanupManifestPath (Join-Path $cleanupRoot 'manifest.json') -FixtureRoot $cleanupRoot -BackupRoot $backupRoot -OutputPath $output -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved | Out-Null
         $cleanup = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
         $kept = @($items | Where-Object { Test-Path -LiteralPath $_.target }).Count
-        $backedUp = Test-Path -LiteralPath (Join-Path $cleanupRoot '_roo-cleanup-backup')
-        Add-RouteCheck "$($case[0]) checks every backup name and path before the first copy or delete" (Test-Refused $cleanup) ($kept -lt 2 -or $backedUp) "kept $kept of 2, backup folder made=$backedUp"
+        $backedUp = @(Get-ChildItem -LiteralPath $backupRoot -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0
+        Add-RouteCheck "$($case[0]) checks every backup name and path before the first copy or delete" (Test-Refused $cleanup) ($kept -lt 2 -or $backedUp) "kept $kept of 2, backup written=$backedUp"
     }
 
     $protectedHost = Join-Path $tempRoot 'protected-host'
