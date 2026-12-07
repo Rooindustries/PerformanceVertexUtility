@@ -4,11 +4,12 @@ using System.Text.RegularExpressions;
 using RooIndustries.Optimizer;
 
 string? root = null;
+var startToken = args is ["run", _, var token] ? token : "";
 try
 {
     RuntimeEnvironment.RequireClean();
     RuntimeEnvironment.Establish();
-    if (args.Length != 2 || args[0] is not ("run" or "watch")) throw new ArgumentException("Provide run/watch and a request file.");
+    if (args is not ["run", _] and not ["run", _, _] and not ["watch", _]) throw new ArgumentException("Provide run/watch and a request file.");
     using var requestLease = OperationsFolder.LeaseContaining(args[1]);
     var request = OperationFiles.Read<SessionRequest>(args[1]);
     if (request.SchemaVersion != 1 || !request.Confirm || !Path.IsPathFullyQualified(request.SessionRoot)) throw new InvalidDataException("Incomplete confirmed session request.");
@@ -26,7 +27,7 @@ try
             var recovered = engine.Recover(root, stale.Preview.OperationId);
             OperationFiles.Write(Path.Combine(root, "recovery-result.json"), recovered);
             if (!ProtectedSessions.IsRestored(recovered)) Environment.ExitCode = 1;
-            else RemoveTask(root);
+            else ProtectedSessions.RemoveStart(root, startToken, ended: false);
         }
     }
     else
@@ -40,27 +41,19 @@ try
                 RuntimeEnvironment.Apply(start);
                 start.ArgumentList.Add("watch"); start.ArgumentList.Add(path);
                 using var watcher = Process.Start(start) ?? throw new InvalidOperationException("The recovery watcher did not start.");
-            }, CancellationToken.None);
+            }, CancellationToken.None, startToken: startToken);
         OperationFiles.Write(Path.Combine(root, "worker-result.json"), result);
         if (result.Status == "recoveryRequired") Environment.ExitCode = 1;
     }
 }
 catch (Exception error)
 {
-    if (root is not null) OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() });
+    if (root is not null) OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString(), startToken });
     else Console.Error.WriteLine(error.Message);
     var startRoot = root ?? (args is ["run", var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
-    if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
+    try { if (startRoot is not null && args.FirstOrDefault() == "run" && !ProtectedSessions.RemoveStart(startRoot, startToken, ended: true)) Console.Error.WriteLine("The session's task was kept: its folder is busy or has a saved session."); }
+    catch (Exception removal) { Console.Error.WriteLine("The session's task could not be removed: " + removal.Message); }
     Environment.ExitCode = 1;
-}
-
-static void RemoveTask(string root)
-{
-    var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe")) { UseShellExecute = false, CreateNoWindow = true };
-    RuntimeEnvironment.Apply(start);
-    foreach (var argument in new[] { "/Delete", "/TN", ProtectedSessions.StartTaskName(root), "/F" }) start.ArgumentList.Add(argument);
-    using var schtasks = Process.Start(start);
-    schtasks?.WaitForExit(30000);
 }
 
 sealed record SessionRequest

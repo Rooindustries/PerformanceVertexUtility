@@ -163,6 +163,10 @@ try
             RequireConfirmation(request);
             data = new { cancelled = new ProtectedSessions(Excluded).CancelStart(Require(request.SessionRoot, "session directory")) };
             break;
+        case "protected-session-remove-task":
+            RequireConfirmation(request);
+            data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Folder == true) };
+            break;
         case "protected-session-stop":
         case "protected-session-affinity":
             RequireConfirmation(request);
@@ -503,6 +507,10 @@ sealed record HostRequest
     public string? ControlsPath { get; init; }
     public string? SessionRoot { get; init; }
     public string? OperationId { get; init; }
+    public string? StartToken { get; init; }
+    public bool? Ended { get; init; }
+    public bool? Files { get; init; }
+    public bool? Folder { get; init; }
     public bool? AcceptLauncherScope { get; init; }
     public AffinityState? Affinity { get; init; }
     public Dictionary<string, JsonElement>? Controls { get; init; }

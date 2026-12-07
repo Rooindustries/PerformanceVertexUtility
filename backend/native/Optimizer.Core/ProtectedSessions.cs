@@ -82,13 +82,19 @@ public sealed class ProtectedSessions
     private static string BootPath(string root) => Path.Combine(Path.GetFullPath(root), "boot.json");
     private static string CancelPath(string root) => Path.Combine(Path.GetFullPath(root), "start-cancelled.json");
     private static string FailurePath(string root) => Path.Combine(Path.GetFullPath(root), "worker-error.json");
+    private static string RequestPath(string root) => Path.Combine(Path.GetFullPath(root), "worker-request.json");
+    private static string StartToken(string path)
+    {
+        try { return OperationFiles.Read<JsonElement>(path).TryGetProperty("startToken", out var token) ? token.GetString() ?? "" : ""; }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return ""; }
+    }
     public static string StartTaskName(string root) => "Roo Industries Protected Session " + TaskSuffix(root);
     private static string TaskSuffix(string root) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToLowerInvariant())))[..16];
     // A start can still change something only while its sign-in task can run a worker for it. A request whose task is gone, with nothing saved,
     // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
     private static bool Starting(string root)
     {
-        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;
+        if (!File.Exists(RequestPath(root)) || File.Exists(CancelPath(root)) || File.Exists(FailurePath(root)) && StartToken(FailurePath(root)) == StartToken(RequestPath(root))) return false;
         return ScheduledTasks.Registered(StartTaskName(root)) is not false || ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false;
     }
     private static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
@@ -227,7 +233,7 @@ public sealed class ProtectedSessions
         OperationFiles.Write(CommandPath(root), new ProtectedSessionCommand(OperationOwner.Current(), status.State!.Preview.OperationId, status.State.Host, action, affinity));
     }
 
-    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null)
+    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null, string startToken = "")
     {
         cancellation.ThrowIfCancellationRequested();
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
@@ -235,7 +241,7 @@ public sealed class ProtectedSessions
         using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
-        if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
+        if (File.Exists(FailurePath(root)) && StartToken(FailurePath(root)) == startToken) throw new InvalidOperationException("This start already stopped before it changed anything.");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
         var governor = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));
         using var gate = ProcessPolicyStore.Gate();
@@ -349,6 +355,38 @@ public sealed class ProtectedSessions
             OperationFiles.Write(CancelPath(root), new { atUtc = DateTime.UtcNow });
             return true;
         }
+    }
+
+    public static bool RemoveStart(string root, string startToken, bool ended, bool files = false, bool folder = false)
+    {
+        root = Path.GetFullPath(root);
+        if (!Directory.Exists(root)) return false;
+        FileStream lease;
+        try { lease = OperationFiles.Lock(Path.Combine(root, "worker")); }
+        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
+        using (lease)
+        {
+            if (ended && File.Exists(StatePath(root))) return false;
+            var tasks = new[] { StartTaskName(root), BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root) }.Where(name => ScheduledTasks.Token(name) == startToken).ToArray();
+            var owned = !File.Exists(RequestPath(root)) || StartToken(RequestPath(root)) == startToken;
+            var notes = (files ? new[] { RequestPath(root), FailurePath(root) } : []).Where(path => File.Exists(path) && StartToken(path) == startToken).ToArray();
+#if GOVERNOR_TEST_HOOKS
+            var pauseFile = Path.Combine(root, "remove-pause.request");
+            if (File.Exists(pauseFile) && int.TryParse(File.ReadAllText(pauseFile), out var pause) && pause > 0)
+            {
+                File.WriteAllText(TestStorage.Data(Path.Combine(root, "remove-paused")), "");
+                Thread.Sleep(Math.Min(pause, 10000));
+            }
+#endif
+            foreach (var name in tasks) ScheduledTasks.Delete(name);
+            foreach (var path in notes) File.Delete(path);
+            if (!folder || !owned) return true;
+            foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos().Where(entry => !entry.Name.Equals("worker.lock", StringComparison.OrdinalIgnoreCase)))
+                if (entry is DirectoryInfo directory) directory.Delete(true); else entry.Delete();
+        }
+        try { File.Delete(Path.Combine(root, "worker.lock")); Directory.Delete(root); }
+        catch (IOException) { }
+        return true;
     }
 
     public ProtectedSessionState Recover(string root, string operationId) => Recover(root, operationId, null);
