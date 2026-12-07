@@ -361,6 +361,10 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   AppFolderPassed := False;
+  SetupFolder := '';
+  SavedSettingsCopyClosed := False;
+  GovernorSuspended := False;
+  GovernorResumed := False;
   Result := AppFolderRefusal;
   if Result <> '' then
   begin

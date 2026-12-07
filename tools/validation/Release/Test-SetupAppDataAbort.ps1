@@ -390,7 +390,8 @@ $wrapper
             }
             if($case -eq 'retry-relaunch'){
                 $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($app+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object ExecutablePath)
-                Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^result='+$refusal) -and [IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt')) -ceq "Suspend`r`nResume`r`n" -and -not $running.Count -and -not(Test-Path -LiteralPath (Join-Path $app 'app\started.txt'))) 'An update whose first try passed the folder check and then failed, and whose retry refuses the folder, starts nothing from it when setup ends, the relaunch included' ($running -join '; ')
+                $made=Join-Path $app 'setup\calls.txt'
+                Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^result='+$refusal) -and (Test-Path -LiteralPath $made) -and [IO.File]::ReadAllText($made) -ceq "Suspend`r`nResume`r`n" -and -not $running.Count -and -not(Test-Path -LiteralPath (Join-Path $app 'app\started.txt'))) 'An update whose first try passed the folder check and then failed, and whose retry refuses the folder, starts nothing from it and deletes nothing in it when setup ends, the setup folder the first try made and the relaunch included' ($running -join '; ')
                 continue
             }
             Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match ('(?m)^result='+$refusal) -and $report.Contains($app) -and $report -match '(?m)^suspended=0') ($case+' install folder is refused by name before setup changes anything'+$mode) $report
