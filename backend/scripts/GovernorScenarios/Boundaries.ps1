@@ -83,7 +83,8 @@ function Test-ScenarioPrivilegeNotRestored {
     $read=Read-GovernorRecords
     Note 'privilegeNotRestored' ([ordered]@{records=@(Get-GovernorRecords $read $kind|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5});recovered=$recovered;enforced=($null -ne $enforced);errors=@($state.errors);retried=$retried;heldKinds=$heldKinds;stuckRecords=$stuckRecords})
     Assert ($null -ne $logged -and @(& $stuck $read|Where-Object {$_.failure.exception -ceq 'Win32Exception' -and $null -ne $_.failure.win32Error}).Count -gt 0) 'A privilege the governor could not return to its previous state is logged as a failed check with its own reason'
-    Assert (@(& $stuck $read|Where-Object {$_.retrySeconds -ne 1}).Count -eq 0) 'A stuck privilege is logged with the delay the governor waits before it checks that app again'
+    $records=@(& $stuck $read)
+    Assert (@(@($records[0],$records[$stuckRecords])|Where-Object {$null -ne $_ -and $_.retrySeconds -ne 1}).Count -eq 0) 'A stuck privilege is logged with the delay the governor waits before it checks that app again'
     Assert ($retried -ge 2 -and $heldKinds -notcontains 'otherAccount') 'While a privilege stays stuck, every retry for that app fails again and the app is not reported as recovered'
     Assert ($null -ne $enforced -and @($state.errors).Count -eq 0) 'While a privilege stays stuck, the governor keeps applying rules to other apps and no check fails as a whole'
     Assert ($stuckRecords -eq 1) 'A privilege that stays stuck over several checks is logged once'

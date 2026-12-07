@@ -453,7 +453,7 @@ $counts+=Step @($locked,$second)
     Assert (($causes[0..9] -join ' | ') -eq ($expected -join ' | ')) 'The record names each cause on its own: an unreadable rule file, an unreadable process record, an unreadable host state and an unreadable rules folder, alone and together'
     $records=@($logged.records)
     Assert ($records.Count -ge 13 -and $records[8].data.hostState.reason -ceq 'EmptyDocument' -and (@($records[9].data.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'EmptyDocument') 'A host state and a rule file holding no JSON value are logged with that reason code'
-    Assert ($causes.Count -eq 14 -and $causes[10] -ceq 'previews 1 InvalidDataException//EmptyDocument, ruleFiles 0' -and $causes[11] -clike 'previews 1 */*/, ruleFiles 0' -and $causes[11] -cne $causes[10]) 'A damaged process record preview is logged with its reason, and a cut one with its own failure type'
+    Assert ($causes.Count -eq 14 -and $causes[10] -ceq 'previews 1 InvalidDataException//EmptyDocument, ruleFiles 0' -and $causes[11] -ceq 'previews 1 JsonException//, ruleFiles 0') 'A damaged process record preview is logged with its reason, and a cut one with its own failure type'
     Assert ($causes[12] -ceq 'previews 0, ruleFiles 1 UnauthorizedAccessException/5/') 'A rule file the user may not read is logged with its access error, apart from a rule file another program holds'
     $repeated=if($records.Count -ge 14){$records[13].data}
     $tally={param($Failures) (@($Failures|ForEach-Object {[string]$_.exception+'/'+$_.win32Error+'/'+$_.reason+' '+$_.count}) -join ',')}
@@ -522,6 +522,52 @@ $kept=@(Get-RooIndustriesGovernorOwnedControls -ImageName 'kept.exe')
     Note 'claimsRuleVersion' ([ordered]@{result=$result;tally=$tally;log=$logged.text})
     Assert ($result.rules -eq 1 -and -not $result.failure -and @($result.controls).Count -eq 0 -and (@($result.kept) -join ',') -ceq 'cpuPriority') 'The ownership check claims no control from a saved rule from another version or with no version, and claims a version 1 rule as before'
     Assert (($tally -join ' | ') -ceq '10 InvalidDataException/DuplicateMember 1,InvalidDataException/UnsupportedVersion 6,JsonException/ 3') 'The ownership check logs a saved rule from another version or with no version as from another version, whatever else the file holds, and a version 1 rule with a repeated member or members that differ only in letter case with the cause the app logs'
+    Assert-GovernorLogSafe $logged @($script:claimsData)
+}
+
+function Test-ScenarioClaimsRuleTextReaders {
+    Initialize-ClaimsRedirect
+    $deep={param([int]$Depth) '{"schemaVersion":2,"a":'+('['*$Depth)+(']'*$Depth)+'}'}
+    $damaged='JsonException/'
+    $other='InvalidDataException/UnsupportedVersion'
+    $cases=@(@('',$damaged),@(" `r`n`t",$damaged),@('{"schemaVersion":2,',$damaged),@('{"schemaVersion":2,"a":"b',$damaged),@('{"schemaVersion":2,}',$damaged),
+        @('{"schemaVersion":2,"a":[1,]}',$damaged),@('{"schemaVersion":02}',$damaged),@('{"schemaVersion":2,"a":01}',$damaged),@('{"schemaVersion":2,"a":1.}',$damaged),
+        @('{"schemaVersion":2,"a":1 2}',$damaged),@('{"schemaVersion":2}{"b":2}',$damaged),@('{"schemaVersion":2}}',$damaged),@('{"schemaVersion":2} x',$damaged),
+        @('{"schemaVersion":2,"a":"\x"}',$damaged),@('{"schemaVersion":2,"a":"\u12"}',$damaged),@("{`"schemaVersion`":2,`"a`":`"`t`"}",$damaged),@('{"schemaVersion":2,"a":tru}',$damaged),
+        @((& $deep 64),$damaged),@((& $deep 63),$other),@('{"schemaVersion":2,"a":"\"\\\/\b\f\n\r\té"} ',$other),@('{"schemaVersion":2}',$other),@('{"schemaVersion":1.0}',$other),
+        @('{"schemaVersion":2,"a":1.0,"b":-0.5E+3,"c":[true,false,null,{}]}',$other),@('{"schemaVersion":1,"a":1,"a":2}','InvalidDataException/DuplicateMember'))
+    $casesPath=Join-Path $script:scenarioRoot 'rule-texts.json'
+    [IO.File]::WriteAllText($casesPath,(ConvertTo-Json @($cases|ForEach-Object {$_[0]}) -Compress),[Text.UTF8Encoding]::new($false))
+    $body=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+$rules=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules\rules'
+[IO.Directory]::CreateDirectory($rules)|Out-Null
+$texts=[IO.File]::ReadAllText($casesPath)|ConvertFrom-Json
+foreach($text in $texts){
+    $file=Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')
+    [IO.File]::WriteAllText($file,$text,[Text.UTF8Encoding]::new($false))
+    $script:RooIndustriesGovernorOwnership=$null
+    $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::MinValue
+    $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::MinValue
+    Get-RooIndustriesGovernorOwnership|Out-Null
+    [IO.File]::Delete($file)
+}
+[IO.File]::WriteAllText($resultPath,'{}')
+'@
+    Invoke-ClaimsChild $body @{casesPath=$casesPath}|Out-Null
+    foreach($case in $cases){
+        $file=Join-Path $script:claimsRules ('rules\'+[Guid]::NewGuid().ToString('N')+'.json')
+        [IO.File]::WriteAllText($file,$case[0],[Text.UTF8Encoding]::new($false))
+        try {Core 'rules-list' @{} $script:claimsRules|Out-Null} finally {[IO.File]::Delete($file)}
+    }
+    $logged=Read-GovernorRecords $script:claimsRules
+    $fromScript=@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages')
+    $fromApp=@(Get-GovernorRecords $logged 'Skipped damaged saved rules')
+    $cause={param($Record) (@($Record.failures|ForEach-Object {[string]$_.exception+'/'+$_.reason}) -join ',')}
+    $verdicts=@(for($i=0;$i -lt $cases.Count;$i++){[ordered]@{text=$cases[$i][0];expected=$cases[$i][1];script=(& $cause $fromScript[$i]);app=(& $cause $fromApp[$i])
+        same=($null -ne $fromScript[$i] -and $null -ne $fromApp[$i] -and $fromScript[$i].rules -eq 1 -and $fromApp[$i].rules -eq 1 -and (ConvertTo-Json @($fromScript[$i].failures) -Compress) -ceq (ConvertTo-Json @($fromApp[$i].failures) -Compress))}})
+    Note 'claimsRuleTextReaders' ([ordered]@{verdicts=$verdicts;log=$logged.text})
+    Assert ($fromScript.Count -eq $cases.Count -and $fromApp.Count -eq $cases.Count -and @($verdicts|Where-Object {-not $_.same -or $_.script -cne $_.expected}).Count -eq 0) 'The ownership check and the app give each saved rule text the same verdict, from malformed, truncated, trailing or too deeply nested JSON to valid escapes, numbers, nesting and repeated members'
     Assert-GovernorLogSafe $logged @($script:claimsData)
 }
 

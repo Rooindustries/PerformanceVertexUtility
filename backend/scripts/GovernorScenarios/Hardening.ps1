@@ -414,7 +414,7 @@ function Test-ScenarioSessionReadbackErrors {
 function Test-ScenarioRuleVersionReasons {
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorVersionFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $path=Copy-Probe 'RooIndustriesGovernorVersionRule.exe' 'versions'
-    foreach($change in @(@{schemaVersion=2;owner=$null},@{schemaVersion=2;future=1},@{drop='schemaVersion'},@{name=' '},@{raw='"SchemaVersion":1'},@{raw='"schemaVersion":"1"'},@{raw='"schemaVersion":1.0'},@{raw='"schemaVersion":2,"note":1,"Note":2'},@{raw='"schemaVersion":1,"note":1,"note":2'},@{raw='"schemaVersion":1,"note":1,"Note":2'})){
+    foreach($change in @(@{schemaVersion=2;owner=$null},@{schemaVersion=2;future=1},@{drop='schemaVersion';future=1},@{name=' '},@{raw='"SchemaVersion":1'},@{raw='"schemaVersion":"1"'},@{raw='"schemaVersion":1.0'},@{raw='"schemaVersion":2,"note":1,"Note":2'},@{raw='"schemaVersion":1,"note":1,"note":2'},@{raw='"schemaVersion":1,"note":1,"Note":2'})){
         $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Version rule'
         $rule.revision=[Guid]::NewGuid().ToString('N')
         foreach($key in @($change.Keys|Where-Object {$_ -cne 'raw'})){if($key -ceq 'drop'){$rule.Remove($change[$key])}else{$rule[$key]=$change[$key]}}
