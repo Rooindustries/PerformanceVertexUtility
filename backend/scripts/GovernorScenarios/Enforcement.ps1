@@ -320,29 +320,30 @@ function Test-ScenarioPinnedHashCache {
     $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Pinned executable'
     $rule.executableHash=$hash
     Use-Rule $rule|Out-Null
-    $worker=Get-WorkerProcess
-    if($null -eq $worker){throw 'The pinned-cache fixture governor is not running'}
-    $null=$worker.Handle
-    $workerId=$worker.Id
+    $workerId=(Get-WorkerProcess).Id
+    $pause=Join-Path $script:policyRoot 'tick-pause.request'
     $times=@()
     $baselines=@()
     for($index=0;$index -lt 3;$index++){
-        [RooIndustriesGovernorScenarioOracle]::Suspend($worker.Handle)
-        try {
-            $probe=Start-Probe $path
-            $baseline=Read-Controls $probe
-            $baselines+=@{pid=$probe.Id;workerPid=$workerId;cpu=$baseline.cpuPriority;io=$baseline.ioPriority;memory=$baseline.memoryPriority}
-            Assert ($baseline.cpuPriority -ceq 'Normal' -and $baseline.ioPriority -eq 2 -and $baseline.memoryPriority -eq 5) ('Pinned fixture '+$index+' confirms its exact normal baseline before governor enforcement')
-            $clock=[Diagnostics.Stopwatch]::StartNew()
-        } finally {[RooIndustriesGovernorScenarioOracle]::Resume($worker.Handle)}
-        $null=Wait-Field $probe 'cpuPriority' 'AboveNormal' 20 20
-        $times+=[Math]::Round($clock.Elapsed.TotalSeconds,2)
+        [IO.File]::WriteAllText($pause,'3000')
+        Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 10 20)) ('The governor holds check '+$index+' before it looks at running processes')
+        $paused=[Diagnostics.Stopwatch]::StartNew()
+        $probe=Start-Probe $path
+        $baseline=Read-Controls $probe
+        $baselines+=@{pid=$probe.Id;workerPid=$workerId;cpu=$baseline.cpuPriority;io=$baseline.ioPriority;memory=$baseline.memoryPriority;startedSeconds=[Math]::Round($paused.Elapsed.TotalSeconds,2)}
+        Assert ($paused.Elapsed.TotalSeconds -lt 3 -and $baseline.cpuPriority -ceq 'Normal' -and $baseline.ioPriority -eq 2 -and $baseline.memoryPriority -eq 5) ('Pinned fixture '+$index+' starts at its exact normal baseline while the check is held')
+        $null=Wait-Field $probe 'cpuPriority' 'AboveNormal' 20
+        $times+=[Math]::Round($paused.Elapsed.TotalSeconds-3,2)
         Start-Sleep -Seconds 2
     }
     Note 'pinnedFixtureBaselines' $baselines
     Assert ((Get-WorkerProcess).Id -eq $workerId) 'The same governor keeps its pinned hash cache through all fixture starts'
     Note 'secondsToApplyPinnedExecutable' $times
-    Assert ($times[1] -lt 0.8 -and $times[2] -lt 0.8) 'A pinned 1.5 GB executable is hashed once, so later starts get their rules quickly'
+    $null=Wait-Until {(Get-Heartbeat).diagnostics.hashAttempts -ge 3} 10
+    $counts=(Get-Heartbeat).diagnostics
+    Note 'pinnedHashCounts' ([ordered]@{checks=$counts.hashAttempts;reads=$counts.hashReads})
+    Assert ($counts.hashAttempts -eq 3 -and $counts.hashReads -eq 1) 'A pinned 1.5 GB executable is read once and every start is checked against that hash'
+    Assert ($times[1] -lt 0.8 -and $times[2] -lt 0.8) 'Later starts get their rule within the check that first sees them, without reading the 1.5 GB file again'
 }
 
 function Test-ScenarioStaleHeartbeatStart {
