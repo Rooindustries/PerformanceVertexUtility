@@ -1,0 +1,97 @@
+name: proof-glms
+on:
+  push:
+    branches: [servi/proof-glms-d]
+permissions:
+  contents: read
+jobs:
+  arm:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [after, before, prior, fault-dedup, fault-compare, fault-reason, fault-site, fault-path, fault-valid]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Apply the arm
+        shell: powershell
+        run: |
+          python proof\fault.py '${{ matrix.arm }}'
+          if ($LASTEXITCODE) { exit 1 }
+          git log -1 --format='head %H'
+          git status --short
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Click tests
+        if: matrix.arm != 'fault-valid'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $arm = '${{ matrix.arm }}'
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $gov = if ($arm -eq 'prior') { 'RuleFileUnreadable,HostStateReloadFails' } elseif ($arm -in 'fault-dedup','fault-compare') { 'RuleFileUnreadable' } elseif ($arm -like 'fault-*') { 'HostStateReloadFails' } else { 'RuleFileUnreadable,ConfigErrorRestoreBackoff,LaunchFieldsByName,UnreadableSession,HostStateReloadFails,HostStateUnknownStatus,GovernorLog,ClaimsDamagedRuleFile,ClaimsHostStateFailsClosed,ClaimsOwnershipLogCauses,GuardUnreadableHostState,RenamedMachine,RuleFileDamagedLogged,ClaimsOtherAccountSession,ClaimsGatePolicySession' }
+          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $gov -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
+          $code = $LASTEXITCODE
+          $log = Get-Content artifacts\validation\suite.log
+          $log | Where-Object { $_ -match '^(FAIL|RESULT|SCENARIO) |MEASURE (stateReload|damagedRuleWorkerLog|ruleFailureSequence)' } | ForEach-Object { "LOG $_" }
+          "RESULT suite exit $code"
+          $checks = @(
+            'The running governor logs the damaged rule file once',
+            'A rule file that fails in a new way at the same count is logged again',
+            'A rule that fails validation is logged with its reason',
+            'A rule that fails validation for another reason at the same count is logged again',
+            'An unreadable rules folder after a damaged rule file is logged',
+            'The same rule failure seen at every check is logged once',
+            'The running governor logs the unreadable rules folder once',
+            'The refusal is logged with the setting the game session holds',
+            'The refusal over a broken session is logged with the rule ID',
+            'The failed reload is written to the governor log',
+            'A reload of a state from an unsupported version and one of another owner each carry their own reason')
+          $red = @{ 'before' = @($checks | Where-Object { $_ -ne $checks[5] }); 'prior' = @($checks[2], $checks[3], $checks[10]); 'fault-dedup' = @($checks[1], $checks[2], $checks[3]); 'fault-compare' = @($checks[3]); 'fault-reason' = @($checks[10]); 'fault-site' = @($checks[9], $checks[10]); 'fault-path' = @('The governor log holds no path') }
+          $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })
+          if ($arm -eq 'after') {
+            $evidence = Get-Content artifacts\validation\evidence.json -Raw | ConvertFrom-Json
+            $passed = @($checks | Where-Object { $c = $_; @($evidence.scenarios.PSObject.Properties.Value | ForEach-Object { $_.checks } | Where-Object { $_.passed -and $_.check.StartsWith($c) }).Count -gt 0 })
+            "RESULT new checks passed: $($passed.Count) of $($checks.Count), FAIL lines: $($fails.Count)"
+            if ($code -or $passed.Count -ne $checks.Count -or $fails.Count) { exit 1 }
+            exit 0
+          }
+          $missing = @($red[$arm] | Where-Object { $r = $_; -not ($fails | Where-Object { $_.Contains($r) }) })
+          $stray = @($fails | Where-Object { $f = $_; -not ($red[$arm] | Where-Object { $f.Contains($_) }) })
+          "RESULT expected red at: $($red[$arm] -join ' | '), missing: $($missing.Count), other FAIL lines: $($stray.Count)"
+          $stray | ForEach-Object { "OTHER $_" }
+          if ($code -and -not $missing.Count -and ($arm -eq 'before' -or -not $stray.Count)) { exit 0 }
+          exit 1
+      - name: Bug report checks
+        if: always() && (matrix.arm == 'after' || matrix.arm == 'fault-valid')
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          cmd /d /c "dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- bug-report > artifacts\validation\bug-report.log 2>&1"
+          $code = $LASTEXITCODE
+          $log = Get-Content artifacts\validation\bug-report.log
+          $log | Where-Object { $_ -match '^Completed |Unhandled exception|governor log parser' } | ForEach-Object { "LOG $_" }
+          "RESULT bug report exit $code"
+          if ('${{ matrix.arm }}' -eq 'after') { if ($code) { exit 1 } else { exit 0 } }
+          $red = @($log | Where-Object { $_ -match 'Unhandled exception' -and $_.Contains('The governor log parser takes every current record') })
+          "RESULT expected red at the parser check: $($red.Count)"
+          if ($code -and $red.Count) { exit 0 }
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.arm }}
+          path: artifacts/validation/
+          if-no-files-found: ignore
