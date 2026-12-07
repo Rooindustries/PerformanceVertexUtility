@@ -13,7 +13,48 @@ function Resolve-RooIndustriesProcessPolicyRuntimeStateRoot {
     if (-not [string]::IsNullOrWhiteSpace($envRoot)) {
         return [System.IO.Path]::GetFullPath($envRoot)
     }
+    return Get-RooIndustriesProcessPolicyTempStateRoot
+}
+
+function Get-RooIndustriesProcessPolicyTempStateRoot {
     return [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) 'roo-industries-optimization-suite\process-policy-runtime'))
+}
+
+function Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot {
+    param(
+        [string]$StateRoot,
+        [string]$SessionId,
+        [string[]]$SessionFiles
+    )
+    $runtime = try { Resolve-RooIndustriesProcessPolicyRuntimeStateRoot '' } catch { Get-RooIndustriesProcessPolicyTempStateRoot }
+    $chosen = $runtime
+    $roots = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($StateRoot)) {
+        $chosen = Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot
+        $roots.Add($chosen) | Out-Null
+    } else {
+        foreach ($file in @($SessionFiles)) {
+            $sessions = Split-Path (Split-Path $file -Parent) -Parent
+            if ($sessions -and (Split-Path $sessions -Leaf) -eq $script:RooIndustriesProcessPolicyStateFolderName) {
+                $roots.Add((Split-Path $sessions -Parent)) | Out-Null
+            }
+        }
+    }
+    $roots.Add($runtime) | Out-Null
+    $roots.Add((Get-RooIndustriesProcessPolicyTempStateRoot)) | Out-Null
+    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $chosen }
+    foreach ($root in @($roots.ToArray())) {
+        try {
+            $path = Get-RooIndustriesProcessPolicyAuditPath $root
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+            foreach ($line in @(Get-Content -LiteralPath $path -ErrorAction Stop)) {
+                if (-not $line.Contains($SessionId)) { continue }
+                $row = try { $line | ConvertFrom-Json } catch { $null }
+                if ([string](Get-RooIndustriesPropertyValue $row 'sessionId' '') -eq $SessionId -and [string](Get-RooIndustriesPropertyValue $row 'action' '') -eq 'sessionApply') { return $root }
+            }
+        } catch { }
+    }
+    return $chosen
 }
 
 function Get-RooIndustriesProcessPolicyAuditPath {

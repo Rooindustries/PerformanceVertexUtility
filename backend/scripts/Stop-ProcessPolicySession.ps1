@@ -11,21 +11,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessPolicyRules.Common.ps1')
 
-function Resolve-PolicyRestoreAuditStateRoot {
-    param(
-        [string]$ProvidedStateRoot,
-        [object]$Session
-    )
-    if (-not [string]::IsNullOrWhiteSpace($ProvidedStateRoot)) { return $ProvidedStateRoot }
-    $sessionStateRoot = [string](Get-RooIndustriesPropertyValue $Session 'stateRoot' '')
-    if ([string]::IsNullOrWhiteSpace($sessionStateRoot)) { return $ProvidedStateRoot }
-    $leaf = Split-Path $sessionStateRoot -Leaf
-    if ($leaf -eq $script:RooIndustriesProcessPolicyStateFolderName) {
-        return Split-Path $sessionStateRoot -Parent
-    }
-    return $sessionStateRoot
-}
-
 function New-PolicyRestorePreview {
     param(
         [object]$Snapshot,
@@ -130,6 +115,18 @@ try {
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' (Get-RooIndustriesPropertyValue $session 'sessionId' ''))
+    $recordPath = $resolvedSessionPath
+    $record = $session
+    if (-not $recordPath -and -not [string]::IsNullOrWhiteSpace($SessionPath)) {
+        try {
+            $recordPath = Get-RooIndustriesProcessPolicySessionFileFromPath $SessionPath
+            $record = Read-RooIndustriesJsonFile $recordPath
+        } catch { }
+    }
+    $sessionFiles = @($resolvedBackupPath)
+    if ($sessionIdValue -and [string](Get-RooIndustriesPropertyValue $record 'sessionId' '') -eq $sessionIdValue) {
+        $sessionFiles = @($recordPath, $resolvedBackupPath)
+    }
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' (Get-RooIndustriesPropertyValue $session 'profileId' ''))
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
@@ -147,7 +144,7 @@ try {
     $skipped = New-Object System.Collections.Generic.List[object]
     $restored = New-Object System.Collections.Generic.List[object]
     $auditRows = New-Object System.Collections.Generic.List[object]
-    $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
+    $auditStateRoot = Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot $StateRoot $sessionIdValue $sessionFiles
     if ($ConfirmApply) {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
