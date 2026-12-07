@@ -33,7 +33,11 @@ function Get-RooIndustriesPostUninstallReview {
                 reparsePoint=$reparse; sizeBytes=$null; sha256=$null; lastWriteTimeUtc=$entry.LastWriteTimeUtc.ToString('o')}
             if (-not $reparse) {
                 if ($entry.PSIsContainer) {foreach($child in Get-ChildItem -LiteralPath $entry.FullName -Force){$pending.Enqueue($child.FullName)}}
-                else {$record.sizeBytes=$entry.Length; $record.sha256=(Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+                else {
+                    try {$stream=[IO.FileStream]::new($entry.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))}
+                    catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {continue}
+                    try {$record.sizeBytes=$entry.Length; $record.sha256=(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()} finally {$stream.Dispose()}
+                }
             }
             $records.Add($record) | Out-Null
         }
