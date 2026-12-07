@@ -109,6 +109,13 @@ try {
         $confirmed = Invoke-Stop $script $a.SessionId $a.SessionPath $a.BackupPath $confirmedOutput -Confirm
         $saved = Get-Content -LiteralPath $a.SessionPath -Raw | ConvertFrom-Json
         Add-Check ($confirmed.ExitCode -eq 0 -and -not $confirmed.Json.dryRun -and $confirmed.Json.result.status -eq 'rolledBack' -and $confirmed.Json.sessionPath -eq $a.SessionPath -and -not $saved.restorable -and $saved.status -eq 'completed') "$kind confirmed empty restore updates the exact session record" "$kind confirmed empty restore failed to update its session record"
+        $twin = New-SessionFixture $tempRoot $kind "$kind-profile-twin" "$kind-twin-profile"
+        $twinSession = Get-Content -LiteralPath $twin.SessionPath -Raw | ConvertFrom-Json
+        $twinSession.profileId = "$kind-twin-profile$([char]0xAD)"
+        Write-Json $twin.SessionPath $twinSession
+        $twinBytes = Get-Bytes $twin.SessionPath
+        $twinStop = Invoke-Stop $script $twin.SessionId $twin.SessionPath $twin.BackupPath (Join-Path $tempRoot "$kind-profile-twin.json") -Confirm
+        Add-RouteCheck "$kind restore refuses a session whose profile id differs from its backup's only by an ignorable character" ($twinStop.ExitCode -ne 0 -and [string]$twinStop.Json.errors[0].message -clike '*session and backup identity do not match*') ((Get-Bytes $twin.SessionPath) -cne $twinBytes) 'the session record was rewritten'
 
         $stateFolder = Join-Path $tempRoot "$kind-state"
         $crafted = New-SessionFixture (Join-Path $stateFolder $(if ($kind -eq 'game') { 'game-tune-sessions' } else { 'process-governor-sessions' })) $kind "$kind-crafted" "$kind-crafted-profile"
