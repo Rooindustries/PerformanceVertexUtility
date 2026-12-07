@@ -18,6 +18,14 @@ function Start-Writer([string]$Path,[string]$Mode,[string]$Gate=''){
     $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true
     return [Diagnostics.Process]::Start($info)
 }
+function Invoke-Outer([string]$Script,[string]$Arguments){
+    $info=[Diagnostics.ProcessStartInfo]::new('powershell.exe')
+    $info.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $PSScriptRoot $Script)+'" '+$Arguments
+    $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+    $process=[Diagnostics.Process]::Start($info);$null=$process.StandardError.ReadToEndAsync();$text=$process.StandardOutput.ReadToEnd();$process.WaitForExit()
+    return [pscustomobject]@{exit=$process.ExitCode;result=@($text|ConvertFrom-Json)}
+}
+function Test-OuterRefused($Run,[string]$Path){return $Run.exit -ne 0 -and $Run.result.Count -eq 1 -and (Test-Refused $Run.result[0] $Path)}
 function Complete-Writer($Process){$text=$Process.StandardOutput.ReadToEnd();$Process.WaitForExit();return [pscustomobject]@{exit=$Process.ExitCode;result=($text|ConvertFrom-Json)}}
 try {
     [IO.Directory]::CreateDirectory($root)|Out-Null
@@ -44,16 +52,31 @@ try {
 
     $cpu=New-Earlier 'cpu-preview.json';$request=Join-Path $root 'cpu-request.json'
     [IO.File]::WriteAllText($request,(@{schemaVersion=1;targetProcessId=$PID;resetDefault=$true;outputPath=$cpu}|ConvertTo-Json -Compress))
-    $routed=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-OptimizerRequest.ps1') -Feature CpuSets -Action Preview -RequestPath $request 2>&1)
-    Assert (Test-Refused $routed $cpu) 'The request dispatcher refuses an existing CPU Set preview path and keeps it byte for byte'
+    $routed=Invoke-Outer 'Invoke-OptimizerRequest.ps1' ('-Feature CpuSets -Action Preview -RequestPath "'+$request+'"')
+    Assert (Test-OuterRefused $routed $cpu) 'The request dispatcher refuses an existing CPU Set preview path with one stdout diagnostic and a nonzero exit, keeping it byte for byte'
     $probe=New-Earlier 'probe.json'
-    $probed=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1') -NvpiExecutablePath (Join-Path $root 'missing-nvpi.exe') -ExportPath (Join-Path $root 'probe-export.nip') -OutputPath $probe 2>&1)
-    Assert (Test-Refused $probed $probe) 'The elevated NVIDIA probe refuses an existing output path and keeps it byte for byte'
+    $probed=Invoke-Outer 'Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1' ('-NvpiExecutablePath "'+(Join-Path $root 'missing-nvpi.exe')+'" -ExportPath "'+(Join-Path $root 'probe-export.nip')+'" -OutputPath "'+$probe+'"')
+    Assert (Test-OuterRefused $probed $probe) 'The elevated NVIDIA probe refuses an existing output path with one stdout diagnostic and a nonzero exit, keeping it byte for byte'
+    $session=New-Earlier 'session-preview.json';$sessionArgs='-Action Preview -LauncherProcessId 1 -GamePath game.exe -ControlsPath controls.json -PreviewPath '
+    $guarded=Invoke-Outer 'Invoke-ProtectedGameSession.ps1' ($sessionArgs+'"'+$session+'"')
+    Assert (Test-OuterRefused $guarded $session) 'The protected-session wrapper refuses an existing preview path with one stdout diagnostic and a nonzero exit'
+    $fakeHost=[IO.Directory]::CreateDirectory((Join-Path $root 'host')).FullName
+    [IO.File]::WriteAllText((Join-Path $fakeHost 'Optimizer.Host.dll'),'')
+    $refusingHost=Join-Path $fakeHost 'refuse.cmd'
+    [IO.File]::WriteAllText($refusingHost,'@echo {"schemaVersion":1,"status":"failed","error":{"type":"ReportNotWrittenException","message":"Something is already saved at the output path, so nothing was changed."}}')
+    $lateSession=Join-Path $root 'session-late.json'
+    $hostRefused=Invoke-Outer 'Invoke-ProtectedGameSession.ps1' ($sessionArgs+'"'+$lateSession+'" -HostDirectory "'+$fakeHost+'" -DotNetPath "'+$refusingHost+'"')
+    Assert ($hostRefused.exit -ne 0 -and $hostRefused.result.Count -eq 1 -and @($hostRefused.result[0].errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and -not(Test-Path -LiteralPath $lateSession)) 'The protected-session wrapper passes the helper''s refusal to stdout and exits nonzero'
     foreach($name in 'Invoke-StutterOptimization.ps1','Invoke-StutterOptimizationRealExecutor.ps1'){
         $stutter=New-Earlier ($name+'.json')
         $refused=Read-Result (& (Join-Path $PSScriptRoot $name) -OptimizationId timer-resolution -OutputPath $stutter 2>&1)
         Assert (Test-Refused $refused $stutter) ($name+' refuses an existing output path and keeps it byte for byte')
     }
+    $stutterLate=Join-Path $root 'stutter-late.json';$parent=Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1'
+    $line=(Select-String -LiteralPath $parent -SimpleMatch "'Invoke-StutterOptimizationRealExecutor.ps1') @realParams").LineNumber
+    $breakpoint=Set-PSBreakpoint -Script $parent -Line $line -Action {[IO.File]::WriteAllText($stutterLate,'earlier stutter-late.json')}
+    try {$global:LASTEXITCODE=0;$childRefused=Read-Result (& $parent -OptimizationId timer-resolution -OutputPath $stutterLate 2>&1);$code=$LASTEXITCODE}finally{Remove-PSBreakpoint $breakpoint}
+    Assert ($code -ne 0 -and (Test-Refused $childRefused $stutterLate)) 'The stutter parent exits nonzero with its child''s refusal when the destination appears after the parent took it'
     $stutterFresh=Join-Path $root 'stutter-fresh.json'
     $forwarded=@(& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId timer-resolution -OutputPath $stutterFresh 2>&1) -join "`n"
     Assert ((Test-Path -LiteralPath $stutterFresh) -and $null -ne ([IO.File]::ReadAllText($stutterFresh)|ConvertFrom-Json).schemaVersion -and $forwarded -notlike '*REPORT_NOT_WRITTEN*') 'The stutter parent and its child write one report to a fresh path'
@@ -73,6 +96,16 @@ try {
         try {$text=@(& $run.script @fail -OutputPath $failed 2>&1) -join "`n"}finally{if($run.shadow){Remove-Item "function:$($run.shadow)"}}
         Assert ((Test-Path -LiteralPath $failed) -and ([IO.File]::ReadAllText($failed)|ConvertFrom-Json).status -eq 'failed' -and $text -notlike '*REPORT_NOT_WRITTEN*') ($name+' publishes its failure once when its try fails')
     }
+
+    New-PSDrive -Name ReviewReport -PSProvider FileSystem -Root $root|Out-Null
+    try {
+        foreach($given in 'ReviewReport:\drive-facts.json','relative-facts.json'){
+            $written=Join-Path $root (Split-Path $given -Leaf)
+            Push-Location -LiteralPath $root
+            try {$null=& $systemFacts -OutputPath $given;$first=[IO.File]::ReadAllText($written);$again=Read-Result (& $systemFacts -OutputPath $given 2>&1)}finally{Pop-Location}
+            Assert ($null -ne ($first|ConvertFrom-Json) -and @($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($written) -ceq $first) ('System facts publish to the PowerShell path '+$given+' and refuse it once it exists')
+        }
+    } finally {Remove-PSDrive ReviewReport}
 
     $docs=Get-Content -LiteralPath (Join-Path $repoRoot 'docs\optimization-controls.md')
     $lines=@($docs|Where-Object {$_ -like "*Join-Path 'C:\RooIndustriesOperations'*"})
@@ -106,6 +139,10 @@ Open-RooIndustriesReport $Path
 if($Mode -eq 'race'){[IO.File]::WriteAllText($Gate+'.'+$PID,'');while(-not(Test-Path -LiteralPath $Gate)){Start-Sleep -Milliseconds 20}}
 if($Mode -eq 'intrude'){$null=Set-PSBreakpoint -Command New-RooIndustriesTemporaryFile -Action {[IO.File]::WriteAllText($Path,'intruder')}}
 if($Mode -eq 'fail'){function New-RooIndustriesTemporaryFile{throw 'Injected publication failure.'}}
+if($Mode -eq 'interrupt'){
+    $common=Join-Path $Scripts 'OperationState.Common.ps1';$line=(Select-String -LiteralPath $common -SimpleMatch '$file.Publish($false)').LineNumber
+    $null=Set-PSBreakpoint -Script $common -Line $line -Column ((Get-Content -LiteralPath $common)[$line-1].IndexOf('$file.Publish')+1) -Action {$file.Stream.Flush($true);[Environment]::Exit(42)}
+}
 Write-RooIndustriesReport ([ordered]@{schemaVersion=1;status='completed';writer=$PID;rows=@(1..2000)}) $Path
 '@)
     foreach($mode in 'intrude','fail'){
@@ -116,6 +153,13 @@ Write-RooIndustriesReport ([ordered]@{schemaVersion=1;status='completed';writer=
         $kept=$(if($mode -eq 'intrude'){$left.Count -eq 1 -and [IO.File]::ReadAllText($target) -ceq 'intruder'}else{$left.Count -eq 0})
         Assert ($done.exit -ne 0 -and @($done.result.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and $done.result.report.status -eq 'completed' -and $kept) ('Publication '+$mode+': the work''s result reaches stdout, no partial report or temporary is left and nothing is replaced')
     }
+    $folder=[IO.Directory]::CreateDirectory((Join-Path $root 'interrupt')).FullName
+    $target=Join-Path $folder 'report.json'
+    $interrupted=Start-Writer $target 'interrupt';$interrupted.WaitForExit()
+    $stranded=@(Get-ChildItem -LiteralPath $folder -Force)
+    foreach($file in $stranded){$file.LastWriteTimeUtc=[DateTime]::UtcNow.AddSeconds(-10)}
+    $adopted=$true;try{$null=Read-RooIndustriesOperationJson $target}catch{$adopted=$false}
+    Assert ($interrupted.ExitCode -eq 42 -and $stranded.Count -eq 1 -and $stranded[0].Length -gt 0 -and -not $adopted -and -not(Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $folder -Force).Count -eq 1) 'A report publication interrupted after its flush leaves a temporary the operation reader never adopts'
     $folder=[IO.Directory]::CreateDirectory((Join-Path $root 'race')).FullName
     $target=Join-Path $folder 'report.json';$gate=Join-Path $root 'race-gate'
     $racers=@((Start-Writer $target 'race' $gate),(Start-Writer $target 'race' $gate))

@@ -450,7 +450,7 @@ try {
             [IO.File]::WriteAllText($stickyPath, 'earlier report')
             Remove-Item -LiteralPath $movedPath -Force -ErrorAction SilentlyContinue
             $extra = $run.Extra
-            $breakpoint = Set-PSBreakpoint -Command Exit-RooIndustriesReport -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath }; if ($forced) { function global:ConvertTo-Json { throw 'Forced failure after the start refusal.' } } }
+            $breakpoint = Set-PSBreakpoint -Command Assert-NvidiaPathsWithoutReparsePoint, Read-RooIndustriesNvidiaNipCatalog -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath; if ($forced) { function global:ConvertTo-Json { throw 'Forced failure after the start refusal.' } } } }
             $caught = ''
             try { $null = & $run.Script @selected @extra -RollbackManifestPath $legacyManifestPath -OutputPath $stickyPath 2>&1 } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint $breakpoint; Remove-Item function:ConvertTo-Json -ErrorAction SilentlyContinue }
             $label = (Split-Path $run.Script -Leaf) + ' refused at the start writes nothing after its destination is moved away, forced failure: ' + $forced
