@@ -24,8 +24,6 @@ function Test-ScenarioSaveWaitsForRulesLock {
     $held=Wait-Until {Test-Path -LiteralPath $lock} 30 20
     Assert ($null -ne $held) 'The first save is holding the rules lock inside its pause'
     $secondCall=Invoke-HostLater 'rule-save' @{rule=$second}
-    $released=Join-Path $script:policyRoot 'locked-pause.released'
-    $sentWhileHeld=-not (Test-Path -LiteralPath $released)
     $firstResult=Read-HostLater $firstCall
     $secondResult=Read-HostLater $secondCall
     $firstSeconds=($firstCall.process.ExitTime-$firstCall.process.StartTime).TotalSeconds
@@ -34,9 +32,10 @@ function Test-ScenarioSaveWaitsForRulesLock {
     Note 'saveWaitsForRulesLock' ([ordered]@{first=$firstResult.status;firstError=$firstResult.error.message;firstSeconds=[Math]::Round($firstSeconds,1);second=$secondResult.status;secondError=$secondResult.error.message;secondSeconds=[Math]::Round($secondSeconds,1);rules=$names})
     Assert ($firstSeconds -ge 5) 'The pause really kept the first save inside the rules lock for about six seconds'
     Assert ($secondResult.status -eq 'completed') 'A second save that arrives while the first holds the rules lock completes instead of failing'
-    $secondFile=Join-Path $script:policyRoot ('rules\'+$second.ruleId+'.json')
-    $waited=$sentWhileHeld -and (Test-Path -LiteralPath $released) -and (Test-Path -LiteralPath $secondFile) -and (Get-Item -LiteralPath $secondFile).LastWriteTimeUtc -ge (Get-Item -LiteralPath $released).LastWriteTimeUtc
-    Assert $waited 'The second save waited for the first one to release the lock'
+    $firstTimes=Read-RecordedTimes (Join-Path $script:policyRoot ($first.ruleId+'.saved'))
+    $secondTimes=Read-RecordedTimes (Join-Path $script:policyRoot ($second.ruleId+'.saved'))
+    Note 'rulesLockOrder' ([ordered]@{secondAskedMsBeforeFirstReleased=(Get-RecordedMilliseconds $secondTimes[0] $firstTimes[2]);secondPublishedMsAfterFirstReleased=(Get-RecordedMilliseconds $firstTimes[2] $secondTimes[1])})
+    Assert ($secondTimes[0] -lt $firstTimes[2] -and $secondTimes[1] -gt $firstTimes[2]) 'The second save waited for the first one to release the lock'
     Assert ($firstResult.status -eq 'completed' -and (Test-Path -LiteralPath (Join-Path $script:policyRoot ('rules\'+$first.ruleId+'.json'))) -and (Test-Path -LiteralPath (Join-Path $script:policyRoot ('rules\'+$second.ruleId+'.json')))) 'Both rule files exist'
     Assert ((Test-Listed $names 'First rule') -and (Test-Listed $names 'Second rule')) 'Both rules are listed'
 }
