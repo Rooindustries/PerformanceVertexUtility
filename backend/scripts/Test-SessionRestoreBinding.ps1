@@ -278,13 +278,13 @@ try {
     Add-RouteCheck 'Game Tune recovery scan names a session whose saved id is not one folder name before it rereads it, leaves it as it was and still recovers the others' ($named -and $goodRecovered -and -not $badChanged -and $badReads -eq 1) ($badChanged -or $badReads -gt 1) "changed the refused session or its backup or read it again; reads=$badReads named=$named recovered=$goodRecovered"
 
     New-RooIndustriesFixtureFolder $tempRoot
-    $fixtureExe = Join-Path $tempRoot 'RooStateIdFixture.exe'
+    $fixtureExe = Join-Path $tempRoot 'RooIndustriesStateIdFixture.exe'
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $fixtureExe
     $fixture = Start-Process -FilePath $fixtureExe -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru
     $applyProfile = Get-Content -LiteralPath (Join-Path $repoRoot 'backend\profiles\game-session.profile.json') -Raw | ConvertFrom-Json
     $applyProfile.protectedCatalogPath = Join-Path $repoRoot 'backend\profiles\protected-processes.json'
     $applyProfile.foregroundGame.processNames = @(); $applyProfile.targetGames = @()
-    $applyProfile.rules = @(@{ ruleId = 'state-id-fixture'; enabled = $true; match = @{ processNames = @('RooStateIdFixture.exe') }; action = @{ actionType = 'setPriority'; priorityClass = 'BelowNormal' } })
+    $applyProfile.rules = @(@{ ruleId = 'state-id-fixture'; enabled = $true; match = @{ processNames = @('RooIndustriesStateIdFixture.exe') }; action = @{ actionType = 'setPriority'; priorityClass = 'BelowNormal' } })
     $applyProfilePath = Join-Path $tempRoot 'apply-profile.json'
     function Invoke-Apply([string]$Name, [string]$ProfileId, [string[]]$Recovery = @()) {
         $applyProfile.profileId = $ProfileId
