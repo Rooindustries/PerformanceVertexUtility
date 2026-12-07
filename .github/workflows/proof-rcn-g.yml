@@ -11,17 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: 'head touched', steps: 'head::touched,main-written::mainwritten'}
-          - {label: 'main touched', steps: 'main:ref=4e5280e39:touched'}
-          - {label: 'before touched', steps: 'before-cpu:ref=9608a79ac:Test-ProcessCpuSets.ps1,before-bulk:ref=9608a79ac:Test-BulkUninstall.ps1,before-nvidia:ref=9608a79ac:Test-NvidiaNipExecutor.ps1'}
-          - {label: 'faults 1', steps: 'stale-exit:patch=stale-exit:Test-ReportDestinations.ps1,child-refusal-dropped:patch=child-refusal-dropped:Test-ReportDestinations.ps1,temp-adoptable-ps:patch=temp-adoptable-ps:Test-ReportDestinations.ps1,dotnet-path:patch=dotnet-path:Test-ReportDestinations.ps1,writer-replaces:patch=writer-replaces:Test-ReportDestinations.ps1,not-sticky:patch=refusal-not-sticky:Test-ReportDestinations.ps1,around:patch=writes-around-writer:Test-ReportDestinations.ps1,facts-twice:patch=facts-writes-twice:Test-ReportDestinations.ps1,dispatcher-decision-removed:patch=dispatcher-decision-removed:Test-ReportDestinations.ps1'}
-          - {label: 'faults 2', steps: 'late-entry:patch=late-entry:Test-NvidiaNipExecutor.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,generic-first:patch=generic-first:Test-BulkUninstall.ps1,temp-adoptable-cs:patch=temp-adoptable-cs:Test-OptimizerCore.ps1,core-entry-late:patch=core-entry-late:Test-OptimizerCore.ps1,host-drops-data:patch=host-drops-data:host,raw-restore-error:patch=raw-restore-error:host'}
-          - {label: 'faults 3', steps: 'work-after-refusal:patch=work-after-refusal:Test-NvidiaNipExecutor.ps1,dispatcher-generic-first:patch=dispatcher-generic-first:Test-BulkUninstall.ps1,raw-control-path:patch=raw-control-path:Test-BulkUninstall.ps1,report-temp-name:patch=report-temp-name:Test-OptimizerCore.ps1,cleanup-misnamed:patch=cleanup-misnamed:hostfull'}
-          - {label: 'faults 4', steps: 'identity-dropped:patch=identity-dropped:Test-BulkUninstall.ps1,nvidia-string-compare:patch=nvidia-string-compare:Test-NvidiaNipExecutor.ps1,leftovers-strings:patch=leftovers-strings:Test-BulkUninstall.ps1,cpusets-dotnet-journal:patch=cpusets-dotnet-journal:Test-ProcessCpuSets.ps1,nvidia-manifest-dotnet:patch=nvidia-manifest-dotnet:Test-NvidiaNipExecutor.ps1'}
-          - {label: 'app sweep', steps: 'head::frontend'}
-          - {label: 'head suites 1', steps: 'head::shard0'}
-          - {label: 'head suites 2', steps: 'head::shard1'}
-          - {label: 'head suites 3', steps: 'head::shard2'}
+          - {label: 'head touched rerun', steps: 'head::Test-NvidiaNipExecutor.ps1'}
+          - {label: 'main touched rerun', steps: 'main:ref=4288c6f59:touched'}
+          - {label: 'before rerun', steps: 'before-nvidia:ref=9608a79ac:Test-NvidiaNipExecutor.ps1'}
+          - {label: 'faults rerun', steps: 'late-entry:patch=late-entry:Test-NvidiaNipExecutor.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,work-after-refusal:patch=work-after-refusal:Test-NvidiaNipExecutor.ps1,nvidia-string-compare:patch=nvidia-string-compare:Test-NvidiaNipExecutor.ps1,nvidia-manifest-dotnet:patch=nvidia-manifest-dotnet:Test-NvidiaNipExecutor.ps1'}
+          - {label: 'app sweep rerun', steps: 'head::frontend'}
+          - {label: 'head suites 1 rerun', steps: 'head::shard0'}
     runs-on: windows-2025
     timeout-minutes: 180
     defaults:

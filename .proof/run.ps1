@@ -10,7 +10,7 @@ function MainWritten{
     $folder=[IO.Directory]::CreateDirectory((Join-Path $env:RUNNER_TEMP ('main-written-'+[Guid]::NewGuid().ToString('N')))).FullName
     foreach($case in @(@{name='Get-GameTuneSessionStatus.ps1';args=@('-StateRoot',(Join-Path $folder 'missing-state'))},@{name='Get-SystemOptimizationFacts.ps1';args=@()},@{name='Get-CleanupToolFacts.ps1';args=@('-UtilitiesRoot',$folder)})){
         $path=Join-Path $folder ($case.name+'.json')
-        git checkout 4e5280e39 -- $product;if($LASTEXITCODE){throw 'checkout failed'}
+        git checkout 4288c6f59 -- $product;if($LASTEXITCODE){throw 'checkout failed'}
         $main=Script $case.name ($case.args+@('-OutputPath',$path))
         $written=(Get-FileHash -LiteralPath $path).Hash
         git reset -q --hard HEAD
