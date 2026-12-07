@@ -53,7 +53,8 @@ function Shot([string]$Name){
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null|Where-Object {$_ -match '^8\.'}).Count})
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail';$script:window=$null;$simpleWasOn=$false
+$app=$null;$status='fail';$script:window=$null;$simpleWasOn=$false;$failure=$null
+function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
@@ -106,21 +107,12 @@ try{
   if(IsPrivate (Texts $script:window)){$evidence.skipped+=@('leftover-found: it lists a folder inside a user profile')}else{Shot 'leftover-found'}
  }else{$evidence.skipped+=@('leftover-found: Find leftovers was not available for this app')}
  $status='pass'
-}catch{
- $evidence.error=$_.Exception.Message
- throw
-}finally{
- try{
-  if($script:window -and $simpleWasOn){SimpleMode $true}
-  if($script:window){$script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}
-  if($app -and -not $app.process.WaitForExit(20000)){Stop-HarnessProcess $app}
- }catch{
-  $status='fail';$evidence.cleanupError=$_.Exception.Message
-  if($app){Stop-HarnessProcess $app}
- }finally{
-  $evidence.status=$status
-  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
-  Write-Output ('ROO_INDUSTRIES_REMOVE_APPS_CAPTURE '+$status+' '+$directory)
- }
-}
+}catch{$failure=$_;$evidence.error=$_.Exception.Message}
+try{
+ Invoke-HarnessFinish $failure @(
+  {Clean {if($script:window -and $simpleWasOn){SimpleMode $true}}},
+  {Clean {if($script:window){$script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}}},
+  {Clean {if($app -and -not $app.process.WaitForExit(20000)){Stop-HarnessProcess $app}}},
+  {param($f) $script:status=$(if($f){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_REMOVE_APPS_CAPTURE '+$status+' '+$directory)}
 if($status -ne 'pass'){exit 1}

@@ -55,7 +55,7 @@ foreach($setting in ([IO.File]::ReadAllText((Join-Path $Source 'backend\catalogs
 }
 $helperFailures=@('BytePositionInLine','Windows control helper exited','Windows control helper timed out','Windows control response was empty','Could not start the Windows control helper')
 $evidence=[ordered]@{label=$Label;expected=$null;rows=[ordered]@{};failures=[Collections.Generic.List[string]]::new()}
-$app=$null;$appPid=$null;$appBorn=$null;$defender=$null
+$app=$null;$appPid=$null;$appBorn=$null;$defender=$null;$failure=$null;$status='fail'
 function Helpers{
  Receive-ProcessTrace -Drain
  $trace=$script:Harness.Trace
@@ -123,39 +123,39 @@ try{
  $app.process.CloseMainWindow()|Out-Null
  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
  $settle=[DateTime]::UtcNow.AddSeconds(20);while(@(Helpers|Where-Object {$null -eq $_.exit}).Count -and [DateTime]::UtcNow -lt $settle){Start-Sleep -Milliseconds 500}
-}catch{
- $evidence.failures.Add($_.Exception.Message)
-}finally{
- if($app){try{Stop-HarnessProcess $app}catch{$evidence.failures.Add($_.Exception.Message)}}
- $rows=@($evidence.rows.Values)
- $notRead=@($rows|Where-Object {$_.current -like 'Checking*' -or $_.current -in "Not checked","Couldn't check","Not read"})
- $refused=@($notRead|Where-Object {$texts=$_.texts;@($refusals|Where-Object {$texts -ccontains $_}).Count})
- $unread=@($notRead|Where-Object {$_ -notin $refused})
- $unavailable=@($rows|Where-Object current -CEQ 'Not available here'|ForEach-Object {$row=$_;[ordered]@{id=$row.id;row=@($row.texts|Where-Object {$_ -like '*: current value *'})[0];reason=@($row.texts|Where-Object {(@($reasons)+@($stated[$row.id]|Where-Object {$_})) -ccontains $_})[0]}})
- $unexplained=@($unavailable|Where-Object {-not$_.reason})
- $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
- $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})
- $helpers=@();if($appPid){try{Stop-ProcessTrace;$helpers=@(Helpers)}catch{$evidence.failures.Add($_.Exception.Message)}}
- $unfinished=@($helpers|Where-Object {$_.exit -ne 0})
- $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;statedRefusals=$refused.Count;unavailable=$unavailable.Count;unavailableWithoutReason=$unexplained.Count;helperOutputFailures=$broken.Count;emptyOutput=$empty.Count;helpers=$helpers.Count;unfinishedHelpers=$unfinished.Count;values=[ordered]@{}}
- foreach($group in @($rows|Group-Object current|Sort-Object Count -Descending)){$evidence.counts.values[$group.Name]=$group.Count}
- $evidence.unread=@($unread|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
- $evidence.statedRefusals=@($refused|ForEach-Object {$texts=$_.texts;[ordered]@{id=$_.id;name=$texts[0];message=@($refusals|Where-Object {$texts -ccontains $_})[0]}})
- $evidence.unavailable=$unavailable
- $evidence.helperOutputFailures=@($broken|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
- $evidence.helpers=$helpers
- if($rows.Count -ne $evidence.expected){$evidence.failures.Add('Read '+$rows.Count+' of '+$evidence.expected+' rows.')}
- if($unread.Count){$evidence.failures.Add([string]$unread.Count+' rows have no real result and no refusal the product states.')}
- if($unexplained.Count){$evidence.failures.Add([string]$unexplained.Count+' rows say Not available here without a reason the product states: '+(($unexplained|ForEach-Object {$_.row}) -join '; ')+'.')}
- if($broken.Count){$evidence.failures.Add([string]$broken.Count+' rows show empty, truncated or failed helper output; '+$empty.Count+' of them got empty output.')}
- if($appPid -and -not$helpers.Count){$evidence.failures.Add('No helper process was seen, so helper exits were not checked.')}
- if($unfinished.Count){$evidence.failures.Add([string]$unfinished.Count+' of '+$helpers.Count+' helper processes did not finish: '+(($unfinished|ForEach-Object {'pid '+$_.pid+' exit '+$(if($null -eq $_.exit){'none'}else{$_.exit})}) -join ', ')+'.')}
- if($defender){
-  try{$evidence.defender=Compare-HarnessDefender $defender;foreach($reason in $evidence.defender.failures){$evidence.failures.Add($reason)}}catch{$evidence.failures.Add('Defender could not be read: '+$_.Exception.Message)}
- }
- if(-not$evidence.defender){$evidence.failures.Add('Defender was not read after the run, so new detections were not checked.')}
- $status=$(if($evidence.failures.Count){'fail'}else{'pass'});$evidence.status=$status
- Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
- Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$rows.Count+'/'+$evidence.expected+' unread='+$unread.Count+' refused='+$refused.Count+' unavailable='+$unavailable.Count+' unexplained='+$unexplained.Count+' helperOutputFailures='+$broken.Count+' unfinishedHelpers='+$unfinished.Count+'/'+$helpers.Count+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)
-}
+}catch{$failure=$_;$evidence.failures.Add($_.Exception.Message)}
+try{
+ Invoke-HarnessFinish $failure @(
+  {if($app){try{Stop-HarnessProcess $app}catch{$evidence.failures.Add($_.Exception.Message)}}},
+  {
+   $rows=@($evidence.rows.Values)
+   $notRead=@($rows|Where-Object {$_.current -like 'Checking*' -or $_.current -in "Not checked","Couldn't check","Not read"})
+   $refused=@($notRead|Where-Object {$texts=$_.texts;@($refusals|Where-Object {$texts -ccontains $_}).Count})
+   $unread=@($notRead|Where-Object {$_ -notin $refused})
+   $unavailable=@($rows|Where-Object current -CEQ 'Not available here'|ForEach-Object {$row=$_;[ordered]@{id=$row.id;row=@($row.texts|Where-Object {$_ -like '*: current value *'})[0];reason=@($row.texts|Where-Object {(@($reasons)+@($stated[$row.id]|Where-Object {$_})) -ccontains $_})[0]}})
+   $unexplained=@($unavailable|Where-Object {-not$_.reason})
+   $broken=@($rows|Where-Object {$joined=$_.texts -join ' ';@($helperFailures|Where-Object {$joined.Contains($_)}).Count})
+   $empty=@($rows|Where-Object {($_.texts -join ' ') -like '*does not contain any JSON tokens*'})
+   $helpers=@();if($appPid){try{Stop-ProcessTrace;$helpers=@(Helpers)}catch{$evidence.failures.Add($_.Exception.Message)}}
+   $unfinished=@($helpers|Where-Object {$_.exit -ne 0})
+   $evidence.counts=[ordered]@{expected=$evidence.expected;read=$rows.Count;unread=$unread.Count;statedRefusals=$refused.Count;unavailable=$unavailable.Count;unavailableWithoutReason=$unexplained.Count;helperOutputFailures=$broken.Count;emptyOutput=$empty.Count;helpers=$helpers.Count;unfinishedHelpers=$unfinished.Count;values=[ordered]@{}}
+   foreach($group in @($rows|Group-Object current|Sort-Object Count -Descending)){$evidence.counts.values[$group.Name]=$group.Count}
+   $evidence.unread=@($unread|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
+   $evidence.statedRefusals=@($refused|ForEach-Object {$texts=$_.texts;[ordered]@{id=$_.id;name=$texts[0];message=@($refusals|Where-Object {$texts -ccontains $_})[0]}})
+   $evidence.unavailable=$unavailable
+   $evidence.helperOutputFailures=@($broken|ForEach-Object {[ordered]@{id=$_.id;current=$_.current;texts=$_.texts}})
+   $evidence.helpers=$helpers
+   if($rows.Count -ne $evidence.expected){$evidence.failures.Add('Read '+$rows.Count+' of '+$evidence.expected+' rows.')}
+   if($unread.Count){$evidence.failures.Add([string]$unread.Count+' rows have no real result and no refusal the product states.')}
+   if($unexplained.Count){$evidence.failures.Add([string]$unexplained.Count+' rows say Not available here without a reason the product states: '+(($unexplained|ForEach-Object {$_.row}) -join '; ')+'.')}
+   if($broken.Count){$evidence.failures.Add([string]$broken.Count+' rows show empty, truncated or failed helper output; '+$empty.Count+' of them got empty output.')}
+   if($appPid -and -not$helpers.Count){$evidence.failures.Add('No helper process was seen, so helper exits were not checked.')}
+   if($unfinished.Count){$evidence.failures.Add([string]$unfinished.Count+' of '+$helpers.Count+' helper processes did not finish: '+(($unfinished|ForEach-Object {'pid '+$_.pid+' exit '+$(if($null -eq $_.exit){'none'}else{$_.exit})}) -join ', ')+'.')}
+   if($defender){
+    try{$evidence.defender=Compare-HarnessDefender $defender;foreach($reason in $evidence.defender.failures){$evidence.failures.Add($reason)}}catch{$evidence.failures.Add('Defender could not be read: '+$_.Exception.Message)}
+   }
+   if(-not$evidence.defender){$evidence.failures.Add('Defender was not read after the run, so new detections were not checked.')}
+  },
+  {param($f) $script:status=$(if($f -or $evidence.failures.Count){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{$c=$evidence.counts;Write-Output ('ROO_INDUSTRIES_TWEAK_READS '+$status+' rows='+$c.read+'/'+$evidence.expected+' unread='+$c.unread+' refused='+$c.statedRefusals+' unavailable='+$c.unavailable+' unexplained='+$c.unavailableWithoutReason+' helperOutputFailures='+$c.helperOutputFailures+' unfinishedHelpers='+$c.unfinishedHelpers+'/'+$c.helpers+' detections='+$(if($evidence.defender){@($evidence.defender.detections).Count}else{'not read'})+' '+$directory)}
 if($status -ne 'pass'){exit 1}

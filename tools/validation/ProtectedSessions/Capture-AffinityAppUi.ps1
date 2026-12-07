@@ -27,7 +27,8 @@ public static class RooIndustriesAffinityApp {
 '@
 [RooIndustriesAffinityApp]::SetProcessDPIAware()|Out-Null
 $A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope];$CT=[Windows.Automation.ControlType]
-$evidence=[ordered]@{steps=@();chooseWays=@()};$status='fail'
+$evidence=[ordered]@{steps=@();chooseWays=@()};$status='fail';$failure=$null
+function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
 $app=$null;$window=$null;$recorder=$null;$owned=[Collections.Generic.List[object]]::new();$roots=[Collections.Generic.List[string]]::new();$copies=[Collections.Generic.List[object]]::new();$copies=[Collections.Generic.List[object]]::new()
 # The app's data folder: an older folder name stays in use where it already exists.
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
@@ -255,23 +256,25 @@ try{
  # Only a CPU with more than one cache group offers a cache-group choice; every other miss means a selected setting wasn't shown working.
  $status=if(@($evidence.missed|Where-Object {$_ -ne 'the first cache group'}).Count){'fail'}else{'pass'}
 }catch{
- $evidence.error=$_.Exception.Message
+ $failure=$_;$evidence.error=$_.Exception.Message
  if($window){try{Step 'failure' @{}|Out-Null}catch{}}
-}finally{
- try{Stop-Recorder $recorder}catch{$evidence.recorderError=$_.Exception.Message}
- foreach($folder in $roots){if([IO.Directory]::Exists($folder)){[IO.File]::WriteAllText((Join-Path $folder 'stop'),'');[IO.File]::WriteAllText((Join-Path $folder 'stop-launcher'),'')}}
- Start-Sleep -Seconds 3
- if($app){try{$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app}}catch{try{Stop-HarnessProcess $app}catch{$evidence.cleanupError+=@($_.Exception.Message)}}}
- foreach($process in $owned){try{if(-not$process.process.WaitForExit(15000)){Stop-HarnessProcess $process}}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- foreach($copy in $copies){try{Remove-HarnessEntry $copy}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- $created=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)|Where-Object {$before -notcontains $_ -and [IO.Path]::GetFileName($_) -match '^(game-session|process)-'}})
- $evidence.createdOperations=@($created|ForEach-Object {[IO.Path]::GetFileName($_)})
- $settled=$status -eq 'pass' -and -not$evidence.cleanupError
- $removed=$settled
- foreach($folder in $created){if($settled){try{[IO.Directory]::Delete($folder,$true)}catch{$removed=$false;$evidence.cleanupError+=@($_.Exception.Message)}}}
- $evidence.removedOperations=$removed
- $evidence.status=$status
- Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
- Write-Output ('ROO_INDUSTRIES_AFFINITY_APP '+$status+' '+$directory)
 }
+try{
+ Invoke-HarnessFinish $failure @(
+  {try{Stop-Recorder $recorder}catch{$evidence.recorderError=$_.Exception.Message}},
+  {Clean {foreach($folder in $roots){if([IO.Directory]::Exists($folder)){[IO.File]::WriteAllText((Join-Path $folder 'stop'),'');[IO.File]::WriteAllText((Join-Path $folder 'stop-launcher'),'')}}}},
+  {Start-Sleep -Seconds 3},
+  {if($app){try{$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app}}catch{Clean {Stop-HarnessProcess $app}}}},
+  {foreach($process in $owned){try{if(-not$process.process.WaitForExit(15000)){Stop-HarnessProcess $process}}catch{$evidence.cleanupError+=@($_.Exception.Message)}}},
+  {foreach($copy in $copies){try{Remove-HarnessEntry $copy}catch{$evidence.cleanupError+=@($_.Exception.Message)}}},
+  {param($f) Clean {
+   $created=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)|Where-Object {$before -notcontains $_ -and [IO.Path]::GetFileName($_) -match '^(game-session|process)-'}})
+   $evidence.createdOperations=@($created|ForEach-Object {[IO.Path]::GetFileName($_)})
+   $settled=-not$f -and $status -eq 'pass' -and -not$evidence.cleanupError
+   $removed=$settled
+   foreach($folder in $created){if($settled){try{[IO.Directory]::Delete($folder,$true)}catch{$removed=$false;$evidence.cleanupError+=@($_.Exception.Message)}}}
+   $evidence.removedOperations=$removed
+  }},
+  {param($f) if($f -or $evidence.cleanupError){$script:status='fail'};$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_AFFINITY_APP '+$status+' '+$directory)}
 if($status -ne 'pass'){exit 1}
