@@ -13,7 +13,7 @@
   },
   {
     "file": "tools/validation/Update/Harness.Common.ps1",
-    "line": 708,
+    "line": 709,
     "text": "[IO.Directory]::Move((Get-HarnessLongPath $ActiveRoot),(Get-HarnessLongPath $Destination));Set-HarnessEntryState $entry[0].id 'removed';Add-HarnessEntry 'folder' (Get-HarnessFolderIdentity $Destination) 'data-archive' 'run'|Out-Null",
     "reason": "Shared data-archive helper moves both endpoints through Get-HarnessLongPath after ownership/reparse verification."
   },
