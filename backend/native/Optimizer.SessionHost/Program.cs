@@ -62,16 +62,16 @@ catch (Exception error)
     var request = args is [_, var requestPath, ..] && Path.IsPathFullyQualified(requestPath) ? Path.GetFullPath(requestPath) : null;
     var startRoot = root ?? Path.GetDirectoryName(request);
     if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) ProtectedSessions.RemoveStartTask(startRoot, startId);
-    if (!recorded && request is not null && startRoot is not null) LogUnrecorded(request, error);
+    if (!recorded && request is not null && startRoot is not null) LogUnrecorded(request, startRoot, error);
     Environment.ExitCode = 1;
 }
 
-static void LogUnrecorded(string request, Exception error)
+static void LogUnrecorded(string request, string root, Exception error)
 {
     try
     {
         var store = new ProcessPolicyStore(ProcessPolicyStore.RootFor(request));
-        GovernorLog.Write(store.Root, new GovernorSessionStopped(GovernorFailure.Of(error)));
+        GovernorLog.Write(store.Root, new GovernorSessionStopped(ProtectedSessions.StartTaskName(root), GovernorFailure.Of(error)));
     }
     catch { }
 }

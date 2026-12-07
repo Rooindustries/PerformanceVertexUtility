@@ -1187,7 +1187,7 @@ static class LaunchProfileChecks
                     XDocument.Parse(taskTemplate.Replace(afterRefusal.SessionRoot, holder.SessionRoot, StringComparison.Ordinal)).Save(xml);
                     Check(Schtasks("/Create", "/TN", TaskName(openSession), "/XML", xml).Exit == 0, "The start's sign-in task is registered");
                     Schtasks("/Run", "/TN", TaskName(openSession));
-                    await Logged(TaskName(openSession) + ") stopped without saving its reason in the session folder: UnauthorizedAccessException 0x80070005.", "A worker asked to use a session folder a standard user can change logged nothing in the governor's log.");
+                    await Logged("{\"task\":\"" + TaskName(openSession) + "\",\"failure\":{\"exception\":\"UnauthorizedAccessException\",\"hResult\":-2147024891,\"win32Error\":5}}", "A worker asked to use a session folder a standard user can change logged nothing in the governor's log.");
                     Check(Directory.GetFileSystemEntries(openSession).Length == 0, "A worker whose session folder inside the recovery folder a standard user can change writes nothing into it and logs why in the governor's log");
                 }
                 finally
@@ -1219,7 +1219,7 @@ static class LaunchProfileChecks
                 var unsavedError = await StartWhileImageOwned(unsaved);
                 await CloseLauncher(unsavedLauncher);
                 Console.WriteLine(JsonSerializer.Serialize(new { unsavedError }));
-                await Logged(TaskName(unsaved.SessionRoot) + ") stopped without saving its reason in the session folder: InvalidOperationException 0x80131509.", "A worker that couldn't save its reason logged nothing in the governor's log.");
+                await Logged("{\"task\":\"" + TaskName(unsaved.SessionRoot) + "\",\"failure\":{\"exception\":\"InvalidOperationException\",\"hResult\":-2146233079}}", "A worker that couldn't save its reason logged nothing in the governor's log.");
                 var unsavedEntry = (await Sessions()).Single(entry => entry.SessionRoot == unsaved.SessionRoot);
                 var leftover = Directory.GetFileSystemEntries(unsaved.SessionRoot).Select(Path.GetFileName).ToArray();
                 Console.WriteLine(JsonSerializer.Serialize(new { leftover, task = TaskExists(unsaved.SessionRoot) }));
