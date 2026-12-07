@@ -688,15 +688,15 @@ function Move-OldAppTasks {
     . (Join-Path $HostRoot 'backend\scripts\BrandCompatibility.Common.ps1')
     foreach($task in @(Get-OldTasks|Where-Object {$_.TaskName -notlike '*OptimizationSuite.*'})){
         try {
-            if($task.TaskName -like 'Performance Vertex Utility Saved Launch Settings *'){$action=New-RooIndustriesElevatedTaskAction (Join-Path $AppRoot 'app\RooIndustries.OptimizationSuite.App.exe') @('--saved-settings') (Join-Path $AppRoot 'app')}
+            if($task.TaskName -like 'Performance Vertex Utility Saved Launch Settings *'){$taskAction=New-RooIndustriesElevatedTaskAction (Join-Path $AppRoot 'app\RooIndustries.OptimizationSuite.App.exe') @('--saved-settings') (Join-Path $AppRoot 'app')}
             else {
                 $request=Set-SessionRequestRoot $task
                 $worker=Join-Path $AppRoot 'backend\bin\optimizer\session\RooIndustries.SessionHost.exe'
-                $action=New-RooIndustriesElevatedTaskAction $worker @('run',$request) (Split-Path $worker -Parent)
+                $taskAction=New-RooIndustriesElevatedTaskAction $worker @('run',$request) (Split-Path $worker -Parent)
             }
             $settings=$task.Settings
             $settings.Enabled=$true
-            Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $action -Settings $settings|Out-Null
+            Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $taskAction -Settings $settings|Out-Null
             Write-Log ('Moved task '+$task.TaskName+' to '+$AppRoot)
         } catch {$script:failures++;Write-Log ('Left task '+$task.TaskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
     }
