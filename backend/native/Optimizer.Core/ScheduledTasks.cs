@@ -6,7 +6,7 @@ namespace RooIndustries.Optimizer;
 
 internal static class ScheduledTasks
 {
-    public static bool? CanRunElseRemove(string name, bool remove, bool ended)
+    public static bool? CanRunElseRemove(string name, bool remove, bool ended, string? start = null)
     {
         object? scheduler = null, folder = null, task = null;
         try
@@ -16,6 +16,7 @@ internal static class ScheduledTasks
             folder = Call(scheduler, "GetFolder", @"\")!;
             task = Call(folder, "GetTask", name);
             if (task is null) return false;
+            if (start is not null && !(Get(task, "Xml") is string xml && xml.Contains(start, StringComparison.Ordinal))) return false;
             var state = Get(task, "State");
             if (!ended && (state is 2 or 4 || state is 3 && Get(task, "LastTaskResult") is 0x41303)) return true;
             if (!remove) return false;
