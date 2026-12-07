@@ -20,6 +20,7 @@ $data=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-ind
 $markerKey='Software\RooIndustriesStartCleanupFixture-'+$Frame.Substring($Frame.Length-32)
 if(Test-Path -LiteralPath $data){throw 'Fresh fixture frame required'}
 . (Join-Path $Repo 'backend\scripts\Validation.Common.ps1')
+. (Join-Path $Repo 'backend\scripts\BrandCompatibility.Common.ps1')
 $savedEnvironment=Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT'
 $owner=$identity.User.Value
 $tasks=New-Object Collections.Generic.List[string]
@@ -28,6 +29,7 @@ $live=New-Object Collections.Generic.List[object]
 $results=@()
 $script=Join-Path $Repo 'backend\scripts\Invoke-ProtectedGameSession.ps1'
 $ast=[Management.Automation.Language.Parser]::ParseFile($script,[ref]$null,[ref]$null)
+$takesToken=[bool](Select-String -LiteralPath $script -SimpleMatch "@('run',`$requestPath,`$startToken)" -Quiet)
 $functions=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)|ForEach-Object {$_.Extent.Text})
 $cleanup=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -ceq '$status.hostRunning -eq $false'},$true))
 if($cleanup.Count -ne 1){throw 'The Start cleanup was not found in the script.'}
@@ -44,6 +46,11 @@ function Set-FixtureTask([string]$Name,[string]$Description,[string]$Tail){
     if(-not $tasks.Contains($Name)){$tasks.Add($Name)}
     $out=& schtasks.exe /Create /TN $Name /XML $xmlPath /F 2>&1
     if($LASTEXITCODE -ne 0){throw ('The fixture task was not registered: '+($out -join ' '))}
+}
+function Set-DefinedTask([string]$Name,[string]$Description,[string]$Exe,[string[]]$Arguments){
+    if(-not $tasks.Contains($Name)){$tasks.Add($Name)}
+    $principal=New-ScheduledTaskPrincipal -UserId $owner -LogonType Interactive -RunLevel Highest
+    Register-ScheduledTask -TaskName $Name -Description $Description -Action (New-RooIndustriesElevatedTaskAction $Exe $Arguments (Split-Path $Exe -Parent)) -Principal $principal -Settings (New-ScheduledTaskSettingsSet -Disable) -Force|Out-Null
 }
 function Get-FixtureToken([string]$Name){
     $task=Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue
@@ -114,8 +121,8 @@ function Wait-Marker([string[]]$Markers,[int]$Seconds,$Process){
 function Assert-PauseLine([string]$File,[string]$Pattern){if(-not(Select-String -LiteralPath $File -Pattern $Pattern -Quiet)){throw ('The pause point was not found in '+$File)}}
 function Add-Result([string]$Order,[object[]]$Problems){$script:results+=[pscustomobject]@{order=$Order;passed=-not @($Problems|Where-Object {$_}).Count;problems=@($Problems|Where-Object {$_})}}
 function Test-Ran([string]$Text,[string]$Expected){if(-not $Text.StartsWith($Expected,[StringComparison]::Ordinal)){return @('the intended branch did not run: '+$Text)};return @()}
-function Invoke-Worker($Session,[string[]]$Tokens,[string]$Log){
-    $arguments=@('run',(Join-Path $Session.root 'worker-request.json'))+$Tokens
+function Invoke-Worker([string]$Request,[string[]]$Tokens,[string]$Log){
+    $arguments=@('run',$Request)+$Tokens
     $process=Start-Process -FilePath $worker -ArgumentList (($arguments|ForEach-Object {'"'+$_+'"'}) -join ' ') -NoNewWindow -PassThru -RedirectStandardError $Log
     $children.Add($process)
     if(-not $process.WaitForExit(90000)){throw 'A fixture worker did not finish.'}
@@ -126,16 +133,27 @@ function New-StartOrder([string]$Name,[bool]$Made=$false,[string]$NoteToken=''){
     $session=New-Session (New-Ops $Name) $Name
     $tokenA=New-Token
     Publish-Start $session $tokenA
+    if($Made){[IO.File]::WriteAllText((Join-Path $session.root ('folder-owner.'+$tokenA)),'')}
     Write-Note (Join-Path $session.root 'worker-error.json') @{error='The fixture worker refused.';startToken=$(if($NoteToken){$NoteToken}else{$tokenA})}
     $lines=@('$ErrorActionPreference=''Stop''',('. '+(Get-Quoted (Join-Path $Repo 'backend\scripts\BrandCompatibility.Common.ps1'))))+$functions+@(
         ('$repoRoot='+(Get-Quoted $Repo)),'$ConfirmApply=$true',('$DotNetPath='+(Get-Quoted $Dotnet)),('$hostArgs=@('+(Get-Quoted $hostDll)+')'),
-        ('$SessionRoot='+(Get-Quoted $session.root)),('$taskName='+(Get-Quoted $session.name)),('$startToken='+(Get-Quoted $tokenA)),('$madeRoot=$'+([string]$Made).ToLowerInvariant()),
+        ('$SessionRoot='+(Get-Quoted $session.root)),('$taskName='+(Get-Quoted $session.name)),('$startToken='+(Get-Quoted $tokenA)),
         '$requestPath=Join-Path $SessionRoot ''worker-request.json''','$failurePath=Join-Path $SessionRoot ''worker-error.json''',
         '$noReason=''The background session program stopped before it changed anything.''','$status=[pscustomobject]@{hostRunning=$false;state=$null}',$cleanup[0].Extent.Text)
     $file=Join-Path $dir 'cleanup.ps1'
     [IO.File]::WriteAllLines($file,[string[]]$lines,[Text.UTF8Encoding]::new($true))
     return @{dir=$dir;session=$session;tokenA=$tokenA;cleanup=$file}
 }
+function Start-Paused($Order,[string]$Pause){
+    Assert-PauseLine $script $Pause
+    $dir=Join-Path $Order.dir 'start'
+    $live.Add($Order.session)
+    $process=Start-Child $dir $script @{Action='Start';PreviewPath=$Order.session.preview;ReviewHash=$Order.session.hash;SessionRoot=$Order.session.root;HostDirectory=$bin;DotNetPath=$Dotnet;ConfirmApply=$true} $Pause
+    $problems=@()
+    if(-not(Wait-Marker @(Join-Path $dir 'paused') 60 $process)){$problems+='the newer start never paused'}
+    return @{dir=$dir;process=$process;problems=$problems;token=(Get-RequestToken $Order.session)}
+}
+function Resume-Paused($Start){[IO.File]::WriteAllText((Join-Path $Start.dir 'resume'),'');return Wait-Child $Start.process $Start.dir}
 function Invoke-Cleanup($Order){return Wait-Child (Start-Child $Order.dir $Order.cleanup @{} '') $Order.dir}
 function Test-AGone($Order){
     $problems=@()
@@ -143,16 +161,19 @@ function Test-AGone($Order){
     foreach($note in @('worker-request.json','worker-error.json')){if(Test-Path -LiteralPath (Join-Path $Order.session.root $note)){$problems+=('the old start''s own '+$note+' was kept')}}
     return $problems
 }
-function New-SavedOrder([string]$Name,[string]$FileToken,[string]$Tail,[string]$Description=''){
+function New-SavedOrder([string]$Name,[string]$FileToken,[string]$Tail,[string]$Description='',[bool]$Defined=$false){
     $dir=Join-Path $Frame $Name
     $ops=[IO.Directory]::CreateDirectory((Join-Path $dir 'operations')).FullName
     $taskName='Performance Vertex Utility Saved Launch Settings '+(Get-Suffix ($owner+'|'+$ops))
     [IO.File]::WriteAllText((Join-Path $ops 'saved-settings-start.token'),$FileToken)
-    Set-FixtureTask $taskName $(if($Description){$Description}else{'Performance Vertex Utility saved launch settings | '+$owner+' | '+$ops}) $Tail
+    if(-not $Description){$Description='Performance Vertex Utility saved launch settings | '+$owner+' | '+$ops}
+    if($Defined){Set-DefinedTask $taskName $Description $launcherExe @($Tail)}else{Set-FixtureTask $taskName $Description $Tail}
     return @{dir=$dir;ops=$ops;name=$taskName}
 }
-function Invoke-Script($Order,[string]$Action,[string]$Pattern=''){
-    return Start-Child $Order.dir $script @{Action=$Action;OperationsRoot=$Order.ops;HostDirectory=$bin;DotNetPath=$Dotnet;ConfirmApply=$true} $Pattern
+function Invoke-Script($Order,[string]$Action,[string]$Pattern='',[hashtable]$Extra=@{}){
+    $arguments=@{Action=$Action;OperationsRoot=$Order.ops;HostDirectory=$bin;DotNetPath=$Dotnet;ConfirmApply=$true}
+    foreach($key in $Extra.Keys){$arguments[$key]=$Extra[$key]}
+    return Start-Child $Order.dir $script $arguments $Pattern
 }
 
 try{
@@ -176,10 +197,16 @@ try{
     $failed='Session startup failed: The fixture worker refused.'
 
     $o=New-StartOrder 'start-before'
-    $problems=@(Start-Real $o.session)
-    $tokenB=Get-RequestToken $o.session
+    $b=Start-Paused $o 'Start-ScheduledTask -TaskName \$taskName'
+    $problems=@($b.problems)
+    $cancel=(Invoke-Host 'protected-session-cancel' @{sessionRoot=$o.session.root;startToken=$o.tokenA;confirm=$true}).data
+    $replaced=@()
+    if($cancel.replaced -ne $true -or $cancel.cancelled -eq $true){$replaced+='cancelling the old start did not report that a newer one replaced it'}
+    if(Test-Path -LiteralPath (Join-Path $o.session.root 'start-cancelled.json')){$replaced+='cancelling the old start wrote a cancel note'}
+    Add-Result 'cancel-replaced' $replaced
     $problems+=Test-Ran (Invoke-Cleanup $o) $failed
-    $problems+=Test-Armed $o.session $tokenB
+    $problems+=Resume-Paused $b
+    $problems+=Test-Armed $o.session $b.token
     Add-Result 'start-before' (@($problems)+@(Stop-Real $o.session))
 
     $o=New-StartOrder 'start-during'
@@ -198,22 +225,17 @@ try{
     Add-Result 'start-during' (@($problems)+@(Stop-Real $o.session))
 
     $o=New-StartOrder 'start-folder-removed' $true
-    $pause='^\s*try\{\$lock=\[IO\.File\]::Open\(\$lockPath'
-    Assert-PauseLine $script $pause
-    $startDir=Join-Path $o.dir 'start'
-    $live.Add($o.session)
-    $child=Start-Child $startDir $script @{Action='Start';PreviewPath=$o.session.preview;ReviewHash=$o.session.hash;SessionRoot=$o.session.root;HostDirectory=$bin;DotNetPath=$Dotnet;ConfirmApply=$true} $pause
-    $problems=@()
-    if(-not(Wait-Marker @(Join-Path $startDir 'paused') 60 $child)){$problems+='the newer start never paused before its lock'}
+    $b=Start-Paused $o '^\s*try\{\$lock=\[IO\.File\]::Open\(\$lockPath'
+    $problems=@($b.problems)
     $problems+=Test-Ran (Invoke-Cleanup $o) $failed
     if(Test-Path -LiteralPath $o.session.root){$problems+='the cleanup did not remove the empty folder before the newer start opened its lock'}
-    [IO.File]::WriteAllText((Join-Path $startDir 'resume'),'')
-    $problems+=Wait-Child $child $startDir
+    $problems+=Resume-Paused $b
     $problems+=Test-Armed $o.session (Get-RequestToken $o.session)
     Add-Result 'start-folder-removed' (@($problems)+@(Stop-Real $o.session))
 
     $o=New-StartOrder 'start-after'
     $problems=@(Test-Ran (Invoke-Cleanup $o) $failed)+@(Test-AGone $o)
+    if(-not(Test-Path -LiteralPath $o.session.root)){$problems+='the cleanup removed a folder its start did not make'}
     $problems+=Start-Real $o.session
     $problems+=Test-Armed $o.session (Get-RequestToken $o.session)
     Add-Result 'start-after' (@($problems)+@(Stop-Real $o.session))
@@ -245,38 +267,69 @@ try{
     if($null -ne (Get-FixtureToken $o.session.name)){$problems+='a failed publication kept the task it registered'}
     Add-Result 'publish-keeps-earlier' $problems
 
-    $o=New-StartOrder 'workers'
+    $o=New-StartOrder 'publish-refused-keeps-earlier'
     Remove-Item -LiteralPath (Join-Path $o.session.root 'worker-error.json')
-    Invoke-Worker $o.session @($o.tokenA) (Join-Path $o.dir 'worker-own.log')|Out-Null
+    $problems=@(Test-Ran (Start-Real $o.session) 'Session startup failed: The session is still starting.')
+    $live.Remove($o.session)|Out-Null
+    if((Get-RequestToken $o.session) -cne $o.tokenA){$problems+='a refused start deleted the earlier start''s request'}
+    if((Get-FixtureToken $o.session.name) -cne $o.tokenA){$problems+='a refused start removed the earlier start''s task'}
+    Add-Result 'publish-refused-keeps-earlier' $problems
+
+    $o=New-StartOrder 'worker-own'
+    Remove-Item -LiteralPath (Join-Path $o.session.root 'worker-error.json')
+    Invoke-Worker (Join-Path $o.session.root 'worker-request.json') @($o.tokenA) (Join-Path $o.dir 'worker-own.log')|Out-Null
     $note=Join-Path $o.session.root 'worker-error.json'
     $written=if(Test-Path -LiteralPath $note){Get-Content -LiteralPath $note -Raw|ConvertFrom-Json}
     $problems=@(Test-Ran ([string]$written.error) 'Missing preview.')
     if($null -ne (Get-FixtureToken $o.session.name)){$problems+='a worker that refused kept its own task'}
     if($written.startToken -cne $o.tokenA){$problems+='a worker that refused wrote no note of its own'}
     Add-Result 'worker-own' $problems
-    $started=@(Start-Real $o.session)
-    $tokenB=Get-RequestToken $o.session
-    foreach($case in @(@{order='worker-earlier';tokens=@($o.tokenA)},@{order='worker-tokenless';tokens=@()})){
-        $log=Invoke-Worker $o.session $case.tokens (Join-Path $o.dir ($case.order+'.log'))
-        Add-Result $case.order (@($started)+@(Test-Ran $log 'A newer start replaced this one before it changed anything.')+@(Test-Armed $o.session $tokenB))
+
+    foreach($case in @('worker-earlier','worker-tokenless')){
+        $o=New-StartOrder $case
+        $b=Start-Paused $o 'Start-ScheduledTask -TaskName \$taskName'
+        $problems=@($b.problems)
+        Remove-Item -LiteralPath (Join-Path $o.session.root 'worker-error.json') -Force -ErrorAction SilentlyContinue
+        $request=@{schemaVersion=1;repoRoot=$Repo;sessionRoot=$o.session.root;previewPath=$o.session.preview;reviewHash=$o.session.hash;confirm=$true}
+        $tokens=@()
+        if($case -eq 'worker-earlier'){$request.startToken=$o.tokenA;if($takesToken){$tokens=@($o.tokenA)}}
+        $copy=Join-Path $o.session.root ('worker-request.'+$case+'.json')
+        Write-Note $copy $request
+        $problems+=Test-Ran (Invoke-Worker $copy $tokens (Join-Path $o.dir ($case+'.log'))) 'A newer start replaced this one'
+        foreach($left in @('session.json','worker-error.json')){if(Test-Path -LiteralPath (Join-Path $o.session.root $left)){$problems+=('the replaced worker wrote '+$left)}}
+        $problems+=Resume-Paused $b
+        $problems+=Test-Armed $o.session $b.token
+        Add-Result $case (@($problems)+@(Stop-Real $o.session))
     }
-    Add-Result 'workers-stop' (Stop-Real $o.session)
 
     $o=@{dir=(Join-Path $Frame 'removeall-live');ops=(New-Ops 'removeall-live')}
     $session=New-Session $o.ops 'live'
     $problems=@(Start-Real $session)
-    $problems+=Test-Armed $session (Get-RequestToken $session)
+    $tokenLive=Get-RequestToken $session
+    $problems+=Test-Armed $session $tokenLive
     $problems+=Wait-Child (Invoke-Script $o 'RemoveAll') $o.dir
     if($null -ne (Get-FixtureToken $session.name)){$problems+='RemoveAll kept the live session''s task'}
     $status=(Invoke-Host 'protected-session-status' @{sessionRoot=$session.root;confirm=$false}).data
     if($status.hostRunning -or $status.state.restored -ne $true){$problems+='RemoveAll did not restore the live session'}else{$live.Remove($session)|Out-Null}
     Add-Result 'removeall-live' $problems
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while(@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.SessionHost.exe'"|Where-Object {$_.ExecutablePath -ieq $worker}).Count -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
+    $removal=(Invoke-Host 'protected-session-remove-restored' @{sessionRoot=$session.root;startToken=(New-Token);confirm=$true}).data
+    $problems=@()
+    if($removal.removed -ne $false -or -not $removal.note -or -not(Test-Path -LiteralPath $session.root)){$problems+='a restored session was removed for a start that does not own it'}
+    Add-Result 'remove-restored-token' $problems
+    Set-FixtureTask $session.name $session.description (New-Token)
+    $problems=@()
+    if((Invoke-Host 'protected-session-remove-restored' @{sessionRoot=$session.root;startToken=$tokenLive;confirm=$true}).data.removed -ne $false -or -not(Test-Path -LiteralPath $session.root)){$problems+='a restored session was removed while its task was registered'}
+    Unregister-ScheduledTask -TaskName $session.name -Confirm:$false
+    if((Invoke-Host 'protected-session-remove-restored' @{sessionRoot=$session.root;startToken=$tokenLive;confirm=$true}).data.removed -ne $true -or (Test-Path -LiteralPath $session.root)){$problems+='the restored session was kept after its task was gone'}
+    Add-Result 'remove-restored-task' $problems
 
-    foreach($case in @(@{order='orphan-removed';tail='token'},@{order='orphan-during';tail='token';newer=$true},@{order='upgrade-tokenless';tail='legacy'},@{order='upgrade-other';tail='other'})){
+    foreach($case in @(@{order='orphan-removed';tail='token'},@{order='orphan-during';tail='token';newer=$true},@{order='upgrade-tokenless';tail='legacy'},@{order='upgrade-other';tail='other'},@{order='upgrade-loose';tail='loose'})){
         $o=@{dir=(Join-Path $Frame $case.order);ops=(New-Ops $case.order)}
         $session=if($case.newer){New-Session $o.ops 'fixture'}else{Get-Session (Join-Path $o.ops 'game-session-fixture\session')}
-        $tail=switch($case.tail){'token'{New-Token}'legacy'{'run?'+$session.root+'\worker-request.json'}'other'{'run?'+$session.root+'-other\worker-request.json'}}
-        Set-FixtureTask $session.name $session.description $tail
+        $request=$session.root+$(if($case.tail -eq 'other'){'-other'})+'\worker-request.json'
+        switch($case.tail){'token'{Set-FixtureTask $session.name $session.description (New-Token)}'loose'{Set-FixtureTask $session.name $session.description ('run?'+$request)}default{Set-DefinedTask $session.name $session.description $worker @('run',$request)}}
         $pause=if($case.newer){'Remove-StartTask \(@\(\[string\]\$leftover'}else{''}
         if($pause){Assert-PauseLine $script $pause}
         $child=Invoke-Script $o 'RemoveAll' $pause
@@ -288,7 +341,7 @@ try{
         }
         $problems+=Wait-Child $child $o.dir
         if($case.newer){$problems+=@(Test-Armed $session (Get-RequestToken $session))+@(Stop-Real $session)}
-        elseif($case.tail -eq 'other'){if($null -eq (Get-FixtureToken $session.name)){$problems+='a task another session folder owns was removed'}}
+        elseif($case.tail -in @('other','loose')){if($null -eq (Get-FixtureToken $session.name)){$problems+='a task that is not this folder''s own start was removed'}}
         else{
             if($null -ne (Get-FixtureToken $session.name)){$problems+='the leftover task was kept'}
             if(Test-Path -LiteralPath (Split-Path $session.root -Parent)){$problems+='the folders made to remove it were kept'}
@@ -298,20 +351,29 @@ try{
 
     $file=New-Token
     foreach($case in @(@{order='saved-stop-other';action='StopWatchAtSignIn';tail=(New-Token);kept=$true},@{order='saved-stop-own';action='StopWatchAtSignIn';tail=$file;kept=$false},
-        @{order='saved-stop-legacy';action='StopWatchAtSignIn';tail='--saved-settings';kept=$false},@{order='saved-stop-legacy-other';action='StopWatchAtSignIn';tail='--saved-settings';description='Performance Vertex Utility saved launch settings | other';kept=$true},
+        @{order='saved-stop-legacy';action='StopWatchAtSignIn';tail='--saved-settings';defined=$true;kept=$false},@{order='saved-stop-legacy-other';action='StopWatchAtSignIn';tail='--saved-settings';defined=$true;description='Performance Vertex Utility saved launch settings | other';kept=$true},
+        @{order='saved-stop-loose';action='StopWatchAtSignIn';tail='--saved-settings';kept=$true},
         @{order='saved-removeall-other';action='RemoveAll';tail=(New-Token);kept=$true},@{order='saved-removeall-own';action='RemoveAll';tail=$file;kept=$false},
-        @{order='saved-stop-waits';action='StopWatchAtSignIn';tail=$file;kept=$false;held=$true})){
-        $o=New-SavedOrder $case.order $file $case.tail $case.description
+        @{order='saved-stop-waits';action='StopWatchAtSignIn';tail=$file;kept=$false;held=$true},
+        @{order='saved-stop-held-unverified';action='StopWatchAtSignIn';tail=$file;kept=$true;extra=@{ProfilesLockHeld=$true};error='Saved launch settings were not changed, because the app does not hold their lock.'},
+        @{order='saved-stop-receipt-locked';action='StopWatchAtSignIn';tail=$file;kept=$true;receipt=$true})){
+        $o=New-SavedOrder $case.order $file $case.tail $case.description ([bool]$case.defined)
         $problems=@()
-        if($case.held){
+        if($case.receipt){
+            $receipt=[IO.File]::Open((Join-Path $o.ops 'saved-settings-start.token'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+            try{$refusal=Wait-Child (Invoke-Script $o $case.action) $o.dir}finally{$receipt.Dispose()}
+            $output=try{Get-Content -LiteralPath (Join-Path $o.dir 'child.log') -Raw|ConvertFrom-Json}catch{$null}
+            if(-not $output.data.note){$problems+='the unreadable receipt was not reported'}
+        }elseif($case.held){
             $pause='^\s*\$existing=Get-ScheduledTask -TaskName \$start\.taskName'
             Assert-PauseLine $script $pause
             $held=[IO.File]::Open((Join-Path $o.ops 'launch-profiles.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
             try{$child=Invoke-Script $o $case.action $pause;if(Wait-Marker @(Join-Path $o.dir 'paused') 5 $child){$problems+='the standalone route read the task while the save lock was held'}}finally{$held.Dispose()}
             if(-not(Wait-Marker @(Join-Path $o.dir 'paused') 60 $child)){$problems+='the standalone route never went on after the save lock was free'}
             [IO.File]::WriteAllText((Join-Path $o.dir 'resume'),'')
-        }else{$child=Invoke-Script $o $case.action}
-        $problems+=Wait-Child $child $o.dir
+        }else{$child=Invoke-Script $o $case.action '' $(if($case.extra){$case.extra}else{@{}})}
+        if(-not $case.receipt){$refusal=Wait-Child $child $o.dir}
+        if($case.error){$problems+=Test-Ran $refusal $case.error}else{$problems+=$refusal}
         $left=Get-FixtureToken $o.name
         if($case.kept -and $null -eq $left){$problems+='another sign-in task was removed'}
         if(-not $case.kept -and $null -ne $left){$problems+='its own sign-in task was kept'}
