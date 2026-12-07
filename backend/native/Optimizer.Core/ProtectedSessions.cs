@@ -101,10 +101,11 @@ public sealed class ProtectedSessions
     private static bool Starting(string root)
     {
         var request = RequestPath(root);
-        bool Ended(string? start) => File.Exists(CancelPath(root)) || Ends(FailurePath(root), true, start) || Ends(EndedPath(root), true, start);
-        if (!StartNamed(request, out var seen)) return false;
-        var ended = Ended(seen);
-        if (!ended && Runnable(root, false, false, seen)) return true;
+        bool Ended(bool known, string? start) => File.Exists(CancelPath(root)) || Ends(FailurePath(root), known, start) || Ends(EndedPath(root), known, start);
+        var known = StartNamed(request, out var seen);
+        if (!known && !File.Exists(request)) return false;
+        var ended = Ended(known, seen);
+        if (!ended && Runnable(root, false, false, known ? seen : "")) return true;
         Step("lookup");
         PolicyRootLease? folder = null;
         FileStream lease;
@@ -114,9 +115,12 @@ public sealed class ProtectedSessions
         using (lease)
         {
             Step("locked");
-            if (File.Exists(StatePath(root)) || !StartNamed(request, out var start)) return false;
+            if (File.Exists(StatePath(root))) return false;
+            var named = StartNamed(request, out var start);
+            if (!named && !File.Exists(request)) return false;
             Step("named");
-            if (!Ended(start) && Runnable(root, false, false, start)) return true;
+            if (!Ended(named, start) && Runnable(root, false, false, named ? start : "")) return true;
+            if (!named) return false;
             Step("ended");
             try { if (!Ends(EndedPath(root), true, start)) OperationFiles.Write(EndedPath(root), new { atUtc = DateTime.UtcNow, startId = start }); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
