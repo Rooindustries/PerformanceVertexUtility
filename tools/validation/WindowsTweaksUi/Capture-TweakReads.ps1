@@ -55,17 +55,20 @@ foreach($setting in ([IO.File]::ReadAllText((Join-Path $Source 'backend\catalogs
 }
 $helperFailures=@('BytePositionInLine','Windows control helper exited','Windows control helper timed out','Windows control response was empty','Could not start the Windows control helper')
 $evidence=[ordered]@{label=$Label;expected=$null;rows=[ordered]@{};failures=[Collections.Generic.List[string]]::new()}
-$app=$null;$appPid=$null;$defender=$null;$watch=@()
+$app=$null;$appPid=$null;$appBorn=$null;$defender=$null;$watch=@()
 function Helpers{
  $starts=@($watch[0]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent}|Sort-Object TIME_CREATED)
  $stops=@($watch[1]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent})
- $tree=[Collections.Generic.HashSet[uint32]]::new();[void]$tree.Add([uint32]$appPid)
+ $tree=[Collections.Generic.HashSet[string]]::new()
+ foreach($root in @($starts|Where-Object {$_.ProcessID -eq $appPid -and [Math]::Abs([double]$_.TIME_CREATED-[double]$appBorn) -le 1e7})){[void]$tree.Add([string]$root.ProcessID+':'+$root.TIME_CREATED)}
  foreach($start in $starts){
-  if(-not$tree.Contains([uint32]$start.ParentProcessID)){continue}
-  [void]$tree.Add([uint32]$start.ProcessID)
+  $parent=@($starts|Where-Object {$_.ProcessID -eq $start.ParentProcessID -and $_.TIME_CREATED -le $start.TIME_CREATED}|Select-Object -Last 1)
+  if(-not$parent.Count -or -not$tree.Contains([string]$parent[0].ProcessID+':'+$parent[0].TIME_CREATED)){continue}
+  [void]$tree.Add([string]$start.ProcessID+':'+$start.TIME_CREATED)
   if($start.ProcessName -ine 'powershell.exe'){continue}
-  $stop=@($stops|Where-Object {$_.ProcessID -eq $start.ProcessID -and $_.TIME_CREATED -ge $start.TIME_CREATED}|Sort-Object TIME_CREATED|Select-Object -First 1)
-  [pscustomobject]@{pid=[int]$start.ProcessID;parent=[int]$start.ParentProcessID;exit=$(if($stop.Count){[int64]$stop[0].ExitStatus})}
+  $next=@($starts|Where-Object {$_.ProcessID -eq $start.ProcessID -and $_.TIME_CREATED -gt $start.TIME_CREATED}|Select-Object -First 1)
+  $stop=@($stops|Where-Object {$_.ProcessID -eq $start.ProcessID -and $_.TIME_CREATED -ge $start.TIME_CREATED -and (-not$next.Count -or $_.TIME_CREATED -lt $next[0].TIME_CREATED)}|Sort-Object TIME_CREATED|Select-Object -First 1)
+  [pscustomobject]@{pid=[int]$start.ProcessID;parent=[int]$start.ParentProcessID;started=[uint64]$start.TIME_CREATED;exit=$(if($stop.Count){[int64]$stop[0].ExitStatus})}
  }
 }
 try{
@@ -88,7 +91,7 @@ try{
  foreach($class in 'Win32_ProcessStartTrace','Win32_ProcessStopTrace'){$id='tweak-reads-'+$class+'-'+$nonce;Register-CimIndicationEvent -ClassName $class -SourceIdentifier $id -ErrorAction Stop;$watch+=$id}
  $started=[DateTime]::UtcNow
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='windows'
- $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Maximized -Purpose 'suite-test-build' -Lifetime invocation;$appPid=[int]$app.Identity.pid
+ $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Maximized -Purpose 'suite-test-build' -Lifetime invocation;$appPid=[int]$app.Identity.pid;$appBorn=[uint64]$app.Identity.creationTimeFileTimeUtc
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'WindowsTweaksSearch')){$w}} 180 'the Windows tweaks page'
  $list=WaitFor {ById $window 'WindowsTweaksList'} 120 'the Windows tweaks list'
  $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced options'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 60 'the advanced options switch'
