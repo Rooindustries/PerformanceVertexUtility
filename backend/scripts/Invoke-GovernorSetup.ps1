@@ -117,14 +117,10 @@ function Get-Sid([string]$Account){
     if($full){try {return [Security.Principal.NTAccount]::new($Account).Translate([Security.Principal.SecurityIdentifier]).Value} catch {return ''}}
     $user=Get-CurrentUser
     if($Account -and $user.sid -and ($Account -ieq $user.name -or $Account -ieq @($user.name -split '\\')[-1])){return $user.sid}
-    $parts=@($Account -split '\\')
-    $name=$parts[-1]
-    if(-not $name){return ''}
-    $filter="Name='"+$name.Replace("'","\'")+"'"
-    if($parts.Count -eq 2){$filter+=" AND Domain='"+$parts[0].Replace("'","\'")+"'"}
-    foreach($found in @(Get-CimInstance Win32_UserAccount -Filter $filter -ErrorAction SilentlyContinue)){
-        if($Account -ieq $found.Name -or $Account -ieq ($found.Domain+'\'+$found.Name)){return [string]$found.SID}
-    }
+    if(-not $Account){return ''}
+    $ErrorActionPreference='Continue'
+    $sid=@(& (Join-Path $(if($HostRoot){$HostRoot}else{$AppRoot}) 'backend\bin\optimizer\Optimizer.Host.exe') --account-sid $Account 2>$null) -join ''
+    if($LASTEXITCODE -eq 0 -and $sid -match '^S-1-[0-9-]+$'){return $sid}
     return ''
 }
 
@@ -381,7 +377,9 @@ function Get-OldTasks {
     if(-not $fromRootPath){return @()}
     $prefix=($fromRootPath+'\').ToUpperInvariant()
     if(-not $script:SchedulerOnly){return @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop|Where-Object {(Test-TaskFamily $_.TaskName) -and @($_.Actions|Where-Object {([string]$_.Execute+' '+$_.Arguments+' '+$_.WorkingDirectory).ToUpperInvariant().Contains($prefix)}).Count})}
-    foreach($name in @(Invoke-Schtasks /Query /FO CSV /NH|ForEach-Object {([string]$_ -split '","')[0].Trim('"')}|Where-Object {$_ -match '^\\[^\\]+$' -and (Test-TaskFamily $_.Substring(1))}|Select-Object -Unique)){
+    $rows=@(Invoke-Schtasks /Query /FO CSV /NH)
+    if($script:SchtasksExit -ne 0){throw ('Task Scheduler could not list the tasks (exit '+$script:SchtasksExit+')')}
+    foreach($name in @($rows|ForEach-Object {([string]$_ -split '","')[0].Trim('"')}|Where-Object {$_ -match '^\\[^\\]+$' -and (Test-TaskFamily $_.Substring(1))}|Select-Object -Unique)){
         $xml=@(Invoke-Schtasks /Query /TN $name /XML) -join "`n"
         if($script:SchtasksExit -ne 0){throw ('Task Scheduler could not describe '+$name+' (exit '+$script:SchtasksExit+')')}
         $actions=if($xml -match '(?s)<Actions[^>]*>.*?</Actions>'){ConvertFrom-XmlText $Matches[0]}else{''}
@@ -394,7 +392,8 @@ function Get-OldTasks {
 
 function Test-OldTasksLeft {
     if(-not $fromRootPath){return $false}
-    $left=@(Get-OldTasks)
+    try {$left=@(Get-OldTasks)}
+    catch {Write-Log ('Setup could not check the tasks that start programs from '+$fromRootPath+', so the move is not finished: '+$_.Exception.Message);return $true}
     foreach($task in $left){Write-Log ('Task '+$task.taskName+' still starts a program from '+$fromRootPath+', so the move is not finished')}
     return $left.Count -gt 0
 }
@@ -402,17 +401,14 @@ function Test-OldTasksLeft {
 function Move-SchedulerTask([string]$Name,[bool]$Enabled){
     $xml=@(Invoke-Schtasks /Query /TN $Name /XML) -join "`n"
     if($script:SchtasksExit -ne 0 -or $xml -notmatch '(?s)<Actions[^>]*>.*?</Actions>'){throw ('Task Scheduler could not describe '+$Name)}
-    $actions=$Matches[0] -replace ('(?i)'+[regex]::Escape((ConvertTo-XmlText $fromRootPath)+'\')),((ConvertTo-XmlText $appRootPath)+'\').Replace('$','$$')
+    $xml=$xml.Replace($Matches[0],($Matches[0] -replace ('(?i)'+[regex]::Escape((ConvertTo-XmlText $fromRootPath)+'\')),((ConvertTo-XmlText $appRootPath)+'\').Replace('$','$$')))
+    if($Enabled -and $xml -match '(?s)<Settings>.*?</Settings>'){$xml=$xml.Replace($Matches[0],$Matches[0].Replace('<Enabled>false</Enabled>','<Enabled>true</Enabled>'))}
     $file=Join-Path (Split-Path $StatePath -Parent) 'governor-move.xml'
-    Set-Content -LiteralPath $file -Value $xml.Replace($Matches[0],$actions) -Encoding Unicode
+    Set-Content -LiteralPath $file -Value $xml -Encoding Unicode
     Invoke-Schtasks /Create /TN $Name /XML $file /F|Out-Null
     $code=$script:SchtasksExit
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     if($code -ne 0){throw ('Task Scheduler could not register it again (exit '+$code+')')}
-    if($Enabled){
-        Invoke-Schtasks /Change /TN $Name /ENABLE|Out-Null
-        if($script:SchtasksExit -ne 0){throw ('Task Scheduler could not enable it again (exit '+$script:SchtasksExit+')')}
-    }
     Write-Log ('Moved task '+$Name.TrimStart('\')+' to '+$appRootPath+': enabled='+$Enabled)
 }
 
@@ -506,7 +502,7 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
                 try {
                     Save-SetupFile (Join-Path $task.policyRoot 'worker-request.json') (ConvertTo-Json -InputObject @{schemaVersion=1;repoRoot=$appRootPath;policyRoot=$task.policyRoot;confirm=$true})
                     Move-SchedulerTask ($task.taskPath+$task.taskName) ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))
-                } catch {Write-Log ('Left governor task '+$task.taskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
+                } catch {$failures++;Write-Log ('Left governor task '+$task.taskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
                 continue
             }
             if(-not ($task.enabled -or ($recorded.Count -eq 1 -and $recorded[0].enabled))){Write-Log ('Left governor task '+$task.taskName+' disabled because its rules are paused or missing');continue}
@@ -519,7 +515,7 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             try {
                 if($task.TaskName -like '*Protected Session *'){$null=Set-SessionRequestRoot $task}
                 Move-SchedulerTask ($task.TaskPath+$task.TaskName) $true
-            } catch {Write-Log ('Left task '+$task.TaskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
+            } catch {$failures++;Write-Log ('Left task '+$task.TaskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
         }
         $installedHost=$appRootPath+'\backend\bin\optimizer\Optimizer.Host.exe'
         if((-not $HostRoot -or (Resolve-PathText $HostRoot).TrimEnd('\') -ieq $appRootPath) -and (Test-Path -LiteralPath $installedHost)){
@@ -690,7 +686,6 @@ function Stop-Governor($Task){
 
 function Move-OldAppTasks {
     . (Join-Path $HostRoot 'backend\scripts\BrandCompatibility.Common.ps1')
-    $script:RooIndustriesScriptsRoot=Join-Path $AppRoot 'backend\scripts'
     foreach($task in @(Get-OldTasks|Where-Object {$_.TaskName -notlike '*OptimizationSuite.*'})){
         try {
             if($task.TaskName -like 'Performance Vertex Utility Saved Launch Settings *'){$action=New-RooIndustriesElevatedTaskAction (Join-Path $AppRoot 'app\RooIndustries.OptimizationSuite.App.exe') @('--saved-settings') (Join-Path $AppRoot 'app')}
@@ -699,10 +694,11 @@ function Move-OldAppTasks {
                 $worker=Join-Path $AppRoot 'backend\bin\optimizer\session\RooIndustries.SessionHost.exe'
                 $action=New-RooIndustriesElevatedTaskAction $worker @('run',$request) (Split-Path $worker -Parent)
             }
-            Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $action|Out-Null
-            Enable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath|Out-Null
+            $settings=$task.Settings
+            $settings.Enabled=$true
+            Set-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath -Action $action -Settings $settings|Out-Null
             Write-Log ('Moved task '+$task.TaskName+' to '+$AppRoot)
-        } catch {Write-Log ('Left task '+$task.TaskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
+        } catch {$script:failures++;Write-Log ('Left task '+$task.TaskName+' disabled at '+$fromRootPath+': '+$_.Exception.Message)}
     }
 }
 
