@@ -30,7 +30,7 @@ function Wait-ProofSetup($Child,[string]$Image,[string]$Name){
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while(-not $Child.WaitForExit(250)){
         $ids=@($Child.Id)+@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$Child.Id)|ForEach-Object {[int]$_.ProcessId})
-        foreach($text in [RooProof.Boxes]::Close([int[]]$ids)){$script:boxes.Add($text)}
+        foreach($text in [RooIndustriesProof.Boxes]::Close([int[]]$ids)){$script:boxes.Add($text)}
         if($clock.ElapsedMilliseconds -lt $setupLimit){continue}
         Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $Name
         $timedOut='The native setup event proof timed out ('+$Name+')'
@@ -82,7 +82,7 @@ try {
     Add-Type -Path (Join-Path $Source 'tools\validation\RedirectedFolders\Fixture.cs')
     Add-Type -TypeDefinition @'
 using System;using System.Collections.Generic;using System.Runtime.InteropServices;using System.Text;
-namespace RooProof{public static class Boxes{
+namespace RooIndustriesProof{public static class Boxes{
 delegate bool Visit(IntPtr w,IntPtr l);
 [DllImport("user32.dll")]static extern bool EnumWindows(Visit v,IntPtr l);
 [DllImport("user32.dll")]static extern bool EnumChildWindows(IntPtr w,Visit v,IntPtr l);
@@ -246,7 +246,7 @@ $wrapper
     icacls.exe $programFiles /setowner '*S-1-5-32-544'|Out-Null;$given=$LASTEXITCODE
     icacls.exe $programFiles /reset|Out-Null
     if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The Program Files fixture folder could not be given to administrators'}
-    Add-Type -Namespace RooProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
+    Add-Type -Namespace RooIndustriesProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
     $owned=@('owned','owned-parent')
     $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
@@ -351,7 +351,7 @@ $wrapper
             }
             if($case -eq 'null-acl'){
                 $descriptor=[IntPtr]::Zero
-                if(-not([RooProof.Acl]::ConvertStringSecurityDescriptorToSecurityDescriptor('D:NO_ACCESS_CONTROL',1,[ref]$descriptor,[IntPtr]::Zero) -and [RooProof.Acl]::SetFileSecurity($app,4,$descriptor))){throw 'The app folder fixture could not be left without a permission list'}
+                if(-not([RooIndustriesProof.Acl]::ConvertStringSecurityDescriptorToSecurityDescriptor('D:NO_ACCESS_CONTROL',1,[ref]$descriptor,[IntPtr]::Zero) -and [RooIndustriesProof.Acl]::SetFileSecurity($app,4,$descriptor))){throw 'The app folder fixture could not be left without a permission list'}
                 if((Get-Acl -LiteralPath $app).Sddl -notmatch 'NO_ACCESS_CONTROL'){throw 'The app folder fixture still has a permission list'}
             }
             if($case -eq 'protected'){
