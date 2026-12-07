@@ -78,12 +78,14 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     }
 }
 
+function Open-RooIndustriesGovernorFile([string]$Path){[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))}
+
 function Read-RooIndustriesGovernorJson {
     param([string]$Path,[int]$Budget,[Diagnostics.Stopwatch]$Clock,[bool]$RetryContent=$false)
     while($true){
         $text=$null;$failure=$null;$content=$false
         try {
-            $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            $stream=Open-RooIndustriesGovernorFile $Path
             try {$text=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false),$true).ReadToEnd()} finally {$stream.Dispose()}
         } catch {
             $failure=$_.Exception
