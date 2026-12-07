@@ -140,7 +140,7 @@ begin
 end;
 '@
     if(-not$helper.Contains('SetupFolderRefusal')){$wrapper='var SetupFolderRefusal: String;'+"`n"+$wrapper}
-    $defines=@([regex]::Matches($installer,'(?m)^#define (?!AppName\b).*$')|ForEach-Object {$_.Value.TrimEnd()}) -join "`n"
+    $defines=[regex]::Replace($installer.Substring(0,$installer.IndexOf('[Setup]')),'(?m)^#define AppName\b.*\r?\n','')
     $fixture=@"
 #define AppName "Roo Industries setup event proof"
 $defines
