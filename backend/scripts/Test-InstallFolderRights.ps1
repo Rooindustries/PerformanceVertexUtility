@@ -509,6 +509,7 @@ $script:keys=@()
 $shared='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $forced=@'
+Import-Module ScheduledTasks
 function Test-ForcedFailure([string]$Line){(Test-Path -LiteralPath 'RULES') -and $script:Action -eq 'Resume' -and @(Get-Content -LiteralPath 'RULES'|Where-Object {$_ -and ($Line+' @ '+(@(Get-PSCallStack|ForEach-Object {$_.Command}) -join ' ')) -like $_}).Count -gt 0}
 $realSchtasks=$schtasks
 $schtasks={if(Test-ForcedFailure ('schtasks '+($args -join ' '))){& $env:ComSpec /d /c exit 1}else{& $realSchtasks @args}}
