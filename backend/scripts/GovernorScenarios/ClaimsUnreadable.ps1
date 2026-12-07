@@ -559,14 +559,15 @@ $warnings=@(Write-RooIndustriesGovernorOwnershipLog $rulesRoot 'Skipped damaged 
     $claimed=Join-Path $logs 'aaaaaaaa.t'
     [IO.File]::WriteAllText($claimed,'planted')
     $other=& $seed 'bbbbbbbb.r' 82
+    $pending=& $seed 'dddddddd.7.taking' 84
     try {
-        $result=Invoke-ClaimsChild $body @{rules='81';rulesRoot=$script:claimsRules;names='aaaaaaaa,bbbbbbbb,cccccccc'}
+        $result=Invoke-ClaimsChild $body @{rules='81';rulesRoot=$script:claimsRules;names='dddddddd,aaaaaaaa,bbbbbbbb,cccccccc'}
         $drawn=Join-Path $logs 'cccccccc.r'
-        $kept=[IO.File]::ReadAllText($claimed) -ceq 'planted' -and [IO.File]::ReadAllText($other) -ceq (& $line 82) -and -not (Test-Path -LiteralPath (Join-Path $logs 'bbbbbbbb.t'))
+        $kept=[IO.File]::ReadAllText($claimed) -ceq 'planted' -and [IO.File]::ReadAllText($other) -ceq (& $line 82) -and [IO.File]::ReadAllText($pending) -ceq (& $line 84) -and -not (Test-Path -LiteralPath (Join-Path $logs 'bbbbbbbb.t')) -and -not (Test-Path -LiteralPath (Join-Path $logs 'dddddddd.r'))
         $saved=(Test-Path -LiteralPath $drawn) -and [IO.File]::ReadAllText($drawn).Substring(29) -ceq (& $text 81)
         & $ingest
         Note 'spoolNameTaken' ([ordered]@{warnings=$result.warnings;kept=$kept;saved=$saved;stored=(& $count 81);other=(& $count 82)})
-        Assert (@($result.warnings).Count -eq 0 -and $kept -and $saved -and (& $count 81) -eq 1 -and (& $count 82) -eq 1 -and @(& $spooled).Count -eq 0) 'A script that draws spool names already taken draws again, keeps the files that hold them, and its record is stored once'
+        Assert (@($result.warnings).Count -eq 0 -and $kept -and $saved -and (& $count 81) -eq 1 -and (& $count 82) -eq 1 -and (& $count 84) -eq 1 -and @(& $spooled).Count -eq 0) 'A script that draws spool names already taken, a waiting taking file''s name among them, draws again, keeps the files that hold them, and its record is stored once'
         [IO.File]::Delete($claimed)
         [IO.File]::WriteAllText($claimed,'planted')
         $result=Invoke-ClaimsChild $body @{rules='83';rulesRoot=$script:claimsRules;names='aaaaaaaa'}
