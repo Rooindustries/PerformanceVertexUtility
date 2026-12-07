@@ -42,12 +42,13 @@ if arm == 'fault-enableskip':
     swap(policies, '        using var gate = rule.Enabled ? Gate() : null;\n', '        using var gate = (IDisposable?)null;\n')
 if arm == 'fault-secondnowait':
     swap(policies, '        var requested = Stopwatch.GetTimestamp();\n#endif\n        using var lease = LockRules();\n',
-         '        var requested = Stopwatch.GetTimestamp();\n#endif\n        using var lease = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LOCKED_PAUSE_MS") is null ? null : LockRules();\n')
+         '        var requested = Stopwatch.GetTimestamp();\n#endif\n        using var lease = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_BYPASS_LOCK") is null ? LockRules() : null;\n')
     swap(policies, 'out var held) && held > 0) Thread.Sleep(Math.Min(held, 10000));\n',
          'out var held) && held > 0) { Thread.Sleep(Math.Min(held, 10000)); File.WriteAllText(Path.Combine(Root, "locked-pause.marker"), ""); Thread.Sleep(3000); }\n')
     swap(policies, '        if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");\n        OperationFiles.Write(Path.Combine(RulesDirectory, rule.RuleId + ".json"), rule);\n',
          '        if (lease is null) while (!File.Exists(Path.Combine(Root, "locked-pause.marker"))) Thread.Sleep(20);\n        if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");\n        OperationFiles.Write(Path.Combine(RulesDirectory, rule.RuleId + ".json"), rule);\n')
     swap(policies, '        lease.Dispose();\n', '        lease?.Dispose();\n')
+    swap(hardening, "    $secondCall=Invoke-HostLater 'rule-save' @{rule=$second}\n", "    $secondCall=Invoke-HostLater 'rule-save' @{rule=$second} @{ROO_INDUSTRIES_TEST_BYPASS_LOCK='1'}\n")
 if arm == 'fault-rotation':
     swap(enforcement, "        $lines=foreach($path in ($log+'.1'),$log){\n",
          "        $lines=foreach($path in ($log+'.1'),$log){\n            if($try -eq 0 -and $path -eq $log){try {Move-Item -LiteralPath $log -Destination ($log+'.1') -Force;Write-Host 'ROTATED between the two reads'} catch {Write-Host ('ROTATION skipped: '+$_.Exception.Message)}}\n")

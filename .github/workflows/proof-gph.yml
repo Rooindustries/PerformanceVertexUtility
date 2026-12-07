@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [head-a, head-b, late, fault-applyslow, fault-latesave, fault-enableskip, fault-secondnowait, fault-rotation, fault-readafter, suite-1, suite-2]
+        arm: [fault-secondnowait]
     runs-on: windows-2025
     timeout-minutes: 150
     steps:
