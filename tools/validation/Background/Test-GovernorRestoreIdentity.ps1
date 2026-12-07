@@ -21,7 +21,7 @@ try{
  $text=$text.Replace(". (Join-Path `$PSScriptRoot 'ProcessGovernor.Common.ps1')",('. '+(Quote (Join-Path $Source 'backend\scripts\ProcessGovernor.Common.ps1'))))
  $record='($entry | ConvertTo-Json -Depth 30) | Set-Content -LiteralPath '+(Quote (Join-Path $directory 'valid-entry-before-reopen.json'))+' -Encoding UTF8;'
  $text=$text.Replace($needle,($record+' $entry.processStartTimeUtc = ''2000-01-01T00:00:00.0000000Z'';' + "`n            "+$needle))
- $driver=Join-Path $directory 'restore-after-identity-change.ps1';[IO.File]::WriteAllText($driver,$text,$utf8)
+ $driver=Join-Path $directory 'restore-after-identity-change.ps1';[IO.File]::WriteAllText($driver,$text,[Text.UTF8Encoding]::new($true))
  Save 'instrumentation' @{source=$original;sourceSha256=(Get-FileHash $original).Hash;driver=$driver;driverSha256=(Get-FileHash $driver).Hash;injectedInput='Only restore entry start time changes after preview, immediately before reopening';physicalPidReuse=$false}
  $before=Read;Save 'before' $before;$raw=& $driver -BackupPath (Join-Path $directory 'backup.json') -ConfirmApply;$result=$raw|ConvertFrom-Json;Save 'result' $result;$after=Read;Save 'after' $after
  $valid=Get-Content -Raw (Join-Path $directory 'valid-entry-before-reopen.json')|ConvertFrom-Json

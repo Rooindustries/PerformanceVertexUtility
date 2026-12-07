@@ -15,7 +15,7 @@ try{
  Save 'profile' $profile
  $state=Join-Path $directory 'state';$script=Join-Path $directory 'start.ps1';$output=Join-Path $directory 'start-result.json'
  $text='$ErrorActionPreference=''Stop''; & '+(Quote (Join-Path $Source 'backend\scripts\Start-ProcessGovernorSession.ps1'))+' -ProfilePath '+(Quote (Join-Path $directory 'profile.json'))+' -StateRoot '+(Quote $state)+' -ConfirmApply -MaxDurationSeconds 12 -PollIntervalSeconds 1 -SampleIntervalMilliseconds 250 -OutputPath '+(Quote $output)
- [IO.File]::WriteAllText($script,$text,$utf8)
+ [IO.File]::WriteAllText($script,$text,[Text.UTF8Encoding]::new($true))
  $worker=Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$script+'"') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $directory 'worker.log') -RedirectStandardError (Join-Path $directory 'worker-error.log') -PassThru;$workerOwned=New-OwnedProcess $worker
  $deadline=[DateTime]::UtcNow.AddSeconds(30);$sessionFile=$null
  while([DateTime]::UtcNow -lt $deadline){$sessionFile=Get-ChildItem $state -Filter 'session.json' -Recurse -ErrorAction SilentlyContinue|Select-Object -First 1;$p.Refresh();if($sessionFile -and [string]$p.PriorityClass -eq 'BelowNormal'){break};if($worker.HasExited){throw 'Governor exited before restraint'};Start-Sleep -Milliseconds 20}

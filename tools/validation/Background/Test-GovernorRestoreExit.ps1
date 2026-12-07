@@ -21,7 +21,7 @@ function Test-ExitDuringRestore([string]$name,[string]$needle,[bool]$beforeWrite
   if(-not$text.Contains($needle)){throw 'Restore no longer has the expected step: '+$needle.Trim()}
   $text=$text.Replace(". (Join-Path `$PSScriptRoot 'ProcessGovernor.Common.ps1')",('. '+(Quote (Join-Path $Source 'backend\scripts\ProcessGovernor.Common.ps1'))))
   $text=$text.Replace($needle,"            if (`$processId -eq $($p.Id)) { `$live.Kill(); `$live.WaitForExit(5000) | Out-Null }`n"+$needle)
-  $driver=Join-Path $directory 'restore-with-exit.ps1';[IO.File]::WriteAllText($driver,$text,$utf8)
+  $driver=Join-Path $directory 'restore-with-exit.ps1';[IO.File]::WriteAllText($driver,$text,[Text.UTF8Encoding]::new($true))
   Save $directory 'instrumentation' @{source=$original;sourceSha256=(Get-FileHash $original).Hash;driver=$driver;driverSha256=(Get-FileHash $driver).Hash;externalControl='priorityClass';injected=$(if($beforeWrites){'The fixture exits right before its remaining controls are written back'}else{'The fixture exits right after its remaining controls are written back'})}
   $raw=& $driver -SessionPath $start.sessionPath -ConfirmApply;$result=$raw|ConvertFrom-Json;Save $directory 'result' $result
   $status=& (Join-Path $Source 'backend\scripts\Get-ProcessGovernorSessionStatus.ps1') -SessionPath $start.sessionPath|ConvertFrom-Json;Save $directory 'status' $status

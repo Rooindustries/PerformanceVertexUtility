@@ -367,7 +367,7 @@ try {
     $text = [IO.File]::ReadAllText($writer)
     if (-not $text.Contains($readback)) { throw 'The process writer readback was not found.' }
     $throw = "        if (`$control -eq 'priorityClass') { throw 'Windows could not read back CPU priority.' }"
-    [IO.File]::WriteAllText($writer, $text.Replace($readback, $throw + "`r`n" + $readback))
+    [IO.File]::WriteAllText($writer, $text.Replace($readback, $throw + "`r`n" + $readback),[Text.UTF8Encoding]::new($true))
     $from = Join-Path $patched 'scripts'
     foreach ($ended in $false, $true) {
         $name = 'readback-throws-' + $(if ($ended) { 'restore' } else { 'recover' })

@@ -94,7 +94,7 @@ $state=Join-Path $fixture 'defender.json'
 try{
  $module=[IO.Directory]::CreateDirectory((Join-Path $fixture 'BrokenDefender')).FullName
  [IO.File]::WriteAllText((Join-Path $module 'BrokenDefender.psd1'),"@{RootModule='BrokenDefender.psm1';ModuleVersion='1.0';FunctionsToExport=@('Get-MpPreference','Set-MpPreference')}")
- [IO.File]::WriteAllText((Join-Path $module 'BrokenDefender.psm1'),"throw 'The Defender provider dependency could not be loaded.'")
+ [IO.File]::WriteAllText((Join-Path $module 'BrokenDefender.psm1'),"throw 'The Defender provider dependency could not be loaded.'",[Text.UTF8Encoding]::new($true))
  $broken=Modules $fixture
  $request=@{action='read';address=$defender}
  $providers=$hidden;$withoutCommands=DefenderRead

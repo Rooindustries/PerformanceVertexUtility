@@ -74,7 +74,7 @@ try{
  if($BrokenModule){
   $broken=[IO.Directory]::CreateDirectory((Join-Path $directory 'modules\BrokenCommands')).FullName
   [IO.File]::WriteAllText((Join-Path $broken 'BrokenCommands.psd1'),("@{RootModule='BrokenCommands.psm1';ModuleVersion='1.0';FunctionsToExport=@('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($HiddenCommand)+"')}"))
-  [IO.File]::WriteAllText((Join-Path $broken 'BrokenCommands.psm1'),"throw 'The command provider dependency could not be loaded.'")
+  [IO.File]::WriteAllText((Join-Path $broken 'BrokenCommands.psm1'),"throw 'The command provider dependency could not be loaded.'",[Text.UTF8Encoding]::new($true))
   $env:ROO_INDUSTRIES_TEST_MODULE_PATH=Split-Path $broken -Parent
  }
  $env:ROO_INDUSTRIES_TEST_MODULES=$modules -join ';';$env:ROO_INDUSTRIES_INITIAL_NAV='windows';$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:DOTNET_ROOT=Split-Path $dotnet -Parent

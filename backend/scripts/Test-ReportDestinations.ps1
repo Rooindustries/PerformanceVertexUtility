@@ -4,7 +4,8 @@ $ErrorActionPreference='Stop'
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-report-destinations-'+[Guid]::NewGuid().ToString('N'))
 $missingState=Join-Path $repoRoot 'backend\state\missing-report-destinations'
-function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
+$failures=[Collections.Generic.List[string]]::new()
+function Assert([bool]$Condition,[string]$Message){if($Condition){Write-Output ('PASS '+$Message)}else{$failures.Add($Message);Write-Output ('FAIL '+$Message)}}
 function Read-Result($Lines){return (@($Lines|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}) -join [Environment]::NewLine)|ConvertFrom-Json}
 function New-Earlier([string]$Name){$path=Join-Path $root $Name;[IO.File]::WriteAllText($path,'earlier '+$Name);return $path}
 function Test-Refused($Result,[string]$Path){return @($Result.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($Path) -ceq ('earlier '+(Split-Path $Path -Leaf))}
@@ -139,9 +140,8 @@ try {
     Assert (Test-Published (& $build -HelperOutputPath $helper -OutputPath $helper 2>&1) $helper) 'The standby helper preview publishes its report at the helper path it never writes'
     foreach($status in 'Get-GameTuneSessionStatus.ps1','Get-ProcessGovernorSessionStatus.ps1'){
         $statusFolder=Join-Path $root ($status+'-session');$statusSession=Join-Path $statusFolder 'session.json';$statusEvents=Join-Path $statusFolder 'events.jsonl'
-        foreach($named in $statusSession,$statusEvents){
-            Assert (Test-Collision (& (Join-Path $PSScriptRoot $status) -StateRoot $missingState -SessionPath $statusSession -OutputPath $named 2>&1) @($statusSession,$statusEvents)) ($status+' refuses a report path that names the '+(Split-Path $named -Leaf)+' it reads')
-        }
+        Assert (Test-Collision (& (Join-Path $PSScriptRoot $status) -StateRoot $missingState -SessionPath $statusSession -OutputPath $statusSession 2>&1) @($statusSession,$statusEvents)) ($status+' refuses a report path that names the session.json it reads')
+        Assert (Test-Published (& (Join-Path $PSScriptRoot $status) -StateRoot $missingState -SessionPath $statusSession -OutputPath $statusEvents 2>&1) $statusEvents) ($status+' publishes its report at the events.jsonl of a session it does not find, as main does')
     }
     $tuneFolder=[IO.Directory]::CreateDirectory((Join-Path $root 'tune-session')).FullName;$tuneBackup=Join-Path $root 'tune-backup.json';$tuneSession=Join-Path $tuneFolder 'session.json'
     [IO.File]::WriteAllText($tuneBackup,(@{actionId='performance.gameTune.startSession';dryRun=$false;sessionId='report-events';profileId='report-events';snapshots=@()}|ConvertTo-Json -Compress))
@@ -185,6 +185,15 @@ try {
         Assert (Test-Collision (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -ConfirmApply -OutputPath (Join-Path $backups 'report.json') 2>&1) $backups) 'A confirmed process profile apply refuses a report path inside the backup folder it writes, before it changes a process'
         Assert (Test-Published (& (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') @applyProfile -OutputPath (Join-Path $backups 'report.json') 2>&1) (Join-Path $backups 'report.json')) 'A process profile preview publishes its report inside the backup folder it never writes'
     } finally {if(-not $standIn.HasExited){$standIn.Kill();$null=$standIn.WaitForExit(10000)}}
+    $exitName='RooIndustriesPolicyExit'+[Guid]::NewGuid().ToString('N');$exitExe=Join-Path $root ($exitName+'.exe')
+    Copy-Item -LiteralPath (Join-Path $PSHOME 'powershell.exe') -Destination $exitExe
+    $exiting=Start-Process -FilePath $exitExe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 120' -WindowStyle Hidden -PassThru
+    $exitState=Join-Path $root 'policy-exit-state';$exitBackup=Join-Path $root 'policy-exit-backup.json'
+    [IO.File]::WriteAllText($exitBackup,(@{sessionId='report-exit';profileId='report-exit';snapshots=@(@{processId=$exiting.Id;processName=$exitName;ruleId='report-exit'})}|ConvertTo-Json -Depth 4 -Compress))
+    function global:Get-Process{[CmdletBinding()]param([int[]]$Id,[string[]]$Name);if((Get-PSCallStack)[1].Command -eq 'Stop-ProcessPolicySession.ps1' -and $Id -contains $exiting.Id -and -not $exiting.HasExited){$exiting.Kill();$null=$exiting.WaitForExit(10000)};Microsoft.PowerShell.Management\Get-Process @PSBoundParameters}
+    try {$exited=Read-Result (& (Join-Path $PSScriptRoot 'Stop-ProcessPolicySession.ps1') -BackupPath $exitBackup -StateRoot $exitState -ConfirmApply 2>&1)}finally{Remove-Item function:global:Get-Process;if(-not $exiting.HasExited){$exiting.Kill();$null=$exiting.WaitForExit(10000)}}
+    $exitAudit=Join-Path $exitState 'process-policy-audit\audit.jsonl';$exitRows=@(if(Test-Path -LiteralPath $exitAudit){Get-Content -LiteralPath $exitAudit|ConvertFrom-Json})
+    Assert ($exited.status -eq 'failed' -and @($exited.skippedItems).Count -eq 1 -and @($exited.skippedItems)[0].reason -eq 'Process exited before persistent policy restore.' -and $exitRows.Count -eq 1 -and $exitRows[0].outcome -eq 'skipped') 'A confirmed persistent policy restore records an entry with nothing to restore whose process exits after the preview as one skip and one audit row, as main does'
     $restoreRoot=Join-Path $root 'restore-target';$restoreTarget=Join-Path $restoreRoot 'cache\kept.bin';$restoreManifest=Join-Path $root 'restore-manifest.json'
     [IO.File]::WriteAllText($restoreManifest,(@{fixtureRoot=$restoreRoot;fileBackups=@(@{source=$restoreTarget;backupPath=(Join-Path $root 'restore-backup.bin');copied=$true})}|ConvertTo-Json -Compress))
     foreach($restore in 'Restore-StutterOptimization.ps1','Restore-UninstallCleanupExecution.ps1'){
@@ -260,7 +269,7 @@ if($Mode -eq 'interrupt'){
     $null=Set-PSBreakpoint -Script $common -Line $line -Column ((Get-Content -LiteralPath $common)[$line-1].IndexOf('$file.Publish')+1) -Action {$file.Stream.Flush($true);[Environment]::Exit(42)}
 }
 Write-RooIndustriesReport ([ordered]@{schemaVersion=1;status='completed';writer=$PID;rows=@(1..2000)}) $Path
-'@)
+'@,[Text.UTF8Encoding]::new($true))
     foreach($mode in 'intrude','fail'){
         $folder=[IO.Directory]::CreateDirectory((Join-Path $root $mode)).FullName
         $target=Join-Path $folder 'report.json'
@@ -290,3 +299,4 @@ Write-RooIndustriesReport ([ordered]@{schemaVersion=1;status='completed';writer=
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path -LiteralPath $root)) 'The report destination scenarios remove their folder'
+if($failures.Count){throw ('Report destination checks failed: '+($failures -join '; '))}
