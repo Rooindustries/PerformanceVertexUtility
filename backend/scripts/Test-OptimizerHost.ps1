@@ -377,7 +377,7 @@ public class RooIndustriesHostRemover {
         $removedQueue=Join-Path $root 'removed-queue.json'
         Write-RooIndustriesOperationJson @{schemaVersion=1;kind='bulk-uninstall-journal';plan=@{owner=Get-RooIndustriesOperationOwner;entries=@($leftEntry)}
             entries=@(@{entryId='removed';appId=$leftAppId;state='already-absent';registrationAbsent=$true;attemptCount=0;invocation=$null})} $removedQueue
-        $realReviews=@(foreach($leaf in 'RooOptimizationSuite','RooIndustriesOptimizationSuite'){Join-Path (Get-RooIndustriesLocalAppData) ($leaf+'\cleanup-reviews')})
+        $realReviews=@(foreach($leaf in $script:RooIndustriesLegacyIdentity.dataFolder,'RooIndustriesOptimizationSuite'){Join-Path (Get-RooIndustriesLocalAppData) ($leaf+'\cleanup-reviews')})
         $realBefore=@(Get-ChildItem -LiteralPath $realReviews -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName+'|'+$_.Length+'|'+$_.LastWriteTimeUtc.Ticks}) -join "`n"
         $leftItem=@((Core 'cleanup-scan' @{queueJournalPath=$removedQueue;appId=$leftAppId}).candidates|Where-Object {$_.target -eq $leftover})
         Assert ($leftItem.Count -eq 1) 'The helper scans the leftovers of an app its queue found already absent, with no fixture inventory'

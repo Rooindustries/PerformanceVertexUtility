@@ -456,7 +456,7 @@ try {
             $moving = Set-PSBreakpoint -Command Assert-NvidiaPathsWithoutReparsePoint -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath } }
             $later = Set-PSBreakpoint -Command Read-RooIndustriesNvidiaNipCatalog, Get-RooIndustriesNvidiaNipProfile, Invoke-NvidiaExecutorCommand, Write-NvidiaRollbackManifest -Action { $laterWork.commands += $_.Command }
             $caught = ''; $out = @(); $global:LASTEXITCODE = 0
-            try { $out = @(& $run.Script @selected @extra -RollbackManifestPath $manifest -OutputPath $stickyPath 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint $moving, $later }
+            try { $out = @(& $run.Script @selected @extra -RollbackManifestPath $manifest -OutputPath $stickyPath 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint -Breakpoint (@($moving) + @($later)) }
             $refusal = $null
             try { $refusal = (@($out | Where-Object { $_ -is [string] }) -join "`n") | ConvertFrom-Json } catch {}
             $refused = $caught -eq '' -and $LASTEXITCODE -eq 1 -and $null -ne $refusal -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN' -and $laterWork.commands.Count -eq 0
