@@ -503,26 +503,31 @@ function Get-Workers {
     })
 }
 
-function Get-TimerWriters {
+$script:ChangeActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore')
+
+function Get-ChangeHelpers {
     $assembly=Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
-    return @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe' OR Name='dotnet.exe'" -ErrorAction Stop|Where-Object {
-        $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
-        $action=if($_.ExecutablePath -ieq $hostExe -and $parts.Count -ge 2 -and $parts[0] -ieq $hostExe){$parts[1]}elseif($_.Name -ieq 'dotnet.exe' -and $parts.Count -ge 3 -and $parts[1] -ieq $assembly){$parts[2]}
-        $action -cin @('timer-refresh-installed','tweak-apply','tweak-restore','tweak-recover','timer-remove-installed')
-    })
+    foreach($process in @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe' OR Name='dotnet.exe'" -ErrorAction Stop)){
+        $parts=@(Get-GovernorArguments ([string]$process.CommandLine))
+        $action=if($process.ExecutablePath -ieq $hostExe -and $parts.Count -ge 2 -and $parts[0] -ieq $hostExe){$parts[1]}elseif($process.Name -ieq 'dotnet.exe' -and $parts.Count -ge 3 -and $parts[1] -ieq $assembly){$parts[2]}
+        if($action -cin ($script:ChangeActions+'timer-refresh-installed','timer-remove-installed')){$process|Add-Member -NotePropertyName action -NotePropertyValue $action -PassThru}
+    }
 }
 
-function Stop-TimerWriters {
+function Stop-ChangeHelpers {
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    while(@(Get-TimerWriters).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
-    $writers=@(Get-TimerWriters)
-    $attempts=@(Stop-GovernorIdentity @($writers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000)
-    for($index=0;$index -lt $writers.Count;$index++){
+    while(@(Get-ChangeHelpers).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
+    $helpers=@(Get-ChangeHelpers)
+    $changing=@($helpers|Where-Object {$_.action -cin $script:ChangeActions})
+    if($changing.Count -gt 0){throw ('A change the app started is still running ('+$changing[0].action+').')}
+    $attempts=@(Stop-GovernorIdentity @($helpers|ForEach-Object {[pscustomobject]@{processId=[int]$_.ProcessId;created=$_.CreationDate;precision=10;image=$_.ExecutablePath}}) 10000)
+    for($index=0;$index -lt $helpers.Count;$index++){
         $attempt=$attempts[$index]
-        if($attempt.result -eq 'Stopped'){Write-Log ('Ended a timer startup change from the app folder: '+$writers[$index].CommandLine)}
+        if($attempt.result -eq 'Stopped'){Write-Log ('Ended a timer startup change from the app folder: '+$helpers[$index].CommandLine)}
         elseif($attempt.result -ne 'Gone'){throw $(if($attempt.failure){$attempt.failure}else{'A timer startup change from the app folder could not be ended.'})}
     }
-    if(@(Get-TimerWriters).Count -gt 0){throw 'A timer startup change from the app folder is still running.'}
+    $left=@(Get-ChangeHelpers)
+    if($left.Count -gt 0){throw ('A change the app started is still running ('+$left[0].action+').')}
 }
 
 function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds){
@@ -723,11 +728,11 @@ switch($Action){
             $uninstalling=Join-Path (Split-Path $hostExe -Parent) 'uninstalling'
             try {
                 [IO.File]::WriteAllBytes($uninstalling,[byte[]]@())
-                Stop-TimerWriters
+                Stop-ChangeHelpers
                 foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}
             } catch {
                 Remove-Item -LiteralPath $uninstalling -Force -ErrorAction SilentlyContinue
-                Write-Log ('Timer startup removal failed: '+$_.Exception.Message)
+                Write-Log ('Uninstall stopped: '+$_.Exception.Message)
                 exit 5
             }
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}

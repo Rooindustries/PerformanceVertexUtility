@@ -311,16 +311,16 @@ begin
   end;
 end;
 
-function TimerFailure(const Text: String): String;
+function StopCause(const Text: String): String;
 var
   Start: Integer;
 begin
-  Start := Pos('Timer startup removal failed: ', Text);
+  Start := Pos('Uninstall stopped: ', Text);
   if Start = 0 then
     Result := 'no reason was recorded.'
   else
   begin
-    Result := Copy(Text, Start + 30, Length(Text));
+    Result := Copy(Text, Start + 19, Length(Text));
     if Pos(#13, Result) > 0 then Result := Copy(Result, 1, Pos(#13, Result) - 1);
     if Pos(#10, Result) > 0 then Result := Copy(Result, 1, Pos(#10, Result) - 1);
   end;
@@ -367,7 +367,7 @@ begin
       SuppressibleMsgBox(SetupFolderRefusal + ' The Governor was not removed; after restoring the setting, run the uninstaller again.', mbError, MB_OK, IDOK)
     else if Code = 5 then
     begin
-      SuppressibleMsgBox('The app was not uninstalled because the timer''s sign-in task could not be removed: ' + TimerFailure(String(Output)), mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('The app was not uninstalled: ' + StopCause(String(Output)), mbError, MB_OK, IDOK);
       Abort;
     end
     else if Code <> 0 then

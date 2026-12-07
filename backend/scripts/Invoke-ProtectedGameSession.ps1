@@ -130,6 +130,8 @@ if($Action -eq 'RemoveAll'){
     $system=[Environment]::SystemDirectory
     $helpers=@((Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'),(Join-Path $system 'conhost.exe'),(Join-Path $system 'cmd.exe'))
     $installed=$repoRoot.TrimEnd('\')+'\'
+    $changeHost=Join-Path $repoRoot 'backend\bin\optimizer\Optimizer.Host.exe'
+    $changeActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore')
     try{$all=@(Get-CimInstance Win32_Process -ErrorAction Stop)}
     catch{$failed=$true;$results+=@{app=$appExe;status='failed';error=('The running programs could not be listed: '+$_.Exception.Message)};$all=@()}
     # A parent that exited can leave its ID to a newer process, so the walk up stops at a "parent" younger than its child.
@@ -146,7 +148,9 @@ if($Action -eq 'RemoveAll'){
                 $mine -notcontains $child.ProcessId -and $tree -notcontains $child -and @($next|Where-Object {$child.ParentProcessId -eq $_.ProcessId -and $child.CreationDate -ge $_.CreationDate}).Count})
             $tree+=$next
         }
+        $kept=@()
         foreach($process in $tree){
+            if(($process.ExecutablePath -ieq $changeHost -and [string]$process.CommandLine -match '^\s*(?:"[^"]*"|\S+)\s+(\S+)' -and $Matches[1] -cin $changeActions) -or $kept -contains $process.ParentProcessId){$kept+=$process.ProcessId;continue}
             # A helper can end by itself once the app is gone (its console host does), which counts as closed.
             try{$running=Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue;if($running -and [Math]::Abs(($running.StartTime-$process.CreationDate).TotalSeconds) -lt 1){try{$running.Kill()}catch{$running.Refresh();if(-not $running.HasExited){throw}};if(-not $running.WaitForExit(15000)){throw ($process.Name+' did not close.')}}}
             catch{$failed=$true;$results+=@{app=$appExe;process=$process.Name;status='failed';error=$_.Exception.Message}}
