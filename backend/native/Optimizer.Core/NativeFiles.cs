@@ -78,10 +78,10 @@ internal static class NativeFiles
         => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize, 0x3, BackupSemantics | OpenReparsePoint);
 
     public static SafeFileHandle OpenAppend(string path)
-        => Open(path, ReadData | 0x2 | 0x4 | ReadAttributes | ReadControl | Synchronize, 0x5, OpenReparsePoint, 4);
+        => Open(path, ReadData | 0x2 | 0x4 | ReadAttributes | ReadControl | Delete | Synchronize, 0x5, OpenReparsePoint, 4);
 
-    public static SafeFileHandle OpenSpooled(string path)
-        => Open(path, ReadData | ReadAttributes | WriteAttributes | ReadControl | Delete | Synchronize, 0, OpenReparsePoint | NoRecallAnonymous);
+    public static SafeFileHandle OpenSpooled(string path, bool take)
+        => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize | (take ? WriteAttributes | Delete : 0), take ? 0u : 0x1, OpenReparsePoint | NoRecallAnonymous);
 
     public static SafeFileHandle OpenEntry(string path, bool forDelete)
         => Open(path, ReadAttributes | ReadControl | Synchronize | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);

@@ -307,6 +307,7 @@ public sealed class BugReportService
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
         using var spool = new RooIndustries.Optimizer.GovernorLog.Spool(Path.GetDirectoryName(governor)!);
+        string? pending = null;
         foreach (var log in new[] { governor, governor + ".1" })
         {
             var name = Path.GetFileName(log);
@@ -315,6 +316,7 @@ public sealed class BugReportService
             {
                 using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 records = ReadGovernorLog(stream, name, notes, remaining);
+                if (log == governor) pending = spool.Records(stream);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -323,9 +325,10 @@ public sealed class BugReportService
             }
             if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
         }
-        var spooled = ReadGovernorLog(new MemoryStream(Encoding.UTF8.GetBytes(spool.Records)), "spool", notes, remaining);
+        var spooled = ReadGovernorLog(new MemoryStream(Encoding.UTF8.GetBytes(pending ?? spool.Records(null))), "spool", notes, remaining);
         if (spooled.Length > 0) AddBytes(zip, "governor/spool", spooled, ref remaining);
         if (spool.Unread > 0) notes.Append("spool: ").Append(spool.Unread).Append(" records could not be read.\n");
+        if (spool.Refused) notes.Append("spool could not be read.\n");
         remaining += GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
