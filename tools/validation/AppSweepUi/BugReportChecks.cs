@@ -1404,9 +1404,9 @@ static class BugReportChecks
             new GovernorDamagedRulesSkipped(1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.NoEnabledState)]),
             new GovernorCheck(4243, "133456789012345679", 9, 9, 133456789012330000, 133456789012340000, [], [], 1600, 0),
             new GovernorRulesUnusable(null, 2, [new(GovernorException.JsonException, unchecked((int)0x80131500))]),
-            new GovernorReloadFailed(Failure: new(GovernorException.JsonException, unchecked((int)0x80131500))),
+            new GovernorReloadFailed(new(GovernorException.JsonException, unchecked((int)0x80131500))),
             new GovernorSessionConflict("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f", ["gpuPriority"], failure),
-            new GovernorReloadFailed(GovernorStateProblem.OtherOwner),
+            new GovernorReloadFailed(new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.OtherOwner)),
         ];
         var prefix = stamp.ToString("o") + " ";
         string Skipped(string ruleId) => prefix + @"Skipped a game session that could not be read: {""ruleId"":""" + ruleId + @""",""failure"":{""exception"":""IOException"",""hResult"":-2147024864,""win32Error"":32}}";
