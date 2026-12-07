@@ -64,9 +64,7 @@ if defined P4 ("%P1%" "%P2%" "%P3%" "%P4%") else if defined P3 ("%P1%" "%P2%" "%
 exit /b
 :file
 if not exist "%D%%~1" (echo App files are missing or damaged: %~1 is missing. Install the app again.>&2&exit /b 86)
-set "S="
-for /f "delims=" %%h in ('%SystemRoot%\System32\certutil.exe -hashfile "%D%%~1" SHA256 2^>nul') do if /i "%%h"=="%~2" set "S=1"
-if defined S exit /b 0
+"%SystemRoot%\System32\certutil.exe" -hashfile "%D%%~1" SHA256 2>nul | "%SystemRoot%\System32\findstr.exe" /i /l /x /c:"%~2" >nul && exit /b 0
 echo App files are missing or damaged: %~1 does not match the installed app. Install the app again.>&2
 exit /b 86
 :clear
