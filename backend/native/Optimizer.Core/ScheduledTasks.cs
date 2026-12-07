@@ -1,7 +1,6 @@
 #nullable enable
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace RooIndustries.Optimizer;
@@ -15,11 +14,12 @@ internal static class ScheduledTasks
         catch (Exception error) when (error is COMException or UnauthorizedAccessException or PlatformNotSupportedException or TypeLoadException) { return null; }
     }
 
-    public static string? Token(string name) => Use(name, (_, task) =>
+    public static (string Arguments, string Description)? Definition(string name) => Use<(string, string)?>(name, (_, task) =>
     {
         if (task is null) return null;
-        var arguments = XDocument.Parse((string)Call(task, "Xml")!).Descendants().FirstOrDefault(item => item.Name.LocalName == "Arguments")?.Value ?? "";
-        return Regex.Match(arguments, "\\?([0-9a-f]{32})\"?\\s*$") is { Success: true } match ? match.Groups[1].Value : "";
+        var xml = XDocument.Parse((string)Call(task, "Xml")!);
+        string Text(string element) => xml.Descendants().FirstOrDefault(item => item.Name.LocalName == element)?.Value ?? "";
+        return (Text("Arguments"), Text("Description"));
     });
 
     public static void Delete(string name) => Use(name, (folder, task) =>

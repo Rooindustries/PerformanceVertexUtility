@@ -14,6 +14,7 @@ public static class BrandCompatibility
     public const string LauncherLeasePrefix = "roo-protected-launcher-";
     public const string LegacyJobPrefix = "Global\\RooProtectedSession-";
     public const string LegacyGameTaskPrefix = "Roo Protected Session ";
+    public const string LegacyGameTaskDescription = "Roo protected game session | ";
     public const string LegacyEnvironmentPrefix = "ROO_";
 
     private static readonly Lazy<string> Local = new(() =>

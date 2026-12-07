@@ -161,11 +161,13 @@ try
             break;
         case "protected-session-cancel":
             RequireConfirmation(request);
-            data = new { cancelled = new ProtectedSessions(Excluded).CancelStart(Require(request.SessionRoot, "session directory")) };
+            var (cancelled, replaced) = new ProtectedSessions(Excluded).CancelStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "");
+            data = new { cancelled, replaced };
             break;
         case "protected-session-remove-task":
             RequireConfirmation(request);
-            data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Folder == true, request.Orphan == true) };
+            using (OperationsFolder.LeaseContaining(Require(request.SessionRoot, "session directory")))
+                data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Folder == true, request.Orphan == true) };
             break;
         case "protected-session-stop":
         case "protected-session-affinity":

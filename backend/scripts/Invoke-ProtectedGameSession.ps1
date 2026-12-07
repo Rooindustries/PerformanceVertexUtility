@@ -42,12 +42,15 @@ function Invoke-Core([string]$Operation,[hashtable]$Fields=@{}) {
     if($exit -ne 0 -or $result.status -ne 'completed'){if($result.error.message){throw [string]$result.error.message};throw ($Operation+' failed (exit '+$exit+').')}
     return $result.data
 }
+function Get-StartToken([string]$Path){try{return [string](Read-RooIndustriesSharedText $Path|ConvertFrom-Json).startToken}catch{return ''}}
 function Complete-PendingStart{
     $clock=[Diagnostics.Stopwatch]::StartNew()
     do {
+        $token=Get-StartToken (Join-Path $SessionRoot 'worker-request.json')
         $now=Invoke-Core 'protected-session-status'
         if($now.state -or $now.hostRunning -ne $true){return}
-        if((Invoke-Core 'protected-session-cancel').cancelled){return}
+        $cancel=Invoke-Core 'protected-session-cancel' @{startToken=$token}
+        if($cancel.cancelled -or $cancel.replaced){return}
         Start-Sleep -Milliseconds 500
     }while($clock.Elapsed.TotalSeconds -lt 40)
     throw 'The session is still starting. Try again in a moment.'
@@ -244,9 +247,9 @@ if($Action -eq 'Start'){
         # Cancel under the worker's lock, then remove the task. If a worker already holds that lock, it started: wait for it below.
         # Once the request exists a worker may already have read it, so the folder keeps its cancel note for that worker to refuse on;
         # only a start that never wrote its request removes the folder it made.
-        try{if(($cancelled=(Invoke-Core 'protected-session-cancel').cancelled)){Remove-StartTask $SessionRoot $startToken -Ended|Out-Null}}
+        try{$cancel=Invoke-Core 'protected-session-cancel' @{startToken=$startToken};if($cancel.cancelled){Remove-StartTask $SessionRoot $startToken -Ended|Out-Null}}
         catch{throw ('Session startup failed: '+$reason+' Its unused session files could not be removed: '+$_.Exception.Message)}
-        if($cancelled){throw ('Session startup failed: '+$reason)}
+        if($cancel.cancelled -or $cancel.replaced){throw ('Session startup failed: '+$reason)}
     }
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $failurePath=Join-Path $SessionRoot 'worker-error.json'
@@ -256,7 +259,7 @@ if($Action -eq 'Start'){
         $status=Invoke-Core 'protected-session-status'
         if($status.hostRunning -eq $true -and $status.state.status -in @('armed','active','partial')){break}
         # Stop cancelled this start before its worker changed anything. Keep the folder: its note makes a worker that starts late refuse too.
-        if($status.hostRunning -eq $false -and -not $status.state -and (Test-Path -LiteralPath $cancelPath)){throw 'Session start was cancelled before it changed anything.'}
+        if($status.hostRunning -eq $false -and -not $status.state -and (Get-StartToken $cancelPath) -ceq $startToken){throw 'Session start was cancelled before it changed anything.'}
         # Not running with nothing saved means the start ended: its worker gave up, with or without saying why, and can't run again.
         if($status.hostRunning -eq $false){
             $failure=if(Test-Path -LiteralPath $failurePath){Read-RooIndustriesSharedText $failurePath|ConvertFrom-Json}else{$null}
@@ -293,7 +296,8 @@ if($Action -eq 'Stop'){
 }
 if($Action -eq 'Recover'){
     $status=Invoke-Core 'protected-session-status'
-    if(-not $status.state -and $status.hostRunning -and -not(Invoke-Core 'protected-session-cancel').cancelled){throw 'The session is still starting. Stop it instead, or try again in a moment.'}
+    $token=Get-StartToken (Join-Path $SessionRoot 'worker-request.json')
+    if(-not $status.state -and $status.hostRunning -and -not(Invoke-Core 'protected-session-cancel' @{startToken=$token}).cancelled){throw 'The session is still starting. Stop it instead, or try again in a moment.'}
     if($status.state){Invoke-Core 'protected-session-recover' @{operationId=$status.state.preview.operationId;acceptEarlierVersion=[bool]$AcceptEarlierVersion}|Out-Null}
     if($task -and (Test-Restored (Invoke-Core 'protected-session-status'))){Remove-StartTask $SessionRoot (Get-TaskToken $task)|Out-Null}
 }

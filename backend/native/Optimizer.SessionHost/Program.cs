@@ -13,6 +13,7 @@ try
     using var requestLease = OperationsFolder.LeaseContaining(args[1]);
     var request = OperationFiles.Read<SessionRequest>(args[1]);
     if (request.SchemaVersion != 1 || !request.Confirm || !Path.IsPathFullyQualified(request.SessionRoot)) throw new InvalidDataException("Incomplete confirmed session request.");
+    if (args[0] == "run" && (request.StartToken ?? "") != startToken) throw new InvalidOperationException("A newer start replaced this one before it changed anything.");
     root = Path.GetFullPath(request.SessionRoot);
     using var protectedRoot = OperationsFolder.LeaseContaining(root);
     var catalog = OperationFiles.Read<JsonElement>(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
@@ -48,10 +49,11 @@ try
 }
 catch (Exception error)
 {
-    if (root is not null) OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString(), startToken });
-    else Console.Error.WriteLine(error.Message);
+    var note = new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString(), startToken };
+    if (root is not null && args.FirstOrDefault() == "watch") OperationFiles.Write(Path.Combine(root, "watch-error.json"), note);
+    else if (root is null || !ProtectedSessions.RecordFailure(root, startToken, note)) Console.Error.WriteLine(error.Message);
     var startRoot = root ?? (args is ["run", var requestPath, ..] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
-    try { if (startRoot is not null && args.FirstOrDefault() == "run" && !ProtectedSessions.RemoveStart(startRoot, startToken, ended: true)) Console.Error.WriteLine("The session's task was kept: its folder is busy or has a saved session."); }
+    try { if (startRoot is not null && args.FirstOrDefault() == "run" && !ProtectedSessions.RemoveStart(startRoot, startToken, ended: true)) Console.Error.WriteLine("The session's task was kept: its folder is busy, has a saved session or belongs to another start."); }
     catch (Exception removal) { Console.Error.WriteLine("The session's task could not be removed: " + removal.Message); }
     Environment.ExitCode = 1;
 }
@@ -65,4 +67,5 @@ sealed record SessionRequest
     public string? PreviewPath { get; init; }
     public string? ReviewHash { get; init; }
     public string? OperationId { get; init; }
+    public string? StartToken { get; init; }
 }
