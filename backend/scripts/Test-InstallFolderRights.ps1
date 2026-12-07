@@ -194,6 +194,128 @@ public static class WizardWindow {
     }
 }
 '@
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+public sealed class SwapDuringDelete {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenThread(uint access, bool inherit, int id);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenThreadToken(IntPtr thread, uint access, bool self, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr info, int size, out int needed);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+    public volatile string Token = "not read";
+    static IntPtr Query(IntPtr token, int kind) {
+        int size;
+        GetTokenInformation(token, kind, IntPtr.Zero, 0, out size);
+        IntPtr info = Marshal.AllocHGlobal(size);
+        if (GetTokenInformation(token, kind, info, size, out size)) return info;
+        Marshal.FreeHGlobal(info);
+        throw new Win32Exception();
+    }
+    static string Describe(IntPtr token) {
+        IntPtr groups = Query(token, 2), privileges = Query(token, 3), label = Query(token, 25);
+        try {
+            string admins = "absent";
+            for (int index = 0; index < Marshal.ReadInt32(groups); index++) {
+                IntPtr entry = groups + IntPtr.Size + index * 2 * IntPtr.Size;
+                int attributes = Marshal.ReadInt32(entry, IntPtr.Size);
+                if (new SecurityIdentifier(Marshal.ReadIntPtr(entry)).Value == "S-1-5-32-544") admins = (attributes & 4) != 0 ? "enabled" : (attributes & 0x10) != 0 ? "deny-only" : "disabled";
+            }
+            return "Administrators " + admins + ", " + Marshal.ReadInt32(privileges) + " privileges, integrity " + new SecurityIdentifier(Marshal.ReadIntPtr(label)).Value;
+        } finally { Marshal.FreeHGlobal(groups); Marshal.FreeHGlobal(privileges); Marshal.FreeHGlobal(label); }
+    }
+    static string DeleteToken() {
+        foreach (Process process in Process.GetProcesses()) {
+            IntPtr opened = OpenProcess(0x1000, false, process.Id);
+            if (opened == IntPtr.Zero) continue;
+            StringBuilder name = new StringBuilder(1024);
+            int size = name.Capacity;
+            bool named = QueryFullProcessImageName(opened, 0, name, ref size);
+            CloseHandle(opened);
+            if (!named || !name.ToString().EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (ProcessThread thread in process.Threads) {
+                IntPtr handle = OpenThread(0x40, false, thread.Id);
+                if (handle == IntPtr.Zero) continue;
+                IntPtr token;
+                bool impersonating = OpenThreadToken(handle, 8, true, out token);
+                CloseHandle(handle);
+                if (!impersonating) continue;
+                try { return Describe(token); } finally { CloseHandle(token); }
+            }
+        }
+        return "no setup thread was impersonating";
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr input, int inputSize, IntPtr output, int outputSize, IntPtr returned, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetOverlappedResult(SafeFileHandle file, IntPtr overlapped, out int transferred, bool wait);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CancelIoEx(SafeFileHandle file, IntPtr overlapped);
+    SafeFileHandle file;
+    IntPtr memory;
+    ManualResetEvent signal;
+    Thread worker;
+    volatile string outcome = "the oplock did not break";
+    public static SwapDuringDelete Arm(string held, string first, string folder, string aside, string target) {
+        SwapDuringDelete swap = new SwapDuringDelete();
+        swap.file = CreateFile(held, 0x80000000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        if (swap.file.IsInvalid) throw new Win32Exception();
+        swap.memory = Marshal.AllocHGlobal(80);
+        for (int index = 0; index < 80; index++) Marshal.WriteByte(swap.memory, index, 0);
+        swap.signal = new ManualResetEvent(false);
+        Marshal.WriteInt16(swap.memory, 0, 1); Marshal.WriteInt16(swap.memory, 2, 12); Marshal.WriteInt32(swap.memory, 4, 3); Marshal.WriteInt32(swap.memory, 8, 1);
+        Marshal.WriteInt16(swap.memory, 16, 1); Marshal.WriteInt16(swap.memory, 18, 24);
+        IntPtr overlapped = swap.memory + 48;
+        Marshal.WriteIntPtr(overlapped, 24, swap.signal.SafeWaitHandle.DangerousGetHandle());
+        if (DeviceIoControl(swap.file, 0x90240, swap.memory, 12, swap.memory + 16, 24, IntPtr.Zero, overlapped) || Marshal.GetLastWin32Error() != 997) {
+            swap.outcome = "the oplock was not granted: " + Marshal.GetLastWin32Error();
+            return swap;
+        }
+        swap.worker = new Thread(() => {
+            try {
+                int done;
+                if (!GetOverlappedResult(swap.file, overlapped, out done, true)) return;
+                swap.Token = DeleteToken();
+                if (folder == null) { swap.outcome = "read"; return; }
+                string when = File.Exists(first) ? "before the delete" : "during the delete";
+                Directory.Move(folder, aside);
+                Process link = Process.Start(new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + folder + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true });
+                link.WaitForExit();
+                swap.outcome = (link.ExitCode == 0 ? "swapped " : "not swapped ") + when;
+            } catch (Exception error) { swap.outcome = "the swap failed: " + error.Message; }
+            finally { swap.file.Dispose(); }
+        });
+        swap.worker.IsBackground = true;
+        swap.worker.Start();
+        return swap;
+    }
+    public string Finish() {
+        if (memory == IntPtr.Zero) return outcome;
+        if (worker != null && !worker.Join(0)) { CancelIoEx(file, memory + 48); worker.Join(); }
+        file.Dispose();
+        signal.Dispose();
+        Marshal.FreeHGlobal(memory);
+        memory = IntPtr.Zero;
+        return outcome;
+    }
+}
+'@
 function Step-Wizard($Process,[string]$Log){
     $deadline=[DateTime]::UtcNow.AddMinutes(3)
     $seen=''
@@ -228,7 +350,7 @@ function Uninstall([string]$App,[string]$Log=''){
     if(-not $Log){$Log=Join-Path $work ('uninstall-'+[Guid]::NewGuid().ToString('N')+'.log')}
     Start-Process -FilePath $uninstaller -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+$Log+'"') -Wait
     $deadline=[DateTime]::UtcNow.AddMinutes(5)
-    $done={-not (Test-Path -LiteralPath $uninstaller) -or (Read-Log $Log) -like '*Uninstall ran nothing from*'}
+    $done={$text=Read-Log $Log;$text -like '*Log closed.*' -or $text -like '*Need to restart Windows?*'}
     while(-not (& $done) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 500}
     if(-not (& $done)){throw ('The uninstaller did not finish for '+$App)}
 }
@@ -337,7 +459,7 @@ function Register-OldAppTasks([string]$Old,[string]$Tag){
     Register-ScheduledTask -TaskName $protected -Description ('Roo Industries protected game session | '+$me+' | '+$session) -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Force|Out-Null
     return [pscustomobject]@{saved=$saved;protected=$protected;request=$request}
 }
-function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason){
+function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[string]$Reason,[switch]$Deletable,[string]$Kept=''){
     $run=Install $oldSetup $Old ($Label+'-'+$Mode+'-older')
     if($run.exit -ne 0){throw ('The earlier version did not install in '+$Old+': '+$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -match 'error|fail|abort|denied|cannot|could not'}|Select-Object -First 8) -join ' '))}
     $task=Register-OldGovernor $Old
@@ -359,7 +481,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     $record=Join-Path $Old 'backend\state\game-tune-sessions\old-session.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
     $data=Get-RooIndustriesLocalDataRoot
-    $kept=@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"})
+    $dataBefore=@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"})
     if($Mode -ne 'wizard'){
         $oldApp=Join-Path $Old 'app\RooIndustries.OptimizationSuite.App.exe'
         Copy-Item -LiteralPath $windowMarker -Destination $oldApp -Force
@@ -368,7 +490,8 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     }
     $ran=Ran $appMarker
     $acl=(Get-Acl -LiteralPath $Old).Sddl
-    $before=Snapshot $Old
+    $rest={((Snapshot $Old) -split "`n"|Where-Object {$_ -notlike '\unins000.*'}) -join "`n"}
+    $before=& $rest
     $lockdown=[Environment]::GetEnvironmentVariable('__PSLockdownPolicy','Machine')
     if($Mode -eq 'clm'){[Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')}
     try {$run=Install $moveSetup $Dir ($Label+'-'+$Mode) -Updater:($Mode -eq 'updater') -Wizard:($Mode -eq 'wizard')}
@@ -383,7 +506,7 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
         Check ($open.WaitForExit(10000) -and $run.log -notlike '*Closed the app running without a window*' -and $new.Count -eq $started.Count -and $new.Count -eq $expected) ('The '+$Mode+' upgrade closes the old app that was open in '+$Label+' and starts only the new one') ([string]$open.HasExited+' '+($started -join '; '))
     }
     Check ($run.log -like ('*Setup dropped '+$record+' unread*') -and -not (Test-Path -LiteralPath (Join-Path $default 'backend\state\game-tune-sessions'))) ('The '+$Mode+' upgrade drops the old session records of the install '+$Label+' and names them') (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
-    $changed=@(Compare-Object $kept (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
+    $changed=@(Compare-Object $dataBefore (@('')+$(if(Test-Path -LiteralPath $data){(Snapshot $data) -split "`n"}))|ForEach-Object {$_.InputObject}|Where-Object {$_ -notmatch '(?i)\\(worker-request\.json|timer[^\\|]*)\|'})
     Check ($changed.Count -eq 0) ('The '+$Mode+' upgrade of an install '+$Label+' leaves the data folder as it was apart from files the app regenerates') ($changed -join '; ')
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$Old+' to '+$default+' and runs nothing from the old folder, because it cannot be protected ('+$Reason+'*') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.9') ('The '+$Mode+' upgrade of an install '+$Label+' ends installed under the protected default') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*' -or $_ -like '*will not*'}) -join ' '))
     Check ($run.log -like '*Suspended 2 governor tasks*') ('The '+$Mode+' upgrade suspends the governors of both Windows users in the old folder '+$Label) (Governor-Lines $run)
@@ -421,14 +544,38 @@ function Test-Move([string]$Old,[string]$Dir,[string]$Label,[string]$Mode,[strin
     $productionMarkers=@(Get-Item -LiteralPath $shared -ErrorAction SilentlyContinue|ForEach-Object {$key=$_;@($otherRoot,(Split-Path $timer.receipt -Parent|Split-Path -Parent|Split-Path -Parent),$earlier)|Where-Object {$null -ne $key.GetValue((Get-RooIndustriesDataRootMarkerName $_))}})
     Check ($productionMarkers.Count -eq 0) ('The '+$Mode+' upgrade case from '+$Label+' keeps the markers of the other Windows user in its own fixture key') ($productionMarkers -join '; ')
     $uninstall=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
-    Check ($uninstall.UninstallString -like ('"'+$default+'\unins*.exe"*') -and $uninstall.QuietUninstallString -like ('"'+$default+'\unins*.exe"*') -and $run.log -like ('*The old uninstaller '+$Old+'\unins000.exe stays*')) ('The '+$Mode+' upgrade from '+$Label+' points the uninstall entry only at the new folder and logs the old uninstaller') ($uninstall.UninstallString+' | '+$uninstall.QuietUninstallString)
+    Check ($uninstall.UninstallString -like ('"'+$default+'\unins*.exe"*') -and $uninstall.QuietUninstallString -like ('"'+$default+'\unins*.exe"*') -and -not (Test-Path -LiteralPath (Join-Path $Old 'unins000.exe')) -and -not (Test-Path -LiteralPath (Join-Path $Old 'unins000.dat')) -and $run.log -like ('*Deleted the uninstaller '+$Old+'\unins000.exe*')) ('The '+$Mode+' upgrade from '+$Label+' points the uninstall entry only at the new folder and deletes the old uninstaller') ($uninstall.UninstallString+' | '+(($run.log -split "`n"|Where-Object {$_ -like '*uninstaller*'}) -join ' '))
     Check (-not (Ran $hostMarker)) ('The '+$Mode+' upgrade never runs the program in the old folder '+$Label) (Ran $hostMarker)
-    Check ((Get-Acl -LiteralPath $Old).Sddl -ceq $acl -and (Snapshot $Old) -ceq $before) ('The '+$Mode+' upgrade changes neither the permissions nor the files of the old folder '+$Label)
+    Check $(if($Deletable){-not (Test-Path -LiteralPath $Old)}else{(Test-Path -LiteralPath $Old) -and (Get-Acl -LiteralPath $Old).Sddl -ceq $acl -and (& $rest) -ceq $before -and $run.log -like $(if($Kept){'*Kept '+$Old+', because '+$Kept+'*'}else{'*Left '+$Old+' in place*'})}) ('The '+$Mode+' upgrade deletes the old folder '+$Label+' only as far as it can without administrator rights') (($run.log -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*without administrator rights*' -or $_ -like '*Kept *'}) -join ' ')
     Check ($Dir -ieq $Old -or -not (Test-Path -LiteralPath $Dir)) ('The folder passed on the command line does not redirect the move from '+$Label) $Dir
     Assert-Admin $default ('Moved install '+$Label)
     Unregister-ScheduledTask -TaskName $protected -Confirm:$false
     Uninstall $default
     foreach($name in $task,$saved,$otherTask,$timer.name){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $name -Confirm:$false}}
+}
+function Test-Cleanup([string]$Mode){
+    $old=Join-Path $parent ('open-'+$Mode)
+    Open-Folder $old
+    $run=Install $oldSetup $old ('open-'+$Mode+'-older')
+    if($run.exit -ne 0){throw ('The earlier version did not install in '+$old+': '+$run.exit)}
+    $keep=Join-Path $old 'keep'
+    [IO.DirectoryInfo]::new($keep).Create((New-RooIndustriesProtectedSecurity))
+    [IO.File]::WriteAllText((Join-Path $keep 'canary.txt'),'canary')
+    $outside=Join-Path $parent ('outside-'+$Mode)
+    Open-Folder $outside
+    [IO.File]::WriteAllText((Join-Path $outside 'canary.txt'),'canary')
+    New-Item -ItemType Junction -Path (Join-Path $old 'link') -Target $outside|Out-Null
+    $readOnly=Join-Path $old 'aaa-read-only.txt'
+    [IO.File]::WriteAllText($readOnly,'fixture')
+    [IO.File]::SetAttributes($readOnly,'ReadOnly')
+    $armed=[SwapDuringDelete]::Arm($readOnly,$readOnly,$null,$null,$null)
+    try {$run=Install $govSetup $old ('open-'+$Mode) -Updater:($Mode -eq 'updater')} finally {[void]$armed.Finish()}
+    Check ($armed.Token -eq 'Administrators deny-only, 0 privileges, integrity S-1-16-8192') ('The '+$Mode+' move deletes with a token that has no administrator group, no privileges and medium integrity') $armed.Token
+    Check (-not (Test-Path -LiteralPath $readOnly)) ('The '+$Mode+' move deletes a read-only file in the old folder')
+    $left=@(Get-ChildItem -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName.Substring($old.Length)}|Sort-Object)
+    Check ($run.exit -eq 0 -and ($left -join ',') -eq '\keep,\keep\canary.txt' -and $run.log.Contains((Join-Path $keep 'canary.txt')+' in place')) ('The '+$Mode+' move deletes the old folder without administrator rights and keeps the admin-only file it logs') ([string]$run.exit+' '+($left -join ', ')+' | '+(($run.log -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*administrator rights*' -or $_ -like '*Kept *'}) -join ' '))
+    Check ((Test-Path -LiteralPath (Join-Path $outside 'canary.txt')) -and -not (Test-Path -LiteralPath (Join-Path $old 'link'))) ('The '+$Mode+' move removes a link in the old folder and deletes nothing behind it')
+    Uninstall $default
 }
 function Open-Folder([string]$Path){New-Item -ItemType Directory -Path $Path|Out-Null;Grant $Path 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'}
 function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',[string]$Inherit='None'){
@@ -595,11 +742,10 @@ try {
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     $outcome=Plant (Join-Path $planted 'backend\planted.ps1')
     Check ($outcome -eq 'created') 'The earlier version leaves its custom install folder open to a standard user' $outcome
-    $before=Snapshot $planted
     $run=Install $newSetup $planted 'planted-upgrade'
     $payload=Join-Path $default 'payload.txt'
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$planted+' to '+$default+' and runs nothing from the old folder, because it cannot be protected (*backend\planted.ps1 is owned by *') -and (Test-Path -LiteralPath $payload -PathType Leaf) -and [IO.File]::ReadAllText($payload) -eq '0.10.0') 'The upgrade moves a custom install folder with a file a standard user added to the protected default and names the reason' ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*moves the install*' -or $_ -like '*not protected*'}) -join ' '))
-    Check ((Snapshot $planted) -ceq $before) 'The move changes no file in the old install folder'
+    Check (-not (Test-Path -LiteralPath $planted) -and $run.log -like ('*Deleted '+$planted+' without administrator rights*')) 'After the move the old install folder is deleted without administrator rights' (Snapshot $planted)
     Assert-Admin $default 'Moved install'
     Uninstall $default
     }
@@ -676,27 +822,57 @@ try {
     if($run.exit -ne 0){throw ('The install for the uninstall case failed: '+$run.exit)}
     $task=Register-Governor $failing
     $families=Register-Families $failing
+    Grant $failing 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
     $canary=Join-Path $parent 'canary'
-    New-RooIndustriesProtectedFolder $canary
+    Open-Folder $canary
     [IO.File]::WriteAllText((Join-Path $canary 'keep.txt'),'canary')
     $link=Join-Path $failing 'setup'
     if(Test-Path -LiteralPath $link){Remove-Item -LiteralPath $link -Recurse -Force}
     New-Item -ItemType Junction -Path $link -Target $canary|Out-Null
-    Grant (Join-Path $failing 'backend') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
+    $keep=Join-Path $failing 'keep'
+    [IO.DirectoryInfo]::new($keep).Create((New-RooIndustriesProtectedSecurity))
+    [IO.File]::WriteAllText((Join-Path $keep 'canary.txt'),'canary')
+    $swap=Join-Path $failing 'swap'
+    New-Item -ItemType Directory -Path (Join-Path $swap '2')|Out-Null
+    foreach($name in '0.txt','1.txt','2\inner.txt'){[IO.File]::WriteAllText((Join-Path $swap $name),'fixture')}
+    $target=Join-Path $parent 'swap-target'
+    Open-Folder $target
+    [IO.File]::WriteAllText((Join-Path $target 'keep.txt'),'canary')
     $outcome=Plant (Join-Path $failing 'backend\planted.txt')
     $group=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Performance Vertex Utility'
     $entry='HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'
     $had=(Test-Path -LiteralPath $group) -and (Test-Path -LiteralPath $entry)
     $log=Join-Path $work 'failing-uninstall.log'
+    $armed=[SwapDuringDelete]::Arm((Join-Path $swap '1.txt'),(Join-Path $swap '0.txt'),(Join-Path $swap '2'),(Join-Path $parent 'swap-aside'),$target)
     try {
         Uninstall $failing $log
+        $swapped=$armed.Finish()
         $text=Read-Log $log
+        Check ($armed.Token -eq 'Administrators deny-only, 0 privileges, integrity S-1-16-8192') 'That uninstall deletes with a token that has no administrator group, no privileges and medium integrity' $armed.Token
         Check ($outcome -eq 'created' -and $text -like ('*Uninstall ran nothing from '+$failing+' because it is not protected*the scheduled tasks, shortcuts and uninstall entry were removed*') -and $text -notlike '*Game session cleanup*' -and $text -notlike '*Governor removal*') 'Uninstall from a folder a standard user changed runs nothing from it and says why' (($text -split "`n"|Where-Object {$_ -like '*nstall ran*' -or $_ -like '*cleanup*' -or $_ -like '*Governor*'}) -join ' ')
-        Check ((Test-Path -LiteralPath (Join-Path $canary 'keep.txt')) -and (Test-Path -LiteralPath (Join-Path $failing 'unins000.exe')) -and (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt'))) 'That uninstall leaves the folder as it is and deletes nothing through a link inside it'
+        $left=@(Get-ChildItem -LiteralPath $failing -Recurse -Force -ErrorAction SilentlyContinue|Where-Object {-not $text.Contains($_.FullName+' in place')}|ForEach-Object FullName)
+        Check ((Test-Path -LiteralPath (Join-Path $keep 'canary.txt')) -and $text.Contains((Join-Path $keep 'canary.txt')+' in place') -and -not (Test-Path -LiteralPath (Join-Path $failing 'backend\planted.txt')) -and $left.Count -eq 0) 'That uninstall deletes the folder it ran nothing from without administrator rights and logs the admin-only file it keeps' (($left -join '; ')+' | '+(($text -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*administrator rights*' -or $_ -like '*Kept *'}) -join ' '))
+        Check ((Test-Path -LiteralPath (Join-Path $canary 'keep.txt')) -and -not (Test-Path -LiteralPath $link)) 'That uninstall removes a link in the folder and deletes nothing behind it'
+        Check ($swapped -eq 'swapped during the delete' -and (Test-Path -LiteralPath (Join-Path $target 'keep.txt')) -and -not (Test-Path -LiteralPath (Join-Path $swap '2'))) 'A folder swapped for a link while that uninstall deletes is removed as a link and nothing behind it is deleted' $swapped
         Check ($had -and -not (Test-Path -LiteralPath $group) -and -not (Test-Path -LiteralPath $entry) -and -not (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) 'That uninstall removes the scheduled tasks, shortcuts and uninstall entry' ([string]$had)
         $left=@(Left $families)
         Check ($left.Count -eq 1 -and $left[0] -like 'Other Vendor Updater *') 'That uninstall removes every task of the app under its current and earlier names and keeps the task of another program' ($left -join ', ')
-    } finally {if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}
+    } finally {[void]$armed.Finish();if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}
+    $chain=Join-Path $parent 'linked'
+    $linked=Join-Path $chain 'app'
+    $run=Install $govSetup $linked 'linked-install'
+    if($run.exit -ne 0){throw ('The install for the linked uninstall failed: '+$run.exit)}
+    $real=Join-Path $parent 'linked-real'
+    Rename-Item -LiteralPath $chain -NewName 'linked-real'
+    Grant (Join-Path $real 'app') 'S-1-5-32-545' 'Modify' 'Allow' 'ContainerInherit, ObjectInherit'
+    New-Item -ItemType Junction -Path $chain -Target $real|Out-Null
+    $before=Snapshot (Join-Path $real 'app')
+    $log=Join-Path $work 'linked-uninstall.log'
+    try {
+        Uninstall $linked $log
+        $text=Read-Log $log
+        Check ($text -like ('*Kept '+$linked+', because '+$chain+' is a link or resolves to another path*') -and (Snapshot (Join-Path $real 'app')) -ceq $before) 'Uninstall from a folder behind a junction to a folder standard users can change deletes nothing behind the junction and says why' (($text -split "`n"|Where-Object {$_ -like '*Kept*' -or $_ -like '*nstall ran*' -or $_ -like '*in place*'}) -join ' ')
+    } finally {[IO.Directory]::Delete($chain)}
     $whole=Join-Path $parent 'whole'
     $run=Install $govSetup $whole 'whole-install'
     if($run.exit -ne 0){throw ('The install for the full uninstall failed: '+$run.exit)}
@@ -772,7 +948,7 @@ try {
     if(-not (Test-Path -LiteralPath ($letter+'\'))){throw ('The exFAT drive was not made: '+$text)}
     $run=Install $newSetup ($letter+'\RooIndustries') 'exfat'
     Check ($run.exit -ne 0 -and $run.log -like ('*Setup will not use the install folder '+$letter+'\RooIndustries because it is not protected ('+$letter+'\ is a network drive or a drive that cannot hold permissions, such as FAT32 or exFAT)*')) 'Setup refuses an exFAT drive with a clear reason' $run.exit
-    Test-Move ($letter+'\RooIndustries') ($letter+'\RooIndustries') 'on an exFAT drive' 'silent' ($letter+'\ is a network drive or a drive that cannot hold permissions')
+    Test-Move ($letter+'\RooIndustries') ($letter+'\RooIndustries') 'on an exFAT drive' 'silent' ($letter+'\ is a network drive or a drive that cannot hold permissions') -Deletable
     }
 
     Section 'move' {
@@ -781,14 +957,16 @@ try {
     & icacls.exe $owned /setowner $user|Out-Null
     Test-Move (Join-Path $owned 'app') (Join-Path $parent 'elsewhere-silent') 'behind a parent a standard user owns' 'silent' ($owned+' is owned by ')
     $real=Join-Path $parent 'real-move'
-    New-RooIndustriesProtectedFolder $real
+    Open-Folder $real
     $chain=Join-Path $parent 'chain-move'
     New-Item -ItemType Junction -Path $chain -Target $real|Out-Null
-    Test-Move (Join-Path $chain 'app') (Join-Path $chain 'app') 'behind a junction' 'updater' ($chain+' is a link')
+    Test-Move (Join-Path $chain 'app') (Join-Path $chain 'app') 'behind a junction to a folder standard users can change' 'updater' ($chain+' is a link') -Kept ($chain+' is a link or resolves to another path')
     $owned=Join-Path $parent 'owned-wizard'
     New-RooIndustriesProtectedFolder $owned
     & icacls.exe $owned /setowner $user|Out-Null
     Test-Move (Join-Path $owned 'app') (Join-Path $parent 'elsewhere-wizard') 'behind a parent a standard user owns' 'wizard' ($owned+' is owned by ')
+    Test-Cleanup 'silent'
+    Test-Cleanup 'updater'
     }
 
     Section 'clm' {
@@ -967,13 +1145,32 @@ try {
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup moves the install from '+$refused+' to '+$default+'*') -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $default 'payload.txt')) -eq '0.10.9') 'Retrying the move after the default was cleared ends installed under the protected default' ([string]$run.exit)
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.log -like '*Setup did not finish the move*' -and $run.log -like ('*Task '+$task+' still starts a program from '+$refused+'*') -and $now.State -eq 'Disabled' -and @($now.Actions)[0].Arguments -like ('*'+$refused+'\*') -and @(Worker-Of $default).Count -eq 0 -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -ieq $refused) 'A move whose task replacement fails partway leaves the old task disabled at the old folder and does not finish' (Governor-Lines $run)
+    Check (-not (Test-Path -LiteralPath (Join-Path $refused 'unins000.exe')) -and (Test-Path -LiteralPath (Join-Path $refused 'backend\planted.ps1')) -and $run.log -notlike ('*Deleted '+$refused+'*') -and $run.log -notlike ('*Left '+$refused+'*')) 'A move that did not finish deletes nothing from the old folder apart from the old uninstaller' (($run.log -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*administrator rights*' -or $_ -like '*Kept *'}) -join ' ')
     $run=Install $moveSetup $default 'refused-replace'
     $now=Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
     Check ($run.exit -eq 0 -and $run.log -like ('*Setup replaces the tasks that still start programs from '+$refused+'*') -and $now.State -ne 'Disabled' -and @($now.Actions)[0].Arguments -like ('*"'+$default+'\backend\scripts\*') -and @($now.Actions)[0].Arguments -notlike ('*'+$refused+'\*') -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'A retry after a failed task replacement replaces the old task from the new folder and finishes the move' ([string]$run.exit+' '+(Governor-Lines $run))
+    Check (-not (Test-Path -LiteralPath $refused) -and $run.log -like ('*Deleted '+$refused+' without administrator rights*')) 'That retry deletes the folder the install moved from without administrator rights' (($run.log -split "`n"|Where-Object {$_ -like '*in place*' -or $_ -like '*administrator rights*' -or $_ -like '*Kept *'}) -join ' ')
     $started=@(Wait-Worker $default 0)
     $log=Join-Path $work 'refused-uninstall.log'
     Uninstall $default $log
     Check ($started.Count -ge 1 -and @(Worker-Of $default).Count -eq 0) 'Uninstalling the moved install stops the governor it started from the new folder' ('running before: '+$started.Count+'; '+(Governor-Lines ([pscustomobject]@{log=(Read-Log $log)})))
+    if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+    $leftover=Join-Path $parent 'leftover'
+    $run=Install $newSetup $leftover 'leftover-install'
+    if($run.exit -ne 0){throw ('The install for the leftover uninstaller failed: '+$run.exit)}
+    Grant $leftover 'S-1-5-32-545' 'Modify'
+    [void](Plant (Join-Path $leftover 'planted.ps1'))
+    $lock=[IO.File]::Open((Join-Path $leftover 'unins000.dat'),'Open','Read','Read')
+    try {$run=Install $govSetup $leftover 'leftover-move'} finally {$lock.Dispose()}
+    if($run.log -notlike ('*Setup moves the install from '+$leftover+' to '+$default+'*')){throw ('The upgrade did not move the install from '+$leftover+': '+$run.exit)}
+    $task=Register-Governor $default
+    $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
+    $group=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Performance Vertex Utility'
+    $log=Join-Path $work 'leftover-uninstall.log'
+    Uninstall $leftover $log
+    $entry=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1' -ErrorAction SilentlyContinue
+    Check ($run.log -like ('*Kept the uninstaller in '+$leftover+', because Windows did not delete it*') -and (Read-Log $log) -like ('*Uninstall changed nothing, because it ran from '+$leftover+' and the registered install folder is '+$default+'.*') -and (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $group) -and $entry.UninstallString -like ('"'+$default+'\unins*.exe"*') -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -eq $moved -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt'))) 'An uninstaller of this version that setup could not delete from the folder the install moved from changes nothing of the moved install' (Read-Log $log)
+    Uninstall $default
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $unfinished=Join-Path $parent 'unfinished'
     Open-Folder $unfinished
@@ -996,6 +1193,24 @@ try {
     }
     Uninstall $default
     Check ($run.log -like '*Setup did not finish the move*' -and $moved -ieq $unfinished -and $null -eq (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom) 'Uninstalling an install whose move did not finish forgets the folder it moved from' ([string]$run.exit+' '+$moved)
+    foreach($case in @{name='unfinished';setup=$resumeFails;label='a move that did not finish'},@{name='kept';setup=$govSetup;label='a finished move that kept the old folder'}){
+        $earlier=Join-Path $parent ('earlier-'+$case.name)
+        if($case.name -eq 'unfinished'){Open-Folder $earlier}
+        $run=Install $oldSetup $earlier ('earlier-'+$case.name)
+        if($run.exit -ne 0){throw ('The earlier version did not install in '+$earlier+': '+$run.exit)}
+        if($case.name -eq 'kept'){Grant $earlier 'S-1-5-32-545' 'Modify'}
+        [void](Plant (Join-Path $earlier 'planted.ps1'))
+        $run=Install $case.setup $earlier ('earlier-'+$case.name+'-move')
+        if($run.log -notlike ('*Setup moves the install from '+$earlier+' to '+$default+'*')){throw ('The upgrade did not move the install from '+$earlier+': '+$run.exit)}
+        $task=Register-Governor $default
+        $moved=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom
+        $log=Join-Path $work ('earlier-'+$case.name+'-uninstall.log')
+        Uninstall $earlier $log
+        $entry=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1' -ErrorAction SilentlyContinue
+        Check ((Test-Path -LiteralPath $earlier) -and $moved -eq $(if($case.name -eq 'unfinished'){$earlier}) -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -eq $moved -and $entry.UninstallString -like ('"'+$default+'\unins*.exe"*') -and (Test-Path -LiteralPath $group) -and (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt'))) ('The uninstaller an earlier version left in the old folder of '+$case.label+' changes nothing of the moved install') ((Read-Log $log)+' '+(($run.log -split "`n"|Where-Object {$_ -like '*uninstaller*'}) -join ' '))
+        Uninstall $default
+        if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+    }
     $failSetup=Stage $Source '0.10.2' -SuspendFails
     $stopped=Join-Path $parent 'stopped'
     $run=Install $newSetup $stopped 'stopped-install'
