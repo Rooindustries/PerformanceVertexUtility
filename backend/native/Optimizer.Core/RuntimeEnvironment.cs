@@ -195,12 +195,18 @@ public static class RuntimeEnvironment
 
     public const string OtherRoot = "The request names a folder other than this helper's installation folder.";
 
-    public static string OwnRoot(string requested)
+    public const string NoOwnRoot = "This helper could not confirm its own installation folder, so it refuses the request.";
+
+    public static string OwnRoot(string? requested)
     {
-        if (!Release) return requested;
-        var own = InstallFolder();
-        if (NativeFiles.DirectoryIdentity(requested) is not { } identity || identity != NativeFiles.DirectoryIdentity(own)) throw new InvalidDataException(OtherRoot);
-        return own;
+        if (!Release) return requested!;
+        if (requested is null) throw new InvalidDataException("The request names no installation folder.");
+        (ulong, Guid)? own;
+        try { own = NativeFiles.DirectoryIdentity(InstallFolder()); }
+        catch (Exception error) { throw new InvalidDataException(NoOwnRoot + " " + error.Message, error); }
+        if (own is null) throw new InvalidDataException(NoOwnRoot);
+        if (NativeFiles.DirectoryIdentity(requested) != own) throw new InvalidDataException(OtherRoot);
+        return InstallFolder();
     }
 
     public static string OwnershipReviewExecutable()

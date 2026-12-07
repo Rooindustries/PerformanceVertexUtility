@@ -9,7 +9,14 @@ try
     RuntimeEnvironment.RequireClean();
     if (args.Length != 2 || args[0] is not ("run" or "watch")) throw new ArgumentException("Provide run/watch and a request file.");
     var installed = RuntimeEnvironment.Release ? OperationFiles.Deserialize<SessionRequest>(OperationFiles.ReadAllBytes(args[1])) : null;
-    if (installed is not null) installed = installed with { RepoRoot = RuntimeEnvironment.OwnRoot(installed.RepoRoot) };
+    if (installed is not null)
+        try { installed = installed with { RepoRoot = RuntimeEnvironment.OwnRoot(installed.RepoRoot) }; }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.Message);
+            Environment.ExitCode = 1;
+            return;
+        }
     RuntimeEnvironment.Establish();
     using var requestLease = OperationsFolder.LeaseContaining(args[1]);
     var request = installed ?? OperationFiles.Read<SessionRequest>(args[1]);
@@ -46,11 +53,6 @@ try
         OperationFiles.Write(Path.Combine(root, "worker-result.json"), result);
         if (result.Status == "recoveryRequired") Environment.ExitCode = 1;
     }
-}
-catch (InvalidDataException error) when (error.Message == RuntimeEnvironment.OtherRoot)
-{
-    Console.Error.WriteLine(error.Message);
-    Environment.ExitCode = 1;
 }
 catch (Exception error)
 {

@@ -19,6 +19,8 @@ internal static class NativeFiles
     private const uint ShareAll = 0x7, OpenExisting = 3;
     private const int DeletePending = unchecked((int)0xC0000056);
     private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, NoRecallAnonymous = 0x00100000;
+    private const uint VolumeNameGuid = 0x1, RemoteDevice = 0x10;
+    private static readonly Guid UnknownId = new("ffffffff-ffff-ffff-ffff-ffffffffffff");
     public const FileAttributes Placeholder = (FileAttributes)(0x1000 | 0x40000 | 0x400000);
     public const FileAttributes Preserved = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed | FileAttributes.Archive;
 
@@ -125,16 +127,18 @@ internal static class NativeFiles
         try
         {
             using var handle = OpenTarget(path);
-            return Info(handle).IsDirectory && GetFileInformationByHandleEx(handle, 18, out FileIdInformation id, (uint)Marshal.SizeOf<FileIdInformation>()) ? (id.Volume, id.Id) : null;
+            if (!Info(handle).IsDirectory || NtQueryVolumeInformationFile(handle, out _, out var device, (uint)Marshal.SizeOf<DeviceInformation>(), 4) != 0 || (device.Characteristics & RemoteDevice) != 0) return null;
+            return GetFileInformationByHandleEx(handle, 18, out FileIdInformation id, (uint)Marshal.SizeOf<FileIdInformation>()) && id.Id != Guid.Empty && id.Id != UnknownId ? (id.Volume, id.Id) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
     }
 
     public static string OwnImageFolder()
     {
-        var location = typeof(NativeFiles).Assembly.Location;
-        using var handle = OpenTarget(location);
-        return Path.GetDirectoryName(FinalPath(handle) is { } final ? Normalize(final) : location)!;
+        using var handle = OpenTarget(typeof(NativeFiles).Assembly.Location);
+        var final = FinalPath(handle) ?? FinalPath(handle, VolumeNameGuid) ?? throw new IOException("Windows could not name the folder this helper was loaded from.");
+        var plain = final.Length > 6 && final.StartsWith(@"\\?\", StringComparison.Ordinal) && final[5] == ':' ? final[4..] : final;
+        return Path.GetDirectoryName(plain.Length < 260 && Path.GetFullPath(plain) == plain ? plain : final)!;
     }
 
     public static bool Inside(string? path, string folder)
@@ -414,6 +418,9 @@ internal static class NativeFiles
     private struct FileIdInformation { public ulong Volume; public Guid Id; }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct DeviceInformation { public uint Type, Characteristics; }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct BasicInformation { public long Creation, Access, Write, Change; public uint Attributes; }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -453,4 +460,6 @@ internal static class NativeFiles
     private static extern int RtlGetLastNtStatus();
     [DllImport("ntdll.dll")]
     private static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus status, IntPtr information, uint length, int kind);
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryVolumeInformationFile(SafeFileHandle handle, out IoStatus status, out DeviceInformation information, uint length, int kind);
 }
