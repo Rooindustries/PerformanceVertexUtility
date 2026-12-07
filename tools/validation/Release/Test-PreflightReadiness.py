@@ -19,6 +19,7 @@ foreign='RooIndustries_Verify_'+uuid.uuid4().hex
 setup=t.REMOTE_GUARDS+f"\n. {p(helper)};$r=Register-OwnedProbeTask {p(foreign)} (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') '-n 1 127.0.0.1' {p(receipt['runRoot'])} ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) 4 3;$r|ConvertTo-Json -Depth 12"
 r=json.loads(t.invoke(args.host,args.expected_machine,setup).stdout)
 results=[]
+tasks=[]
 failure=None
 try:
     (out/'foreign-before.json').write_text(json.dumps(r,indent=2))
@@ -34,6 +35,7 @@ try:
             if mode=='direct':
                 run=t.invoke(args.host,args.expected_machine,f"& {p(receipt['stagingPath']+'/tools/validation/Release/Test-PreflightReadiness.ps1')} -Source {p(receipt['stagingPath'])} -OutDir {p(remote)} -Mode direct -ExpectedMachine {p(args.expected_machine)}", timeout=300)
             else:
+                tasks.append(name)
                 run=t.interactive(args.host,args.expected_machine,receipt,'tools/validation/Release/Test-PreflightReadiness.ps1',{'ExpectedMachine':args.expected_machine,'Source':receipt['stagingPath'],'OutDir':remote,'Mode':mode},3,name)
             output=run.stdout
         except subprocess.CalledProcessError as e:
@@ -66,8 +68,9 @@ def foreign_check(f):
 def remove_tasks(f):
     raw=t.base64.b64encode(json.dumps(r).encode()).decode()
     cleanup=f". {p(helper)};$r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{raw}'))|ConvertFrom-Json;Remove-OwnedTask $r;Assert-OwnedTaskAbsent $r.name;"
-    for row in results:
-        if row.get('task'):cleanup+=f"Assert-OwnedTaskAbsent {p(row['task'])};"
+    names=','.join(p(n) for n in tasks)
+    cleanup+=f"$names=@({names});Get-ChildItem -LiteralPath {p(receipt['runRoot'])} -Directory -Filter 'execution-*'|ForEach-Object{{$j=Join-Path $_.FullName 'task.json';if(Test-Path -LiteralPath $j){{$t=Get-Content -Raw -LiteralPath $j|ConvertFrom-Json;if($names -ccontains $t.name){{Remove-OwnedTask $t}}}}}};"
+    for n in tasks:cleanup+=f"Assert-OwnedTaskAbsent {p(n)};"
     cleanup+="'PASS exact owned tasks absent; foreign XML/SDDL preserved before fixture cleanup'"
     (out/'task-leftovers.log').write_text(t.invoke(args.host,args.expected_machine,cleanup,timeout=t.CLEANUP_TIMEOUT).stdout)
 def record(f):
