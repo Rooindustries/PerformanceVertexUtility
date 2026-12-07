@@ -114,6 +114,14 @@ try {
     }
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
+    $siblingSessionPath = Join-Path (Split-Path $resolvedBackupPath -Parent) 'session.json'
+    if ($null -eq $session -and (Test-Path -LiteralPath $siblingSessionPath)) {
+        $sibling = Read-RooIndustriesJsonFile $siblingSessionPath
+        if ([string](Get-RooIndustriesPropertyValue $sibling 'sessionId' '') -eq [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) {
+            $session = $sibling
+            $resolvedSessionPath = $siblingSessionPath
+        }
+    }
     $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' (Get-RooIndustriesPropertyValue $session 'sessionId' ''))
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' (Get-RooIndustriesPropertyValue $session 'profileId' ''))
     $startedAtUtc = Get-RooIndustriesUtcStamp
@@ -230,7 +238,16 @@ try {
         'Persistent policy restore preview completed. No process changes were applied.'
     }
     $backupMetadata = New-RooIndustriesProcessPolicyBackupMetadata $backup $resolvedBackupPath
-    $auditPath = Add-RooIndustriesProcessPolicyAuditRows -StateRoot $StateRoot -Session $session -Rows @($auditRows.ToArray())
+    $owedRows = @()
+    if ($ConfirmApply) {
+        $owedRows = @(@(Get-RooIndustriesPropertyArray $session 'pendingAuditRows') + @($auditRows.ToArray()))
+        if ($session -and $owedRows.Count -gt 0) {
+            $session | Add-Member -NotePropertyName pendingAuditRows -NotePropertyValue $owedRows -Force
+            Write-RooIndustriesProcessPolicyJsonFile $session $resolvedSessionPath
+        }
+    }
+    $auditFile = if ($resolvedSessionPath) { $resolvedSessionPath } else { $resolvedBackupPath }
+    $auditPath = Add-RooIndustriesProcessPolicyAuditRows -StateRoot $StateRoot -SessionFile $auditFile -SessionId $sessionIdValue -Rows $owedRows
     $result = [pscustomobject]@{
         resultId = "process-policy-restore-$(Get-RooIndustriesFileStamp)"
         status = if ($status -eq 'completed' -and $ConfirmApply) { 'rolledBack' } elseif ($status -eq 'preview') { 'preview' } else { $status }
@@ -278,6 +295,7 @@ try {
         $session.restoredItems = @($restored.ToArray())
         $session.skippedItems = @($skipped.ToArray())
         $session.completedAtUtc = Get-RooIndustriesUtcStamp
+        $session | Add-Member -NotePropertyName pendingAuditRows -NotePropertyValue @() -Force
         Write-RooIndustriesProcessPolicyJsonFile $session $resolvedSessionPath
         Add-RooIndustriesProcessPolicyLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
     }

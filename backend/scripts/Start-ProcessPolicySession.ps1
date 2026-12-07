@@ -149,7 +149,6 @@ try {
         pollCount = 0
         stateRoot = $resolvedPolicyStateRoot
         sessionPath = $sessionStatePath
-        auditPath = Get-RooIndustriesProcessPolicyAuditPath $StateRoot
         backupManifestPath = $null
         restorable = $false
         activeApplications = @()

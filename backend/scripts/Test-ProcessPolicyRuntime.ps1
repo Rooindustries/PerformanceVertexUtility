@@ -542,7 +542,9 @@ function Test-PolicyAuditFile {
         [string]$StartRoot,
         [string]$StopWith,
         [switch]$StartEnv,
-        [switch]$BeforeUpgrade
+        [switch]$Legacy,
+        [switch]$Crafted,
+        [switch]$Retry
     )
     $armRoot = Join-Path $LiveRoot $Arm
     $scripts = Join-Path $armRoot 'backend\scripts'
@@ -556,27 +558,52 @@ function Test-PolicyAuditFile {
     $startAudit = [string](Get-RooIndustriesPropertyValue $start.result 'auditPath' '')
     $stop = $null
     $rows = @()
+    $untouched = $true
     if ($start.exitCode -eq 0 -and $startAudit) {
-        if ($BeforeUpgrade) {
-            $record = Get-Content -LiteralPath $start.result.sessionPath -Raw | ConvertFrom-Json
-            $record.PSObject.Properties.Remove('auditPath')
-            $record | ConvertTo-Json -Depth 24 | Set-Content -LiteralPath $start.result.sessionPath -Encoding UTF8
+        $sessionPath = [string]$start.result.sessionPath
+        $legacyAudit = Join-Path $armRoot 'temp\roo-industries-optimization-suite\process-policy-runtime\process-policy-audit\audit.jsonl'
+        if ($Legacy -and $startAudit -ne $legacyAudit) {
+            New-Item -ItemType Directory -Path (Split-Path $legacyAudit -Parent) -Force | Out-Null
+            Move-Item -LiteralPath $startAudit -Destination $legacyAudit
+            $startAudit = $legacyAudit
+        }
+        $decoy = Join-Path $armRoot 'decoy.json'
+        if ($Crafted) {
+            Set-Content -LiteralPath $decoy -Value '{"decoy":true}' -Encoding ASCII
+            $record = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
+            $record | Add-Member -NotePropertyName auditPath -NotePropertyValue $decoy -Force
+            $record.stateRoot = Join-Path $armRoot 'decoy\process-policy-sessions'
+            $record | ConvertTo-Json -Depth 24 | Set-Content -LiteralPath $sessionPath -Encoding UTF8
         }
         $stopArguments = switch ($StopWith) {
-            'session' { "-SessionPath '$($start.result.sessionPath)'" }
             'root' { $rootArgument }
+            'session' { "-SessionPath '$sessionPath'" }
+            'backup' { "-BackupPath '$($start.result.backupManifestPath)'" }
+            'both' { "-SessionPath '$sessionPath' -BackupPath '$($start.result.backupManifestPath)'" }
             default { '' }
+        }
+        if ($Retry) {
+            $lock = [System.IO.File]::Open($startAudit, 'Open', 'ReadWrite', 'None')
+            try {
+                $refused = Invoke-PolicyAuditScript $armRoot 'Stop-ProcessPolicySession.ps1' "$stopArguments -ConfirmApply" ''
+            } finally {
+                $lock.Dispose()
+            }
+            $untouched = $refused.exitCode -ne 0
         }
         $stop = Invoke-PolicyAuditScript $armRoot 'Stop-ProcessPolicySession.ps1' "$stopArguments -ConfirmApply" ''
         $rows = @(Get-Content -LiteralPath $startAudit | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.sessionId -eq $start.result.sessionId })
+        if ($Crafted) {
+            $untouched = ((Get-Content -LiteralPath $decoy -Raw).Trim() -eq '{"decoy":true}') -and -not (Test-Path -LiteralPath (Join-Path $armRoot 'decoy'))
+        }
     }
     $applyCount = @($rows | Where-Object { $_.action -eq 'sessionApply' }).Count
-    $restoreCount = @($rows | Where-Object { $_.action -eq 'sessionRestore' }).Count
+    $restoreCount = @($rows | Where-Object { $_.action -eq 'sessionRestore' -and $_.outcome -eq 'restored' }).Count
     $stopAudit = [string](Get-RooIndustriesPropertyValue $stop.result 'auditPath' '')
-    if ($stop.exitCode -eq 0 -and $applyCount -gt 0 -and $restoreCount -gt 0 -and $stopAudit -eq $startAudit) {
+    if ($untouched -and $stop.exitCode -eq 0 -and $applyCount -gt 0 -and $restoreCount -gt 0 -and $stopAudit -eq $startAudit) {
         Add-Pass "Persistent policy start and stop ($Arm) wrote apply and restore rows to one audit file: apply=$applyCount restore=$restoreCount"
     } else {
-        Add-Failure "Persistent policy start and stop ($Arm) split or lost audit rows: startExit=$($start.exitCode) stopExit=$($stop.exitCode) apply=$applyCount restore=$restoreCount start=$startAudit stop=$stopAudit"
+        Add-Failure "Persistent policy start and stop ($Arm) split or lost audit rows: startExit=$($start.exitCode) stopExit=$($stop.exitCode) apply=$applyCount restore=$restoreCount untouched=$untouched start=$startAudit stop=$stopAudit"
     }
 }
 
@@ -737,10 +764,15 @@ try {
     $auditArms = @(
         @{ Arm = 'none'; StartRoot = ''; StopWith = '' },
         @{ Arm = 'root'; StartRoot = 'state'; StopWith = 'root' },
-        @{ Arm = 'default'; StartRoot = 'backend\state'; StopWith = 'session' },
+        @{ Arm = 'session'; StartRoot = 'state'; StopWith = 'session' },
+        @{ Arm = 'backup'; StartRoot = 'state'; StopWith = 'backup' },
+        @{ Arm = 'both'; StartRoot = 'state'; StopWith = 'both' },
         @{ Arm = 'env'; StartRoot = ''; StopWith = 'session'; StartEnv = $true },
-        @{ Arm = 'old'; StartRoot = ''; StopWith = 'session'; BeforeUpgrade = $true },
-        @{ Arm = 'oldroot'; StartRoot = 'state'; StopWith = 'session'; BeforeUpgrade = $true }
+        @{ Arm = 'default'; StartRoot = 'backend\state'; StopWith = 'root' },
+        @{ Arm = 'lgnone'; StartRoot = ''; StopWith = ''; Legacy = $true },
+        @{ Arm = 'lgbackup'; StartRoot = ''; StopWith = 'backup'; Legacy = $true },
+        @{ Arm = 'crafted'; StartRoot = 'state'; StopWith = 'session'; Crafted = $true },
+        @{ Arm = 'retry'; StartRoot = 'state'; StopWith = 'backup'; Retry = $true }
     )
     foreach ($auditArm in $auditArms) {
         Test-PolicyAuditFile -LiveRoot $liveRoot -ProbeName 'RooIndustriesPolicyAuditProbe.exe' -TargetValue $auditTarget @auditArm
