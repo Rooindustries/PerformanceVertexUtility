@@ -62,7 +62,8 @@ jobs:
             'fault-privilege' = @('PrivilegeNotRestored', @('privilege'))
             'fault-leak' = @('GovernorLogLeakCheck', @('leakFixed', 'leakValues', 'leakPlanted'))
           }[$arm]
-          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -DotNetPath $env:DOTNET_ROOT\dotnet.exe -Scenario $($plan[0]) -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
+          $env:ROO_INDUSTRIES_DOTNET_EXE = Join-Path $env:DOTNET_ROOT 'dotnet.exe'
+          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $($plan[0]) -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
           $code = $LASTEXITCODE
           $log = Get-Content artifacts\validation\suite.log
           $log | Where-Object { $_ -match '^(FAIL|RESULT|SCENARIO) |MEASURE (sessionVersionReasons|sessionReadbackErrors|ruleVersionReasons|leakCheck|privilegeNotRestored|damagedRuleBothWriters|ownershipLogCauses|ruleFailureMoves) ' } | ForEach-Object { "LOG $_" }
