@@ -343,15 +343,16 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
         $Session.sessionStatus = 'failed'
         $Session.status = 'failed'
         $Session.completedAtUtc = Get-RooIndustriesUtcStamp
-        Write-RooIndustriesGameTuneJsonFile $Session $SessionPath
+        $null = Assert-RooIndustriesPathSegment $recordId 'The Game Tune session id'
         try {
             if ($ownerIdentityUnreadable) { throw 'The saved controller identity could not be checked. Its backup was kept.' }
             $backupPath = [string](Get-RooIndustriesPropertyValue $Session 'backupManifestPath' '')
             if (-not [string]::IsNullOrWhiteSpace($backupPath)) {
                 if (-not [string]::Equals([IO.Path]::GetFullPath($backupPath), (Join-Path (Split-Path $SessionPath -Parent) 'backup.json'), [StringComparison]::OrdinalIgnoreCase)) { throw 'The interrupted session backup is outside its session folder.' }
                 $backup = Read-RooIndustriesJsonFile $backupPath
-                if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $backup 'sessionId' ''), $recordId) -ne 0 -or
-                    [string](Get-RooIndustriesPropertyValue $backup 'profileId' '') -cne [string](Get-RooIndustriesPropertyValue $Session 'profileId' '')) { throw 'The interrupted session and backup do not match.' }
+                if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $backup 'sessionId' ''), $recordId) -ne 0) { throw 'STATE_ID_MISMATCH: The interrupted session and its backup have different ids, so neither was changed.' }
+                if ([string](Get-RooIndustriesPropertyValue $backup 'profileId' '') -cne [string](Get-RooIndustriesPropertyValue $Session 'profileId' '')) { throw 'The interrupted session and backup do not match.' }
+                Write-RooIndustriesGameTuneJsonFile $Session $SessionPath
                 foreach ($snapshot in @(Get-RooIndustriesPropertyArray $backup 'snapshots')) {
                     $identity = Get-RooIndustriesGameTuneLiveProcessIdentity $snapshot
                     if ($identity.instanceEnded) { continue }
@@ -372,7 +373,9 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                         }
                     }
                 }
-                $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $SessionPath -ConfirmApply | ConvertFrom-Json
+                $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionId $recordId -SessionPath $SessionPath -ConfirmApply | ConvertFrom-Json
+                $refusal = @(Get-RooIndustriesPropertyArray $restore 'errors' | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'message' '') -clike 'STATE_ID_*' })
+                if ($refusal.Count -gt 0) { throw [string]$refusal[0].message }
                 $Session = Read-RooIndustriesSessionRecord $SessionPath $recordId
                 if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
             } else {
@@ -382,6 +385,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
             }
             $Session.logs = @(Get-RooIndustriesPropertyArray $Session 'logs') + @((New-RooIndustriesLog 'Restored the interrupted game session from its saved backup.'))
         } catch {
+            if ($_.Exception.Message -clike 'STATE_ID_*') { throw }
             $Session.sessionStatus = 'failed'
             $Session.status = 'failed'
             $Session.errors = @(Get-RooIndustriesPropertyArray $Session 'errors') + @((New-RooIndustriesIssue 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION' $_.Exception.Message 'error' 'performance.gameTune' $SessionPath $false 'Review the saved session before restoring.' $null))

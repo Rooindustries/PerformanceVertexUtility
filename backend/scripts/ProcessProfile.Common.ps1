@@ -43,7 +43,7 @@ function Resolve-RooIndustriesPath {
 function Read-RooIndustriesSessionRecord([string]$Path,$SessionId) {
     $record = Read-RooIndustriesJsonFile $Path
     if ($null -ne $SessionId -and [string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $record 'sessionId' ''), $SessionId) -ne 0) {
-        throw 'STATE_ID_NOT_SEGMENT: The session saved under that id has a different id, so it was not used.'
+        throw 'STATE_ID_MISMATCH: The session saved under that id has a different id, so it was not used.'
     }
     return $record
 }
