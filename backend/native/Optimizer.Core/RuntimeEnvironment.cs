@@ -76,7 +76,7 @@ public static class RuntimeEnvironment
                 PowerShellLiteral(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH") ?? Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"))) + "; " : "")
         + (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_LANGUAGE_MODE") is { Length: > 0 } mode ? "$ExecutionContext.SessionState.LanguageMode=" + PowerShellLiteral(mode) + "; " : "")
 #endif
-        ;
+        + "if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'}; ";
 
     private static readonly Regex SingleQuotes = new("['\u2018\u2019\u201A\u201B]", RegexOptions.CultureInvariant);
     private static readonly Regex ParameterName = new(@"^-[A-Za-z][A-Za-z0-9]*\z", RegexOptions.CultureInvariant);

@@ -63,6 +63,15 @@ try {
         throw ('The dashboard did not show the Constrained Language sentence. Shown: '+($shown -join ' | '))
     }
     Write-Output ('PASS With the app''s PowerShell locked down, the dashboard says: '+$refusal[0])
+    $request='{"schemaVersion":1,"repoRoot":'+(ConvertTo-Json $appRoot)+',"queueJournalPath":"fixture","appId":"fixture"}'
+    $ErrorActionPreference='Continue'
+    $reply=(@($request|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') 'cleanup-authority' '-' 2>$null) -join "`n").Trim()
+    $ErrorActionPreference='Stop'
+    $message=[string]($reply|ConvertFrom-Json).error.message
+    if($message -notmatch 'FULL_LANGUAGE_REQUIRED' -or $message -match 'core types'){
+        throw ('The helper did not pass on the refusal of its provider script first. Reply: '+$reply)
+    }
+    Write-Output 'PASS The helper''s provider script refuses first and the helper passes the refusal on'
 } finally {
     try {
         if($app -and -not $app.HasExited){

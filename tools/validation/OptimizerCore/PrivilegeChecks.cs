@@ -81,7 +81,7 @@ static class PrivilegeChecks
             foreach (var mode in new[] { "FullLanguage", "ConstrainedLanguage" })
             {
                 var run = DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-                    Convert.ToBase64String(Encoding.Unicode.GetBytes("$ExecutionContext.SessionState.LanguageMode='" + mode + "'; & " + RuntimeEnvironment.PowerShellLiteral(script) + "; exit $LASTEXITCODE")));
+                    Convert.ToBase64String(Encoding.Unicode.GetBytes("$ExecutionContext.SessionState.LanguageMode='" + mode + "'; & " + RooIndustries.Optimizer.RuntimeEnvironment.PowerShellLiteral(script) + "; exit $LASTEXITCODE")));
                 check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in " + mode + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
             }
         }
