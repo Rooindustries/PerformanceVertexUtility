@@ -11,7 +11,8 @@ $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 try {
-Resolve-RooIndustriesCallerPaths @('PolicyRoot','DotNetPath','HostDirectory')
+Resolve-RooIndustriesCallerPaths @('PolicyRoot','HostDirectory')
+Resolve-RooIndustriesCallerPaths @('DotNetPath') -Command
 if($Action -ne 'Status' -and -not $ConfirmApply){throw 'Confirm the governor operation before changing it.'}
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $owner=Get-RooIndustriesOperationOwner
@@ -26,7 +27,7 @@ if(-not(Test-Path -LiteralPath $hostDll)){throw 'Build the policy worker with Bu
 $hostArgs=@($hostDll)
 if(Test-Path -LiteralPath (Join-Path $HostDirectory 'hostpolicy.dll')){$DotNetPath=Join-Path $HostDirectory 'Optimizer.Host.exe';$hostArgs=@()}
 if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $HostDirectory}
-$DotNetPath=[IO.Path]::GetFullPath($DotNetPath)
+$DotNetPath=Resolve-RooIndustriesCommandPath $DotNetPath
 $requestPath=Join-Path $PolicyRoot 'worker-request.json'
 $task=Find-RooIndustriesCompatibleTask $taskName ($script:RooIndustriesLegacyIdentity.policyTask+$suffix) $description ($script:RooIndustriesLegacyIdentity.policyDescription+$owner.userSid+' | '+$PolicyRoot)
 if($task){$taskName=$task.TaskName;$description=$task.Description}

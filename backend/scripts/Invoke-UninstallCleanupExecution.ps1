@@ -35,8 +35,8 @@ function Test-RooIndustriesPathInsideRoot {
         [string]$Root
     )
     if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Root)) { return $false }
-    $fullPath = [System.IO.Path]::GetFullPath($Path)
-    $fullRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $fullPath = Resolve-RooIndustriesPath $Path
+    $fullRoot = (Resolve-RooIndustriesPath $Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
     $rootWithSlash = $fullRoot + [System.IO.Path]::DirectorySeparatorChar
     return ($fullPath.Equals($fullRoot, [System.StringComparison]::OrdinalIgnoreCase) -or $fullPath.StartsWith($rootWithSlash, [System.StringComparison]::OrdinalIgnoreCase))
 }
@@ -83,7 +83,7 @@ function Copy-RooIndustriesFixtureBackup {
         [string]$BackupRoot
     )
     $itemId = [string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' '')
-    $source = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
+    $source = Resolve-RooIndustriesPath ([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
     $safeId = ConvertTo-RooIndustriesStableId $itemId
     $destination = Join-Path $BackupRoot $safeId
     $linked = Test-RooIndustriesCleanupReparsePath $source -Recurse
@@ -121,7 +121,7 @@ function Copy-RooIndustriesFixtureBackup {
 
 function Remove-RooIndustriesFixtureTarget {
     param([object]$Item)
-    $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
+    $target = Resolve-RooIndustriesPath ([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
     if (Test-Path -LiteralPath $target) {
         $linked = Test-RooIndustriesCleanupReparsePath $target -Recurse
         if ($linked) { throw "Fixture target is reached through a link: $target" }
@@ -132,6 +132,7 @@ function Remove-RooIndustriesFixtureTarget {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('FixtureRoot','BackupRoot')
     $realSystemExecutorImplemented = Test-ControlledUninstallRunnerImplemented
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Resolve-RooIndustriesExecutionInput $OfficialPreviewPath 'Official preview'
@@ -142,11 +143,15 @@ try {
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
     $protectedItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder') })
-    $resolvedFixtureRoot = if ([string]::IsNullOrWhiteSpace($FixtureRoot)) { $null } else { [System.IO.Path]::GetFullPath($FixtureRoot) }
+    $resolvedFixtureRoot = if ([string]::IsNullOrWhiteSpace($FixtureRoot)) { $null } else { $FixtureRoot }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
         if ([string]::IsNullOrWhiteSpace($resolvedFixtureRoot)) { $null } else { Join-Path $resolvedFixtureRoot '_roo-cleanup-backup' }
     } else {
-        [System.IO.Path]::GetFullPath($BackupRoot)
+        $BackupRoot
+    }
+    if ($resolvedBackupRoot) {
+        $backups = @($items | ForEach-Object { Join-Path $resolvedBackupRoot (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $_ 'itemId' ''))) })
+        Assert-RooIndustriesReportNotControl (@((Join-Path $resolvedBackupRoot 'rollback-manifest.json')) + $backups)
     }
 
     $rootEvidence = [pscustomobject]@{ fixtureRoot = $resolvedFixtureRoot }
@@ -196,7 +201,7 @@ try {
             $deletedRecords.Add([pscustomobject]@{
                 itemId = [string](Get-RooIndustriesUninstallPropertyValue $item 'itemId' '')
                 type = [string](Get-RooIndustriesUninstallPropertyValue $item 'type' '')
-                target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $item 'target' ''))
+                target = Resolve-RooIndustriesPath ([string](Get-RooIndustriesUninstallPropertyValue $item 'target' ''))
                 deleted = $deleted
             }) | Out-Null
         }

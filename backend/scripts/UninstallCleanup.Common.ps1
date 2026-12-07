@@ -99,8 +99,8 @@ function Write-RooIndustriesCleanupJournal {
 function Test-RooIndustriesCleanupPathWithin {
     param([string]$Path, [string]$Root)
     if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Root)) { return $false }
-    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-    $parent = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    $full = (Resolve-RooIndustriesPath $Path).TrimEnd('\', '/')
+    $parent = (Resolve-RooIndustriesPath $Root).TrimEnd('\', '/')
     return ($full.Equals($parent, [System.StringComparison]::OrdinalIgnoreCase) -or $full.StartsWith($parent + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase))
 }
 

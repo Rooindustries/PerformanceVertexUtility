@@ -7,7 +7,8 @@ param(
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if($Action -eq 'Preview'){Open-RooIndustriesReport $PreviewPath}
-Resolve-RooIndustriesCallerPaths @('SessionRoot','PreviewPath','OperationsRoot','GamePath','ControlsPath','HostDirectory','DotNetPath','AppPath')
+Resolve-RooIndustriesCallerPaths @('SessionRoot','PreviewPath','OperationsRoot','GamePath','ControlsPath','HostDirectory','AppPath')
+Resolve-RooIndustriesCallerPaths @('DotNetPath') -Command
 $dotNetOverride=$DotNetPath
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
@@ -16,7 +17,7 @@ if(-not(Test-Path -LiteralPath $hostDll)){throw 'Build-OptimizerHost.ps1 must bu
 $hostArgs=@($hostDll)
 if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path $HostDirectory 'hostpolicy.dll'))){$DotNetPath=Join-Path $HostDirectory 'Optimizer.Host.exe';$hostArgs=@()}
 if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $HostDirectory}
-$DotNetPath=(Resolve-RooIndustriesPath $DotNetPath)
+$DotNetPath=Resolve-RooIndustriesCommandPath $DotNetPath
 if($Action -notin @('Preview','Status') -and -not $ConfirmApply){throw 'Review the protected-session operation before using -ConfirmApply.'}
 function Test-Restored($Worker){return $Worker -and $Worker.restored -eq $true}
 # A worker removes its own task after a start that ended, so a task that is already gone counts as removed.

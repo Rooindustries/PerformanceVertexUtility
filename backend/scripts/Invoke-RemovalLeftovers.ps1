@@ -16,7 +16,7 @@ $scratch=$null
 $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('QueueJournalPath','ReviewPath','FixtureDataRoot')
-    $outputSafe=$OutputPath -and (Get-RooIndustriesPathKey $RooIndustriesReport.full) -notin @(@($QueueJournalPath,$ReviewPath)|Where-Object {$_}|ForEach-Object {Get-RooIndustriesPathKey $_})
+    $outputSafe=$OutputPath -and -not (Test-RooIndustriesSamePath $RooIndustriesReport.full @($QueueJournalPath,$ReviewPath))
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$RooIndustriesReport.full)
     $fixtureStorage=$FixtureDataRoot -or $FixtureMarkerKey -or $FixtureUninstallKey
     if($fixtureStorage -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}

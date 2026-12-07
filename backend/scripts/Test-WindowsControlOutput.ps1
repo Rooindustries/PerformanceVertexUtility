@@ -214,3 +214,8 @@ if($null -ne $part.error -or $part.address.target -cne $captured.target -or $key
  throw ('A captured adapter that is gone must leave the others readable under the same identity: '+($part|ConvertTo-Json -Compress))
 }
 Write-Host 'PASS a captured adapter that is gone leaves the others readable under the same identity'
+$request=@{action='restore-points'}
+$providers='function Get-CimInstance {}'
+$points=([string](Run-Helper $source)).Trim()
+if($points -cne '[]'){throw ('A PC with no restore points must list none: '+$points)}
+Write-Host 'PASS a PC with no restore points lists none'

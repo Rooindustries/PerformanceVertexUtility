@@ -21,6 +21,7 @@ $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
+    if ($JournalPath) { Assert-RooIndustriesReportNotControl @(($JournalPath+'.lock')) }
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
     if ($Action -eq 'Status') {

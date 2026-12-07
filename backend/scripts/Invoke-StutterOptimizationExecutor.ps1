@@ -74,6 +74,7 @@ function Add-StutterMockStep {
 }
 
 try {
+    if ($RollbackManifestPath) { $RollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath; Assert-RooIndustriesReportNotControl @($RollbackManifestPath) }
     $mockMode = ($ExecutorMode -eq 'Mock')
     $fixtureMode = ($ExecutorMode -eq 'Fixture')
     $realMode = ($ExecutorMode -eq 'Real')

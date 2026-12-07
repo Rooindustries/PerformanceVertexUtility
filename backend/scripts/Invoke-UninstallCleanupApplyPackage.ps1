@@ -39,12 +39,12 @@ function Test-ApplyPackageTargetAllowlist {
     $allowed = @{}
     foreach ($target in @(Get-RooIndustriesUninstallArray $Allowlist)) {
         if ([string]::IsNullOrWhiteSpace([string]$target)) { continue }
-        $allowed[[System.IO.Path]::GetFullPath([string]$target).ToLowerInvariant()] = $true
+        $allowed[(Resolve-RooIndustriesPath ([string]$target)).ToLowerInvariant()] = $true
     }
     foreach ($item in @($Items)) {
         $target = [string](Get-RooIndustriesUninstallPropertyValue $item 'target' '')
         if ([string]::IsNullOrWhiteSpace($target)) { return $false }
-        $full = [System.IO.Path]::GetFullPath($target).ToLowerInvariant()
+        $full = (Resolve-RooIndustriesPath $target).ToLowerInvariant()
         if (-not $allowed.ContainsKey($full)) { return $false }
     }
     return $true
@@ -76,7 +76,7 @@ function Copy-ApplyPackageBackup {
         [string]$BackupRoot
     )
     $itemId = [string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' '')
-    $source = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
+    $source = Resolve-RooIndustriesPath ([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
     $type = [string](Get-RooIndustriesUninstallPropertyValue $Item 'type' '')
     $destination = Join-Path $BackupRoot ([guid]::NewGuid().ToString('N'))
     Ensure-RooIndustriesUninstallDirectory (Split-Path $destination -Parent)
@@ -115,7 +115,7 @@ function Copy-ApplyPackageBackup {
 
 function Remove-ApplyPackageTarget {
     param([object]$Item)
-    $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
+    $target = Resolve-RooIndustriesPath ([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
     Assert-RooIndustriesCleanupExclusions @($target) -DataRoot $DataRoot
     if (Test-Path -LiteralPath $target) {
         Remove-Item -LiteralPath $target -Recurse -Force
@@ -192,6 +192,8 @@ try {
         Join-Path $(if ($DataRoot) { $DataRoot } else { Get-RooIndustriesLocalDataRoot -Protected }) ('cleanup-backups\' + [guid]::NewGuid().ToString('N'))
     } else { (Resolve-RooIndustriesPath $BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { (Resolve-RooIndustriesPath $RollbackManifestPath) }
+    $claimPath = if ($ConfirmApply -and $hasOfficialCommand) { Get-RooIndustriesBulkClaimPath ([pscustomobject]@{ appId = $appId }) $claimRoot }
+    Assert-RooIndustriesReportNotControl @($resolvedRollbackManifestPath, ($resolvedRollbackManifestPath + '.lock'), $claimPath, $(if ($claimPath) { $claimPath + '.lock' }))
     $replayingSavedRun = $false
     if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
         try {
@@ -205,7 +207,7 @@ try {
     $targets = @()
     foreach ($item in $fileFolderItems) {
         $id = [string](Get-RooIndustriesUninstallPropertyValue $item 'itemId' '')
-        $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $item 'target' ''))
+        $target = Resolve-RooIndustriesPath ([string](Get-RooIndustriesUninstallPropertyValue $item 'target' ''))
         if ([string]::IsNullOrWhiteSpace($id) -or $ids.ContainsKey($id)) { $safeTargets = $false }
         $ids[$id] = $true
         if ($target.TrimEnd('\','/') -eq [System.IO.Path]::GetPathRoot($target).TrimEnd('\','/')) { $safeTargets = $false }
@@ -277,7 +279,6 @@ try {
             $journal.status = 'prepared'
             Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
             if ($hasOfficialCommand) {
-                $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{ appId = $appId }) $claimRoot
                 try { $claimLease = Lock-RooIndustriesOperation $claimPath } catch [IO.IOException] { throw 'Another removal of this app is running right now. Let it finish, then try again.' }
                 try {
                     if (Test-Path -LiteralPath $claimPath) {

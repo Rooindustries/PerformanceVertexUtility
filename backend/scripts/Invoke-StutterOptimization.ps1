@@ -55,6 +55,7 @@ try {
     } else {
         (Resolve-RooIndustriesPath $BackupRoot)
     }
+    if ($resolvedBackupRoot) { Assert-RooIndustriesReportNotControl @((Join-Path $resolvedBackupRoot 'shader-cache-rollback-manifest.json')) }
     $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
     if ($AllowDisposableFixtureApply) {
         $rootIsFixture = Test-RooIndustriesFixturePath $resolvedRoot -Recurse

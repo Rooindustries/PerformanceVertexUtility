@@ -7,20 +7,31 @@
 )
 $env:PSModulePath=$PSHOME+'\Modules'
 $ErrorActionPreference='Stop'
+$full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 foreach($name in @('AppRoot','StatePath','LogPath')){
     $value=Get-Variable $name -ValueOnly
     if([string]::IsNullOrWhiteSpace($value)){continue}
-    $provider=$null;$drive=$null
-    $full=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value,[ref]$provider,[ref]$drive)
-    if($provider.Name -ne 'FileSystem'){throw ('The path must be a file system path: '+$value)}
-    Set-Variable $name ([IO.Path]::GetFullPath($full))
+    if($full){
+        $provider=$null;$drive=$null
+        $path=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value,[ref]$provider,[ref]$drive)
+        if($provider.Name -ne 'FileSystem'){throw ('The path must be a file system path: '+$value)}
+        Set-Variable $name ([IO.Path]::GetFullPath($path))
+        continue
+    }
+    $at=$value;$rest=@()
+    while($at -and -not (Test-Path -LiteralPath $at)){$rest=@(Split-Path $at -Leaf)+$rest;$at=Split-Path $at -Parent}
+    if(-not $at){if(Split-Path $value -IsAbsolute){throw ('The path could not be found: '+$value)};$at='.'}
+    $item=Resolve-Path -LiteralPath $at
+    if($item.Provider.Name -ne 'FileSystem'){throw ('The path must be a file system path: '+$value)}
+    $path=$item.ProviderPath
+    foreach($part in $rest){$path=Join-Path $path $part}
+    Set-Variable $name $path
 }
 $ProgressPreference='SilentlyContinue'
 $system=Split-Path (Split-Path $PSHOME -Parent) -Parent
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $schtasks=Join-Path $system 'schtasks.exe'
 $powershell=Join-Path $PSHOME 'powershell.exe'
-$full=$ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
 $localAppData=''

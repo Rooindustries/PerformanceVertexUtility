@@ -42,12 +42,12 @@ function Test-ExactTargetAllowlist {
     $allowed = @{}
     foreach ($target in @(Get-RooIndustriesUninstallArray $Allowlist)) {
         if ([string]::IsNullOrWhiteSpace([string]$target)) { continue }
-        $allowed[[System.IO.Path]::GetFullPath([string]$target).ToLowerInvariant()] = $true
+        $allowed[(Resolve-RooIndustriesPath ([string]$target)).ToLowerInvariant()] = $true
     }
     foreach ($item in @($Items)) {
         $target = [string](Get-RooIndustriesUninstallPropertyValue $item 'target' '')
         if ([string]::IsNullOrWhiteSpace($target)) { return $false }
-        $full = [System.IO.Path]::GetFullPath($target).ToLowerInvariant()
+        $full = (Resolve-RooIndustriesPath $target).ToLowerInvariant()
         if (-not $allowed.ContainsKey($full)) { return $false }
     }
     return $true
@@ -79,6 +79,7 @@ function Test-RunnerPathInsideTemp {
 
 try {
     Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','CancellationSignalPath','ExactTargetAllowlist','RollbackManifestPath')
+    Assert-RooIndustriesReportNotControl @($RollbackManifestPath, $CancellationSignalPath)
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')

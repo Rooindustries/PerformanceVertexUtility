@@ -3,13 +3,7 @@
 $script:RooIndustriesReport = $null
 function Assert-RooIndustriesDistinctOperationPaths {
     param([string[]]$Paths)
-    $seen=@{}
-    foreach($path in $Paths){
-        if([string]::IsNullOrWhiteSpace($path)){continue}
-        $full=Get-RooIndustriesPathKey $path
-        if($seen.ContainsKey($full)){throw 'Reviewed inputs, output files and journals must use separate paths.'}
-        $seen[$full]=$true
-    }
+    if(-not (Test-RooIndustriesDistinctPaths $Paths)){throw 'Reviewed inputs, output files and journals must use separate paths.'}
 }
 
 function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
@@ -21,24 +15,50 @@ function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
     return [IO.Path]::GetFullPath($full)
 }
 
-function Resolve-RooIndustriesCallerPaths([string[]]$Names) {
+function Resolve-RooIndustriesCallerPaths([string[]]$Names, [switch]$Command) {
     foreach ($name in $Names) {
         $variable = Get-Variable -Name $name -Scope 1
-        if ($variable.Value -is [array]) { $variable.Value = [string[]]@($variable.Value | ForEach-Object { Resolve-RooIndustriesPath $_ }) }
-        elseif (-not [string]::IsNullOrWhiteSpace($variable.Value)) { $variable.Value = Resolve-RooIndustriesPath $variable.Value }
+        if ($variable.Value -is [array]) { $variable.Value = [string[]]@($variable.Value | ForEach-Object { if ([string]::IsNullOrWhiteSpace($_)) { $_ } else { Resolve-RooIndustriesPath $_ } }) }
+        elseif ([string]::IsNullOrWhiteSpace($variable.Value) -or ($Command -and $variable.Value -notmatch '[\\/:]')) { continue }
+        else { $variable.Value = Resolve-RooIndustriesPath $variable.Value }
     }
 }
 
-function Get-RooIndustriesPathKey([string]$Path) {
+function Resolve-RooIndustriesCommandPath([string]$Path) {
+    if ($Path -match '[\\/:]') { return Resolve-RooIndustriesPath $Path }
+    return @(Get-Command -Name $Path -CommandType Application -ErrorAction Stop)[0].Source
+}
+
+function Get-RooIndustriesPathKeys([string]$Path) {
     $full = Resolve-RooIndustriesPath $Path
     Add-RooIndustriesTemporaryFileType
     $tail = ''
     for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) {
         $identity = [RooIndustriesTemporaryFile]::Identity($at)
-        if ($identity) { return $identity + $tail.ToUpperInvariant() }
+        if ($identity) { $identity + $tail.ToUpperInvariant() }
         $tail = '\' + [IO.Path]::GetFileName($at) + $tail
     }
-    return $full.ToUpperInvariant()
+    $full.ToUpperInvariant()
+}
+
+function Test-RooIndustriesDistinctPaths([string[]]$Paths) {
+    $seen = @()
+    foreach ($path in $Paths) {
+        if ([string]::IsNullOrWhiteSpace($path)) { continue }
+        $keys = @(Get-RooIndustriesPathKeys $path)
+        if (@($keys | Where-Object { $seen -ccontains $_ }).Count) { return $false }
+        $seen += $keys
+    }
+    return $true
+}
+
+function Test-RooIndustriesSamePath([string]$Path, [string[]]$Others) {
+    $keys = @(Get-RooIndustriesPathKeys $Path)
+    foreach ($other in $Others) {
+        if ([string]::IsNullOrWhiteSpace($other)) { continue }
+        if (@(Get-RooIndustriesPathKeys $other | Where-Object { $keys -ccontains $_ }).Count) { return $true }
+    }
+    return $false
 }
 
 function Get-RooIndustriesQueueControls([string]$JournalPath) {
@@ -66,18 +86,24 @@ function Exit-RooIndustriesReport([string]$Message, [object]$Report = $null, [st
 }
 
 function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protected = $null) {
-    if ([string]::IsNullOrWhiteSpace($Path)) { $script:RooIndustriesReport = $null; return }
+    if ([string]::IsNullOrWhiteSpace($Path)) { $script:RooIndustriesReport = [pscustomobject]@{ path = ''; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }; return }
     $report = $script:RooIndustriesReport
     if ($null -eq $report -or $report.path -cne $Path) {
         $report = [pscustomobject]@{ path = $Path; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }
         try {
             $report.full = Resolve-RooIndustriesPath $Path
-            if ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+            if ($Protected -and (Test-RooIndustriesSamePath $Path $Protected.paths)) { $report.code = $Protected.code; $report.refusal = $Protected.message }
             elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
         } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }
         $script:RooIndustriesReport = $report
     }
     if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal $null $report.code }
+}
+
+function Assert-RooIndustriesReportNotControl([string[]]$Paths) {
+    $report = $script:RooIndustriesReport
+    if ($null -eq $report -or -not $report.full) { return }
+    if (Test-RooIndustriesSamePath $report.full $Paths) { Exit-RooIndustriesReport ('This run keeps track of its work in the file at the report path, so it stopped before changing anything: ' + $report.full) }
 }
 
 function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 32) {
