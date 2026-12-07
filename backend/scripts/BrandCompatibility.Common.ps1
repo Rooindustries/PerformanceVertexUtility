@@ -252,10 +252,11 @@ function New-RooIndustriesElevatedTaskAction {
 }
 
 function Get-RooIndustriesDevelopmentDotNet {
-    param([Parameter(Mandatory=$true)][string]$HostDirectory)
+    param([Parameter(Mandatory=$true)][string]$HostDirectory,[string]$Preferred)
     $options=$null
     try {$options=(Get-Content -LiteralPath (Join-Path $HostDirectory 'Optimizer.Host.runtimeconfig.json') -Raw -ErrorAction Stop|ConvertFrom-Json).runtimeOptions} catch {}
     if(-not $options -or (-not $options.framework -and -not $options.frameworks)){throw 'App files are missing or damaged. Install the app again.'}
+    if($Preferred){return $Preferred}
     $candidate=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
     if(Test-Path -LiteralPath $candidate){return $candidate}
     return (Get-Command dotnet.exe -ErrorAction Stop).Source

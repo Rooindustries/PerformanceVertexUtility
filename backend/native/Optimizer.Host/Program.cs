@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using RooIndustries.Optimizer;
 
@@ -246,7 +247,20 @@ try
             data = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).Summary();
             break;
         case "governor-log":
-            GovernorLog.Write(Require(request.PolicyRoot, "policy root"), GovernorLog.Parse(Require(request.Message, "message")) ?? throw new InvalidDataException("The governor log line is not a governor record."));
+            var governorLine = Require(request.Message, "message");
+            var governorRecord = GovernorLog.Parse(governorLine) ?? throw new InvalidDataException("The governor log line is not a governor record.");
+            var governorStamp = DateTime.ParseExact(governorLine[..28], "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal);
+#if GOVERNOR_TEST_HOOKS
+            var handoffRequest = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "handoff.request");
+            var handoff = File.Exists(handoffRequest) ? File.ReadAllText(handoffRequest) : "";
+            if (handoff.Length > 0) File.Delete(handoffRequest);
+            if (handoff == "hang-before") Thread.Sleep(Timeout.Infinite);
+#endif
+            if (!GovernorLog.Write(Require(request.PolicyRoot, "policy root"), governorRecord, governorStamp)) throw new IOException("The governor log line was not saved.");
+#if GOVERNOR_TEST_HOOKS
+            if (handoff == "hang-after") Thread.Sleep(Timeout.Infinite);
+            if (handoff == "exit-after") Environment.Exit(0);
+#endif
             data = new { };
             break;
 #if GOVERNOR_TEST_HOOKS

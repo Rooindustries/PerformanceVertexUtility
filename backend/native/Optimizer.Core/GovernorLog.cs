@@ -34,12 +34,12 @@ public enum GovernorReason
 
 public sealed record GovernorFailure(GovernorException Exception, int HResult, int? Win32Error = null, GovernorReason? Reason = null)
 {
-    public static GovernorFailure Of(Exception error)
+    public static GovernorFailure Of(Exception error, bool inner = true)
     {
         GovernorReason? reason = null;
         for (var tagged = error; tagged is not null && reason is null; tagged = tagged.InnerException) reason = tagged.Data[nameof(GovernorReason)] as GovernorReason?;
-        for (var inner = error.InnerException; inner is not null; inner = inner.InnerException)
-            if (inner is IOException or UnauthorizedAccessException or Win32Exception) error = inner;
+        for (var cause = inner ? error.InnerException : null; cause is not null; cause = cause.InnerException)
+            if (cause is IOException or UnauthorizedAccessException or Win32Exception) error = cause;
         int? win32 = error is Win32Exception native ? native.NativeErrorCode : (error.HResult >> 16 & 0xFFFF) == 0x8007 ? error.HResult & 0xFFFF : null;
         var type = error.GetType();
         while (!Enum.IsDefined(typeof(GovernorException), type.Name) && type.BaseType is { } parent) type = parent;
@@ -132,9 +132,15 @@ public sealed record GovernorSessionConflict(string RuleId, string[] Controls, G
         && Controls.Distinct().Count() == Controls.Length && Failure is null or { Valid: true };
 }
 
-public sealed record GovernorSessionStopped(string Task, GovernorFailure Failure) : GovernorRecord
+public sealed record GovernorSessionStopped(string Task, string Type, GovernorFailure Failure) : GovernorRecord
 {
-    internal override bool Valid => ProtectedSessions.IsStartTaskName(Task) && Failure is { Valid: true };
+    internal override bool Valid => ProtectedSessions.IsStartTaskName(Task) && Type is { Length: > 0 and <= 128 } && Type.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '`')
+        && Failure is { Valid: true };
+}
+
+public sealed record GovernorLogHandoffFailed(int? ExitCode = null, GovernorFailure? Failure = null) : GovernorRecord
+{
+    internal override bool Valid => ExitCode is null ? Failure is { Valid: true } : Failure is null;
 }
 
 public static class GovernorLog
@@ -167,6 +173,7 @@ public static class GovernorLog
         [typeof(GovernorReloadFailed)] = "The governor stopped because its saved state could not be reloaded",
         [typeof(GovernorSessionConflict)] = "Refused a rule change because a game session controls the same settings",
         [typeof(GovernorSessionStopped)] = "A game session worker stopped without saving its reason in the session folder",
+        [typeof(GovernorLogHandoffFailed)] = "The app's log writer did not save a record from a script, so the script saved it",
     };
 
     public static T WithReason<T>(this T error, GovernorReason reason) where T : Exception
@@ -214,28 +221,28 @@ public static class GovernorLog
         return (kept.ToString(), leftOut);
     }
 
-    public static void Write(string policyRoot, GovernorRecord record)
+    public static bool Write(string policyRoot, GovernorRecord record, DateTime? utc = null)
     {
         try
         {
-            if (!Directory.Exists(policyRoot)) return;
+            if (!Directory.Exists(policyRoot)) return false;
             var folder = Path.Combine(policyRoot, "logs");
             var path = Path.Combine(folder, "governor.log");
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
             using var parent = NativeFiles.PinDirectory(policyRoot);
-            if (!PolicyRootSecurity.AdministratorOnlyEntry(parent, policyRoot, true)) return;
+            if (!PolicyRootSecurity.AdministratorOnlyEntry(parent, policyRoot, true)) return false;
             Directory.CreateDirectory(folder);
             using var pinned = NativeFiles.PinDirectory(folder);
-            if (!PolicyRootSecurity.AdministratorOnlyEntry(pinned, folder, true)) return;
+            if (!PolicyRootSecurity.AdministratorOnlyEntry(pinned, folder, true)) return false;
             for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
             {
                 try
                 {
                     using var log = Open(path);
-                    if (log is null) return;
-                    if (log.Length > Limit && Rotated(path)) continue;
+                    if (log is null) return false;
+                    if (log.Length > Limit) Rotate(log, path);
                     var lead = "";
                     if (log.Length > 0)
                     {
@@ -243,8 +250,9 @@ public static class GovernorLog
                         if (log.ReadByte() != '\n') lead = Environment.NewLine;
                     }
                     log.Position = log.Length;
-                    log.Write(Encoding.UTF8.GetBytes(lead + Line(record, DateTime.UtcNow) + Environment.NewLine));
-                    return;
+                    log.Write(Encoding.UTF8.GetBytes(lead + Line(record, utc ?? DateTime.UtcNow) + Environment.NewLine));
+                    log.Flush(true);
+                    return true;
                 }
                 catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait)
                 {
@@ -256,6 +264,7 @@ public static class GovernorLog
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        return false;
     }
 
     private static FileStream? Open(string path)
@@ -270,26 +279,37 @@ public static class GovernorLog
         return null;
     }
 
-    private static bool Rotated(string path)
+    private static void Rotate(FileStream log, string path)
     {
 #if GOVERNOR_TEST_HOOKS
-        var pause = Path.Combine(Path.GetDirectoryName(path)!, "rotate-pause.request");
+        var folder = Path.GetDirectoryName(path)!;
+        var pause = Path.Combine(folder, "rotate-pause.request");
         if (File.Exists(pause) && int.TryParse(File.ReadAllText(pause), out var held) && held > 0)
         {
             File.Delete(pause);
-            Thread.Sleep(Math.Min(held, 60000));
+            for (var waited = Stopwatch.StartNew(); waited.ElapsedMilliseconds < Math.Min(held, 60000) && !File.Exists(Path.Combine(folder, "write-busy.signal")); Thread.Sleep(10)) { }
         }
 #endif
         try
         {
-            if (NativeFiles.Probe(path + ".1") != NativeFiles.Presence.Missing)
+            using var archive = NativeFiles.OpenArchive(path + ".1");
+            if (NativeFiles.Info(archive).Links != 1 || !PolicyRootSecurity.AdministratorOnlyEntry(archive, path + ".1", false)) return;
+#if GOVERNOR_TEST_HOOKS
+            var checkedPause = Path.Combine(folder, "rotate-checked.request");
+            if (File.Exists(checkedPause) && int.TryParse(File.ReadAllText(checkedPause), out var checkedHeld) && checkedHeld > 0)
             {
-                using var archive = NativeFiles.OpenFile(path + ".1");
-                if (NativeFiles.Info(archive).Links != 1 || !PolicyRootSecurity.AdministratorOnlyEntry(archive, path + ".1", false)) return false;
+                File.Delete(checkedPause);
+                File.WriteAllText(Path.Combine(folder, "rotate-checked.signal"), "");
+                Thread.Sleep(Math.Min(checkedHeld, 60000));
             }
-            File.Move(path, path + ".1", true);
-            return true;
+#endif
+            using var copy = new FileStream(archive, FileAccess.ReadWrite);
+            copy.SetLength(0);
+            log.Position = 0;
+            log.CopyTo(copy);
+            copy.Flush(true);
+            log.SetLength(0);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }

@@ -46,19 +46,196 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
     $Failures[($failure|ConvertTo-Json -Compress)]=$failure
 }
 
+$script:RooIndustriesGovernorLogFile=@'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesGovernorLogFile
+{
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, uint[] information);
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint length, uint flags);
+    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetLongPathName(string path, StringBuilder longPath, uint length);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[] descriptor, uint length, out uint needed);
+
+    const uint Pin = 0x1 | 0x80 | 0x20000 | 0x100000, Append = Pin | 0x2 | 0x4, Archive = Pin | 0x2, FolderFlags = 0x02200000, FileFlags = 0x00200000;
+    const int WriteRights = 0xD0156 | 0x10000000 | 0x40000000;
+    static readonly string[] TrustedSids = { "S-1-5-32-544", "S-1-5-18", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" };
+
+    public static bool Write(string root, string line, string note)
+    {
+        try
+        {
+            if (!Directory.Exists(root)) return false;
+            var folder = Path.Combine(root, "logs");
+            var path = Path.Combine(folder, "governor.log");
+            using (var parent = Open(root, Pin, 3, FolderFlags, 3))
+            {
+                if (!Safe(parent, root, true)) return false;
+                Directory.CreateDirectory(folder);
+                using (var pinned = Open(folder, Pin, 3, FolderFlags, 3))
+                {
+                    if (!Safe(pinned, folder, true)) return false;
+                    for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
+                    {
+                        try { return Add(path, line, note); }
+                        catch (IOException error)
+                        {
+                            if (error.HResult != unchecked((int)0x80070020) && error.HResult != unchecked((int)0x80070021) || clock.Elapsed.TotalSeconds >= 2) return false;
+                        }
+                    }
+                }
+            }
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    static bool Add(string path, string line, string note)
+    {
+        using (var log = new FileStream(Open(path, Append, 5, FileFlags, 4), FileAccess.ReadWrite))
+        {
+            if (!Safe(log.SafeFileHandle, path, false)) return false;
+            if (log.Length > 256 * 1024) Rotate(log, path);
+            var text = Saved(path + ".1", null, line) || Saved(null, log, line) ? "" : line + "\r\n";
+            var lead = "";
+            if (log.Length > 0)
+            {
+                log.Position = log.Length - 1;
+                if (log.ReadByte() != '\n') lead = "\r\n";
+            }
+            var bytes = new UTF8Encoding(false).GetBytes(lead + text + note + "\r\n");
+            log.Position = log.Length;
+            log.Write(bytes, 0, bytes.Length);
+            log.Flush(true);
+            return true;
+        }
+    }
+
+    static bool Saved(string archive, FileStream log, string line)
+    {
+        try
+        {
+            if (archive != null && !File.Exists(archive)) return false;
+            var stream = log ?? new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            stream.Position = 0;
+            var bytes = new byte[stream.Length];
+            for (var read = 0; read < bytes.Length; ) { var count = stream.Read(bytes, read, bytes.Length - read); if (count == 0) break; read += count; }
+            if (log == null) stream.Dispose();
+            return Encoding.UTF8.GetString(bytes).Contains(line + "\r\n");
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    static void Rotate(FileStream log, string path)
+    {
+        try
+        {
+            using (var copy = new FileStream(Open(path + ".1", Archive, 0, FileFlags, 4), FileAccess.ReadWrite))
+            {
+                if (!Safe(copy.SafeFileHandle, path + ".1", false)) return;
+                copy.SetLength(0);
+                log.Position = 0;
+                log.CopyTo(copy);
+                copy.Flush(true);
+                log.SetLength(0);
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    static SafeFileHandle Open(string path, uint access, uint share, uint flags, uint disposition)
+    {
+        var handle = CreateFile(path, access, share, IntPtr.Zero, disposition, flags, IntPtr.Zero);
+        if (!handle.IsInvalid) return handle;
+        var code = Marshal.GetLastWin32Error();
+        handle.Dispose();
+        throw new IOException("The governor log could not be opened.", unchecked((int)0x80070000) | code);
+    }
+
+    static bool Safe(SafeFileHandle handle, string path, bool directory)
+    {
+        var info = new uint[13];
+        if (!GetFileInformationByHandle(handle, info) || (info[0] & 0x400) != 0 || ((info[0] & 0x10) != 0) != directory || !directory && info[10] != 1) return false;
+        var final = new StringBuilder(1024);
+        var named = new StringBuilder(1024);
+        var finalLength = GetFinalPathNameByHandle(handle, final, 1024, 0);
+        var namedLength = GetLongPathName(path, named, 1024);
+        var opened = final.ToString();
+        if (opened.StartsWith(@"\\?\", StringComparison.Ordinal) && !opened.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) opened = opened.Substring(4);
+        var expected = namedLength == 0 || namedLength >= 1024 ? path : named.ToString();
+        if (finalLength == 0 || finalLength >= 1024 || !string.Equals(opened.TrimEnd('\\'), expected.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return false;
+        uint needed;
+        GetKernelObjectSecurity(handle, 7, null, 0, out needed);
+        if (needed == 0 || needed > 1 << 20) return false;
+        var descriptor = new byte[needed];
+        if (!GetKernelObjectSecurity(handle, 7, descriptor, needed, out needed)) return false;
+        FileSystemSecurity security = directory ? (FileSystemSecurity)new DirectorySecurity() : new FileSecurity();
+        security.SetSecurityDescriptorBinaryForm(descriptor);
+        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return false;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow || Trusted(rule.IdentityReference)) continue;
+            if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0 && rule.IdentityReference.Value == "S-1-3-0") continue;
+            if (((int)rule.FileSystemRights & WriteRights) != 0) return false;
+        }
+        return true;
+    }
+
+    static bool Trusted(IdentityReference owner)
+    {
+        return owner != null && Array.IndexOf(TrustedSids, owner.Value) >= 0;
+    }
+}
+'@
+
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
+    $line=[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)
+    $failed=[ordered]@{}
     try {
         $repo=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
         $hostDirectory=Join-Path $repo 'backend\bin\optimizer'
-        $command=Join-Path $hostDirectory 'Optimizer.Host.exe';$hostArgs=@()
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $hostDirectory 'Optimizer.Host.exe'),'governor-log -')
         if(-not (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll'))){
-            $command=if($env:ROO_INDUSTRIES_DOTNET_EXE){$env:ROO_INDUSTRIES_DOTNET_EXE}else{Get-RooIndustriesDevelopmentDotNet $hostDirectory}
-            $hostArgs=@(Join-Path $hostDirectory 'Optimizer.Host.dll')
+            $start.FileName=Get-RooIndustriesDevelopmentDotNet $hostDirectory $env:ROO_INDUSTRIES_DOTNET_EXE
+            $start.Arguments='"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" governor-log -'
         }
-        $OutputEncoding=[Text.UTF8Encoding]::new($false)
-        (@{schemaVersion=1;repoRoot=$repo;policyRoot=$root;message=[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)}|ConvertTo-Json -Compress)|& $command @hostArgs 'governor-log' '-'|Out-Null
-    } catch {Write-Verbose $_.Exception.Message}
+        $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true
+        $process=[Diagnostics.Process]::Start($start)
+        try {
+            $output=$process.StandardOutput.ReadToEndAsync()
+            try {
+                $bytes=[Text.UTF8Encoding]::new($false).GetBytes((@{schemaVersion=1;repoRoot=$repo;policyRoot=$root;message=$line}|ConvertTo-Json -Compress))
+                $process.StandardInput.BaseStream.Write($bytes,0,$bytes.Length);$process.StandardInput.Close()
+            } catch {}
+            if(-not $process.WaitForExit(10000)){
+                try {$process.Kill()} catch {}
+                [void]$process.WaitForExit(5000)
+                $failed.failure=ConvertTo-RooIndustriesGovernorFailure ([TimeoutException]::new())
+            } else {
+                $confirmed=$false
+                try {$confirmed=$process.ExitCode -eq 0 -and $output.Wait(5000) -and ($output.Result|ConvertFrom-Json).status -ceq 'completed'} catch {}
+                if($confirmed){return $true}
+                $failed.exitCode=$process.ExitCode
+            }
+        } finally {$process.Dispose()}
+    } catch {$failed.failure=ConvertTo-RooIndustriesGovernorFailure $_.Exception}
+    if(-not ('RooIndustriesGovernorLogFile' -as [type])){Add-Type -TypeDefinition $script:RooIndustriesGovernorLogFile}
+    return [RooIndustriesGovernorLogFile]::Write($root,$line,[DateTime]::UtcNow.ToString('o')+" The app's log writer did not save a record from a script, so the script saved it: "+($failed|ConvertTo-Json -Compress -Depth 4))
 }
 
 function Read-RooIndustriesGovernorJson {
@@ -293,7 +470,6 @@ function Get-RooIndustriesGovernorOwnership {
         $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::UtcNow
         $sinceLog=([DateTime]::UtcNow-$script:RooIndustriesGovernorOwnershipLoggedAtUtc).TotalSeconds
         if($sinceLog -lt 0 -or $sinceLog -ge 60){
-            $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::UtcNow
             $record=[ordered]@{attempts=$attempts;elapsedMs=$clock.ElapsedMilliseconds}
             if($failure){$record.folder=ConvertTo-RooIndustriesGovernorFailure $folderError}
             if($hostFailure){$record.hostState=ConvertTo-RooIndustriesGovernorFailure $hostError}
@@ -301,13 +477,12 @@ function Get-RooIndustriesGovernorOwnership {
             $record.previewFailures=@($unknownFailures.Values)
             $record.ruleFiles=$unreadable
             $record.ruleFileFailures=@($unreadableFailures.Values)
-            Write-RooIndustriesGovernorOwnershipLog 'Could not read the saved rules' $record}
+            if(Write-RooIndustriesGovernorOwnershipLog 'Could not read the saved rules' $record){$script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::UtcNow}}
     }
     if($damaged -gt 0){
         $sinceDamaged=([DateTime]::UtcNow-$script:RooIndustriesGovernorDamagedLoggedAtUtc).TotalSeconds
         if($sinceDamaged -lt 0 -or $sinceDamaged -ge 60){
-            $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow
-            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})}
+            if(Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})){$script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow}}
     }
     if($failed){return $ownership}
     $script:RooIndustriesGovernorOwnership=$ownership
