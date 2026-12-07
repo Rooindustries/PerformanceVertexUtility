@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Start','Status','Affinity','Stop','Recover','RemoveAll','WatchAtSignIn','StopWatchAtSignIn')][string]$Action,
     [string]$SessionRoot='', [string]$PreviewPath='', [string]$ReviewHash='', [string]$OperationsRoot='',
     [int]$LauncherProcessId=0, [string]$GamePath='', [string]$ControlsPath='', [string]$AffinityMask='',
-    [string]$HostDirectory='', [string]$DotNetPath='', [string]$AppPath='', [switch]$AcceptLauncherScope, [switch]$AcceptEarlierVersion, [switch]$ConfirmApply
+    [string]$HostDirectory='', [string]$DotNetPath='', [string]$AppPath='', [switch]$ProfilesLockHeld, [switch]$AcceptLauncherScope, [switch]$AcceptEarlierVersion, [switch]$ConfirmApply
 )
 $ErrorActionPreference='Stop'
 $dotNetOverride=$DotNetPath
@@ -28,7 +28,7 @@ function Remove-SessionTask([string]$Name){
         throw $removal
     }
 }
-function Get-TaskToken($Task){if([string]$Task.Actions[0].Arguments -cmatch '\?([0-9a-f]{32})"?\s*$'){return $Matches[1]};return ''}
+function Get-TaskToken($Task){if($Task -and [string]$Task.Actions[0].Arguments -cmatch '\?([0-9a-f]{32})"?\s*$'){return $Matches[1]};return ''}
 function Remove-StartTask([string]$Root,[string]$Token,[switch]$Ended,[switch]$Files,[switch]$Folder,[switch]$Orphan){
     return (Invoke-Core 'protected-session-remove-task' @{sessionRoot=$Root;startToken=$Token;ended=[bool]$Ended;files=[bool]$Files;folder=[bool]$Folder;orphan=[bool]$Orphan}).removed
 }
@@ -77,7 +77,21 @@ function Get-SavedSettingsStart([string]$Root){
     try{$suffix=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($owner+'|'+$Root).ToLowerInvariant())))).Replace('-','').Substring(0,16)}finally{$sha.Dispose()}
     return @{owner=$owner;taskName='Performance Vertex Utility Saved Launch Settings '+$suffix;description='Performance Vertex Utility saved launch settings | '+$owner+' | '+$Root;tokenPath=Join-Path $Root 'saved-settings-start.token'}
 }
-function Get-SavedSettingsToken($Start){if(Test-Path -LiteralPath $Start.tokenPath){return ([IO.File]::ReadAllText($Start.tokenPath)).Trim()};return ''}
+function Get-SavedSettingsTokens($Start){if(Test-Path -LiteralPath $Start.tokenPath){return @(([IO.File]::ReadAllText($Start.tokenPath)) -split '\s+'|Where-Object {$_})};return @()}
+function Test-SavedSettingsTask($Start,$Task){
+    if(-not $Task){return $false}
+    if($token=Get-TaskToken $Task){return @(Get-SavedSettingsTokens $Start) -ccontains $token}
+    return [string]$Task.Actions[0].Arguments -cmatch '\?--saved-settings"?\s*$' -and $Task.Description -ceq $Start.description
+}
+function Invoke-WithProfilesLock([string]$Root,[scriptblock]$Body){
+    if($ProfilesLockHeld){return & $Body}
+    $made=-not(Test-Path -LiteralPath $Root)
+    [IO.Directory]::CreateDirectory($Root)|Out-Null
+    $clock=[Diagnostics.Stopwatch]::StartNew();$profiles=$null
+    while(-not $profiles){try{$profiles=[IO.File]::Open((Join-Path $Root 'launch-profiles.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch [IO.IOException]{if($clock.Elapsed.TotalSeconds -ge 30){throw 'Another copy of the app is busy with saved launch settings.'};Start-Sleep -Milliseconds 100}}
+    try{& $Body}
+    finally{$profiles.Dispose();if($made){try{Remove-Item -LiteralPath (Join-Path $Root 'launch-profiles.lock') -Force -ErrorAction Stop;[IO.Directory]::Delete($Root)}catch{}}}
+}
 # The sign-in task runs the app elevated, so only a program in a folder only administrators can change may run there:
 # no link on the way, owned by SYSTEM, Administrators or TrustedInstaller, and no one else allowed to write, delete or
 # change permissions. Checked up to the drive root, which stays out because it lets users add folders of their own.
@@ -101,28 +115,36 @@ function Get-TaskUserSid([string]$User){
 }
 if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
     if(-not $OperationsRoot){$OperationsRoot=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'}
-    $start=Get-SavedSettingsStart ([IO.Path]::GetFullPath($OperationsRoot).TrimEnd('\','/'))
-    $existing=Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue
-    $token=Get-SavedSettingsToken $start
+    $operations=[IO.Path]::GetFullPath($OperationsRoot).TrimEnd('\','/')
+    $start=Get-SavedSettingsStart $operations
     if($Action -eq 'WatchAtSignIn'){
         if(-not $AppPath){throw 'Provide the app program that starts at sign-in.'}
         $AppPath=[IO.Path]::GetFullPath($AppPath)
         if(-not(Test-Path -LiteralPath $AppPath -PathType Leaf) -or [IO.Path]::GetExtension($AppPath) -ne '.exe'){throw 'App files are missing or damaged. Install the app again.'}
         if($null -ne ($problem=Get-AdminOnlyProblem $AppPath)){throw ('Saved launch settings can''t start this copy of the app at sign-in, because other programs could change it ('+$problem+'). Install the app, then save them from the installed copy.')}
-        if(-not $token){$token=[guid]::NewGuid().ToString('N')}
-        $execute=New-RooIndustriesElevatedTaskAction $AppPath @('--saved-settings',$token) (Split-Path $AppPath -Parent)
+    }
+    Invoke-WithProfilesLock $operations {
+        $existing=Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue
+        $owned=Test-SavedSettingsTask $start $existing
+        if($Action -eq 'StopWatchAtSignIn'){if($owned){Remove-SessionTask $start.taskName};return}
+        $token=Get-TaskToken $existing;$same=$false
         # A matching task stays as it is: this app may be running as that task right now.
-        $same=$existing -and @($existing.Actions).Count -eq 1 -and $existing.Actions[0].Execute -eq $execute.Execute -and $existing.Actions[0].Arguments -ceq $execute.Arguments -and
-            (Get-TaskUserSid $existing.Principal.UserId) -eq $start.owner -and [string]$existing.Principal.RunLevel -eq 'Highest' -and $existing.Description -ceq $start.description -and
-            @($existing.Triggers).Count -eq 1 -and $existing.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and (Get-TaskUserSid $existing.Triggers[0].UserId) -eq $start.owner -and $existing.Settings.Enabled
+        if($owned -and $token){
+            $execute=New-RooIndustriesElevatedTaskAction $AppPath @('--saved-settings',$token) (Split-Path $AppPath -Parent)
+            $same=@($existing.Actions).Count -eq 1 -and $existing.Actions[0].Execute -eq $execute.Execute -and $existing.Actions[0].Arguments -ceq $execute.Arguments -and
+                (Get-TaskUserSid $existing.Principal.UserId) -eq $start.owner -and [string]$existing.Principal.RunLevel -eq 'Highest' -and $existing.Description -ceq $start.description -and
+                @($existing.Triggers).Count -eq 1 -and $existing.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and (Get-TaskUserSid $existing.Triggers[0].UserId) -eq $start.owner -and $existing.Settings.Enabled
+        }
         if(-not $same){
+            $token=[guid]::NewGuid().ToString('N')
+            $execute=New-RooIndustriesElevatedTaskAction $AppPath @('--saved-settings',$token) (Split-Path $AppPath -Parent)
             $principal=New-ScheduledTaskPrincipal -UserId $start.owner -LogonType Interactive -RunLevel Highest
             $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 6
+            [IO.File]::WriteAllText($start.tokenPath,((@(Get-SavedSettingsTokens $start)+$token) -join "`n"))
             Register-ScheduledTask -TaskName $start.taskName -Description $start.description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $start.owner) -Force|Out-Null
-            try{[IO.File]::WriteAllText($start.tokenPath,$token)}catch{Remove-SessionTask $start.taskName;throw}
+            [IO.File]::WriteAllText($start.tokenPath,$token)
         }
-    }
-    elseif($existing -and (Get-TaskToken $existing) -ceq $token){Remove-SessionTask $start.taskName}
+    }|Out-Null
     @{schemaVersion=1;status='completed';data=@{taskName=$start.taskName;registered=[bool](Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue)}}|ConvertTo-Json -Depth 5
     return
 }
@@ -161,14 +183,7 @@ if($Action -eq 'RemoveAll'){
         }
     }
     $start=Get-SavedSettingsStart $OperationsRoot
-    $madeOperations=-not(Test-Path -LiteralPath $OperationsRoot)
-    try{
-        [IO.Directory]::CreateDirectory($OperationsRoot)|Out-Null
-        $clock=[Diagnostics.Stopwatch]::StartNew();$profiles=$null
-        while(-not $profiles){try{$profiles=[IO.File]::Open((Join-Path $OperationsRoot 'launch-profiles.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch [IO.IOException]{if($clock.Elapsed.TotalSeconds -ge 30){throw 'Another copy of the app is busy with saved launch settings.'};Start-Sleep -Milliseconds 100}}
-        try{$existing=Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue;if($existing -and (Get-TaskToken $existing) -ceq (Get-SavedSettingsToken $start)){Remove-SessionTask $start.taskName}}finally{$profiles.Dispose()}
-        if($madeOperations){try{Remove-Item -LiteralPath (Join-Path $OperationsRoot 'launch-profiles.lock') -Force -ErrorAction Stop;[IO.Directory]::Delete($OperationsRoot)}catch{}}
-    }
+    try{Invoke-WithProfilesLock $OperationsRoot {if(Test-SavedSettingsTask $start (Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue)){Remove-SessionTask $start.taskName}}|Out-Null}
     catch{$failed=$true;$results+=@{taskName=$start.taskName;status='failed';error=$_.Exception.Message}}
     $directories=if(Test-Path -LiteralPath $OperationsRoot){@(Get-ChildItem -LiteralPath $OperationsRoot -Directory -Filter 'game-session-*')}else{@()}
     foreach($directory in $directories){
