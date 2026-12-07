@@ -150,7 +150,7 @@ try {
     $auditRows = New-Object System.Collections.Generic.List[object]
     $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
     $eventsPath = if ($resolvedSessionPath) { Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl' }
-    $ownFiles = @((Get-RooIndustriesProcessPolicyAuditPath $auditStateRoot), $resolvedBackupPath, $resolvedSessionPath, $eventsPath)
+    $ownFiles = @($resolvedBackupPath, $resolvedSessionPath) + @(if ($ConfirmApply) { $eventsPath; if ($preview.Count) { Get-RooIndustriesProcessPolicyAuditPath $auditStateRoot } })
     Assert-RooIndustriesReportNotControl $ownFiles
     if ($ConfirmApply) {
         foreach ($entry in @($preview.ToArray())) {

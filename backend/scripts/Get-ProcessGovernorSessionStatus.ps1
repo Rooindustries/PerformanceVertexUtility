@@ -13,6 +13,7 @@ try {
     Resolve-RooIndustriesCallerPaths @('SessionPath','StateRoot')
     $resolvedStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
+    if ($resolvedSessionPath) { Assert-RooIndustriesReportNotControl @($resolvedSessionPath, (Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl')) }
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.governor.sessionStatus'

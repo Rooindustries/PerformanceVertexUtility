@@ -103,6 +103,7 @@ try {
     if ($ConfirmApply) {
         $resolvedGameTuneStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
         $sessionDirectory = Get-RooIndustriesGameTuneSessionDirectory $resolvedGameTuneStateRoot $sessionId
+        Assert-RooIndustriesReportNotControl @() @($sessionDirectory)
         Ensure-RooIndustriesDirectory $sessionDirectory
         $sessionStatePath = Join-Path $sessionDirectory 'session.json'
     }

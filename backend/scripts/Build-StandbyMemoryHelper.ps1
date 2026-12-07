@@ -37,7 +37,7 @@ try {
     }
     $resolvedSource = Resolve-RooIndustriesPath $SourcePath $SourcePath
     $resolvedOutput = if ([string]::IsNullOrWhiteSpace($HelperOutputPath)) { '' } else { (Resolve-RooIndustriesPath $HelperOutputPath) }
-    if ($resolvedOutput) { Assert-RooIndustriesReportNotControl @($resolvedOutput) }
+    if ($Build -and $resolvedOutput) { Assert-RooIndustriesReportNotControl @($resolvedOutput) }
     $buildScriptPath = Resolve-RooIndustriesPath $PSCommandPath $PSCommandPath
     $sourceExists = Test-Path -LiteralPath $resolvedSource -PathType Leaf
     $cscPath = Get-CscCompilerPath

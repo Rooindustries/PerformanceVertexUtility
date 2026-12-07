@@ -129,7 +129,8 @@ try {
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
         $RecoveryJournal = Resolve-RooIndustriesPath $RecoveryJournal
-        Assert-RooIndustriesReportNotControl @($RecoveryJournal, ($RecoveryJournal + '.lock'))
+        $expectedBackupPath = Join-Path ([IO.Path]::GetDirectoryName($RecoveryJournal)) (Join-Path 'process-profile-backups' (Join-Path $RecoveryGeneration 'backup.json'))
+        Assert-RooIndustriesReportNotControl @($RecoveryJournal, ($RecoveryJournal + '.lock'), $expectedBackupPath)
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
         if (-not [IO.File]::Exists($RecoveryJournal)) { throw 'The app already closed this apply. Nothing was changed.' }
         $journal = (Read-RooIndustriesOperationJson $RecoveryJournal).data
@@ -138,10 +139,11 @@ try {
             throw 'This process apply is no longer current. Nothing was changed.'
         }
         $journalBackupPath = [string](Get-RooIndustriesPropertyValue $journal 'path' '')
-        $expectedBackupPath = Join-Path ([IO.Path]::GetDirectoryName($RecoveryJournal)) (Join-Path 'process-profile-backups' (Join-Path $RecoveryGeneration 'backup.json'))
         if ([string]::IsNullOrWhiteSpace($journalBackupPath) -or -not [IO.Path]::IsPathRooted($journalBackupPath) -or -not [string]::Equals([IO.Path]::GetFullPath($journalBackupPath), $expectedBackupPath, [StringComparison]::OrdinalIgnoreCase) -or [IO.File]::Exists($journalBackupPath)) {
             throw 'The apply journal does not name a new backup. Nothing was changed.'
         }
+    } elseif ($ConfirmApply) {
+        Assert-RooIndustriesReportNotControl @() @((Join-Path (Resolve-RooIndustriesPath $StateRoot (Join-Path $PSScriptRoot '..\state')) 'process-profile-backups'))
     }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath

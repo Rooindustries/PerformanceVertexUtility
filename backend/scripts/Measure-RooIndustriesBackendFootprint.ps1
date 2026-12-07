@@ -16,7 +16,7 @@ Open-RooIndustriesReport $OutputPath
 
 try {
     Resolve-RooIndustriesCallerPaths @('PolicyRoot','HostExecutable','ReadyPath','BudgetProfilePath')
-    Assert-RooIndustriesReportNotControl @($ReadyPath)
+    Assert-RooIndustriesReportNotControl @($BudgetProfilePath, $(if ($ProcessId -gt 0) { $ReadyPath }))
     if ($SampleDurationSeconds -lt 1) { $SampleDurationSeconds = 1 }
     if ($SampleDurationSeconds -gt 300) { $SampleDurationSeconds = 300 }
     if ($PollIntervalMilliseconds -lt 250) { $PollIntervalMilliseconds = 250 }

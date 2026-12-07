@@ -79,7 +79,6 @@ function Test-RunnerPathInsideTemp {
 
 try {
     Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','MockUninstallerShimPath','MockDeletionShimPath','AllowedOfficialExecutablePath','OfficialRunnerWorkingDirectory','CancellationSignalPath','ExactTargetAllowlist','RollbackManifestPath')
-    Assert-RooIndustriesReportNotControl @($RollbackManifestPath, $CancellationSignalPath)
     $officialPreview = Resolve-RunnerJsonInput $OfficialPreviewPath 'Official preview'
     $cleanupManifest = Resolve-RunnerJsonInput $CleanupManifestPath 'Cleanup manifest'
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
@@ -90,6 +89,7 @@ try {
     $mockMode = ($ExecutorMode -eq 'Mock')
     $realMode = ($ExecutorMode -eq 'Real')
     $executeRequested = ($ExecutorMode -ne 'Preview')
+    if ($executeRequested) { Assert-RooIndustriesReportNotControl @($RollbackManifestPath, $(if ($realMode) { $CancellationSignalPath })) }
     $mockUninstallerPresent = (-not [string]::IsNullOrWhiteSpace($MockUninstallerShimPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $MockUninstallerShimPath $MockUninstallerShimPath)))
     $mockDeletionPresent = (-not [string]::IsNullOrWhiteSpace($MockDeletionShimPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $MockDeletionShimPath $MockDeletionShimPath)))
     $commandExecutable = if ($command) { Resolve-RooIndustriesUninstallPath ([string](Get-RooIndustriesUninstallPropertyValue $command 'executable' '')) ([string](Get-RooIndustriesUninstallPropertyValue $command 'executable' '')) } else { '' }

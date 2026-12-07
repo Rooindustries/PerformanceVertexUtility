@@ -149,9 +149,8 @@ try {
     } else {
         $BackupRoot
     }
-    if ($resolvedBackupRoot) {
-        $backups = @($items | ForEach-Object { Join-Path $resolvedBackupRoot (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $_ 'itemId' ''))) })
-        Assert-RooIndustriesReportNotControl (@((Join-Path $resolvedBackupRoot 'rollback-manifest.json')) + $backups)
+    if ($ConfirmApply -and $resolvedBackupRoot) {
+        Assert-RooIndustriesReportNotControl @() @($resolvedBackupRoot)
     }
 
     $rootEvidence = [pscustomobject]@{ fixtureRoot = $resolvedFixtureRoot }

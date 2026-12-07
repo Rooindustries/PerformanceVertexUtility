@@ -203,7 +203,7 @@ try {
         }
     }
     $eventsPath = if ($resolvedSessionPath) { Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl' }
-    Assert-RooIndustriesReportNotControl @($resolvedBackupPath, $resolvedSessionPath, $eventsPath)
+    Assert-RooIndustriesReportNotControl @($resolvedBackupPath, $resolvedSessionPath, $(if ($ConfirmApply) { $eventsPath }))
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $preview = New-Object System.Collections.Generic.List[object]

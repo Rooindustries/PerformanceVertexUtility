@@ -12,7 +12,8 @@ param(
     [switch]$ConfirmApply,
     [switch]$AllowDisposableFixtureApply,
     [switch]$AllowRealSystemExecution,
-    [switch]$UserApproved
+    [switch]$UserApproved,
+    [string]$CallerReportPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,7 +56,7 @@ try {
     } else {
         (Resolve-RooIndustriesPath $BackupRoot)
     }
-    if ($resolvedBackupRoot) { Assert-RooIndustriesReportNotControl @((Join-Path $resolvedBackupRoot 'shader-cache-rollback-manifest.json')) }
+    if ($ConfirmApply -and $resolvedBackupRoot) { Assert-RooIndustriesReportNotControl @() @($resolvedBackupRoot) $CallerReportPath }
     $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
     if ($AllowDisposableFixtureApply) {
         $rootIsFixture = Test-RooIndustriesFixturePath $resolvedRoot -Recurse

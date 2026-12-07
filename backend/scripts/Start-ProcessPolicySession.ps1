@@ -99,10 +99,10 @@ try {
         exit 0
     }
 
-    Assert-RooIndustriesReportNotControl @((Get-RooIndustriesProcessPolicyAuditPath $StateRoot))
     $sessionId = New-RooIndustriesProcessPolicySessionId $profileId
     $resolvedPolicyStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessPolicySessionDirectory $resolvedPolicyStateRoot $sessionId
+    Assert-RooIndustriesReportNotControl @((Get-RooIndustriesProcessPolicyAuditPath $StateRoot)) @($sessionDirectory)
     Ensure-RooIndustriesDirectory $sessionDirectory
     $sessionStatePath = Join-Path $sessionDirectory 'session.json'
     $backupPath = Join-Path $sessionDirectory 'backup.json'

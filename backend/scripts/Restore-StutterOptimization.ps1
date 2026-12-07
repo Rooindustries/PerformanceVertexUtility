@@ -14,6 +14,8 @@ try {
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
+    $restoreTargets = @(if ($ConfirmApply) { Get-RooIndustriesPropertyArray $manifest 'fileBackups' | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'source' '') } })
+    Assert-RooIndustriesReportNotControl (@($manifestPath) + $restoreTargets) $restoreTargets
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
     if ($AllowDisposableFixtureApply) {
         Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)

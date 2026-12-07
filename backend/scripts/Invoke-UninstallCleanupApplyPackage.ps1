@@ -21,7 +21,8 @@ param(
     [switch]$UserApproved,
     [switch]$AllowRealSystemExecution,
     [string]$FixtureRoot = '',
-    [switch]$AllowFixtureClaims
+    [switch]$AllowFixtureClaims,
+    [string]$CallerReportPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -164,6 +165,7 @@ try {
     $command = if ($commands.Count -eq 1) { $commands[0] } else { $null }
     $items = @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'items')
     $fileFolderItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -in @('file','folder') })
+    foreach ($item in $fileFolderItems) { if ([string](Get-RooIndustriesUninstallPropertyValue $item 'target' '')) { $item.target = Resolve-RooIndustriesPath ([string]$item.target) } }
     Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder') })
     $reviewItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
@@ -193,7 +195,7 @@ try {
     } else { (Resolve-RooIndustriesPath $BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { (Resolve-RooIndustriesPath $RollbackManifestPath) }
     $claimPath = if ($ConfirmApply -and $hasOfficialCommand) { Get-RooIndustriesBulkClaimPath ([pscustomobject]@{ appId = $appId }) $claimRoot }
-    Assert-RooIndustriesReportNotControl @($resolvedRollbackManifestPath, ($resolvedRollbackManifestPath + '.lock'), $claimPath, $(if ($claimPath) { $claimPath + '.lock' }))
+    if ($ConfirmApply) { Assert-RooIndustriesReportNotControl @($resolvedRollbackManifestPath, ($resolvedRollbackManifestPath + '.lock'), $claimPath, $(if ($claimPath) { $claimPath + '.lock' })) @($resolvedBackupRoot) $CallerReportPath }
     $replayingSavedRun = $false
     if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
         try {

@@ -14,6 +14,7 @@ try {
     Resolve-RooIndustriesCallerPaths @('SessionPath','StateRoot')
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
+    if ($resolvedSessionPath) { Assert-RooIndustriesReportNotControl @($resolvedSessionPath, (Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl')) }
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.gameTune.sessionStatus'

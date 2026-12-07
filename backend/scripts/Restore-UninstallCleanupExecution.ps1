@@ -5,7 +5,8 @@ param(
     [switch]$AllowDisposableFixtureApply,
     [switch]$AllowRealSystemExecution,
     [switch]$UserApproved,
-    [string]$FixtureMarkerKey = ''
+    [string]$FixtureMarkerKey = '',
+    [string]$CallerReportPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,7 +63,7 @@ try {
     if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
-    Assert-RooIndustriesReportNotControl @($manifestPath, ($manifestPath + '.lock'))
+    Assert-RooIndustriesReportNotControl @($manifestPath) -CallerReport $CallerReportPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
@@ -75,6 +76,8 @@ try {
         $rootName, $rootReason = 'Fixture root is inside temp', 'Fixture restore root must be under the OS temp path.'
     }
     $backups = @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { (Get-RooIndustriesUninstallPropertyValue $_ 'copied' $true) -eq $true })
+    $restoreTargets = @(if ($ConfirmApply) { $backups | ForEach-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '') } })
+    if ($ConfirmApply) { Assert-RooIndustriesReportNotControl (@($manifestPath + '.lock') + $restoreTargets) $restoreTargets $CallerReportPath }
     $escapedTargets = @($backups | Where-Object { -not (Test-CleanupRestorePathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) $fixtureRoot) })
     $missingBackups = @($backups | Where-Object { -not (Test-Path -LiteralPath ([string](Get-RooIndustriesUninstallPropertyValue $_ 'backupPath' ''))) })
     $conflicts = @($backups | Where-Object { Test-Path -LiteralPath ([string]$_.backupPath) } | ForEach-Object {

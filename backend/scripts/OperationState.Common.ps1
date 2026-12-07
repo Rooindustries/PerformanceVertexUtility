@@ -100,10 +100,19 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
     if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal $null $report.code }
 }
 
-function Assert-RooIndustriesReportNotControl([string[]]$Paths) {
+function Assert-RooIndustriesReportNotControl([string[]]$Paths, [string[]]$Folders = @(), [string]$CallerReport = '') {
     $report = $script:RooIndustriesReport
-    if ($null -eq $report -or -not $report.full) { return }
-    if (Test-RooIndustriesSamePath $report.full $Paths) { Exit-RooIndustriesReport ('This run keeps track of its work in the file at the report path, so it stopped before changing anything: ' + $report.full) }
+    foreach ($full in @($(if ($null -ne $report) { $report.full }), $CallerReport)) {
+        if (-not $full) { continue }
+        $hits = @($Paths | Where-Object { $_ -and (Test-RooIndustriesSamePath $full @($_)) })
+        $hits += @(for ($at = [IO.Path]::GetDirectoryName($full); $at; $at = [IO.Path]::GetDirectoryName($at)) { $Folders | Where-Object { $_ -and (Test-RooIndustriesSamePath $at @($_)) } })
+        if ($hits.Count) { Exit-RooIndustriesReport ('This run writes or reads ' + $hits[0] + ' itself, so it stopped before changing anything because the report path names it: ' + $full) }
+    }
+}
+
+function Assert-RooIndustriesChildReport([object]$Result) {
+    $refusal = @($Result.errors | Where-Object { $_.code -ceq 'REPORT_NOT_WRITTEN' })
+    if ($refusal.Count) { Exit-RooIndustriesReport $refusal[0].message }
 }
 
 function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 32) {

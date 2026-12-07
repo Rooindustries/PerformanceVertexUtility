@@ -212,10 +212,12 @@ try {
                     ShaderCacheRoot = $root
                     ConfirmApply = $true
                     AllowDisposableFixtureApply = $AllowDisposableFixtureApply
+                    CallerReportPath = $RooIndustriesReport.full
                 }
                 if (-not [string]::IsNullOrWhiteSpace($BackupRoot)) { $applyParams['BackupRoot'] = $BackupRoot }
                 $applyOutput = & (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') @applyParams
                 $applyResult = ($applyOutput -join [Environment]::NewLine) | ConvertFrom-Json
+                Assert-RooIndustriesChildReport $applyResult
                 $status = [string](Get-RooIndustriesPropertyValue $applyResult 'status' 'failed')
                 $sequence.Add([pscustomobject]@{ order = 1; step = 'shader-cache-approved-delete-path'; root = $root; result = $applyResult; completed = ($status -eq 'success') }) | Out-Null
                 $capability.approvalGatedDeletePathExecuted = ($status -eq 'success')
