@@ -12,7 +12,7 @@ public sealed partial class ProcessPolicyHost
     private long _check, _checkStarted, _previousCheckStarted;
     private TimeSpan _checkProcessor;
 
-    private sealed record Launch(long Check, long Started, long PreviousStarted, TimeSpan Processor);
+    private sealed record Launch(long Check, long Started, long PreviousStarted, TimeSpan Processor, long Seen);
     private sealed record Refusal(int Attempt, long Scheduled, long Due);
 
     [DllImport("kernel32.dll")]
@@ -42,9 +42,10 @@ public sealed partial class ProcessPolicyHost
 
     private void Seen((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes)
     {
+        var seen = Now;
         foreach (var (rule, _) in enabled)
             foreach (var key in Candidates(rule, processes).Select(Key).Where(key => !_launches.ContainsKey(key)))
-                _launches[key] = new(_check, _checkStarted, _previousCheckStarted, _checkProcessor);
+                _launches[key] = new(_check, _checkStarted, _previousCheckStarted, _checkProcessor, seen);
     }
 
     private void LogCheck(RunningProcess identity, List<(string Field, string Key)> fields, long started, List<string> applied)
@@ -64,6 +65,7 @@ public sealed partial class ProcessPolicyHost
             BeforeFirstCheckStarted = launch.PreviousStarted,
             Applied = applied,
             Refused = refused,
+            Seen = launch.Seen,
             Started = started,
             ProcessorSeconds = (ProcessorTime() - launch.Processor).TotalSeconds,
         };

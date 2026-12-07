@@ -384,12 +384,7 @@ public sealed class ProcessPolicyStore
                     continue;
                 }
 #if GOVERNOR_TEST_HOOKS
-                var readPause = Path.Combine(Root, "rule-read-pause.request");
-                if (seen is not null && File.Exists(readPause) && int.TryParse(File.ReadAllText(readPause), out var held) && held > 0)
-                {
-                    File.Delete(readPause);
-                    Thread.Sleep(Math.Min(held, 60000));
-                }
+                if (seen is not null) TestPause(Path.Combine(Root, "rule-read-pause.request"));
 #endif
                 var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
                 Validate(rule);
@@ -410,6 +405,18 @@ public sealed class ProcessPolicyStore
         if (seen is not null) foreach (var gone in seen.Keys.Where(path => !read.Contains(path)).ToArray()) seen.Remove(gone);
         return found.ToArray();
     }
+
+#if GOVERNOR_TEST_HOOKS
+    internal static void TestPause(string request)
+    {
+        if (!File.Exists(request) || !int.TryParse(File.ReadAllText(request), out var pause) || pause <= 0) return;
+        var released = Path.ChangeExtension(request, ".released");
+        File.Delete(released);
+        File.Delete(request);
+        Thread.Sleep(Math.Min(pause, 60000));
+        File.WriteAllText(released, "");
+    }
+#endif
 
     private static void RequireNamed(string path, SavedProcessRule rule)
     {
@@ -813,12 +820,7 @@ public sealed partial class ProcessPolicyHost
             }
         }
 #if GOVERNOR_TEST_HOOKS
-        var tickPause = Path.Combine(_store.Root, "tick-pause.request");
-        if (File.Exists(tickPause) && int.TryParse(File.ReadAllText(tickPause), out var pause) && pause > 0)
-        {
-            File.Delete(tickPause);
-            Thread.Sleep(Math.Min(pause, 60000));
-        }
+        ProcessPolicyStore.TestPause(Path.Combine(_store.Root, "tick-pause.request"));
 #endif
         var enabled = rules.Where(pair => pair.Rule.Enabled).ToArray();
         var processes = ProcessSnapshot.Take();
@@ -1166,8 +1168,7 @@ public sealed partial class ProcessPolicyHost
         if (_hashes.TryGetValue(key, out var hash)) return hash;
         if (_hashes.Count >= 64) _hashes.Clear();
         Progress();
-        _hashReads++;
-        hash = OperationFiles.HashFile(path, Progress);
+        hash = OperationFiles.HashFile(path, Progress, () => _hashReads++);
         Progress();
         return _hashes[key] = hash;
     }
