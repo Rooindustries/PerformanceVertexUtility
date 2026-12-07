@@ -3,7 +3,7 @@ using RooIndustries.OptimizationSuite.Services;
 
 static class ChildEnvironmentChecks
 {
-    public static readonly string[] Scenarios = ["app-host", "app-script", "app-live-script", "app-live-script-failure"];
+    public static readonly string[] Scenarios = ["app-host", "app-script", "app-live-script", "app-live-script-failure", "app-script-constrained"];
 
     static void Check(bool condition, string message)
     {
@@ -42,6 +42,7 @@ static class ChildEnvironmentChecks
                 }
                 finally { AppLog.Observer = null; }
             }); break;
+            case "app-script-constrained": await Constrained(mode); break;
             default: throw new ArgumentException("Unknown child-environment scenario " + scenario);
         }
     }
@@ -106,6 +107,29 @@ static class ChildEnvironmentChecks
         }
         finally { Directory.Delete(top, true); }
         Check(!Directory.Exists(top), "The scenario leaves no files behind");
+    }
+
+    static async Task Constrained(string mode)
+    {
+        var root = Temporary("constrained");
+        var scripts = Path.Combine(root, "backend", "scripts");
+        var ran = Path.Combine(root, "ran.txt");
+        Directory.CreateDirectory(Path.Combine(root, "backend", "samples"));
+        Directory.CreateDirectory(scripts);
+        try
+        {
+            File.WriteAllText(Path.Combine(scripts, "Invoke-ProcessCpuSets.ps1"), "param([string]$Action,[int]$TargetProcessId)\nSet-Content -LiteralPath " + RooIndustriesPowerShellText.Literal(ran) + " -Value ran\n'{\"status\":\"success\",\"errors\":[]}'\n");
+            var overrides = new Dictionary<string, string> { ["ROO_INDUSTRIES_BACKEND_ROOT"] = root, ["ROO_INDUSTRIES_TEST_LANGUAGE_MODE"] = "ConstrainedLanguage" };
+            await ChildEnv.RunAsync(Check, mode, overrides, async env =>
+            {
+                string? shown = null;
+                try { await new OptimizerService(new BackendLocator(), Path.Combine(root, "operations")).ReadCpuSetsAsync(Environment.ProcessId); }
+                catch (InvalidOperationException error) { shown = error.Message; }
+                Check(shown == AppLog.FullLanguageRequired && !File.Exists(ran), "With its PowerShell locked down, OptimizerService.RunScriptAsync shows the readable refusal and the script never runs: " + shown);
+            });
+        }
+        finally { Directory.Delete(root, true); }
+        Check(!Directory.Exists(root), "The scenario leaves no files behind");
     }
 
     static async Task AppHost(string mode)

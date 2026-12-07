@@ -12,7 +12,8 @@ $appRoot=Join-Path $work 'root'
 $appOut=Join-Path $work 'app\'
 $data=Join-Path $work 'data'
 $markerKey='Software\RooIndustriesConstrainedFixture-'+[guid]::NewGuid().ToString('N')
-$expected='Windows locks down PowerShell on this PC (Constrained Language mode), so this can''t run here. Nothing was changed. (code 1)'
+$sentence='Windows locks down PowerShell on this PC (Constrained Language mode), so this can''t run here. Nothing was changed.'
+$expected=$sentence+' (code 1)'
 $app=$null
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A=[Windows.Automation.AutomationElement]
@@ -72,6 +73,32 @@ try {
         throw ('The helper did not pass on the refusal of its provider script first. Reply: '+$reply)
     }
     Write-Output 'PASS The helper''s provider script refuses first and the helper passes the refusal on'
+    $app.CloseMainWindow()|Out-Null
+    if(-not $app.WaitForExit(20000)){
+        $problem=Stop-RooIndustriesProcess $app
+        if($problem){throw $problem}
+    }
+    $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
+    $app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
+    $deadline=[DateTime]::UtcNow.AddSeconds(240)
+    $searched=$false
+    $shown=@()
+    while([DateTime]::UtcNow -lt $deadline -and -not ($shown -ccontains $sentence)){
+        Start-Sleep -Milliseconds 250
+        try{
+            if(-not $searched){
+                $window=$A::RootElement.FindFirst($TS::Children,(Has $A::ProcessIdProperty $app.Id))
+                $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+                $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Teredo')
+                $searched=$true
+            }
+            $shown=Get-Texts
+        }catch{$shown=@()}
+    }
+    if(-not ($shown -ccontains $sentence) -or @($shown|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*'}).Count){
+        throw ('The Teredo row did not show the Constrained Language sentence. Shown: '+($shown -join ' | '))
+    }
+    Write-Output 'PASS The helper''s Windows control read refuses first and the Teredo row says why'
 } finally {
     try {
         if($app -and -not $app.HasExited){
