@@ -357,15 +357,16 @@ try {
     }
 
     $patched = Join-Path $root 'readback-throws'
-    Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $patched 'scripts') -Recurse
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $patched 'profiles') -Recurse
-    $writer = Join-Path $patched 'scripts\ProcessProfile.Common.ps1'
+    [IO.Directory]::CreateDirectory((Join-Path $patched 'backend')) | Out-Null
+    Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $patched 'backend\scripts') -Recurse
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $patched 'backend\profiles') -Recurse
+    $writer = Join-Path $patched 'backend\scripts\ProcessProfile.Common.ps1'
     $readback = '        $actual = Get-RooIndustriesProcessControlReadback $Process $control'
     $text = [IO.File]::ReadAllText($writer)
     if (-not $text.Contains($readback)) { throw 'The process writer readback was not found.' }
     $throw = "        if (`$control -eq 'priorityClass') { throw 'Windows could not read back CPU priority.' }"
     [IO.File]::WriteAllText($writer, $text.Replace($readback, $throw + "`r`n" + $readback))
-    $from = (Join-Path $patched 'scripts').Replace("'", "''")
+    $from = (Join-Path $patched 'backend\scripts').Replace("'", "''")
     foreach ($ended in $false, $true) {
         $name = 'readback-throws-' + $(if ($ended) { 'restore' } else { 'recover' })
         $directory = Join-Path $root $name
