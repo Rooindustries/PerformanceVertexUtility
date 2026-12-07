@@ -6,6 +6,21 @@ function New-RooIndustriesFixtureFolder([string]$Path) {
     [IO.File]::WriteAllText((Join-Path $Path $script:RooIndustriesFixtureMarker),'')
 }
 
+function New-RooIndustriesProtectedFixtureRoot {
+    $root=Join-Path ([IO.Path]::GetFullPath($env:ProgramFiles)) ('RooIndustriesFixture-'+[Guid]::NewGuid().ToString('N'))
+    if([IO.Directory]::Exists($root)){throw ('The protected fixture root already exists: '+$root)}
+    return [IO.Directory]::CreateDirectory($root).FullName
+}
+
+function Remove-RooIndustriesProtectedFixtureRoot([string]$Path) {
+    if(-not $Path){return}
+    $parent=[IO.Path]::GetFullPath($env:ProgramFiles).TrimEnd('\')
+    $full=[IO.Path]::GetFullPath($Path)
+    $owned=(Split-Path $full -Parent) -eq $parent -and (Split-Path $full -Leaf) -cmatch '^RooIndustriesFixture-[0-9a-f]{32}$'
+    if(-not $owned){throw ('Not a protected fixture root: '+$Path)}
+    if([IO.Directory]::Exists($full)){[IO.Directory]::Delete($full,$true)}
+}
+
 function Save-RooIndustriesEnvironment([string[]]$Names) {
     $saved = @{}
     foreach ($name in $Names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
