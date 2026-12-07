@@ -1140,7 +1140,7 @@ function Test-ScenarioClaimsGateOnlyForEnabling {
     Save-ClaimsRule $rule|Out-Null
     $disableMs=$clock.ElapsedMilliseconds
     Note 'whileGateHeld' @{pauseMs=$pauseMs;disableMs=$disableMs}
-    Assert ($pauseMs -lt 5000 -and $disableMs -lt 5000) 'Pausing the governor and turning a rule off do not wait for the governor gate'
+    Assert (-not (Test-Path -LiteralPath $holder.released)) 'Pausing the governor and turning a rule off finish while the governor gate is still held'
     $rule.enabled=$true
     $clock.Restart()
     Save-ClaimsRule $rule|Out-Null
