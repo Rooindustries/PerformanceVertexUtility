@@ -1,4 +1,5 @@
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 . (Join-Path $PSScriptRoot 'InstalledAppIdentity.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 function Assert([bool]$condition,[string]$name){if(-not $condition){throw $name};Write-Host ('PASS '+$name)}
@@ -61,7 +62,7 @@ Assert ($null -eq (Get-RooIndustriesAppxParentBundle $main @($main,$bundle) $oth
 $bundle.Version='1.0.0.0'
 Reject {Get-RooIndustriesAppxParentBundle $main @($main,$bundle,$bundle) $other -AllUsers} 'Ambiguous parent bundles require review instead of choosing one arbitrarily'
 
-$work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-appx-queue-'+[guid]::NewGuid().ToString('N'))
+$work=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-appx-queue-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($work)|Out-Null
 try {
     $removed=Join-Path $work 'removed.txt';$received=Join-Path $work 'received.txt';$oldRan=Join-Path $work 'old-ran.txt'
@@ -85,6 +86,7 @@ try {
     function Invoke-QueueEntry($Entry) {
         $state=[pscustomobject]@{entryId=$Entry.entryId;appId=$Entry.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}
         $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';plan=[pscustomobject]@{queueId=$preview.data.queueId;fixtureUninstallKey=''};entries=@($state)}
+        Assert-RooIndustriesValidationScript $recorder
         Invoke-RooIndustriesBulkEntry $Entry $state $journal (Join-Path $work ('journal-'+[guid]::NewGuid().ToString('N')+'.json')) 60 '' $work
         return $state
     }

@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][string]$OutDir,[string]$DotNetPath=(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'))
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+. (Join-Path $Source 'backend\scripts\Validation.Common.Process.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name+$(if(-not$Passed -and $Detail){' :: '+$Detail})}
@@ -9,6 +10,7 @@ $wideName='jp '+[char]0x65E5+[char]0x672C
 if([Text.Encoding]::Default.GetString([Text.Encoding]::Default.GetBytes($wideName)) -ceq $wideName){throw 'The language Windows uses for non-Unicode programs can spell the data folder name, so this PC cannot show the failure.'}
 $id=[Guid]::NewGuid().ToString('N')
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$id)
+$task=Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) ('roo-industries-wide-temp-task-'+$id)
 $registryRoot='Software\RooIndustriesWideTempFixture-'+$id
 $taskName='RooIndustriesWideTempFixture-'+$id
 $work=Join-Path $OutDir 'runner'
@@ -22,6 +24,7 @@ function Invoke-Helper($Case){
     New-Item -ItemType Directory -Force -Path (Split-Path $Case.root)|Out-Null
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot
+    Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     try{$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
     finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null}
     if(Test-Path -LiteralPath $result){return [IO.File]::ReadAllText($result,[Text.Encoding]::UTF8)|ConvertFrom-Json}
@@ -89,8 +92,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
         Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') ('With the '+$case.name+' data folder, the app leaves that folder as it found it')
         Remove-Item -LiteralPath $shared -Recurse -Force
     }
-    $task=Join-Path $fixture 'task'
-    New-Item -ItemType Directory -Path $task|Out-Null
+    New-Level $task 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
     Copy-Item -LiteralPath (Join-Path $work 'bin') -Destination (Join-Path $task 'bin') -Recurse
     Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $task
     [IO.File]::WriteAllText((Join-Path $task 'child.ps1'),'param($Out) [IO.File]::WriteAllText($Out,$env:TEMP)')
@@ -125,6 +127,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         $saved=$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive
         $env:TEMP=$parentTemp;$env:TMP=$parentTemp;$env:ProgramData=$decoy;$env:ALLUSERSPROFILE=$decoy;$env:SystemDrive=$decoy
         try{
+            Assert-RooIndustriesValidationScript (Join-Path $task 'launch.ps1')
             $ps=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $task 'launch.ps1') (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') $out 2>&1|Out-String
             $cs=Invoke-Helper @{root=(Join-Path $fixture 'launch\RooIndustriesOptimizationSuite');temp='launch'}
         }finally{$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive=$saved}
@@ -161,8 +164,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             }while($targets.Count)
         }finally{foreach($entry in @($Tree.Values)){if($entry.pin){$entry.pin.Dispose()}}}
     }
-    function Invoke-AsTask($Principal){
-        $out=Join-Path $task ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
+    function Invoke-AsTask($Principal,[string]$Folder){
+        $out=Join-Path $Folder ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
+        foreach($launched in 'both.ps1','bin\WideDataFolderTemp.dll'){Assert-RooIndustriesValidationScript (Join-Path $task $launched)}
         $action=New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out)
         Register-ScheduledTask -TaskName $taskName -Action $action -Principal $Principal -Force|Out-Null
         $tree=[ordered]@{}
@@ -220,10 +224,10 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     Check ($run.ps.temp -eq $shared -and $run.cs.temp -eq $shared -and -not @(Get-ChildItem -LiteralPath $decoy -Force).Count) 'Both launchers resolve the shared temp folder to the same path, from ProgramData in the profile list rather than the environment, and leave the environment''s ProgramData empty' $run.text
     Clear-Shared
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited)
+    $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) $fixture
     Check ($run.user -eq $me -and $run.temp -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.exit -eq 0 -and $run.cs.temp -eq $run.temp -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) 'A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder' $run.text
     Clear-Shared
-    $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
+    $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) $task
     Check ($run.user -eq 'S-1-5-18' -and (Verdict $run.ps) -eq 'accepted' -and $run.cs.refused -ceq 'The app could not use this Windows user''s AppData folder settings. Choose an existing local folder on a fixed drive outside Windows and the app''s install folder.') 'A helper the PowerShell launcher starts as SYSTEM gets the shared temp folder, and the C# launcher, which no SYSTEM process uses, refuses SYSTEM''s profile before it picks a temp folder' $run.text
 }catch{
     Check $false 'The check ran to the end' $_.Exception.Message
@@ -232,7 +236,8 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)
     if($claimed){Clear-Shared}
     if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
-    $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){'scheduled task'}))|Where-Object {$_}
+    if(Test-Path -LiteralPath $task){Remove-Item -LiteralPath $task -Recurse -Force}
+    $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){'scheduled task'}))|Where-Object {$_}
     Check (-not $left.Count) 'The check removed its data folder, registry key, scheduled task and shared folder' ($left -join ', ')
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 }

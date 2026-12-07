@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
-$root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-exclusion-policy-'+[Guid]::NewGuid().ToString('N'))
+$root=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-exclusion-policy-'+[Guid]::NewGuid().ToString('N'))
 try {
     New-RooIndustriesFixtureFolder $root
     $scripts=Join-Path $root 'scripts'
@@ -9,6 +9,7 @@ try {
     foreach($name in 'UninstallCleanup.Common.ps1','BrandCompatibility.Common.ps1','OperationState.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts}
     $calls=Join-Path $root 'calls.log'
     [IO.File]::WriteAllText((Join-Path $scripts 'Invoke-CleanupExclusions.ps1'),"param([string]`$Action,[string[]]`$FileTarget)`n[IO.File]::AppendAllText('$calls',(`$FileTarget -join ';')+[Environment]::NewLine)`n")
+    Assert-RooIndustriesValidationScript (Join-Path $scripts 'UninstallCleanup.Common.ps1')
     . (Join-Path $scripts 'UninstallCleanup.Common.ps1')
 
     $localData=Join-Path $root 'local'
