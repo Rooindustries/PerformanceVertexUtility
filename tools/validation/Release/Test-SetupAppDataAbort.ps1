@@ -7,6 +7,7 @@ $rows=[Collections.Generic.List[object]]::new()
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
 $setupLimit=125000
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
 function Stop-Tree($Root,$Processes){
     $tree=[Collections.Generic.List[object]]::new()
     $tree.Add($Root)
@@ -94,13 +95,13 @@ exit 0
     $prepareEnd=$code.IndexOf('procedure CurStepChanged(', $prepareStart)
     $prepare=$code.Substring($prepareStart,$prepareEnd-$prepareStart)
     $prepare=[regex]::Replace($prepare,'(?m)^(\s*)Result := ([^\r\n]+);','$0'+"`n"+'$1ProofResult := Result;')
-    $prepare=$prepare.Replace('    exit;','    ProofReturned := True;'+"`n"+'    exit;')
+    $prepare=[regex]::Replace($prepare,'(?m)^(\s*)exit;','$1begin ProofReturned := True; exit; end;')
     $prepare=[regex]::Replace($prepare,'\r?\nend;\s*$',"`n"+'  ProofReturned := True;'+"`n"+'end;'+"`n")
     $code=$code.Substring(0,$prepareStart)+$prepare+$code.Substring($prepareEnd)
     $code=$code.Replace('#include "'+$helperPath+'"','#include "'+$helperPath+'"'+"`n"+'var ProofResult: String; ProofReturned: Boolean;')
     $wrapper=@'
 var
-  ProofWork: String;
+  ProofWork, ProofUninstall: String;
   ProofFixtureKey, ProofUserKey: THandle;
 function ProofLoad(Path: String; var Key: THandle; Access, Options, Reserved: DWORD): Longint; external 'RegLoadAppKeyW@advapi32.dll stdcall';
 function ProofOpen(Key: THandle; Sub: String; Options, Access: DWORD; var ResultKey: THandle): Longint; external 'RegOpenKeyExW@advapi32.dll stdcall';
@@ -109,7 +110,7 @@ function ProofClose(Key: THandle): Longint; external 'RegCloseKey@advapi32.dll s
 function InitializeSetup(): Boolean;
 begin
   ProofWork := ExpandConstant('{param:proofwork}');
-  if (ProofWork = '') or (CompareText(ExpandConstant('{param:DIR}'), ProofWork + '\app') <> 0) then RaiseException('Proof install path differs');
+  if (ProofWork = '') or (Pos(Lowercase(ProofWork + '\'), Lowercase(ExpandConstant('{param:DIR}'))) <> 1) then RaiseException('Proof install path differs');
   if ProofLoad(ExpandConstant('{param:proofhive}'), ProofFixtureKey, $F003F, 0, 0) <> 0 then RaiseException('Proof hive failed');
   if ProofOpen(ProofFixtureKey, ExpandConstant('{param:proofsid}'), 0, $F003F, ProofUserKey) <> 0 then RaiseException('Proof SID failed');
   if ProofOverride(HKCU, ProofUserKey) <> 0 then RaiseException('Proof override failed');
@@ -119,7 +120,12 @@ procedure DeinitializeSetup();
 var
   Calls: AnsiString;
 begin
-  SaveStringToFile(ProofWork + '\prepare.txt', 'returned=' + IntToStr(Ord(ProofReturned)) + #13#10 + 'result=' + ProofResult + #13#10 + 'suspended=' + IntToStr(Ord(GovernorSuspended)) + #13#10 + 'refusal=' + SetupFolderRefusal, False);
+  try
+    ProofUninstall := IntToStr(Ord(InitializeUninstall()));
+  except
+    ProofUninstall := GetExceptionMessage;
+  end;
+  SaveStringToFile(ProofWork + '\prepare.txt', 'uninstall=' + ProofUninstall + #13#10 + 'returned=' + IntToStr(Ord(ProofReturned)) + #13#10 + 'result=' + ProofResult + #13#10 + 'suspended=' + IntToStr(Ord(GovernorSuspended)) + #13#10 + 'refusal=' + SetupFolderRefusal, False);
   if SetupFolder <> '' then
   begin
     LoadStringFromFile(SetupFolder + '\calls.txt', Calls);
@@ -180,15 +186,59 @@ $wrapper
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'));$calls=[IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt'));$payload=[IO.File]::ReadAllText($file)
         [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit+"`ncalls="+$calls+"`npayload="+$payload,[Text.UTF8Encoding]::new($false))
         if($case -eq 'valid'){
-            Check ($exit -eq 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $calls -match '(?m)^Suspend\r?$') 'Valid AppData reaches the real Suspend and marks GovernorSuspended' $report
+            Check ($exit -eq 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $calls -match '(?m)^Suspend\r?$' -and $report -match '(?m)^uninstall=1\r?$') 'Valid AppData reaches the real Suspend and marks GovernorSuspended, and uninstall goes ahead from that folder' $report
             Check ($payload -ceq 'replacement payload' -and $calls -match '(?m)^Resume\r?$') 'Valid AppData installs the fixture payload and resumes after install' $calls
         }else{
             Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match "(?m)^result=The app needs this Windows user's AppData folder.* No files were changed\.") ($case+' PrepareToInstall returns the refusal and stops installation') $report
             Check ($payload -ceq 'original payload' -and $report -match '(?m)^suspended=0' -and $calls -eq '') ($case+' keeps the existing file and never suspends or resumes') ($payload+' '+$calls)
         }
+        if($case -eq 'valid'){$validHive=$hive;$validSid=$sid}
+    }
+    foreach($case in @('link','under-link','user-writable','missing-parent')){
+        $caseRoot=Join-Path $work $case;New-Item -ItemType Directory -Path $caseRoot|Out-Null
+        $canary=Join-Path $caseRoot 'canary'
+        $app=Join-Path $caseRoot 'app'
+        if($case -eq 'link'){
+            New-RooIndustriesAdminCanary $canary;$kept=Join-Path $canary 'setup';New-RooIndustriesAdminCanary $kept
+            New-RooIndustriesJunction $app $canary
+        }elseif($case -eq 'under-link'){
+            New-RooIndustriesAdminCanary $canary;$kept=Join-Path $canary 'app\setup';New-RooIndustriesAdminCanary $kept
+            New-RooIndustriesJunction (Join-Path $caseRoot 'link') $canary;$app=Join-Path $caseRoot 'link\app'
+        }elseif($case -eq 'user-writable'){
+            New-Item -ItemType Directory -Path (Join-Path $app 'setup')|Out-Null;[IO.File]::WriteAllText((Join-Path $app 'setup\keep.txt'),'canary')
+            icacls.exe $app /grant '*S-1-5-32-545:(OI)(CI)M'|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The user-writable fixture folder could not be opened to standard users'}
+        }else{
+            icacls.exe $caseRoot /grant '*S-1-5-11:(AD)'|Out-Null
+            if($LASTEXITCODE -ne 0){throw 'The fixture root could not be opened to new folders from standard users'}
+        }
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
+        $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
+        try{
+            if(-not $child.WaitForExit($setupLimit)){
+                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $case
+                $timedOut='The native setup event proof timed out ('+$case+')'
+                $left=@()
+                try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}) @(Get-CimInstance Win32_Process -ErrorAction Stop))}catch{$left+=$_.Exception.Message}
+                if($left.Count){$timedOut+=': '+($left -join '; ')}
+                throw $timedOut
+            }
+            $exit=$child.ExitCode
+        }
+        finally{$child.Dispose()}
+        $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))
+        [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit,[Text.UTF8Encoding]::new($false))
+        Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=The app folder .* passes through a link or a standard Windows user can change it' -and $report -match '(?m)^suspended=0') ($case+' install folder is refused before setup changes anything') $report
+        Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too') $report
+        $untouched=-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))
+        if($case -in 'link','under-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
+        elseif($case -eq 'user-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
+        else{$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
+        Check $untouched ($case+' install folder and anything it reaches stay as they were') $case
     }
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
+    Remove-RooIndustriesFixtureLinks $work
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
 }

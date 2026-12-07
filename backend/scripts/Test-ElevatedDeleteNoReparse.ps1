@@ -36,7 +36,7 @@ public static class RooIndustriesProbeShim {
 '@
 try {
     if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'This check runs elevated, the way cleanup runs.' }
-    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+    New-RooIndustriesFixtureFolder $tempRoot
     New-RooIndustriesAdminCanary $canary
 
     $target = Join-Path $tempRoot 'target-link'
@@ -74,6 +74,31 @@ try {
     & (Join-Path $PSScriptRoot 'Get-RooIndustriesValidationTempArtifacts.ps1') -ArtifactRoot $artifacts -MinimumAgeMinutes 0 -Cleanup | Out-Null
     Assert (Test-RooIndustriesAdminCanary $canary) 'The validation temp cleanup never reaches the target of a link inside an artifact'
     Assert (-not [IO.Directory]::Exists($artifact)) 'The validation temp cleanup still removes the artifact'
+
+    $executionCanary = Join-Path $tempRoot 'execution-canary'
+    New-RooIndustriesAdminCanary $executionCanary
+    $executionRoot = New-RooIndustriesWalledLink (Join-Path $tempRoot 'execution-wall') $executionCanary
+    $official = Join-Path $tempRoot 'official-preview.json'
+    $manifest = Join-Path $tempRoot 'cleanup-manifest.json'
+    ([pscustomobject]@{
+        actionId = 'apps.previewOfficialUninstall'; schemaVersion = 1; productName = 'Roo Industries Optimization Suite'; dryRun = $true; status = 'preview'
+        commands = @([pscustomobject]@{ appId = 'fixture:linked-app'; displayName = 'Linked Fixture'; rawCommand = 'preview only'; executable = 'preview.exe'; arguments = @(); protected = $false; blocked = $false; executionAllowed = $false })
+        summary = [pscustomobject]@{ commandPreviewCount = 1; willRunUninstallers = $false }; warnings = @(); errors = @(); logs = @()
+    } | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath $official -Encoding UTF8
+    ([pscustomobject]@{
+        manifestId = 'linked-fixture-manifest'; productName = 'Roo Industries Optimization Suite'; schemaVersion = 1; appId = 'fixture:linked-app'; displayName = 'Linked Fixture'; dryRun = $true
+        items = @([pscustomobject]@{ itemId = 'linked-file'; type = 'file'; target = (Join-Path $executionRoot 'keep.txt'); protected = $false; defaultSelected = $true })
+        rollback = [pscustomobject]@{ backupRoot = (Join-Path $tempRoot 'execution-backup'); rollbackSupported = $true }
+        summary = [pscustomobject]@{ itemCount = 1; willDeleteOnApply = $false; dryRunWritesState = $false }; warnings = @(); errors = @()
+    } | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath $manifest -Encoding UTF8
+    $execution = (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $official -CleanupManifestPath $manifest -FixtureRoot $executionRoot -BackupRoot (Join-Path $tempRoot 'execution-backup') -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved) -join [Environment]::NewLine | ConvertFrom-Json
+    Assert ((Test-RooIndustriesAdminCanary $executionCanary) -and $execution.status -ne 'success') 'Uninstall cleanup refuses a fixture reached through a link the elevated check cannot read'
+
+    $stutterCanary = Join-Path $tempRoot 'stutter-canary'
+    New-RooIndustriesAdminCanary $stutterCanary
+    $stutterRoot = New-RooIndustriesWalledLink (Join-Path $tempRoot 'stutter-wall') $stutterCanary
+    $stutter = (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $stutterRoot -BackupRoot (Join-Path $tempRoot 'stutter-backup') -ConfirmApply -AllowDisposableFixtureApply) -join [Environment]::NewLine | ConvertFrom-Json
+    Assert ((Test-RooIndustriesAdminCanary $stutterCanary) -and $stutter.status -ne 'success') 'Shader cache cleanup refuses a cache reached through a link the elevated check cannot read'
 } finally {
     Remove-RooIndustriesFixtureLinks $tempRoot
     if ([IO.Directory]::Exists($tempRoot)) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
