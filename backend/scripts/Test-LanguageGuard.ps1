@@ -20,6 +20,8 @@ $saved=@{}
 foreach($name in 'TEMP','TMP','LOCALAPPDATA','APPDATA'){$saved[$name]=[Environment]::GetEnvironmentVariable($name)}
 try{
     $names=@(Get-Content -LiteralPath (Join-Path $root 'tools\release\shipped-scripts.txt')|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '*.ps1' -and $_ -notlike '*.Common.ps1' -and $_ -notin $allowed})
+    $names+=@('Start-ProcessPolicySession','Stop-ProcessPolicySession','Get-ProcessPolicyAuditHistory','Get-ProcessPolicySessionStatus')|ForEach-Object {$_+'.ps1'}
+    $names+=@('Invoke-StutterOptimizationExecutor','Invoke-UninstallCleanupExecution')|ForEach-Object {$_+'.ps1'}
     if($names.Count -lt 40){throw ('Only '+$names.Count+' shipped entry scripts were found')}
     foreach($name in $names){
         $path=Join-Path $root ('backend\scripts\'+$name)

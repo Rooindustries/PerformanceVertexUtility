@@ -7,6 +7,7 @@ param(
     [switch]$ConfirmApply,
     [switch]$IncludeCommandLine
 )
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
