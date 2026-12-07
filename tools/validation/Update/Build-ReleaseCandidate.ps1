@@ -12,6 +12,7 @@ $env:RooIndustriesTestHooks=''
 $env:ROO_HARNESS_NONCE=$nonce
 $dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
 $clock=[Diagnostics.Stopwatch]::StartNew()
+$failure=$null;$receipt=$null
 try{
  if(-not$ProbeOnly){
   $feed=[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $Source 'tools\release\update-feed.txt'))).Trim()
@@ -33,10 +34,9 @@ try{
   if($embedded.feed -cne ('url='+$feed)){throw 'Candidate embedded feed differs from the committed feed.'}
   if((Get-HarnessItem $installer).VersionInfo.ProductVersion.TrimEnd(' ') -cne $version){throw 'Candidate ProductVersion differs from source.'}
   $clock.Stop()
-  Write-HarnessResult $OutRoot 'receipt.json' @{status='pass';version=$version;numericVersion=($version.Split('-')[0]+'.0');installer=$installer;bytes=(Get-HarnessItem $installer).Length;sha256=Get-HarnessFileSha256 $installer;stage=$stage;feed=$embedded.feed.Substring(4);embeddedResource=$embedded.feed;signed=$false;seconds=$clock.Elapsed.TotalSeconds;files=$files.Count}|Out-Null
+  $receipt=@{status='pass';version=$version;numericVersion=($version.Split('-')[0]+'.0');installer=$installer;bytes=(Get-HarnessItem $installer).Length;sha256=Get-HarnessFileSha256 $installer;stage=$stage;feed=$embedded.feed.Substring(4);embeddedResource=$embedded.feed;signed=$false;seconds=$clock.Elapsed.TotalSeconds;files=$files.Count}
  }
- Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
-}catch{
- $failure=$_;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{}
- throw $failure
-}
+}catch{$failure=$_}
+try{Complete-HarnessInvocation $(if($failure){'fail'}else{'pass'}) -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}
+if($failure){throw $failure}
+if($receipt){Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null}

@@ -239,7 +239,8 @@ finally{
  try{if($null -ne $operationsBefore){$opsReport=CleanOperations;if($opsReport.kept.Count){$cleanup.Add('Operations: kept what this run could not prove it made: '+($opsReport.kept -join ', '))}}}catch{$cleanup.Add('Operations: '+$_.Exception.Message)}
  try{if($settingsTouched){$path=Get-HarnessLongPath $settingsPath;if($settingsBytes){[IO.File]::WriteAllBytes($path,$settingsBytes)}elseif([IO.File]::Exists($path)){[IO.File]::Delete($path)}}}catch{$cleanup.Add('Settings: '+$_.Exception.Message)}
  $passed=-not$failure -and -not$cleanup.Count -and $checks.Count -and -not@($checks|Where-Object {-not$_.passed}).Count
- Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;operations=$opsReport;failure=$failure;cleanupErrors=$cleanup})|Out-Null
- Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($passed){'pass'}else{'fail'});evidence=$evidence;checks=$checks.Count;failed=@($checks|Where-Object {-not$_.passed}).Count}|Out-Null
- Complete-HarnessInvocation $(if($passed){'pass'}else{'fail'}) -Cleanup|Out-Null
+ $late=$null
+ try{Write-HarnessResult $evidence 'summary.json' ([ordered]@{status=$(if($passed){'pass'}else{'fail'});checks=$checks;shots=$shots;video=$video;privateFrames=$hidden;review=$review;switches=$switches;operations=$opsReport;failure=$failure;cleanupErrors=$cleanup})|Out-Null}catch{if($passed){$late=$_};$passed=$false}
+ try{$passed=(Complete-HarnessInvocation $(if($passed){'pass'}else{'fail'}) -Cleanup) -eq 'pass'}catch{if($passed){$late=$_};$passed=$false}
+ Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($passed){'pass'}else{'fail'});evidence=$evidence;checks=$checks.Count;failed=@($checks|Where-Object {-not$_.passed}).Count}|Out-Null;if($late){throw $late}
 }

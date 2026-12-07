@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $nonce=Initialize-HarnessInvocation 'memory-install' $OutRoot
 Ensure-HarnessOutputDirectory $OutRoot
 $exe='C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
+$failure=$null
 try{
  Assert-HarnessInstallStart $exe
  if((Get-HarnessFileSha256 $Installer) -cne $Sha256){throw 'Installer identity differs'}
@@ -14,6 +15,8 @@ try{
  $display=(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1').DisplayVersion
  $version=(Get-HarnessItem $exe).VersionInfo.ProductVersion.TrimEnd(' ')
  if($display -cne $ExpectedVersion -or $version -cne $ExpectedVersion){throw 'Installed version differs'}
- Write-HarnessResult $OutRoot 'receipt.json' @{status='pass';displayVersion=$display;productVersion=$version;installerSha256=$Sha256;setup=$started.Identity}|Out-Null
- Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
-}catch{$failure=$_;try{Complete-HarnessInvocation 'fail' -Cleanup|Out-Null}catch{};throw $failure}
+ $receipt=@{status='pass';displayVersion=$display;productVersion=$version;installerSha256=$Sha256;setup=$started.Identity}
+}catch{$failure=$_}
+try{Complete-HarnessInvocation $(if($failure){'fail'}else{'pass'}) -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}
+if($failure){throw $failure}
+Write-HarnessResult $OutRoot 'receipt.json' $receipt|Out-Null

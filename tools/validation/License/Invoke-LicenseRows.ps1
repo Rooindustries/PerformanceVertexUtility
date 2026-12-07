@@ -302,10 +302,14 @@ try {
     $results.S1.reason = $_.Exception.Message
     Note 'S1' 'error' $_.ScriptStackTrace
 } finally {
-    $json = ConvertTo-Json @{ label = $Label; rows = $results; steps = $steps } -Depth 10
-    [IO.File]::WriteAllText((Join-Path $out 'results.json'), $json, $utf8)
+    $late = $null
+    try {
+        $json = ConvertTo-Json @{ label = $Label; rows = $results; steps = $steps } -Depth 10
+        [IO.File]::WriteAllText((Join-Path $out 'results.json'), $json, $utf8)
+    } catch { if ($results.S1.result -eq 'passed') { $late = $_ } }
     $reason = if ($results.S1.reason) { ' :: ' + $results.S1.reason } else { '' }
     Write-Output ('ROW S1 ' + $results.S1.result + $reason)
-    try { Complete-HarnessInvocation $(if ($results.S1.result -ne 'passed') { 'fail' } else { 'pass' }) -Cleanup | Out-Null } catch { if ($results.S1.result -eq 'passed') { throw } }
+    try { Complete-HarnessInvocation $(if ($late -or $results.S1.result -ne 'passed') { 'fail' } else { 'pass' }) -Cleanup | Out-Null } catch { if ($results.S1.result -eq 'passed' -and -not $late) { $late = $_ } }
+    if ($late) { throw $late }
 }
 if ($results.S1.result -ne 'passed') { throw ('Row S1 ' + $results.S1.result) }

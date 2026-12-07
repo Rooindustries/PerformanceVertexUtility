@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 if(-not$ToolRoot){$ToolRoot=$PSScriptRoot}
 if($Source){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1');Initialize-HarnessInvocation 'upgrade-file-checks' $OutRoot|Out-Null;Ensure-HarnessOutputDirectory $OutRoot}
 if(-not$Source){[IO.Directory]::CreateDirectory($OutRoot)|Out-Null}
-$rows=[Collections.Generic.List[object]]::new()
+$rows=[Collections.Generic.List[object]]::new();$failure=$null
 try{
  if(-not$Source){
  function Invoke-HarnessCheckpoint([string]$Name){}
@@ -81,9 +81,8 @@ try{
  $interruptedBefore=Get-RehearsalPathState $interrupted
  Restore-RehearsalPaths @{metadata=@{paths=@(@{before=$interruptedBefore;saved=($interrupted+'.saved');movePlanned=$true});outputsReady=$false}}
  $rows.Add(@{check='journal intent written before a rename that never happened';status='pass'})
- [IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $OutRoot 'result.json')),(@{status='pass';checks=@($rows);windowsTasksAndRegistryTested=$false;windowsAclTested=[bool]$Source}|ConvertTo-Json -Depth 15))
- if($Source){Complete-HarnessInvocation 'pass' -Cleanup|Out-Null}
- Write-Output ('PASS '+$rows.Count+' rehearsal cases; real filesystem, fixture ledger, Windows tasks/registry deferred.')
-}catch{
- [IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $OutRoot 'result.json')),(@{status='fail';checks=@($rows);error=$_.Exception.Message}|ConvertTo-Json -Depth 15));throw
-}
+}catch{$failure=$_}
+if($Source){try{Complete-HarnessInvocation $(if($failure){'fail'}else{'pass'}) -Cleanup|Out-Null}catch{if(-not$failure){$failure=$_}}}
+if($failure){[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $OutRoot 'result.json')),(@{status='fail';checks=@($rows);error=$failure.Exception.Message}|ConvertTo-Json -Depth 15));throw $failure}
+[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $OutRoot 'result.json')),(@{status='pass';checks=@($rows);windowsTasksAndRegistryTested=$false;windowsAclTested=[bool]$Source}|ConvertTo-Json -Depth 15))
+Write-Output ('PASS '+$rows.Count+' rehearsal cases; real filesystem, fixture ledger, Windows tasks/registry deferred.')
