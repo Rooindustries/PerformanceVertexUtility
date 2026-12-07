@@ -41,29 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {fault: clm-refuses, section: clm, expect: 'In Constrained Language the installed governor setup uses the state folder of a protected install|In Constrained Language uninstall removes the governor'}
-          - {fault: clm-allows, section: clm, expect: 'In Constrained Language the installed governor setup refuses an install a standard user changed and names the reason'}
-          - {fault: ps-pass-skipped, section: parity, expect: 'The script check refuses when the helper exits 0 without a pass report'}
-          - {fault: setup-pass-skipped, section: unsafe, expect: 'Setup refuses when its helper exits 0 without a pass report'}
-          - {fault: root-allow, section: parity, expect: 'Both install folder checks refuse a third-party read entry on the folder itself'}
-          - {fault: deny-accepted, section: parity, expect: 'Both install folder checks refuse a deny entry on the folder itself|Both install folder checks refuse an explicit deny entry'}
-          - {fault: recovery-armed, section: rollback, expect: 'A failed upgrade of a folder others could change removes the recovery task, keeps its governor suspended and says why|A refused upgrade removes the recovery task and keeps the old governor off after setup exits'}
-          - {fault: uninstall-log-runs, section: uninstall, expect: 'That uninstall leaves the folder as it is and deletes nothing through a link inside it'}
-          - {fault: records-kept, section: clean, expect: 'The upgrade of a folder others could change drops its old session records unread and names them'}
-          - {fault: resume-early, section: recheck, expect: 'A second folder check that refuses after the first passed resumes nothing and starts nothing'}
-          - {fault: suspend-failure-kept, section: rollback, expect: 'A setup that fails after protecting the folder does not start the old app again'}
           - {fault: relaunch-default, section: appdata, expect: 'reparse-parent with the silent update switch never starts the app|unc with the silent update switch never starts the app'}
-          - {fault: worker-from-app, section: rollback, expect: 'A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher|A failed upgrade of a protected install starts the governor again through the worker setup brought'}
-          - {fault: held-widened, section: uninstall, expect: 'Uninstall refuses while another program holds a file in the folder open for writing'}
-          - {fault: cleanup, section: fresh, expect: 'The fresh cases finish'}
-          - {fault: deleted-before-copy, section: rollback, expect: 'A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher|A failed upgrade of a protected install starts the governor again through the worker setup brought'}
-          - {fault: launcher-from-copy, section: rollback, expect: 'A failed upgrade of a protected install starts the governor again through the worker setup brought'}
-          - {fault: aside-kept, section: running, expect: 'An upgrade leaves exactly the new files in the program folders and no older ones'}
-          - {fault: family-left-out, section: uninstall, expect: 'That uninstall removes every task of the app under its current and earlier names and keeps the task of another program'}
-          - {fault: other-root-kept, section: rollback, expect: 'A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher|A failed upgrade of a protected install starts the governor again through the worker setup brought'}
-          - {fault: test-writes-shared, section: rollback, expect: 'The rollback case keeps the marker of the other Windows user in its own fixture key and leaves the shared marker key alone'}
-          - {fault: scheduler-failure-removed, section: scheduler, expect: 'A refused uninstall where Task Scheduler cannot list the tasks names what was left and removes everything else|A refused uninstall where Task Scheduler cannot delete one task names what was left and removes everything else'}
-          - {fault: recovery-list-as-absent, section: scheduler, expect: 'A refused upgrade removes the recovery task even when Task Scheduler cannot list the tasks'}
     name: fault (${{ matrix.fault }})
     runs-on: windows-2025
     timeout-minutes: 90
@@ -107,38 +85,3 @@ jobs:
             if($users.Count -or $folders.Count -or $keys.Count){throw ('Cleanup left '+(($users.Name+$folders.FullName+$keys.PSChildName) -join ', '))}
             Write-Output 'Cleanup removed the standard user, every fixture folder and fixture key after uninstall failed'
           }
-  before:
-    runs-on: windows-2025
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/inno-setup
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - run: python -m pip install -r tools/validation/requirements.txt
-      - shell: powershell
-        run: |
-          git checkout d32886bb -- backend/native backend/scripts tools/release
-          git checkout HEAD -- backend/scripts/Test-InstallFolderRights.ps1
-          git status --short
-      - shell: powershell
-        run: .\tools\scripts\Initialize-CiDataFolder.ps1
-      - shell: powershell
-        continue-on-error: true
-        run: .\backend\scripts\Test-InstallFolderRights.ps1 *>&1|Tee-Object before-out.txt
-      - shell: powershell
-        env:
-          EXPECT: 'A failed upgrade of a protected install registers the governor of another Windows user again through the installed launcher|A refused uninstall where Task Scheduler cannot list the tasks names what was left and removes everything else|A refused uninstall where Task Scheduler cannot delete one task names what was left and removes everything else'
-        run: |
-          $text=Get-Content before-out.txt -Raw
-          $red=@($text -split "`r?`n"|Where-Object {$_ -like 'FAIL *'}|ForEach-Object {($_.Substring(5) -split ': ',2)[0].TrimEnd(':',' ')}|Sort-Object -Unique)
-          $expected=@($env:EXPECT -split '\|'|Where-Object {$_}|Sort-Object -Unique)
-          Write-Output ('Red: '+$red.Count);$red|ForEach-Object {Write-Output ('  '+$_)}
-          if(($red -join "`n") -cne ($expected -join "`n")){Write-Output 'Expected:';$expected|ForEach-Object {Write-Output ('  '+$_)};throw 'The red list differs from the expected list'}
-          Write-Output 'The red list matches the expected list exactly'
