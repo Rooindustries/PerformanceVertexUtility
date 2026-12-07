@@ -6,7 +6,7 @@ function Assert-RooIndustriesDistinctOperationPaths {
     $seen=@{}
     foreach($path in $Paths){
         if([string]::IsNullOrWhiteSpace($path)){continue}
-        $full=[IO.Path]::GetFullPath($path)
+        $full=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
         if($seen.ContainsKey($full)){throw 'Reviewed inputs, output files and journals must use separate paths.'}
         $seen[$full]=$true
     }

@@ -16,7 +16,6 @@ try {
         return
     }
     $request=(Read-RooIndustriesOperationJson $RequestPath).data
-    Open-RooIndustriesReport ([string]$request.outputPath) -Later
     if($request.schemaVersion -ne 1){throw 'Optimizer request schemaVersion must be 1.'}
     foreach($name in @('resetDefault','quiet','manualReviewApproved','allowFixtureExecution')) {
         $property=$request.PSObject.Properties[$name]
@@ -58,7 +57,6 @@ try {
     $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
     if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
     if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
-    Open-RooIndustriesReport ([string]$request.outputPath)
     & (Join-Path $PSScriptRoot $scriptName) @args
     if(-not $?){exit $LASTEXITCODE}
 } catch {

@@ -32,10 +32,10 @@ $attemptsBefore=$null
 $outputSafe=$false
 try {
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
-    if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(([IO.Path]::GetFullPath($JournalPath)+'.cancel'),([IO.Path]::GetFullPath($JournalPath)+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
+    $JournalPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($JournalPath)
+    if($OutputPath -and $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) -in @(($JournalPath+'.cancel'),($JournalPath+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
     Open-RooIndustriesReport $OutputPath
     $outputSafe=$true
-    $JournalPath=[IO.Path]::GetFullPath($JournalPath)
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {
         if(-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Apply requires the reviewed plan path and SHA-256.'}

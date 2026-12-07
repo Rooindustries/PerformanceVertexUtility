@@ -99,6 +99,15 @@ try {
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $requestedOutputPath)
     $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() })
     if (@($requestedPaths | Select-Object -Unique).Count -ne $requestedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
+    $inheritedExportTaken = $false
+    if ($Operation -eq 'Restore' -and $requestedOutputPath -and $RollbackManifestPath) {
+        try {
+            $inheritedExport = [string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile (Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath)) 'exportPath' '')
+            $inheritedExportTaken = $inheritedExport -and (Resolve-RooIndustriesPath $inheritedExport $inheritedExport).TrimEnd('\', '/').ToUpperInvariant() -eq (Resolve-RooIndustriesPath $requestedOutputPath $requestedOutputPath).TrimEnd('\', '/').ToUpperInvariant()
+        } catch {}
+    }
+    if ($inheritedExportTaken) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
+    Open-RooIndustriesReport $requestedOutputPath
     $persistedRollbackManifest = $null
     $resolvedRequestedRollbackManifestPath = $null
     $rollbackManifestBound = $false
@@ -139,7 +148,6 @@ try {
     $exportPaths = @(@($ExportPath, $manifestExportReference) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() } | Select-Object -Unique)
     $resolvedPaths = @($exportPaths) + @(@($RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() })
     if (@($resolvedPaths | Select-Object -Unique).Count -ne $resolvedPaths.Count) { throw 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }
-    Open-RooIndustriesReport $requestedOutputPath
     $OutputPath = $requestedOutputPath
     if ($Operation -eq 'Restore') {
         $effectiveRestoreExportPath = if ([string]::IsNullOrWhiteSpace($ExportPath)) { [string](Get-RooIndustriesPropertyValue $rollbackManifest 'exportPath' '') } else { $ExportPath }
