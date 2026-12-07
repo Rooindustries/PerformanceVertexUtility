@@ -236,7 +236,7 @@ public sealed class ProtectedSessions
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
         if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
-        var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
+        var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash, 1); ValidatePlan(plan);
         var governor = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));
         using var gate = ProcessPolicyStore.Gate();
         governor.RequireUnownedLaunch(plan.GamePath, plan.Controls.Keys);
@@ -691,11 +691,11 @@ public sealed class ProtectedSessions
     }
     private static void ValidatePlan(ProtectedSessionPreview plan)
     {
+        if (plan.SchemaVersion != 1) throw new InvalidDataException("Unsupported protected-session preview version.").WithReason(GovernorReason.UnsupportedVersion);
         if (plan.Owner is null || plan.Launcher is null || plan.Controls is null || plan.OriginalAffinity is null || plan.OriginalLaunchSettings?.Values is null ||
             string.IsNullOrWhiteSpace(plan.GamePath) || plan.GameHash is not { Length: 64 } || plan.LauncherHash is not { Length: 64 } || plan.TopologyHash is not { Length: 64 })
             throw new InvalidDataException("Required session identity or original state is missing.").WithReason(GovernorReason.NoSessionIdentity);
         plan.Owner.Verify();
-        if (plan.SchemaVersion != 1) throw new InvalidDataException("Unsupported protected-session preview version.").WithReason(GovernorReason.UnsupportedVersion);
         if (!Guid.TryParseExact(plan.OperationId, "N", out _) || !plan.AcceptLauncherScope || !Path.IsPathFullyQualified(plan.GamePath) || plan.Controls.Count == 0)
             throw new InvalidDataException("Incomplete protected-session preview.").WithReason(GovernorReason.IncompleteSessionPreview);
         foreach (var pair in plan.Controls)
@@ -720,11 +720,13 @@ public sealed class ProtectedSessions
     }
     private static ProtectedSessionState ReadState(string root)
     {
-        var state = OperationFiles.Read<ProtectedSessionState>(StatePath(root));
+        var bytes = OperationFiles.ReadBytes<ProtectedSessionState>(StatePath(root));
+        using (var document = JsonDocument.Parse(bytes)) OperationFiles.RequireVersion(document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("preview", out var embedded) ? embedded : default, 1);
+        var state = OperationFiles.Deserialize<ProtectedSessionState>(bytes, 1);
         if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported session recovery state version.").WithReason(GovernorReason.UnsupportedVersion);
         if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.").WithReason(GovernorReason.IncompleteSessionState);
         ValidatePlan(state.Preview);
-        var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash);
+        var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash, 1);
         if (JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.").WithReason(GovernorReason.SessionSourceChanged);
         ValidateState(root, state);
         return state;

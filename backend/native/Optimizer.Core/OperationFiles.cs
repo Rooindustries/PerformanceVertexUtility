@@ -38,14 +38,14 @@ public static class OperationFiles
         WriteIndented = true,
     };
 
-    public static T Read<T>(string path, string? expectedHash = null)
+    public static T Read<T>(string path, string? expectedHash = null, int? version = null)
     {
         using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash));
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         if (expectedHash is not null && !string.Equals(Hash(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Reviewed operation bytes changed. Create a new preview.").WithReason(GovernorReason.ReviewedBytesChanged);
-        return Deserialize<T>(bytes);
+        return Deserialize<T>(bytes, version);
     }
 
     public static (T Value, string Hash) ReadHashed<T>(string path)
@@ -78,11 +78,18 @@ public static class OperationFiles
         return reader.ReadToEnd();
     }
 
-    public static T Deserialize<T>(byte[] bytes)
+    public static T Deserialize<T>(byte[] bytes, int? version = null)
     {
         using var document = JsonDocument.Parse(bytes);
+        if (version is { } supported) RequireVersion(document.RootElement, supported);
         CheckProperties(document.RootElement);
         return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
+    }
+
+    public static void RequireVersion(JsonElement element, int version)
+    {
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("schemaVersion", out var found) && !(found.ValueKind == JsonValueKind.Number && found.TryGetInt32(out var number) && number == version))
+            throw new InvalidDataException("The saved data is from another version.").WithReason(GovernorReason.UnsupportedVersion);
     }
 
     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));

@@ -54,8 +54,9 @@ public sealed record GovernorFailure(GovernorException Exception, int HResult, i
         : Win32Error == ((HResult >> 16 & 0xFFFF) == 0x8007 ? HResult & 0xFFFF : null));
 
     internal static bool Counted(int count, GovernorFailure[]? failures) => failures is not null
-        && failures.All(failure => failure is { Count: > 0 } && (failure with { Count = null }).Valid) && failures.Sum(failure => (long)failure.Count!) == count
-        && failures.Select(failure => failure with { Count = null }).Distinct().Count() == failures.Length;
+        && failures.All(failure => (failure with { Count = null }).Valid) && failures.Select(failure => failure with { Count = null }).Distinct().Count() == failures.Length
+        && (failures.All(failure => failure.Count is null) ? count == 0 ? failures.Length == 0 : failures.Length > 0 && count >= failures.Length
+            : failures.All(failure => failure.Count > 0) && failures.Sum(failure => (long)failure.Count!) == count);
 }
 
 public abstract record GovernorRecord

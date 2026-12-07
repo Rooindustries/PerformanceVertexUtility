@@ -377,7 +377,7 @@ public sealed class ProcessPolicyStore
                         Thread.Sleep(Math.Min(held, 60000));
                     }
     #endif
-                    var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes);
+                    var rule = OperationFiles.Deserialize<SavedProcessRule>(bytes, 1);
                     Validate(rule);
                     RequireNamed(path, rule);
                     var hash = OperationFiles.Hash(bytes);
@@ -477,8 +477,8 @@ public sealed class ProcessPolicyStore
 
     private static void Validate(SavedProcessRule rule)
     {
-        rule.Owner.Verify();
         if (rule.SchemaVersion != 1) throw new InvalidDataException("Unsupported saved process rule version.").WithReason(GovernorReason.UnsupportedVersion);
+        rule.Owner.Verify();
         if (!IsRuleId(rule.RuleId) || !Guid.TryParseExact(rule.Revision, "N", out _) || string.IsNullOrWhiteSpace(rule.Name) ||
             rule.MatchMode is not ("path" or "filename") || !Path.IsPathFullyQualified(rule.ExecutablePath) ||
             string.IsNullOrWhiteSpace(Path.GetFileName(rule.ExecutablePath)) || (rule.ExecutableHash is not null && rule.ExecutableHash.Length != 64) ||
@@ -554,6 +554,7 @@ public sealed partial class ProcessPolicyHost
     private readonly Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)> _ruleFiles = new(StringComparer.OrdinalIgnoreCase);
     private long _rulesFailing = -1;
     private (GovernorFailure? Folder, (string Rule, GovernorFailure Failure)[] Rules)? _rulesLogged;
+    private GovernorFailure? _privilegeLogged;
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Retry> _retries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Gate> _gates = new(StringComparer.Ordinal);
@@ -1226,9 +1227,14 @@ public sealed partial class ProcessPolicyHost
         catch (Exception error)
         {
             var denied = ProcessFailures.Denied(error);
-            if (denied && OwnerSid(running) is { } sid && sid != _state.Owner.UserSid) return _gates[key] = new("otherAccount", OtherAccount, null, null);
+            string? sid = null;
+            try { sid = denied ? OwnerSid(running) : null; }
+            catch (Exception stuck) when (stuck.Data[nameof(GovernorReason)] is GovernorReason.PrivilegeNotRestored) { error = stuck; }
+            if (sid is not null && sid != _state.Owner.UserSid) return _gates[key] = new("otherAccount", OtherAccount, null, null);
             var kind = denied ? "denied" : "error";
             Fail("gate|" + key, kind, error.Message, null, key);
+            if (error.Data[nameof(GovernorReason)] is GovernorReason.PrivilegeNotRestored && GovernorFailure.Of(error) is var failure && failure != _privilegeLogged)
+                GovernorLog.Write(_store.Root, new GovernorCheckFailed(1 << Math.Min(_retries["gate|" + key].Attempt, 4), _privilegeLogged = failure));
             return new(kind, error.Message, null, null);
         }
     }
@@ -1239,6 +1245,7 @@ public sealed partial class ProcessPolicyHost
         if (_owners.TryGetValue(key, out var known)) return known;
         _ownerLookups++;
         var sid = ProcessSnapshot.UserSid(running.ProcessId);
+        _privilegeLogged = null;
         if (sid is not null) _owners[key] = sid;
         return sid;
     }
