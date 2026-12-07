@@ -514,9 +514,11 @@ function Get-ChangeHelpers {
     }
 }
 
-function Stop-ChangeHelpers {
+function Stop-ChangeHelpers([int]$WaitSeconds=30){
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    while(@(Get-ChangeHelpers).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
+    $running=@(Get-ChangeHelpers)
+    if($running.Count -gt 0){Write-Log ('Waiting for a change the app started to finish ('+$running[0].action+').')}
+    while(@(Get-ChangeHelpers).Count -gt 0 -and $clock.Elapsed.TotalSeconds -lt $WaitSeconds){Start-Sleep -Milliseconds 200}
     $helpers=@(Get-ChangeHelpers)
     $changing=@($helpers|Where-Object {$_.action -cin $script:ChangeActions})
     if($changing.Count -gt 0){throw ('A change the app started is still running ('+$changing[0].action+').')}
@@ -528,6 +530,18 @@ function Stop-ChangeHelpers {
     }
     $left=@(Get-ChangeHelpers)
     if($left.Count -gt 0){throw ('A change the app started is still running ('+$left[0].action+').')}
+}
+
+function Remove-TimerStartup([int]$WaitSeconds=30){
+    $uninstalling=Join-Path (Split-Path $hostExe -Parent) 'uninstalling'
+    try {
+        [IO.File]::WriteAllBytes($uninstalling,[byte[]]@())
+        Stop-ChangeHelpers $WaitSeconds
+        foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}
+    } catch {
+        Remove-Item -LiteralPath $uninstalling -Force -ErrorAction SilentlyContinue
+        throw
+    }
 }
 
 function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds){
@@ -725,16 +739,8 @@ switch($Action){
     'Remove' {
         Remove-Watchdog
         if(Test-Path -LiteralPath $hostExe){
-            $uninstalling=Join-Path (Split-Path $hostExe -Parent) 'uninstalling'
-            try {
-                [IO.File]::WriteAllBytes($uninstalling,[byte[]]@())
-                Stop-ChangeHelpers
-                foreach($message in @((Invoke-Host 'timer-remove-installed' '').messages)){Write-Log ([string]$message)}
-            } catch {
-                Remove-Item -LiteralPath $uninstalling -Force -ErrorAction SilentlyContinue
-                Write-Log ('Uninstall stopped: '+$_.Exception.Message)
-                exit 5
-            }
+            try {Remove-TimerStartup}
+            catch {Write-Log ('Uninstall stopped: '+$_.Exception.Message);exit 5}
         } else {Write-Log 'kept: older-version timer task, if present; installed helper is missing'}
         foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null

@@ -5,6 +5,8 @@ using RooIndustries.Optimizer;
 
 try
 {
+if (args is ["tweak-apply" or "timer-refresh-installed", var heldRoot, var heldFiles]) { DataFolderChecks.HeldHelper(heldRoot, heldFiles); return; }
+if (args is ["timer-remove-installed", "-"]) { DataFolderChecks.SetupRemoveHelper(); return; }
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
 if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
 if (args is ["--probe"] or ["--probe-ready"]) { if (args[0] == "--probe-ready") Console.WriteLine("ready"); Thread.Sleep(TimeSpan.FromMinutes(3)); return; }
