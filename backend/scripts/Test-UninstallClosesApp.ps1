@@ -14,7 +14,8 @@ $install=Join-Path $base 'install';$outside=Join-Path $base 'tool';$operations=J
 $held=[Collections.Generic.List[Diagnostics.Process]]::new()
 try{
     foreach($folder in (Join-Path $install 'backend\scripts'),(Join-Path $install 'app'),$outside,$operations){[IO.Directory]::CreateDirectory($folder)|Out-Null}
-    foreach($script in 'Invoke-ProtectedGameSession.ps1','BrandCompatibility.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $install ('backend\scripts\'+$script))}
+    $shipped=@(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\release\shipped-scripts.txt')|ForEach-Object {$_.Trim()}|Where-Object {$_ -and -not $_.StartsWith('#')})
+    foreach($script in $shipped){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $install ('backend\scripts\'+$script))}
     $standIn=Join-Path $base 'stand-in.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition @'
 using System; using System.Diagnostics; using System.IO;

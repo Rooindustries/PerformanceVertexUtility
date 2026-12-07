@@ -18,9 +18,9 @@ function Start-Writer([string]$Path,[string]$Mode,[string]$Gate=''){
     $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true
     return [Diagnostics.Process]::Start($info)
 }
-function Invoke-Outer([string]$Script,[string]$Arguments){
+function Invoke-Outer([string]$Script,[string]$Arguments,[string]$Folder=$PSScriptRoot){
     $info=[Diagnostics.ProcessStartInfo]::new('powershell.exe')
-    $info.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $PSScriptRoot $Script)+'" '+$Arguments
+    $info.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $Folder $Script)+'" '+$Arguments
     $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
     $process=[Diagnostics.Process]::Start($info);$null=$process.StandardError.ReadToEndAsync();$text=$process.StandardOutput.ReadToEnd();$process.WaitForExit()
     return [pscustomobject]@{exit=$process.ExitCode;result=@($text|ConvertFrom-Json)}
@@ -72,11 +72,11 @@ try {
         $refused=Read-Result (& (Join-Path $PSScriptRoot $name) -OptimizationId timer-resolution -OutputPath $stutter 2>&1)
         Assert (Test-Refused $refused $stutter) ($name+' refuses an existing output path and keeps it byte for byte')
     }
-    $stutterLate=Join-Path $root 'stutter-late.json';$parent=Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1'
-    $line=(Select-String -LiteralPath $parent -SimpleMatch "'Invoke-StutterOptimizationRealExecutor.ps1') @realParams").LineNumber
-    $breakpoint=Set-PSBreakpoint -Script $parent -Line $line -Action {[IO.File]::WriteAllText($stutterLate,'earlier stutter-late.json')}
-    try {$global:LASTEXITCODE=0;$childRefused=Read-Result (& $parent -OptimizationId timer-resolution -OutputPath $stutterLate 2>&1);$code=$LASTEXITCODE}finally{Remove-PSBreakpoint $breakpoint}
-    Assert ($code -ne 0 -and (Test-Refused $childRefused $stutterLate)) 'The stutter parent exits nonzero with its child''s refusal when the destination appears after the parent took it'
+    $stutterLate=Join-Path $root 'stutter-late.json';$standIn=[IO.Directory]::CreateDirectory((Join-Path $root 'stutter')).FullName
+    Copy-Item -Path (Join-Path $PSScriptRoot '*.Common.ps1'),(Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -Destination $standIn
+    [IO.File]::WriteAllText((Join-Path $standIn 'Invoke-StutterOptimizationRealExecutor.ps1'),("[IO.File]::WriteAllText('"+$stutterLate+"','earlier stutter-late.json')`r`n. '"+(Join-Path $PSScriptRoot 'OperationState.Common.ps1')+"'`r`nOpen-RooIndustriesReport '"+$stutterLate+"'"))
+    $childRefused=Invoke-Outer 'Invoke-StutterOptimization.ps1' ('-OptimizationId timer-resolution -OutputPath "'+$stutterLate+'"') $standIn
+    Assert (Test-OuterRefused $childRefused $stutterLate) 'The stutter parent exits nonzero with its child''s refusal when the destination appears after the parent took it'
     $stutterFresh=Join-Path $root 'stutter-fresh.json'
     $forwarded=@(& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId timer-resolution -OutputPath $stutterFresh 2>&1) -join "`n"
     Assert ((Test-Path -LiteralPath $stutterFresh) -and $null -ne ([IO.File]::ReadAllText($stutterFresh)|ConvertFrom-Json).schemaVersion -and $forwarded -notlike '*REPORT_NOT_WRITTEN*') 'The stutter parent and its child write one report to a fresh path'
