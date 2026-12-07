@@ -186,7 +186,6 @@ try {
     $canApplyFixture = ($ConfirmApply -and $AllowDisposableFixtureApply -and $blockingGates.Count -eq 0)
     if ($canApplyFixture) { Assert-RooIndustriesReportOutsidePlan (@($resolvedBackupRoot) + @($items | ForEach-Object { Resolve-RooIndustriesPath ([string]$_.target) })) }
 
-
     $backupRecords = New-Object System.Collections.Generic.List[object]
     $deletedRecords = New-Object System.Collections.Generic.List[object]
     $rollbackManifestPath = $null

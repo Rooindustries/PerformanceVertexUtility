@@ -113,7 +113,6 @@ function Test-RooIndustriesPathsOverlap([string]$Path, [string]$Other) {
 function Assert-RooIndustriesReportOutsidePlan([string[]]$Plan, [string[]]$CallerReport = @()) {
     $report = $script:RooIndustriesReport
     foreach ($full in @($(if ($null -ne $report) { $report.full }) + $CallerReport)) {
-
         if (-not $full) { continue }
         $hits = @($Plan | Where-Object { $_ -and (Test-RooIndustriesPathsOverlap $full $_) })
         if ($hits.Count) { Exit-RooIndustriesReport ('This run writes or reads ' + $hits[0] + ' itself, so it stopped before changing anything because the report path is, holds or sits inside it: ' + $full) }
