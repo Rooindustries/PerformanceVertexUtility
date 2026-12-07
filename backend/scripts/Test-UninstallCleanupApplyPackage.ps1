@@ -385,6 +385,55 @@ try {
     Assert ($review.postUninstallReview.reviewRequired -and @($review.postUninstallReview.targets[0].entries | Where-Object {$_.path -like '*new user file.txt' -and $_.sha256}).Count -eq 1) 'A fresh post-vendor scan returns current content hashes for separate review'
     $replay=Read-Result (& $applyScript @a)
     Assert ($replay.executionReused -and $replay.status -eq 'cleanup-review-required' -and $replay.executionSequence.Count -eq 0) 'Replaying vendor completion neither relaunches it nor deletes leftovers'
+    $case=New-Case 'vendor-deletes-during-review'; $a=$case.args
+    Set-Remover $case $vendorExe @($case.targets[0])
+    $looseHash=(Get-FileHash -LiteralPath $case.targets[1] -Algorithm SHA256).Hash.ToLowerInvariant()
+    $vendorDelete=Join-Path $case.root 'vendor delete.txt'
+    $deletePrelude=@'
+Set-PSBreakpoint -Command Get-FileHash -Action {
+    $entryVariable=Get-Variable -Name entry -ErrorAction SilentlyContinue
+    if ((Get-Variable -Name records -ErrorAction SilentlyContinue) -and $entryVariable -and $entryVariable.Value.Name -eq 'loose.txt') {
+        $reviewing=$entryVariable.Value.FullName
+        $streamVariable=Get-Variable -Name stream -ErrorAction SilentlyContinue
+        $held=[bool]($streamVariable -and $streamVariable.Value -and $streamVariable.Value.CanRead)
+        $outcome=try { [IO.File]::Delete($reviewing); 'deleted' } catch { 'refused' }
+        [IO.File]::WriteAllText('SEEN', ('held=' + $held + ' ' + $outcome + ' gone=' + (-not (Test-Path -LiteralPath $reviewing))))
+    }
+} | Out-Null
+'@.Replace('SEEN', $vendorDelete.Replace("'", "''"))
+    $deleteOutput=Invoke-ChildApply $a $deletePrelude $case.root
+    $deleting=try { Read-Result $deleteOutput } catch { $null }
+    $looseEntries=@($deleting.postUninstallReview.targets | Where-Object { $_.target -eq $case.targets[1] } | ForEach-Object { $_.entries })
+    $seenDelete=if (Test-Path -LiteralPath $vendorDelete) { [IO.File]::ReadAllText($vendorDelete) } else { 'not reached' }
+    Assert ($deleting.status -eq 'cleanup-review-required' -and $seenDelete -eq 'held=True deleted gone=True' -and $looseEntries.Count -eq 1 -and $looseEntries[0].sha256 -eq $looseHash -and -not (Test-Path -LiteralPath $case.targets[1])) ('A vendor process deletes a leftover while the post-vendor scan reads it, and the scan keeps the hash it read: ' + $seenDelete)
+    $case=New-Case 'restore-during-apply'; $a=$case.args
+    $restoreSeen=Join-Path $case.root 'restore reached.txt'; $restoreOut=Join-Path $case.root 'restore output.json'
+    $restoreChild=Join-Path $case.root 'restore child.ps1'; $restoreLine=Join-Path $case.root 'restore command.txt'
+    Set-Content -LiteralPath $restoreChild -Encoding UTF8 -Value @'
+param([string]$RestoreScript,[string]$Manifest,[string]$Seen,[string]$MarkerKey,[string]$OutputPath)
+$global:RooIndustriesSeen=$Seen
+Set-PSBreakpoint -Command Read-RooIndustriesUninstallJsonFile -Action { Add-Content -LiteralPath $global:RooIndustriesSeen 'manifest' } | Out-Null
+Set-PSBreakpoint -Command Test-RooIndustriesCleanupSameFile -Action { Add-Content -LiteralPath $global:RooIndustriesSeen 'hash' } | Out-Null
+& $RestoreScript -RollbackManifestPath $Manifest -OutputPath $OutputPath -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply -FixtureMarkerKey $MarkerKey | Out-Null
+'@
+    [IO.File]::WriteAllText($restoreLine, ('-NoProfile -ExecutionPolicy Bypass -File "' + $restoreChild + '" -RestoreScript "' + $restoreScript + '" -Manifest "' + $a.RollbackManifestPath + '" -Seen "' + $restoreSeen + '" -MarkerKey "' + $markerKey + '" -OutputPath "' + $restoreOut + '"'))
+    $restorePrelude=@'
+Set-PSBreakpoint -Command Remove-ApplyPackageTarget -Action {
+    if (-not $global:RooIndustriesRestoreRan) {
+        $global:RooIndustriesRestoreRan=$true
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), [IO.File]::ReadAllText('LINE'))
+        $start.UseShellExecute=$false; $start.CreateNoWindow=$true
+        $restore=[Diagnostics.Process]::Start($start)
+        if (-not $restore.WaitForExit(90000)) { $restore.Kill() }
+    }
+} | Out-Null
+'@.Replace('LINE', $restoreLine.Replace("'", "''"))
+    $applyOutput=Invoke-ChildApply $a $restorePrelude $case.root
+    $applied=try { Read-Result $applyOutput } catch { $null }
+    $restoreRun=if (Test-Path -LiteralPath $restoreOut) { Get-Content -LiteralPath $restoreOut -Raw | ConvertFrom-Json } else { $null }
+    $restoreReached=if (Test-Path -LiteralPath $restoreSeen) { (Get-Content -LiteralPath $restoreSeen) -join ',' } else { 'nothing' }
+    Assert ($null -ne $restoreRun -and $restoreRun.status -eq 'failed' -and $restoreRun.dryRun -and @($restoreRun.restoredItems).Count -eq 0 -and $restoreReached -eq 'nothing') ('A restore started while its cleanup holds the lock stops before it reads the manifest or opens a live target: ' + $restoreReached)
+    Assert ($applied.status -eq 'success' -and $applied.summary.deletedCount -eq 2 -and -not (Test-Path -LiteralPath $case.targets[0]) -and -not (Test-Path -LiteralPath $case.targets[1])) 'The cleanup the restore met finishes its reviewed deletes'
     $handoffExe = Join-Path $tempRoot 'Roo Industries Handoff Fixture.exe'
     Add-Type -TypeDefinition @'
 using System;
