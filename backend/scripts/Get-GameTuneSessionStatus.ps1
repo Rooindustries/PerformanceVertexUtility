@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
 
 try {
+    if ($PSBoundParameters.ContainsKey('SessionId')) { $null = Assert-RooIndustriesPathSegment $SessionId 'The Game Tune session id' }
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
@@ -53,7 +54,7 @@ try {
     }
     foreach ($path in $sessionFiles) {
         try {
-            $data = Read-RooIndustriesJsonFile $path
+            $data = Read-RooIndustriesSessionRecord $path $SessionId
             $sessions.Add([pscustomobject]@{ path = $path; data = $data; started = [datetime](Get-RooIndustriesPropertyValue $data 'startedAtUtc' ([datetime]::MinValue)) }) | Out-Null
         } catch { $scanErrors.Add((New-RooIndustriesIssue 'GAME_TUNE_STATUS_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $path $false 'Check the saved session before restoring.' $null)) | Out-Null }
     }

@@ -150,7 +150,7 @@ function Get-RooIndustriesProcessPolicySessionDirectory {
         [string]$ResolvedPolicyStateRoot,
         [string]$SessionId
     )
-    return Join-Path $ResolvedPolicyStateRoot (Assert-RooIndustriesPathSegment $SessionId 'The process policy session id')
+    return Join-RooIndustriesPathSegment $ResolvedPolicyStateRoot $SessionId 'The process policy session id'
 }
 
 function Write-RooIndustriesProcessPolicyJsonFile {
@@ -202,7 +202,7 @@ function Resolve-RooIndustriesProcessPolicySessionFile {
     }
     $resolvedStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     if ($SessionId -ne '') {
-        return Get-RooIndustriesSessionFileById (Get-RooIndustriesProcessPolicySessionDirectory $resolvedStateRoot $SessionId) $SessionId
+        return Join-Path (Get-RooIndustriesProcessPolicySessionDirectory $resolvedStateRoot $SessionId) 'session.json'
     }
     return Get-RooIndustriesProcessPolicyLatestSessionFile $resolvedStateRoot
 }

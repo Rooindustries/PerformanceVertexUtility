@@ -115,12 +115,13 @@ function New-PolicyRestorePreview {
 }
 
 try {
+    if ($PSBoundParameters.ContainsKey('SessionId')) { $null = Assert-RooIndustriesPathSegment $SessionId 'The process policy session id' }
     $session = $null
     $resolvedSessionPath = $null
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-            $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+            $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $SessionId
             $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         }
     }
@@ -286,7 +287,7 @@ try {
     }
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+        $session = Read-RooIndustriesSessionRecord $resolvedSessionPath ([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''))
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = $false

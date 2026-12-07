@@ -22,16 +22,22 @@ $script:fixtureTasks=@([pscustomobject]@{TaskName=$legacy;Description=$oldDescri
 $rejected=$false;try{Find-RooIndustriesCompatibleTask $current $legacy $description $oldDescription|Out-Null}catch{$rejected=$true}
 Check $rejected 'Ambiguous old and new registrations cannot silently select a worker'
 $common=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'),[ref]$null,[ref]$null)
-$functions=@($common.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Assert-RooIndustriesPathSegment','Assert-RooIndustriesGuidSegment'},$true)|ForEach-Object {$_.Extent.Text})
+$functions=@($common.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Assert-RooIndustriesPathSegment','Join-RooIndustriesPathSegment','Assert-RooIndustriesGuidSegment'},$true)|ForEach-Object {$_.Extent.Text})
 $guid='0123456789abcdef0123456789abcdef'
 $rules=[ordered]@{
-    'a generated id'=@('game-tune-overwatch-stream-session-20261208-101500','process-governor-probalance-governor-20261208-101500','process-policy-persistent-policy-20261208-101500','process-profile-overwatch-stream-session-20261208-101500',$guid,'console','com10','nul-session')
+    'a generated id'=@('game-tune-overwatch-stream-session-20261208-101500','process-governor-probalance-governor-20261208-101500','process-policy-persistent-policy-20261208-101500','process-profile-overwatch-stream-session-20261208-101500',$guid,'console','com10','nul-session',('n'*255))
     'is empty'=@('','   ',[string][char]9)
     'holds a folder separator'=@('..\outside','a/b','\\?\x','\\.\x')
     'holds a drive or stream colon'=@('C:','session:stream')
     'holds a character Windows does not allow in a name'=@(('a'+[char]0+'b'),('a'+[char]9+'b'),'a<b','a>b','a"b','a|b','a?b','a*b')
+    'starts with a space'=@(' session',' x.json')
     'ends in a dot or space'=@('.','..','session.','.. ','session ')
     'is a Windows device name'=@('NUL','con.json','nul .json','CON..txt','CONOUT$','LPT1',('COM'+[char]0xB9))
+    'is longer than a Windows name can be'=@(('n'*256),('n'*300))
+}
+$pathRules=[ordered]@{
+    'a path that fits'=@(('s'*25))
+    'makes a path longer than Windows allows'=@(('s'*26),('s'*200))
 }
 $guidRules=[ordered]@{
     'a generated guid'=@($guid)
@@ -39,7 +45,7 @@ $guidRules=[ordered]@{
 }
 $lines=@("`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")+$functions
 $expected=@()
-foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a generated id'},@{rules=$guidRules;check='Assert-RooIndustriesGuidSegment';ok='a generated guid'})){
+foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a generated id'},@{rules=$pathRules;check="Join-RooIndustriesPathSegment 'C:\$('p'*200)'";ok='a path that fits'},@{rules=$guidRules;check='Assert-RooIndustriesGuidSegment';ok='a generated guid'})){
     foreach($rule in $set.rules.Keys){
         foreach($value in $set.rules[$rule]){
             $literal='(-join [char[]]@('+(@([int[]][char[]]$value) -join ',')+'))'
@@ -55,7 +61,7 @@ try{
     $out=@(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $probe)
 }finally{Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue}
 $failed=@()
-foreach($rule in @($rules.Keys)+@($guidRules.Keys)){
+foreach($rule in @($rules.Keys)+@($pathRules.Keys)+@($guidRules.Keys)){
     $bad=@(for($i=0;$i -lt $expected.Count;$i++){if($expected[$i].StartsWith($rule+'|') -and [string]$out[$i] -cne $expected[$i]){[string]$out[$i]}})
     if($bad.Count -gt 0){$failed+=$rule;Write-Output ('FAIL The id rule '+$rule+': '+($bad -join '; '))}else{Write-Output ('PASS The id rule: '+$rule)}
 }

@@ -147,6 +147,7 @@ function New-GovernorRestorePreview {
 }
 
 try {
+    if ($PSBoundParameters.ContainsKey('SessionId')) { $null = Assert-RooIndustriesPathSegment $SessionId 'The governor session id' }
     $session = $null
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {
@@ -154,14 +155,14 @@ try {
         if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
             throw 'The selected process governor session file was not found.'
         }
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+        $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $SessionId
     }
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         if ($null -eq $session) {
             $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
         }
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-            if ($null -eq $session) { $session = Read-RooIndustriesJsonFile $resolvedSessionPath }
+            if ($null -eq $session) { $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $SessionId }
             $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         }
     }
@@ -174,25 +175,25 @@ try {
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.governor.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {
         throw 'The process governor backup is not a confirmed backup for this session type.'
     }
-    $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')
+    $sessionIdValue = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) 'The governor session id'
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
-    if ([string]::IsNullOrWhiteSpace($sessionIdValue) -or [string]::IsNullOrWhiteSpace($profileId)) {
+    if ([string]::IsNullOrWhiteSpace($profileId)) {
         throw 'The process governor backup identity is incomplete.'
     }
-    if (-not [string]::IsNullOrWhiteSpace($SessionId) -and $SessionId -cne $sessionIdValue) {
+    if ($SessionId -ne '' -and [string]::CompareOrdinal($SessionId, $sessionIdValue) -ne 0) {
         throw 'The process governor session ID does not match the selected backup.'
     }
     if ($null -eq $session) {
         $candidateSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $sessionIdValue '' $StateRoot
         if ($candidateSessionPath -and (Test-Path -LiteralPath $candidateSessionPath)) {
             $resolvedSessionPath = $candidateSessionPath
-            $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+            $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
         }
     }
     if ($null -ne $session) {
         $sessionBackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         $recordedSessionPath = [string](Get-RooIndustriesPropertyValue $session 'sessionPath' '')
-        if ([string](Get-RooIndustriesPropertyValue $session 'sessionId' '') -cne $sessionIdValue -or
+        if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''), $sessionIdValue) -ne 0 -or
             [string](Get-RooIndustriesPropertyValue $session 'profileId' '') -cne $profileId -or
             [string]::IsNullOrWhiteSpace($sessionBackupPath) -or
             -not [string]::Equals((Resolve-RooIndustriesPath $sessionBackupPath $sessionBackupPath), $resolvedBackupPath, [StringComparison]::OrdinalIgnoreCase) -or
@@ -383,7 +384,7 @@ try {
     }
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+        $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = ($status -in @('partial', 'failed'))

@@ -46,10 +46,18 @@ function Assert-RooIndustriesPathSegment([string]$Value,[string]$Name) {
     elseif($Value -match '[\\/]'){'holds a folder separator'}
     elseif($Value -match ':'){'holds a drive or stream colon'}
     elseif($Value -match '[\x00-\x1F<>"|?*]'){'holds a character Windows does not allow in a name'}
+    elseif($Value -match '^ '){'starts with a space'}
     elseif($Value -match '[. ]\z'){'ends in a dot or space'}
     elseif($Value -match '^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9\u00B9\u00B2\u00B3]) *(\.|\z)'){'is a Windows device name'}
+    elseif($Value.Length -gt 255){'is longer than a Windows name can be'}
     if($problem){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' '+$problem+', so it was not used as a folder name.')}
     return $Value
+}
+
+function Join-RooIndustriesPathSegment([string]$Parent,[string]$Value,[string]$Name,[int]$Reserve=30) {
+    $path=Join-Path $Parent (Assert-RooIndustriesPathSegment $Value $Name)
+    if($path.Length+$Reserve -gt 259){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' makes a path longer than Windows allows, so it was not used as a folder name.')}
+    return $path
 }
 
 function Assert-RooIndustriesGuidSegment([string]$Value,[string]$Name) {

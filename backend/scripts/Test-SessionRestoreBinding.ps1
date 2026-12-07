@@ -20,9 +20,18 @@ function Invoke-Stop([string]$Script, [string]$SessionId, [string]$SessionPath, 
     $json = if (Test-Path -LiteralPath $OutputPath) { Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json } else { $null }
     return [pscustomobject]@{ ExitCode = $exitCode; Json = $json }
 }
-function Invoke-Status([string]$Name, [string]$SessionId, [string]$StateRoot, [string]$OutputPath) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $Name) -SessionId $SessionId -StateRoot $StateRoot -OutputPath $OutputPath | Out-Null
-    return Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json
+function Invoke-InProcess([string]$Name, [hashtable]$Arguments) {
+    $output = Join-Path $tempRoot ([guid]::NewGuid().ToString('N') + '.json')
+    try { & (Join-Path $PSScriptRoot $Name) @Arguments -OutputPath $output | Out-Null } catch { }
+    if (Test-Path -LiteralPath $output) { return Get-Content -LiteralPath $output -Raw | ConvertFrom-Json }
+    return $null
+}
+function Test-Refused([object]$Json) { return [string]$Json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' }
+function Test-SamePath([string]$Left, [string]$Right) { return $Left -ne '' -and $Right -ne '' -and [string]::Equals([IO.Path]::GetFullPath($Left), [IO.Path]::GetFullPath($Right), [StringComparison]::OrdinalIgnoreCase) }
+function Add-RouteCheck([string]$Name, [bool]$Refused, [bool]$Reached, [string]$Effect) {
+    if ($Refused -and -not $Reached) { Add-Check $true $Name '' }
+    elseif ($Reached) { Add-Check $false '' "REACHED $Name`: $Effect" }
+    else { Add-Check $false '' "UNREACHED $Name`: neither refused by name nor reached its join" }
 }
 function New-SessionFixture([string]$Root, [string]$Kind, [string]$SessionId, [string]$ProfileId) {
     $directory = Join-Path $Root $SessionId
@@ -113,22 +122,82 @@ try {
         $outsideHash = (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash
         $escape = Invoke-Stop $script '' '' $crafted.BackupPath (Join-Path $tempRoot "$kind-outside.json") -Confirm -StateRoot $stateFolder
         $rewritten = (Get-FileHash -LiteralPath $outsideSession -Algorithm SHA256).Hash -ne $outsideHash -or (Test-Path -LiteralPath (Join-Path $tempRoot "$kind-outside\events.jsonl"))
-        Add-Check ($escape.ExitCode -ne 0 -and [string]$escape.Json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' -and -not $rewritten) "$kind restore refuses a saved session id that is not one folder name" "$kind restore followed a saved session id outside its state folder: decoy rewritten=$rewritten"
+        Add-RouteCheck "$kind restore refuses a saved session id that is not one folder name" ($escape.ExitCode -ne 0 -and (Test-Refused $escape.Json)) $rewritten 'the session outside its state folder was rewritten'
+        foreach ($saved in @('', ' ')) {
+            $blankSaved = New-SessionFixture (Join-Path $stateFolder 'blank-saved') $kind "$kind-blank-saved" "$kind-blank-profile"
+            $blankBackup = Get-Content -LiteralPath $blankSaved.BackupPath -Raw | ConvertFrom-Json
+            $blankBackup.sessionId = $saved
+            Write-Json $blankSaved.BackupPath $blankBackup
+            $savedResult = Invoke-InProcess (Split-Path $script -Leaf) @{ BackupPath = $blankSaved.BackupPath; StateRoot = $stateFolder }
+            Add-RouteCheck "$kind restore refuses a saved $(if ($saved) { 'blank' } else { 'empty' }) session id by name" (Test-Refused $savedResult) ([string]$savedResult.errors[0].message -clike '*identity is incomplete*') 'refused with the older incomplete-identity message'
+        }
     }
     $policyOutput = Join-Path $tempRoot 'policy-outside.json'
     Write-Json (Join-Path $tempRoot 'policy-outside\session.json') ([pscustomobject]@{ schemaVersion = 1; sessionId = '..\..\policy-outside.'; profileId = 'policy-profile'; sessionStatus = 'completed'; status = 'completed'; restorable = $true })
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Get-ProcessPolicySessionStatus.ps1') -SessionId '..\..\policy-outside.' -StateRoot (Join-Path $tempRoot 'policy-state') -OutputPath $policyOutput | Out-Null
     $policy = Get-Content -LiteralPath $policyOutput -Raw | ConvertFrom-Json
-    Add-Check ($policy.status -eq 'failed' -and [string]$policy.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') 'process policy status refuses a session id that is not one folder name' "process policy status read a session outside its state folder: returned $($policy.status) $($policy.sessionPath)"
-    foreach ($route in @(@('Get-GameTuneSessionStatus.ps1', 'game-tune-sessions'), @('Get-ProcessGovernorSessionStatus.ps1', 'process-governor-sessions'), @('Get-ProcessPolicySessionStatus.ps1', 'process-policy-sessions'))) {
-        $statusRoot = Join-Path $tempRoot ('status-' + $route[1])
-        $latest = New-SessionFixture (Join-Path $statusRoot $route[1]) 'game' 'latest-session' 'latest-profile'
-        $blank = Invoke-Status $route[0] ' ' $statusRoot (Join-Path $statusRoot 'blank.json')
-        Add-Check ($blank.status -eq 'failed' -and [string]$blank.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') "$($route[0]) refuses a blank session id by name" "$($route[0]) answered a blank session id: returned $($blank.status) $($blank.sessionPath)"
-        Write-Json (Join-Path $statusRoot "$($route[1])\other-session\session.json") (Get-Content -LiteralPath $latest.SessionPath -Raw | ConvertFrom-Json)
-        $alias = Invoke-Status $route[0] 'other-session' $statusRoot (Join-Path $statusRoot 'alias.json')
-        Add-Check ($alias.status -eq 'failed' -and [string]$alias.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*') "$($route[0]) refuses a folder whose saved session has another id" "$($route[0]) answered with another session's record: returned $($alias.status) $($alias.sessionPath)"
+    Add-RouteCheck 'process policy status refuses a session id that is not one folder name' (Test-Refused $policy) ($policy.status -ne 'failed' -and (Test-SamePath ([string]$policy.sessionPath) (Join-Path $tempRoot 'policy-outside\session.json'))) "returned $($policy.status) $($policy.sessionPath)"
+
+    $routes = @(
+        @{ Status = 'Get-GameTuneSessionStatus.ps1'; Stop = 'Stop-GameTuneSession.ps1'; Folder = 'game-tune-sessions'; Kind = 'game' },
+        @{ Status = 'Get-ProcessGovernorSessionStatus.ps1'; Stop = 'Stop-ProcessGovernorSession.ps1'; Folder = 'process-governor-sessions'; Kind = 'governor' },
+        @{ Status = 'Get-ProcessPolicySessionStatus.ps1'; Stop = 'Stop-ProcessPolicySession.ps1'; Folder = 'process-policy-sessions'; Kind = 'governor' })
+    foreach ($route in $routes) {
+        $statusRoot = Join-Path $tempRoot ('selector-' + $route.Folder)
+        $latest = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind 'latest-session' 'latest-profile'
+        $omitted = Invoke-InProcess $route.Status @{ StateRoot = $statusRoot }
+        Add-Check ($omitted.sessionId -ceq 'latest-session' -and $omitted.status -eq 'restorable') "$($route.Status) keeps the latest session when no id is given" "$($route.Status) lost the latest session when no id was given: returned $($omitted.status) $($omitted.sessionId)"
+        foreach ($given in @('', ' ')) {
+            $label = if ($given) { 'blank' } else { 'empty' }
+            $blank = Invoke-InProcess $route.Status @{ SessionId = $given; StateRoot = $statusRoot }
+            Add-RouteCheck "$($route.Status) refuses a supplied $label session id by name" (Test-Refused $blank) ($blank.status -eq 'restorable') "returned the latest session $($blank.sessionId)"
+            foreach ($withBackup in @($false, $true)) {
+                $arguments = @{ SessionId = $given; StateRoot = $statusRoot }
+                if ($withBackup) { $arguments.BackupPath = $latest.BackupPath }
+                $stop = Invoke-InProcess $route.Stop $arguments
+                Add-RouteCheck "$($route.Stop) refuses a supplied $label session id by name $(if ($withBackup) { 'with' } else { 'without' }) a backup path" (Test-Refused $stop) ($null -ne $stop -and $stop.status -ne 'failed') "went ahead with $($stop.status) $($stop.sessionPath)"
+            }
+        }
+        Write-Json (Join-Path $statusRoot "$($route.Folder)\other-session\session.json") (Get-Content -LiteralPath $latest.SessionPath -Raw | ConvertFrom-Json)
+        $alias = Invoke-InProcess $route.Status @{ SessionId = 'other-session'; StateRoot = $statusRoot }
+        Add-RouteCheck "$($route.Status) refuses a folder whose saved session has another id" (Test-Refused $alias) ($alias.status -eq 'restorable' -and $alias.sessionId -ceq 'latest-session') "returned another session's record $($alias.sessionPath)"
     }
+
+    $global:RooIndustriesSwap = @{ Path = ''; At = 0; Seen = 0; Decoy = '' }
+    function global:Test-Path {
+        $swap = $global:RooIndustriesSwap
+        if ($swap.Path -and $args -contains $swap.Path) {
+            $swap.Seen++
+            if ($swap.Seen -eq $swap.At) { Copy-Item -LiteralPath $swap.Decoy -Destination $swap.Path -Force }
+        }
+        Microsoft.PowerShell.Management\Test-Path @args
+    }
+    foreach ($route in @(@('Get-GameTuneSessionStatus.ps1', 'game-tune-sessions'), @('Get-ProcessGovernorSessionStatus.ps1', 'process-governor-sessions'), @('Get-ProcessPolicySessionStatus.ps1', 'process-policy-sessions'), @('Stop-ProcessPolicySession.ps1', 'process-policy-sessions'))) {
+        $orderRoot = Join-Path $tempRoot ('order-' + $route[0])
+        $kept = New-SessionFixture (Join-Path $orderRoot $route[1]) 'governor' 'order-session' 'order-profile'
+        $decoyRecord = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
+        $decoyRecord.sessionId = 'decoy-session'
+        $decoyRecord.backupManifestPath = Join-Path $orderRoot 'decoy-backup.json'
+        Copy-Item -LiteralPath $kept.BackupPath -Destination $decoyRecord.backupManifestPath
+        $decoyFile = Join-Path $orderRoot 'decoy-session.json'
+        Write-Json $decoyFile $decoyRecord
+        $original = [IO.File]::ReadAllBytes($kept.SessionPath)
+        $orders = @()
+        $reads = 0
+        for ($at = 0; $at -le $reads; $at++) {
+            [IO.File]::WriteAllBytes($kept.SessionPath, $original)
+            $global:RooIndustriesSwap.Path = $kept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.Decoy = $decoyFile
+            $json = Invoke-InProcess $route[0] @{ SessionId = 'order-session'; StateRoot = $orderRoot }
+            $global:RooIndustriesSwap.Path = ''
+            if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
+            $orders += [pscustomobject]@{ At = $at; Refused = Test-Refused $json; Kept = Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath; Decoy = Test-SamePath ([string]$json.backupManifestPath) $decoyRecord.backupManifestPath }
+        }
+        $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
+        $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
+        Add-RouteCheck "$($route[0]) uses only the session record it checked, whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "returned the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
+    }
+    Remove-Item -LiteralPath Function:\Test-Path -Force
+    Remove-Variable -Name RooIndustriesSwap -Scope Global
 
     New-RooIndustriesFixtureFolder $tempRoot
     $fixtureExe = Join-Path $tempRoot 'RooStateIdFixture.exe'
@@ -147,24 +216,26 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Apply-ProcessProfile.ps1') -ProfilePath $applyProfilePath -StateRoot (Join-Path $tempRoot 'apply-state') -OutputPath $output -ConfirmApply @Recovery | Out-Null
         $fixture.Refresh()
         $json = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
-        return [pscustomobject]@{ Refused = [string]$json.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*'; Priority = [string]$fixture.PriorityClass }
+        return [pscustomobject]@{ Refused = Test-Refused $json; Message = [string]$json.errors[0].message; Priority = [string]$fixture.PriorityClass }
     }
     $byId = Invoke-Apply 'apply-profile-id' 'x\..\..\..\escape'
     $escaped = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter 'escape-*').Count -gt 0
-    Add-Check ($byId.Refused -and -not $escaped -and $byId.Priority -eq 'Normal') 'profile apply refuses a profile id that is not one folder name before changing the process' "profile apply wrote its backup outside the state folder: escaped=$escaped priority=$($byId.Priority)"
+    Add-RouteCheck 'profile apply refuses a profile id that is not one folder name before changing the process' ($byId.Refused -and $byId.Priority -eq 'Normal') $escaped "wrote its backup outside the state folder, priority $($byId.Priority)"
+    $longId = Invoke-Apply 'apply-profile-long' ('p' * 190)
+    Add-RouteCheck 'profile apply refuses a profile id that makes its backup path too long before changing the process' ($longId.Refused -and $longId.Priority -eq 'Normal') ($longId.Message -like '*too long*' -or $longId.Priority -ne 'Normal') "went on to the file system: $($longId.Message) priority $($longId.Priority)"
     $generation = [guid]::NewGuid().ToString('N')
     $journal = Join-Path $tempRoot 'apply-journal\process-apply.json'
     $spacedBackup = Join-Path $tempRoot "apply-journal\process-profile-backups\ $generation\backup.json"
     Write-Json $journal ([pscustomobject]@{ generation = " $generation"; path = $spacedBackup })
     $byJournal = Invoke-Apply 'apply-journal' 'state-id-fixture' @('-RecoveryJournal', $journal, '-RecoveryGeneration', " $generation")
     $written = Test-Path -LiteralPath $spacedBackup
-    Add-Check ($byJournal.Refused -and -not $written -and $byJournal.Priority -eq 'Normal') 'profile apply refuses a generation that is not the id the app made' "profile apply used a generation the app did not make: backup written=$written priority=$($byJournal.Priority)"
+    Add-RouteCheck 'profile apply refuses a generation that is not the id the app made' ($byJournal.Refused -and -not $written -and $byJournal.Priority -eq 'Normal') ($written -or $byJournal.Priority -ne 'Normal') "went ahead: backup written=$written priority $($byJournal.Priority)"
     $lockFolder = Join-Path $tempRoot 'apply-journal-unlocked'
     $beforeLock = Invoke-Apply 'apply-before-lock' 'state-id-fixture' @('-RecoveryJournal', (Join-Path $lockFolder 'process-apply.json'), '-RecoveryGeneration', $generation.ToUpperInvariant())
     $locked = Test-Path -LiteralPath $lockFolder
-    Add-Check ($beforeLock.Refused -and -not $locked) 'profile apply checks the generation before taking the apply lock' "profile apply took the apply lock before checking the generation: lock folder made=$locked"
+    Add-RouteCheck 'profile apply checks the generation before taking the apply lock' $beforeLock.Refused $locked 'made the lock folder first'
 
-    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'))) {
+    foreach ($case in @(@('cleanup-empty', 'fixture-good', '---'), @('cleanup-shared', 'fixture a', 'fixture-a'), @('cleanup-name-long', 'fixture-good', ('n' * 256)), @('cleanup-path-long', 'fixture-good', ('q' * 200)))) {
         $cleanupRoot = Join-Path $tempRoot $case[0]
         $items = @(foreach ($index in 1, 2) {
             $target = Join-Path $cleanupRoot "leftover-$index.txt"
@@ -178,22 +249,46 @@ try {
         $cleanup = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
         $kept = @($items | Where-Object { Test-Path -LiteralPath $_.target }).Count
         $backedUp = Test-Path -LiteralPath (Join-Path $cleanupRoot '_roo-cleanup-backup')
-        Add-Check ([string]$cleanup.errors[0].message -clike 'STATE_ID_NOT_SEGMENT:*' -and $kept -eq 2 -and -not $backedUp) "$($case[0]) checks every backup name before the first copy or delete" "$($case[0]) copied or deleted before checking every backup name: kept $kept of 2, backup folder made=$backedUp"
+        Add-RouteCheck "$($case[0]) checks every backup name and path before the first copy or delete" (Test-Refused $cleanup) ($kept -lt 2 -or $backedUp) "kept $kept of 2, backup folder made=$backedUp"
     }
 
     $protectedHost = Join-Path $tempRoot 'protected-host'
-    foreach ($name in 'Optimizer.Host.dll', 'hostpolicy.dll', 'Optimizer.Host.exe') { Write-Json (Join-Path $protectedHost $name) '' }
+    Write-Json (Join-Path $protectedHost 'Optimizer.Host.dll') ''
+    $nativeBoundary = Join-Path $protectedHost 'native-boundary.cmd'
+    Set-Content -LiteralPath $nativeBoundary -Encoding ASCII -Value @('@echo off', 'more > "%~dp0%2.request"', 'echo {"status":"failed","error":{"message":"NATIVE_BOUNDARY_REACHED"}}', 'exit /b 1')
+    $nativeRequest = Join-Path $protectedHost 'protected-session-check.request'
+    function Invoke-ProtectedStart([string]$PreviewPath) {
+        Remove-Item -LiteralPath $nativeRequest -Force -ErrorAction SilentlyContinue
+        $message = try { & (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Start -PreviewPath $PreviewPath -ReviewHash 'unreviewed' -HostDirectory $protectedHost -DotNetPath $nativeBoundary -ConfirmApply | Out-Null; '' } catch { $_.Exception.Message }
+        $request = if (Test-Path -LiteralPath $nativeRequest) { Get-Content -LiteralPath $nativeRequest -Raw | ConvertFrom-Json } else { $null }
+        return [pscustomobject]@{ Message = $message; Request = $request }
+    }
     $protectedPreview = Join-Path $tempRoot 'protected-preview.json'
     $operation = [guid]::NewGuid()
     $canonical = $operation.ToString('N')
     foreach ($form in @(@('canonical', $canonical), @('upper case', $canonical.ToUpperInvariant()), @('leading space', " $canonical"), @('trailing newline', "$canonical`n"), @('braced', $operation.ToString('B')), @('dashed', $operation.ToString('D')), @('parent folder', "..\$canonical"))) {
         Write-Json $protectedPreview ([pscustomobject]@{ operationId = $form[1] })
-        $message = try { & (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Start -PreviewPath $protectedPreview -ReviewHash 'unreviewed' -HostDirectory $protectedHost -ConfirmApply | Out-Null; '' } catch { $_.Exception.Message }
-        $refused = $message -clike 'STATE_ID_NOT_SEGMENT: The protected session id*'
-        if ($form[0] -eq 'canonical') { Add-Check (-not $refused) 'protected Start passes the id the app makes on to the native check' "protected Start refused the id the app makes: $message" }
-        else { Add-Check $refused "protected Start refuses a $($form[0]) id before the native check" "protected Start sent a $($form[0]) id to the native check: $message" }
+        $start = Invoke-ProtectedStart $protectedPreview
+        $reached = $start.Message -ceq 'NATIVE_BOUNDARY_REACHED' -and $null -ne $start.Request
+        if ($form[0] -eq 'canonical') { Add-Check ($reached -and (Test-SamePath ([string]$start.Request.previewPath) $protectedPreview)) 'protected Start passes the id the app makes on to the native check' "protected Start did not reach the native check with the id the app makes: $($start.Message)" }
+        else { Add-RouteCheck "protected Start refuses a $($form[0]) id before the native check" ($start.Message -clike 'STATE_ID_NOT_SEGMENT: The protected session id*' -and $null -eq $start.Request) ($null -ne $start.Request) "sent it to the native check: $($start.Message)" }
     }
+    $processFolder = Join-Path $tempRoot 'protected-process'
+    $shellFolder = Join-Path $tempRoot 'protected-shell'
+    Write-Json (Join-Path $processFolder 'preview.json') ([pscustomobject]@{ operationId = $canonical })
+    Write-Json (Join-Path $shellFolder 'preview.json') ([pscustomobject]@{ operationId = $canonical.ToUpperInvariant() })
+    $processDirectory = [Environment]::CurrentDirectory
+    Push-Location -LiteralPath $shellFolder
+    try {
+        [Environment]::CurrentDirectory = $processFolder
+        $relative = Invoke-ProtectedStart 'preview.json'
+    } finally {
+        [Environment]::CurrentDirectory = $processDirectory
+        Pop-Location
+    }
+    Add-Check ($relative.Message -ceq 'NATIVE_BOUNDARY_REACHED' -and (Test-SamePath ([string]$relative.Request.previewPath) (Join-Path $processFolder 'preview.json'))) 'protected Start reads and sends one preview path for a relative path' "protected Start read one preview and sent another: $($relative.Message) $($relative.Request.previewPath)"
 } finally {
+    if (Test-Path -LiteralPath Function:\Test-Path) { Remove-Item -LiteralPath Function:\Test-Path -Force }
     if ($fixture -and -not $fixture.HasExited) { $fixture.Kill(); [void]$fixture.WaitForExit(5000) }
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 }
