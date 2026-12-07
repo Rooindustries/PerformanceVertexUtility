@@ -65,7 +65,8 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=False)
     receipt = windows.upload_frame(args.host, args.expected_machine, 'roo-industries-ur', True, args.parent)
     (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
-    status = 'fail'
+    output = None
+    failure = None
     try:
         lease(args, receipt)
         prepare = '. ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Harness.Common.ps1')
@@ -83,37 +84,48 @@ def main():
                     or any(len(marker) != 3 or marker[1] not in expected or marker[2] != '0' for marker in markers)
                     or {marker[1] for marker in markers} != expected):
                 raise RuntimeError('Remote checks failed or returned incomplete results: ' + json.dumps(markers))
-        failed = None
         try:
             output = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-UnavailableRow.ps1',
                                                {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\capture', 'Label': args.label,
                                                 **({'BeforeFix': True} if args.before_fix else {}), **({'BrokenModule': True} if args.broken_module else {}),
                                                 **({'Reads': True} if args.reads else {})}, 30).stdout
         except subprocess.CalledProcessError as error:
-            output, failed = error.stdout or '', error
-        (args.out_dir / 'capture.log').write_text(output)
-        marker = next((line.split(' ', 2) for line in output.splitlines() if line.startswith('ROO_INDUSTRIES_ROW_CAPTURE ')), None)
-        if marker:
-            try:
-                windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + marker[2].replace('\\', '/'), str(args.out_dir / 'evidence')],
-                                      timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
-            except Exception as error:
-                if not failed:
-                    raise
-                print('evidence download failed: ' + repr(error), file=sys.stderr, flush=True)
-        if failed:
-            raise failed
-        if not marker or marker[1] != 'pass':
-            raise RuntimeError('Row capture did not report a pass')
-        capture = next((args.out_dir / 'evidence').glob('capture-*.json'))
-        encode(capture, args.out_dir / 'evidence' / 'frames', args.out_dir / (args.label + '.mp4'))
-        status = 'pass'
-    finally:
-        clear = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
-        closed = windows.invoke(args.host, args.expected_machine, clear, timeout=windows.CLEANUP_TIMEOUT)
-        (args.out_dir / 'cleanup.log').write_text(closed.stdout)
-        print('capture ' + status + ': ' + str(args.out_dir), flush=True)
+            output = error.stdout or ''
+            raise
+    except BaseException as error:
+        failure = error
 
+    def marker():
+        return next((line.split(' ', 2) for line in (output or '').splitlines() if line.startswith('ROO_INDUSTRIES_ROW_CAPTURE ')), None)
+
+    def download(f):
+        found = marker()
+        try:
+            folder = found[2] if found else receipt['runRoot'] + '\\capture\\unavailable-row-' + args.label + '-' + windows.completion(output or '')['nonce']
+        except ValueError:
+            return
+        windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + folder.replace('\\', '/'), str(args.out_dir / 'evidence')],
+                              timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+
+    def conclude(f):
+        if f is None:
+            found = marker()
+            if not found or found[1] != 'pass':
+                raise RuntimeError('Row capture did not report a pass')
+            capture = next((args.out_dir / 'evidence').glob('capture-*.json'))
+            encode(capture, args.out_dir / 'evidence' / 'frames', args.out_dir / (args.label + '.mp4'))
+
+    def clear(f):
+        command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
+        try:
+            closed = windows.invoke(args.host, args.expected_machine, command, timeout=windows.CLEANUP_TIMEOUT).stdout
+        except subprocess.CalledProcessError as error:
+            (args.out_dir / 'cleanup.log').write_text((error.stdout or '') + (error.stderr or ''))
+            raise
+        (args.out_dir / 'cleanup.log').write_text(closed)
+
+    windows.finish(failure, [(lambda f: output is None or (args.out_dir / 'capture.log').write_text(output), False), (download, True), (conclude, False), (clear, True),
+                             (lambda f: print('capture ' + ('fail' if f else 'pass') + ': ' + str(args.out_dir), flush=True), False)])
 
 if __name__ == '__main__':
     main()

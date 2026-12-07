@@ -22,6 +22,7 @@ def main():
     failures = []
     copied = False
     kept = ''
+    failure = None
     try:
         (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
         windows.enter_host_lease(args.host, args.expected_machine, receipt)
@@ -29,11 +30,15 @@ def main():
             output = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-TweakReads.ps1',
                                                {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\capture', 'Label': args.label}, 45).stdout
         except subprocess.CalledProcessError as error:
+            if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)):
+                raise
             output = error.stdout or ''
             failures.append(f'The Windows wrapper exited with code {error.returncode}.')
-        (args.out_dir / 'capture.log').write_text(output)
+        nonce = ''
         try:
-            if windows.completion(output)['passed'] is not True:
+            done = windows.completion(output)
+            nonce = done['nonce']
+            if done['passed'] is not True:
                 failures.append('The Windows wrapper receipt says the run did not pass.')
         except ValueError as error:
             failures.append(str(error))
@@ -41,33 +46,46 @@ def main():
         evidence = re.search(r' detections=(\d+|not read) (.+)$', marker)
         if not evidence:
             failures.append('The capture printed no evidence folder.')
+            kept = receipt['runRoot'] + '\\capture\\tweak-reads-' + args.label + '-' + nonce if nonce else ''
         else:
             if evidence.group(1) == 'not read':
                 failures.append('The capture did not read Defender, so new detections were not checked.')
             kept = evidence.group(2)
-            windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + evidence.group(2).replace('\\', '/'), str(args.out_dir / 'evidence')],
+        (args.out_dir / 'capture.log').write_text(output)
+    except BaseException as error:
+        failure = error
+
+    def download(f):
+        nonlocal copied
+        if kept:
+            windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + kept.replace('\\', '/'), str(args.out_dir / 'evidence')],
                                   timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
             copied = True
-    except (subprocess.SubprocessError, OSError, ValueError) as error:
-        failures.append(f'The run stopped early: {error}')
-    finally:
+
+    def clear(f):
+        if kept and not copied:
+            return
+        command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
+        try:
+            closed = windows.invoke(args.host, args.expected_machine, command, timeout=windows.CLEANUP_TIMEOUT).stdout
+        except subprocess.CalledProcessError as error:
+            (args.out_dir / 'cleanup.log').write_text((error.stdout or '') + (error.stderr or ''))
+            raise
+        (args.out_dir / 'cleanup.log').write_text(closed)
+
+    def report(f):
+        if f is not None:
+            failures.append(f'The run stopped early: {f}')
         if kept and not copied:
             failures.append(f'Copying the capture evidence failed, so the Windows frame {receipt["runRoot"]} on {args.host} was kept with its evidence in {kept}. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
-        else:
-            if not copied:
-                failures.append('The capture evidence was not copied from the Windows frame before it was cleaned up.')
-            clear = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
-            try:
-                closed = windows.invoke(args.host, args.expected_machine, clear, timeout=windows.CLEANUP_TIMEOUT)
-                (args.out_dir / 'cleanup.log').write_text(closed.stdout)
-            except subprocess.CalledProcessError as error:
-                (args.out_dir / 'cleanup.log').write_text((error.stdout or '') + (error.stderr or ''))
-                failures.append(f'Cleaning up the Windows frame failed with code {error.returncode}.')
-    print(marker, flush=True)
-    for failure in failures:
-        print(failure, flush=True)
-    sys.exit(0 if marker.startswith('ROO_INDUSTRIES_TWEAK_READS pass ') and not failures else 1)
+        elif not copied:
+            failures.append('The capture evidence was not copied from the Windows frame.')
+        print(marker, flush=True)
+        for line in failures:
+            print(line, flush=True)
 
+    windows.finish(failure, [(download, True), (clear, True), (report, False)])
+    sys.exit(0 if marker.startswith('ROO_INDUSTRIES_TWEAK_READS pass ') and not failures else 1)
 
 if __name__ == '__main__':
     main()
