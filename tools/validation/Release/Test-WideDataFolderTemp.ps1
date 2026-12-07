@@ -138,7 +138,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             Start-ScheduledTask -TaskName $taskName
             $until=[DateTime]::UtcNow.AddSeconds(180)
             while(-not(Test-Path -LiteralPath $out) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 500}
-        }finally{Stop-ScheduledTask -TaskName $taskName;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+        }finally{try{Stop-ScheduledTask -TaskName $taskName}finally{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}}
         if(-not(Test-Path -LiteralPath $out)){return @{ps=$null;cs=$null;temp=$null;user=$null;text='the task wrote no result in 180 s'}}
         $run=[IO.File]::ReadAllText($out)|ConvertFrom-Json
         try{$ps=$run.ps|ConvertFrom-Json}catch{$ps=[pscustomobject]@{crash=$run.ps}}
