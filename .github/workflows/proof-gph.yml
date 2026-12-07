@@ -1,0 +1,83 @@
+name: proof-gph
+on:
+  push:
+    branches: [servi/proof-gph-d]
+permissions:
+  contents: read
+jobs:
+  arm:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [head-a, head-b, late, fault-applyslow, fault-latesave, fault-enableskip, fault-secondnowait, fault-rotation, fault-readafter, suite-1, suite-2]
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Apply the arm
+        shell: powershell
+        run: |
+          python proof\fault.py '${{ matrix.arm }}'
+          if ($LASTEXITCODE) { exit 1 }
+          git log -1 --format='head %H'
+          git status --short
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Scenarios
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $arm = '${{ matrix.arm }}'
+          $pinned = 'PinnedHashCache'; $read = 'RuleRestoredDuringRead'; $edit = 'SameSizeRuleEdit'; $gate = 'ClaimsGateOnlyForEnabling'; $lock = 'SaveWaitsForRulesLock'
+          $unread = 'PinnedUnreadable'; $reuse = 'PidReuse'; $denied = 'ClaimsHostStateDeniedBriefly'; $locked = 'ClaimsHostStateLockedBriefly'
+          $plan = @{
+            'head-a' = @($pinned) * 5 + @($lock) * 4 + @($gate) * 3 + @($denied) * 3 + @($locked) * 3
+            'head-b' = @($read) * 3 + @($edit) * 3 + @($unread) * 2 + @($reuse) * 2
+            'late' = @($pinned, $read, $edit, $gate, $lock, $denied, $locked) * 2 + @($reuse)
+            'fault-applyslow' = @($pinned) * 2
+            'fault-latesave' = @($read, $edit)
+            'fault-enableskip' = @($gate) * 2
+            'fault-secondnowait' = @($lock) * 2
+            'fault-rotation' = @($pinned) * 2 + @($reuse)
+            'fault-readafter' = @($denied, $locked) }
+          $select = if ($arm -like 'suite-*') { "-ShardCount 2 -ShardIndex $([int]$arm.Substring(6) - 1)" } else { "-Scenario $($plan[$arm] -join ',')" }
+          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 $select -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
+          $code = $LASTEXITCODE
+          $log = Get-Content artifacts\validation\suite.log
+          $log | Where-Object { $_ -match '^(FAIL|RESULT|SUMMARY) |^ROTAT|MEASURE (rulesLockOrder|saveWaitsForRulesLock|pinnedApplyingChecks|pinnedHashCounts|pinnedUnreadable|gateOrder|reusedIdApplyingCheck|sameSizeEdit|thirdVersion|Claims\w+\.exe apply)' } | ForEach-Object { "LOG $_" }
+          "RESULT suite exit $code"
+          $c = @{ count = 'A pinned 1.5 GB executable is read once'; later = 'Later starts get their rule in the check that first sees them'
+                  third = 'A third version was saved while the governor was still paused'; edit = 'The edit finished while the governor was still inside that check'
+                  held = 'finish while the governor gate is still held'; enable = 'Turning a rule on still waits for the gate'
+                  wait = 'The second save waited for the first one to release the lock'; completes = 'A second save that arrives while the first holds the rules lock completes'
+                  overlap = 'ownership read of host.json began while host.json was'; applies = 'CPU selection on a field no rule owns succeeds' }
+          $want = @{ 'fault-applyslow' = @($c.later); 'fault-latesave' = @($c.third, $c.edit); 'fault-enableskip' = @($c.enable); 'fault-secondnowait' = @($c.wait); 'fault-readafter' = @($c.overlap) }[$arm]
+          $deny = @{ 'fault-applyslow' = @($c.count); 'fault-enableskip' = @($c.held); 'fault-secondnowait' = @($c.completes); 'fault-readafter' = @($c.applies) }[$arm]
+          if (-not $want) { $want = @() }
+          if (-not $deny) { $deny = @() }
+          $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })
+          $missing = @($want | Where-Object { $w = $_; @($fails | Where-Object { $_.Contains($w) }).Count -eq 0 })
+          $wrong = @($deny | Where-Object { $d = $_; @($fails | Where-Object { $_.Contains($d) }).Count -gt 0 })
+          $rotated = @($log | Where-Object { $_.StartsWith('ROTATED') }).Count
+          "RESULT expected red: $($want -join ' | '), missing: $($missing.Count), must stay green but red: $($wrong.Count), FAIL lines: $($fails.Count), rotations: $rotated"
+          $fails | ForEach-Object { "FAILLINE $_" }
+          if (-not $want.Count) { if ($code -or $fails.Count -or ($arm -eq 'fault-rotation' -and -not $rotated)) { exit 1 } else { exit 0 } }
+          if ($code -and -not $missing.Count -and -not $wrong.Count) { exit 0 }
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.arm }}
+          path: artifacts/validation/
+          if-no-files-found: ignore
