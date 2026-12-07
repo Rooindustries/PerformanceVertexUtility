@@ -85,14 +85,22 @@ public static class OperationFiles
         return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.");
     }
 
-    public static void Write<T>(string path, T value, bool replace = true) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), replace);
+    public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
 
     public static void RequireNew(string path)
     {
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
-        if (Path.Exists(path)) throw new IOException("Something is already saved at the output path, so nothing was changed: " + Path.GetFullPath(path));
+        if (Path.Exists(path)) throw new ReportNotWrittenException("Something is already saved at the output path, so nothing was changed: " + Path.GetFullPath(path), null, null);
+    }
+
+    public static void WriteReport<T>(string path, T value) where T : notnull => WriteReport(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), value);
+
+    public static void WriteReport(string path, byte[] bytes, object result)
+    {
+        try { WriteBytes(path, bytes, replace: false); }
+        catch (Exception error) { throw new ReportNotWrittenException("Nothing was written to the output path " + path + ": " + error.Message, result, error); }
     }
 
     public static void WriteBytes(string path, byte[] bytes, bool replace = true)
@@ -102,7 +110,7 @@ public static class OperationFiles
         TestStorage.Data(path);
 #endif
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        using var file = new TemporaryFile(path);
+        using var file = new TemporaryFile(path, replace ? ".tmp" : ".report.tmp");
         file.Stream.Write(bytes);
         file.Stream.Flush(flushToDisk: true);
         file.Publish(replace);
@@ -111,8 +119,8 @@ public static class OperationFiles
     public static string TemporaryPrefix(string path) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFileName(path).ToUpperInvariant())))[..16] + ".";
 
-    public static string TemporaryPath(string path) =>
-        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TemporaryPrefix(path) + Guid.NewGuid().ToString("N")[..8] + ".tmp");
+    public static string TemporaryPath(string path, string suffix = ".tmp") =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TemporaryPrefix(path) + Guid.NewGuid().ToString("N")[..8] + suffix);
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
@@ -204,12 +212,12 @@ public static class OperationFiles
         private string? identity;
         private bool held = true, finished, published, replacing;
 
-        public TemporaryFile(string path)
+        public TemporaryFile(string path, string suffix)
         {
             target = path;
             for (var attempt = 0; ; attempt++)
             {
-                name = TemporaryPath(path);
+                name = TemporaryPath(path, suffix);
                 var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
                 if (!file.IsInvalid) { Stream = new FileStream(file, FileAccess.Write, 1); return; }
                 if (Marshal.GetLastWin32Error() != FileExists || attempt == 15) Fail();
@@ -369,4 +377,9 @@ public static class OperationFiles
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         return NativeFiles.OpenLock(full + ".lock");
     }
+}
+
+public sealed class ReportNotWrittenException(string message, object? result, Exception? inner) : IOException(message, inner)
+{
+    public object? Result { get; } = result;
 }

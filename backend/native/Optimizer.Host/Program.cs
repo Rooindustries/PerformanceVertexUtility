@@ -141,7 +141,7 @@ try
                 throw new InvalidOperationException(ProtectedSessions.LauncherClosed);
             }
             data = new ProtectedSessions(Excluded).Preview(sessionLauncher, sessionGame, sessionControls, request.AcceptLauncherScope == true);
-            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProtectedSessionPreview)data, replace: false);
+            OperationFiles.WriteReport(Require(request.OutputPath, "output path"), (ProtectedSessionPreview)data);
             break;
         case "protected-session-check":
             data = new ProtectedSessions(Excluded).Check(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"));
@@ -186,7 +186,7 @@ try
             break;
         case "process-preview":
             data = engine.Preview(request.ProcessId ?? throw new InvalidDataException("Process ID is required."), request.Controls ?? [], request.CpuSelection);
-            OperationFiles.Write(Require(request.OutputPath, "output path"), (ProcessControlPreview)data, replace: false);
+            OperationFiles.WriteReport(Require(request.OutputPath, "output path"), (ProcessControlPreview)data);
             break;
         case "process-apply":
             RequireConfirmation(request);
@@ -326,7 +326,9 @@ try
 }
 catch (Exception error)
 {
-    if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = error.GetType().Name, message = error.Message } }, OperationFiles.Json));
+    var failure = new { type = error.GetType().Name, message = error.Message };
+    object output = error is ReportNotWrittenException { Result: { } kept } ? new { schemaVersion = 1, status = "failed", data = kept, error = failure } : new { schemaVersion = 1, status = "failed", error = failure };
+    if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(output, OperationFiles.Json));
     Environment.ExitCode = 1;
 }
 
@@ -347,7 +349,7 @@ static Func<ITweakStore>? FixtureRestoreStore(HostRequest request) =>
     null;
 #endif
 static void WriteNewTweakPreview(string path, object plan) =>
-    OperationFiles.WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), replace: false);
+    OperationFiles.WriteReport(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), plan);
 
 static void StartProtectedWatch(string repoRoot, string root, string operationId)
 {

@@ -40,7 +40,9 @@ try {
         if ($AllowRealSystemExecution) { $realParams['AllowRealSystemExecution'] = $true }
         if ($UserApproved) { $realParams['UserApproved'] = $true }
         if ($AllowDisposableFixtureApply) { $realParams['AllowDisposableFixtureApply'] = $true }
+        $global:LASTEXITCODE = 0
         & (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') @realParams
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
         return
     }
 

@@ -321,12 +321,12 @@ function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     try { return [BitConverter]::ToString($sha.ComputeHash($name)).Replace('-', '').Substring(0, 16) + '.' } finally { $sha.Dispose() }
 }
 
-function New-RooIndustriesTemporaryPath([string]$Path) {
-    $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
+function New-RooIndustriesTemporaryPath([string]$Path, [string]$Suffix = '.tmp') {
+    $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + $Suffix
     return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
 }
 
-function New-RooIndustriesTemporaryFile([string]$Path) {
+function New-RooIndustriesTemporaryFile([string]$Path, [string]$Suffix = '.tmp') {
     if (-not ('RooIndustriesTemporaryFile' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -434,7 +434,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     $full = [IO.Path]::GetFullPath($Path)
     for ($attempt = 0; $attempt -lt 16; $attempt++) {
-        $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full)), $full)
+        $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full $Suffix)), $full)
         if ($file) { return $file }
     }
     throw ('Every temporary name next to ' + $full + ' is taken.')
