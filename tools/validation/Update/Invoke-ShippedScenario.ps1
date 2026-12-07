@@ -661,7 +661,7 @@ try{
  }
  CollectStarts;$script:receiptStatus='pass'
 }catch{
- CollectStarts;$script:receiptStatus='fail';Save 'failure.json' @{error=$_.Exception.ToString();stack=$_.ScriptStackTrace;position=$_.InvocationInfo.PositionMessage;texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};checks=@($script:checks)};Receipt;throw
+ $caught=$_;try{CollectStarts}catch{$script:cleanupErrors.Add($_.Exception.Message)};$script:receiptStatus='fail';Save 'failure.json' @{error=$caught.Exception.ToString();stack=$caught.ScriptStackTrace;position=$caught.InvocationInfo.PositionMessage;texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};checks=@($script:checks)};Receipt;throw $caught
 }finally{
  Start-Sleep -Milliseconds 800
  try{CollectStarts}catch{$script:cleanupErrors.Add($_.Exception.Message)}

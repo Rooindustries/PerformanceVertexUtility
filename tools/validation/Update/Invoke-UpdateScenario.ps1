@@ -442,7 +442,7 @@ try{
  Save 'result.json' (Readback)
  $script:scenarioStatus='pass'
  'Scenario '+$Scenario+' completed'
-}catch{$script:scenarioStatus='fail';Save 'failure.json' @{error=$_.Exception.ToString();texts=if($script:window){@(Texts)}else{@()};processStarts=@(ProcessStarts)};throw}
+}catch{$caught=$_;$script:scenarioStatus='fail';Save 'failure.json' @{error=$caught.Exception.ToString();texts=if($script:window){@(Texts)}else{@()};processStarts=$(try{@(ProcessStarts)}catch{'not read: '+$_.Exception.Message})};throw $caught}
 finally{
  $cleanupErrors=[Collections.Generic.List[string]]::new()
  if($script:cacheLock){try{$script:cacheLock.Dispose()}catch{$cleanupErrors.Add($_.Exception.Message)};$script:cacheLock=$null}

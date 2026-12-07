@@ -169,7 +169,8 @@ try{
 }finally{
  if($script:recorder){$script:recorder.Dispose();$tourMovie=@{folder=$tourFrames;frames=$script:recorder.Count;skippedTicks=$script:recorder.Skipped;wallSeconds=$script:recorder.Seconds;fps=15};$script:recorder=$null}
  if($status -ne 'pass'){Write-HarnessResult $OutRoot 'failure.json' @{status='fail';version=$display;originalTheme=$originalTheme;originalSimple=$originalSimple;screens=@($script:shots);actions=@($script:actions);notCaptured=@($script:missing);movies=@{tour=$tourMovie}}|Out-Null}
- Receive-ProcessTrace -Drain
- foreach($entry in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce})){if(Get-Process -Id $entry.identity.processId -ErrorAction SilentlyContinue){Test-OwnedDescendant ([int]$entry.identity.processId)|Out-Null}}
- Complete-HarnessInvocation $status -Cleanup|Out-Null
+ $cleanupError=$null
+ try{Receive-ProcessTrace -Drain;foreach($entry in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce})){if(Get-Process -Id $entry.identity.processId -ErrorAction SilentlyContinue){Test-OwnedDescendant ([int]$entry.identity.processId)|Out-Null}}}catch{$cleanupError=$_}
+ try{Complete-HarnessInvocation $status -Cleanup|Out-Null}catch{if(-not$cleanupError){$cleanupError=$_}}
+ if($cleanupError -and $status -eq 'pass'){throw $cleanupError}
 }
