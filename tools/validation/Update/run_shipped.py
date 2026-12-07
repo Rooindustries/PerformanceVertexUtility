@@ -304,29 +304,34 @@ New-HarnessArchive $frame $destination {
             self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'source': self.binding(), 'checks': rows})
         stage = receipt['runRoot'] + '\\b\\A\\work-' + self.source_version() + '\\stage'
         fixtures = receipt['runRoot'] + r'\o\timer-fixtures'
-        if not self.args.p1_extras_from:
-            result = self.desktop(host, machine, receipt, 'tools/validation/Background/Build-Review2Fixtures.ps1', {'Source': receipt['stagingPath'], 'Stage': stage, 'OutRoot': fixtures}, 'p1/timer-fixture', 10)
-            if result['status'] != 'pass':
-                raise RuntimeError('Timer fixture build failed; see its desktop log.')
-        cases = [('contracts', 'contracts', []), ('transport-http', 'transport-error', ['--transport-fault', 'http-error']), ('transport-disconnect', 'transport-error', ['--transport-fault', 'disconnect']), ('settings-readonly', 'settings-readonly', []), ('timer-ready', 'ready', []), ('timer-read-failure', 'timer-read-failure', ['--fixture-exe', fixtures + r'\timer-app\app\RooIndustries.OptimizationSuite.App.exe']), ('manual-timeout', 'manual-timeout', [])]
+        cases = [('contracts', 'contracts', []), ('transport-http', 'transport-error', ['--transport-fault', 'http-error']), ('transport-disconnect', 'transport-error', ['--transport-fault', 'disconnect']), ('settings-readonly', 'settings-readonly', []), ('timer-ready', 'ready', []), ('timer-read-failure', 'timer-read-failure', ['--fixture-manifest', fixtures + r'\fixtures.json']), ('manual-timeout', 'manual-timeout', [])]
         if self.args.p1_extras_from:
             cases = cases[[c[0] for c in cases].index(self.args.p1_extras_from):]
-        for name, scenario, extra in cases:
-            target = self.out / 'p1' / name
-            target.mkdir(parents=True, exist_ok=True)
-            link = target / 'builds'
-            if not link.exists() and not link.is_symlink():
-                link.symlink_to(full / 'builds', target_is_directory=True)
-            if not link.is_symlink() or link.resolve() != (full / 'builds').resolve():
-                raise RuntimeError('Existing builds symlink differs from this receipt.')
-            try:
-                _, seconds = self.command(base + ['--scenario', scenario, '--skip-build', '--out-dir', target, *extra], self.out / 'p1' / (name + '.log'))
-            except Exception:
-                rows.append({'check': name, 'status': 'fail', 'frameId': receipt['frameId'], 'evidence': name + '.log'})
-                self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'status': 'fail', 'source': self.binding(), 'checks': rows})
-                raise
-            rows.append({'check': name, 'status': 'pass', 'frameId': receipt['frameId'], 'seconds': seconds, 'evidence': name + '/pc-artifacts'})
-            self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'source': self.binding(), 'checks': rows})
+        timer_fixture = any(c[0] == 'timer-read-failure' for c in cases)
+        try:
+            if timer_fixture:
+                result = self.desktop(host, machine, receipt, 'tools/validation/Background/Build-Review2Fixtures.ps1', {'Source': receipt['stagingPath'], 'Stage': stage, 'OutRoot': fixtures}, 'p1/timer-fixture', 10)
+                if result['status'] != 'pass':
+                    raise RuntimeError('Timer fixture build failed; see its desktop log.')
+            for name, scenario, extra in cases:
+                target = self.out / 'p1' / name
+                target.mkdir(parents=True, exist_ok=True)
+                link = target / 'builds'
+                if not link.exists() and not link.is_symlink():
+                    link.symlink_to(full / 'builds', target_is_directory=True)
+                if not link.is_symlink() or link.resolve() != (full / 'builds').resolve():
+                    raise RuntimeError('Existing builds symlink differs from this receipt.')
+                try:
+                    _, seconds = self.command(base + ['--scenario', scenario, '--skip-build', '--out-dir', target, *extra], self.out / 'p1' / (name + '.log'))
+                except Exception:
+                    rows.append({'check': name, 'status': 'fail', 'frameId': receipt['frameId'], 'evidence': name + '.log'})
+                    self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'status': 'fail', 'source': self.binding(), 'checks': rows})
+                    raise
+                rows.append({'check': name, 'status': 'pass', 'frameId': receipt['frameId'], 'seconds': seconds, 'evidence': name + '/pc-artifacts'})
+                self.save(self.out / 'p1/receipt.json', {'part': 'p1', 'frameId': receipt['frameId'], 'source': self.binding(), 'checks': rows})
+        finally:
+            if timer_fixture and self.desktop(host, machine, receipt, 'tools/validation/Background/Remove-Review2Fixtures.ps1', {'Source': receipt['stagingPath'], 'OutRoot': fixtures}, 'p1/timer-fixture-remove', 5)['status'] != 'pass':
+                raise RuntimeError('Timer fixture removal failed; see its desktop log.')
         required = ['all', 'contracts', 'transport-http', 'transport-disconnect', 'settings-readonly', 'timer-ready', 'timer-read-failure', 'manual-timeout']
         complete = required_passes(rows, required, receipt['frameId'])
         all_rows = json.loads((full / 'scenario-results.json').read_text())

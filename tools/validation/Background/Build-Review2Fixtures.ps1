@@ -9,6 +9,7 @@ if($LASTEXITCODE){throw 'Review2 client service probe build failed'}
 . (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
 . (Join-Path $Source 'tools\scripts\Release.Checks.ps1')
 $copy=New-RooIndustriesProtectedFixtureRoot
+try{
 Get-ChildItem -LiteralPath $Stage -Force|Copy-Item -Destination $copy -Recurse
 $fixtureSource=Join-Path $OutRoot 'timer-source'
 foreach($file in Get-ChildItem (Join-Path $Source 'backend\native') -File -Recurse){
@@ -30,3 +31,4 @@ $coreSha256=(Get-FileHash -LiteralPath (Join-Path $copy 'app\Optimizer.Core.dll'
 Write-ReleaseFileManifest (Join-Path $copy 'app') 'RooIndustries.OptimizationSuite.App'
 if(@([IO.File]::ReadAllLines((Join-Path $copy 'app\release-files.sha256'))|Where-Object {$_ -ceq ($coreSha256+' Optimizer.Core.dll')}).Count -ne 1){throw 'The timer fixture app list does not name the replaced Core'}
 @{clientProbe=(Join-Path $probe 'ClientBoundary.exe');timerAppRoot=$copy;timerCoreSha256=$coreSha256;timerApp=(Join-Path $copy 'app\RooIndustries.OptimizationSuite.App.exe');coreHookOnly=$true;timerFaultSource=$timerPath;timerFaultSha256=(Get-FileHash $timerPath).Hash;stage=$Stage}|ConvertTo-Json|Set-Content (Join-Path $OutRoot 'fixtures.json')
+}catch{Remove-RooIndustriesProtectedFixtureRoot $copy;throw}

@@ -174,7 +174,7 @@ def main():
     parser.add_argument("--signing-key", type=Path, default=os.environ.get("ROO_UPDATE_SIGNING_KEY"))
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--receipt", type=Path)
-    parser.add_argument("--fixture-exe")
+    parser.add_argument("--fixture-manifest")
     parser.add_argument("--scenario-script", default="tools/validation/Update/Invoke-UpdateScenario.ps1")
     parser.add_argument("--manual-retry", action="store_true")
     parser.add_argument("--transport-fault", choices=["http-error", "disconnect"], default="disconnect")
@@ -328,9 +328,9 @@ def main():
         if evidence_name:
             fields["EvidenceName"] = evidence_name
         if name == "timer-read-failure":
-            if not args.fixture_exe:
-                raise RuntimeError("timer-read-failure requires --fixture-exe from the hook-only app copy")
-            fields["FixtureExe"] = args.fixture_exe
+            if not args.fixture_manifest:
+                raise RuntimeError("timer-read-failure requires --fixture-manifest from the hook-only app copy")
+            fields["FixtureManifest"] = args.fixture_manifest
         last_invocation = interactive(receipt, args.scenario_script, fields, name.replace("-", "_"), 24 if name == "manual-timeout" else 12)
         return last_invocation
     def fixture(action):
