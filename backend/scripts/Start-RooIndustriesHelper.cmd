@@ -19,7 +19,7 @@ for %%f in ("%P1%") do set "F=%%~ff"
 set "D="&set "N="
 for %%f in ("%~dp0..\bin\optimizer\Optimizer.Host.exe" "%~dp0..\bin\optimizer\session\RooIndustries.SessionHost.exe" "%~dp0..\..\app\RooIndustries.OptimizationSuite.App.exe") do if /i "%%~ff"=="%F%" set "D=%%~dpf"&set "N=%%~nf"
 if defined D if exist "%D%release-files.sha256" goto check
-"%SystemRoot%\System32\findstr.exe" /l /x /c:"$script:RooIndustriesRelease=$true" "%~dp0BrandCompatibility.Common.ps1" >nul 2>&1 && goto badlist
+"%SystemRoot%\System32\findstr.exe" /l /x /c:"$script:RooIndustriesRelease=$true" "%~dp0BrandCompatibility.Common.ps1" >nul 2>&1 && if defined D (goto badlist) else (goto badprogram)
 if exist "%~dp0..\native\Optimizer.Core\Optimizer.Core.csproj" "%SystemRoot%\System32\findstr.exe" /l /x /c:"$script:RooIndustriesRelease=$false" "%~dp0BrandCompatibility.Common.ps1" >nul 2>&1 && goto start
 echo App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.>&2
 exit /b 86
@@ -55,6 +55,9 @@ call :file "System.Private.CoreLib.dll" "%H9%" || exit /b 86
 goto start
 :badlist
 echo App files are missing or damaged: release-files.sha256 does not match the installed app. Install the app again.>&2
+exit /b 86
+:badprogram
+for %%f in ("%P1%") do echo App files are missing or damaged: %%~nxf is not part of the installed app. Install the app again.>&2
 exit /b 86
 :start
 if defined P4 ("%P1%" "%P2%" "%P3%" "%P4%") else if defined P3 ("%P1%" "%P2%" "%P3%") else if defined P2 ("%P1%" "%P2%") else ("%P1%")
