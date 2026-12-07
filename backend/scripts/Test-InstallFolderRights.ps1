@@ -49,9 +49,21 @@ public static class StandardUserPlant {
             });
         }
     }
+    public static object Open(string user, string password, string path) {
+        SafeAccessTokenHandle token;
+        if (!LogonUser(user, ".", password, 3, 0, out token)) throw new Win32Exception();
+        using (token) {
+            return WindowsIdentity.RunImpersonated(token, () => {
+                try { return (object)new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); }
+                catch (UnauthorizedAccessException error) { return "refused: " + error.Message; }
+            });
+        }
+    }
 }
 '@
 function Plant([string]$Path,[byte[]]$Content=$null){[StandardUserPlant]::Plant($user,$password,$Path,$Content)}
+function Open-AsUser([string]$Path){[StandardUserPlant]::Open($user,$password,$Path)}
+function Test-UserWrite([string]$Path){$outcome=Open-AsUser $Path;if($outcome -is [IO.Stream]){$outcome.Dispose();return 'opened'};$outcome}
 function New-Marker([string]$Name){
     $path=Join-Path $work ($Name+'.exe')
     Add-Type -OutputAssembly $path -OutputType ConsoleApplication -TypeDefinition ('public static class '+$Name+' { public static void Main(string[] args) { System.IO.File.AppendAllText(@"'+$path+'.txt", "ran " + string.Join(" ", args) + "\r\n"); if (args.Length > 0 && args[0] == "--hold") System.Threading.Thread.Sleep(600000); } }')
@@ -165,13 +177,13 @@ function Grant([string]$Path,[string]$Sid,[string]$Rights,[string]$Type='Allow',
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$Sid,$Rights,$Inherit,'None',$Type))
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
-function Parity([string]$Root,[string]$Label,[bool]$Pass,[string]$Held='',[bool]$AllowWriters=$false){
+function Parity([string]$Root,[string]$Label,[bool]$Pass,[string]$Held='',[bool]$AllowWriters=$false,[bool]$Protect=$false){
     $report=Join-Path $work 'parity.txt'
     Remove-Item -LiteralPath $report -ErrorAction SilentlyContinue
-    & $hostExe --install-folder $Root $report @(if($Held){'--held',$Held}) @(if($AllowWriters){'--allow-writers'})|Out-Null;$code=$LASTEXITCODE
+    & $hostExe --install-folder $Root $report @(if($Held){'--held',$Held}) @(if($AllowWriters){'--allow-writers'}) @(if($Protect){'--protect'})|Out-Null;$code=$LASTEXITCODE
     $text=if(Test-Path -LiteralPath $report){[IO.File]::ReadAllText($report)}else{''}
     $hostProblem=if($code -eq 0 -and $text.StartsWith("pass`n")){''}else{'refused: '+$text}
-    $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root -Held $Held -AllowWriters:$AllowWriters
+    $scriptProblem=Get-RooIndustriesInstallFolderProblem $Root -Held $Held -AllowWriters:$AllowWriters -Protect:$Protect
     Check ([bool]$hostProblem -eq [bool]$scriptProblem -and [bool]$scriptProblem -ne $Pass) ('Both install folder checks '+$(if($Pass){'pass'}else{'refuse'})+' '+$Label) ('host: '+$hostProblem+'; script: '+$scriptProblem)
 }
 function Test-Parity {
@@ -200,6 +212,14 @@ function Test-Parity {
     try {Parity $path 'a file another program holds open for writing' $false;Parity $path 'a file another program holds open for writing, for the app''s own readers' $true '' $true} finally {$stream.Dispose()}
     $path=& $case 'busy';$stream=[IO.File]::Open((Join-Path $path 'sub\file.txt'),'Open','ReadWrite','None')
     try {Parity $path 'a file another program holds with no sharing, for the app''s own readers' $true '' $true} finally {$stream.Dispose()}
+    $path=Join-Path $base 'early';Open-Folder $path;$file=Join-Path $path 'state.json';[IO.File]::WriteAllText($file,'{}')
+    $early=Open-AsUser $file
+    try {
+        Check ($early -is [IO.Stream]) 'A standard user can open a file for writing before its folder is protected' $early
+        Parity $path 'a folder being protected while a standard user holds a file in it open for writing' $false '' $false $true
+    } finally {if($early -is [IO.Stream]){$early.Dispose()}}
+    Parity $path 'that folder being protected once the standard user closes the file' $true '' $false $true
+    $outcome=Test-UserWrite $file;Check ($outcome -like 'refused*') 'After protection a standard user cannot open that file for writing' $outcome
     $path=& $case 'held';$data=Join-Path $path 'unins000.dat';[IO.File]::WriteAllText($data,'log');$stream=[IO.File]::Open($data,'Open','ReadWrite','None')
     try {
         Parity $path 'a folder whose only file open for writing is the uninstaller log they were given' $true $data
@@ -279,6 +299,15 @@ try {
     Assert-Admin $fresh 'Fresh install'
     $record=Join-Path $fresh 'backend\state\game-tune-sessions\kept-session.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
+    $outcome=Test-UserWrite $record;Check ($outcome -like 'refused*') 'Fresh install: a standard user cannot open a state file for writing' $outcome
+    $busy=[IO.File]::Open($record,'Open','Read','None')
+    try {Parity $fresh 'a fresh install whose state file another program keeps busy, for the app''s own readers' $true '' $true} finally {$busy.Dispose()}
+    $loose=Join-Path (Split-Path $record -Parent) 'loose-session.json';[IO.File]::WriteAllText($loose,'{}');Grant $loose 'S-1-5-32-545' 'Write'
+    $writer=Open-AsUser $loose
+    try {
+        Check ($writer -is [IO.Stream]) 'Fresh install: a state file that gives standard users write lets one open it' $writer
+        Parity $fresh 'a fresh install where a standard user holds a state file open for writing, for the app''s own readers' $false '' $true
+    } finally {if($writer -is [IO.Stream]){$writer.Dispose()};Remove-Item -LiteralPath $loose -Force}
     foreach($round in 1,2){
         $run=Install $newSetup $fresh ('fresh-upgrade-'+$round)
         Check ($run.exit -eq 0) ('Upgrade '+$round+' over the fresh install succeeds') ([string]$run.exit+' '+(($run.log -split "`n"|Where-Object {$_ -like '*not protected*'}) -join ' '))
@@ -308,10 +337,13 @@ try {
     if($run.exit -ne 0){throw ('The earlier version did not install: '+$run.exit)}
     $record=Join-Path $clean 'backend\state\game-tune-sessions\old-session.json'
     New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
+    $outcome=Test-UserWrite $record;Check ($outcome -eq 'opened') 'The earlier version lets a standard user open a state file of its custom install for writing' $outcome
     $run=Install $newSetup $clean 'clean-upgrade'
     Check ($run.exit -eq 0 -and [IO.File]::ReadAllText((Join-Path $clean 'payload.txt')) -eq '0.10.0') 'The upgrade of a clean earlier custom install succeeds' $run.exit
     Check (-not (Test-Path -LiteralPath $record) -and $run.log -like ('*Setup dropped '+$record+' unread*')) 'The upgrade of a folder others could change drops its old session records unread and names them' (($run.log -split "`n"|Where-Object {$_ -like '*dropped*'}) -join ' ')
     Assert-Admin $clean 'Upgraded install'
+    New-Item -ItemType Directory -Force -Path (Split-Path $record -Parent)|Out-Null;[IO.File]::WriteAllText($record,'{}')
+    $outcome=Test-UserWrite $record;Check ($outcome -like 'refused*') 'After the upgrade a standard user cannot open a state file for writing' $outcome
     Uninstall $clean
     }
 
