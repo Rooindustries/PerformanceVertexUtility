@@ -80,6 +80,22 @@ try {
     $stutterFresh=Join-Path $root 'stutter-fresh.json'
     $forwarded=@(& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId timer-resolution -OutputPath $stutterFresh 2>&1) -join "`n"
     Assert ((Test-Path -LiteralPath $stutterFresh) -and $null -ne ([IO.File]::ReadAllText($stutterFresh)|ConvertFrom-Json).schemaVersion -and $forwarded -notlike '*REPORT_NOT_WRITTEN*') 'The stutter parent and its child write one report to a fresh path'
+    $cpuFresh=Join-Path $root 'cpu-fresh.json';$freshRequest=Join-Path $root 'cpu-fresh-request.json'
+    [IO.File]::WriteAllText($freshRequest,(@{schemaVersion=1;targetProcessId=$PID;resetDefault=$true;outputPath=$cpuFresh}|ConvertTo-Json -Compress))
+    $wrapped=@(
+        @{name='The request dispatcher';script='Invoke-OptimizerRequest.ps1';args=@{Feature='CpuSets';Action='Preview';RequestPath=$freshRequest};path=$cpuFresh},
+        @{name='The elevated NVIDIA probe';script='Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1';args=@{NvpiExecutablePath=(Join-Path $root 'missing-nvpi.exe');ExportPath=(Join-Path $root 'stale-export.nip');OutputPath=(Join-Path $root 'probe-fresh.json')}},
+        @{name='The stutter parent';script='Invoke-StutterOptimization.ps1';args=@{OptimizationId='timer-resolution';OutputPath=(Join-Path $root 'stutter-stale.json')}})
+    $stale=Set-PSBreakpoint -Command Write-RooIndustriesReport,Write-RooIndustriesJsonOutput -Action {& cmd.exe /c exit 7}
+    try {
+        foreach($case in $wrapped){
+            $given=$case.args;$path=$(if($case.path){$case.path}else{$given.OutputPath})
+            $lines=& (Join-Path $PSScriptRoot $case.script) @given 2>&1;$case.ok=$?;$case.result=Read-Result $lines;$case.exit=$LASTEXITCODE;$case.written=$path
+        }
+    } finally {Remove-PSBreakpoint $stale}
+    foreach($case in $wrapped){
+        Assert ($case.ok -and $case.exit -eq 7 -and $case.result.status -ne 'failed' -and (Test-Path -LiteralPath $case.written)) ($case.name+' exits 0 with its child''s report after the child ran a native command that failed')
+    }
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'

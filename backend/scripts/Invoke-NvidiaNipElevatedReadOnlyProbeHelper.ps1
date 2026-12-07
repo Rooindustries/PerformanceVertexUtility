@@ -8,7 +8,6 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 Open-RooIndustriesReport $OutputPath
-$global:LASTEXITCODE = 0
 
 # This helper is intentionally a normal script: the caller decides whether to
 # launch it from an elevated host. It keeps the read-only NVPI probe path exact.
@@ -18,4 +17,4 @@ $global:LASTEXITCODE = 0
     -TimeoutSeconds $TimeoutSeconds `
     -OutputPath $OutputPath `
     -AllowReadOnlyNvpiProbe
-exit $LASTEXITCODE
+if (-not $?) { exit $LASTEXITCODE }
