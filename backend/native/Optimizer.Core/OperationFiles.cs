@@ -75,6 +75,9 @@ public static class OperationFiles
     public static string ReadAllText(string path)
     {
         using var reader = new StreamReader(OpenShared(path), Encoding.UTF8);
+#if GOVERNOR_TEST_HOOKS
+        OpenedForTest?.Invoke(path);
+#endif
         return reader.ReadToEnd();
     }
 
@@ -108,6 +111,7 @@ public static class OperationFiles
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
+    private static Action<string>? OpenedForTest { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)
