@@ -12,4 +12,10 @@
   <ItemGroup>
     <ProjectReference Include="../Optimizer.Core/Optimizer.Core.csproj" />
   </ItemGroup>
+  <PropertyGroup>
+    <RooIndustriesReleaseEntry Condition="'$(RooIndustriesReleaseEntry)' == ''">$(RooIndustriesRelease)</RooIndustriesReleaseEntry>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RooIndustriesReleaseEntry)' == 'true'">
+    <AssemblyMetadata Include="RooIndustriesRelease" Value="true" />
+  </ItemGroup>
 </Project>
