@@ -1169,7 +1169,7 @@ try {
     $log=Join-Path $work 'leftover-uninstall.log'
     Uninstall $leftover $log
     $entry=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1' -ErrorAction SilentlyContinue
-    Check ($run.log -like ('*Kept the uninstaller in '+$leftover+', because Windows did not delete it*') -and (Read-Log $log) -like ('*Uninstall changed nothing, because it ran from '+$leftover+' and the registered install folder is '+$default+'.*') -and (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $group) -and $entry.UninstallString -like ('"'+$default+'\unins*.exe"*') -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -eq $moved -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt'))) 'An uninstaller of this version that setup could not delete from the folder the install moved from changes nothing of the moved install' (Read-Log $log)
+    Check ($run.log -like ('*Kept the uninstaller in '+$leftover+', because setup could not open *\unins000.dat: *') -and (Read-Log $log) -like ('*Uninstall changed nothing, because it ran from '+$leftover+' and the registered install folder is '+$default+'.*') -and (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $group) -and $entry.UninstallString -like ('"'+$default+'\unins*.exe"*') -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -eq $moved -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt'))) 'An uninstaller of this version that setup could not delete from the folder the install moved from changes nothing of the moved install' (Read-Log $log)
     Uninstall $default
     if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
     $unfinished=Join-Path $parent 'unfinished'
@@ -1210,6 +1210,31 @@ try {
         Check ((Test-Path -LiteralPath $earlier) -and $moved -eq $(if($case.name -eq 'unfinished'){$earlier}) -and (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite' -ErrorAction SilentlyContinue).MovedFrom -eq $moved -and $entry.UninstallString -like ('"'+$default+'\unins*.exe"*') -and (Test-Path -LiteralPath $group) -and (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $default 'payload.txt'))) ('The uninstaller an earlier version left in the old folder of '+$case.label+' changes nothing of the moved install') ((Read-Log $log)+' '+(($run.log -split "`n"|Where-Object {$_ -like '*uninstaller*'}) -join ' '))
         Uninstall $default
         if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Unregister-ScheduledTask -TaskName $task -Confirm:$false}
+    }
+    foreach($case in @{name='hard';label='A hard link';type='HardLink';reason='has more than one link'},@{name='symbolic';label='A symbolic link';type='SymbolicLink';reason='is not a regular file'},@{name='read-only'}){
+        $old=Join-Path $parent ('uninstaller-'+$case.name)
+        $run=Install $oldSetup $old ('uninstaller-'+$case.name)
+        if($run.exit -ne 0){throw ('The earlier version did not install in '+$old+': '+$run.exit)}
+        Grant $old 'S-1-5-32-545' 'Modify'
+        [void](Plant (Join-Path $old 'planted.ps1'))
+        $data=Join-Path $old 'unins000.dat'
+        $program=Join-Path $old 'unins000.exe'
+        $target=Join-Path $parent ('uninstaller-'+$case.name+'.dat')
+        if($case.type){
+            Move-Item -LiteralPath $data -Destination $target
+            New-Item -ItemType $case.type -Path $data -Target $target|Out-Null
+            $hash=(Get-FileHash -LiteralPath $target).Hash
+        } else {foreach($file in $data,$program){[IO.File]::SetAttributes($file,'ReadOnly')}}
+        $run=Install $govSetup $old ('uninstaller-'+$case.name+'-move')
+        if($run.log -notlike ('*Setup moves the install from '+$old+' to '+$default+'*')){throw ('The upgrade did not move the install from '+$old+': '+$run.exit)}
+        $lines=($run.log -split "`n"|Where-Object {$_ -like '*uninstaller*'}) -join ' '
+        if($case.type){
+            Check ((Get-Item -LiteralPath $data -Force -ErrorAction SilentlyContinue).LinkType -eq $case.type -and (Get-FileHash -LiteralPath $target).Hash -eq $hash -and (Test-Path -LiteralPath $program) -and $run.log -like ('*Kept the uninstaller in '+$old+', because *\unins000.dat '+$case.reason+'.*')) ($case.label+' planted as the old uninstaller''s log is left with its target untouched, the uninstaller beside it too, and setup logs it') $lines
+            Remove-Item -LiteralPath $data,$program -Force -ErrorAction SilentlyContinue
+        } else {
+            Check (-not (Test-Path -LiteralPath $data) -and -not (Test-Path -LiteralPath $program) -and $run.log -like ('*Deleted the uninstaller '+$old+'\unins000.exe*')) 'The move deletes the read-only uninstaller an earlier version left in the old folder' $lines
+        }
+        Uninstall $default
     }
     $failSetup=Stage $Source '0.10.2' -SuspendFails
     $stopped=Join-Path $parent 'stopped'
