@@ -1,0 +1,134 @@
+name: proof-session-error
+on:
+  push:
+    branches: [servi/proof-session-error-12]
+permissions:
+  contents: read
+jobs:
+  arm:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [r5-claims, r5-uninstall, r5-share, r5-retry, clean-core, clean-gov, clean-session, fault-discard, fault-partial, fault-share, fault-late, fault-stale, fault-naming]
+    runs-on: windows-2025
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Apply the arm
+        shell: powershell
+        run: |
+          python proof\fault.py '${{ matrix.arm }}'
+          if ($LASTEXITCODE) { exit 1 }
+          git log -1 --format='head %H'
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Click tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $arm = '${{ matrix.arm }}'
+          $env:ROO_INDUSTRIES_DOTNET_EXE = (Get-Command dotnet).Source
+          $env:ROO_INDUSTRIES_SCENARIO_CONTINUE = '1'
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $suites = @{
+            'operation-files' = 'backend\scripts\Test-OptimizerCore.ps1 -Area operation-files'
+            'governor-restore' = 'backend\scripts\Test-OptimizerCore.ps1 -Area governor-restore'
+            'state' = 'backend\scripts\Test-OperationStateFiles.ps1'
+            'uninstall' = 'backend\scripts\Test-UninstallClosesApp.ps1'
+            'gov-retry' = 'backend\scripts\Test-GovernorScenarios.ps1 -Scenario SessionRetryAfterFailure -ContinueAfterFailure'
+            'gov-clean' = 'backend\scripts\Test-GovernorScenarios.ps1 -Scenario SessionRetryAfterFailure,SessionErrorUnderLease,LauncherSpaces -ContinueAfterFailure'
+            'session-recovery' = 'tools\scripts\Test-GameSessionClient.ps1 -Mode session-recovery'
+            'recovery-completion' = 'tools\scripts\Test-GameSessionClient.ps1 -Mode recovery-completion'
+          }
+          $claimsRed = @{ runs = @('governor-restore'); reached = @('PASS A rule over a control whose Apply once record is still being written is refused'); red = 'A rule over a control whose Apply once record was left under a temporary name waits for that Undo' }
+          $uninstallRed = @{ runs = @('uninstall'); reached = @('PASS The stand-in app has a PowerShell helper'); absent = 'PASS Uninstall cleanup completes' }
+          $shareRed = @{ runs = @('operation-files'); reached = @('PASS A deleted record takes its finished staged copy with it'); red = 'A write still in progress is never read, even once its temporary file is old' }
+          $spec = @{
+            'r5-claims' = $claimsRed
+            'r5-uninstall' = $uninstallRed
+            'r5-share' = $shareRed
+            'r5-retry' = @{ runs = @('gov-retry'); reached = @('PASS Start in a folder that was already there fails'); red = 'Once the rule is gone, Start again in the same folder runs the session' }
+            'fault-discard' = $claimsRed
+            'fault-partial' = $uninstallRed
+            'fault-share' = $shareRed
+            'fault-late' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); red = 'A late worker of a failed start never runs, whatever the order' }
+            'fault-stale' = @{ runs = @('operation-files'); reached = @('PASS A late worker of a failed start never runs'); red = 'Status never removes the sign-in tasks of a retry in the same folder' }
+            'fault-naming' = @{ runs = @('operation-files'); reached = @('PASS A late worker of a failed start never runs'); red = 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@removing, retry@removing)' }
+            'clean-core' = @{ runs = @('operation-files', 'governor-restore', 'state', 'uninstall'); want = @(
+              'PASS A late worker of a failed start never runs, whatever the order (cleanup@removing, retry@removing, worker@after)',
+              'PASS Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@removing, retry@removing)',
+              'PASS The retry''s own worker runs after a failed start in the same folder (cleanup@before, retry@before, worker@after)',
+              'PASS A write still in progress is never read, even once its temporary file is old',
+              'PASS Status with a worker already started reaching its lock at ''locked'' ends with',
+              'PASS A complete new generation left under its temporary name while the file is missing is read where it is',
+              'PASS A rule over a control whose Apply once record was left under a temporary name waits for that Undo',
+              'PASS Undo of an Apply once change first puts back a game session change under a temporary name',
+              'PASS A rule over a control Background priorities changed is refused with process-profile-recovery.json',
+              'PASS A rule over a control Background priorities changed is refused with process-profile-backup.json',
+              'PASS A record PowerShell deletes takes its finished staged copy with it',
+              'PASS Uninstall cleanup completes',
+              'PASS It leaves a program the user opened from the app running') }
+            'clean-gov' = @{ runs = @('gov-clean'); want = @(
+              'PASS Start in a folder that was already there fails while a Governor rule owns a control',
+              'PASS Once the rule is gone, Start again in the same folder runs the session',
+              'PASS While the worker saves its reason',
+              'PASS Start reports the reason the worker saved',
+              'PASS The session task action is the one the clean launcher function builds',
+              'PASS The protected session helper is running with its exact request path') }
+            'clean-session' = @{ runs = @('session-recovery', 'recovery-completion'); want = @(
+              'PASS At sign-in, the task of a start that never got going changes nothing and removes itself',
+              'PASS A start whose worker already gave up counts as finished, and reading it removes',
+              'PASS A cancelled start counts as finished, and reading it removes',
+              'PASS A worker that runs after the cancel changes nothing',
+              'PASS A start that Stop cancelled says so right away',
+              'PASS Its sign-in task then changes nothing, even though',
+              'PASS Start of a worker that can''t save its reason',
+              'PASS A worker that ends abruptly',
+              'PASS Uninstall cleanup stops the running session, restores everything and removes every session task, including',
+              'PASS A task discovery error makes cleanup fail instead of reporting success') }
+          }[$arm]
+          $code = 0
+          foreach ($run in $spec.runs) {
+            "RUN $run" | Out-File -Append -Encoding utf8 artifacts\validation\suite.log
+            cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File $($suites[$run]) >> artifacts\validation\suite.log 2>&1"
+            "RUN exit $LASTEXITCODE" | Out-File -Append -Encoding utf8 artifacts\validation\suite.log
+            if ($LASTEXITCODE) { $code = $LASTEXITCODE }
+          }
+          $log = Get-Content artifacts\validation\suite.log
+          $log | Select-Object -Last 40 | ForEach-Object { "TAIL $_" }
+          $log | Where-Object { $_ -match '^(FAIL) |Exception|^RUN |MEASURE (startRetry|sessionRetryAfterFailure|sessionErrorUnderLease)|not recognized|InputObject' } | ForEach-Object { "RESULT $_" }
+          "RESULT suite exit $code"
+          $reached = @($spec.reached | Where-Object { $p = $_; -not ($log | Where-Object { $_.StartsWith($p) }) })
+          if ($spec.want) {
+            $passes = @($spec.want | Where-Object { $p = $_; $log | Where-Object { $_.StartsWith($p) } })
+            $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })
+            "RESULT new checks passed: $($passes.Count) of $($spec.want.Count), FAIL lines: $($fails.Count)"
+            if ($code -or $passes.Count -ne $spec.want.Count -or $fails.Count) { exit 1 }
+            exit 0
+          }
+          if ($spec.absent) {
+            $passed = @($log | Where-Object { $_.StartsWith($spec.absent) })
+            "RESULT expected to stop before: $($spec.absent), passed it: $($passed.Count), earlier checks missing: $($reached.Count)"
+            if ($code -and -not $passed.Count -and -not $reached.Count) { exit 0 }
+            exit 1
+          }
+          $hit = @($log | Where-Object { $_.Contains($spec.red) -and -not $_.StartsWith('PASS ') })
+          "RESULT expected red at: $($spec.red), red lines: $($hit.Count), earlier checks missing: $($reached.Count)"
+          if ($code -and $hit.Count -and -not $reached.Count) { exit 0 }
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.arm }}
+          path: artifacts/validation/
+          if-no-files-found: ignore
