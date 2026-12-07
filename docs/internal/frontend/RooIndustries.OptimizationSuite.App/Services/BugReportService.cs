@@ -63,7 +63,7 @@ public sealed class DiscordWebhookSender : IBugReportSender
     }
 }
 
-public sealed class BugReportService
+public sealed partial class BugReportService
 {
     public const long MaxZipBytes = 8_000_000;
     public const int EmbedTotalLimit = 6000;
@@ -80,14 +80,15 @@ public sealed class BugReportService
     private readonly IBugReportSender _sender;
     private readonly string _reportFolder;
     private readonly string _logFolder;
-#if ROO_INDUSTRIES_TEST_HOOKS
-    internal Action<int>? GovernorStep;
-#else
-    private readonly Action<int>? GovernorStep = null;
-#endif
     private readonly BugRedactor _redactor;
     private readonly Func<DateTime> _now;
     private DateTime _nextSendUtc = DateTime.MinValue;
+
+    partial void OnGovernorStep(int at);
+#if ROO_INDUSTRIES_TEST_HOOKS
+    internal Action<int>? GovernorStep;
+    partial void OnGovernorStep(int at) => GovernorStep?.Invoke(at);
+#endif
 
     public BugReportService(string? webhookUrl, IBugReportSender sender, string reportFolder, string logFolder, BugRedactor redactor, Func<DateTime>? now = null)
     {
@@ -320,7 +321,7 @@ public sealed class BugReportService
             {
                 for (var index = 0; index < logs.Length; index++)
                 {
-                    GovernorStep?.Invoke(index);
+                    OnGovernorStep(index);
                     logs[index] = OpenGovernorLog(index == 0 ? governor : governor + ".1");
                 }
                 if (!SameFile(logs[0].Stream, logs[1].Stream)) break;
@@ -334,7 +335,7 @@ public sealed class BugReportService
             }
             for (var index = 0; index < logs.Length; index++)
             {
-                GovernorStep?.Invoke(logs.Length + index);
+                OnGovernorStep(logs.Length + index);
                 var (name, stream, failure) = logs[index];
                 if (stream is null)
                 {
@@ -350,7 +351,7 @@ public sealed class BugReportService
                 }
                 if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
             }
-            GovernorStep?.Invoke(2 * logs.Length);
+            OnGovernorStep(2 * logs.Length);
         }
         finally
         {
