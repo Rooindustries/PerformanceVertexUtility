@@ -375,6 +375,7 @@ New-HarnessArchive $frame $destination {
             alpha = receipt['runRoot'] + r'\a'
             published_version = json.loads((self.out / 'p0/verified-release.json').read_text())['payload']['version']
             alpha_version = published_version.split('-', 1)[0].split('+', 1)[0] + '-alpha'
+            fields['AlphaVersion'] = alpha_version
             published_app = inputs + r'\published-app.dll'
             self.copy_to(host, self.out / 'p0/extracted/app/app/RooIndustries.OptimizationSuite.App.dll', published_app)
             build = self.desktop(host, machine, receipt, 'tools/validation/Update/Build-ShippedAlpha.ps1', {'Source': receipt['stagingPath'], 'OutRoot': alpha, 'PublishedVersion': published_version, 'AlphaVersion': alpha_version, 'PublishedApp': published_app}, 'p3/build-alpha', 15)
@@ -382,7 +383,7 @@ New-HarnessArchive $frame $destination {
             if build['status'] != 'pass':
                 self.collect(host, machine, receipt, part)
                 raise RuntimeError('Production-feed alpha build failed.')
-            alpha_fields = dict(fields, Part='p3-alpha', AlphaInstaller=alpha + '\\release\\RooIndustries-OptimizationSuite-' + alpha_version + '-setup.exe', AlphaVersion=alpha_version)
+            alpha_fields = dict(fields, Part='p3-alpha', AlphaInstaller=alpha + '\\release\\RooIndustries-OptimizationSuite-' + alpha_version + '-setup.exe')
             result = self.desktop(host, machine, receipt, 'tools/validation/Update/Invoke-ShippedScenario.ps1', alpha_fields, 'p3/install-alpha', 15)
             if result['status'] != 'pass':
                 self.collect(host, machine, receipt, part)

@@ -525,14 +525,15 @@ try{
   'p3-alpha'{
    if(-not$AlphaInstaller -or -not$AlphaVersion){throw 'p3-alpha requires AlphaInstaller and AlphaVersion.'}
    $script:governorStarted=$true
-   $script:defenderOld=@{version=$release.payload.version;images=@($install)}
+   $script:defenderOld=@{version=$AlphaVersion;images=@($install)}
    Wizard $AlphaInstaller 'alpha' $AlphaVersion
    $script:defenderOld.images+=@($script:setupReceipts.Identity.imagePath)
    Preservation
    Check 'alpha installed over newer beta' @{version=Version;log=$script:setupLogs['alpha']} ((Version) -eq $AlphaVersion) 'alpha-setup.log'
   }
   'p3'{
-   $script:governorStarted=$true;$script:defenderOld=@{version=$release.payload.version;images=@($install)}
+   if(-not$AlphaVersion){throw 'p3 requires AlphaVersion.'}
+   $script:governorStarted=$true;$script:defenderOld=@{version=$AlphaVersion;images=@($install)}
    Check 'startup release cache is empty' @(UpdateFiles) ((ReleaseCacheEmpty))
    Governor 'Resume'|Out-Null
    WaitFor {(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 60 'governor running before OTA'|Out-Null
