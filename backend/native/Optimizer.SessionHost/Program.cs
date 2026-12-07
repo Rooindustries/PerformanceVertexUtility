@@ -47,6 +47,11 @@ try
         if (result.Status == "recoveryRequired") Environment.ExitCode = 1;
     }
 }
+catch (InvalidDataException error) when (error.Message == RuntimeEnvironment.OtherRoot)
+{
+    Console.Error.WriteLine(error.Message);
+    Environment.ExitCode = 1;
+}
 catch (Exception error)
 {
     if (root is not null) OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() });

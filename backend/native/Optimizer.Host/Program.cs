@@ -344,6 +344,7 @@ try
 catch (Exception error)
 {
     if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = error.GetType().Name, message = error.Message } }, OperationFiles.Json));
+    else Console.Error.WriteLine(error.Message);
     Environment.ExitCode = 1;
 }
 

@@ -540,6 +540,34 @@ static class ChildEnvironmentChecks
                     check(refused.ExitCode != 0 && (refused.Output + refused.Error).Contains(otherRoot, StringComparison.Ordinal) && !File.Exists(Path.Combine(watchSession, "watch.json")) && !File.Exists(Path.Combine(watchSession, "session.json")), "An installed " + kind + " watcher refuses a request that names another folder: exit " + refused.ExitCode + ", " + refused.Output.Trim() + refused.Error.Trim());
                 });
             }
+            if (RuntimeEnvironment.Release && sessionHost)
+            {
+                Case("An installed SessionHost keeps the pending start task when it refuses another folder", () =>
+                {
+                    var pending = Path.Combine(operations, "session-pending");
+                    Directory.CreateDirectory(pending);
+                    var pendingRequest = Path.Combine(pending, "worker-request.json");
+                    OperationFiles.Write(pendingRequest, new { schemaVersion = 1, repoRoot = other, sessionRoot = pending, confirm = true });
+                    var task = ProtectedSessions.StartTaskName(pending);
+                    void Tasks(params string[] arguments)
+                    {
+                        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+                        using var schtasks = Process.Start(start)!;
+                        schtasks.StandardOutput.ReadToEnd(); schtasks.StandardError.ReadToEnd();
+                        schtasks.WaitForExit(30000);
+                    }
+                    Tasks("/Create", "/TN", task, "/TR", Path.Combine(Environment.SystemDirectory, "whoami.exe"), "/SC", "ONCE", "/ST", "00:00", "/F");
+                    try
+                    {
+                        check(ScheduledTasks.Registered(task) == true, "The pending start task fixture is registered");
+                        using var refused = Start("run", pendingRequest);
+                        check(refused.ExitCode != 0 && refused.Error.Contains(otherRoot, StringComparison.Ordinal) && ScheduledTasks.Registered(task) == true && Directory.GetFiles(pending).Length == 1, "An installed SessionHost refuses a pending start naming another folder, keeps its start task and writes nothing: exit " + refused.ExitCode + ", " + refused.Output.Trim() + refused.Error.Trim());
+                    }
+                    finally { Tasks("/Delete", "/TN", task, "/F"); }
+                    check(ScheduledTasks.Registered(task) == false, "The pending start task fixture is removed");
+                });
+            }
             if (!RuntimeEnvironment.Release && sessionHost)
             {
                 Case("A development SessionHost still recovers an interrupted request file", () =>
