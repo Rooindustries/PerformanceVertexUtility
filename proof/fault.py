@@ -24,6 +24,6 @@ if arm == 'fault-version':
 if arm == 'fault-json':
     swap(ownership, 'catch {if($_.Exception.GetType() -ne [ArgumentException]){throw};throw (New-RooIndustriesGovernorJsonProblem $_.Exception)}', 'catch {throw}')
 if arm == 'fault-privilege':
-    swap('backend/native/Optimizer.Core/ProcessSnapshot.cs', ' when (error.Data[nameof(GovernorReason)] is not GovernorReason.PrivilegeNotRestored)', '')
+    swap('backend/native/Optimizer.Core/ProcessSnapshot.cs', '(System.ComponentModel.Win32Exception error) when (error.Data[nameof(GovernorReason)] is not GovernorReason.PrivilegeNotRestored)', '(System.ComponentModel.Win32Exception)')
 if arm == 'fault-leak':
     subprocess.check_call(['git', 'checkout', base, '--', 'backend/scripts/GovernorScenarios/Scenario.Common.ps1'])

@@ -53,7 +53,7 @@ jobs:
           }
           $targets = 'SessionVersionReasons,SessionReadbackErrors,RuleVersionReasons,GovernorLogLeakCheck,PrivilegeNotRestored,ClaimsOwnershipLogCauses,ClaimsDamagedRuleFile'
           $plan = @{
-            'after' = @($targets + ',SessionReasons,ClaimsLogTwoWriters,ClaimsLogRotationKeepsPrevious,RuleFileUnreadable,RuleFailureMoves,OtherAccount,RenamedMachine,DamagedFileReasons,RuleValueReasons,RuleFileDamagedLogged,HostStateReloadFails,HostStateUnknownStatus,UnreadableSession,LaunchFieldsByName,ConfigErrorRestoreBackoff,GovernorLog', @())
+            'after' = @(($targets + ',SessionReasons,ClaimsLogTwoWriters,ClaimsLogRotationKeepsPrevious,RuleFileUnreadable,RuleFailureMoves,OtherAccount,RenamedMachine,DamagedFileReasons,RuleValueReasons,RuleFileDamagedLogged,HostStateReloadFails,HostStateUnknownStatus,UnreadableSession,LaunchFieldsByName,ConfigErrorRestoreBackoff,GovernorLog'), @())
             'before' = @($targets, @($checks.Keys))
             'fault-count' = @('ClaimsOwnershipLogCauses', @('reads'))
             'fault-control' = @('SessionReadbackErrors', @('control'))
