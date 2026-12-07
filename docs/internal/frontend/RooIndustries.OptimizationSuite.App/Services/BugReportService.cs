@@ -302,36 +302,44 @@ public sealed class BugReportService
         AddBytes(zip, "logs/" + log.Name, bytes, ref remaining);
     }
 
-    private void AddGovernorLogs(ZipArchive zip, ref long remaining)
+    internal void AddGovernorLogs(ZipArchive zip, ref long remaining)
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
         foreach (var log in new[] { governor, governor + ".1" })
         {
             var name = Path.GetFileName(log);
+            byte[] records;
             try
             {
                 using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                var length = stream.Length;
-                if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
-                if (remaining <= 0) continue;
-                var bytes = new byte[Math.Min(length, remaining)];
-                stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
-                using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
-                var text = reader.ReadToEnd();
-                if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
-                var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
-                if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
-                if (records.Length > 0) AddBytes(zip, "governor/" + name, Encoding.UTF8.GetBytes(records), ref remaining);
+                records = ReadGovernorLog(stream, name, notes, remaining);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+                continue;
             }
+            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
         }
         remaining += GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+    }
+
+    private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
+    {
+        var length = stream.Length;
+        if (length > remaining) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+        if (remaining <= 0) return [];
+        var bytes = new byte[Math.Min(length, remaining)];
+        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+        using var reader = new StreamReader(new MemoryStream(bytes, 0, stream.ReadAtLeast(bytes, bytes.Length, false)), Encoding.UTF8);
+        var text = reader.ReadToEnd();
+        if (length > remaining) text = text.IndexOf('\n') is var newline and >= 0 ? text[(newline + 1)..] : "";
+        var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
+        if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+        return Encoding.UTF8.GetBytes(records);
     }
 
     private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)

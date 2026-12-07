@@ -22,6 +22,26 @@ static class BugReportChecks
         }
     }
 
+    private sealed class FailOnceStream : MemoryStream
+    {
+        public const string Failure = "The report zip could not be written.";
+        public bool Armed { get; set; }
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (Armed)
+            {
+                Armed = false;
+                throw new IOException(Failure);
+            }
+            base.Write(buffer);
+        }
+
+        public override void WriteByte(byte value) => Write([value]);
+    }
+
     public static async Task OpenFolderAsync(Action<bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-report-folder-" + Guid.NewGuid().ToString("N"));
@@ -1513,6 +1533,16 @@ static class BugReportChecks
                 check(Logged(zip) <= Budget && Entry(zip, "governor/governor.log") is null && Entry(zip, "governor/notes.txt") == "governor.log was left out to fit the size limit.\ngovernor.log.1 was not found.\n",
                     "With the log budget spent, the notes say the governor log was left out and no empty governor entry is added");
             }
+            var failing = new FailOnceStream();
+            var broken = new ZipArchive(failing, ZipArchiveMode.Create, true);
+            var room = Budget;
+            failing.Armed = true;
+            Exception? stopped = null;
+            try { service.AddGovernorLogs(broken, ref room); }
+            catch (Exception error) { stopped = error; }
+            check(stopped is IOException { Message: FailOnceStream.Failure } && !failing.Armed,
+                "A report zip that fails while it writes the governor log stops the report instead of calling the log unreadable");
+
         }
         finally
         {
