@@ -1,5 +1,6 @@
 """Every file the product writes is listed as a report or not, found from the code: a write the list does not name fails, through any number of wrapper functions."""
 import argparse
+from functools import cache
 import json
 from pathlib import Path
 import re
@@ -284,9 +285,16 @@ def collect(root):
     return units
 
 
+@cache
+def declared(unit, owner):
+    typed = re.findall(r'\b' + re.escape(owner) + r'\??\s+(\w+)\b|\b(\w+)\s*=\s*new\s+' + re.escape(owner) + r'\s*\(', unit.masked)
+    return {owner} | {a or b for a, b in typed}
+
+
 def call_sites(units, d):
     name, owner, sites = re.escape(d.name), re.escape(d.owner), []
     for unit in units:
+        receivers = None
         if unit.lang == 'ps' and d.unit.lang == 'cs' and d.unit.path.endswith('.ps1'):
             pattern = r'\[(?:[\w.]+\.)?' + owner + r'\]::' + ('new' if d.name == d.owner else name) + r'\s*\('
         elif unit.lang != d.unit.lang:
@@ -300,9 +308,11 @@ def call_sites(units, d):
         elif d.name == d.owner:
             pattern = r'\bnew\s+(?:\w+\.)*' + name + r'\s*\('
         else:
-            pattern = (r'(?<![\w.])(?:' + owner + r'\.)?' if unit is d.unit else r'(?<![\w.])' + owner + r'\.') + name + r'\s*\('
+            receivers = declared(unit, d.owner) | ({None, 'this'} if unit is d.unit else set())
+            pattern = r'(?<!\w)' + name + r'\s*\('
         for m in re.finditer(pattern, unit.masked, re.I if unit.lang != 'cs' else 0):
-            if not any(o.at == m.end() - len(m.group(0).lstrip()) or o.at == m.start() for o in unit.defs):
+            receiver = re.search(r'(?:(\w+)\??\.|(?<![\w.]))$', unit.masked[max(0, m.start() - 80):m.start()])
+            if (receivers is None or receiver and receiver.group(1) in receivers) and not any(o.at == m.end() - len(m.group(0).lstrip()) or o.at == m.start() for o in unit.defs):
                 method = unit.lang != 'ps' or d.unit.lang == 'cs'
                 sites.append((unit, m.start(), m.end() - 1 if method else m.end(), method))
     return sites
@@ -384,6 +394,9 @@ def negative_controls():
         'Add-Type class behind a wrapper': ({script: added}, [], f'{script}:6: (top level) writes a file through New-Example to $OutputPath'),
         'generic parameter list': ({native: 'class A { static void Save(Func<byte[], bool> accept, string path) { File.WriteAllText(path, ""); }\nvoid Run() { Save(b => true, OutputPath); } }\n'}, [],
                                    f'{native}:2: Run writes a file through Save to OutputPath'),
+        'typed instance call in another file': ({native: 'class Store { public void Save(string path) { File.WriteAllText(path, ""); } }\n',
+                                                 'backend/native/Use.cs': 'class Use { void Run() { var store = new Store(); store.Save(OutputPath); other.Save(Fixed); } }\n'}, [],
+                                                f'backend/native/Use.cs:1: Run writes a file through Save to OutputPath'),
         'directory and file info moves': ({native: 'class A { void Run() { Directory.Move(a, OutputPath); new FileInfo(a).CopyTo(b, 0); } }\n'}, [],
                                           f'{native}:1: Run writes a file through Directory.Move to OutputPath'),
     }
