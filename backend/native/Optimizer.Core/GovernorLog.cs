@@ -439,12 +439,15 @@ public static class GovernorLog
 #endif
         try
         {
+            using var moving = NativeFiles.OpenFile(path, true);
+            var (left, right) = (NativeFiles.Info(moving), NativeFiles.Info(log.SafeFileHandle));
+            if ((left.Volume, left.Index) != (right.Volume, right.Index)) return false;
             if (NativeFiles.Probe(path + ".1") != NativeFiles.Presence.Missing)
             {
                 using var archive = NativeFiles.OpenFile(path + ".1", true);
                 if (!Checked(archive, path + ".1") || !NativeFiles.DeleteHandle(archive)) return false;
             }
-            return OperationFiles.Rename(log.SafeFileHandle, NativeFiles.Extended(path + ".1"), OperationFiles.RenameInfo, 0);
+            return OperationFiles.Rename(moving, NativeFiles.Extended(path + ".1"), OperationFiles.RenameInfo, 0);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }

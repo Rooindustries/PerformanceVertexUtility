@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimizer;
 
-internal readonly record struct HandleInfo(FileAttributes Attributes, long Length, long LastWriteTicks, uint Links, long CreationTicks)
+internal readonly record struct HandleInfo(FileAttributes Attributes, long Length, long LastWriteTicks, uint Links, long CreationTicks, uint Volume, ulong Index)
 {
     public bool IsLink => Attributes.HasFlag(FileAttributes.ReparsePoint);
     public bool IsDirectory => Attributes.HasFlag(FileAttributes.Directory);
@@ -78,7 +78,7 @@ internal static class NativeFiles
         => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize, 0x3, BackupSemantics | OpenReparsePoint);
 
     public static SafeFileHandle OpenAppend(string path)
-        => Open(path, ReadData | 0x2 | 0x4 | ReadAttributes | ReadControl | Delete | Synchronize, 0x5, OpenReparsePoint, 4);
+        => Open(path, ReadData | 0x2 | 0x4 | ReadAttributes | ReadControl | Synchronize, 0x5, OpenReparsePoint, 4);
 
     public static SafeFileHandle OpenSpooled(string path, bool take)
         => Open(path, ReadData | ReadAttributes | ReadControl | Synchronize | (take ? WriteAttributes | Delete : 0), take ? 0u : 0x1, OpenReparsePoint | NoRecallAnonymous);
@@ -118,7 +118,7 @@ internal static class NativeFiles
     public static HandleInfo Info(SafeFileHandle handle)
     {
         if (!GetFileInformationByHandle(handle, out var information)) throw Fail(Marshal.GetLastWin32Error(), "");
-        return new((FileAttributes)information.Attributes, ((long)information.SizeHigh << 32) | information.SizeLow, information.Write, information.Links, information.Creation);
+        return new((FileAttributes)information.Attributes, ((long)information.SizeHigh << 32) | information.SizeLow, information.Write, information.Links, information.Creation, information.Volume, (ulong)information.IndexHigh << 32 | information.IndexLow);
     }
 
     public static string? FinalPath(SafeFileHandle handle, uint flags = 0)
