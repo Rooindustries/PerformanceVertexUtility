@@ -14,7 +14,7 @@ EXCLUDED = {
     'tools/validation/BugReportE2E/applog/Roo70LogProof.csproj': 'Requires the original-frame RooIndustriesBindingFile; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
     'tools/validation/BugReportE2E/desktop/RenderedBugReport.csproj': 'Requires the original-frame RooIndustriesBindingFile and Windows WinUI; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
 }
-SERIAL_PROPERTIES = {'outputpath', 'outdir', 'baseoutputpath', 'intermediateoutputpath', 'baseintermediateoutputpath', 'initialbaseintermediateoutputpath', 'initialmsbuildprojectextensionspath', 'projectassetsfile', 'restoreoutputpath'}
+SERIAL_PROPERTIES = {'outputpath', 'outdir', 'baseoutputpath', 'intermediateoutputpath', 'baseintermediateoutputpath', 'initialbaseintermediateoutputpath', 'initialmsbuildprojectextensionspath', 'projectassetsfile', 'restoreoutputpath', 'artifactspath', 'useartifactsoutput', 'nugetpropsfile'}
 SERIAL_PREFIXES = ('custombefore', 'customafter', 'directorybuild', 'directorypackages', 'msbuildprojectextensions', 'msbuilduserextensions')
 SERIAL_ELEMENTS = {'import', 'sdk', 'target'}
 UNSHARED_ELEMENTS = {'outputtype', 'enablecomhosting', 'useijwhost'}
@@ -53,7 +53,7 @@ def plan(projects):
             continue
         root_attrs = {key.lower(): value for key, value in root.attrib.items()}
         if root_attrs.get('sdk', '').lower() != 'microsoft.net.sdk':
-            unshared.add(project)
+            serial.add(project)
         for element in root.iter():
             tag = element.tag.rpartition('}')[2].lower()
             if tag in SERIAL_ELEMENTS or overrides(tag):
@@ -70,6 +70,8 @@ def plan(projects):
                 serial.add(project)
     if any(overrides(name) for name in os.environ):
         serial.update(projects)
+    folders = {project: PurePosixPath(project).parent for project in projects}
+    serial.update(project for project in projects if any(other != project and overlaps(folders[project], folders[other]) for other in projects))
     serial.update(project for project in projects if references[project] & unshared)
     while tainted := {project for project in projects if references[project] & serial} - serial:
         serial |= tainted
@@ -77,12 +79,7 @@ def plan(projects):
     built = set()
     pending = [project for project in projects if project not in serial]
     while pending:
-        wave, folders = [], []
-        for project in pending:
-            folder = PurePosixPath(project).parent
-            if references[project] <= built and not any(overlaps(folder, other) for other in folders):
-                wave.append(project)
-                folders.append(folder)
+        wave = [project for project in pending if references[project] <= built]
         if not wave:
             serial.update(pending)
             break

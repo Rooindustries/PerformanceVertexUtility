@@ -55,14 +55,14 @@ jobs:
         shell: pwsh
         run: |
           $import = {
-            Import-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop
-            if (-not (Get-ScriptAnalyzerRule -Name PSUseCompatibleSyntax)) { throw 'Missing PSUseCompatibleSyntax' }
+            pwsh -NoProfile -Command "Import-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Force -ErrorAction Stop; if (-not (Get-ScriptAnalyzerRule -Name PSUseCompatibleSyntax)) { throw 'Missing PSUseCompatibleSyntax' }" | Out-Host
+            $LASTEXITCODE -eq 0
           }
-          try { & $import } catch {
+          if (-not (& $import)) {
             Remove-Item -LiteralPath "$HOME/.local/share/powershell/Modules/PSScriptAnalyzer/1.25.0" -Recurse -Force -ErrorAction SilentlyContinue
-            try { & $import } catch {
+            if (-not (& $import)) {
               Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
-              & $import
+              if (-not (& $import)) { throw 'PSScriptAnalyzer 1.25.0 failed to load' }
             }
           }
       - name: Parse and check Windows PowerShell 5.1 syntax
