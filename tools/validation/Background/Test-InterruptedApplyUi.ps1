@@ -16,7 +16,7 @@ foreach($path in $pointer,$journal){if(Test-Path -LiteralPath $path){throw ('An 
 $generationBytes=if(Test-Path -LiteralPath $generation){[IO.File]::ReadAllBytes($generation)}else{$null}
 $backupsBefore=@(if(Test-Path -LiteralPath $backups){Get-ChildItem -LiteralPath $backups -Directory|ForEach-Object FullName})
 $profilePath=Join-Path $AppStage 'backend\profiles\game-session.profile.json';$profileBytes=[IO.File]::ReadAllBytes($profilePath)
-$dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+$probe=Join-Path $Source ('tools\validation\ClientBoundary\bin\interrupted-apply-ui-'+[Guid]::NewGuid().ToString('N'));$dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';$env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 if($Label -eq 'after' -and -not$Ffmpeg){$Ffmpeg=(Get-Command ffmpeg.exe -ErrorAction Stop).Source}
 
 function Save($name,$value){[IO.File]::WriteAllText((Join-Path $directory ($name+'.json')),($value|ConvertTo-Json -Depth 30),$utf8)}
@@ -33,7 +33,7 @@ function Read($p){$p.Refresh();[ordered]@{pid=$p.Id;priorityClass=[string]$p.Pri
 function Changed($fixtures){@($fixtures|Where-Object {$_.Refresh();[string]$_.PriorityClass -ne 'Normal'})}
 
 try {
- & $dotnet publish (Join-Path $Source 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false -o (Join-Path $directory 'probe') *> (Join-Path $directory 'probe-build.log')
+ & $dotnet publish (Join-Path $Source 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false -o $probe *> (Join-Path $directory 'probe-build.log')
  if($LASTEXITCODE){throw 'Client probe build failed'}
  $tag=[Guid]::NewGuid().ToString('N').Substring(0,6);$folder=Join-Path $directory 'fixtures';[IO.Directory]::CreateDirectory($folder)|Out-Null
  $fixtures=@(for($i=0;$i -lt $Probes;$i++){$path=Join-Path $folder ('RooIndustriesCutUi'+$tag+$i.ToString('00')+'.exe');Copy-Item "$env:SystemRoot\System32\PING.EXE" $path;$p=Start-Process $path -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru;$null=Own $p;$p.PriorityClass='Normal';[RooIndustriesBackgroundOracle]::SetIo($p,2);[RooIndustriesBackgroundOracle]::SetMemory($p,5);$p})
@@ -41,7 +41,7 @@ try {
  $profile=[Text.Encoding]::UTF8.GetString($profileBytes).TrimStart([char]0xfeff)|ConvertFrom-Json;$profile.profileId='roo655-interrupted-apply-ui';$profile.foregroundGame.processNames=@();$profile.targetGames=@()
  $profile.rules=@([pscustomobject]@{ruleId='fixture';enabled=$true;match=@{processNames=@($fixtures|ForEach-Object {$_.ProcessName+'.exe'})};action=@{actionType='setPriority';priorityClass='BelowNormal'}})
  [IO.File]::WriteAllText($profilePath,($profile|ConvertTo-Json -Depth 30),$utf8)
- $arguments=@((Join-Path $directory 'probe\ClientBoundary.dll'),'--recovery-slot','apply',(Join-Path $directory 'cut-apply.json'),$AppStage,$settings)|ForEach-Object {'"'+$_+'"'}
+ $arguments=@((Join-Path $probe 'ClientBoundary.dll'),'--recovery-slot','apply',(Join-Path $directory 'cut-apply.json'),$AppStage,$settings)|ForEach-Object {'"'+$_+'"'}
  $runner=Own (Start-Process $dotnet -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $directory 'cut-apply.log'))
  $script=WaitFor {$child=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$runner.process.Id)|Where-Object {$_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*Apply-ProcessProfile.ps1*'});if($child.Count -eq 1){Own (Get-Process -Id $child[0].ProcessId)}} 90 'apply script'
  $null=WaitFor {(Changed $fixtures).Count} 120 'first fixture change'
@@ -93,5 +93,6 @@ finally {
  foreach($path in $pointer,$journal){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path}}
  if($generationBytes){[IO.File]::WriteAllBytes($generation,$generationBytes)}elseif(Test-Path -LiteralPath $generation){Remove-Item -LiteralPath $generation}
  if(Test-Path -LiteralPath $backups){foreach($created in @(Get-ChildItem -LiteralPath $backups -Directory|Where-Object {$backupsBefore -notcontains $_.FullName})){Remove-Item -LiteralPath $created.FullName -Recurse};if(-not$backupsBefore.Count -and -not@(Get-ChildItem -LiteralPath $backups -Force).Count){Remove-Item -LiteralPath $backups}}
+ if(Test-Path -LiteralPath $probe){Remove-Item -LiteralPath $probe -Recurse -Force}
  Save 'cleanup' @{appStopped=if($app){$app.HasExited}else{$true};processes=@($owned|ForEach-Object {@{pid=$_.Identity.pid;exited=$_.process.HasExited}})}
 }

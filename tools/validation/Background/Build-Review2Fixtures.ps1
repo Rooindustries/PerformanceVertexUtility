@@ -3,7 +3,8 @@ $ErrorActionPreference='Stop'
 $dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 [IO.Directory]::CreateDirectory($OutRoot)|Out-Null
-& $dotnet publish (Join-Path $Source 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false -o (Join-Path $OutRoot 'client-probe') *> (Join-Path $OutRoot 'client-probe-build.log')
+$probe=Join-Path $Source 'tools\validation\ClientBoundary\bin\review2-probe'
+& $dotnet publish (Join-Path $Source 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false -o $probe *> (Join-Path $OutRoot 'client-probe-build.log')
 if($LASTEXITCODE){throw 'Review2 client service probe build failed'}
 $copy=Join-Path $OutRoot 'timer-app'
 Copy-Item -LiteralPath $Stage -Destination $copy -Recurse
@@ -23,4 +24,4 @@ $replacement='    public static TweakControlRead Read(ControlAddress address) { 
 & $dotnet build (Join-Path $fixtureSource 'backend\native\Optimizer.Core\Optimizer.Core.csproj') -c Release -p:RooIndustriesRelease=true -p:UseSharedCompilation=false -o (Join-Path $OutRoot 'timer-core') *> (Join-Path $OutRoot 'timer-core-build.log')
 if($LASTEXITCODE){throw 'Timer fixture Core build failed'}
 Copy-Item (Join-Path $OutRoot 'timer-core\Optimizer.Core.dll') (Join-Path $copy 'app\Optimizer.Core.dll') -Force
-@{clientProbe=(Join-Path $OutRoot 'client-probe\ClientBoundary.exe');timerApp=(Join-Path $copy 'app\RooIndustries.OptimizationSuite.App.exe');coreHookOnly=$true;timerFaultSource=$timerPath;timerFaultSha256=(Get-FileHash $timerPath).Hash;stage=$Stage}|ConvertTo-Json|Set-Content (Join-Path $OutRoot 'fixtures.json')
+@{clientProbe=(Join-Path $probe 'ClientBoundary.exe');timerApp=(Join-Path $copy 'app\RooIndustries.OptimizationSuite.App.exe');coreHookOnly=$true;timerFaultSource=$timerPath;timerFaultSha256=(Get-FileHash $timerPath).Hash;stage=$Stage}|ConvertTo-Json|Set-Content (Join-Path $OutRoot 'fixtures.json')

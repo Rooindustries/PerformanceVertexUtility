@@ -30,7 +30,7 @@ function Stop-RooIndustriesValidationProcess {
 }
 
 function Publish-RooIndustriesValidationHost {
-    param([string]$DotNetPath,[string]$RepoRoot,[string]$BuildRoot,[string]$Output,[string[]]$Properties=@())
+    param([string]$DotNetPath,[string]$RepoRoot,[string]$BuildRoot,[string]$Output,[string[]]$Properties=@(),[switch]$SelfContained)
     $DotNetPath=(Get-Command -Name $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
     $paths=$ExecutionContext.SessionState.Path
     $RepoRoot=$paths.GetUnresolvedProviderPathFromPSPath($RepoRoot)
@@ -111,7 +111,8 @@ function Publish-RooIndustriesValidationHost {
     $switches+=@('-p:RestoreOutputPath=obj\')
     $switches+=@('--disable-build-servers','-p:UseSharedCompilation=false','-noAutoResponse')
     $project=Join-Path $copy 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
-    $arguments=@('publish',$project,'-c','Release','--self-contained','false','-o',$Output)+$switches+$Properties
+    $shape=if($SelfContained){@('-r','win-x64','--self-contained','true')}else{@('--self-contained','false')}
+    $arguments=@('publish',$project,'-c','Release')+$shape+@('-o',$Output)+$switches+$Properties
     $start=New-Object Diagnostics.ProcessStartInfo
     $start.FileName=$DotNetPath
     $start.Arguments=Join-RooIndustriesWindowsArguments $arguments

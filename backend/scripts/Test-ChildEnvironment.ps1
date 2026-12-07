@@ -10,6 +10,8 @@ $boundary=Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj
 $scenarios=if($Scenario -eq 'all'){@('control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','firmware-provider','firmware-extractor','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','registry-hook','test-modules')}else{@($Scenario)}
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-child-env-run-'+[Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($work)|Out-Null
+$builds=Join-Path $root ('tools\validation\OptimizerCore\bin\child-env-'+[Guid]::NewGuid().ToString('N'))
+$shape=if($Release){@('-r','win-x64','--self-contained','true')}else{@('--self-contained','false')}
 $failed=@()
 function Compile([string]$Source,[string]$Output){
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -32,12 +34,12 @@ try {
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $fixture
             }
             'host-*' {
-                $binaries=Join-Path $work ('host-'+$mode)
-                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}}
+                $binaries=Join-Path $builds ('host-'+$mode)
+                if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release @shape -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
             'session-host-watcher' {
-                $binaries=Join-Path $work ('session-host-'+$mode)
+                $binaries=Join-Path $builds ('session-host-'+$mode)
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
@@ -46,6 +48,6 @@ try {
         }
         if($LASTEXITCODE -ne 0){$failed+=$name;Write-Output ('FAILED '+$name+' (exit '+$LASTEXITCODE+')')}
     }
-} finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
+} finally {foreach($folder in $work,$builds){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}}
 if($failed.Count -gt 0){throw ('Child-environment scenarios failed: '+($failed -join ', '))}
 Write-Output ('Child-environment scenarios passed in '+$mode+' mode: '+($scenarios -join ', '))

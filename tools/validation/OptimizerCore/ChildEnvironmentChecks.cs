@@ -51,6 +51,10 @@ static class ChildEnvironmentChecks
         return failures;
     }
 
+    static string HostImage(string directory) => RuntimeEnvironment.Release ? Path.Combine(directory, "Optimizer.Host.exe") : ChildEnv.DotNetMuxer();
+
+    static string[] HostArguments(string directory, params string[] arguments) => RuntimeEnvironment.Release ? arguments : [Path.Combine(directory, "Optimizer.Host.dll"), .. arguments];
+
     static void ForRelease(ProcessStartInfo start)
     {
         if (!RuntimeEnvironment.Release) return;
@@ -429,9 +433,9 @@ static class ChildEnvironmentChecks
             ChildEnv.Run(check, mode, null, env =>
             {
                 var started = DateTime.UtcNow.AddSeconds(-1);
-                var start = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                var start = new ProcessStartInfo(HostImage(hostDirectory)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 ForRelease(start);
-                foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) start.ArgumentList.Add(argument);
+                foreach (var argument in HostArguments(hostDirectory, "cleanup-authority", "-")) start.ArgumentList.Add(argument);
                 using var host = RooIndustriesJobChild.Start(start);
                 host.Input.Write(File.ReadAllText(request));
                 host.Input.Close();
@@ -445,9 +449,9 @@ static class ChildEnvironmentChecks
                 foreach (var (label, unsafeId) in new[] { ("a NUL character", "fixture\0" + appId), ("40,000 characters", new string('x', 40000)) })
                 {
                     File.Delete(values);
-                    var unsafeStart = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                    var unsafeStart = new ProcessStartInfo(HostImage(hostDirectory)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     ForRelease(unsafeStart);
-                    foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) unsafeStart.ArgumentList.Add(argument);
+                    foreach (var argument in HostArguments(hostDirectory, "cleanup-authority", "-")) unsafeStart.ArgumentList.Add(argument);
                     using var refused = RooIndustriesJobChild.Start(unsafeStart);
                     refused.Input.Write(JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = fixture, queueJournalPath = queue, appId = unsafeId }));
                     refused.Input.Close();
@@ -491,10 +495,10 @@ static class ChildEnvironmentChecks
             {
                 try
                 {
-                    var expectedImage = sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : ChildEnv.DotNetMuxer();
+                    var expectedImage = sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : HostImage(binaries);
                     var start = new ProcessStartInfo(expectedImage) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     ForRelease(start);
-                    if (!sessionHost) start.ArgumentList.Add(Path.Combine(binaries, "Optimizer.Host.dll"));
+                    if (!sessionHost && !RuntimeEnvironment.Release) start.ArgumentList.Add(Path.Combine(binaries, "Optimizer.Host.dll"));
                     foreach (var argument in sessionHost ? new[] { "run", requestPath } : ["protected-session-run", requestPath]) start.ArgumentList.Add(argument);
                     runner = RooIndustriesJobChild.Start(start);
                     var watchPath = Path.Combine(session, "watch.json");
