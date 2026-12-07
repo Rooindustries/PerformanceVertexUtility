@@ -39,6 +39,8 @@ try {
             'session-host-watcher' {
                 $binaries=Join-Path $work ('session-host-'+$mode+'\backend\bin\optimizer\session')
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
+                $single=Join-Path $work ('session-host-'+$mode+'-single\backend\bin\optimizer\session')
+                if($mode -eq 'release' -and -not(Test-Path $single)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $single -p:PublishSingleFile=true -p:TreatWarningsAsErrors=false @properties|Out-Null}
                 & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
             }
             {$_ -in 'registry-hook','test-modules'} {& $DotNetPath run --project $core --configuration Release @properties '-p:RooIndustriesTestHooks=true' -- '--child-env' $name $mode}

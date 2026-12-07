@@ -506,9 +506,9 @@ static class ChildEnvironmentChecks
             var otherRequest = Path.Combine(operations, "other-request.json");
             OperationFiles.Write(otherRequest, new { schemaVersion = 1, repoRoot = other, sessionRoot = otherSession, confirm = true });
             const string otherRoot = "The request names a folder other than this helper's installation folder.";
-            RooIndustriesJobChild Start(string action, string request, string? backend = null)
+            RooIndustriesJobChild Start(string action, string request, string? backend = null, string? image = null)
             {
-                var start = new ProcessStartInfo(sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                var start = new ProcessStartInfo(image ?? (sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : ChildEnv.DotNetMuxer())) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 ForRelease(start);
                 if (!sessionHost) start.ArgumentList.Add(Path.Combine(binaries, "Optimizer.Host.dll"));
                 start.ArgumentList.Add(action);
@@ -542,12 +542,15 @@ static class ChildEnvironmentChecks
             }
             if (RuntimeEnvironment.Release && sessionHost)
             {
-                Case("An installed SessionHost keeps the pending start task when it refuses another folder", () =>
+                var single = Path.Combine(install + "-single", "backend", "bin", "optimizer", "session", "RooIndustries.SessionHost.exe");
+                foreach (var (name, repo, image, reason) in new[] { ("another folder", (string?)other, (string?)null, otherRoot), ("a request whose folder is null", null, null, "The request names no installation folder."), ("a build that cannot name its own image", install, single, RuntimeEnvironment.NoOwnRoot) })
+                Case("An installed SessionHost keeps the pending start task when it refuses " + name, () =>
                 {
-                    var pending = Path.Combine(operations, "session-pending");
+                    check(image is null || File.Exists(image), "The single-file SessionHost fixture was built: " + image);
+                    var pending = Path.Combine(operations, "session-pending-" + name.Length);
                     Directory.CreateDirectory(pending);
                     var pendingRequest = Path.Combine(pending, "worker-request.json");
-                    OperationFiles.Write(pendingRequest, new { schemaVersion = 1, repoRoot = other, sessionRoot = pending, confirm = true });
+                    File.WriteAllText(pendingRequest, JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = repo, sessionRoot = pending, confirm = true }));
                     var task = ProtectedSessions.StartTaskName(pending);
                     void Tasks(params string[] arguments)
                     {
@@ -561,8 +564,8 @@ static class ChildEnvironmentChecks
                     try
                     {
                         check(ScheduledTasks.Registered(task) == true, "The pending start task fixture is registered");
-                        using var refused = Start("run", pendingRequest);
-                        check(refused.ExitCode != 0 && refused.Error.Contains(otherRoot, StringComparison.Ordinal) && ScheduledTasks.Registered(task) == true && Directory.GetFiles(pending).Length == 1, "An installed SessionHost refuses a pending start naming another folder, keeps its start task and writes nothing: exit " + refused.ExitCode + ", " + refused.Output.Trim() + refused.Error.Trim());
+                        using var refused = Start("run", pendingRequest, image: image);
+                        check(refused.ExitCode != 0 && refused.Error.Contains(reason, StringComparison.Ordinal) && ScheduledTasks.Registered(task) == true && Directory.GetFiles(pending).Length == 1, "An installed SessionHost refuses a pending start for " + name + ", keeps its start task and writes nothing: exit " + refused.ExitCode + ", " + refused.Output.Trim() + refused.Error.Trim());
                     }
                     finally { Tasks("/Delete", "/TN", task, "/F"); }
                     check(ScheduledTasks.Registered(task) == false, "The pending start task fixture is removed");
