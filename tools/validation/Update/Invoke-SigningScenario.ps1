@@ -81,13 +81,13 @@ try{switch($Scenario){
    $rows+=@(@{path=$setup;subject=$sig.SignerCertificate.Subject;thumbprint=$sig.SignerCertificate.Thumbprint;status=[string]$sig.Status})
   }
   $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules';$signedHost=Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe'
-  $until=[DateTime]::UtcNow.AddSeconds(60);$status=$null
-  do{$result=Invoke-HarnessHost $signedHost 'policy-status' @{schemaVersion=1;repoRoot=$install;policyRoot=$root};if($result.status -ne 'completed'){throw 'Signed governor status read failed.'};$status=$result.data;if($status.hostRunning){break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until)
-  if(-not$status.hostRunning){throw 'Signed governor did not run.'}
-  $worker=Get-CimInstance Win32_Process -Filter ('ProcessId='+$status.state.host.processId)
+  $until=[DateTime]::UtcNow.AddSeconds(60);$hostState=$null
+  do{$result=Invoke-HarnessHost $signedHost 'policy-status' @{schemaVersion=1;repoRoot=$install;policyRoot=$root};if($result.status -ne 'completed'){throw 'Signed governor status read failed.'};$hostState=$result.data;if($hostState.hostRunning){break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until)
+  if(-not$hostState.hostRunning){throw 'Signed governor did not run.'}
+  $worker=Get-CimInstance Win32_Process -Filter ('ProcessId='+$hostState.state.host.processId)
   $sig=Get-AuthenticodeSignature -LiteralPath (Get-HarnessToolPath $worker.ExecutablePath)
   if($worker.ExecutablePath -ine $signedHost -or $sig.SignerCertificate.Subject -cne $subject){throw 'Governor does not run from signed installed Host.'}
-  Save ($Scenario+'.json') @{status='pass';signatures=$rows;governor=$status;governorPath=$worker.ExecutablePath;governorSubject=$sig.SignerCertificate.Subject}
+  Save ($Scenario+'.json') @{status='pass';signatures=$rows;governor=$hostState;governorPath=$worker.ExecutablePath;governorSubject=$sig.SignerCertificate.Subject}
  }
  'start-governor'{
   $root=Governor 'Resume'
@@ -107,8 +107,8 @@ try{switch($Scenario){
   if(Test-HarnessPath (Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe')){
    $root=Governor 'Pause';$signedHost=Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe'
    $until=[DateTime]::UtcNow.AddSeconds(40)
-   do{$result=Invoke-HarnessHost $signedHost 'policy-status' @{schemaVersion=1;repoRoot=$install;policyRoot=$root};if($result.status -ne 'completed'){throw 'Signed governor status read failed.'};$status=$result.data;if(-not$status.hostRunning){break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until)
-   if($status.hostRunning){throw 'Owned signed governor did not pause.'}
+   do{$result=Invoke-HarnessHost $signedHost 'policy-status' @{schemaVersion=1;repoRoot=$install;policyRoot=$root};if($result.status -ne 'completed'){throw 'Signed governor status read failed.'};$hostState=$result.data;if(-not$hostState.hostRunning){break};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until)
+   if($hostState.hostRunning){throw 'Owned signed governor did not pause.'}
   }
   $entries=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'cert' -and $_.purpose -eq 'signing'})
   if($entries.Count -ne 1 -or $entries[0].identity.store -cne 'Cert:\CurrentUser\My' -or $entries[0].identity.subject -cne $subject){throw 'No unique owned signing certificate is recorded; retained.'}

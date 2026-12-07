@@ -231,7 +231,7 @@ if(-not$NextVersion){
  $NextVersion='{0}.{1}.{2}{3}' -f $match.Groups[1].Value,$match.Groups[2].Value,([int64]$match.Groups[3].Value+1),$match.Groups[4].Value
 }
 Initialize-HarnessCache $updates @($ExpectedVersion,$NextVersion)
-$script:defender=$null;$script:defenderOld=$null
+$script:defender=$null;$script:defenderOld=$null;$caught=$null;$cleanupErrors=[Collections.Generic.List[string]]::new()
 try{
  $script:defender=Get-HarnessDefender
  if(-not($script:defender.realTime -and $script:defender.behavior)){throw 'Defender real-time and behavior monitoring must be on for this scenario.'}
@@ -442,9 +442,8 @@ try{
  Save 'result.json' (Readback)
  $script:scenarioStatus='pass'
  'Scenario '+$Scenario+' completed'
-}catch{$caught=$_;$script:scenarioStatus='fail';Save 'failure.json' @{error=$caught.Exception.ToString();texts=if($script:window){@(Texts)}else{@()};processStarts=$(try{@(ProcessStarts)}catch{'not read: '+$_.Exception.Message})};throw $caught}
+}catch{$caught=$_;$script:scenarioStatus='fail';try{Save 'failure.json' @{error=$caught.Exception.ToString();texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};processStarts=$(try{@(ProcessStarts)}catch{'not read: '+$_.Exception.Message})}}catch{$cleanupErrors.Add($_.Exception.Message)};throw $caught}
 finally{
- $cleanupErrors=[Collections.Generic.List[string]]::new()
  if($script:cacheLock){try{$script:cacheLock.Dispose()}catch{$cleanupErrors.Add($_.Exception.Message)};$script:cacheLock=$null}
  if($settingsAttributes -ne $null){try{[IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),($settingsAttributes -band (-bnot [IO.FileAttributes]::ReadOnly)));[IO.File]::WriteAllBytes((Get-HarnessLongPath $settingsPath),$settingsOriginal);[IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),$settingsAttributes)}catch{$cleanupErrors.Add($_.Exception.Message)}}
  try{Register-HarnessCache $NextVersion|Out-Null}catch{$cleanupErrors.Add($_.Exception.Message)}
@@ -454,5 +453,5 @@ finally{
  if($cleanupErrors.Count){$script:scenarioStatus='fail'}
  try{$status=Complete-HarnessInvocation $script:scenarioStatus -Cleanup}catch{$cleanupErrors.Add($_.Exception.Message);$status='fail'}
  Save 'invocation.json' @{status=$status;nonce=$nonce;cleanupErrors=@($cleanupErrors)}
- if($cleanupErrors.Count){throw ('Cleanup failed: '+($cleanupErrors -join '; '))}
+ if(-not$caught -and $cleanupErrors.Count){throw ('Cleanup failed: '+($cleanupErrors -join '; '))}
 }

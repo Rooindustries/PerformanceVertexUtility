@@ -5,10 +5,10 @@ try{
  Wizard $Installer 'ownership' $release.payload.version
  $script:receiptStatus='pass'
 }catch{
- Save 'failure.json' @{error=$_.Exception.Message;stack=$_.ScriptStackTrace;position=$_.InvocationInfo.PositionMessage;owned=@($script:ownedHandles.Values|ForEach-Object {@{identity=$_.Identity;hasProcess=[bool]$_.process;hasHandle=[bool]$_.handle;fields=@($_.PSObject.Properties.Name)}})}
- $script:receiptStatus='fail';throw
+ $caught=$_;$script:receiptStatus='fail';try{Save 'failure.json' @{error=$_.Exception.Message;stack=$_.ScriptStackTrace;position=$_.InvocationInfo.PositionMessage;owned=@($script:ownedHandles.Values|ForEach-Object {@{identity=$_.Identity;hasProcess=[bool]$_.process;hasHandle=[bool]$_.handle;fields=@($_.PSObject.Properties.Name)}})}}catch{$script:cleanupErrors.Add($_.Exception.Message)}
+ throw $caught
 }finally{
- foreach($entry in @($script:extraProcesses)+@($script:setupReceipts)){Stop-HarnessProcess $entry}
- $late=$null;try{$script:receiptStatus=Complete-HarnessInvocation $script:receiptStatus -Cleanup}catch{if($script:receiptStatus -eq 'pass'){$late=$_};$script:receiptStatus='fail'}
+ $late=$null;foreach($entry in @($script:extraProcesses)+@($script:setupReceipts)){try{Stop-HarnessProcess $entry}catch{$script:cleanupErrors.Add($_.Exception.Message);if($script:receiptStatus -eq 'pass'){$late=$_};$script:receiptStatus='fail'}}
+ try{$script:receiptStatus=Complete-HarnessInvocation $script:receiptStatus -Cleanup}catch{if($script:receiptStatus -eq 'pass'){$late=$_};$script:receiptStatus='fail'}
  Receipt;if($late){throw $late}
 }

@@ -432,7 +432,7 @@ function RestoreFreshP5Installation{
  $script:freshP5Installed=$false
 }
 if($HarnessOnly){return}
-$script:defender=$null;$script:defenderOld=$null
+$script:defender=$null;$script:defenderOld=$null;$caught=$null
 try{
  Receipt
  $script:defender=Get-HarnessDefender
@@ -661,7 +661,7 @@ try{
  }
  CollectStarts;$script:receiptStatus='pass'
 }catch{
- $caught=$_;try{CollectStarts}catch{$script:cleanupErrors.Add($_.Exception.Message)};$script:receiptStatus='fail';Save 'failure.json' @{error=$caught.Exception.ToString();stack=$caught.ScriptStackTrace;position=$caught.InvocationInfo.PositionMessage;texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};checks=@($script:checks)};Receipt;throw $caught
+ $caught=$_;try{CollectStarts}catch{$script:cleanupErrors.Add($_.Exception.Message)};$script:receiptStatus='fail';try{Save 'failure.json' @{error=$caught.Exception.ToString();stack=$caught.ScriptStackTrace;position=$caught.InvocationInfo.PositionMessage;texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};checks=@($script:checks)}}catch{$script:cleanupErrors.Add($_.Exception.Message)};try{Receipt}catch{$script:cleanupErrors.Add($_.Exception.Message)};throw $caught
 }finally{
  Start-Sleep -Milliseconds 800
  try{CollectStarts}catch{$script:cleanupErrors.Add($_.Exception.Message)}
@@ -686,5 +686,5 @@ try{
  $script:receiptStatus=Get-ShippedFinalStatus $script:receiptStatus @($script:cleanupErrors)
  try{$script:receiptStatus=Complete-HarnessInvocation $script:receiptStatus -Cleanup}catch{$script:cleanupErrors.Add($_.Exception.Message);$script:receiptStatus='fail'}
  Receipt
- if($script:cleanupErrors.Count){throw ('Cleanup failed: '+($script:cleanupErrors -join '; '))}
+ if(-not$caught -and $script:cleanupErrors.Count){throw ('Cleanup failed: '+($script:cleanupErrors -join '; '))}
 }

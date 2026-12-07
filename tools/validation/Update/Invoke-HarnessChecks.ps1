@@ -345,9 +345,9 @@ public static class ToolFixture {
 }
 if($ToolsOnly){
  try{ToolBoundaryChecks;$status='pass'}finally{
-  Write-HarnessResult $directory 'boundary-types.json' @($rows|ForEach-Object {@{check=$_.check;type=if($null -ne $_.observed){$_.observed.GetType().FullName}else{'null'}}})|Out-Null
-  Write-HarnessResult $directory 'boundary-before-cleanup.json' @{status=$status;checks=@($rows)}|Out-Null
-  $late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+  $late=$null;try{Write-HarnessResult $directory 'boundary-types.json' @($rows|ForEach-Object {@{check=$_.check;type=if($null -ne $_.observed){$_.observed.GetType().FullName}else{'null'}}})|Out-Null}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+  try{Write-HarnessResult $directory 'boundary-before-cleanup.json' @{status=$status;checks=@($rows)}|Out-Null}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+  try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
   Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null;if($late){throw $late}
  }
  return
@@ -597,8 +597,8 @@ public static class RooIndustriesSuspendedShell {
  $status='pass'
 }finally{
  $script:Harness=$main
- foreach($item in @($foreign.scope.Handles.Values)){if($item){$script:Harness=$foreign.scope;Stop-HarnessProcess $item;$script:Harness=$main}}
- $late=$null;try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
+ $late=$null;foreach($item in @($foreign.scope.Handles.Values)){if($item){$script:Harness=$foreign.scope;try{Stop-HarnessProcess $item}catch{if($status -eq 'pass'){$late=$_};$status='fail'}finally{$script:Harness=$main}}}
+ try{$status=Complete-HarnessInvocation $status -Cleanup}catch{if($status -eq 'pass'){$late=$_};$status='fail'}
  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows);nonce=$nonce}|Out-Null;if($late){throw $late}
 }
 'PASS '+$rows.Count+' owned fixture checks'
