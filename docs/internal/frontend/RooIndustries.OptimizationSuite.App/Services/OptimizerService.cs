@@ -148,7 +148,9 @@ public sealed partial class OptimizerService
 
     public async Task<OptimizerResult<FileCleanupResult>> ApplyRemovedFilesAsync(RemovalCleanupReview review, bool reviewed)
     {
-        WritePointer(Path.Combine(await EnsureStorageAsync(), "files-active.json"), JsonSerializer.Serialize(review));
+        var storage = await EnsureStorageAsync();
+        await LanguageCheck.RequireFullLanguageAsync();
+        WritePointer(Path.Combine(storage, "files-active.json"), JsonSerializer.Serialize(review));
         var arguments = CleanupArguments("Apply", review);
         return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", reviewed ? [.. arguments, ("-ManualReviewApproved", true)] : arguments, waitForRemoval: true);
     }
@@ -191,6 +193,7 @@ public sealed partial class OptimizerService
     private async Task<string> NewOperationDirectoryAsync(string kind)
     {
         var path = Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-" + Guid.NewGuid().ToString("N"));
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
         Directory.CreateDirectory(path);
         return path;
     }
@@ -212,7 +215,12 @@ public sealed partial class OptimizerService
         finally { _storageGate.Release(); }
     }
 
-    private async Task RememberAsync(string kind, string journal) => WritePointer(Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-active.txt"), journal);
+    private async Task RememberAsync(string kind, string journal)
+    {
+        var storage = await EnsureStorageAsync().ConfigureAwait(false);
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        WritePointer(Path.Combine(storage, kind + "-active.txt"), journal);
+    }
     private static void WritePointer(string path, string value) =>
         RooIndustries.Optimizer.OperationFiles.WriteBytes(path, new UTF8Encoding(false).GetBytes(value));
     private void Forget(string kind) => File.Delete(Path.Combine(_storage, kind + "-active.txt"));

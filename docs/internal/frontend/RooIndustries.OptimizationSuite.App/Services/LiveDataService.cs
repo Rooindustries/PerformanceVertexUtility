@@ -218,6 +218,7 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> ApplyProcessProfileResultAsync(CancellationToken ct = default, string preset = "lower")
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         try
@@ -281,6 +282,7 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> RestoreProcessProfileResultAsync(ProcessProfileRecovery recovery, CancellationToken ct = default)
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         try { await EarlierVersionConsent.RequireAsync(recovery.Path).ConfigureAwait(false); }
         catch (RooIndustries.Optimizer.EarlierVersionException error) { return new(null, error.Message); }
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
@@ -424,6 +426,7 @@ public sealed partial class LiveDataService
         bool benchmarkEvidenceAttached,
         CancellationToken ct = default)
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         using var operation = TryOperationLease(NvidiaOperationPath, "NVIDIA profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         var realApplyApproved = exportReviewed && userApproved && benchmarkEvidenceAttached;
@@ -648,6 +651,7 @@ public sealed partial class LiveDataService
         bool realCleanupApproved,
         CancellationToken ct = default)
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         PreparedCleanupInputs? inputs = null;
         string? rollbackPath = null;
         try
