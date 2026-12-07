@@ -20,8 +20,8 @@ def install(host, machine, legacy_receipt, fields, out_dir,
     out_dir.mkdir(parents=True, exist_ok=False)
     receipt = windows.upload_frame(host, machine, 'roo-industries-background-install', True, r'C:\RooBuild')
     failure = None
-    cleanup_errors = []
     invocation = None
+    result = None
     try:
         (out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
         windows.enter_host_lease(host, machine, receipt)
@@ -32,28 +32,28 @@ def install(host, machine, legacy_receipt, fields, out_dir,
         invocation = windows.completion(result.stdout)
         if not invocation['passed']:
             raise RuntimeError('Background install did not complete its invocation cleanup.')
-        return result
-    except Exception as error:
-        failure = str(error)
-        if isinstance(error, subprocess.CalledProcessError):
-            (out_dir / 'install.log').write_text((error.stdout or '') + (error.stderr or ''))
-        raise
-    finally:
+    except BaseException as error:
+        failure = error
+
+    def log(f):
+        if isinstance(f, subprocess.CalledProcessError):
+            (out_dir / 'install.log').write_text((f.stdout or '') + (f.stderr or ''))
+
+    def collect(f):
         scope = '. ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Harness.Common.ps1') + ';Open-HarnessRun ' + ' '.join(windows.ps_literal(receipt[key]) for key in ('runRoot', 'frameId', 'manifestSha256')) + ' ' + windows.ps_literal(receipt['frameId']) + ';'
-        try:
-            destination = receipt['runRoot'] + '\\evidence-' + uuid.uuid4().hex + '.zip'
-            script = scope + '$root=' + windows.ps_literal(receipt['runRoot']) + ';New-HarnessArchive $root ' + windows.ps_literal(destination) + " {param($item,$relative) $relative -notlike 'source\\*' -and [IO.Path]::GetExtension($item.FullName) -in '.json','.png','.log'}|Out-Null"
-            windows.invoke(host, machine, script, timeout=windows.EVIDENCE_TIMEOUT)
-            windows.run_transport(host, 'scp', [host + ':' + destination.replace('\\', '/'), str(out_dir / 'evidence.zip')], timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
-        except Exception as error:
-            cleanup_errors.append('Evidence collection: ' + str(error))
-        try:
-            script = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(machine)
-            closed = windows.invoke(host, machine, script, timeout=windows.CLEANUP_TIMEOUT)
-            (out_dir / 'cleanup.json').write_text(closed.stdout)
-        except Exception as error:
-            cleanup_errors.append('Frame cleanup: ' + str(error))
-        (out_dir / 'receipt.json').write_text(json.dumps({'status': 'pass' if invocation and not failure and not cleanup_errors else 'fail',
-                                                       'invocation': invocation, 'failure': failure, 'cleanupErrors': cleanup_errors}, indent=2))
-        if cleanup_errors:
-            raise RuntimeError('; '.join(cleanup_errors))
+        destination = receipt['runRoot'] + '\\evidence-' + uuid.uuid4().hex + '.zip'
+        script = scope + '$root=' + windows.ps_literal(receipt['runRoot']) + ';New-HarnessArchive $root ' + windows.ps_literal(destination) + " {param($item,$relative) $relative -notlike 'source\\*' -and [IO.Path]::GetExtension($item.FullName) -in '.json','.png','.log'}|Out-Null"
+        windows.invoke(host, machine, script, timeout=windows.EVIDENCE_TIMEOUT)
+        windows.run_transport(host, 'scp', [host + ':' + destination.replace('\\', '/'), str(out_dir / 'evidence.zip')], timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+
+    def clear(f):
+        script = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(machine)
+        closed = windows.invoke(host, machine, script, timeout=windows.CLEANUP_TIMEOUT)
+        (out_dir / 'cleanup.json').write_text(closed.stdout)
+
+    def record(f):
+        (out_dir / 'receipt.json').write_text(json.dumps({'status': 'fail' if f else 'pass', 'invocation': invocation, 'failure': str(f) if f else None,
+                                                       'cleanupErrors': getattr(f, '__notes__', [])}, indent=2))
+
+    windows.finish(failure, [(log, False), (collect, True), (clear, True), (record, False)])
+    return result
