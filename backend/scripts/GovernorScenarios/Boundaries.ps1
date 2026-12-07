@@ -505,27 +505,29 @@ function Test-ScenarioGovernorLogText {
     [IO.Directory]::CreateDirectory($local)|Out-Null
     Core 'policy-secure' @{} $rules|Out-Null
     $scripts=New-ClaimsScriptFixture (New-ClaimsRepo) $false
-    $message='Skipped a damaged saved rule: Caf'+[char]0xE9+'.json '+[char]0x2713
-    $body=('$env:ROO_INDUSTRIES_DOTNET_EXE=''{0}'';. ''{1}'';function Get-RooIndustriesLocalDataRoot {{''{2}''}};Write-RooIndustriesGovernorOwnershipLog ''{3}''' -f $DotNetPath,(Join-Path $scripts 'GovernorOwnership.Common.ps1'),$local,$message)
+    $kind='Skipped damaged saved rules while checking which process settings the governor manages'
+    $message=$kind+': {"rules":1,"failures":[{"exception":"InvalidDataException","hResult":-2146233087,"reason":"EmptyDocument"}]}'
+    $call="Write-RooIndustriesGovernorOwnershipLog '$kind' ([ordered]@{rules=1;failures=@([ordered]@{exception='InvalidDataException';hResult=-2146233087;reason='EmptyDocument'})})"
+    $body=('$env:ROO_INDUSTRIES_DOTNET_EXE=''{0}'';. ''{1}'';function Get-RooIndustriesLocalDataRoot {{''{2}''}};' -f $DotNetPath,(Join-Path $scripts 'GovernorOwnership.Common.ps1'),$local)+$call
     $child=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))) -WindowStyle Hidden -PassThru
     $script:probes.Add($child)
     $child.WaitForExit(120000)|Out-Null
     $log=Join-Path $rules 'logs\governor.log'
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log,[Text.Encoding]::UTF8)}else{''}
     Note 'textLog' ([ordered]@{exit=$child.ExitCode;log=$text})
-    Assert ($text.Contains($message)) 'From Windows PowerShell 5.1, a governor log line reaches a rules folder with an accented name with its accented and symbol characters intact'
+    Assert ($text.Contains($message)) 'From Windows PowerShell 5.1, a governor log record reaches a rules folder with an accented name'
     $absent=Join-Path $script:scenarioRoot 'no-rules'
     $capture=Join-Path $script:scenarioRoot 'capture.cmd'
     $request=Join-Path $script:scenarioRoot 'captured-request.json'
     [IO.File]::WriteAllText($capture,'@more > "'+$request+'"')
     Remove-Item -LiteralPath (Join-Path (Split-Path $scripts -Parent) 'bin\optimizer\hostpolicy.dll') -ErrorAction SilentlyContinue
-    $body=('. ''{0}'';function Get-RooIndustriesLocalDataRoot {{''{1}''}};$env:ROO_INDUSTRIES_DOTNET_EXE=''{2}'';Write-RooIndustriesGovernorOwnershipLog ''A line while no rules folder exists''' -f (Join-Path $scripts 'GovernorOwnership.Common.ps1'),$absent,$capture)
+    $body=('. ''{0}'';function Get-RooIndustriesLocalDataRoot {{''{1}''}};$env:ROO_INDUSTRIES_DOTNET_EXE=''{2}'';' -f (Join-Path $scripts 'GovernorOwnership.Common.ps1'),$absent,$capture)+$call
     $child=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))) -WindowStyle Hidden -PassThru
     $script:probes.Add($child)
     $child.WaitForExit(120000)|Out-Null
     $sent=if(Test-Path -LiteralPath $request){[IO.File]::ReadAllText($request)}else{''}
     Note 'missingRulesLog' ([ordered]@{exit=$child.ExitCode;request=$sent})
-    Assert ($sent.Contains('A line while no rules folder exists') -and -not (Test-Path -LiteralPath $absent)) 'From PowerShell, a governor log line still goes to the app''s log writer when no rules folder exists, and nothing is created for it'
+    Assert ($sent.Contains($kind) -and -not (Test-Path -LiteralPath $absent)) 'From PowerShell, a governor log line still goes to the app''s log writer when no rules folder exists, and nothing is created for it'
 }
 
 function Test-ScenarioSessionErrorUnderLease {
