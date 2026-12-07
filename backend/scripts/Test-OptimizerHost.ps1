@@ -103,9 +103,9 @@ if($Scenario -eq 'RequestFiles'){
     function Assert([bool]$Condition,[string]$Message){if($Condition){Write-Output ('PASS '+$Message)}else{$failed.Add($Message);Write-Output ('FAIL '+$Message)}}
     $netNames=@(Get-ChildItem Env:|Where-Object {$_.Name -match '^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'}|ForEach-Object {[pscustomobject]@{name=$_.Name;value=$_.Value}})
     foreach($item in $netNames){Remove-Item -LiteralPath ('Env:\'+$item.name)}
-    function Invoke-HostRaw([string]$Dll,[string]$HostAction,[string]$Argument,[string]$Body){
+    function Invoke-HostRaw([string]$Dll,[string]$HostAction,[string]$Argument,[string]$Body,[string[]]$Extra=@()){
         $ErrorActionPreference='Continue'
-        $output=@(if($Argument -eq '-'){$Body|& $DotNetPath $Dll $HostAction '-' 2>&1}else{& $DotNetPath $Dll $HostAction $Argument 2>&1})
+        $output=@(if($Argument -eq '-'){$Body|& $DotNetPath $Dll $HostAction '-' @Extra 2>&1}else{& $DotNetPath $Dll $HostAction $Argument @Extra 2>&1})
         $code=$LASTEXITCODE
         $text=@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}) -join "`n"
         $diagnostics=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n"
@@ -134,6 +134,37 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($catalogRoute.exit -ne 0 -and $catalogRoute.message -ceq $otherRoot) 'An installed helper refuses a request that names another folder for its protected process list'
         $scriptRoute=Invoke-HostRaw $dll 'cleanup-authority' '-' (@{schemaVersion=1;repoRoot=$other;queueJournalPath=(Join-Path $caseRoot 'queue.json');appId='fixture'}|ConvertTo-Json -Compress)
         Assert ($scriptRoute.exit -ne 0 -and $scriptRoute.message -ceq $otherRoot -and -not(Test-Path -LiteralPath $ran)) 'An installed helper refuses a request that names another folder for its provider script and starts no script'
+        function Get-Status([string]$Dll,[string]$Root,[string[]]$Extra=@()){Invoke-HostRaw $Dll 'process-status' '-' (@{schemaVersion=1;repoRoot=$Root;processId=$PID}|ConvertTo-Json -Compress) $Extra}
+        $junction=Join-Path $caseRoot 'junction'
+        New-Item -ItemType Junction -Path $junction -Target $install|Out-Null
+        foreach($spelling in @(@{name='through a junction';path=$junction},@{name='with the extended path prefix';path=('\\?\'+$install)},@{name='with a trailing separator';path=($install+'\')})){
+            $seen=Get-Status $dll $spelling.path
+            Assert ($seen.exit -eq 0) ('An installed helper accepts its own folder spelled '+$spelling.name+': '+$seen.text)
+        }
+        & fsutil.exe file setshortname $install 'RIINST~1'|Out-Null
+        if($LASTEXITCODE -eq 0){
+            $short=Get-Status $dll (Join-Path $caseRoot 'RIINST~1')
+            Assert ($short.exit -eq 0) ('An installed helper accepts its own folder spelled by its short name: '+$short.text)
+        } else {Write-Output 'SKIP The volume refuses short names, so the short name spelling is not checked'}
+        $third=Get-Status $dll ($install+'\') @(($install+'\'))
+        Assert ($third.exit -eq 0) ('An installed helper accepts the same folder with a trailing separator in the request and as its selected backend: '+$third.text)
+        $network=Get-Status $dll '\\127.0.0.1\c$\roo-industries-absent'
+        Assert ($network.exit -ne 0 -and $network.message -ceq $otherRoot) 'An installed helper refuses a network folder as another folder'
+        $sensitive=Join-Path $caseRoot 'sensitive'
+        [IO.Directory]::CreateDirectory($sensitive)|Out-Null
+        & fsutil.exe file setCaseSensitiveInfo $sensitive enable|Out-Null
+        if($LASTEXITCODE -eq 0){
+            $upper=Join-Path $sensitive 'Inst'
+            $lower=Join-Path $sensitive 'inst'
+            Copy-Item -LiteralPath $install -Destination $upper -Recurse
+            [IO.Directory]::CreateDirectory((Join-Path $lower 'backend\profiles'))|Out-Null
+            Copy-Item -LiteralPath (Join-Path $install 'backend\profiles\protected-processes.json') -Destination (Join-Path $lower 'backend\profiles')
+            $cased=Get-Status (Join-Path $upper 'backend\bin\optimizer\Optimizer.Host.dll') $lower
+            Assert ($cased.exit -ne 0 -and $cased.message -ceq $otherRoot) 'An installed helper refuses a folder whose name differs from its own only in case where case matters'
+        } else {Write-Output 'SKIP The volume refuses case sensitive folders, so the case check is not run'}
+        $fixtureFile=Join-Path $caseRoot 'fixture-store.json'
+        $fixture=Invoke-HostRaw $dll 'tweak-fixture-create' '-' (@{schemaVersion=1;repoRoot=$install;confirm=$true;fixturePath=$fixtureFile}|ConvertTo-Json -Compress)
+        Assert ($fixture.exit -ne 0 -and $fixture.message -ceq 'An installed helper does not use test fixture files.' -and -not(Test-Path -LiteralPath $fixtureFile)) 'An installed helper does not create or use a test fixture file named in a request'
         $bareFixture=Join-Path $caseRoot 'tweak-fixture.json'
         foreach($name in $applyActions){
             $body=@{schemaVersion=1;repoRoot=$install;confirm=$true;fixturePath=$bareFixture}|ConvertTo-Json -Compress
@@ -158,16 +189,37 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($echoed -ceq $echoBody) 'The tweak request script hands the Host the request text on standard input, not its bytes as numbers'
         $policyRoot=Join-Path $caseRoot 'policy'
         $policyFile=Join-Path $caseRoot 'worker-request.json'
-        [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
+        [IO.File]::WriteAllText($policyFile,'not a request')
         $policy=Invoke-HostRaw $dll 'policy-run' $policyFile ''
-        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper still reads the scheduled governor request but only from its protected rules folder'
-        [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$other;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
-        $policyRoute=Invoke-HostRaw $dll 'policy-run' $policyFile ''
-        Assert ($policyRoute.exit -ne 0 -and $policyRoute.message -ceq $otherRoot) 'An installed helper refuses a scheduled governor request that names another folder'
+        Assert ($policy.exit -ne 0 -and $policy.message -ceq 'The governor request must be stored in its protected rules folder.') 'An installed helper refuses a governor request outside its protected rules folder before reading it'
+        $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $secured=Invoke-HostRaw $dll 'policy-secure' '-' (@{schemaVersion=1;repoRoot=$install;confirm=$true;policyRoot=$policyRoot;userSid=$user}|ConvertTo-Json -Compress)
+        Assert ($secured.exit -eq 0) ('The fixture rules folder is protected: '+$secured.text)
+        $notAdmin='The request file is a link or someone other than an administrator can change it, so it is not used.'
+        function New-RuleRequest([string]$Folder,[string]$Name,[string]$Root){$path=Join-Path $Folder $Name;[IO.File]::WriteAllText($path,(@{schemaVersion=1;repoRoot=$Root;confirm=$true;policyRoot=$policyRoot;durationSeconds=1}|ConvertTo-Json -Compress));return $path}
+        $policyRoute=Invoke-HostRaw $dll 'policy-run' (New-RuleRequest $policyRoot 'other-request.json' $other) ''
+        Assert ($policyRoute.exit -ne 0 -and $policyRoute.message -ceq $otherRoot) 'An installed helper refuses a scheduled governor request in its rules folder that names another folder'
+        $sharedFile=New-RuleRequest $policyRoot 'shared-request.json' $install
+        & icacls.exe $sharedFile /grant '*S-1-5-32-545:(M)' /q|Out-Null
+        $shared=Invoke-HostRaw $dll 'policy-run' $sharedFile ''
+        Assert ($shared.exit -ne 0 -and $shared.message -ceq $notAdmin) 'An installed helper refuses a governor request that other users can change'
+        $ownedFile=New-RuleRequest $policyRoot 'owned-request.json' $install
+        & icacls.exe $ownedFile /setowner ('*'+$user) /q|Out-Null
+        $owned=Invoke-HostRaw $dll 'policy-run' $ownedFile ''
+        Assert ($owned.exit -ne 0 -and $owned.message -ceq $notAdmin) 'An installed helper refuses a governor request owned by the signed in account instead of Administrators'
+        $linkTarget=New-RuleRequest $caseRoot 'link-target.json' $install
+        $linkFile=Join-Path $policyRoot 'linked-request.json'
+        New-Item -ItemType SymbolicLink -Path $linkFile -Target $linkTarget|Out-Null
+        $linked=Invoke-HostRaw $dll 'policy-run' $linkFile ''
+        Assert ($linked.exit -ne 0 -and $linked.message -ceq $notAdmin) 'An installed helper refuses a governor request that is a link'
+        $writerFile=Join-Path $policyRoot 'writer-request.json'
+        try {Write-RooIndustriesAdministratorFile $writerFile '{}'} catch {Write-Output ('The request writer failed: '+$_.Exception.Message)}
+        $writtenOwner=if(Test-Path -LiteralPath $writerFile){(Get-Acl -LiteralPath $writerFile).GetOwner([Security.Principal.SecurityIdentifier]).Value}
+        Assert ($writtenOwner -ceq 'S-1-5-32-544') ('The governor request writer gives the file to Administrators: '+$writtenOwner)
         $watchFile=Join-Path $caseRoot 'watch-request.json'
         [IO.File]::WriteAllText($watchFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;sessionRoot=$caseRoot;operationId='fixture'}|ConvertTo-Json -Compress))
         $watch=Invoke-HostRaw $dll 'protected-session-watch' $watchFile ''
-        Assert ($watch.exit -ne 0 -and $watch.message -cne $stdinOnly) 'A release helper still reads a session request file but refuses it outside the protected recovery folder'
+        Assert ($watch.exit -ne 0 -and -not $watch.text -and -not(Test-Path -LiteralPath (Join-Path $caseRoot 'watch-error.json'))) 'An installed helper refuses a session watch request outside the protected recovery folder and writes nothing beside it'
         $runFile=Join-Path $caseRoot 'run-request.json'
         [IO.File]::WriteAllText($runFile,(@{schemaVersion=1;repoRoot=$install;confirm=$true;sessionRoot=$caseRoot}|ConvertTo-Json -Compress))
         $run=Invoke-HostRaw $dll 'protected-session-run' $runFile ''

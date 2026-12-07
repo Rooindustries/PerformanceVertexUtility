@@ -505,15 +505,96 @@ static class ChildEnvironmentChecks
             Directory.CreateDirectory(otherSession);
             var otherRequest = Path.Combine(operations, "other-request.json");
             OperationFiles.Write(otherRequest, new { schemaVersion = 1, repoRoot = other, sessionRoot = otherSession, confirm = true });
-            var otherStart = new ProcessStartInfo(sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            ForRelease(otherStart);
-            if (!sessionHost) otherStart.ArgumentList.Add(Path.Combine(binaries, "Optimizer.Host.dll"));
-            foreach (var argument in sessionHost ? new[] { "run", otherRequest } : ["protected-session-run", otherRequest]) otherStart.ArgumentList.Add(argument);
-            using (var otherRun = RooIndustriesJobChild.Start(otherStart))
+            const string otherRoot = "The request names a folder other than this helper's installation folder.";
+            RooIndustriesJobChild Start(string action, string request)
             {
-                otherRun.Finish(120000, "The " + kind);
-                var refusedOther = otherRun.ExitCode != 0 && (otherRun.Output + otherRun.Error).Contains("The request names a folder other than this helper's installation folder.", StringComparison.Ordinal);
+                var start = new ProcessStartInfo(sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                ForRelease(start);
+                if (!sessionHost) start.ArgumentList.Add(Path.Combine(binaries, "Optimizer.Host.dll"));
+                start.ArgumentList.Add(action);
+                start.ArgumentList.Add(request);
+                var child = RooIndustriesJobChild.Start(start);
+                child.Finish(120000, "The " + kind);
+                return child;
+            }
+            void Case(string name, Action body)
+            {
+                try { body(); }
+                catch (Exception error) { check(false, name + ": " + error.Message); }
+            }
+            string Note(string path) => File.Exists(path) ? File.ReadAllText(path) : "no " + Path.GetFileName(path);
+            using (var otherRun = Start(sessionHost ? "run" : "protected-session-run", otherRequest))
+            {
+                var refusedOther = otherRun.ExitCode != 0 && (otherRun.Output + otherRun.Error).Contains(otherRoot, StringComparison.Ordinal);
                 check(RuntimeEnvironment.Release ? refusedOther : !refusedOther, "An " + (RuntimeEnvironment.Release ? "installed " + kind + " refuses" : "unreleased " + kind + " still accepts") + " a session request that names another folder: " + otherRun.Output.Trim() + otherRun.Error.Trim());
+            }
+            if (RuntimeEnvironment.Release)
+            {
+                Case("An installed " + kind + " watcher refuses a request that names another folder", () =>
+                {
+                    var watchSession = Path.Combine(operations, "session-watch-other");
+                    Directory.CreateDirectory(watchSession);
+                    var watchRequest = Path.Combine(watchSession, "watch-request.json");
+                    OperationFiles.Write(watchRequest, new { schemaVersion = 1, repoRoot = other, sessionRoot = watchSession, operationId = "fixture", confirm = true });
+                    using var refused = Start(sessionHost ? "watch" : "protected-session-watch", watchRequest);
+                    var note = Note(Path.Combine(watchSession, "watch-error.json"));
+                    check(refused.ExitCode != 0 && note.Contains(otherRoot, StringComparison.Ordinal) && !File.Exists(Path.Combine(watchSession, "watch.json")) && !File.Exists(Path.Combine(watchSession, "session.json")), "An installed " + kind + " watcher refuses a request that names another folder and tells its starter why: exit " + refused.ExitCode + ", " + note);
+                });
+            }
+            if (RuntimeEnvironment.Release && sessionHost)
+            {
+                Case("An installed SessionHost keeps the start task when it refuses another folder", () =>
+                {
+                    var taskSession = Path.Combine(operations, "session-scheduled-other");
+                    Directory.CreateDirectory(taskSession);
+                    var workerRequest = Path.Combine(taskSession, "worker-request.json");
+                    OperationFiles.Write(workerRequest, new { schemaVersion = 1, repoRoot = other, sessionRoot = taskSession, confirm = true });
+                    var task = ProtectedSessions.StartTaskName(taskSession);
+                    var schtasks = Path.Combine(Environment.SystemDirectory, "schtasks.exe");
+                    int Tasks(params string[] arguments)
+                    {
+                        var start = new ProcessStartInfo(schtasks) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+                        using var process = Process.Start(start)!;
+                        process.StandardOutput.ReadToEnd(); process.StandardError.ReadToEnd();
+                        process.WaitForExit();
+                        return process.ExitCode;
+                    }
+                    check(Tasks("/Create", "/TN", task, "/TR", Path.Combine(Environment.SystemDirectory, "whoami.exe"), "/SC", "ONLOGON", "/F") == 0, "The disposable start task was registered");
+                    try
+                    {
+                        using var refused = Start("run", workerRequest);
+                        check(refused.ExitCode != 0 && ScheduledTasks.Registered(task) == true, "An installed SessionHost keeps the start task when it refuses another folder: exit " + refused.ExitCode + ", task " + (ScheduledTasks.Registered(task) == true ? "kept" : "gone"));
+                        var note = Note(Path.Combine(taskSession, "worker-error.json"));
+                        check(note.Contains(otherRoot, StringComparison.Ordinal), "An installed SessionHost tells the session starter why it refused another folder: " + note);
+                    }
+                    finally { Tasks("/Delete", "/TN", task, "/F"); }
+                });
+                Case("An installed SessionHost recovers no request before it accepts it", () =>
+                {
+                    var recoverSession = Path.Combine(operations, "session-recover-other");
+                    Directory.CreateDirectory(recoverSession);
+                    var missing = Path.Combine(recoverSession, "worker-request.json");
+                    var temporary = Path.Combine(recoverSession, OperationFiles.TemporaryPrefix(missing) + "0123abcd.tmp");
+                    File.WriteAllText(temporary, JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = other, sessionRoot = recoverSession, confirm = true }, OperationFiles.Json));
+                    File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddDays(-1));
+                    using var refused = Start("run", missing);
+                    check(refused.ExitCode != 0 && File.Exists(temporary) && !File.Exists(missing), "An installed SessionHost recovers no request before it accepts it: exit " + refused.ExitCode + ", temporary " + (File.Exists(temporary) ? "kept" : "gone") + ", request " + (File.Exists(missing) ? "published" : "absent"));
+                });
+            }
+            if (!sessionHost)
+            {
+                Case("A session start shows the reason its recovery watcher stopped", () =>
+                {
+                    var starterSession = Path.Combine(operations, "session-starter");
+                    Directory.CreateDirectory(starterSession);
+                    var starterPreview = Path.Combine(operations, "starter-preview.json");
+                    OperationFiles.Write(starterPreview, new ProtectedSessions(_ => false).Preview(launcher!.Id, game, new() { ["priorityBoost"] = JsonSerializer.SerializeToElement(true) }, true));
+                    string? stopped = null;
+                    try { new ProtectedSessions(_ => false).Run(starterPreview, OperationFiles.HashFile(starterPreview), starterSession, (directory, _) => OperationFiles.Write(Path.Combine(directory, "watch-error.json"), new { error = "fixture reason" }), CancellationToken.None); }
+                    catch (Exception error) { stopped = error.Message; }
+                    check(stopped == "The recovery watcher stopped: fixture reason", "A session start shows the reason its recovery watcher stopped: " + (stopped ?? "the session started"));
+                });
             }
             ChildEnv.Run(check, mode, null, env =>
             {
