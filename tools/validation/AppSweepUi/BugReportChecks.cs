@@ -1560,14 +1560,14 @@ static class BugReportChecks
                 check(Entry(zip, "governor/governor.log") == newest && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log.1 was not found.\n",
                     "A governor log cut exactly where its newest record starts keeps that whole record");
 
-            var spool = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(governor)!, "spool")).FullName;
+            var spool = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(governor)!, "s")).FullName;
             File.WriteAllText(Path.Combine(logs, "app.log"), "");
             File.WriteAllText(governor, current[0] + "\r\n");
             var storedAt = new FileInfo(governor).Length;
             File.AppendAllText(governor, current[1] + "\r\n");
-            File.WriteAllText(Path.Combine(spool, "20261207T100000000000-" + new string('a', 32) + "." + storedAt + ".taking"), current[1]);
-            File.WriteAllText(Path.Combine(spool, "20261207T100000000001-" + new string('b', 32) + "." + new FileInfo(governor).Length + ".taking"), current[2]);
-            File.WriteAllText(Path.Combine(spool, "20261207T100000000002-" + new string('c', 32) + ".record"), current[3]);
+            File.WriteAllText(Path.Combine(spool, new string('a', 8) + "." + storedAt + ".taking"), current[1]);
+            File.WriteAllText(Path.Combine(spool, new string('b', 8) + "." + new FileInfo(governor).Length + ".taking"), current[2]);
+            File.WriteAllText(Path.Combine(spool, new string('c', 8) + ".r"), current[3]);
             using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
                 check(Entry(zip, "governor/governor.log") == Lines(current.Take(2), "\r\n") && Entry(zip, "governor/spool") == Lines(current.Skip(2).Take(2)),
                     "A bug report carries each spooled governor record that is not in the log yet once, and leaves out one already stored");
