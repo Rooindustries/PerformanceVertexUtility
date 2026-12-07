@@ -35,6 +35,23 @@ function Open-RooIndustriesProcessPolicyAuditForAppend {
     [System.IO.File]::Open($path, 'Append', 'Write', 'ReadWrite').Dispose()
 }
 
+function Read-RooIndustriesProcessPolicyAuditTail {
+    param(
+        [System.IO.Stream]$Stream,
+        [long]$Length
+    )
+    $count = [int][Math]::Min($Length, [long]$script:RooIndustriesProcessPolicyAuditScanBytes)
+    $Stream.Position = $Length - $count
+    $buffer = New-Object byte[] $count
+    $read = 0
+    while ($read -lt $count) {
+        $chunk = $Stream.Read($buffer, $read, $count - $read)
+        if ($chunk -le 0) { break }
+        $read += $chunk
+    }
+    return [System.Text.Encoding]::UTF8.GetString($buffer, 0, $read)
+}
+
 function Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot {
     param(
         [string]$StateRoot,
@@ -69,19 +86,10 @@ function Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot {
                 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
                 $stream = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
                 try {
-                    $count = [int][Math]::Min($stream.Length, $script:RooIndustriesProcessPolicyAuditScanBytes)
-                    $stream.Position = $stream.Length - $count
-                    $buffer = New-Object byte[] $count
-                    $read = 0
-                    while ($read -lt $count) {
-                        $chunk = $stream.Read($buffer, $read, $count - $read)
-                        if ($chunk -le 0) { break }
-                        $read += $chunk
-                    }
+                    $lines = (Read-RooIndustriesProcessPolicyAuditTail $stream $stream.Length) -split "`n"
                 } finally {
                     $stream.Dispose()
                 }
-                $lines = [System.Text.Encoding]::UTF8.GetString($buffer, 0, $read) -split "`n"
                 for ($index = $lines.Count - 1; $index -ge 0; $index--) {
                     if (-not $lines[$index].Contains($SessionId)) { continue }
                     $row = try { $lines[$index] | ConvertFrom-Json } catch { $null }
