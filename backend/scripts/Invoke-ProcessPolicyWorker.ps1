@@ -35,6 +35,7 @@ function Invoke-Core([string]$CoreAction,[object]$Extra=@{}) {
     $previousRoot=[Environment]::GetEnvironmentVariable('DOTNET_ROOT','Process')
     try {
         if($hostArgs.Count -gt 0){$env:DOTNET_ROOT=Split-Path $DotNetPath -Parent}
+        if(-not (Test-RooIndustriesDevelopment)){Assert-RooIndustriesBundledProgram $DotNetPath}
         $text=@(($request|ConvertTo-Json -Depth 32 -Compress)|& $DotNetPath @hostArgs $CoreAction '-') -join "`n"
         $exitCode=$LASTEXITCODE
     } finally {if($hostArgs.Count -gt 0){[Environment]::SetEnvironmentVariable('DOTNET_ROOT',$previousRoot,'Process')}}

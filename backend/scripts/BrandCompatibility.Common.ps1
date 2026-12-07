@@ -252,11 +252,17 @@ function New-RooIndustriesElevatedTaskAction {
     return New-ScheduledTaskAction -Execute (Join-Path $system 'conhost.exe') -Argument ('--headless "'+(Join-Path $system 'cmd.exe')+'" /d /e:on /v:off /c set "SystemRoot='+$windows+'"&call "'+$launcher+'" "'+$payload+'"') -WorkingDirectory $WorkingDirectory
 }
 
-function Get-RooIndustriesDevelopmentDotNet {
-    param([Parameter(Mandatory=$true)][string]$HostDirectory)
+function Test-RooIndustriesFrameworkHost([string]$HostDirectory) {
     $options=$null
     try {$options=(Get-Content -LiteralPath (Join-Path $HostDirectory 'Optimizer.Host.runtimeconfig.json') -Raw -ErrorAction Stop|ConvertFrom-Json).runtimeOptions} catch {}
-    if(-not $options -or (-not $options.framework -and -not $options.frameworks)){throw 'App files are missing or damaged. Install the app again.'}
+    return [bool]($options -and ($options.framework -or $options.frameworks))
+}
+function Test-RooIndustriesReleaseLayout([string]$Directory) {
+    return (Test-Path -LiteralPath (Join-Path $Directory 'coreclr.dll')) -or (Test-Path -LiteralPath (Join-Path $Directory 'release-files.sha256'))
+}
+function Get-RooIndustriesDevelopmentDotNet {
+    param([Parameter(Mandatory=$true)][string]$HostDirectory)
+    if(-not (Test-RooIndustriesFrameworkHost $HostDirectory)){throw 'App files are missing or damaged. Install the app again.'}
     $candidate=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
     if(Test-Path -LiteralPath $candidate){return $candidate}
     return (Get-Command dotnet.exe -ErrorAction Stop).Source
@@ -268,24 +274,38 @@ function Get-RooIndustriesInstallRoot {
     if($script:RooIndustriesRelease -isnot [bool] -or -not $script:RooIndustriesRelease){throw 'App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.'}
     return [IO.Path]::GetFullPath((Join-Path $script:RooIndustriesScriptsRoot '..\..')).TrimEnd('\')
 }
+# The sign-in task runs the app elevated, so only a program in a folder only administrators can change may run there:
+# no link on the way, owned by SYSTEM, Administrators or TrustedInstaller, and no one else allowed to write, delete or
+# change permissions. Checked up to the drive root, which stays out because it lets users add folders of their own.
+function Get-AdminOnlyProblem([string]$Path){
+    $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    while($item -and $item.FullName.TrimEnd('\') -ine [IO.Path]::GetPathRoot($item.FullName).TrimEnd('\')){
+        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $item.FullName+' is a link'}
+        $acl=$item.GetAccessControl()
+        if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){return $item.FullName+' is not owned by an administrator'}
+        $writer=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and -not($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)})
+        if($writer.Count){return $item.FullName+' can be changed by '+$writer[0].IdentityReference.Value}
+        $item=if($item -is [IO.FileInfo]){$item.Directory}else{$item.Parent}
+    }
+    return $null
+}
 function Assert-RooIndustriesBundledProgram([string]$Executable) {
     $directory=Split-Path $Executable -Parent
     $name=(Split-Path $Executable -Leaf) -replace '\.exe$',''
     $manifest=Join-Path $directory 'release-files.sha256'
     if(-not (Test-Path -LiteralPath $manifest -PathType Leaf)){throw 'App files are missing or damaged: release-files.sha256 is missing. Install the app again.'}
+    foreach($path in @($manifest,$script:RooIndustriesScriptsRoot)){if($null -ne ($problem=Get-AdminOnlyProblem $path)){throw ('App folder is not protected: '+$problem+'. Install the app in a folder only administrators can change, such as Program Files.')}}
+    $files=@(($name+'.exe'),($name+'.dll'),($name+'.runtimeconfig.json'),($name+'.deps.json'),'Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')
+    $text=-join [char[]]@(Get-Content -LiteralPath $manifest -Encoding Byte -ReadCount 0 -ErrorAction Stop)
     $hashes=@{}
-    foreach($line in @(Get-Content -LiteralPath $manifest -ErrorAction Stop)){$hash,$file=$line -split ' ',2;if($file){$hashes[$file]=$hash}}
-    foreach($file in @(($name+'.exe'),($name+'.dll'),($name+'.runtimeconfig.json'),($name+'.deps.json'),'Optimizer.Core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll')){
+    if($text -cmatch '^(?:[0-9A-F]{64} [!-~]+\r\n){9}\z'){foreach($line in @($text -split '\r\n')[0..8]){$hash,$file=$line -split ' ',2;if($files -cnotcontains $file -or $hashes.ContainsKey($file)){$hashes=@{};break};$hashes[$file]=$hash}}
+    if($hashes.Count -ne 9){throw 'App files are missing or damaged: release-files.sha256 does not match the installed app. Install the app again.'}
+    foreach($file in $files){
         $path=Join-Path $directory $file
         if(-not (Test-Path -LiteralPath $path -PathType Leaf)){throw ('App files are missing or damaged: '+$file+' is missing. Install the app again.')}
-        if(-not $hashes.ContainsKey($file) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hashes[$file]){throw ('App files are missing or damaged: '+$file+' does not match the installed app. Install the app again.')}
+        if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hashes[$file]){throw ('App files are missing or damaged: '+$file+' does not match the installed app. Install the app again.')}
     }
-    $options=$null
-    try {$options=(Get-Content -LiteralPath (Join-Path $directory ($name+'.runtimeconfig.json')) -Raw -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop).runtimeOptions} catch {}
-    $keys=@(if($options -is [pscustomobject]){$options.PSObject.Properties.Name})
-    $included=@(if($keys -contains 'includedFrameworks' -and $options.includedFrameworks -is [array]){$options.includedFrameworks})
-    $valid=@($included|Where-Object {$_ -is [pscustomobject] -and $_.name -is [string] -and $_.name -and $_.version -is [string] -and $_.version})
-    if($keys -contains 'framework' -or $keys -contains 'frameworks' -or $included.Count -eq 0 -or $valid.Count -ne $included.Count -or -not @($valid|Where-Object {$_.name -ceq 'Microsoft.NETCore.App'}).Count){throw ('App files are missing or damaged: '+$name+'.runtimeconfig.json does not match the installed app. Install the app again.')}
 }
 function Get-RooIndustriesHostLaunch([string]$HostDirectory,[string]$DotNetPath,[string]$BuildMessage) {
     if(-not (Test-RooIndustriesDevelopment)){
@@ -294,6 +314,10 @@ function Get-RooIndustriesHostLaunch([string]$HostDirectory,[string]$DotNetPath,
         return [pscustomobject]@{directory=(Split-Path $executable -Parent);path=$executable;arguments=@()}
     }
     $HostDirectory=[IO.Path]::GetFullPath($HostDirectory)
+    if((Test-RooIndustriesReleaseLayout $HostDirectory) -or (Test-RooIndustriesReleaseLayout (Join-Path $script:RooIndustriesScriptsRoot '..\bin\optimizer')) -or -not (Test-RooIndustriesFrameworkHost $HostDirectory)){
+        if((Test-Path -LiteralPath (Join-Path $HostDirectory 'coreclr.dll')) -and -not (Test-Path -LiteralPath (Join-Path $HostDirectory 'release-files.sha256'))){throw 'App files are missing or damaged: release-files.sha256 is missing. Install the app again.'}
+        throw 'App files are missing or damaged: BrandCompatibility.Common.ps1 does not match the installed app. Install the app again.'
+    }
     $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
     if(-not (Test-Path -LiteralPath $hostDll)){throw $BuildMessage}
     if($DotNetPath -and $DotNetPath -notmatch '[\\/:]'){$DotNetPath=(Get-Command $DotNetPath -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source}

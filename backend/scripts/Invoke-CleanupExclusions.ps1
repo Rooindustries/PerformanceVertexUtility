@@ -28,6 +28,7 @@ $OutputEncoding=[Text.UTF8Encoding]::new($false)
 $previousRoot=[Environment]::GetEnvironmentVariable('DOTNET_ROOT','Process')
 try {
     if($hostArgs.Count -gt 0){$env:DOTNET_ROOT=Split-Path $DotNetPath -Parent}
+    if(-not (Test-RooIndustriesDevelopment)){Assert-RooIndustriesBundledProgram $DotNetPath}
     $output=@(($request|ConvertTo-Json -Depth 32)|& $DotNetPath @hostArgs $coreAction '-') -join "`n"
     $code=$LASTEXITCODE
 } finally {if($hostArgs.Count -gt 0){[Environment]::SetEnvironmentVariable('DOTNET_ROOT',$previousRoot,'Process')}}
