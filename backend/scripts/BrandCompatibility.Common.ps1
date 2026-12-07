@@ -45,8 +45,10 @@ function Test-RooIndustriesCleanupReparsePath {
     param([string]$Path, [switch]$Recurse)
     $current = [System.IO.Path]::GetFullPath($Path)
     while (-not [string]::IsNullOrWhiteSpace($current)) {
-        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
-        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $true }
+        try { $attributes = [System.IO.File]::GetAttributes($current) }
+        catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { $attributes = 0 }
+        catch { return $true }
+        if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
         $parent = Split-Path $current -Parent
         if ($parent -eq $current) { break }
         $current = $parent
@@ -55,13 +57,31 @@ function Test-RooIndustriesCleanupReparsePath {
         $pending = New-Object System.Collections.Generic.Stack[string]
         $pending.Push($Path)
         while ($pending.Count -gt 0) {
-            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) {
                 if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
                 if ($child.PSIsContainer) { $pending.Push($child.FullName) }
             }
         }
     }
     return $false
+}
+
+function Remove-RooIndustriesTree([string]$Path) {
+    $hostDirectory = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'backend\bin\optimizer'
+    $dotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
+    $hostArgs = @(Join-Path $hostDirectory 'Optimizer.Host.dll')
+    if (-not $dotNet -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll'))) { $dotNet = Join-Path $hostDirectory 'Optimizer.Host.exe'; $hostArgs = @() }
+    if (-not $dotNet) { $dotNet = Get-RooIndustriesDevelopmentDotNet $hostDirectory }
+    $request = @{ schemaVersion = 1; confirm = $true; fileTargets = @([System.IO.Path]::GetFullPath($Path)) } | ConvertTo-Json -Compress
+    $previousRoot = [Environment]::GetEnvironmentVariable('DOTNET_ROOT', 'Process')
+    try {
+        if ($hostArgs.Count -gt 0) { $env:DOTNET_ROOT = Split-Path $dotNet -Parent }
+        $output = @($request | & $dotNet @hostArgs 'tree-delete' '-') -join "`n"
+        $code = $LASTEXITCODE
+    } finally { [Environment]::SetEnvironmentVariable('DOTNET_ROOT', $previousRoot, 'Process') }
+    $result = $null
+    try { $result = $output | ConvertFrom-Json } catch { }
+    if ($code -ne 0 -or $null -eq $result -or $result.status -ne 'completed') { throw ('Cleanup did not remove ' + $Path + ': ' + $(if ($result.error.message) { [string]$result.error.message } else { 'exit ' + $code })) }
 }
 
 function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {

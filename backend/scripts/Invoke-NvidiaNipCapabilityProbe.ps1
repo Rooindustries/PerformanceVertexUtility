@@ -192,6 +192,6 @@ try {
     exit 1
 } finally {
     if ($createdProbeRoot -and -not $PreserveProbeArtifacts -and -not [string]::IsNullOrWhiteSpace($probeRoot) -and (Test-Path -LiteralPath $probeRoot)) {
-        Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
+        try { Remove-RooIndustriesTree $probeRoot } catch { }
     }
 }

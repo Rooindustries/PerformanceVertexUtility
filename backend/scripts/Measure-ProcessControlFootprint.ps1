@@ -18,7 +18,7 @@ function Remove-ProcessControlMeasureRoot {
         throw "Refusing to remove non-temp process-control measurement root: $full"
     }
     if (-not (Test-Path -LiteralPath $full)) { return $true }
-    Remove-Item -LiteralPath $full -Recurse -Force
+    Remove-RooIndustriesTree $full
     return (-not (Test-Path -LiteralPath $full))
 }
 

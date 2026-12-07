@@ -171,10 +171,40 @@ begin
   Result := True;
 end;
 
+function AppFolderRefusal: String;
+var
+  Code: DWORD;
+  Folder: String;
+begin
+  Folder := ExpandConstant('{app}');
+  Result := 'The app folder ' + Folder + ' passes through a link or a standard Windows user can change it, so it was left unchanged. Remove the link or limit the folder to administrators, then run this again.';
+  StringChangeEx(Folder, '''', '''''', True);
+  Code := 1;
+  try
+    RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' +
+      '$ErrorActionPreference=''Stop'';$c=''' + Folder + ''';$m=0x500D0046;$u=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;function A($s){$s -in ''S-1-5-18'',''S-1-5-32-544'',$u -or $s -like ''S-1-5-80-*''};' +
+      'while($c){try{$f=[IO.File]::GetAttributes($c)}catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{$f=$null};' +
+      'if($null -ne $f){if($f -band 1024){exit 3};$d=[IO.Directory]::GetAccessControl($c);if(-not(A $d.GetOwner([Security.Principal.SecurityIdentifier]).Value)){exit 4};' +
+      'foreach($r in $d.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 0 -and -not($r.PropagationFlags -band 2) -and -not(A $r.IdentityReference.Value) -and ([int64]$r.FileSystemRights -band $m)){exit 4}};$m=0x500D0040};' +
+      '$p=[IO.Path]::GetDirectoryName($c);if(-not $p){break};$c=$p};exit 0"', ExpandConstant('{sys}'), GovernorSetupTimeout, Code);
+  except
+    Code := 1;
+  end;
+  if Code = 0 then
+    Result := ''
+  else
+    Log(Result);
+end;
+
 function InitializeUninstall(): Boolean;
+var
+  Refusal: String;
 begin
   ClearCodeLoading;
-  Result := True;
+  Refusal := AppFolderRefusal;
+  if Refusal <> '' then
+    SuppressibleMsgBox(Refusal, mbError, MB_OK, IDOK);
+  Result := Refusal = '';
 end;
 
 function PrepareSetupFolder: Boolean;
@@ -239,7 +269,9 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
+  Result := AppFolderRefusal;
+  if Result <> '' then
+    exit;
   SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not PrepareSetupFolder then
   begin

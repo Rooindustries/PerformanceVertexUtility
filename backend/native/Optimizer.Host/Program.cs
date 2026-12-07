@@ -295,6 +295,11 @@ try
             data = new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Save(
                 request.Exclusions ?? throw new InvalidDataException("An explicit exclusion list is required."), request.ExpectedRevision);
             break;
+        case "tree-delete":
+            RequireConfirmation(request);
+            foreach (var path in request.FileTargets ?? throw new InvalidDataException("Explicit file targets are required.")) FileLease.DeleteTree(path);
+            data = new { deleted = true };
+            break;
         case "cleanup-exclusions-check":
             var exclusions = new CleanupExclusionMatcher(new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read().Exclusions);
             foreach (var path in request.FileTargets ?? throw new InvalidDataException("Explicit file targets are required."))

@@ -117,7 +117,7 @@ function Remove-ApplyPackageTarget {
     $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
     Assert-RooIndustriesCleanupExclusions @($target) -DataRoot $DataRoot
     if (Test-Path -LiteralPath $target) {
-        Remove-Item -LiteralPath $target -Recurse -Force
+        Remove-RooIndustriesTree $target
         return $true
     }
     return $false

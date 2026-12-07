@@ -247,9 +247,68 @@ public sealed class FileLease : IDisposable
     public void MarkDelete()
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot delete a file.");
+        MarkDeleted(_handle);
+    }
+
+    private static void MarkDeleted(SafeFileHandle handle)
+    {
         uint flags = 1 | 0x10;
-        if (!SetDispositionInformation(_handle, 21, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
-        if (!Standard(_handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
+        if (!SetDispositionInformation(handle, 21, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        if (!Standard(handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
+    }
+
+    public static FileIdentity IdentityOf(string path) => Walk(path, (parent, name) =>
+    {
+        using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize, 7, 1, 0x00200020);
+        return Identity(entry);
+    });
+
+    public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
+    {
+        using var entry = OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
+        if (expected is not null && Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be removed.");
+        Remove(entry, "", keep);
+        return true;
+    });
+
+    private static T Walk<T>(string path, Func<SafeFileHandle, string, T> final)
+    {
+        path = NormalizePath(path);
+        var root = System.IO.Path.GetPathRoot(path)!;
+        if (GetDriveType(root) == 4) throw new InvalidDataException("Network drives are outside this file recovery contract.");
+        var held = new List<SafeFileHandle>();
+        try
+        {
+            var parent = CreateFile("\\\\?\\" + root, ReadData | ReadAttributes | Synchronize, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+            held.Add(parent);
+            if (parent.IsInvalid) Fail("CreateFile(root)");
+            var parts = path[root.Length..].Split('\\');
+            foreach (var part in parts[..^1])
+            {
+                parent = OpenRelative(parent, part, ReadData | ReadAttributes | Synchronize, 3, 1, 0x00200021);
+                held.Add(parent);
+                if ((Basic(parent).FileAttributes & 0x400) != 0) throw new InvalidDataException("A link replaced a path ancestor.");
+            }
+            return final(parent, parts[^1]);
+        }
+        finally { foreach (var handle in held.AsEnumerable().Reverse()) handle.Dispose(); }
+    }
+
+    private static void Remove(SafeFileHandle entry, string relative, Func<string, bool>? keep)
+    {
+        if ((Basic(entry).FileAttributes & 0x410) == 0x10)
+            foreach (var (name, attributes) in DirectoryEntries(entry))
+            {
+                var child = relative.Length == 0 ? name : relative + "\\" + name;
+                var kept = keep?.Invoke(child) == true;
+#if GOVERNOR_TEST_HOOKS
+                TestStorage.DeleteStep?.Invoke(CanonicalName(entry), name);
+#endif
+                var list = (attributes & FileAttributes.Directory) != 0 ? ReadData : 0;
+                using var handle = OpenRelative(entry, name, list | ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
+                Remove(handle, child, kept ? keep : null);
+            }
+        if (keep is null) MarkDeleted(entry);
     }
 
     public void RenameToSibling(string name)

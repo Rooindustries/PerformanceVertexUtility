@@ -234,6 +234,7 @@ public static class PolicyRootSecurity
     {
         foreach (var candidate in Siblings(parent, name, "secure").ToArray())
         {
+            if (Recoverable(() => FileLease.IdentityOf(candidate)) is not { } identity) continue;
             if (Problem(candidate, kind) is not null) continue;
             var building = ReadManifest(candidate, ".migrating");
             if (building is null || File.Exists(Path.Combine(candidate, ".migrated")) || !SamePath(building.Source, root)) continue;
@@ -241,10 +242,10 @@ public static class PolicyRootSecurity
             try
             {
                 var run = new Run();
-                if (building.Legacy is not null && Directory.Exists(building.Legacy)) { Finish(candidate, building.Legacy, kind, user, run); Retire(building.Legacy, run, parent, name); }
-                else Seal(candidate, run, building, null);
+                if (building.Legacy is not null && Directory.Exists(building.Legacy)) { Finish(candidate, identity, building.Legacy, kind, user, run); Retire(building.Legacy, run, parent, name); }
+                else Seal(candidate, identity, run, building, null);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            catch (Exception error) when (Recoverable(error) || error is InvalidDataException) { }
         }
         foreach (var candidate in Siblings(parent, name, "secure").OrderByDescending(path => Completed(path)).ToArray())
         {
@@ -325,12 +326,13 @@ public static class PolicyRootSecurity
         var run = new Run();
         string temporary;
         string legacy;
-        var building = Siblings(parent, name, "secure").Select(path => (Path: path, Manifest: ReadManifest(path, ".migrating"))).FirstOrDefault(item =>
-            item.Manifest is not null && SamePath(item.Manifest.Source, root) && !File.Exists(Path.Combine(item.Path, ".migrated")) && Problem(item.Path, kind) is null);
+        var building = Siblings(parent, name, "secure").Select(path => (Path: path, Identity: Recoverable(() => FileLease.IdentityOf(path)), Manifest: ReadManifest(path, ".migrating"))).FirstOrDefault(item =>
+            item.Identity is not null && item.Manifest is not null && SamePath(item.Manifest.Source, root) && !File.Exists(Path.Combine(item.Path, ".migrated")) && Problem(item.Path, kind) is null);
+        FileIdentity created;
         if (building.Manifest?.Legacy is { } frozen && Directory.Exists(frozen))
         {
-            temporary = building.Path; legacy = frozen;
-            Finish(temporary, legacy, kind, user, run);
+            temporary = building.Path; legacy = frozen; created = building.Identity!;
+            Finish(temporary, created, legacy, kind, user, run);
         }
         else
         {
@@ -338,6 +340,7 @@ public static class PolicyRootSecurity
             legacy = Path.Combine(parent, name + ".legacy-" + Guid.NewGuid().ToString("N"));
             var manifest = building.Manifest ?? new(Guid.NewGuid().ToString("N"), root, null, DateTime.UtcNow.ToString("o"));
             if (building.Path is null) { CreateSecured(temporary, user, kind); WriteManifest(temporary, ".migrating", manifest); }
+            created = building.Identity ?? FileLease.IdentityOf(temporary);
             run.Phase = "copying";
             Sync(root, temporary, kind, user, run, final: false, merge: false);
             Pause("copied");
@@ -356,7 +359,7 @@ public static class PolicyRootSecurity
                 }
             }
             Pause("detached");
-            Finish(temporary, legacy, kind, user, run);
+            Finish(temporary, created, legacy, kind, user, run);
         }
         Pause("sealed");
         var strays = new List<string>();
@@ -446,31 +449,30 @@ public static class PolicyRootSecurity
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Finish(string temporary, string legacy, ProtectedFolder kind, SecurityIdentifier user, Run run)
+    private static void Finish(string temporary, FileIdentity created, string legacy, ProtectedFolder kind, SecurityIdentifier user, Run run)
     {
         run.Phase = "finishing";
         run.Reset();
         Sync(legacy, temporary, kind, user, run, final: true, merge: false);
         var manifest = ReadManifest(temporary, ".migrating");
-        Seal(temporary, run, manifest, legacy);
+        Seal(temporary, created, run, manifest, legacy);
         if (Problem(temporary, kind) is { } copied) throw new UnauthorizedAccessException("The protected copy of the " + kind.Label + " is not protected: " + copied);
     }
 
-    private static void Seal(string temporary, Run run, Manifest? manifest, string? legacy)
+    private static void Seal(string temporary, FileIdentity created, Run run, Manifest? manifest, string? legacy)
     {
-        if (legacy is not null)
-            foreach (var stale in Directory.EnumerateFileSystemEntries(temporary, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).OrderByDescending(path => path.Length).ToArray())
-            {
-                var relative = Path.GetRelativePath(temporary, stale);
-                if (relative is ".migrated" or ".migrating" || run.Kept.Contains(relative) || !Path.Exists(stale)) continue;
-                if (Directory.Exists(stale)) Directory.Delete(stale, true); else { File.SetAttributes(stale, FileAttributes.Normal); File.Delete(stale); }
-            }
+        if (legacy is not null) FileLease.DeleteTree(temporary, created, relative => relative is ".migrated" or ".migrating" || run.Kept.Contains(relative));
         WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
         var building = Path.Combine(temporary, ".migrating");
         if (File.Exists(building)) File.Delete(building);
     }
 
     private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidOperationException;
+
+    private static T? Recoverable<T>(Func<T> read) where T : class
+    {
+        try { return read(); } catch (Exception error) when (Recoverable(error) || error is InvalidDataException) { return null; }
+    }
 
     private static void RequireSpace(Exception error)
     {
@@ -684,9 +686,10 @@ public static class PolicyRootSecurity
         if (!Directory.Exists(parent) || Problem(root, kind, deep: false) is not null) return;
         foreach (var candidate in Siblings(parent, name, "secure").ToArray())
         {
+            if (Recoverable(() => FileLease.IdentityOf(candidate)) is not { } identity) continue;
             var building = ReadManifest(candidate, ".migrating");
             if (building is null || File.Exists(Path.Combine(candidate, ".migrated")) || !SamePath(building.Source, root) || Problem(candidate, kind) is not null) continue;
-            try { Directory.Delete(candidate, true); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            try { FileLease.DeleteTree(candidate, identity); } catch (Exception error) when (Recoverable(error) || error is InvalidDataException) { }
         }
         if (ReadManifest(root, ".migrated")?.Legacy is { } legacy && Directory.Exists(legacy) && Path.GetDirectoryName(Normalize(legacy)) is { } legacyParent && SamePath(legacyParent, parent) &&
             Path.GetFileName(legacy).StartsWith(name + ".legacy-", StringComparison.OrdinalIgnoreCase)) RetireCopied(legacy, root, kind, parent, name);
