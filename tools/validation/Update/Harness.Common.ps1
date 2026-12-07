@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
 if(-not ('RooIndustriesHarnessWindow' -as [type])){
  Add-Type @'
 using System;
@@ -86,7 +87,6 @@ function Get-HarnessTree([string]$Root,[switch]$FilesOnly,[ValidateRange(1,21474
   }
  }
 }
-. (Join-Path $PSScriptRoot '..\Shared\SharedRead.Common.ps1')
 function Read-HarnessText([string]$Path){Read-SharedText (Get-HarnessLongPath $Path)}
 function Read-HarnessBytes([string]$Path){Read-SharedBytes (Get-HarnessLongPath $Path)}
 function Get-HarnessFileSha256([string]$Path){

@@ -116,8 +116,9 @@ def inspect(host: str, machine: str):
 def harness_tree_helpers():
     root = Path(__file__).resolve().parents[2]
     native = (root / 'tools/validation/LoadTimes/CleanupOwnership.Common.ps1').read_text().split('function Copy-OwnedProbe(')[0]
+    shared = (root / 'tools/validation/Shared/SharedRead.Common.ps1').read_text()
     text = (root / 'tools/validation/Update/Harness.Common.ps1').read_text()
-    return native + text[text.index('function Get-HarnessLongPath('):text.index('function Test-HarnessVisiblePath(')]
+    return native + shared + text[text.index('function Get-HarnessLongPath('):text.index('function Test-HarnessVisiblePath(')]
 
 
 REMOTE_GUARDS = harness_tree_helpers() + r"""
