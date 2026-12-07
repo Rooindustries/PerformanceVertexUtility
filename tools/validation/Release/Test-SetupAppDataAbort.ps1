@@ -25,6 +25,22 @@ function Stop-Tree($Root,$Processes){
         [string]$outcome.target.processId+' '+$outcome.result+' '+$outcome.code
     }
 }
+function Wait-ProofSetup($Child,[string]$Image,[string]$Name){
+    $script:boxes=[Collections.Generic.List[string]]::new()
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while(-not $Child.WaitForExit(250)){
+        $ids=@($Child.Id)+@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$Child.Id)|ForEach-Object {[int]$_.ProcessId})
+        foreach($text in [RooProof.Boxes]::Close([int[]]$ids)){$script:boxes.Add($text)}
+        if($clock.ElapsedMilliseconds -lt $setupLimit){continue}
+        Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $Name
+        $timedOut='The native setup event proof timed out ('+$Name+')'
+        $left=@()
+        try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$Child.Id;CreationDate=$Child.StartTime;ExecutablePath=$Image}) @(Get-CimInstance Win32_Process -ErrorAction Stop))}catch{$left+=$_.Exception.Message}
+        if($left.Count){$timedOut+=': '+($left -join '; ')}
+        throw $timedOut
+    }
+    $Child.ExitCode
+}
 function Compile([string]$Script,[string]$OutputName){
     $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
     $text=(& $iscc @arguments 2>&1|Out-String);$code=$LASTEXITCODE
@@ -64,6 +80,27 @@ try {
     $folders|Set-Content -LiteralPath (Join-Path $work 'fixture-folders.txt')
     New-Item -ItemType Directory -Path (Join-Path $folders 'redir\Local'),(Join-Path $folders 'redir\Roaming')|Out-Null
     Add-Type -Path (Join-Path $Source 'tools\validation\RedirectedFolders\Fixture.cs')
+    Add-Type -TypeDefinition @'
+using System;using System.Collections.Generic;using System.Runtime.InteropServices;using System.Text;
+namespace RooProof{public static class Boxes{
+delegate bool Visit(IntPtr w,IntPtr l);
+[DllImport("user32.dll")]static extern bool EnumWindows(Visit v,IntPtr l);
+[DllImport("user32.dll")]static extern bool EnumChildWindows(IntPtr w,Visit v,IntPtr l);
+[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr w,out int p);
+[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr w);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr w,StringBuilder s,int n);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SendMessage(IntPtr w,uint m,IntPtr a,StringBuilder s);
+[DllImport("user32.dll")]static extern bool PostMessage(IntPtr w,uint m,IntPtr a,IntPtr b);
+public static string[] Close(int[] ids){
+var shown=new List<string>();
+EnumWindows((w,l)=>{int p;GetWindowThreadProcessId(w,out p);var c=new StringBuilder(64);GetClassName(w,c,c.Capacity);
+if(Array.IndexOf(ids,p)<0||!IsWindowVisible(w)||c.ToString()!="#32770")return true;
+var text=new List<string>();
+EnumChildWindows(w,(k,m)=>{var t=new StringBuilder(4096);SendMessage(k,0x0D,(IntPtr)t.Capacity,t);text.Add(t.ToString());return true;},IntPtr.Zero);
+shown.Add(string.Join(" ",text).Replace("\r"," ").Replace("\n"," ").Trim());
+PostMessage(w,0x10,IntPtr.Zero,IntPtr.Zero);return true;},IntPtr.Zero);
+return shown.ToArray();}}}
+'@
     $stage=Join-Path $work 'payload';New-Item -ItemType Directory -Path (Join-Path $stage 'backend\scripts'),(Join-Path $stage 'assets\brand\roo-industries')|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'assets\brand\roo-industries\favicon.ico') -Destination (Join-Path $stage 'assets\brand\roo-industries\favicon.ico')
     Copy-Item -LiteralPath (Join-Path $Source 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
@@ -190,21 +227,7 @@ $wrapper
         if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture folder could not be given to administrators'}
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
-        try{
-            $root=[pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}
-            if(-not $child.WaitForExit($setupLimit)){
-                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $case
-                $timedOut='The native setup event proof timed out ('+$case+')'
-                $left=@()
-                $processes=@()
-                try{$processes=@(Get-CimInstance Win32_Process -ErrorAction Stop)}catch{$left+=$_.Exception.Message}
-                try{$left+=@(Stop-Tree $root $processes)}catch{$left+=$_.Exception.Message}
-                if($left.Count){$timedOut+=': '+($left -join '; ')}
-                throw $timedOut
-            }
-            $exit=$child.ExitCode
-        }
-        finally{$child.Dispose()}
+        try{$exit=Wait-ProofSetup $child $start.FileName $case}finally{$child.Dispose()}
         $report=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'));$calls=[IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt'));$payload=[IO.File]::ReadAllText($file)
         [IO.File]::WriteAllText((Join-Path $OutDir ($case+'-report.txt')),$report+"`nexit="+$exit+"`ncalls="+$calls+"`npayload="+$payload,[Text.UTF8Encoding]::new($false))
         if($case -eq 'valid'){
@@ -225,30 +248,20 @@ $wrapper
     if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The Program Files fixture folder could not be given to administrators'}
     Add-Type -Namespace RooProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
     $owned=@('owned','owned-parent')
-    $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry')
+    $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
     function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){try{(Get-FileHash -LiteralPath $_.FullName).Hash}catch{'unreadable'}})}) -join "`n"}
-    function Start-ProofSetup([string]$Name){
-        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'))
+    function Start-ProofSetup([string]$Name,[string]$Extra=''){
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'+$Extra))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
-        try{
-            if(-not $child.WaitForExit($setupLimit)){
-                Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $Name
-                $timedOut='The native setup event proof timed out ('+$Name+')'
-                $left=@()
-                try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$child.Id;CreationDate=$child.StartTime;ExecutablePath=$start.FileName}) @(Get-CimInstance Win32_Process -ErrorAction Stop))}catch{$left+=$_.Exception.Message}
-                if($left.Count){$timedOut+=': '+($left -join '; ')}
-                throw $timedOut
-            }
-            $code=$child.ExitCode
-        }
-        finally{$child.Dispose()}
-        $text=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))
+        try{$code=Wait-ProofSetup $child $start.FileName $Name}finally{$child.Dispose()}
+        $text=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))+(@($script:boxes|ForEach-Object {"`nbox="+$_}) -join '')
         [IO.File]::WriteAllText((Join-Path $OutDir ($Name+'-report.txt')),$text+"`nexit="+$code,[Text.UTF8Encoding]::new($false))
         return @($code,$text)
     }
     $refusal='The app folder .* passes through a link, or a standard Windows user owns it or can change it'
-    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','null-acl',
+    $prepareRefusedExit=7
+    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','null-acl',
         'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','protected-constrained','owned-constrained','file-hardlink-constrained','file-hardlink-unreadable-constrained','retry-constrained')
     $ran=0
     foreach($run in $runs){
@@ -299,6 +312,7 @@ $wrapper
                 if($top -ne $app){[IO.File]::WriteAllText((Join-Path $top 'other.txt'),'canary')}
                 foreach($name in 'unins000.dat','app\RooIndustries.OptimizationSuite.App.exe','backend\bin\keep.txt','backend\scripts\old.ps1','setup\keep.txt'){[IO.File]::WriteAllText((Join-Path $app $name),'canary')}
                 [IO.File]::WriteAllText((Join-Path $app 'proof-payload.txt'),'original payload')
+                if($case -eq 'relaunch'){Add-Type -TypeDefinition 'public static class Started{public static void Main(){System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"started.txt"),"started");}}' -OutputAssembly (Join-Path $app 'app\RooIndustries.OptimizationSuite.App.exe') -OutputType WindowsApplication}
             }elseif($case -eq 'null-acl'){
                 New-Item -ItemType Directory -Path $app|Out-Null
             }
@@ -316,7 +330,7 @@ $wrapper
                 if($LASTEXITCODE -ne 0){throw 'The install folder fixture could not be limited to administrators'}
                 icacls.exe $caseRoot /grant '*S-1-5-11:(AD)' '*S-1-5-11:(OI)(CI)(IO)M' /Q|Out-Null
                 if($LASTEXITCODE -ne 0){throw 'The fixture root could not be opened like the root of a drive'}
-            }elseif($case -in 'file-writable','retry'){
+            }elseif($case -in 'file-writable','retry','relaunch'){
                 icacls.exe (Join-Path $app 'backend\bin\keep.txt') /grant '*S-1-5-32-545:M' /Q|Out-Null
                 if($LASTEXITCODE -ne 0){throw 'The fixture file could not be opened to standard users'}
             }
@@ -344,7 +358,7 @@ $wrapper
                 $tree=@($app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))
                 $before=@(foreach($path in $tree){(Get-Acl -LiteralPath $path).Sddl})
             }elseif($case -in $owned -or $case -in $layout){$before=Get-TreeState $top}
-            $exit,$report=Start-ProofSetup $run
+            $exit,$report=Start-ProofSetup $run $(if($case -eq 'relaunch'){' /ROORELAUNCH=1'})
             $mode=$(if($constrained){' in Constrained Language'}else{''})
             if($case -in 'quoted','default','repair','protected'){
                 $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it';protected='An administrators-owned install folder with its own administrators-only permissions, under a folder standard users can add to, installs, and uninstall goes ahead from it'}
@@ -374,6 +388,13 @@ $wrapper
             elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
             elseif(-not($case -in $owned -or $case -in $layout)){$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
             Check $untouched ($case+' install folder and anything it reaches stay as they were'+$mode) $run
+            if($case -eq 'relaunch'){
+                $named='The app folder '+[regex]::Escape($app)+' passes through a link, or a standard Windows user owns it or can change it'
+                $logged=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
+                Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^box='+$named) -and $logged -match ('(?m)^\S+ \S+ +'+$named)) 'A refused update shows the refusal by name in a message box the silent switches do not hide, logs it by name and exits with the refused exit code' $report
+                $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($app+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object ExecutablePath)
+                Check (-not $running.Count -and -not(Test-Path -LiteralPath (Join-Path $app 'app\started.txt'))) 'A refused update starts nothing from the app folder afterwards, the relaunch included' ($running -join '; ')
+            }
             if($case -eq 'retry'){
                 Remove-Item -LiteralPath $planted -Force
                 $before=Get-TreeState $top

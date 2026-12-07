@@ -101,6 +101,7 @@ var
   GovernorResumed: Boolean;
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
+  AppFolderPassed: Boolean;
 
 type
   TFileInformation = record
@@ -289,7 +290,7 @@ begin
   ClearCodeLoading;
   Refusal := AppFolderRefusal;
   if Refusal <> '' then
-    SuppressibleMsgBox(Refusal, mbError, MB_OK, IDOK);
+    MsgBox(Refusal, mbError, MB_OK);
   Result := Refusal = '';
 end;
 
@@ -357,7 +358,12 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := AppFolderRefusal;
   if Result <> '' then
+  begin
+    if WizardSilent then
+      MsgBox(Result, mbError, MB_OK);
     exit;
+  end;
+  AppFolderPassed := True;
   SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not PrepareSetupFolder then
   begin
@@ -397,7 +403,7 @@ begin
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
-  if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
+  if AppFolderPassed and SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) and Exec(AppPath, '--saved-settings', ExpandConstant('{app}\app'), SW_HIDE, ewNoWait, Code) then
@@ -405,7 +411,7 @@ begin
     else
       Log('Could not start the app again for saved launch settings; it starts at the next sign-in or when opened.');
   end;
-  if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
+  if AppFolderPassed and WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) then
