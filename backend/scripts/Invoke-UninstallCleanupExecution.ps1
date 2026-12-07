@@ -132,6 +132,7 @@ function Remove-RooIndustriesFixtureTarget {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','PolicyPath') -Read
     Resolve-RooIndustriesCallerPaths @('FixtureRoot','BackupRoot')
     $realSystemExecutorImplemented = Test-ControlledUninstallRunnerImplemented
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
@@ -148,9 +149,6 @@ try {
         if ([string]::IsNullOrWhiteSpace($resolvedFixtureRoot)) { $null } else { Join-Path $resolvedFixtureRoot '_roo-cleanup-backup' }
     } else {
         $BackupRoot
-    }
-    if ($ConfirmApply -and $resolvedBackupRoot) {
-        Assert-RooIndustriesReportNotControl @() @($resolvedBackupRoot)
     }
 
     $rootEvidence = [pscustomobject]@{ fixtureRoot = $resolvedFixtureRoot }
@@ -186,6 +184,8 @@ try {
     )
     $blockingGates = @($gates | Where-Object { $_.blocking })
     $canApplyFixture = ($ConfirmApply -and $AllowDisposableFixtureApply -and $blockingGates.Count -eq 0)
+    if ($canApplyFixture) { Assert-RooIndustriesReportOutsidePlan (@($resolvedBackupRoot) + @($items | ForEach-Object { Resolve-RooIndustriesPath ([string]$_.target) })) }
+
 
     $backupRecords = New-Object System.Collections.Generic.List[object]
     $deletedRecords = New-Object System.Collections.Generic.List[object]

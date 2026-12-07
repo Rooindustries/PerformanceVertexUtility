@@ -21,7 +21,6 @@ $outputSafe=$false
 try {
     Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
     Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
-    if ($JournalPath -and $ConfirmApply -and $Action -ne 'Preview') { Assert-RooIndustriesReportNotControl @(($JournalPath+'.lock')) }
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
     if ($Action -eq 'Status') {
@@ -55,7 +54,9 @@ try {
         if (-not $ConfirmApply) {
             $result.status='preview'; $result.data=$preview
         } else {
+            Assert-RooIndustriesReportOutsidePlan @($InputPath, $JournalPath, ($JournalPath + '.lock'))
             $lease=Lock-RooIndustriesOperation $JournalPath
+
             $gate=Enter-RooIndustriesGovernorGate
             if ($null -eq $gate) { throw 'Another rule change is still running. Try again in a moment.' }
             if (Test-RooIndustriesOperationWriteStarted $JournalPath) {

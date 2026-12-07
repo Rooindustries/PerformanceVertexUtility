@@ -15,14 +15,16 @@ function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
     return [IO.Path]::GetFullPath($full)
 }
 
-function Resolve-RooIndustriesCallerPaths([string[]]$Names, [switch]$Command) {
+function Resolve-RooIndustriesCallerPaths([string[]]$Names, [switch]$Command, [switch]$Read) {
     foreach ($name in $Names) {
         $variable = Get-Variable -Name $name -Scope 1
         if ($variable.Value -is [array]) { $variable.Value = [string[]]@($variable.Value | ForEach-Object { if ([string]::IsNullOrWhiteSpace($_)) { $_ } else { Resolve-RooIndustriesPath $_ } }) }
         elseif ([string]::IsNullOrWhiteSpace($variable.Value) -or ($Command -and $variable.Value -notmatch '[\\/:]')) { continue }
         else { $variable.Value = Resolve-RooIndustriesPath $variable.Value }
+        if ($Read) { Assert-RooIndustriesReportOutsidePlan @($variable.Value) }
     }
 }
+
 
 function Resolve-RooIndustriesCommandPath([string]$Path) {
     if ($Path -match '[\\/:]') { return Resolve-RooIndustriesPath $Path }
@@ -100,13 +102,21 @@ function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protec
     if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal $null $report.code }
 }
 
-function Assert-RooIndustriesReportNotControl([string[]]$Paths, [string[]]$Folders = @(), [string]$CallerReport = '') {
+function Test-RooIndustriesPathsOverlap([string]$Path, [string]$Other) {
+    $keys = @(Get-RooIndustriesPathKeys $Path)
+    foreach ($key in @(Get-RooIndustriesPathKeys $Other)) {
+        if (@($keys | Where-Object { $_ -ceq $key -or $_.StartsWith($key + '\', [StringComparison]::Ordinal) -or $key.StartsWith($_ + '\', [StringComparison]::Ordinal) }).Count) { return $true }
+    }
+    return $false
+}
+
+function Assert-RooIndustriesReportOutsidePlan([string[]]$Plan, [string[]]$CallerReport = @()) {
     $report = $script:RooIndustriesReport
-    foreach ($full in @($(if ($null -ne $report) { $report.full }), $CallerReport)) {
+    foreach ($full in @($(if ($null -ne $report) { $report.full }) + $CallerReport)) {
+
         if (-not $full) { continue }
-        $hits = @($Paths | Where-Object { $_ -and (Test-RooIndustriesSamePath $full @($_)) })
-        $hits += @(for ($at = [IO.Path]::GetDirectoryName($full); $at; $at = [IO.Path]::GetDirectoryName($at)) { $Folders | Where-Object { $_ -and (Test-RooIndustriesSamePath $at @($_)) } })
-        if ($hits.Count) { Exit-RooIndustriesReport ('This run writes or reads ' + $hits[0] + ' itself, so it stopped before changing anything because the report path names it: ' + $full) }
+        $hits = @($Plan | Where-Object { $_ -and (Test-RooIndustriesPathsOverlap $full $_) })
+        if ($hits.Count) { Exit-RooIndustriesReport ('This run writes or reads ' + $hits[0] + ' itself, so it stopped before changing anything because the report path is, holds or sits inside it: ' + $full) }
     }
 }
 

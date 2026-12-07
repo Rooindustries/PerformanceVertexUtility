@@ -74,7 +74,7 @@ function Add-StutterMockStep {
 }
 
 try {
-    if ($RollbackManifestPath) { $RollbackManifestPath = Resolve-RooIndustriesPath $RollbackManifestPath; Assert-RooIndustriesReportNotControl @($RollbackManifestPath) }
+    Resolve-RooIndustriesCallerPaths @('MockRunnerPath','ExactTargetAllowlist','ShaderCacheRoot','BackupRoot','RollbackManifestPath','PowerPlanPath')
     $mockMode = ($ExecutorMode -eq 'Mock')
     $fixtureMode = ($ExecutorMode -eq 'Fixture')
     $realMode = ($ExecutorMode -eq 'Real')
@@ -105,6 +105,7 @@ try {
     )
     $blockingGates = @($gates | Where-Object { $_.blocking })
     $canExecute = ($blockingGates.Count -eq 0)
+    Assert-RooIndustriesReportOutsidePlan @($ShaderCacheRoot, $(if ($canExecute) { $RollbackManifestPath; $MockRunnerPath; $PowerPlanPath; $BackupRoot }))
     $sequence = New-Object System.Collections.Generic.List[object]
     $status = if ($canExecute) { 'success' } elseif ($ConfirmApply -or $executeRequested) { 'blocked' } else { 'preview' }
     $fixtureResult = $null
@@ -153,7 +154,8 @@ try {
             -ShaderCacheRoot $ShaderCacheRoot `
             -BackupRoot $BackupRoot `
             -ConfirmApply `
-            -AllowDisposableFixtureApply
+            -AllowDisposableFixtureApply `
+            -CallerReportPath $RooIndustriesReport.full
         $fixtureResult = ($fixtureOutput -join [Environment]::NewLine) | ConvertFrom-Json
         $status = [string](Get-RooIndustriesPropertyValue $fixtureResult 'status' 'failed')
         $sequence.Add([pscustomobject]@{
@@ -166,7 +168,9 @@ try {
         $realParams = @{
             OptimizationId = $OptimizationId
             UserApproved = $true
+            CallerReportPath = $RooIndustriesReport.full
         }
+
         if ($ConfirmApply) { $realParams['ConfirmApply'] = $true }
         if ($AllowRealSystemExecution) { $realParams['AllowRealSystemExecution'] = $true }
         if ($AllowDisposableFixtureApply) { $realParams['AllowDisposableFixtureApply'] = $true }

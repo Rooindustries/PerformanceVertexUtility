@@ -9,6 +9,7 @@ param(
     [int]$TimerDurationMilliseconds = 250,
     [int]$TimeoutSeconds = 15,
     [string]$OutputPath = '',
+    [string[]]$CallerReportPath = @(),
     [switch]$ConfirmApply,
     [switch]$AllowRealSystemExecution,
     [switch]$UserApproved,
@@ -107,6 +108,7 @@ try {
     )
     $blockingGates = @($gates | Where-Object { $_.blocking })
     $canRunReal = ($blockingGates.Count -eq 0)
+    Assert-RooIndustriesReportOutsidePlan @($ShaderCacheRoot, $ServiceShimPath, $(if ($canRunReal -and $ConfirmApply) { $BackupRoot })) $CallerReportPath
     $hasBlockingGates = ($blockingGates.Count -gt 0)
     $sequence = New-Object System.Collections.Generic.List[object]
     $capability = [ordered]@{}
@@ -212,7 +214,8 @@ try {
                     ShaderCacheRoot = $root
                     ConfirmApply = $true
                     AllowDisposableFixtureApply = $AllowDisposableFixtureApply
-                    CallerReportPath = $RooIndustriesReport.full
+                    CallerReportPath = @($RooIndustriesReport.full) + $CallerReportPath
+
                 }
                 if (-not [string]::IsNullOrWhiteSpace($BackupRoot)) { $applyParams['BackupRoot'] = $BackupRoot }
                 $applyOutput = & (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') @applyParams

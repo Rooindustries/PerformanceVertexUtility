@@ -13,7 +13,6 @@ try {
     Resolve-RooIndustriesCallerPaths @('SessionPath','StateRoot')
     $resolvedStateRoot = Resolve-RooIndustriesProcessGovernorStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
-    if ($resolvedSessionPath) { Assert-RooIndustriesReportNotControl @($resolvedSessionPath, (Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl')) }
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.governor.sessionStatus'
@@ -50,8 +49,9 @@ try {
         exit 0
     }
 
-    $session = Read-RooIndustriesJsonFile $resolvedSessionPath
     $sessionDirectory = Split-Path $resolvedSessionPath -Parent
+    Assert-RooIndustriesReportOutsidePlan @($resolvedSessionPath, (Join-Path $sessionDirectory 'events.jsonl'))
+    $session = Read-RooIndustriesJsonFile $resolvedSessionPath
     $rawStatus = [string](Get-RooIndustriesPropertyValue $session 'sessionStatus' (Get-RooIndustriesPropertyValue $session 'status' 'completed'))
     $isRunning = $rawStatus -eq 'running'
     $isFailed = $rawStatus -eq 'failed'

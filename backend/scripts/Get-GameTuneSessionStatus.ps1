@@ -14,7 +14,6 @@ try {
     Resolve-RooIndustriesCallerPaths @('SessionPath','StateRoot')
     $resolvedStateRoot = Resolve-RooIndustriesGameTuneStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesGameTuneSessionFile $SessionId $SessionPath $StateRoot
-    if ($resolvedSessionPath) { Assert-RooIndustriesReportNotControl @($resolvedSessionPath, (Join-Path (Split-Path $resolvedSessionPath -Parent) 'events.jsonl')) }
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
         $notFound = [pscustomobject]@{
             actionId = 'performance.gameTune.sessionStatus'
@@ -54,6 +53,7 @@ try {
     if ($RecoverInterrupted -and [string]::IsNullOrWhiteSpace($SessionId) -and [string]::IsNullOrWhiteSpace($SessionPath)) {
         $sessionFiles = @(Get-ChildItem -LiteralPath $resolvedStateRoot -Filter 'session.json' -Recurse -File | ForEach-Object { $_.FullName })
     }
+    Assert-RooIndustriesReportOutsidePlan @(foreach ($path in $sessionFiles) { $folder = Split-Path $path -Parent; if ($RecoverInterrupted) { $folder } else { $path; Join-Path $folder 'events.jsonl' } })
     foreach ($path in $sessionFiles) {
         try {
             $data = Read-RooIndustriesJsonFile $path

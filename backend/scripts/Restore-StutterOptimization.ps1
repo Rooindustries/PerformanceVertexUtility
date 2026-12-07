@@ -14,8 +14,6 @@ try {
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesJsonFile $manifestPath
-    $restoreTargets = @(if ($ConfirmApply) { Get-RooIndustriesPropertyArray $manifest 'fileBackups' | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'source' '') } })
-    Assert-RooIndustriesReportNotControl (@($manifestPath) + $restoreTargets) $restoreTargets
     $fixtureRoot = [string](Get-RooIndustriesPropertyValue $manifest 'fixtureRoot' '')
     if ($AllowDisposableFixtureApply) {
         Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
@@ -32,6 +30,8 @@ try {
     )
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canRestore = ($blockingGateCount -eq 0)
+    Assert-RooIndustriesReportOutsidePlan (@($manifestPath) + @(if ($canRestore) { Get-RooIndustriesPropertyArray $manifest 'fileBackups' | ForEach-Object { Resolve-RooIndustriesPath ([string]$_.source); Resolve-RooIndustriesPath ([string]$_.backupPath) } }))
+
     $restored = New-Object System.Collections.Generic.List[object]
     if ($canRestore) {
         $backupRoot = [string](Get-RooIndustriesPropertyValue $manifest 'backupRoot' '')

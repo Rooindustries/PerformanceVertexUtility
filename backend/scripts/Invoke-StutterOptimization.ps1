@@ -13,7 +13,7 @@ param(
     [switch]$AllowDisposableFixtureApply,
     [switch]$AllowRealSystemExecution,
     [switch]$UserApproved,
-    [string]$CallerReportPath = ''
+    [string[]]$CallerReportPath = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +42,7 @@ try {
         if ($AllowRealSystemExecution) { $realParams['AllowRealSystemExecution'] = $true }
         if ($UserApproved) { $realParams['UserApproved'] = $true }
         if ($AllowDisposableFixtureApply) { $realParams['AllowDisposableFixtureApply'] = $true }
+        if ($CallerReportPath) { $realParams['CallerReportPath'] = $CallerReportPath }
         & (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') @realParams
         if (-not $?) { exit $LASTEXITCODE }
         return
@@ -56,7 +57,6 @@ try {
     } else {
         (Resolve-RooIndustriesPath $BackupRoot)
     }
-    if ($ConfirmApply -and $resolvedBackupRoot) { Assert-RooIndustriesReportNotControl @() @($resolvedBackupRoot) $CallerReportPath }
     $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
     if ($AllowDisposableFixtureApply) {
         $rootIsFixture = Test-RooIndustriesFixturePath $resolvedRoot -Recurse
@@ -82,6 +82,8 @@ try {
     )
     $blockingGateCount = @($gates | Where-Object { $_.blocking }).Count
     $canApply = ($blockingGateCount -eq 0)
+    Assert-RooIndustriesReportOutsidePlan @($resolvedRoot, $(if ($canApply) { $resolvedBackupRoot })) $CallerReportPath
+
 
     if ($canApply) {
         Ensure-RooIndustriesDirectory $resolvedBackupRoot
