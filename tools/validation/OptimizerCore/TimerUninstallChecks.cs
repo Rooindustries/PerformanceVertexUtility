@@ -51,7 +51,7 @@ static partial class DataFolderChecks
             var launcher = Path.Combine(binary, "Optimizer.Host.exe");
             File.Copy(Assembly.GetEntryAssembly()!.Location, assembly);
             File.Copy(Environment.ProcessPath!, launcher);
-            var generate = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var generate = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static, [typeof(string), typeof(string), typeof(bool), typeof(string)])!;
             var fingerprint = typeof(TimerStartupControl).GetMethod("Fingerprint", BindingFlags.NonPublic | BindingFlags.Static)!;
             var script = (string)generate.Invoke(null, [assembly, launcher, true, timer])!;
             var earlier = (string)typeof(TimerStartupControl).GetMethod("EarlierStartupScript", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [assembly, launcher, true, timer])!;
