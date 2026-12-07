@@ -81,6 +81,7 @@ class Tour(memory.Measurement):
     def run(self):
         checks, errors = [], []
         restored = True
+        dead = False
         result = {'status': 'fail', 'checks': checks, 'cleanupErrors': errors, 'completedInstallerDownloads': 0}
         try:
             w = self.windows
@@ -115,11 +116,14 @@ class Tour(memory.Measurement):
                 {'check': 'all app actions use allowed UIA patterns without clicks', 'passed': all(not a['mouseClick'] and a['result'] == 'success' for a in capture['actions'])},
             ])
         except BaseException as error:
+            dead = isinstance(error, (self.windows.HostUnreachable, self.windows.RemoteTimeout))
             result['failure'] = memory.describe_error(error)
             if isinstance(error, subprocess.CalledProcessError):
                 (self.out / 'failure.log').write_text((error.stdout or '') + (error.stderr or ''))
         finally:
-            if self.frame:
+            if self.frame and dead:
+                result['retainedFrame'] = self.frame['runRoot']
+            elif self.frame:
                 if self.modified_install and self.before:
                     try:
                         self.restore()
