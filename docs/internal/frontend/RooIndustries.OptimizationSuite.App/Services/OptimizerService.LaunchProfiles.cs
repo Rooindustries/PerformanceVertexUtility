@@ -21,7 +21,6 @@ public sealed record LaunchProfileEntry(string Root, LaunchProfile Profile, Prot
 public sealed partial class OptimizerService
 {
     public const string SavedSettingsArgument = "--saved-settings";
-    private const string ProfileMarker = "launch-profile.txt";
     private const int ProfileAttempts = 6;
     private static readonly TimeSpan ProfileRetry = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ProfileLockLimit = TimeSpan.FromMinutes(2);
@@ -97,7 +96,7 @@ public sealed partial class OptimizerService
             await SetSignInStartAsync(true).ConfigureAwait(false);
             Directory.CreateDirectory(root);
             await File.WriteAllBytesAsync(Path.Combine(root, "reviewed-preview.json"), bytes).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(review.SessionRoot)!, ProfileMarker), review.Plan.OperationId).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(review.SessionRoot)!, LaunchProfileMarker.Name), review.Plan.OperationId).ConfigureAwait(false);
             SaveProfileState(root, new(review.Plan.Launcher, "armed", review.SessionRoot, null, 0, DateTime.UtcNow));
             OperationFiles.Write(Path.Combine(root, "profile.json"), new LaunchProfile(1, review.Plan.OperationId, review.Plan.Owner, true, review.Hash));
             return ReadLaunchProfile(root);
@@ -280,7 +279,7 @@ public sealed partial class OptimizerService
             if (review.Plan.Launcher != launcher) throw new InvalidOperationException(mismatch);
             return Ended("changed", mismatch);
         }
-        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(review.SessionRoot)!, ProfileMarker), id).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(review.SessionRoot)!, LaunchProfileMarker.Name), id).ConfigureAwait(false);
         await StartGameSessionAsync(review).ConfigureAwait(false);
         foreach (var old in sessions.Where(session => session.ProfileId == id && GameSessionDisplay.Restored(session.Worker)).Skip(2))
             try { await RecoverGameSessionAsync(old.SessionRoot).ConfigureAwait(false); Directory.Delete(Path.GetDirectoryName(old.SessionRoot)!, true); }
@@ -320,13 +319,6 @@ public sealed partial class OptimizerService
     {
         try { using var target = new ProcessTarget(identity.ProcessId); return target.Identity() == identity; }
         catch (Exception) { return false; }
-    }
-
-    private static string? ProfileOf(string sessionRoot)
-    {
-        var marker = Path.Combine(Path.GetDirectoryName(sessionRoot)!, ProfileMarker);
-        try { return File.Exists(marker) && OperationFiles.ReadAllText(marker).Trim() is var id && Guid.TryParseExact(id, "N", out _) ? id : null; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static void SaveProfileState(string root, LaunchProfileState state) => OperationFiles.Write(Path.Combine(root, "state.json"), state);

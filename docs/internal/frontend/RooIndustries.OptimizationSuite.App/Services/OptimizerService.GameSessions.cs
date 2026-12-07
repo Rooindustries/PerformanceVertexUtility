@@ -70,8 +70,8 @@ public sealed partial class OptimizerService
         return await Task.WhenAll(roots.Select(async root =>
         {
             await slots.WaitAsync().ConfigureAwait(false);
-            try { return new GameSessionEntry(root, await ReadGameSessionAsync(root).ConfigureAwait(false), ProfileOf(root)); }
-            catch (Exception error) { return new GameSessionEntry(root, new(null, null, error.Message), ProfileOf(root)); }
+            try { return new GameSessionEntry(root, await ReadGameSessionAsync(root).ConfigureAwait(false), LaunchProfileMarker.Read(root)); }
+            catch (Exception error) { return new GameSessionEntry(root, new(null, null, error.Message), LaunchProfileMarker.Read(root)); }
             finally { slots.Release(); }
         }));
     }

@@ -13,5 +13,6 @@
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
     <Compile Include="../ChildEnvironment/ChildEnv.cs" Link="ChildEnv.cs" />
     <Compile Include="../ProcessOutput/RooIndustriesProcessFixture.cs" Link="ProcessFixture.cs" />
+    <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/LaunchProfileMarker.cs" Link="LaunchProfileMarker.cs" />
   </ItemGroup>
 </Project>
