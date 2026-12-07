@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [r6-old, fault-unlocked, clean-core, clean-gov, clean-session]
+        arm: [r6-old, r7-old, fault-no-wait, fault-unnamed, fault-unlocked, clean-core, clean-gov, clean-session]
     runs-on: windows-2025
     timeout-minutes: 110
     steps:
@@ -52,6 +52,9 @@ jobs:
           }
           $spec = @{
             'r6-old' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('Status never names a retry in the same folder as the start that ended (worker@before, cleanup@ended, retry@ended)', 'Status never names a retry in the same folder as the start that ended (cleanup@ended, retry@ended, worker@after, no note)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@ended, retry@removing, no ended note)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@ended, retry@removing)', 'Status never removes the sign-in tasks of a retry in the same folder (cleanup@ended, retry@removing, worker@after, failed start without an identity)', 'A late worker of a failed start never runs, whatever the order (worker@before, cleanup@before, retry@before, inside the late worker''s check)', 'Status never removes the sign-in tasks of a retry in the same folder (cleanup@deleting, retry@deleting, worker@after)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@before, retry@before, inside the late worker''s removal)') }
+            'r7-old' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('The retry''s worker runs its own request when it arrives while the late worker''s removal holds the worker lock', 'The retry keeps its sign-in tasks when its worker arrives while the late worker''s removal holds the worker lock', 'The retry''s worker saves no error when it arrives while the late worker''s removal holds the worker lock', 'The retry''s worker runs its own request when it arrives while Status holds the worker lock', 'The retry keeps its sign-in tasks when its worker arrives while Status holds the worker lock', 'The retry''s worker saves no error when it arrives while Status holds the worker lock', 'The retry''s worker runs its own request when it arrives while Stop or Recover with nothing saved holds the worker lock', 'The retry keeps its sign-in tasks when its worker arrives while Stop or Recover with nothing saved holds the worker lock', 'The retry''s worker saves no error when it arrives while Stop or Recover with nothing saved holds the worker lock', 'A worker already started reaches the worker lock at ''locked'' and finishes its startup checks', 'A worker already started reaches the worker lock at ''removing'' and finishes its startup checks') }
+            'fault-no-wait' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('The retry''s worker runs its own request when it arrives while the late worker''s removal holds the worker lock', 'The retry keeps its sign-in tasks when its worker arrives while the late worker''s removal holds the worker lock', 'The retry''s worker saves no error when it arrives while the late worker''s removal holds the worker lock', 'The retry''s worker runs its own request when it arrives while Status holds the worker lock', 'The retry keeps its sign-in tasks when its worker arrives while Status holds the worker lock', 'The retry''s worker saves no error when it arrives while Status holds the worker lock', 'The retry''s worker runs its own request when it arrives while Stop or Recover with nothing saved holds the worker lock', 'The retry keeps its sign-in tasks when its worker arrives while Stop or Recover with nothing saved holds the worker lock', 'The retry''s worker saves no error when it arrives while Stop or Recover with nothing saved holds the worker lock', 'A worker already started reaches the worker lock at ''locked'' and finishes its startup checks', 'A worker already started reaches the worker lock at ''removing'' and finishes its startup checks') }
+            'fault-unnamed' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('The retry keeps its sign-in tasks when its worker arrives while the late worker''s removal of a failed start without an identity holds the worker lock') }
             'fault-unlocked' = @{ runs = @('operation-files'); reached = @('PASS Status with a worker already started reaching its lock at ''after'' ends with'); reds = @('Status never removes the sign-in tasks of a retry in the same folder (cleanup@deleting, retry@deleting, worker@after)', 'Status never removes the sign-in tasks of a retry in the same folder (worker@before, cleanup@before, retry@before, inside the late worker''s removal)') }
             'clean-core' = @{ runs = @('operation-files', 'governor-restore'); want = @(
               'PASS Status never names a retry in the same folder as the start that ended (worker@before, cleanup@ended, retry@ended)',
@@ -70,6 +73,23 @@ jobs:
               'PASS The retry''s own worker runs after a failed start in the same folder (cleanup@deleting, retry@deleting, worker@after, no note)',
               'PASS The failed start''s sign-in task that can no longer run is registered (cleanup@deleting, retry@deleting, worker@after)',
               'PASS Status with a worker already started reaching its lock at ''locked'' ends with',
+              'PASS The retry''s worker reaches the worker lock while the late worker''s removal holds it',
+              'PASS The retry''s worker runs its own request when it arrives while the late worker''s removal holds the worker lock',
+              'PASS The retry keeps its sign-in tasks when its worker arrives while the late worker''s removal holds the worker lock',
+              'PASS The retry''s worker saves no error when it arrives while the late worker''s removal holds the worker lock',
+              'PASS The retry''s worker reaches the worker lock while the late worker''s removal of a failed start without an identity holds it',
+              'PASS The retry''s worker runs its own request when it arrives while the late worker''s removal of a failed start without an identity holds the worker lock',
+              'PASS The retry keeps its sign-in tasks when its worker arrives while the late worker''s removal of a failed start without an identity holds the worker lock',
+              'PASS The retry''s worker saves no error when it arrives while the late worker''s removal of a failed start without an identity holds the worker lock',
+              'PASS The retry''s worker reaches the worker lock while Status holds it',
+              'PASS The retry''s worker runs its own request when it arrives while Status holds the worker lock',
+              'PASS The retry keeps its sign-in tasks when its worker arrives while Status holds the worker lock',
+              'PASS The retry''s worker saves no error when it arrives while Status holds the worker lock',
+              'PASS The retry''s worker reaches the worker lock while Stop or Recover with nothing saved holds it',
+              'PASS The retry''s worker runs its own request when it arrives while Stop or Recover with nothing saved holds the worker lock',
+              'PASS The retry keeps its sign-in tasks when its worker arrives while Stop or Recover with nothing saved holds the worker lock',
+              'PASS The retry''s worker saves no error when it arrives while Stop or Recover with nothing saved holds the worker lock',
+              'PASS A worker already started reaches the worker lock at ''removing'' and finishes its startup checks',
               'PASS A write still in progress is never read, even once its temporary file is old',
               'PASS A rule over a control whose Apply once record was left under a temporary name waits for that Undo') }
             'clean-gov' = @{ runs = @('gov-clean'); want = @(
