@@ -62,3 +62,4 @@ backend/scripts/Stop-ProcessGovernorSession.ps1
 backend/scripts/Stop-ProcessPolicySession.ps1
 backend/scripts/UninstallCleanup.Common.ps1
 docs/optimization-controls.md
+backend/native/Optimizer.Core/WindowsControls.ps1

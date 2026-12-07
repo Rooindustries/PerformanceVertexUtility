@@ -14,7 +14,7 @@ jobs:
           - {label: 'head touched', steps: 'head::touched,main-written::mainwritten'}
           - {label: 'main touched', steps: 'main:ref=fdb26845:touched'}
           - {label: 'faults 1', steps: 'stale-exit:patch=stale-exit:Test-ReportDestinations.ps1,child-refusal-dropped:patch=child-refusal-dropped:Test-ReportDestinations.ps1,temp-adoptable-ps:patch=temp-adoptable-ps:Test-ReportDestinations.ps1,dotnet-path:patch=dotnet-path:Test-ReportDestinations.ps1,writer-replaces:patch=writer-replaces:Test-ReportDestinations.ps1,not-sticky:patch=refusal-not-sticky:Test-ReportDestinations.ps1,around:patch=writes-around-writer:Test-ReportDestinations.ps1,facts-twice:patch=facts-writes-twice:Test-ReportDestinations.ps1'}
-          - {label: 'faults 2', steps: 'late-entry:patch=late-entry:Test-NvidiaNipExecutor.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,generic-first:patch=generic-first:Test-BulkUninstall.ps1,temp-adoptable-cs:patch=temp-adoptable-cs:Test-OptimizerCore.ps1,core-entry-late:patch=core-entry-late:Test-OptimizerCore.ps1,host-drops-data:patch=host-drops-data:host'}
+          - {label: 'faults 2', steps: 'late-entry:patch=late-entry:Test-NvidiaNipExecutor.ps1,not-sticky-nvidia:patch=refusal-not-sticky:Test-NvidiaNipExecutor.ps1,generic-first:patch=generic-first:Test-BulkUninstall.ps1,temp-adoptable-cs:patch=temp-adoptable-cs:Test-OptimizerCore.ps1,core-entry-late:patch=core-entry-late:Test-OptimizerCore.ps1,host-drops-data:patch=host-drops-data:host,raw-restore-error:patch=raw-restore-error:host'}
           - {label: 'app sweep', steps: 'head::frontend'}
           - {label: 'main app sweep', steps: 'main:ref=fdb26845:frontend'}
           - {label: 'head suites 1', steps: 'head::shard0'}
