@@ -1687,7 +1687,7 @@ static class BugReportChecks
                 File.Delete(governor + ".1");
                 File.WriteAllText(Path.Combine(rules, "logs", kept), Lines(Records(1)));
                 var (text, notes) = Report();
-                check(text == Lines(Records(1)) && !notes.Contains(GovernorLog.EarlierChanged),
+                check(text == Lines(Records(1)) && !notes.Contains("changed during collection"),
                     "A governor log pair with only " + kept + " on disk is reported whole, with no note that it changed");
             }
         }
