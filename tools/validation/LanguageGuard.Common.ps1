@@ -4,6 +4,7 @@ function Test-LanguageGuardConstant($Node) {
     $allowed = 'ConstantExpressionAst', 'StringConstantExpressionAst', 'ExpandableStringExpressionAst', 'ArrayLiteralAst', 'ArrayExpressionAst', 'StatementBlockAst', 'PipelineAst', 'CommandExpressionAst', 'UnaryExpressionAst', 'ParenExpressionAst', 'VariableExpressionAst'
     foreach ($child in $Node.FindAll({ $true }, $true)) {
         if ($allowed -notcontains $child.GetType().Name) { return $false }
+        if ($child -is [System.Management.Automation.Language.UnaryExpressionAst] -and [string]$child.TokenKind -match 'PlusPlus|MinusMinus') { return $false }
         if ($child -is [System.Management.Automation.Language.VariableExpressionAst] -and -not ($child.VariablePath.DriveName -eq 'env' -or @('true', 'false', 'null', 'PSScriptRoot') -contains $child.VariablePath.UserPath)) { return $false }
     }
     $true
@@ -36,7 +37,7 @@ function Get-LanguageGuardFailures([string]$Root, [string]$ExemptRoot = $Root) {
         $early = @()
         if ($ast.DynamicParamBlock) { $early += , @($ast.DynamicParamBlock, 'dynamicparam') }
         foreach ($using in @($ast.UsingStatements | Where-Object { $_.UsingStatementKind -ne 'Namespace' })) { $early += , @($using, 'using module or assembly') }
-        if (-not $ast.BeginBlock -and $ast.ProcessBlock -and $ast.EndBlock) { '{0}:{1}: LanguageGuard: the guard sits in a process block, which an empty pipeline skips while the end block still runs; put it first in a begin block.' -f $relative, $ast.ProcessBlock.Extent.StartLineNumber }
+        if (-not $ast.BeginBlock -and $ast.ProcessBlock) { '{0}:{1}: LanguageGuard: the guard sits in a process block, which an empty pipeline skips; put it first in a begin block.' -f $relative, $ast.ProcessBlock.Extent.StartLineNumber }
         foreach ($requires in @($tokens | Where-Object { $_.Kind -eq 'Comment' -and $_.Text -match '^#requires\s' -and $_.Text -notmatch '^#requires\s+-v[a-z]*\s+[\d.]+\s*$' })) { $early += , @($requires, '#requires other than -Version') }
         foreach ($type in @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeDefinitionAst] }, $true))) { $early += , @($type, 'a class or enum') }
         foreach ($trap in @($blocks | ForEach-Object { $_.Traps } | Where-Object { $_ })) { $early += , @($trap, 'a script-level trap') }
