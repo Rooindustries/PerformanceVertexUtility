@@ -376,6 +376,7 @@ function Get-OwnershipCause($Record){
 
 function Test-ScenarioClaimsOwnershipLogCauses {
     Initialize-ClaimsRedirect
+    $scriptsRoot=New-ClaimsScriptFixture (New-ClaimsRepo) $false
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
 $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
@@ -454,6 +455,7 @@ try {$counts+=Step @()} finally {[void]$fileAcl.RemoveAccessRule($fileDenial);$f
 
 function Test-ScenarioClaimsLogTwoWriters {
     Initialize-ClaimsRedirect
+    $scriptsRoot=New-ClaimsScriptFixture (New-ClaimsRepo) $false
     $logs=Join-Path $script:claimsRules 'logs'
     [IO.Directory]::CreateDirectory($logs)|Out-Null
     $log=Join-Path $logs 'governor.log'
@@ -499,6 +501,7 @@ $mapped=@([Threading.Tasks.TaskCanceledException]::new(),[Net.Sockets.SocketExce
 
 function Test-ScenarioClaimsLogRotationKeepsPrevious {
     Initialize-ClaimsRedirect
+    $scriptsRoot=New-ClaimsScriptFixture (New-ClaimsRepo) $false
     $logs=Join-Path $script:claimsRules 'logs'
     [IO.Directory]::CreateDirectory($logs)|Out-Null
     $log=Join-Path $logs 'governor.log'
