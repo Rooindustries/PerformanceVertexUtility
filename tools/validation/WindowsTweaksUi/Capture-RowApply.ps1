@@ -127,7 +127,7 @@ function DropJournal([bool]$OwnsParent){
 $parentExisted=Test-Path -LiteralPath ('HKCU:\'+$parent)
 $originals=@{}
 $record=$null
-$app=$null;$status='fail';$evidence.restored=$false
+$app=$null;$status='fail';$failure=$null;$evidence.restored=$false
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  if(@(SystemErrors).Count){throw ('A system error dialog is open and would cover the screenshots: '+((SystemErrors) -join '; '))}
@@ -237,27 +237,29 @@ try{
  $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
  $status='pass'
-}catch{
- $evidence.error=$_.Exception.Message
- throw
-}finally{
- try{
-  if($app){Stop-HarnessProcess $app}
-  $deadline=[DateTime]::UtcNow.AddSeconds(90)
-  do{$left=@(Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($Source+'\',[StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.IndexOf($Source,[StringComparison]::OrdinalIgnoreCase) -ge 0))});if($left.Count){Start-Sleep -Seconds 2}}while($left.Count -and [DateTime]::UtcNow -lt $deadline)
-  $evidence.leftoverProcesses=@($left|ForEach-Object {$_.Name+' '+$_.ProcessId})
-  $evidence.restoreConflicts=@();$evidence.restoreErrors=@()
-  if($record){$cleanup=Recover $record;$evidence.restoreConflicts=@($cleanup.conflicts);$evidence.restoreErrors=@($cleanup.errors);$evidence.restoredByCleanup=@($cleanup.restored)}
-  $evidence.restored=$null -ne $record -and $evidence.restoreConflicts.Count -eq 0 -and $evidence.restoreErrors.Count -eq 0 -and @($record.values|Where-Object {-not(Same (ReadValue $_) $_.original)}).Count -eq 0
-  $evidence.originals=[ordered]@{};foreach($value in $values){$key=AddressKey $value.address;if($originals.ContainsKey($key)){$evidence.originals[$key]=Describe $originals[$key]}}
-  if(Test-Path -LiteralPath ('HKCU:\'+$fixture)){Remove-Item -LiteralPath ('HKCU:\'+$fixture) -Recurse -Force}
-  if($record -and -not$evidence.restoreErrors.Count){DropJournal (-not$parentExisted)}
-  $evidence.fixtureRemoved=-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))
- }catch{$status='fail';$evidence.cleanupError=$_.Exception.Message;throw}finally{
-  if(-not$evidence.restored -or $evidence.restoreErrors.Count -or ($evidence.previousRun -and $evidence.previousRun.conflicts.Count) -or -not$evidence.fixtureRemoved -or $evidence.leftoverProcesses.Count){$status='fail'}
-  $evidence.status=$status
-  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
-  Write-Output ('ROO_INDUSTRIES_ROW_APPLY '+$status+' '+$directory)
- }
-}
+}catch{$failure=$_;$evidence.error=$_.Exception.Message}
+function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
+$evidence.restoreConflicts=@();$evidence.restoreErrors=@();$evidence.leftoverProcesses=@();$evidence.fixtureRemoved=$false
+try{
+ Invoke-HarnessFinish $failure @(
+  {Clean {if($app){Stop-HarnessProcess $app}}},
+  {Clean {
+   $deadline=[DateTime]::UtcNow.AddSeconds(90)
+   do{$left=@(Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($Source+'\',[StringComparison]::OrdinalIgnoreCase)) -or ($_.CommandLine -and $_.CommandLine.IndexOf($Source,[StringComparison]::OrdinalIgnoreCase) -ge 0))});if($left.Count){Start-Sleep -Seconds 2}}while($left.Count -and [DateTime]::UtcNow -lt $deadline)
+   $evidence.leftoverProcesses=@($left|ForEach-Object {$_.Name+' '+$_.ProcessId})
+  }},
+  {try{
+   if($record){$cleanup=Recover $record;$evidence.restoreConflicts=@($cleanup.conflicts);$evidence.restoreErrors=@($cleanup.errors);$evidence.restoredByCleanup=@($cleanup.restored)}
+   $evidence.restored=$null -ne $record -and $evidence.restoreConflicts.Count -eq 0 -and $evidence.restoreErrors.Count -eq 0 -and @($record.values|Where-Object {-not(Same (ReadValue $_) $_.original)}).Count -eq 0
+  }catch{$evidence.restored=$false;$evidence.restoreErrors+=@($_.Exception.Message);throw}},
+  {Clean {$evidence.originals=[ordered]@{};foreach($value in $values){$key=AddressKey $value.address;if($originals.ContainsKey($key)){$evidence.originals[$key]=Describe $originals[$key]}}}},
+  {Clean {if(Test-Path -LiteralPath ('HKCU:\'+$fixture)){Remove-Item -LiteralPath ('HKCU:\'+$fixture) -Recurse -Force}}},
+  {Clean {if($record -and -not$evidence.restoreErrors.Count){DropJournal (-not$parentExisted)}}},
+  {Clean {$evidence.fixtureRemoved=-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))}},
+  {param($f)
+   if($f -or -not$evidence.restored -or $evidence.restoreErrors.Count -or ($evidence.previousRun -and $evidence.previousRun.conflicts.Count) -or -not$evidence.fixtureRemoved -or $evidence.leftoverProcesses.Count){$script:status='fail'}
+   $evidence.status=$status
+   Write-HarnessResult $directory 'capture.json' $evidence
+  })
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_ROW_APPLY '+$status+' '+$directory)}
 if($status -ne 'pass'){exit 1}
