@@ -116,6 +116,22 @@ public sealed record GovernorDamagedRulesSkipped(int Rules, GovernorFailure[] Fa
     internal override bool Valid => new GovernorDamagedRules(Rules, Failures).Valid;
 }
 
+public sealed record GovernorRulesUnusable(GovernorFailure? Folder, int Rules, GovernorFailure[] Failures) : GovernorRecord
+{
+    internal override bool Valid => Failures is not null && (Folder is null ? new GovernorDamagedRules(Rules, Failures).Valid : Folder.Valid && Rules == 0 && Failures.Length == 0);
+}
+
+public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
+
+public sealed record GovernorSessionConflict(string RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
+{
+    internal override bool Valid => ProcessPolicyStore.IsRuleId(RuleId) && Controls is { Length: > 0 } && Controls.All(ProcessTarget.ControlNames.Contains)
+        && Controls.Distinct().Count() == Controls.Length && Failure is null or { Valid: true };
+}
+
 public sealed record GovernorSessionStopped(string Task, GovernorFailure Failure) : GovernorRecord
 {
     internal override bool Valid => Task.Length == 49 && Task.StartsWith("Roo Industries Protected Session ", StringComparison.Ordinal)
@@ -148,6 +164,9 @@ public static class GovernorLog
         [typeof(GovernorCheckFailed)] = "A governor check failed and will be retried",
         [typeof(GovernorOwnershipUnread)] = "Could not read the saved rules",
         [typeof(GovernorDamagedRulesSkipped)] = "Skipped damaged saved rules while checking which process settings the governor manages",
+        [typeof(GovernorRulesUnusable)] = "The running governor could not use saved rules",
+        [typeof(GovernorReloadFailed)] = "The governor stopped because its saved state could not be reloaded",
+        [typeof(GovernorSessionConflict)] = "Refused a rule change because a game session controls the same settings",
         [typeof(GovernorSessionStopped)] = "A game session worker stopped without saving its reason in the session folder",
     };
 

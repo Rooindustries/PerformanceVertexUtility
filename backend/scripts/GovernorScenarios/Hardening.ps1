@@ -200,6 +200,36 @@ function Test-ScenarioHostStateUnknownStatus {
     Assert ((Read-Field $a 'cpuPriority') -eq 'Normal' -and (Read-Field $b 'cpuPriority') -eq 'Normal' -and @(Get-Open $a.Id).Count -eq 0 -and @(Get-Open $b.Id).Count -eq 0) 'Put settings back then restores every app that the records cover'
 }
 
+function Test-ScenarioHostStateReloadFails {
+    Save-Rule (New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Reload rule')|Out-Null
+    $statePath=Join-Path $script:policyRoot 'host.json'
+    $pause=Join-Path $script:policyRoot 'state-reload-pause.request'
+    $script:cleanups.Add({Remove-Item -LiteralPath $statePath,$pause -Force -ErrorAction SilentlyContinue}.GetNewClosure())
+    Core 'policy-run' @{durationSeconds=0}|Out-Null
+    $saved=(Read-RooIndustriesOperationJson $statePath).data
+    $breaks=[ordered]@{
+        json={[IO.File]::WriteAllText($statePath,'not json',[Text.UTF8Encoding]::new($false))}
+        version={$saved.schemaVersion=2;Write-RooIndustriesOperationJson $saved $statePath;$saved.schemaVersion=1}
+        owner={$owner=$saved.owner;$saved.owner=@{machine=$owner.machine;userSid='S-1-5-21-1-2-3-4001'};Write-RooIndustriesOperationJson $saved $statePath;$saved.owner=$owner}
+    }
+    $results=[ordered]@{}
+    foreach($name in $breaks.Keys){
+        Write-RooIndustriesOperationJson $saved $statePath
+        [IO.File]::WriteAllText($pause,'15000')
+        $call=Invoke-HostLater 'policy-run' @{durationSeconds=0}
+        Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 20 20)) ('The governor loaded its saved state and paused before loading it again ('+$name+')')
+        & $breaks[$name]
+        $results[$name]=Read-HostLater $call
+    }
+    $logged=Read-GovernorRecords
+    $reloads=@(Get-GovernorRecords $logged 'The governor stopped because its saved state could not be reloaded')
+    Note 'stateReload' ([ordered]@{status=@($results.Values|ForEach-Object {$_.status});log=$logged.text})
+    Assert (@($results.Values|Where-Object {$null -eq $_ -or $_.status -eq 'completed'}).Count -eq 0) 'The run still fails when its saved state cannot be loaded again'
+    Assert (@($reloads|Where-Object {$_.failure.exception -ceq 'JsonException' -and $null -ne $_.failure.hResult -and $null -eq $_.failure.reason}).Count -eq 1 -and @(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used').Count -eq 0) 'The failed reload is written to the governor log as a JSON failure'
+    Assert (@($reloads|Where-Object {$_.failure.reason -ceq 'UnsupportedVersion'}).Count -eq 1 -and @($reloads|Where-Object {$_.failure.reason -ceq 'OtherOwner'}).Count -eq 1) 'A reload of a state from an unsupported version and one of another owner each carry their own reason'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,'Reload rule')
+}
+
 function Test-ScenarioRuleFileDamagedLogged {
     Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorDamagedValid.exe' 'valid') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
     $id=[Guid]::NewGuid().ToString('N')
