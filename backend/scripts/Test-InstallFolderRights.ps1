@@ -112,6 +112,7 @@ function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$Suspend
     New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
     Copy-Item -LiteralPath $appMarker -Destination (Join-Path $stage 'app\RooIndustries.OptimizationSuite.App.exe')
     if($Governor){Copy-Item -Path (Join-Path $From 'backend\scripts\*') -Destination (Join-Path $stage 'backend\scripts') -Recurse -Force}
+    else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`n"+$(if($SuspendFails){"if(`$Action -eq 'Suspend'){exit 1}`r`n"})+$(if($ResumeFails){"if(`$Action -eq 'Resume'){exit 1}`r`n"})+"if(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
     if($Inject){
         $setup=Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'
         $text=[IO.File]::ReadAllText($setup)
@@ -119,7 +120,6 @@ function Stage([string]$From,[string]$Version,[switch]$Governor,[switch]$Suspend
         if(-not $text.Contains($anchor)){throw ('Setup '+$Version+' has no line to add its forced failures after')}
         [IO.File]::WriteAllText($setup,$text.Replace($anchor,$anchor+"`r`n"+$Inject),[Text.UTF8Encoding]::new($true))
     }
-    else {[IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),"param([string]`$Action,[string]`$AppRoot)`r`n"+$(if($SuspendFails){"if(`$Action -eq 'Suspend'){exit 1}`r`n"})+$(if($ResumeFails){"if(`$Action -eq 'Resume'){exit 1}`r`n"})+"if(`$Action -eq 'Resume'){[IO.File]::WriteAllText('"+(Join-Path $work 'rename.txt')+"',(`$(foreach(`$folder in `$AppRoot,(Split-Path `$AppRoot -Parent)){try {[IO.Directory]::Move(`$folder,`$folder+'-moved');[IO.Directory]::Move(`$folder+'-moved',`$folder);'moved '+`$folder} catch {'held '+`$folder}}) -join ';'))}`r`nexit 0`r`n")}
     [IO.File]::WriteAllText((Join-Path $stage 'payload.txt'),$Version)
     $hash={param($file)(Get-FileHash -LiteralPath (Join-Path $stage $file)).Hash}
     $arguments=@('/Q',('/DAppVersion='+$Version),('/DAppNumericVersion='+$Version+'.0'),('/DGovernorSetupHash='+(& $hash 'backend\scripts\Invoke-GovernorSetup.ps1')),('/DGovernorSetupCommonHash='+(& $hash 'backend\scripts\BrandCompatibility.Common.ps1')),('/DProcessStopHash='+(& $hash 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName=setup-'+$Version))+@(if($MarkerKey){'/DFixtureMarkerKey='+$MarkerKey})+@(if($Scheduler){'/DTaskScheduler='+$Scheduler})+@(Join-Path $From 'tools\release\RooIndustries.OptimizationSuite.iss')
@@ -509,7 +509,7 @@ $script:keys=@()
 $shared='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $forced=@'
-function Test-ForcedFailure([string]$Line){(Test-Path -LiteralPath 'RULES') -and $Action -eq 'Resume' -and @(Get-Content -LiteralPath 'RULES'|Where-Object {$_ -and ($Line+' @ '+(@(Get-PSCallStack|ForEach-Object {$_.Command}) -join ' ')) -like $_}).Count -gt 0}
+function Test-ForcedFailure([string]$Line){(Test-Path -LiteralPath 'RULES') -and $script:Action -eq 'Resume' -and @(Get-Content -LiteralPath 'RULES'|Where-Object {$_ -and ($Line+' @ '+(@(Get-PSCallStack|ForEach-Object {$_.Command}) -join ' ')) -like $_}).Count -gt 0}
 $realSchtasks=$schtasks
 $schtasks={if(Test-ForcedFailure ('schtasks '+($args -join ' '))){& $env:ComSpec /d /c exit 1}else{& $realSchtasks @args}}
 function Set-ScheduledTask {if(Test-ForcedFailure ('Set-ScheduledTask '+"$args")){throw 'forced'};ScheduledTasks\Set-ScheduledTask @args}
