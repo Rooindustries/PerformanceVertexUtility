@@ -1,4 +1,5 @@
 #nullable enable
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -85,16 +86,17 @@ public static class OperationFiles
         return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
-    public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    public static void Write<T>(string path, T value, bool administrators = false) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), administrators: administrators);
 
-    public static void WriteBytes(string path, byte[] bytes, bool replace = true)
+    public static void WriteBytes(string path, byte[] bytes, bool replace = true, bool administrators = false)
     {
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        using var file = new TemporaryFile(path);
+        using var file = new TemporaryFile(path, administrators);
+        if (administrators) file.HandToAdministrators();
         file.Stream.Write(bytes);
         file.Stream.Flush(flushToDisk: true);
         file.Publish(replace);
@@ -185,6 +187,8 @@ public static class OperationFiles
     private const uint WriteAndDelete = 0x40010000;
     private const uint ReadAndDelete = 0x80010000;
     private const uint ReadAttributes = 0x80;
+    private const uint WriteOwner = 0x80000;
+    private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private const uint OpenLink = 0x200000;
     private const int RenameInfo = 3;
     private const int DispositionInfo = 4;
@@ -202,16 +206,24 @@ public static class OperationFiles
         private string? identity;
         private bool held = true, finished, published;
 
-        public TemporaryFile(string path)
+        public TemporaryFile(string path, bool administrators = false)
         {
             target = path;
             for (var attempt = 0; ; attempt++)
             {
                 name = TemporaryPath(path);
-                var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
+                var file = CreateFile(name, WriteAndDelete | (administrators ? WriteOwner : 0), FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
                 if (!file.IsInvalid) { Stream = new FileStream(file, FileAccess.Write, 1); return; }
                 if (Marshal.GetLastWin32Error() != FileExists || attempt == 15) Fail();
             }
+        }
+
+        public void HandToAdministrators()
+        {
+            var sid = new byte[Administrators.BinaryLength];
+            Administrators.GetBinaryForm(sid, 0);
+            var status = SetSecurityInfo(Stream.SafeFileHandle, 1, 1, sid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (status != 0) throw new Win32Exception((int)status);
         }
 
         public void Publish(bool replace)
@@ -286,6 +298,9 @@ public static class OperationFiles
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] information);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint SetSecurityInfo(SafeFileHandle handle, int type, int information, byte[] owner, IntPtr group, IntPtr dacl, IntPtr sacl);
 
     public static string? ExternalPathProblem(string? path)
     {

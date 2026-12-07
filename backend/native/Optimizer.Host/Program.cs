@@ -375,7 +375,7 @@ static void WriteNewTweakPreview(string path, object plan) =>
 static void StartProtectedWatch(string repoRoot, string root, string operationId)
 {
     var path = Path.Combine(root, "watch-request.json");
-    OperationFiles.Write(path, new { schemaVersion = 1, repoRoot, sessionRoot = root, operationId, confirm = true });
+    OperationFiles.Write(path, new { schemaVersion = 1, repoRoot, sessionRoot = root, operationId, confirm = true }, RuntimeEnvironment.Release);
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
     RuntimeEnvironment.Apply(start);
     if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase))

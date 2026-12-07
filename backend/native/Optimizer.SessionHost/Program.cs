@@ -42,7 +42,7 @@ try
             (directory, operationId) =>
             {
                 var path = Path.Combine(directory, "watch-request.json");
-                OperationFiles.Write(path, request with { OperationId = operationId });
+                OperationFiles.Write(path, request with { OperationId = operationId }, RuntimeEnvironment.Release);
                 var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
                 RuntimeEnvironment.Apply(start);
                 start.ArgumentList.Add("watch"); start.ArgumentList.Add(path);

@@ -134,16 +134,7 @@ internal static class NativeFiles
 
     public static string OwnImageFolder()
     {
-        var image = Environment.ProcessPath ?? throw new InvalidOperationException("This program could not find its own file.");
-        if (string.Equals(Path.GetFileNameWithoutExtension(image), "dotnet", StringComparison.OrdinalIgnoreCase)) image = typeof(NativeFiles).Assembly.Location;
-        else
-        {
-            var buffer = new StringBuilder(32768);
-            var size = (uint)buffer.Capacity;
-            if (!QueryFullProcessImageName(GetCurrentProcess(), 0, buffer, ref size)) throw new Win32Exception(Marshal.GetLastWin32Error());
-            image = buffer.ToString();
-        }
-        using var handle = OpenTarget(image);
+        using var handle = OpenTarget(typeof(NativeFiles).Assembly.Location);
         return Path.GetDirectoryName(Normalize(FinalPath(handle) ?? throw new IOException("This program could not name its own file.")))!;
     }
 
@@ -449,10 +440,6 @@ internal static class NativeFiles
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, IntPtr buffer, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out FileIdInformation information, uint size);
-    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint size);
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
