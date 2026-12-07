@@ -107,13 +107,14 @@ public static class TimerStartupControl
                     if (receipt.Owner.Machine != Environment.MachineName || receipt.Owner.UserSid != sid || receipt.TaskName != name || receipt.Phase != "created" || !Digest(receipt.ScriptHash) ||
                         !string.Equals(Fingerprint(found), receipt.DefinitionHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer task or its receipt does not match its Windows owner.");
                     var bytes = File.ReadAllBytes(scriptPath);
-                    if (!string.Equals(OperationFiles.Hash(bytes), receipt.ScriptHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer startup script differs from its receipt.");
                     var arguments = (string)((dynamic)found).Definition.Actions.Item(1).Arguments;
                     if (!arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !arguments.EndsWith("\"", StringComparison.Ordinal) || !string.Equals(arguments[prefix.Length..^1], scriptPath, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer action does not start its startup script.");
                     var script = new UTF8Encoding(false).GetBytes(StartupScript(assembly, launcher, bundled, Path.GetDirectoryName(arguments[prefix.Length..^1])!));
-                    if (bytes.AsSpan().SequenceEqual(script)) { messages.Add("current: timer startup " + name); continue; }
+                    var written = bytes.AsSpan().SequenceEqual(script);
+                    if (!written && !string.Equals(OperationFiles.Hash(bytes), receipt.ScriptHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer startup script differs from its receipt.");
+                    if (written && string.Equals(OperationFiles.Hash(script), receipt.ScriptHash, StringComparison.OrdinalIgnoreCase)) { messages.Add("current: timer startup " + name); continue; }
                     if (rootLease.Moved || operationLease.Moved) throw new IOException("The timer recovery folder moved while its ownership was checked.");
-                    File.WriteAllBytes(scriptPath, script);
+                    if (!written) OperationFiles.WriteBytes(scriptPath, script);
                     OperationFiles.Write(receiptPath, receipt with { ScriptHash = OperationFiles.Hash(script) });
                     messages.Add("refreshed: timer startup " + name);
                 }

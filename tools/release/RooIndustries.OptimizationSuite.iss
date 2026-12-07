@@ -81,7 +81,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\app\{#AppExe}"; WorkingDir: "
 
 [Run]
 Filename: "{sys}\notepad.exe"; Parameters: """{app}\README-BETA.txt"""; Description: "Read the beta tester guide"; Flags: postinstall skipifsilent runasoriginaluser nowait
-Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinstall skipifsilent nowait unchecked runascurrentuser
+Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinstall skipifsilent nowait unchecked runascurrentuser; Check: PayloadReady
 
 [UninstallDelete]
 Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
@@ -691,6 +691,11 @@ begin
         Log('Could not open interactive recovery setup: ' + IntToStr(Code));
     end;
   end;
+end;
+
+function PayloadReady: Boolean;
+begin
+  Result := PayloadInstalled;
 end;
 
 function IsProductTask(const Name: String): Boolean;
