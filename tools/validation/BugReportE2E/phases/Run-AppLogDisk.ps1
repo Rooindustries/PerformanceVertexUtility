@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop'
 $binding=Enter-RooIndustriesPhase $Source $FixtureRoot $BuildOut $OutRoot
 $leafCreated=$false
 $leaf=Join-Path $script:Harness.Root ('pvu70-applog-'+$binding.uiNonce)
+$failure=$null
 try{
  $null=New-HarnessDirectory $leaf 'roo70-applog-owned-root' 'frame'
  $leafCreated=$true
@@ -43,8 +44,9 @@ try{
  $null=Register-RooIndustriesTree $leaf 'roo70-applog-file'
  $null=Copy-HarnessFile $receipt.path (Join-Path $OutRoot 'app.log') 'roo70-private-applog-evidence' 'frame'
  $null=New-HarnessText (Join-Path $OutRoot 'applog-private-receipt.json') $lines[0] 'roo70-private-environment-evidence' 'frame'
- Write-HarnessResult $OutRoot 'applog-proof.json' @{readerAdverse=$native.readerAdverse;sourceCommit=$script:RooIndustriesCommit;sourceManifestSha256=(ConvertTo-RooIndustriesSha256 $script:Harness.Manifest);binaryFiles=$build.files;uiNonce=$binding.uiNonce;invocationNonce=$binding.invocationNonce;caseCount=9;passCount=9;fileSha256=(ConvertTo-RooIndustriesSha256 $receipt.fileSha256);nativeExit=$native.exit;native=$true;productionStartupProved=$false;privateReceipt='applog-private-receipt.json'}|Out-Null
-}finally{
- if($leafCreated -and (Test-HarnessPath $leaf)){$null=Register-RooIndustriesTree $leaf 'roo70-applog-retained-output'}
- $null=Assert-RooIndustriesSource $Source;Assert-HarnessHostLease
-}
+}catch{$failure=$_}
+Invoke-HarnessFinish $failure @(
+ {if($leafCreated -and (Test-HarnessPath $leaf)){$null=Register-RooIndustriesTree $leaf 'roo70-applog-retained-output'}},
+ {$null=Assert-RooIndustriesSource $Source},
+ {Assert-HarnessHostLease},
+ {param($f) if(-not$f){Write-HarnessResult $OutRoot 'applog-proof.json' @{readerAdverse=$native.readerAdverse;sourceCommit=$script:RooIndustriesCommit;sourceManifestSha256=(ConvertTo-RooIndustriesSha256 $script:Harness.Manifest);binaryFiles=$build.files;uiNonce=$binding.uiNonce;invocationNonce=$binding.invocationNonce;caseCount=9;passCount=9;fileSha256=(ConvertTo-RooIndustriesSha256 $receipt.fileSha256);nativeExit=$native.exit;native=$true;productionStartupProved=$false;privateReceipt='applog-private-receipt.json'}|Out-Null}})
