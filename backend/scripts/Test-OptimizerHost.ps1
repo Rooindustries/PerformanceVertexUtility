@@ -192,6 +192,10 @@ if($Scenario -eq 'RequestFiles'){
                 if($route.name -like 'cleanup*'){continue}
                 $request.outputPath=Join-Path $caseRoot ('fresh-'+$route.name+'.json')
                 $fresh=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
+                if($route.name -eq 'restore-point-preview' -and $null -eq (Get-CimClass -Namespace root/default -ClassName SystemRestore -ErrorAction SilentlyContinue)){
+                    Assert ($fresh.exit -ne 0 -and $fresh.status -eq 'failed' -and $fresh.message -ceq "Restore points aren't available on this edition of Windows." -and -not(Test-Path -LiteralPath $request.outputPath)) ('A release helper says restore points are not available on a Windows edition without System Restore '+$fresh.message)
+                    continue
+                }
                 Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and (Test-Path -LiteralPath $request.outputPath)) ('A release helper writes '+$route.name+' to a fresh path '+$fresh.message)
                 $denied=[IO.Directory]::CreateDirectory((Join-Path $caseRoot ('denied-'+$route.name))).FullName
                 $acl=Get-Acl -LiteralPath $denied
