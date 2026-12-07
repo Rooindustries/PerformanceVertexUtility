@@ -98,6 +98,7 @@ function Get-HostHooks([string]$Directory){
 }
 if($Scenario -eq 'RequestFiles'){
     $caseRoot=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-request-files-'+[Guid]::NewGuid().ToString('N'))
+    $dottedInstall='\\?\'+$caseRoot+'\inst.'
     $stdinOnly='Requests must be passed on standard input.'
     $failed=[Collections.Generic.List[string]]::new()
     function Assert([bool]$Condition,[string]$Message){if($Condition){Write-Output ('PASS '+$Message)}else{$failed.Add($Message);Write-Output ('FAIL '+$Message)}}
@@ -158,6 +159,14 @@ if($Scenario -eq 'RequestFiles'){
             $refused=Get-Status $HostDll $Another
             Assert ($refused.exit -ne 0 -and $refused.message -ceq $otherRoot) ('An installed helper refuses another folder '+$Name+': '+$refused.text)
         }
+        $alias=Join-Path $caseRoot 'alias'
+        [IO.Directory]::CreateDirectory((Join-Path $alias 'backend\bin'))|Out-Null
+        New-Item -ItemType Junction -Path (Join-Path $alias 'backend\bin\optimizer') -Target $releaseHost|Out-Null
+        Assert-Spelling 'when it is started through a junction above its own file' (Join-Path $alias 'backend\bin\optimizer\Optimizer.Host.dll') $install $alias
+        Copy-Item -LiteralPath $install -Destination (Join-Path $caseRoot 'dotted-stage') -Recurse
+        [IO.Directory]::Move('\\?\'+(Join-Path $caseRoot 'dotted-stage'),$dottedInstall)
+        [IO.Directory]::CreateDirectory((Join-Path $caseRoot 'inst'))|Out-Null
+        Assert-Spelling 'when its own folder name ends in a period' ($dottedInstall+'\backend\bin\optimizer\Optimizer.Host.dll') $dottedInstall ('\\?\'+(Join-Path $caseRoot 'inst'))
         function Get-FreeDrive{return ([string]@([char[]]'PQRSTUVWXYZ'|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[0])+':'}
         function New-Drive([string]$Target){
             $drive=Get-FreeDrive
@@ -188,7 +197,12 @@ if($Scenario -eq 'RequestFiles'){
         else {Write-Output 'SKIP This account cannot substitute a drive, so the substituted drive spelling is not checked'}
         $ownShare=New-Share $install
         $otherShare=New-Share $other
-        if($ownShare -and $otherShare){Assert-Spelling 'through a share on this computer' $dll $ownShare $otherShare}
+        if($ownShare -and $otherShare){
+            foreach($share in @(@{name='its own folder';path=$ownShare},@{name='another folder';path=$otherShare})){
+                $shared=Get-Status $dll $share.path
+                Assert ($shared.exit -ne 0 -and $shared.message -ceq $otherRoot) ('An installed helper refuses '+$share.name+' through a share on this computer: '+$shared.text)
+            }
+        }
         else {Write-Output 'SKIP This account cannot share a folder, so the local share spelling is not checked'}
         $volumeRoot=[IO.Path]::GetPathRoot($install)
         $volume=@(& mountvol.exe $volumeRoot /L|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '\\?\Volume{*}\'})[0]
@@ -331,6 +345,7 @@ if($Scenario -eq 'RequestFiles'){
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         $stuck=@($undo|Where-Object {try {-not(& $_)} catch {$true}})
         if($stuck.Count -gt 0){throw ('A drive, share, mount or disk the request file scenario made could not be undone, so its folder is left in place: '+$caseRoot)}
+        if([IO.Directory]::Exists($dottedInstall)){[IO.Directory]::Delete($dottedInstall,$true)}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
     }
     Assert (-not(Test-Path -LiteralPath $caseRoot)) 'The request file scenario removes its folder'
