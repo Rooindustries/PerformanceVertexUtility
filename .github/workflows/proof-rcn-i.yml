@@ -11,12 +11,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: 'diag branch', prep: '', times: 2}
-          - {label: 'diag main', prep: 'd171468c4=backend', times: 1}
-          - {label: 'diag branch with main session script', prep: 'd171468c4=backend/scripts/Start-GameTuneSession.ps1', times: 1}
-          - {label: 'diag branch with main preview script', prep: 'd171468c4=backend/scripts/Preview-ProcessProfile.ps1', times: 1}
+          - {label: 'diag shard branch 1', prep: '', times: 1, shard: 'true', scenario: ''}
+          - {label: 'diag shard branch 2', prep: '', times: 1, shard: 'true', scenario: ''}
+          - {label: 'diag prefix branch', prep: '', times: 3, shard: 'false', scenario: 'CaseOnlyRuleCopy,ClaimsApplyOnceUndoKeepsOtherValue,ClaimsApplyOnceUndoOwnRace,ClaimsBackgroundLimitsFirst,ClaimsBackgroundUndoOnlyRecorded,ClaimsDamagedBackupFile,ClaimsDamagedRuleFile,ClaimsGameBackupFirst'}
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: powershell
@@ -24,10 +23,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
       - name: Protect the app data folder as the app does on first start
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - name: Run
-        run: .\.proof\diag.ps1 -Prep '${{ matrix.prep }}' -Times ${{ matrix.times }}
+        run: .\.proof\diag.ps1 -Prep '${{ matrix.prep }}' -Times ${{ matrix.times }} -Scenario '${{ matrix.scenario }}' -Shard:$${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ strategy.job-index }}
+          path: artifacts/validation/
