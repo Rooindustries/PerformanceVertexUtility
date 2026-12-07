@@ -206,7 +206,7 @@ if($Scenario -eq 'RequestFiles'){
         $diskFolder=Join-Path $caseRoot 'volume'
         $diskScript=Join-Path $caseRoot 'diskpart.txt'
         [IO.Directory]::CreateDirectory($diskFolder)|Out-Null
-        [IO.File]::WriteAllLines($diskScript,[string[]]@('create vdisk file="'+$disk+'" maximum=64 type=expandable','select vdisk file="'+$disk+'"','attach vdisk','create partition primary','format fs=ntfs quick label=RooFixture','remove all noerr','assign mount="'+$diskFolder+'"'))
+        [IO.File]::WriteAllLines($diskScript,[string[]]@('create vdisk file="'+$disk+'" maximum=64 type=expandable','select vdisk file="'+$disk+'"','attach vdisk','create partition primary','format fs=ntfs quick label=HostFixture','remove all noerr','assign mount="'+$diskFolder+'"'))
         & diskpart.exe /s $diskScript|Out-Null
         if(Test-Path -LiteralPath $disk){$undo.Insert(0,{Dismount-DiskImage -ImagePath $disk -ErrorAction Stop|Out-Null;-not(Get-DiskImage -ImagePath $disk).Attached}.GetNewClosure())}
         $diskVolume=@(& mountvol.exe ($diskFolder+'\') /L|ForEach-Object {$_.Trim()}|Where-Object {$_ -like '\\?\Volume{*}\'})[0]
