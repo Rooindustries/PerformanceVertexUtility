@@ -115,21 +115,6 @@ try {
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
     $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' (Get-RooIndustriesPropertyValue $session 'sessionId' ''))
-    $sessionFiles = @($resolvedBackupPath)
-    if ([string]::IsNullOrWhiteSpace($StateRoot)) {
-        $recordPath = $resolvedSessionPath
-        $record = $session
-        if (-not $recordPath -and -not [string]::IsNullOrWhiteSpace($SessionPath)) {
-            try {
-                $recordPath = Get-RooIndustriesProcessPolicySessionFileFromPath $SessionPath
-                $record = Read-RooIndustriesJsonFile $recordPath
-            } catch { }
-        }
-        $recordStartedAt = Get-RooIndustriesPropertyValue $record 'startedAtUtc' $null
-        if ($sessionIdValue -and [string](Get-RooIndustriesPropertyValue $record 'sessionId' '') -eq $sessionIdValue -and [string]$recordStartedAt -and $recordStartedAt -eq (Get-RooIndustriesPropertyValue $backup 'createdAtUtc' $null)) {
-            $sessionFiles = @($recordPath, $resolvedBackupPath)
-        }
-    }
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' (Get-RooIndustriesPropertyValue $session 'profileId' ''))
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
@@ -147,7 +132,6 @@ try {
     $skipped = New-Object System.Collections.Generic.List[object]
     $restored = New-Object System.Collections.Generic.List[object]
     $auditRows = New-Object System.Collections.Generic.List[object]
-    $auditStateRoot = Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot $StateRoot $sessionIdValue $sessionFiles
     if ($ConfirmApply) {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
@@ -240,13 +224,40 @@ try {
     if (-not $ConfirmApply) {
         $warnings.Add((New-RooIndustriesIssue 'PROCESS_POLICY_RESTORE_PREVIEW_ONLY' 'Persistent policy restore preview did not change any process because -ConfirmApply was omitted.' 'info' 'performance.policy' $resolvedBackupPath $false 'Rerun with -ConfirmApply only after reviewing the restore preview.' $null)) | Out-Null
     }
+    $auditPath = $null
+    if ($auditRows.Count -gt 0) {
+        $startBackupPath = $resolvedBackupPath
+        $sessionFiles = @($resolvedBackupPath)
+        if ([string]::IsNullOrWhiteSpace($StateRoot)) {
+            $recordPath = $resolvedSessionPath
+            $record = $session
+            if (-not $recordPath -and -not [string]::IsNullOrWhiteSpace($SessionPath)) {
+                try {
+                    $recordPath = Get-RooIndustriesProcessPolicySessionFileFromPath $SessionPath
+                    $record = Read-RooIndustriesJsonFile $recordPath
+                } catch { }
+            }
+            $recordStartedAt = Get-RooIndustriesPropertyValue $record 'startedAtUtc' $null
+            if ($sessionIdValue -and [string](Get-RooIndustriesPropertyValue $record 'sessionId' '') -eq $sessionIdValue -and [string]$recordStartedAt -and $recordStartedAt -eq (Get-RooIndustriesPropertyValue $backup 'createdAtUtc' $null)) {
+                $sessionFiles = @($recordPath, $resolvedBackupPath)
+                $recordBackupPath = [string](Get-RooIndustriesPropertyValue $record 'backupManifestPath' '')
+                if ($recordBackupPath) { $startBackupPath = $recordBackupPath }
+            }
+        }
+        $auditStateRoot = Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot $StateRoot $sessionIdValue $startBackupPath $sessionFiles
+        if ($auditStateRoot) {
+            try { $auditPath = Add-RooIndustriesProcessPolicyAuditRows -StateRoot $auditStateRoot -Rows @($auditRows.ToArray()) } catch { }
+        }
+        if (-not $auditPath) {
+            $warnings.Add((New-RooIndustriesIssue 'PROCESS_POLICY_RESTORE_AUDIT_NOT_WRITTEN' 'The restore stands, but its audit rows were not written because no audit file could be opened for append.' 'warning' 'performance.policy' $resolvedBackupPath $false 'Check that the process policy audit folder is writable.' $null)) | Out-Null
+        }
+    }
     $summary = if ($ConfirmApply) {
         "Persistent policy restore completed with $($restored.Count) restored item(s) and $($skipped.Count) skipped item(s)."
     } else {
         'Persistent policy restore preview completed. No process changes were applied.'
     }
     $backupMetadata = New-RooIndustriesProcessPolicyBackupMetadata $backup $resolvedBackupPath
-    $auditPath = Add-RooIndustriesProcessPolicyAuditRows -StateRoot $auditStateRoot -Rows @($auditRows.ToArray())
     $result = [pscustomobject]@{
         resultId = "process-policy-restore-$(Get-RooIndustriesFileStamp)"
         status = if ($status -eq 'completed' -and $ConfirmApply) { 'rolledBack' } elseif ($status -eq 'preview') { 'preview' } else { $status }

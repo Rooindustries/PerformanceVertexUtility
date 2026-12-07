@@ -21,53 +21,90 @@ function Get-RooIndustriesProcessPolicyTempStateRoot {
     return [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) 'roo-industries-optimization-suite\process-policy-runtime'))
 }
 
+function Test-RooIndustriesProcessPolicyNetworkPath {
+    param([string]$Path)
+    $root = [System.IO.Path]::GetPathRoot($Path)
+    if ($root.StartsWith('\\')) { return $true }
+    return (New-Object System.IO.DriveInfo $root).DriveType -eq 'Network'
+}
+
+function Open-RooIndustriesProcessPolicyAuditForAppend {
+    param([string]$StateRoot)
+    $path = Get-RooIndustriesProcessPolicyAuditPath $StateRoot
+    Ensure-RooIndustriesDirectory (Split-Path $path -Parent)
+    [System.IO.File]::Open($path, 'Append', 'Write', 'ReadWrite').Dispose()
+}
+
 function Resolve-RooIndustriesProcessPolicyRestoreAuditStateRoot {
     param(
         [string]$StateRoot,
         [string]$SessionId,
+        [string]$StartBackupPath,
         [string[]]$SessionFiles
     )
-    $chosen = $StateRoot
-    $roots = New-Object System.Collections.Generic.List[string]
-    if (-not [string]::IsNullOrWhiteSpace($StateRoot)) {
-        $roots.Add($StateRoot) | Out-Null
-    } else {
-        foreach ($file in @($SessionFiles)) {
-            try {
-                $sessions = Split-Path (Split-Path $file -Parent) -Parent
-                if ((Split-Path $sessions -Leaf) -eq $script:RooIndustriesProcessPolicyStateFolderName) {
-                    $roots.Add((Split-Path $sessions -Parent)) | Out-Null
-                }
-            } catch { }
-        }
+    if (-not [string]::IsNullOrWhiteSpace($StateRoot)) { return $StateRoot }
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $failed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $rule = New-Object System.Collections.Generic.List[string]
+    $local = New-Object System.Collections.Generic.List[string]
+    $remote = New-Object System.Collections.Generic.List[string]
+    $sessionRoots = foreach ($file in @($SessionFiles)) {
+        try {
+            $sessions = Split-Path (Split-Path $file -Parent) -Parent
+            if ((Split-Path $sessions -Leaf) -eq $script:RooIndustriesProcessPolicyStateFolderName) { Split-Path $sessions -Parent }
+        } catch { }
     }
     foreach ($lookup in @({ Resolve-RooIndustriesProcessPolicyRuntimeStateRoot '' }, { Get-RooIndustriesProcessPolicyTempStateRoot })) {
-        try {
-            $root = & $lookup
-            $roots.Add($root) | Out-Null
-            if ([string]::IsNullOrWhiteSpace($chosen)) { $chosen = $root }
-        } catch { }
+        try { $rule.Add((& $lookup)) | Out-Null } catch { }
     }
-    if ([string]::IsNullOrWhiteSpace($SessionId)) { return $chosen }
-    foreach ($root in @($roots.ToArray())) {
-        try {
-            $path = Get-RooIndustriesProcessPolicyAuditPath $root
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
-            $stream = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+    foreach ($root in @($sessionRoots) + @($rule.ToArray())) {
+        if ([string]::IsNullOrWhiteSpace($root) -or -not $seen.Add($root)) { continue }
+        $isRemote = try { Test-RooIndustriesProcessPolicyNetworkPath $root } catch { $true }
+        if ($isRemote) { $remote.Add($root) | Out-Null } else { $local.Add($root) | Out-Null }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SessionId) -and -not [string]::IsNullOrWhiteSpace($StartBackupPath)) {
+        foreach ($root in @($local.ToArray()) + @($remote.ToArray())) {
             try {
-                $stream.Position = [Math]::Max([long]0, $stream.Length - $script:RooIndustriesProcessPolicyAuditScanBytes)
-                $lines = (New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)).ReadToEnd() -split "`n"
-            } finally {
-                $stream.Dispose()
+                $path = Get-RooIndustriesProcessPolicyAuditPath $root
+                if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+                $stream = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+                try {
+                    $count = [int][Math]::Min($stream.Length, $script:RooIndustriesProcessPolicyAuditScanBytes)
+                    $stream.Position = $stream.Length - $count
+                    $buffer = New-Object byte[] $count
+                    $read = 0
+                    while ($read -lt $count) {
+                        $chunk = $stream.Read($buffer, $read, $count - $read)
+                        if ($chunk -le 0) { break }
+                        $read += $chunk
+                    }
+                } finally {
+                    $stream.Dispose()
+                }
+                $lines = [System.Text.Encoding]::UTF8.GetString($buffer, 0, $read) -split "`n"
+                for ($index = $lines.Count - 1; $index -ge 0; $index--) {
+                    if (-not $lines[$index].Contains($SessionId)) { continue }
+                    $row = try { $lines[$index] | ConvertFrom-Json } catch { $null }
+                    if ([string](Get-RooIndustriesPropertyValue $row 'sessionId' '') -eq $SessionId -and [string](Get-RooIndustriesPropertyValue $row 'action' '') -eq 'sessionApply' -and [string](Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $row 'restore' $null) 'path' '') -eq $StartBackupPath) {
+                        Open-RooIndustriesProcessPolicyAuditForAppend $root
+                        return $root
+                    }
+                }
+            } catch {
+                $failed.Add($root) | Out-Null
             }
-            for ($index = $lines.Count - 1; $index -ge 0; $index--) {
-                if (-not $lines[$index].Contains($SessionId)) { continue }
-                $row = try { $lines[$index] | ConvertFrom-Json } catch { $null }
-                if ([string](Get-RooIndustriesPropertyValue $row 'sessionId' '') -eq $SessionId -and [string](Get-RooIndustriesPropertyValue $row 'action' '') -eq 'sessionApply') { return $root }
-            }
-        } catch { }
+        }
     }
-    return $chosen
+    foreach ($root in @($rule.ToArray())) {
+        if ($failed.Contains($root)) { continue }
+        try {
+            Open-RooIndustriesProcessPolicyAuditForAppend $root
+            return $root
+        } catch {
+            $failed.Add($root) | Out-Null
+        }
+    }
+    return $null
 }
 
 function Get-RooIndustriesProcessPolicyAuditPath {
