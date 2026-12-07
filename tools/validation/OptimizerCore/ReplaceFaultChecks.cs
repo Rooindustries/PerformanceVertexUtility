@@ -32,6 +32,13 @@ static class ReplaceFaultChecks
             check(lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(stranger).SequenceEqual(strangerBytes),
                 "A file that only shares the temporary-name prefix is never taken as the missing file and stays where it is: " + lost?.Message);
             File.Delete(stranger);
+            var report = OperationFiles.TemporaryPath(path, OperationFiles.ReportTemporary);
+            var reportBytes = Aged(report, JsonSerializer.Serialize(new Snapshot(7, "report"), OperationFiles.Json), 30);
+            lost = null;
+            try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
+            check(lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(report).SequenceEqual(reportBytes),
+                "A report an interrupted publication left under its temporary name is never taken as the missing operation file: " + lost?.Message);
+            File.Delete(report);
             var genuine = OperationFiles.TemporaryPath(path);
             Aged(genuine, JsonSerializer.Serialize(new Snapshot(6, "orphan"), OperationFiles.Json), 60);
             var unrelated = OperationFiles.TemporaryPath(path);
