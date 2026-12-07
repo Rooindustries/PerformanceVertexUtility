@@ -113,6 +113,9 @@ public static class OperationFiles
         using var file = new TemporaryFile(path, replace ? ".tmp" : ReportTemporary);
         file.Stream.Write(bytes);
         file.Stream.Flush(flushToDisk: true);
+#if GOVERNOR_TEST_HOOKS
+        if (!replace && int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPORT_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 30000));
+#endif
         file.Publish(replace);
     }
 

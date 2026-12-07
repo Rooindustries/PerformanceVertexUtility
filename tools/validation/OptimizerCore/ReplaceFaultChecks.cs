@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
@@ -32,13 +33,32 @@ static class ReplaceFaultChecks
             check(lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(stranger).SequenceEqual(strangerBytes),
                 "A file that only shares the temporary-name prefix is never taken as the missing file and stays where it is: " + lost?.Message);
             File.Delete(stranger);
-            var report = OperationFiles.TemporaryPath(path, OperationFiles.ReportTemporary);
-            var reportBytes = Aged(report, JsonSerializer.Serialize(new Snapshot(7, "report"), OperationFiles.Json), 30);
+#if GOVERNOR_TEST_HOOKS
+            var reportBytes = JsonSerializer.SerializeToUtf8Bytes(new Snapshot(7, "report"), OperationFiles.Json);
+            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No writer executable.")) { UseShellExecute = false };
+            start.ArgumentList.Add("--interrupted-report-child");
+            start.ArgumentList.Add(path);
+            start.Environment["ROO_INDUSTRIES_TEST_REPORT_PAUSE_MS"] = "30000";
+            string[] left = [];
+            var exitedFirst = false;
+            using (var child = Process.Start(start) ?? throw new InvalidOperationException("No writer started."))
+            {
+                try
+                {
+                    var deadline = DateTime.UtcNow.AddSeconds(60);
+                    while (!child.HasExited && DateTime.UtcNow < deadline &&
+                        !(left = Directory.GetFiles(root, OperationFiles.TemporaryPrefix(path) + "*")).Any(file => new FileInfo(file).Length == reportBytes.Length)) Thread.Sleep(20);
+                    exitedFirst = child.HasExited;
+                }
+                finally { if (!child.HasExited) child.Kill(); child.WaitForExit(); }
+            }
+            foreach (var file in left) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(-30));
             lost = null;
             try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
-            check(lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(report).SequenceEqual(reportBytes),
-                "A report an interrupted publication left under its temporary name is never taken as the missing operation file: " + lost?.Message);
-            File.Delete(report);
+            check(!exitedFirst && left.Length == 1 && lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(left[0]).SequenceEqual(reportBytes),
+                "A report whose writer was killed after its flush and before its rename is never taken as the missing operation file: " + lost?.Message);
+            foreach (var file in left) File.Delete(file);
+#endif
             var genuine = OperationFiles.TemporaryPath(path);
             Aged(genuine, JsonSerializer.Serialize(new Snapshot(6, "orphan"), OperationFiles.Json), 60);
             var unrelated = OperationFiles.TemporaryPath(path);
@@ -57,6 +77,10 @@ static class ReplaceFaultChecks
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The replace fault fixture removes its directory");
     }
+
+#if GOVERNOR_TEST_HOOKS
+    public static void ReportChild(string path) => OperationFiles.WriteReport(path, new Snapshot(7, "report"));
+#endif
 
     private static byte[] Aged(string path, string text, int seconds)
     {
