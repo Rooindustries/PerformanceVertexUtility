@@ -759,6 +759,15 @@ function Test-ScenarioRuleFileUnreadable {
     Assert (@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -ceq 'InvalidDataException' -and $_.failures[0].reason -ceq 'IncompleteRule'}).Count -eq 1) 'A rule that fails validation is logged with its reason'
     [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"controls"\s*:\s*\{','"controls":{"cpuSets":[1],'),[Text.UTF8Encoding]::new($false))
     Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.rules -eq 1 -and $_.failures[0].reason -ceq 'OpaqueCpuSets'}).Count -gt 0} 10 250)) 'A rule that fails validation for another reason at the same count is logged again'
+    $busy=Join-Path $script:policyRoot 'logs\write-busy.signal'
+    [IO.File]::Delete($busy)
+    $held=[IO.FileStream]::new((Join-Path $script:policyRoot 'logs\governor.log'),'Open','Read','None')
+    try {
+        [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"schemaVersion"\s*:\s*1','"schemaVersion":2'),[Text.UTF8Encoding]::new($false))
+        $blocked=Wait-Until {Test-Path -LiteralPath $busy} 10 50
+        Start-Sleep -Milliseconds 2500
+    } finally {$held.Dispose()}
+    Assert ($null -ne $blocked -and $null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.failures[0].reason -ceq 'IncompleteRule'}).Count -eq 2} 10 250)) 'A rule failure the governor could not write while its log was locked is written once the log is free'
     $rules=Join-Path $script:policyRoot 'rules'
     $script:deniedRules=$rules
     $script:cleanups.Add({Set-ScenarioListDenied $script:deniedRules $false})

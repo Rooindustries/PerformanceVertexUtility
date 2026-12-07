@@ -787,8 +787,7 @@ public sealed partial class ProcessPolicyHost
     private void LogRules(GovernorFailure? folder, (string Rule, GovernorFailure Failure)[] failed)
     {
         if (_rulesLogged is { } last && last.Folder == folder && last.Rules.SequenceEqual(failed)) return;
-        GovernorLog.Write(_store.Root, new GovernorRulesUnusable(folder, failed.Length, failed.Select(rule => rule.Failure).Distinct().ToArray()));
-        _rulesLogged = (folder, failed);
+        if (GovernorLog.Write(_store.Root, new GovernorRulesUnusable(folder, failed.Length, failed.Select(rule => rule.Failure).Distinct().ToArray()))) _rulesLogged = (folder, failed);
     }
 
     public PolicyHostState Tick()

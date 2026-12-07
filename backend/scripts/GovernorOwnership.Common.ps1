@@ -48,7 +48,7 @@ function Add-RooIndustriesGovernorFailure($Failures,[Exception]$Exception) {
 
 function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
     $root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
-    if(-not (Test-Path -LiteralPath $root)){return}
+    if(-not (Test-Path -LiteralPath $root)){return $false}
     $path=Join-Path $root 'logs\governor.log'
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while($true){
@@ -68,11 +68,11 @@ function Write-RooIndustriesGovernorOwnershipLog([string]$Kind,$Record) {
                 $bytes=[Text.UTF8Encoding]::new($false).GetBytes($lead+[DateTime]::UtcNow.ToString('o')+' '+$Kind+': '+($Record|ConvertTo-Json -Compress -Depth 4)+[Environment]::NewLine)
                 $stream.Write($bytes,0,$bytes.Length)
             } finally {$stream.Dispose()}
-            return
+            return $true
         } catch {
             $failure=$_.Exception
             while($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException){$failure=$failure.InnerException}
-            if($failure.HResult -notin @(0x80070020,0x80070021) -or $clock.ElapsedMilliseconds -ge 2000){return}
+            if($failure.HResult -notin @(0x80070020,0x80070021) -or $clock.ElapsedMilliseconds -ge 2000){return $false}
             Start-Sleep -Milliseconds 20
         }
     }
@@ -310,7 +310,6 @@ function Get-RooIndustriesGovernorOwnership {
         $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::UtcNow
         $sinceLog=([DateTime]::UtcNow-$script:RooIndustriesGovernorOwnershipLoggedAtUtc).TotalSeconds
         if($sinceLog -lt 0 -or $sinceLog -ge 60){
-            $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::UtcNow
             $record=[ordered]@{attempts=$attempts;elapsedMs=$clock.ElapsedMilliseconds}
             if($failure){$record.folder=ConvertTo-RooIndustriesGovernorFailure $folderError}
             if($hostFailure){$record.hostState=ConvertTo-RooIndustriesGovernorFailure $hostError}
@@ -318,13 +317,12 @@ function Get-RooIndustriesGovernorOwnership {
             $record.previewFailures=@($unknownFailures.Values)
             $record.ruleFiles=$unreadable
             $record.ruleFileFailures=@($unreadableFailures.Values)
-            Write-RooIndustriesGovernorOwnershipLog 'Could not read the saved rules' $record}
+            if(Write-RooIndustriesGovernorOwnershipLog 'Could not read the saved rules' $record){$script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::UtcNow}}
     }
     if($damaged -gt 0){
         $sinceDamaged=([DateTime]::UtcNow-$script:RooIndustriesGovernorDamagedLoggedAtUtc).TotalSeconds
         if($sinceDamaged -lt 0 -or $sinceDamaged -ge 60){
-            $script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow
-            Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})}
+            if(Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while checking which process settings the governor manages' ([ordered]@{rules=$damaged;failures=@($damagedFailures.Values)})){$script:RooIndustriesGovernorDamagedLoggedAtUtc=[DateTime]::UtcNow}}
     }
     if($failed){return $ownership}
     $script:RooIndustriesGovernorOwnership=$ownership

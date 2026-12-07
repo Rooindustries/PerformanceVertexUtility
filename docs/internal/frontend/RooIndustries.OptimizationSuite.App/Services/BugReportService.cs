@@ -312,77 +312,32 @@ public sealed partial class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var notes = new StringBuilder();
-        var logs = new (string Name, FileStream? Stream, string? Note)[2];
-        try
+        foreach (var log in RooIndustries.Optimizer.GovernorLog.Snapshot(governor, Math.Max(remaining, 0) + 1, at => OnGovernorStep(at)))
         {
-            var held = OpenGovernorLog(governor, RooIndustries.Optimizer.GovernorLog.Hold);
-            try
+            if (log.Bytes is null)
             {
-                for (var index = 0; index < logs.Length; index++)
-                {
-                    OnGovernorStep(index);
-                    logs[index] = index == 0 && held.Stream is null ? held : OpenGovernorLog(index == 0 ? governor : governor + ".1", Shared);
-                }
-                OnGovernorStep(logs.Length);
+                notes.Append(log.Name).Append(log.Found ? " could not be read.\n" : " was not found.\n");
+                continue;
             }
-            finally
-            {
-                held.Stream?.Dispose();
-            }
-            for (var index = 0; index < logs.Length; index++)
-            {
-                OnGovernorStep(logs.Length + 1 + index);
-                var (name, stream, failure) = logs[index];
-                if (stream is null)
-                {
-                    notes.Append(name).Append(failure);
-                    continue;
-                }
-                byte[] records;
-                try { records = ReadGovernorLog(stream, name, notes, remaining); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    notes.Append(name).Append(" could not be read.\n");
-                    continue;
-                }
-                if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
-            }
-            OnGovernorStep(2 * logs.Length + 1);
-        }
-        finally
-        {
-            foreach (var log in logs) log.Stream?.Dispose();
+            var records = ReadGovernorLog(log, notes, remaining);
+            if (records.Length > 0) AddBytes(zip, "governor/" + log.Name, records, ref remaining);
         }
         remaining += GovernorNotesRoom;
         var note = Encoding.UTF8.GetBytes(notes.ToString());
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
 
-    private static FileStream Shared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-
-    private static (string Name, FileStream? Stream, string? Note) OpenGovernorLog(string path, Func<string, FileStream> open)
+    private static byte[] ReadGovernorLog(RooIndustries.Optimizer.GovernorLogFile log, StringBuilder notes, long remaining)
     {
-        var name = Path.GetFileName(path);
-        try { return (name, open(path), null); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return (name, null, error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
-        }
-    }
-
-    private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
-    {
-        var length = stream.Length;
-        var cut = length > remaining;
-        if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+        var bytes = log.Bytes!;
+        var cut = log.Length > remaining;
+        if (cut) notes.Append(log.Name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
         if (remaining <= 0) return [];
-        var bytes = new byte[cut ? remaining + 1 : length];
-        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
-        var read = stream.ReadAtLeast(bytes, bytes.Length, false);
-        var newline = cut ? Array.IndexOf(bytes, (byte)'\n', 0, read) : -1;
-        var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, read - newline - 1);
+        var start = cut ? bytes.Length - (int)remaining - 1 : 0;
+        var newline = cut ? Array.IndexOf(bytes, (byte)'\n', start) : -1;
+        var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, bytes.Length - newline - 1);
         var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
-        if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+        if (leftOut > 0) notes.Append(log.Name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
         return Encoding.UTF8.GetBytes(records);
     }
 
