@@ -1,0 +1,73 @@
+name: proof-gph
+on:
+  push:
+    branches: [servi/proof-gph-c]
+permissions:
+  contents: read
+jobs:
+  arm:
+    name: ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [head, late, fault-secondnowait]
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Apply the arm
+        shell: powershell
+        run: |
+          python proof\fault.py '${{ matrix.arm }}'
+          if ($LASTEXITCODE) { exit 1 }
+          git log -1 --format='head %H'
+          git status --short
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Scenarios
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force artifacts\validation | Out-Null
+          $arm = '${{ matrix.arm }}'
+          $pinned = 'PinnedHashCache'; $read = 'RuleRestoredDuringRead'; $edit = 'SameSizeRuleEdit'; $gate = 'ClaimsGateOnlyForEnabling'; $unread = 'PinnedUnreadable'; $reuse = 'PidReuse'; $lock = 'SaveWaitsForRulesLock'
+          $plan = @{
+            'head' = @($lock) * 5 + @($pinned) * 3 + @($reuse)
+            'late' = @($lock) * 3 + @($pinned) * 2 + @($reuse)
+            'fault-secondnowait' = @($lock) * 2 }
+          $gov = $plan[$arm] -join ','
+          cmd /d /c "powershell -NoProfile -ExecutionPolicy Bypass -File backend\scripts\Test-GovernorScenarios.ps1 -Scenario $gov -ContinueAfterFailure -EvidencePath $PWD\artifacts\validation\evidence.json > artifacts\validation\suite.log 2>&1"
+          $code = $LASTEXITCODE
+          $log = Get-Content artifacts\validation\suite.log
+          $log | Where-Object { $_ -match '^(FAIL|RESULT|SUMMARY) |MEASURE (saveWaitsForRulesLock|pinnedApplyingChecks|pinnedHashCounts|pinnedUnreadable|whileGateHeld|enableWaited|reusedIdApplyingCheck|sameSizeEdit)' } | ForEach-Object { "LOG $_" }
+          "RESULT suite exit $code"
+          $c = @{ read = 'A pinned 1.5 GB executable is read once'; late = 'Later starts get their rule in the check that first sees them'; reuse = 'The new app gets its rules in the first check that sees it'
+                  denied = 'A denied open is not counted'; third = 'A third version was saved while the governor was still paused'; edit = 'The edit finished while the governor was still inside that check'
+                  wait = 'The second save waited for the first one to release the lock'; completes = 'A second save that arrives while the first holds the rules lock completes'
+                  held = 'finish while the governor gate is still held'; enable = 'Turning a rule on still waits for the gate' }
+          $want = @{ 'head' = @(); 'late' = @(); 'fault-secondnowait' = @($c.wait) }[$arm]
+          $deny = @{ 'fault-secondnowait' = @($c.completes) }[$arm]
+          if (-not $deny) { $deny = @() }
+          $fails = @($log | Where-Object { $_.StartsWith('FAIL ') })
+          $missing = @($want | Where-Object { $w = $_; @($fails | Where-Object { $_.Contains($w) }).Count -eq 0 })
+          $wrong = @($deny | Where-Object { $d = $_; @($fails | Where-Object { $_.Contains($d) }).Count -gt 0 })
+          "RESULT expected red: $($want -join ' | '), missing: $($missing.Count), must stay green but red: $($wrong.Count), FAIL lines: $($fails.Count)"
+          $fails | ForEach-Object { "FAILLINE $_" }
+          if ($arm -in 'head', 'late') { if ($code -or $fails.Count) { exit 1 } else { exit 0 } }
+          if ($code -and -not $missing.Count -and -not $wrong.Count) { exit 0 }
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.arm }}
+          path: artifacts/validation/
+          if-no-files-found: ignore
