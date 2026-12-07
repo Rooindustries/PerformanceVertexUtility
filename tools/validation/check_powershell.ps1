@@ -250,27 +250,111 @@ function Get-DrainRecordFailures([string]$Root) {
     $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $tour), [ref]$tokens, [ref]$parseErrors)
     $try = $tree.Find({ param($node) $node -is [System.Management.Automation.Language.TryStatementAst] -and $node.Finally -and $null -ne $node.Finally.Find({ param($inner) $inner -is [System.Management.Automation.Language.CommandAst] -and $inner.GetCommandName() -eq 'Receive-ProcessTrace' }, $true) }, $true)
     if ($null -eq $try) { return "${tour}:1: DrainRecord: the tour's cleanup no longer drains the process trace." }
+    $early = $try.Body.Find({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Write-HarnessResult' -and @($node.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $_.Value -eq 'receipt.json' }).Count }, $true)
+    if ($early) { '{0}:{1}: DrainRecord: the tour writes receipt.json before its cleanup drains the process trace.' -f $tour, $early.Extent.StartLineNumber }
     $shell = [powershell]::Create()
     try {
         $null = $shell.AddScript(@'
-function Receive-ProcessTrace { throw 'drain failed' }
+function Receive-ProcessTrace { if ($script:Mode -eq 'drain') { throw 'drain failed' } }
 function Get-HarnessEntries { @() }
 function Test-OwnedDescendant { $true }
-function Write-HarnessResult($Directory, $Name, $Value) { $script:Written.Add($Name) }
+function Write-HarnessResult($Directory, $Name, $Value) { if ($script:Mode -eq 'receipt' -and $Name -eq 'receipt.json') { throw 'receipt failed' }; $script:Written.Add($Name) }
 function Complete-HarnessInvocation([string]$Status, [switch]$Cleanup) { $script:Completed = $Status; $Status }
+foreach ($mode in 'drain', 'receipt', 'clean') {
+$script:Mode = $mode
 $script:Written = [Collections.Generic.List[string]]::new()
 $script:Completed = $null
 $status = 'pass'
 $receipt = @{ status = 'pass' }
 $thrown = $null
 '@ + "`ntry { . " + $try.Finally.Extent.Text + " } catch { `$thrown = `$_.Exception.Message }`n" + @'
-[pscustomobject]@{ completed = $script:Completed; written = @($script:Written) -join ','; thrown = $thrown }
+[pscustomobject]@{ mode = $script:Mode; completed = $script:Completed; written = @($script:Written) -join ','; thrown = [string]$thrown }
+}
 '@)
         $observed = @($shell.Invoke())
+        foreach ($problem in $shell.Streams.Error) { "${tour}:1: DrainRecord: the tour cleanup check failed to run: $problem" }
     } finally {
         $shell.Dispose()
     }
-    if ($observed.Count -ne 1 -or $observed[0].completed -ne 'fail' -or $observed[0].written -ne 'failure.json' -or $observed[0].thrown -ne 'drain failed') { '{0}:{1}: DrainRecord: when the drain fails after a passing tour, cleanup must record the invocation as fail, write only failure.json and rethrow the drain error; it recorded {2}, wrote {3} and threw {4}.' -f $tour, $try.Finally.Extent.StartLineNumber, $observed[0].completed, $observed[0].written, $observed[0].thrown }
+    $expected = [ordered]@{ 'drain' = @('fail', 'failure.json', 'drain failed'); 'receipt' = @('fail', 'failure.json', 'receipt failed'); 'clean' = @('pass', 'receipt.json', '') }
+    foreach ($mode in $expected.Keys) {
+        $row = @($observed | Where-Object { $_.mode -eq $mode })
+        if ($row.Count -ne 1 -or $row[0].completed -ne $expected[$mode][0] -or $row[0].written -ne $expected[$mode][1] -or $row[0].thrown -ne $expected[$mode][2]) { '{0}:{1}: DrainRecord: in the {2} case cleanup must record the invocation as {3}, write only {4} and throw "{5}"; it recorded {6}, wrote {7} and threw "{8}".' -f $tour, $try.Finally.Extent.StartLineNumber, $mode, $expected[$mode][0], $expected[$mode][1], $expected[$mode][2], $row.completed, $row.written, $row.thrown }
+    }
+}
+
+function Get-RefusalDrainFailures([string]$Root) {
+    $checks = 'tools/validation/Update/Invoke-HarnessChecks.ps1'
+    $common = 'tools/validation/Update/Harness.Common.ps1'
+    $tokens = $null
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $checks), [ref]$tokens, [ref]$parseErrors)
+    $shared = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
+    $functions = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and @('Passed', 'Rejected') -contains $node.Name }, $true)) + @($shared.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Register-HarnessWindow' }, $true))
+    if ($functions.Count -ne 3) { return "${checks}:1: RefusalDrain: Passed, Rejected and Register-HarnessWindow must each be defined once." }
+    $sites = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Rejected' -and $node.CommandElements.Count -gt 2 -and $null -ne $node.CommandElements[2].Find({ param($inner) $inner -is [System.Management.Automation.Language.CommandAst] -and @('Test-OwnedDescendant', 'Register-HarnessWindow') -contains $inner.GetCommandName() }, $true) }, $true))
+    if (-not $sites.Count) { return "${checks}:1: RefusalDrain: no Rejected row checks a process chain or a window owner any more." }
+    $shell = [powershell]::Create()
+    try {
+        $null = $shell.AddScript("param(`$Sites, `$Lines)`n" + (($functions | ForEach-Object { $_.Extent.Text }) -join "`n") + "`n" + @'
+function Test-OwnedDescendant([int]$ProcessId, [switch]$PassThru) { if ($script:Mode -eq 'drain') { throw 'drain failed' }; $false }
+$rows = [Collections.Generic.List[object]]::new()
+$older = @{ Identity = @{ pid = 1 }; process = @{ HasExited = $false } }
+$windowOwner = $older
+$window = @{ Current = @{ ProcessId = 1 } }
+for ($index = 0; $index -lt $Sites.Count; $index++) {
+    foreach ($mode in 'drain', 'refuse') {
+        $script:Mode = $mode
+        $rows.Clear()
+        $thrown = $null
+        try { . ([scriptblock]::Create($Sites[$index])) } catch { $thrown = $_.Exception.Message }
+        [pscustomobject]@{ line = $Lines[$index]; mode = $script:Mode; rows = (@($rows | ForEach-Object { $_.status }) -join ','); thrown = [string]$thrown }
+    }
+}
+'@).AddArgument([string[]]@($sites | ForEach-Object { $_.Extent.Text })).AddArgument([int[]]@($sites | ForEach-Object { $_.Extent.StartLineNumber }))
+        $observed = @($shell.Invoke())
+        foreach ($problem in $shell.Streams.Error) { "${checks}:1: RefusalDrain: the refusal check failed to run: $problem" }
+    } finally {
+        $shell.Dispose()
+    }
+    foreach ($site in $sites) {
+        $line = $site.Extent.StartLineNumber
+        $drain = @($observed | Where-Object { $_.line -eq $line -and $_.mode -eq 'drain' })
+        $refuse = @($observed | Where-Object { $_.line -eq $line -and $_.mode -eq 'refuse' })
+        if ($drain.Count -ne 1 -or $drain[0].rows -or $drain[0].thrown -ne 'drain failed') { '{0}:{1}: RefusalDrain: when the drain fails inside this Rejected row, the row must record nothing and rethrow the drain error; it recorded "{2}" and threw "{3}".' -f $checks, $line, $drain.rows, $drain.thrown }
+        if ($refuse.Count -ne 1 -or $refuse[0].rows -ne 'pass' -or $refuse[0].thrown) { '{0}:{1}: RefusalDrain: the expected refusal must record one passing row and throw nothing; it recorded "{2}" and threw "{3}".' -f $checks, $line, $refuse.rows, $refuse.thrown }
+    }
+}
+
+function Get-DrainBackstopFailures([string]$Root) {
+    $common = 'tools/validation/Update/Harness.Common.ps1'
+    $tokens = $null
+    $parseErrors = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $common), [ref]$tokens, [ref]$parseErrors)
+    $names = @('Receive-ProcessTrace', 'Stop-ProcessTrace', 'Complete-HarnessInvocation')
+    $functions = @($tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $names -contains $node.Name }, $true))
+    if ($functions.Count -ne $names.Count) { return "${common}:1: DrainBackstop: Harness.Common.ps1 must define $($names -join ', ')." }
+    $shell = [powershell]::Create()
+    try {
+        $null = $shell.AddScript((($functions | ForEach-Object { $_.Extent.Text }) -join "`n") + "`n" + @'
+function Get-HarnessEntries { @() }
+function Invoke-HarnessLedger([scriptblock]$Action, [switch]$NoWrite) { & $Action $script:Ledger }
+$receiver = [pscustomobject]@{ Error = $null } | Add-Member -PassThru ScriptMethod Drain { throw 'drain failed' } | Add-Member -PassThru ScriptMethod Pending { , @() } | Add-Member -PassThru ScriptMethod Stop { } | Add-Member -PassThru ScriptMethod Dispose { }
+$script:Ledger = [pscustomobject]@{ invocations = @([pscustomobject]@{ nonce = 'n'; status = 'running'; cleanupErrors = @(); trace = $null }) }
+$script:Harness = @{ Nonce = 'n'; FrameId = 'f'; Trace = @{ Receiver = $receiver; Stopped = $false } }
+$global:RooIndustriesHarnessTraces = @{}
+try { Receive-ProcessTrace -Drain } catch { $null = $_ }
+$thrown = $null
+try { $null = Complete-HarnessInvocation 'pass' } catch { $thrown = $_.Exception.Message }
+[pscustomobject]@{ status = $script:Ledger.invocations[0].status; first = [string]@($script:Ledger.invocations[0].cleanupErrors)[0]; thrown = [string]$thrown }
+'@)
+        $observed = @($shell.Invoke())
+        foreach ($problem in $shell.Streams.Error) { "${common}:1: DrainBackstop: the backstop check failed to run: $problem" }
+    } finally {
+        $shell.Dispose()
+    }
+    $first = 'Process-start trace drain failed: *drain failed*'
+    if ($observed.Count -ne 1 -or $observed[0].status -ne 'fail' -or $observed[0].first -notlike $first -or $observed[0].thrown -notlike "Harness cleanup failed: $first") { '{0}:1: DrainBackstop: after a swallowed drain error, completing the invocation as pass must record fail with the drain error first and throw it; it recorded {1} with "{2}" first and threw "{3}".' -f $common, $observed.status, $observed.first, $observed.thrown }
 }
 
 function Get-ProgramDataFailures([string]$Root) {
@@ -422,6 +506,8 @@ try {
     Get-OldReleaseEndFailures -Root $root -Files $files | ForEach-Object { $failures.Add($_) }
     Test-OldReleaseEndControls | ForEach-Object { $failures.Add($_) }
     Get-DrainRecordFailures -Root $root | ForEach-Object { $failures.Add($_) }
+    Get-RefusalDrainFailures -Root $root | ForEach-Object { $failures.Add($_) }
+    Get-DrainBackstopFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-ProgramDataFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-UserFolderFailures -Root $root | ForEach-Object { $failures.Add($_) }
 } catch {
