@@ -274,7 +274,7 @@ function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid)
     Apply-Reviewed "restore $profileName" $expect $forbid
 }
 function Remove-AfterChanges {
-    if (-not $script:TimerRestored) { Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech' }
+    if (-not $script:TimerRestored) { try { Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech' } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile may still be applied: ' + $_.Exception.Message) } }
     Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
     try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
     Pick 'ProcessRulesList' ($RuleName + '*')
@@ -601,7 +601,7 @@ try {
     }
 } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }
 finally {
-    if ($script:AfterOpened) { try { Remove-AfterChanges } catch { $script:Failures++; Log ('CLEANUP NEEDED: the timer profile or the ' + $RuleName + ' rule may still be applied: ' + $_.Exception.Message) } }
+    if ($script:AfterOpened) { try { Remove-AfterChanges } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $RuleName + ' rule may still be saved: ' + $_.Exception.Message) } }
     try { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } } catch { Log ('CLEANUP NEEDED: migration app retained: ' + $_.Exception.Message) }
     if ($Phase -eq 'after' -or $script:Failures -gt 0) { Remove-MigrationProbe }
     if ($script:MigrationFile) { $script:MigrationFile.Dispose() }
