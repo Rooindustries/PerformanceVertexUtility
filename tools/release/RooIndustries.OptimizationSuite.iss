@@ -360,6 +360,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  AppFolderPassed := False;
   Result := AppFolderRefusal;
   if Result <> '' then
   begin

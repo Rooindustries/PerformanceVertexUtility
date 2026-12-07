@@ -108,8 +108,9 @@ return shown.ToArray();}}}
     New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
     foreach($name in 'unins000.dat','app\RooIndustries.OptimizationSuite.App.exe'){[IO.File]::WriteAllText((Join-Path $stage $name),'installed layout')}
     $recorder=@'
-param([string]$Action)
+param([string]$Action,[string]$AppRoot)
 [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'),$Action+"`r`n")
+if($Action -eq 'Suspend' -and (Test-Path -LiteralPath (Join-Path $AppRoot 'suspend-fails.txt'))){exit 1}
 exit 0
 '@
     [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),$recorder)
@@ -136,7 +137,7 @@ exit 0
     $prepare=[regex]::Replace($prepare,'(?m)^(\s*)Result := ([^\r\n]+);','$0'+"`n"+'$1ProofResult := Result;')
     $prepare=[regex]::Replace($prepare,'(?m)^(\s*)exit;','$1begin ProofReturned := True; exit; end;')
     $prepare=[regex]::Replace($prepare,'\r?\nend;\s*$',"`n"+'  ProofReturned := True;'+"`n"+'end;'+"`n")
-    $code=$code.Substring(0,$prepareStart)+$prepare+$code.Substring($prepareEnd)
+    $code=($code.Substring(0,$prepareStart)+$prepare+$code.Substring($prepareEnd)).Replace('function PrepareToInstall(','function ProductPrepareToInstall(')
     $code=$code.Replace('#include "'+$helperPath+'"','#include "'+$helperPath+'"'+"`n"+'var ProofResult: String; ProofReturned: Boolean;')
     $language=@'
 function ProofLanguage: String;
@@ -166,6 +167,17 @@ begin
   if ProofOpen(ProofFixtureKey, ExpandConstant('{param:proofsid}'), 0, $F003F, ProofUserKey) <> 0 then RaiseException('Proof SID failed');
   if ProofOverride(HKCU, ProofUserKey) <> 0 then RaiseException('Proof override failed');
   Result := ProductInitializeSetup();
+end;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := ProductPrepareToInstall(NeedsRestart);
+  if (Result <> '') and (ExpandConstant('{param:proofretry|0}') = '1') then
+  begin
+    if not Exec(ExpandConstant('{sys}\icacls.exe'), AddQuotes(ExpandConstant('{app}\backend\bin\keep.txt')) + ' /grant *S-1-5-32-545:M /Q', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then RaiseException('Proof retry change failed');
+    Result := ProductPrepareToInstall(NeedsRestart);
+  end;
 end;
 procedure DeinitializeSetup();
 var
@@ -250,7 +262,7 @@ $wrapper
     if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The Program Files fixture folder could not be given to administrators'}
     Add-Type -Namespace RooIndustriesProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
     $owned=@('owned','owned-parent')
-    $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch')
+    $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','retry-relaunch')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
     function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){try{(Get-FileHash -LiteralPath $_.FullName).Hash}catch{'unreadable'}})}) -join "`n"}
     function Start-ProofSetup([string]$Name,[string]$Extra=''){
@@ -263,7 +275,7 @@ $wrapper
     }
     $refusal='The app folder .* passes through a link, or a standard Windows user owns it or can change it'
     $prepareRefusedExit=7
-    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','null-acl',
+    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','retry-relaunch','null-acl',
         'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','protected-constrained','owned-constrained','file-hardlink-constrained','file-hardlink-unreadable-constrained','retry-constrained')
     $ran=0
     foreach($run in $runs){
@@ -314,7 +326,8 @@ $wrapper
                 if($top -ne $app){[IO.File]::WriteAllText((Join-Path $top 'other.txt'),'canary')}
                 foreach($name in 'unins000.dat','app\RooIndustries.OptimizationSuite.App.exe','backend\bin\keep.txt','backend\scripts\old.ps1','setup\keep.txt'){[IO.File]::WriteAllText((Join-Path $app $name),'canary')}
                 [IO.File]::WriteAllText((Join-Path $app 'proof-payload.txt'),'original payload')
-                if($case -eq 'relaunch'){Add-Type -TypeDefinition 'public static class Started{public static void Main(){System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"started.txt"),"started");}}' -OutputAssembly (Join-Path $app 'app\RooIndustries.OptimizationSuite.App.exe') -OutputType WindowsApplication}
+                if($case -in 'relaunch','retry-relaunch'){Add-Type -TypeDefinition 'public static class Started{public static void Main(){System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory,"started.txt"),"started");}}' -OutputAssembly (Join-Path $app 'app\RooIndustries.OptimizationSuite.App.exe') -OutputType WindowsApplication}
+                if($case -eq 'retry-relaunch'){[IO.File]::WriteAllText((Join-Path $app 'suspend-fails.txt'),'canary')}
             }elseif($case -eq 'null-acl'){
                 New-Item -ItemType Directory -Path $app|Out-Null
             }
@@ -360,7 +373,7 @@ $wrapper
                 $tree=@($app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))
                 $before=@(foreach($path in $tree){(Get-Acl -LiteralPath $path).Sddl})
             }elseif($case -in $owned -or $case -in $layout){$before=Get-TreeState $top}
-            $exit,$report=Start-ProofSetup $run $(if($case -eq 'relaunch'){' /ROORELAUNCH=1'})
+            $exit,$report=Start-ProofSetup $run $(if($case -eq 'relaunch'){' /ROORELAUNCH=1'}elseif($case -eq 'retry-relaunch'){' /ROORELAUNCH=1 /proofretry=1'})
             $mode=$(if($constrained){' in Constrained Language'}else{''})
             if($case -in 'quoted','default','repair','protected'){
                 $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it';protected='An administrators-owned install folder with its own administrators-only permissions, under a folder standard users can add to, installs, and uninstall goes ahead from it'}
@@ -373,6 +386,11 @@ $wrapper
             }
             if($case -eq 'missing-drive'){
                 Check ($exit -ne 0 -and $report -match '(?m)^uninstall=0\r?$' -and $report -match '(?m)^suspended=0') ('An app folder on a drive that does not exist is refused by setup and uninstall'+$mode) $report
+                continue
+            }
+            if($case -eq 'retry-relaunch'){
+                $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($app+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object ExecutablePath)
+                Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^result='+$refusal) -and [IO.File]::ReadAllText((Join-Path $caseRoot 'calls.txt')) -ceq "Suspend`r`nResume`r`n" -and -not $running.Count -and -not(Test-Path -LiteralPath (Join-Path $app 'app\started.txt'))) 'An update whose first try passed the folder check and then failed, and whose retry refuses the folder, starts nothing from it when setup ends, the relaunch included' ($running -join '; ')
                 continue
             }
             Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match ('(?m)^result='+$refusal) -and $report.Contains($app) -and $report -match '(?m)^suspended=0') ($case+' install folder is refused by name before setup changes anything'+$mode) $report
