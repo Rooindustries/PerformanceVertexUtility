@@ -6,7 +6,8 @@ param(
 )
 $ErrorActionPreference='Stop'
 $dotNetOverride=$DotNetPath
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+if($Action -eq 'Preview'){Open-RooIndustriesReport $PreviewPath}
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
 $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
@@ -35,6 +36,7 @@ function Invoke-Core([string]$Operation,[hashtable]$Fields=@{}) {
     $OutputEncoding=[Text.UTF8Encoding]::new($false)
     $text=@(($request|ConvertTo-Json -Depth 20)|& $DotNetPath @hostArgs $Operation '-') -join "`n";$exit=$LASTEXITCODE;$result=$text|ConvertFrom-Json
     # The helper's message is written for the person using the app; the operation name only stands in when there is none.
+    if($result.error.type -eq 'ReportNotWrittenException'){Exit-RooIndustriesReport ([string]$result.error.message) $result.data}
     if($exit -ne 0 -or $result.status -ne 'completed'){if($result.error.message){throw [string]$result.error.message};throw ($Operation+' failed (exit '+$exit+').')}
     return $result.data
 }
@@ -50,8 +52,8 @@ function Complete-PendingStart{
 }
 if($Action -eq 'Preview'){
     if(-not $PreviewPath -or -not $ControlsPath -or -not $GamePath -or $LauncherProcessId -le 0){throw 'Provide the launcher PID, game executable, controls JSON and preview output path.'}
-    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=[IO.Path]::GetFullPath($GamePath);controlsPath=[IO.Path]::GetFullPath($ControlsPath);outputPath=[IO.Path]::GetFullPath($PreviewPath);acceptLauncherScope=[bool]$AcceptLauncherScope}
-    @{schemaVersion=1;status='completed';data=@{preview=$plan;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=(Get-FileHash -LiteralPath $PreviewPath).Hash}}|ConvertTo-Json -Depth 30
+    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=[IO.Path]::GetFullPath($GamePath);controlsPath=[IO.Path]::GetFullPath($ControlsPath);outputPath=$RooIndustriesReport.full;acceptLauncherScope=[bool]$AcceptLauncherScope}
+    @{schemaVersion=1;status='completed';data=@{preview=$plan;previewPath=$RooIndustriesReport.full;reviewHash=(Get-FileHash -LiteralPath $RooIndustriesReport.full).Hash}}|ConvertTo-Json -Depth 30
     return
 }
 if($Action -eq 'Start'){

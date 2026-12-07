@@ -1,5 +1,6 @@
 # Durable operation files shared by the CPU Set and uninstall queue executors.
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+$script:RooIndustriesReport = $null
 function Assert-RooIndustriesDistinctOperationPaths {
     param([string[]]$Paths)
     $seen=@{}
@@ -30,12 +31,20 @@ function Exit-RooIndustriesReport([string]$Message, [object]$Report = $null) {
     exit 1
 }
 
-function Open-RooIndustriesReport([string]$Path) {
-    $script:RooIndustriesReport = $null
-    if ([string]::IsNullOrWhiteSpace($Path)) { return }
-    $full = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path (Get-Location) $Path }))
-    if (Test-Path -LiteralPath $full) { Exit-RooIndustriesReport ('Something is already saved at the report path, so this run stopped before changing anything: ' + $full) }
-    $script:RooIndustriesReport = [pscustomobject]@{ path = $Path; full = $full }
+function Open-RooIndustriesReport([string]$Path, [switch]$Later) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { $script:RooIndustriesReport = $null; return }
+    $report = $script:RooIndustriesReport
+    if ($null -eq $report -or $report.path -cne $Path) {
+        $report = [pscustomobject]@{ path = $Path; full = ''; refusal = '' }
+        try {
+            $provider = $null; $drive = $null
+            $report.full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+            if ($provider.Name -ne 'FileSystem') { $report.refusal = 'The report path must be a file system path: ' + $Path }
+            elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
+        } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }
+        $script:RooIndustriesReport = $report
+    }
+    if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal }
 }
 
 function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 32) {
@@ -44,9 +53,10 @@ function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 
     try {
         $report = $script:RooIndustriesReport
         if ($null -eq $report -or $report.path -cne $Path) { throw 'This run did not take the report path when it started.' }
+        if ($report.refusal) { throw $report.refusal }
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($report.full)) | Out-Null
         $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
-        $file = New-RooIndustriesTemporaryFile $report.full
+        $file = New-RooIndustriesTemporaryFile $report.full '.report.tmp'
         try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish($false) } finally { $file.Dispose() }
     } catch { Exit-RooIndustriesReport ('Nothing was written to the report path ' + $Path + ': ' + $_.Exception.Message) $Value }
     return $json

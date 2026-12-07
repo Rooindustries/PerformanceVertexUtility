@@ -94,6 +94,7 @@ function Assert-NvidiaPathsWithoutReparsePoint {
 
 try {
     $requestedOutputPath = $OutputPath
+    Open-RooIndustriesReport $requestedOutputPath -Later
     $OutputPath = ''
     Assert-NvidiaPathsWithoutReparsePoint @($ExportPath, $RollbackManifestPath, $requestedOutputPath)
     $requestedPaths = @(@($ExportPath, $RollbackManifestPath, $requestedOutputPath) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { (Resolve-RooIndustriesPath $_ $_).TrimEnd('\', '/').ToUpperInvariant() })
