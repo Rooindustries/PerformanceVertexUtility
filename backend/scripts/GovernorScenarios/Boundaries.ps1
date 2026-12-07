@@ -279,7 +279,7 @@ function Test-ScenarioRenamedMachine {
     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
     $logged=Read-GovernorRecords
     Assert (@(Get-GovernorRecords $logged 'Kept saved rules after a PC name change'|Where-Object {$_.keptRules -eq 1}).Count -gt 0) 'The adoption is logged with the count of kept rules'
-    Assert-GovernorLogSafe $logged @($script:policyRoot,$current,$renamed,'Kept across a PC rename')
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$current,$renamed,'Kept across a PC rename','PC','keptRules','cpuPriority')
     Assert ((Test-SameText (Get-FileHash -LiteralPath $otherFile).Hash $otherHash) -and @((Core 'policy-summary').unreadableRules).Count -eq 1) 'A rule of another Windows user is neither adopted nor changed and is still reported'
     $document=(Read-RooIndustriesOperationJson $ruleFile).data
     $document.owner.machine=$renamed

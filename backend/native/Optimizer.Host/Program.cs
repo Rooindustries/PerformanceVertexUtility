@@ -254,7 +254,8 @@ try
                 return GovernorLog.Records(reader.ReadToEnd());
             }).ToArray();
             data = new { records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
-                exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
+                exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>(),
+                codes = Enum.GetNames<GovernorException>().Concat(Enum.GetNames<GovernorReason>()).Concat(Enum.GetNames<GovernorDoubt>()).Concat(Enum.GetNames<GovernorRecordKind>()).Concat(ProcessTarget.ControlNames).ToArray() };
             break;
         case "governor-log-write":
             GovernorLog.Write(Require(request.PolicyRoot, "policy root"), new GovernorAdoption(7, false));

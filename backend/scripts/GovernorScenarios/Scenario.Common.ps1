@@ -68,14 +68,28 @@ function Read-GovernorRecords([string]$Folder=$script:policyRoot){
     $raw=@(@('governor.log.1','governor.log')|ForEach-Object {Join-Path $Folder ('logs\'+$_)}|Where-Object {Test-Path -LiteralPath $_}|ForEach-Object {
         $stream=[IO.FileStream]::new($_,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         try {[IO.StreamReader]::new($stream).ReadToEnd()} finally {$stream.Dispose()}})
-    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;text=($raw -join "`n")}
+    return [pscustomobject]@{leftOut=$read.leftOut;records=$records;codes=@($read.codes);text=($raw -join "`n")}
 }
 
 function Get-GovernorRecords($Read,[string]$Kind){return @($Read.records|Where-Object {$_.kind -eq $Kind}|ForEach-Object {$_.data})}
 
+function Get-JsonLeaves($Value){
+    if($Value -is [Management.Automation.PSCustomObject]){foreach($member in $Value.PSObject.Properties){Get-JsonLeaves $member.Value}}
+    elseif($Value -is [Collections.IList]){foreach($item in $Value){Get-JsonLeaves $item}}
+    elseif($null -ne $Value){[string]$Value}
+}
+
 function Assert-GovernorLogSafe($Read,[string[]]$Private){
     Assert ($Read.leftOut -eq 0 -and @($Read.records).Count -gt 0) 'Every governor log line parses in full as a known record'
-    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$_ -and ((Test-HasText $Read.text $_) -or (Test-HasText $Read.text (ConvertTo-Json ([string]$_) -Compress).Trim('"')))})
+    $kinds=@($Read.records|ForEach-Object {$_.kind})
+    $filled=@(foreach($line in @($Read.text -split "`r?`n")){
+        if($line -match '^(\S+) ([^{]+): (\{.*\})$' -and (Test-Listed $kinds $Matches[2] -Exact)){
+            $stamp=$Matches[1];$json=$Matches[3]
+            try {$values=@(Get-JsonLeaves ($json|ConvertFrom-Json))} catch {$values=@($json)}
+            @($stamp)+@($values|Where-Object {-not (Test-Listed $Read.codes $_ -Exact)})
+        } else {$line}
+    })
+    $found=@(@($Private)+@($env:COMPUTERNAME,$env:USERPROFILE)|Where-Object {$value=$_;$value -and @($filled|Where-Object {(Test-HasText $_ $value) -or (Test-HasText $_ (ConvertTo-Json ([string]$value) -Compress).Trim('"'))}).Count -gt 0})
     Assert ($found.Count -eq 0) ('The governor log holds no path, file or rule name, PC name or profile'+$(if($found.Count -gt 0){': '+($found -join ', ')}))
 }
 
