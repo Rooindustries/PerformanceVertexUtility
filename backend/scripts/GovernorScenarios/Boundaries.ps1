@@ -550,3 +550,17 @@ function Test-ScenarioSessionErrorUnderLease {
     Assert ($attempt -like 'refused*') 'While the worker saves its reason, its session folder is held and cannot be moved away'
     Assert ($said -like '*Session startup failed: Managed by the governor: gpuPriority*' -and $status.hostRunning -eq $false -and $null -eq $status.state) 'Start reports the reason the worker saved, and status shows the start as ended'
 }
+
+function Test-ScenarioSessionRetryAfterFailure {
+    $context=New-GameContext
+    $session=New-GameSession $context
+    Save-Rule (New-Rule $context.game @{gpuPriority=1} 'Owning rule')|Out-Null
+    [IO.Directory]::CreateDirectory($session.root)|Out-Null
+    $failed=try {Start-GameSession $session|Out-Null;'started'} catch {$_.Exception.Message}
+    foreach($rule in @(Core 'rules-list'|Where-Object {Test-SameText $_.name 'Owning rule'})){Core 'rule-delete' @{ruleId=$rule.ruleId}|Out-Null}
+    $retried=try {Start-GameSession $session|Out-Null;'started'} catch {$_.Exception.Message}
+    $status=Core 'protected-session-status' @{sessionRoot=$session.root}
+    Note 'sessionRetryAfterFailure' ([ordered]@{failed=$failed;retried=$retried;hostRunning=$status.hostRunning;state=$status.state.status})
+    Assert ($failed -like '*Session startup failed: Managed by the governor: gpuPriority*' -and (Test-Path -LiteralPath $session.root)) 'Start in a folder that was already there fails while a Governor rule owns a control, and keeps the folder'
+    Assert ($retried -eq 'started' -and $status.hostRunning -eq $true -and $status.state.status -in @('armed','active','partial')) 'Once the rule is gone, Start again in the same folder runs the session'
+}

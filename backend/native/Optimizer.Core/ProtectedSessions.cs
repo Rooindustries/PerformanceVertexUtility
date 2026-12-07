@@ -100,8 +100,10 @@ public sealed class ProtectedSessions
     // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
     private static bool Starting(string root)
     {
-        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json"))) return false;
-        var ended = File.Exists(FailurePath(root)) || File.Exists(CancelPath(root)) || File.Exists(EndedPath(root));
+        var request = RequestPath(root);
+        bool Ended() => File.Exists(CancelPath(root)) || Ends(FailurePath(root), request) || Ends(EndedPath(root), request);
+        if (!File.Exists(request)) return false;
+        var ended = Ended();
         if (!ended && Runnable(root, false, false)) return true;
         Step("lookup");
         PolicyRootLease? folder = null;
@@ -112,20 +114,30 @@ public sealed class ProtectedSessions
         using (lease)
         {
             Step("locked");
-            if (File.Exists(StatePath(root))) return false;
-            if (!ended && Runnable(root, false, false)) return true;
-            try { if (!File.Exists(EndedPath(root))) OperationFiles.Write(EndedPath(root), new { atUtc = DateTime.UtcNow }); }
+            if (File.Exists(StatePath(root)) || !File.Exists(request)) return false;
+            if (!Ended() && Runnable(root, false, false)) return true;
+            StartNamed(request, out var start);
+            try { if (!Ends(EndedPath(root), request)) OperationFiles.Write(EndedPath(root), new { atUtc = DateTime.UtcNow, startId = start }); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
             Step("removing");
-            Runnable(root, true, true);
+            Runnable(root, true, true, start);
             return false;
         }
     }
-    private static bool Runnable(string root, bool remove, bool ended)
+    private static bool Runnable(string root, bool remove, bool ended, string? start = null)
     {
-        var current = ScheduledTasks.CanRunElseRemove(StartTaskName(root), remove, ended);
-        return ScheduledTasks.CanRunElseRemove(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root), remove, ended) is not false || current is not false;
+        var current = ScheduledTasks.CanRunElseRemove(StartTaskName(root), remove, ended, start);
+        return ScheduledTasks.CanRunElseRemove(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root), remove, ended, start) is not false || current is not false;
     }
+    public static void RemoveStartTask(string root, string? start) => ScheduledTasks.CanRunElseRemove(StartTaskName(root), true, true, start);
+    private static string RequestPath(string root) => Path.Combine(Path.GetFullPath(root), "worker-request.json");
+    private static bool StartNamed(string path, out string? start)
+    {
+        start = null;
+        try { start = OperationFiles.Read<JsonElement>(path) is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty("startId", out var named) ? named.GetString() : null; return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException) { return false; }
+    }
+    private static bool Ends(string note, string request) => File.Exists(note) && (!StartNamed(note, out var ended) || !StartNamed(request, out var started) || ended == started);
     [System.Diagnostics.Conditional("GOVERNOR_TEST_HOOKS")]
     private static void Step(string step)
     {
@@ -279,7 +291,7 @@ public sealed class ProtectedSessions
         OperationFiles.Write(CommandPath(root), new ProtectedSessionCommand(OperationOwner.Current(), status.State!.Preview.OperationId, status.State.Host, action, affinity));
     }
 
-    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, string? request, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null)
+    public ProtectedSessionState Run(string previewPath, string reviewHash, string root, string? request, Action<string, string> startWatch, CancellationToken cancellation, TimeSpan? duration = null, string? start = null)
     {
         cancellation.ThrowIfCancellationRequested();
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
@@ -287,7 +299,8 @@ public sealed class ProtectedSessions
         using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
         if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
-        if (File.Exists(FailurePath(root)) || File.Exists(EndedPath(root)) || request is not null && !File.Exists(request)) throw new InvalidOperationException("This start already stopped before it changed anything.");
+        if (request is not null && (!StartNamed(request, out var named) || named != start) || Ends(FailurePath(root), request ?? RequestPath(root)) || Ends(EndedPath(root), request ?? RequestPath(root)))
+            throw new InvalidOperationException("This start already stopped before it changed anything.");
         Step("run");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
         var governor = new ProcessPolicyStore(ProcessPolicyStore.RootFor(root));

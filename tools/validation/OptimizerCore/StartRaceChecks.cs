@@ -5,6 +5,7 @@ using RooIndustries.Optimizer;
 static class StartRaceChecks
 {
     static readonly string[] Orders = ["before", "read", "lookup", "locked", "removing", "decided", "after"];
+    static readonly string[] Points = ["before", "lookup", "locked", "removing", "after"];
 
     public static void Run(Action<bool, string> check)
     {
@@ -15,6 +16,7 @@ static class StartRaceChecks
         {
             OperationsFolder.Ensure(operations);
             foreach (var order in Orders) Order(check, operations, order);
+            foreach (var schedule in Schedules()) Retry(check, operations, schedule);
         }
         finally { DataRootHarness.Forget(data, operations); DataRootHarness.Delete(data); DataRootHarness.Sweep(id); }
     }
@@ -72,6 +74,84 @@ static class StartRaceChecks
         {
             ProtectedSessions.Steps = null;
             worker?.Join(TimeSpan.FromSeconds(40));
+            foreach (var name in tasks) if (Schtasks("/Query", "/TN", name) == 0) Schtasks("/Delete", "/TN", name, "/F");
+        }
+    }
+
+    static IEnumerable<(string Event, int Point)[]> Schedules()
+    {
+        foreach (var events in new[] { new[] { "worker", "cleanup", "retry" }, ["cleanup", "worker", "retry"], ["cleanup", "retry", "worker"] })
+            for (var first = 0; first < Points.Length; first++)
+                for (var second = first; second < Points.Length; second++)
+                    for (var third = second; third < Points.Length; third++)
+                    {
+                        (string Event, int Point)[] schedule = [(events[0], first), (events[1], second), (events[2], third)];
+                        if (schedule.All(item => item.Event != "worker" || Points[item.Point] is "before" or "lookup" or "after")) yield return schedule;
+                    }
+    }
+
+    static void Retry(Action<bool, string> check, string operations, (string Event, int Point)[] schedule)
+    {
+        var label = string.Join(", ", schedule.Select(item => item.Event + "@" + Points[item.Point]));
+        var root = Path.Combine(operations, "game-session-" + Guid.NewGuid().ToString("N"), "session");
+        var task = ProtectedSessions.StartTaskName(root);
+        var tasks = new[] { task, BrandCompatibility.LegacyGameTaskPrefix + task[^16..] };
+        var journal = Path.Combine(root, "session.json");
+        var request = Path.Combine(root, "worker-request.json");
+        var failure = Path.Combine(root, "worker-error.json");
+        var (failed, retry) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        string? late = null;
+        string Work(string start)
+        {
+            for (var until = DateTime.UtcNow.AddSeconds(30); ; Thread.Sleep(10))
+                try { new ProtectedSessions(_ => false).Run(Path.Combine(root, "reviewed-preview.json"), "0", root, request, (_, _) => { }, CancellationToken.None, start: start); return "ran"; }
+                catch (OperationCanceledException) { return "saved"; }
+                catch (InvalidOperationException error) { return "refused: " + error.Message; }
+                catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && DateTime.UtcNow < until) { }
+        }
+        void Do(string name)
+        {
+            if (name == "worker") late = Work(failed);
+            else if (name == "cleanup")
+            {
+                foreach (var each in tasks) Schtasks("/Delete", "/TN", each, "/F");
+                OperationFiles.Delete<System.Text.Json.JsonElement>(request);
+                OperationFiles.Delete<System.Text.Json.JsonElement>(failure);
+            }
+            else
+            {
+                foreach (var each in tasks) Schtasks("/Create", "/TN", each, "/SC", "ONCE", "/ST", "23:59", "/SD", "12/31/2099", "/TR", "cmd.exe /d /c rem " + retry, "/F");
+                OperationFiles.Write(request, new { schemaVersion = 1, startId = retry });
+            }
+        }
+        var pending = new Queue<(string Event, int Point)>(schedule);
+        void Reach(int point) { while (pending.Count > 0 && pending.Peek().Point <= point) Do(pending.Dequeue().Event); }
+        try
+        {
+            Directory.CreateDirectory(root);
+            OperationFiles.Write(request, new { schemaVersion = 1, startId = failed });
+            OperationFiles.Write(failure, new { error = "The game session is managed by a Governor rule.", startId = failed });
+            OperationFiles.Write(Path.Combine(root, "start-ended.json"), new { atUtc = DateTime.UtcNow, startId = failed });
+            ProtectedSessions.Steps = step =>
+            {
+                if (step == "run") { OperationFiles.Write(journal, new { schemaVersion = 1 }); throw new OperationCanceledException(); }
+                if (Array.IndexOf(Points, step) is > 0 and var point) Reach(point);
+            };
+            Reach(0);
+            string read;
+            try { read = new ProtectedSessions(_ => false).Status(root).HostRunning is true ? "starting" : "ended"; }
+            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { read = "journal"; }
+            Reach(Points.Length - 1);
+            var kept = tasks.Select(name => Schtasks("/Query", "/TN", name) == 0).ToArray();
+            var retried = Work(retry);
+            Console.WriteLine("MEASURE startRetry " + label + " late=" + late + " read=" + read + " task=" + kept[0] + " legacyTask=" + kept[1] + " retry=" + retried);
+            check(late?.StartsWith("refused: ", StringComparison.Ordinal) == true, "A late worker of a failed start never runs, whatever the order (" + label + ")");
+            check(kept.All(exists => exists), "Status never removes the sign-in tasks of a retry in the same folder (" + label + ")");
+            check(retried == "saved", "The retry's own worker runs after a failed start in the same folder (" + label + ")");
+        }
+        finally
+        {
+            ProtectedSessions.Steps = null;
             foreach (var name in tasks) if (Schtasks("/Query", "/TN", name) == 0) Schtasks("/Delete", "/TN", name, "/F");
         }
     }

@@ -82,7 +82,7 @@ function Test-ScenarioLauncherSpaces {
     Start-GameSession $session|Out-Null
     $sessionTask=@(Get-ScheduledTask -TaskName 'Roo Industries Protected Session *' -ErrorAction SilentlyContinue|Where-Object {$_.Description.EndsWith(' | '+$session.root,[StringComparison]::OrdinalIgnoreCase)})
     Assert ($sessionTask.Count -eq 1) 'The protected game session registered its task for a session folder with those characters'
-    $sessionExpected=New-RooIndustriesElevatedTaskAction (Join-Path $hostDirectory 'session\RooIndustries.SessionHost.exe') @('run',(Join-Path $session.root 'worker-request.json')) (Join-Path $hostDirectory 'session')
+    $sessionExpected=New-RooIndustriesElevatedTaskAction (Join-Path $hostDirectory 'session\RooIndustries.SessionHost.exe') @('run',(Join-Path $session.root 'worker-request.json'),(Read-RooIndustriesOperationJson (Join-Path $session.root 'worker-request.json')).data.startId) (Join-Path $hostDirectory 'session')
     Assert (Test-Exact $sessionTask[0].Actions[0].Arguments $sessionExpected.Arguments) 'The session task action is the one the clean launcher function builds'
     $sessionWorker=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.SessionHost.exe'"|Where-Object {Test-HasText $_.CommandLine (Join-Path $session.root 'worker-request.json')})
     Note 'sessionWorker' @($sessionWorker|ForEach-Object {$_.CommandLine})
