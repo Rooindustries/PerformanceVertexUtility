@@ -37,7 +37,7 @@ public static class RooIndustriesProbeShim {
         if (args.Length == 3 && args[0] == "-exportProfile") {
             File.WriteAllText(args[2], "export");
             string link = Path.Combine(Path.GetDirectoryName(args[2]), "link");
-            ProcessStartInfo start = new ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + link + "\" \"" + Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_CANARY") + "\"");
+            ProcessStartInfo start = new ProcessStartInfo("cmd.exe", "/d /c mklink /D \"" + link + "\" \"" + Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_CANARY") + "\"");
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
             using (Process child = Process.Start(start)) { child.WaitForExit(); }
@@ -52,12 +52,12 @@ try {
     New-RooIndustriesAdminCanary $canary
 
     $target = Join-Path $tempRoot 'target-link'
-    New-RooIndustriesJunction $target $canary
+    New-RooIndustriesJunction $target $canary -Symbolic
     Remove-RooIndustriesTree $target
     Assert ((Test-RooIndustriesAdminCanary $canary) -and -not [IO.Directory]::Exists($target)) 'A link at the target is removed as a link'
 
     $tree = New-Tree (Join-Path $tempRoot 'child-link')
-    New-RooIndustriesJunction (Join-Path $tree 'a\link') $canary
+    New-RooIndustriesJunction (Join-Path $tree 'a\link') $canary -Symbolic
     Remove-RooIndustriesTree $tree
     Assert ((Test-RooIndustriesAdminCanary $canary) -and -not [IO.Directory]::Exists($tree)) 'A tree holding a link is removed and the link target is kept'
 
@@ -71,22 +71,29 @@ try {
 
     $install = Join-Path $tempRoot 'install'
     $bundled = Join-Path $install 'backend\bin\optimizer'
-    New-Item -ItemType Directory -Path (Join-Path $install 'backend\scripts'), $bundled, (Join-Path $tempRoot 'override') | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $install 'backend\scripts'), $bundled, (Join-Path $tempRoot 'override'), ($callerHost = Join-Path $tempRoot 'caller-host') | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $install 'backend\scripts')
     [IO.File]::WriteAllText((Join-Path $bundled 'hostpolicy.dll'), '')
     Add-Type -TypeDefinition $hostShimSource -OutputAssembly (Join-Path $bundled 'Optimizer.Host.exe') -OutputType ConsoleApplication
     $override = Join-Path $tempRoot 'override\dotnet.exe'
     Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe') -Destination $override
+    Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe'), (Join-Path $bundled 'hostpolicy.dll') -Destination $callerHost
     $requested = Join-Path $tempRoot ('r' + [char]0xE9 + 'sum' + [char]0xE9 + ' ' + [char]0x2018 + [char]0x6587 + [char]0x2019)
     $savedDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
     try {
         $env:ROO_INDUSTRIES_DOTNET_EXE = $override
-        & { . (Join-Path $install 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree $requested }
+        & { . (Join-Path $install 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree $requested $callerHost $override }
     } finally { $env:ROO_INDUSTRIES_DOTNET_EXE = $savedDotNet }
-    Assert ([IO.File]::Exists((Join-Path $bundled 'Optimizer.Host.exe.request')) -and -not [IO.File]::Exists($override + '.request')) 'An installed copy starts its bundled host even when an inherited setting names another program'
+    Assert ([IO.File]::Exists((Join-Path $bundled 'Optimizer.Host.exe.request')) -and -not [IO.File]::Exists($override + '.request') -and -not [IO.File]::Exists((Join-Path $callerHost 'Optimizer.Host.exe.request'))) 'An installed copy starts its bundled host even when an inherited setting or its caller names another program'
     $sent = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $bundled 'Optimizer.Host.exe.request'))) | ConvertFrom-Json
     Assert ($sent.repoRoot -eq $install -and $sent.confirm -eq $true) 'The delete request names the install it came from'
     Assert (@($sent.fileTargets).Count -eq 1 -and $sent.fileTargets[0] -ceq $requested) 'The delete request carries the exact path, non-ASCII characters included'
+
+    $checkout = Join-Path $tempRoot 'checkout'
+    New-Item -ItemType Directory -Path (Join-Path $checkout 'backend\scripts') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $checkout 'backend\scripts')
+    & { . (Join-Path $checkout 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree (Join-Path $tempRoot 'checkout-target') $callerHost '' }
+    Assert ([IO.File]::Exists((Join-Path $callerHost 'Optimizer.Host.exe.request'))) 'A source checkout without a built host deletes through the host its caller was given'
 
     $walled = New-RooIndustriesWalledLink (Join-Path $tempRoot 'walled') $canary
     Assert ((Test-Refused { Remove-RooIndustriesTree (Join-Path $walled 'keep.txt') }) -and (Test-RooIndustriesAdminCanary $canary)) 'A path under a link the elevated check cannot read is refused'
@@ -105,7 +112,7 @@ try {
 
     $artifacts = Join-Path $tempRoot 'artifacts'
     $artifact = New-Tree (Join-Path $artifacts ('roo-industries-stutter-' + [guid]::NewGuid().ToString('N')))
-    New-RooIndustriesJunction (Join-Path $artifact 'a\link') $canary
+    New-RooIndustriesJunction (Join-Path $artifact 'a\link') $canary -Symbolic
     & (Join-Path $PSScriptRoot 'Get-RooIndustriesValidationTempArtifacts.ps1') -ArtifactRoot $artifacts -MinimumAgeMinutes 0 -Cleanup | Out-Null
     Assert (Test-RooIndustriesAdminCanary $canary) 'The validation temp cleanup never reaches the target of a link inside an artifact'
     Assert (-not [IO.Directory]::Exists($artifact)) 'The validation temp cleanup still removes the artifact'

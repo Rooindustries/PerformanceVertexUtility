@@ -67,10 +67,11 @@ function Test-RooIndustriesCleanupReparsePath {
     return $false
 }
 
-function Remove-RooIndustriesTree([string]$Path) {
+function Remove-RooIndustriesTree([string]$Path, [string]$DevelopmentHost = '', [string]$DevelopmentDotNet = '') {
     $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     $hostDirectory = Join-Path $repoRoot 'backend\bin\optimizer'
     $dotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
+    if ($DevelopmentHost -and -not (Test-Path -LiteralPath $hostDirectory)) { $hostDirectory = $DevelopmentHost; $dotNet = $DevelopmentDotNet }
     $hostArgs = @(Join-Path $hostDirectory 'Optimizer.Host.dll')
     if (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll')) { $dotNet = Join-Path $hostDirectory 'Optimizer.Host.exe'; $hostArgs = @() }
     if (-not $dotNet) { $dotNet = Get-RooIndustriesDevelopmentDotNet $hostDirectory }
