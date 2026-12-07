@@ -58,7 +58,9 @@ public static class RuntimeEnvironment
 #else
     private static readonly bool ReleaseBuild = false;
 #endif
-    public static readonly bool Release = ReleaseBuild || !SourceCheckout();
+    public static readonly bool Release = ReleaseBuild || EntryStamped() || !SourceCheckout();
+
+    private static bool EntryStamped() => System.Reflection.Assembly.GetEntryAssembly()?.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false).Cast<System.Reflection.AssemblyMetadataAttribute>().Any(item => item.Key == "RooIndustriesRelease" && item.Value == "true") == true;
 
     private static bool SourceCheckout()
     {
@@ -72,54 +74,57 @@ public static class RuntimeEnvironment
         var directory = Path.GetDirectoryName(executable)!;
         var name = Path.GetFileNameWithoutExtension(executable);
         var manifest = Path.Combine(directory, ReleaseFiles);
-        Dictionary<string, string> hashes;
-        try { hashes = File.ReadAllLines(manifest).Select(line => line.Split(' ', 2)).Where(entry => entry.Length == 2).ToDictionary(entry => entry[1], entry => entry[0], StringComparer.OrdinalIgnoreCase); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { throw new FileNotFoundException("App files are missing or damaged: " + ReleaseFiles + " is missing. Install the app again.", manifest); }
-        foreach (var file in BundleFiles(name))
+        if (!File.Exists(manifest)) throw new FileNotFoundException("App files are missing or damaged: " + ReleaseFiles + " is missing. Install the app again.", manifest);
+        if (PolicyRootSecurity.AdministratorOnlyPath(manifest) is { } problem) throw new UnauthorizedAccessException("App folder is not protected: " + problem + ". Install the app in a folder only administrators can change, such as Program Files.");
+        var bytes = File.ReadAllBytes(manifest);
+        var files = BundleFiles(name);
+        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var text = System.Text.Encoding.ASCII.GetString(bytes);
+        if (bytes.All(value => value < 0x80) && ListShape.IsMatch(text))
+            foreach (var entry in text.Split("\r\n")[..9].Select(line => line.Split(' ', 2)))
+                if (!files.Contains(entry[1], StringComparer.Ordinal) || !hashes.TryAdd(entry[1], entry[0])) { hashes.Clear(); break; }
+        if (hashes.Count != files.Length) throw new InvalidDataException("App files are missing or damaged: " + ReleaseFiles + " does not match the installed app. Install the app again.");
+        foreach (var file in files)
         {
             var path = Path.Combine(directory, file);
             if (!File.Exists(path)) throw new FileNotFoundException("App files are missing or damaged: " + file + " is missing. Install the app again.", path);
-            if (!hashes.TryGetValue(file, out var hash) || !hash.Equals(OperationFiles.HashFile(path), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("App files are missing or damaged: " + file + " does not match the installed app. Install the app again.");
+            if (!hashes[file].Equals(OperationFiles.HashFile(path), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("App files are missing or damaged: " + file + " does not match the installed app. Install the app again.");
         }
-        var config = Path.Combine(directory, name + ".runtimeconfig.json");
-        if (!BundledRuntime(config)) throw new InvalidDataException("App files are missing or damaged: " + Path.GetFileName(config) + " does not match the installed app. Install the app again.");
     }
 
     public const string ReleaseFiles = "release-files.sha256";
 
+    private static readonly Regex ListShape = new(@"^(?:[0-9A-F]{64} [!-~]+\r\n){9}\z", RegexOptions.CultureInvariant);
+
     internal static string[] BundleFiles(string name) => [name + ".exe", name + ".dll", name + ".runtimeconfig.json", name + ".deps.json", "Optimizer.Core.dll", "hostfxr.dll", "hostpolicy.dll", "coreclr.dll", "System.Private.CoreLib.dll"];
 
-    private static bool BundledRuntime(string config)
+#if GOVERNOR_TEST_HOOKS && !ROO_INDUSTRIES_RELEASE
+    private static string[] TestChildLaunchInput() => (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_CHILD_LAUNCH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
+#endif
+
+    public static bool TestChildLaunch(string option)
     {
-        try
-        {
-            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(config));
-            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object || !document.RootElement.TryGetProperty("runtimeOptions", out var options) || options.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
-            if (options.TryGetProperty("framework", out _) || options.TryGetProperty("frameworks", out _) || !options.TryGetProperty("includedFrameworks", out var included) || included.ValueKind != System.Text.Json.JsonValueKind.Array || included.GetArrayLength() == 0) return false;
-            static bool Text(System.Text.Json.JsonElement item, string key) => item.TryGetProperty(key, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrEmpty(value.GetString());
-            if (included.EnumerateArray().Any(item => item.ValueKind != System.Text.Json.JsonValueKind.Object || !Text(item, "name") || !Text(item, "version"))) return false;
-            return included.EnumerateArray().Any(item => item.GetProperty("name").GetString() == "Microsoft.NETCore.App");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return false; }
+#if GOVERNOR_TEST_HOOKS && !ROO_INDUSTRIES_RELEASE
+        return TestChildLaunchInput().Contains(option, StringComparer.Ordinal);
+#else
+        return false;
+#endif
     }
 
-#if GOVERNOR_TEST_HOOKS
-    public static string? ChildLaunchFault { get; set; }
+    public static void BeforeStart(string executable, string stage)
+    {
+#if GOVERNOR_TEST_HOOKS && !ROO_INDUSTRIES_RELEASE
+        foreach (var item in TestChildLaunchInput().Where(item => item.StartsWith("damage=" + stage + ":", StringComparison.Ordinal)))
+            File.AppendAllText(Path.Combine(Path.GetDirectoryName(executable)!, Path.GetFileName(item[(stage.Length + 8)..])), " ");
 #endif
+        if (Release) AssertBundled(executable);
+    }
 
     public static (string Executable, string? Assembly) SelfLaunch()
     {
         var assembly = System.Reflection.Assembly.GetEntryAssembly()?.Location;
         if (string.IsNullOrEmpty(assembly)) throw new InvalidDataException("The helper assembly is missing.");
-        if (Release)
-        {
-            var executable = Path.ChangeExtension(assembly, ".exe");
-#if GOVERNOR_TEST_HOOKS && !ROO_INDUSTRIES_RELEASE
-            if (ChildLaunchFault is { } fault) File.AppendAllText(Path.Combine(Path.GetDirectoryName(executable)!, Path.GetFileName(fault)), " ");
-#endif
-            AssertBundled(executable);
-            return (executable, null);
-        }
+        if (Release) return (Path.ChangeExtension(assembly, ".exe"), null);
         var process = Environment.ProcessPath ?? throw new InvalidDataException("The helper executable is unavailable.");
         return (process, Path.GetFileNameWithoutExtension(process).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? assembly : null);
     }
@@ -262,7 +267,7 @@ public static class RuntimeEnvironment
         var folder = Path.Combine(root, "app");
         var ui = Path.Combine(folder, "RooIndustries.OptimizationSuite.App.exe");
         var installed = false;
-        try { installed = PolicyRootSecurity.AdministratorOnlyEntry(root, true) && PolicyRootSecurity.AdministratorOnlyEntry(folder, true) && PolicyRootSecurity.AdministratorOnlyEntry(ui, false); }
+        try { installed = PolicyRootSecurity.AdministratorOnlyEntry(root, true) && PolicyRootSecurity.AdministratorOnlyEntry(folder, true) && (!File.Exists(ui) || PolicyRootSecurity.AdministratorOnlyEntry(ui, false)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
         if (installed) { AssertBundled(ui); return ui; }
         if (!Release && BrandCompatibility.EnvironmentValue("ROO_INDUSTRIES_UI_EXE") is { } development && Path.IsPathFullyQualified(development) && development.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(development)) return development;

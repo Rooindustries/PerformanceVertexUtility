@@ -949,15 +949,26 @@ public static class PolicyRootSecurity
 
     public static bool OwnedByAdministrators(string folder) => Trusted(new DirectoryInfo(Normalize(folder)).GetAccessControl().GetOwner(typeof(SecurityIdentifier)));
 
-    internal static bool AdministratorOnlyEntry(string path, bool directory)
+    internal static bool AdministratorOnlyEntry(string path, bool directory) => AdministratorOnlyProblem(path, directory) is null;
+
+    internal static string? AdministratorOnlyPath(string path)
+    {
+        var directory = false;
+        for (var entry = Path.GetFullPath(path); Path.GetDirectoryName(entry) is { } parent; entry = parent, directory = true)
+            if (AdministratorOnlyProblem(entry, directory) is { } problem) return entry + " " + problem;
+        return null;
+    }
+
+    private static string? AdministratorOnlyProblem(string path, bool directory)
     {
         using var handle = NativeFiles.OpenEntry(path, false);
         var info = NativeFiles.Info(handle);
-        if (info.IsLink || info.IsDirectory != directory || !NativeFiles.SameFinalPath(NativeFiles.Normalize(NativeFiles.FinalPath(handle) ?? ""), CanonicalPath(path))) return false;
-        if (NativeFiles.SecurityDescriptor(handle) is not { } descriptor) return false;
+        if (info.IsLink || info.IsDirectory != directory || !NativeFiles.SameFinalPath(NativeFiles.Normalize(NativeFiles.FinalPath(handle) ?? ""), CanonicalPath(path))) return "is a link";
+        if (NativeFiles.SecurityDescriptor(handle) is not { } descriptor) return "is not owned by an administrator";
         FileSystemSecurity security = directory ? new DirectorySecurity() : new FileSecurity();
         security.SetSecurityDescriptorBinaryForm(descriptor);
-        return Trusted(security.GetOwner(typeof(SecurityIdentifier))) && Writers(security) is null;
+        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return "is not owned by an administrator";
+        return Writers(security) is { } writer ? "can be changed by " + writer : null;
     }
 
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
