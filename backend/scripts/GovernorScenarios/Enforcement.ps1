@@ -875,6 +875,32 @@ function Test-ScenarioConflictHoldsField {
     Assert ((Read-Field $fixture 'cpuPriority') -eq 'Normal' -and @(Get-Open $fixture.Id).Count -eq 0) 'The pending restore then puts back the original value'
 }
 
+function Test-ScenarioRuleFailureMoves {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Moving failure rule'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal' 10)) 'The readable rule is applied'
+    $rules=Join-Path $script:policyRoot 'rules'
+    $good=[IO.File]::ReadAllText((Join-Path $rules ($rule.ruleId+'.json')))
+    $put={param([string]$Id,[string[]]$Change)
+        $temp=Join-Path $rules ($Id+'.tmp');$target=Join-Path $rules ($Id+'.json')
+        [IO.File]::WriteAllText($temp,($good.Replace($rule.ruleId,$Id) -replace $Change[0],$Change[1]),[Text.UTF8Encoding]::new($false))
+        if(Test-Path -LiteralPath $target){[IO.File]::Replace($temp,$target,[NullString]::Value,$true)}else{[IO.File]::Move($temp,$target)}}
+    $incomplete=@('"schemaVersion"\s*:\s*1','"schemaVersion":2')
+    $opaque=@('"controls"\s*:\s*\{','"controls":{"cpuSets":[1],')
+    $ids=@('fffffffffffffffffffffffffffffffd','fffffffffffffffffffffffffffffffe','ffffffffffffffffffffffffffffffff')
+    & $put $ids[0] $incomplete;& $put $ids[1] $incomplete;& $put $ids[2] $opaque
+    $kind='The running governor could not use saved rules'
+    $threeRules={@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$null -eq $_.folder -and $_.rules -eq 3})}
+    $first=Wait-Until {@(& $threeRules|Where-Object {(@($_.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'IncompleteRule,OpaqueCpuSets'}).Count -gt 0} 10 250
+    $logged=@(& $threeRules).Count
+    & $put $ids[1] $opaque
+    $again=if($null -ne $first){Wait-Until {@(& $threeRules).Count -gt $logged} 10 250}
+    Note 'ruleFailureMoves' @(Get-GovernorRecords (Read-GovernorRecords) $kind|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5})
+    Assert ($null -ne $first -and $null -ne $again) 'A rule failure that moves to another rule at the same total and the same reasons is logged again'
+}
+
 function Set-ScenarioListDenied([string]$Path,[bool]$Denied){
     $directory=[IO.DirectoryInfo]::new($Path)
     $security=$directory.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
