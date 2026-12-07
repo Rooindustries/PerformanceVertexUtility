@@ -60,7 +60,12 @@ function Helpers{
  $starts=@($watch[0]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent}|Sort-Object TIME_CREATED)
  $stops=@($watch[1]|ForEach-Object {Get-Event -SourceIdentifier $_ -ErrorAction SilentlyContinue}|ForEach-Object {$_.SourceEventArgs.NewEvent})
  $tree=[Collections.Generic.HashSet[string]]::new()
- foreach($root in @($starts|Where-Object {$_.ProcessID -eq $appPid -and [Math]::Abs([double]$_.TIME_CREATED-[double]$appBorn) -le 1e7})){[void]$tree.Add([string]$root.ProcessID+':'+$root.TIME_CREATED)}
+ $ended=@($stops|Where-Object {$_.ProcessID -eq $appPid}|ForEach-Object {[uint64]$_.TIME_CREATED})
+ foreach($root in @($starts|Where-Object {$_.ProcessID -eq $appPid})){
+  $at=[uint64]$root.TIME_CREATED
+  if(@($ended|Where-Object {($_ -ge $at -and $_ -le $appBorn) -or ($_ -gt $appBorn -and $_ -le $at)}).Count){continue}
+  [void]$tree.Add([string]$root.ProcessID+':'+$root.TIME_CREATED)
+ }
  foreach($start in $starts){
   $parent=@($starts|Where-Object {$_.ProcessID -eq $start.ParentProcessID -and $_.TIME_CREATED -le $start.TIME_CREATED}|Select-Object -Last 1)
   if(-not$parent.Count -or -not$tree.Contains([string]$parent[0].ProcessID+':'+$parent[0].TIME_CREATED)){continue}
