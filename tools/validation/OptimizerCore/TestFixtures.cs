@@ -23,7 +23,7 @@ static class TestFixtures
     public static DirectoryInfo ScriptFolder(string prefix)
     {
         if (!PolicyRootSecurity.Elevated()) return Directory.CreateTempSubdirectory(prefix);
-        var shared = RuntimeEnvironment.SharedTempFolder;
+        var shared = RooIndustries.Optimizer.RuntimeEnvironment.SharedTempFolder;
         if (!PolicyRootSecurity.SharedFolder(shared)) throw new UnauthorizedAccessException(shared + " is not an administrator-only folder, so the elevated check does not write scripts there.");
         var security = new DirectorySecurity();
         security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
@@ -35,7 +35,7 @@ static class TestFixtures
     public static void RequireScript(string path)
     {
         if (!PolicyRootSecurity.Elevated()) return;
-        var shared = Path.GetFullPath(RuntimeEnvironment.SharedTempFolder);
+        var shared = Path.GetFullPath(RooIndustries.Optimizer.RuntimeEnvironment.SharedTempFolder);
         var trusted = PolicyRootSecurity.SharedFolder(shared);
         var entry = Path.GetFullPath(path);
         for (var directory = false; trusted && !string.Equals(entry, shared, StringComparison.OrdinalIgnoreCase); entry = Path.GetDirectoryName(entry)!, directory = true)
