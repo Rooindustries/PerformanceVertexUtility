@@ -21,9 +21,11 @@ function Get-RooIndustriesProcessPolicyAuditPath {
         [string]$StateRoot,
         [object]$Session = $null
     )
+    $recorded = [string](Get-RooIndustriesPropertyValue $Session 'auditPath' '')
+    if (-not [string]::IsNullOrWhiteSpace($recorded)) { return $recorded }
     $sessionStateRoot = [string](Get-RooIndustriesPropertyValue $Session 'stateRoot' '')
-    if ([string]::IsNullOrWhiteSpace($StateRoot) -and -not [string]::IsNullOrWhiteSpace($sessionStateRoot) -and $sessionStateRoot -ne (Resolve-RooIndustriesProcessPolicyStateRoot '')) {
-        $StateRoot = Split-Path $sessionStateRoot -Parent
+    if (-not [string]::IsNullOrWhiteSpace($sessionStateRoot)) {
+        $StateRoot = if ($sessionStateRoot -eq (Resolve-RooIndustriesProcessPolicyStateRoot '')) { '' } else { Split-Path $sessionStateRoot -Parent }
     }
     return Join-Path (Join-Path (Resolve-RooIndustriesProcessPolicyRuntimeStateRoot $StateRoot) $script:RooIndustriesProcessPolicyAuditFolderName) 'audit.jsonl'
 }

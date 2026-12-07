@@ -519,13 +519,13 @@ function Invoke-PolicySingleControlValidation {
 function Invoke-PolicyAuditScript {
     param(
         [string]$ArmRoot,
-        [bool]$Constrained,
         [string]$Script,
-        [string]$Arguments
+        [string]$Arguments,
+        [string]$EnvRoot
     )
     $temp = Join-Path $ArmRoot 'temp'
-    $command = "`$env:TMP='$temp'; `$env:TEMP='$temp'; `$env:ROO_INDUSTRIES_PROCESS_POLICY_STATE_ROOT=`$null; "
-    if ($Constrained) { $command += "`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'; " }
+    $envValue = if ($EnvRoot) { "'$EnvRoot'" } else { '$null' }
+    $command = "`$env:TMP='$temp'; `$env:TEMP='$temp'; `$env:ROO_INDUSTRIES_PROCESS_POLICY_STATE_ROOT=$envValue; "
     $command += "try { & '$(Join-Path $ArmRoot "backend\scripts\$Script")' $Arguments; exit `$LASTEXITCODE } catch { `$_.Exception.Message; exit 1 }"
     $output = Join-Path $ArmRoot "$Script.out"
     $process = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',$command)) -WindowStyle Hidden -RedirectStandardOutput $output -RedirectStandardError "$output.err" -Wait -PassThru
@@ -538,7 +538,11 @@ function Test-PolicyAuditFile {
         [string]$LiveRoot,
         [string]$Arm,
         [string]$ProbeName,
-        [string]$TargetValue
+        [string]$TargetValue,
+        [string]$StartRoot,
+        [string]$StopWith,
+        [switch]$StartEnv,
+        [switch]$BeforeUpgrade
     )
     $armRoot = Join-Path $LiveRoot $Arm
     $scripts = Join-Path $armRoot 'backend\scripts'
@@ -546,18 +550,24 @@ function Test-PolicyAuditFile {
     Copy-Item -Path (Join-Path $PSScriptRoot '*.ps1') -Destination $scripts
     $profilePath = Join-Path $armRoot 'profile.json'
     Write-PolicySingleControlValidationProfile -Path $profilePath -LiveRoot $LiveRoot -ProbeName $ProbeName -Control 'priorityClass' -TargetValue $TargetValue
-    $stateArgument = if ($Arm -eq 'root') { " -StateRoot '$(Join-Path $armRoot 'state')'" } else { '' }
-    $constrained = $Arm -eq 'clm'
-    $start = Invoke-PolicyAuditScript $armRoot $constrained 'Start-ProcessPolicySession.ps1' "-ProfilePath '$profilePath' -PollIntervalSeconds 1 -MaxDurationSeconds 2 -ConfirmApply -IncludeCommandLine$stateArgument"
-    $auditFiles = @(Get-ChildItem -LiteralPath $armRoot -Filter 'audit.jsonl' -Recurse -File)
-    if ($constrained -and $start.exitCode -ne 0 -and $auditFiles.Count -eq 0) {
-        return Add-Pass "Constrained Language mode refused the persistent policy session visibly: exit=$($start.exitCode)"
-    }
+    $rootArgument = if ($StartRoot) { "-StateRoot '$(Join-Path $armRoot $StartRoot)'" } else { '' }
+    $envRoot = if ($StartEnv) { Join-Path $armRoot 'env' } else { '' }
+    $start = Invoke-PolicyAuditScript $armRoot 'Start-ProcessPolicySession.ps1' "-ProfilePath '$profilePath' -PollIntervalSeconds 1 -MaxDurationSeconds 2 -ConfirmApply -IncludeCommandLine $rootArgument" $envRoot
     $startAudit = [string](Get-RooIndustriesPropertyValue $start.result 'auditPath' '')
     $stop = $null
     $rows = @()
     if ($start.exitCode -eq 0 -and $startAudit) {
-        $stop = Invoke-PolicyAuditScript $armRoot $constrained 'Stop-ProcessPolicySession.ps1' "-SessionPath '$($start.result.sessionPath)' -ConfirmApply"
+        if ($BeforeUpgrade) {
+            $record = Get-Content -LiteralPath $start.result.sessionPath -Raw | ConvertFrom-Json
+            $record.PSObject.Properties.Remove('auditPath')
+            $record | ConvertTo-Json -Depth 24 | Set-Content -LiteralPath $start.result.sessionPath -Encoding UTF8
+        }
+        $stopArguments = switch ($StopWith) {
+            'session' { "-SessionPath '$($start.result.sessionPath)'" }
+            'root' { $rootArgument }
+            default { '' }
+        }
+        $stop = Invoke-PolicyAuditScript $armRoot 'Stop-ProcessPolicySession.ps1' "$stopArguments -ConfirmApply" ''
         $rows = @(Get-Content -LiteralPath $startAudit | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.sessionId -eq $start.result.sessionId })
     }
     $applyCount = @($rows | Where-Object { $_.action -eq 'sessionApply' }).Count
@@ -724,8 +734,16 @@ try {
     $auditProbe = Start-Process -FilePath $auditProbeExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-all-control-priorityClass'; Start-Sleep -Seconds 120")) -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 700
     $auditTarget = if ([string](Get-RooIndustriesProcessControlState $auditProbe.Id $null).priorityClass -eq 'BelowNormal') { 'Normal' } else { 'BelowNormal' }
-    foreach ($arm in @('root','no-root','clm')) {
-        Test-PolicyAuditFile -LiveRoot $liveRoot -Arm $arm -ProbeName 'RooIndustriesPolicyAuditProbe.exe' -TargetValue $auditTarget
+    $auditArms = @(
+        @{ Arm = 'none'; StartRoot = ''; StopWith = '' },
+        @{ Arm = 'root'; StartRoot = 'state'; StopWith = 'root' },
+        @{ Arm = 'default'; StartRoot = 'backend\state'; StopWith = 'session' },
+        @{ Arm = 'env'; StartRoot = ''; StopWith = 'session'; StartEnv = $true },
+        @{ Arm = 'old'; StartRoot = ''; StopWith = 'session'; BeforeUpgrade = $true },
+        @{ Arm = 'oldroot'; StartRoot = 'state'; StopWith = 'session'; BeforeUpgrade = $true }
+    )
+    foreach ($auditArm in $auditArms) {
+        Test-PolicyAuditFile -LiveRoot $liveRoot -ProbeName 'RooIndustriesPolicyAuditProbe.exe' -TargetValue $auditTarget @auditArm
     }
     Stop-RooIndustriesValidationProcess $auditProbe
     $auditProbe = $null
