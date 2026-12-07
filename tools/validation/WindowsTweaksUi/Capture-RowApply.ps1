@@ -179,63 +179,64 @@ try{
  $row=RowItem $window
  $evidence.before=[ordered]@{current=$before;texts=@(Texts $row)}
  Shot $window 'row-before'
- if($ReadOnly){$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null;$status='pass';return}
- $picker=ById $window ($SettingId+'.value')
- $select=(ById $window ($SettingId+'.select')).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
- if($TurnOff){Check ($select.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) ('The row reads as on before it is switched off, saw: '+$before);$select.Toggle()}
- elseif($picker -and -not$picker.Current.IsOffscreen){
-  $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-  $item=WaitFor {@($picker.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Where-Object {$_.Current.Name -ceq $shown -or (Texts $_) -contains $shown})[0]} 20 ('the '+$shown+' choice')
-  $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-  try{$picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()}catch{}
- }else{Check ((Texts $row) -contains $shown) ('The row offers '+$shown+' on this PC')}
- if(-not$TurnOff -and $select.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$select.Toggle()}
- Start-Sleep -Milliseconds 800
- (ById $window 'WindowsTweaksPreview').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
- $approval=WaitFor {$box=ById $window 'WindowsTweaksApproval';if($box -and $box.Current.IsEnabled -and -not$box.Current.IsOffscreen -and (ReviewLines $window).Count){$box}} 120 'the review of the change'
- $evidence.reviewApply=[ordered]@{status=(Status $window);lines=@(ReviewLines $window)}
- Shot $window 'review-apply'
- $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
- foreach($value in $values){Mark $entries[(AddressKey $value.address)] $value.expected};SaveJournal $record
- (ById $window 'WindowsTweaksApply').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
- $applied=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like '*failed*'){$text}} 180 'Apply to finish'
- Check ($applied -eq 'Windows settings saved') ('Apply finishes with Windows settings saved, saw: '+$applied)
- $current=WaitFor {$value=Current $window;if($value -ceq $Reads){$value}} 60 ('the row to read '+$Reads)
- Start-Sleep -Milliseconds 800
- $evidence.applied=[ordered]@{status=$applied;detail=(ById $window 'WindowsTweaksDetail').Current.Name;current=$current;texts=@(Texts (RowItem $window))}
- Shot $window 'applied'
- $after=Snapshot 'applied';RegQuery 'applied'
- foreach($value in $values){Check (Same $after[(AddressKey $value.address)].state $value.expected) ('Windows reads '+$value.address.valueName+' as '+(Describe $value.expected)+' after Apply')}
- foreach($value in $values){Mark $entries[(AddressKey $value.address)] $value.expected -Done};SaveJournal $record
- Start-Sleep -Seconds 10
- $held=Snapshot 'held'
- foreach($value in $values){Check (Same $held[(AddressKey $value.address)].state $value.expected) ($value.address.valueName+' still reads '+(Describe $value.expected)+' ten seconds later')}
- [RooIndustriesRowApply]::SetWindowPos($hwnd,[IntPtr]::new(-2),0,0,0,0,0x0003)|Out-Null
- if($SettingsApplied){Check ((SettingsToggle 'applied') -eq $SettingsApplied) ('Windows Settings shows '+$SettingsToggle+' '+$SettingsApplied+' after Apply')}
- [RooIndustriesRowApply]::SetWindowPos($hwnd,[IntPtr]::new(-1),0,0,0,0,0x0003)|Out-Null
- [RooIndustriesRowApply]::SetForegroundWindow($hwnd)|Out-Null
- (ById $window 'WindowsTweaksRestore').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
- $approval=WaitFor {$box=ById $window 'WindowsTweaksApproval';if($box -and $box.Current.IsEnabled -and -not$box.Current.IsOffscreen -and (ReviewLines $window).Count){$box}} 120 'the review of Undo'
- Start-Sleep -Milliseconds 800
- $evidence.reviewUndo=[ordered]@{status=(Status $window);lines=@(ReviewLines $window)}
- Shot $window 'review-undo'
- $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
- foreach($value in $values){Mark $entries[(AddressKey $value.address)] $seeded[(AddressKey $value.address)].state};SaveJournal $record
- (ById $window 'WindowsTweaksApply').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
- $undone=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved','Saved choices removed' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like '*failed*'){$text}} 180 'Undo to finish'
- Check ($undone -eq 'Windows settings saved') ('Undo finishes with Windows settings saved, saw: '+$undone)
- $restoredCurrent=WaitFor {$value=Current $window;if($value -ceq $before){$value}} 60 ('the row to read '+$before+' again')
- Start-Sleep -Milliseconds 800
- $evidence.undone=[ordered]@{status=$undone;detail=(ById $window 'WindowsTweaksDetail').Current.Name;current=$restoredCurrent;undoAvailable=(ById $window 'WindowsTweaksRestore').Current.IsEnabled;texts=@(Texts (RowItem $window))}
- Shot $window 'undone'
- Check (-not$evidence.undone.undoAvailable) 'Nothing is left to undo after Undo'
- $back=Snapshot 'undone';RegQuery 'undone'
- foreach($value in $values){Check (Same $back[(AddressKey $value.address)].state $seeded[(AddressKey $value.address)].state) ('Undo puts '+$value.address.valueName+' back to '+$seeded[(AddressKey $value.address)].text)}
- foreach($value in $values){Mark $entries[(AddressKey $value.address)] $seeded[(AddressKey $value.address)].state -Done};SaveJournal $record
- [RooIndustriesRowApply]::SetWindowPos($hwnd,[IntPtr]::new(-2),0,0,0,0,0x0003)|Out-Null
- if($SettingsRestored){Check ((SettingsToggle 'undone') -eq $SettingsRestored) ('Windows Settings shows '+$SettingsToggle+' '+$SettingsRestored+' after Undo')}
- $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
- if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
+ if($ReadOnly){$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null}else{
+  $picker=ById $window ($SettingId+'.value')
+  $select=(ById $window ($SettingId+'.select')).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+  if($TurnOff){Check ($select.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) ('The row reads as on before it is switched off, saw: '+$before);$select.Toggle()}
+  elseif($picker -and -not$picker.Current.IsOffscreen){
+   $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+   $item=WaitFor {@($picker.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Where-Object {$_.Current.Name -ceq $shown -or (Texts $_) -contains $shown})[0]} 20 ('the '+$shown+' choice')
+   $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+   try{$picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()}catch{}
+  }else{Check ((Texts $row) -contains $shown) ('The row offers '+$shown+' on this PC')}
+  if(-not$TurnOff -and $select.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$select.Toggle()}
+  Start-Sleep -Milliseconds 800
+  (ById $window 'WindowsTweaksPreview').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $approval=WaitFor {$box=ById $window 'WindowsTweaksApproval';if($box -and $box.Current.IsEnabled -and -not$box.Current.IsOffscreen -and (ReviewLines $window).Count){$box}} 120 'the review of the change'
+  $evidence.reviewApply=[ordered]@{status=(Status $window);lines=@(ReviewLines $window)}
+  Shot $window 'review-apply'
+  $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+  foreach($value in $values){Mark $entries[(AddressKey $value.address)] $value.expected};SaveJournal $record
+  (ById $window 'WindowsTweaksApply').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $applied=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like '*failed*'){$text}} 180 'Apply to finish'
+  Check ($applied -eq 'Windows settings saved') ('Apply finishes with Windows settings saved, saw: '+$applied)
+  $current=WaitFor {$value=Current $window;if($value -ceq $Reads){$value}} 60 ('the row to read '+$Reads)
+  Start-Sleep -Milliseconds 800
+  $evidence.applied=[ordered]@{status=$applied;detail=(ById $window 'WindowsTweaksDetail').Current.Name;current=$current;texts=@(Texts (RowItem $window))}
+  Shot $window 'applied'
+  $after=Snapshot 'applied';RegQuery 'applied'
+  foreach($value in $values){Check (Same $after[(AddressKey $value.address)].state $value.expected) ('Windows reads '+$value.address.valueName+' as '+(Describe $value.expected)+' after Apply')}
+  foreach($value in $values){Mark $entries[(AddressKey $value.address)] $value.expected -Done};SaveJournal $record
+  Start-Sleep -Seconds 10
+  $held=Snapshot 'held'
+  foreach($value in $values){Check (Same $held[(AddressKey $value.address)].state $value.expected) ($value.address.valueName+' still reads '+(Describe $value.expected)+' ten seconds later')}
+  [RooIndustriesRowApply]::SetWindowPos($hwnd,[IntPtr]::new(-2),0,0,0,0,0x0003)|Out-Null
+  if($SettingsApplied){Check ((SettingsToggle 'applied') -eq $SettingsApplied) ('Windows Settings shows '+$SettingsToggle+' '+$SettingsApplied+' after Apply')}
+  [RooIndustriesRowApply]::SetWindowPos($hwnd,[IntPtr]::new(-1),0,0,0,0,0x0003)|Out-Null
+  [RooIndustriesRowApply]::SetForegroundWindow($hwnd)|Out-Null
+  (ById $window 'WindowsTweaksRestore').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $approval=WaitFor {$box=ById $window 'WindowsTweaksApproval';if($box -and $box.Current.IsEnabled -and -not$box.Current.IsOffscreen -and (ReviewLines $window).Count){$box}} 120 'the review of Undo'
+  Start-Sleep -Milliseconds 800
+  $evidence.reviewUndo=[ordered]@{status=(Status $window);lines=@(ReviewLines $window)}
+  Shot $window 'review-undo'
+  $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+  foreach($value in $values){Mark $entries[(AddressKey $value.address)] $seeded[(AddressKey $value.address)].state};SaveJournal $record
+  (ById $window 'WindowsTweaksApply').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $undone=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved','Saved choices removed' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like '*failed*'){$text}} 180 'Undo to finish'
+  Check ($undone -eq 'Windows settings saved') ('Undo finishes with Windows settings saved, saw: '+$undone)
+  $restoredCurrent=WaitFor {$value=Current $window;if($value -ceq $before){$value}} 60 ('the row to read '+$before+' again')
+  Start-Sleep -Milliseconds 800
+  $evidence.undone=[ordered]@{status=$undone;detail=(ById $window 'WindowsTweaksDetail').Current.Name;current=$restoredCurrent;undoAvailable=(ById $window 'WindowsTweaksRestore').Current.IsEnabled;texts=@(Texts (RowItem $window))}
+  Shot $window 'undone'
+  Check (-not$evidence.undone.undoAvailable) 'Nothing is left to undo after Undo'
+  $back=Snapshot 'undone';RegQuery 'undone'
+  foreach($value in $values){Check (Same $back[(AddressKey $value.address)].state $seeded[(AddressKey $value.address)].state) ('Undo puts '+$value.address.valueName+' back to '+$seeded[(AddressKey $value.address)].text)}
+  foreach($value in $values){Mark $entries[(AddressKey $value.address)] $seeded[(AddressKey $value.address)].state -Done};SaveJournal $record
+  [RooIndustriesRowApply]::SetWindowPos($hwnd,[IntPtr]::new(-2),0,0,0,0,0x0003)|Out-Null
+  if($SettingsRestored){Check ((SettingsToggle 'undone') -eq $SettingsRestored) ('Windows Settings shows '+$SettingsToggle+' '+$SettingsRestored+' after Undo')}
+  $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
+ }
  $status='pass'
 }catch{$failure=$_;$evidence.error=$_.Exception.Message}
 function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
