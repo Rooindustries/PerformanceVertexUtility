@@ -30,7 +30,7 @@ function Wait-ProofSetup($Child,[string]$Image,[string]$Name){
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while(-not $Child.WaitForExit(250)){
         $ids=@($Child.Id)+@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$Child.Id)|ForEach-Object {[int]$_.ProcessId})
-        foreach($text in [RooIndustriesProof.Boxes]::Close([int[]]$ids)){$script:boxes.Add($text)}
+        foreach($text in [RooIndustriesProof.Boxes]::Close([int[]]$ids,(Join-Path $caseRoot 'phase.txt'))){$script:boxes.Add($text)}
         if($clock.ElapsedMilliseconds -lt $setupLimit){continue}
         Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $Name
         $timedOut='The native setup event proof timed out ('+$Name+')'
@@ -91,13 +91,13 @@ delegate bool Visit(IntPtr w,IntPtr l);
 [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr w,StringBuilder s,int n);
 [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SendMessage(IntPtr w,uint m,IntPtr a,StringBuilder s);
 [DllImport("user32.dll")]static extern bool PostMessage(IntPtr w,uint m,IntPtr a,IntPtr b);
-public static string[] Close(int[] ids){
+public static string[] Close(int[] ids,string phase){
 var shown=new List<string>();
 EnumWindows((w,l)=>{int p;GetWindowThreadProcessId(w,out p);var c=new StringBuilder(64);GetClassName(w,c,c.Capacity);
 if(Array.IndexOf(ids,p)<0||!IsWindowVisible(w)||c.ToString()!="#32770")return true;
 var text=new List<string>();
-EnumChildWindows(w,(k,m)=>{var t=new StringBuilder(4096);SendMessage(k,0x0D,(IntPtr)t.Capacity,t);text.Add(t.ToString());return true;},IntPtr.Zero);
-shown.Add(string.Join(" ",text).Replace("\r"," ").Replace("\n"," ").Trim());
+EnumChildWindows(w,(k,m)=>{var n=new StringBuilder(64);GetClassName(k,n,n.Capacity);var t=new StringBuilder(4096);SendMessage(k,0x0D,(IntPtr)t.Capacity,t);if(n.ToString()=="Static"&&t.Length>0)text.Add(t.ToString());return true;},IntPtr.Zero);
+shown.Add((System.IO.File.Exists(phase)?System.IO.File.ReadAllText(phase).Trim():"")+"-box="+string.Join(" ",text).Replace("\r"," ").Replace("\n"," ").Trim());
 PostMessage(w,0x10,IntPtr.Zero,IntPtr.Zero);return true;},IntPtr.Zero);
 return shown.ToArray();}}}
 '@
@@ -161,6 +161,7 @@ function InitializeSetup(): Boolean;
 begin
   ProofWork := ExpandConstant('{param:proofwork}');
   if (ProofWork = '') or (Pos(Lowercase(ProofWork + '\'), Lowercase(ExpandConstant('{param:DIR}'))) <> 1) and DirExists(ExtractFileDrive(ExpandConstant('{param:DIR}')) + '\') then RaiseException('Proof install path differs');
+  SaveStringToFile(ProofWork + '\phase.txt', 'install', False);
   if ProofLoad(ExpandConstant('{param:proofhive}'), ProofFixtureKey, $F003F, 0, 0) <> 0 then RaiseException('Proof hive failed');
   if ProofOpen(ProofFixtureKey, ExpandConstant('{param:proofsid}'), 0, $F003F, ProofUserKey) <> 0 then RaiseException('Proof SID failed');
   if ProofOverride(HKCU, ProofUserKey) <> 0 then RaiseException('Proof override failed');
@@ -170,6 +171,7 @@ procedure DeinitializeSetup();
 var
   Calls: AnsiString;
 begin
+  SaveStringToFile(ProofWork + '\phase.txt', 'uninstall', False);
   try
     ProofUninstall := IntToStr(Ord(InitializeUninstall()));
   except
@@ -255,7 +257,7 @@ $wrapper
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'+$Extra))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
         try{$code=Wait-ProofSetup $child $start.FileName $Name}finally{$child.Dispose()}
-        $text=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))+(@($script:boxes|ForEach-Object {"`nbox="+$_}) -join '')
+        $text=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))+(@($script:boxes|ForEach-Object {"`n"+$_}) -join '')
         [IO.File]::WriteAllText((Join-Path $OutDir ($Name+'-report.txt')),$text+"`nexit="+$code,[Text.UTF8Encoding]::new($false))
         return @($code,$text)
     }
@@ -391,7 +393,8 @@ $wrapper
             if($case -eq 'relaunch'){
                 $named='The app folder '+[regex]::Escape($app)+' passes through a link, or a standard Windows user owns it or can change it'
                 $logged=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
-                Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^box='+$named) -and $logged -match ('(?m)^\S+ \S+ +'+$named) -and $logged -cmatch ('(?m)^\S+ \S+ +APP_FOLDER_REFUSED '+[regex]::Escape($app)+'\r?$')) 'A refused update shows the refusal by name in a message box the silent switches do not hide, logs it by name with the APP_FOLDER_REFUSED reason code and exits with the refused exit code' $report
+                Check ($exit -eq $prepareRefusedExit -and @(($report -split '\r?\n') -like 'install-box=*').Count -eq 1 -and $report -match ('(?m)^install-box='+$named) -and $logged -match ('(?m)^\S+ \S+ +'+$named) -and $logged -cmatch ('(?m)^\S+ \S+ +APP_FOLDER_REFUSED '+[regex]::Escape($app)+'\r?$')) 'A refused update shows the refusal by name in a message box the silent switches do not hide, logs it by name with the APP_FOLDER_REFUSED reason code and exits with the refused exit code' $report
+                Check (@(($report -split '\r?\n') -like 'uninstall-box=*').Count -eq 1 -and $report -match ('(?m)^uninstall-box='+$named)) 'The uninstall check in the same refused update shows the refusal by name in its own message box the silent switches do not hide' $report
                 $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($app+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object ExecutablePath)
                 Check (-not $running.Count -and -not(Test-Path -LiteralPath (Join-Path $app 'app\started.txt'))) 'A refused update starts nothing from the app folder afterwards, the relaunch included' ($running -join '; ')
             }
