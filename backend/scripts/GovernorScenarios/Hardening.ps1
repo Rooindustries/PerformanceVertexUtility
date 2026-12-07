@@ -350,7 +350,7 @@ function Test-ScenarioSessionReadbackErrors {
     $preview=[IO.File]::ReadAllText($session.file)
     $message='QuillReadbackMessage'
     $game=ConvertTo-Json ($preview|ConvertFrom-Json).gamePath
-    foreach($apiError in @('{"api":"QuillApi","codeKind":"win32","code":5,"access":"0x1000","message":"'+$message+'"}','{"api":"QuillApi","codeKind":"win32","code":1314,"access":"0x1000","message":"'+$message+'"}','null')){
+    foreach($apiError in @(@(5,1314)|ForEach-Object {'{"api":"QuillApi","codeKind":"win32","code":'+$_+',"access":"0x1000","message":"'+$message+'"}'})+@('null')){
         $value=if($apiError -ceq 'null'){'null'}else{'3'}
         $games='[{"identity":{"processId":5,"creationTimeFileTimeUtc":"1","executablePath":'+$game+'},"fields":[{"name":"gpuPriority","route":"native","status":"applied","observed":{"known":true,"value":'+$value+',"error":'+$apiError+'}}],"exited":false}]'
         Write-SessionState $preview $session.file $session.hash 1 $games
