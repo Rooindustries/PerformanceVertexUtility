@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
 
@@ -69,6 +70,20 @@ static class PrivilegeChecks
             var framework = TimerStartupControl.StartupScript(assembly, launcher, false, root);
             check(bundled.Contains("Get-FileHash -LiteralPath '" + launcher + "'", StringComparison.Ordinal) && bundled.Contains(OperationFiles.HashFile(launcher), StringComparison.Ordinal), "Installed timer startup verifies the executable it launches");
             check(bundled.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal) && framework.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal), "Timer startup verifies the helper assembly in both layouts");
+            var named = Path.Combine(root, "caf\u00e9 \u2019");
+            Directory.CreateDirectory(named);
+            var helper = Path.Combine(named, "Optimizer.Host.dll");
+            var command = Path.Combine(named, "Optimizer.Host.cmd");
+            var script = Path.Combine(named, "startup.ps1");
+            File.WriteAllText(helper, "assembly");
+            File.WriteAllText(command, "@exit /b 7");
+            File.WriteAllBytes(script, new UTF8Encoding(false).GetBytes(TimerStartupControl.StartupScript(helper, command, true, named)));
+            foreach (var mode in new[] { "FullLanguage", "ConstrainedLanguage" })
+            {
+                var run = DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
+                    Convert.ToBase64String(Encoding.Unicode.GetBytes("$ExecutionContext.SessionState.LanguageMode='" + mode + "'; & " + RuntimeEnvironment.PowerShellLiteral(script) + "; exit $LASTEXITCODE")));
+                check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in " + mode + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
+            }
         }
         finally { Directory.Delete(root, true); }
     }

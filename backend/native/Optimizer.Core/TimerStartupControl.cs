@@ -42,9 +42,13 @@ public static class TimerStartupControl
         catch { Marshal.FinalReleaseComObject(scheduler); throw; }
     }
     internal static string StartupScript(string assembly, string launcher, bool bundled, string root) => Script(assembly, launcher, bundled, root, value => value.All(char.IsAscii)
-        ? RuntimeEnvironment.PowerShellLiteral(value) : "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(Encoding.UTF8.GetBytes(value)) + "')))");
-    private static string EarlierStartupScript(string assembly, string launcher, bool bundled, string root) =>
-        Script(assembly, launcher, bundled, root, value => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'");
+        ? RuntimeEnvironment.PowerShellLiteral(value) : "(-join [char[]](" + string.Join(",", value.Select(c => (int)c)) + "))");
+    private static string[] EarlierStartupScripts(string assembly, string launcher, bool bundled, string root) =>
+    [
+        Script(assembly, launcher, bundled, root, value => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'"),
+        Script(assembly, launcher, bundled, root, value => value.All(char.IsAscii)
+            ? RuntimeEnvironment.PowerShellLiteral(value) : "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(Encoding.UTF8.GetBytes(value)) + "')))"),
+    ];
     private static string Script(string assembly, string launcher, bool bundled, string root, Func<string, string> literal)
     {
         string Verify(string file) => "if((Get-FileHash -LiteralPath " + literal(file) + " -Algorithm SHA256).Hash -cne " + literal(OperationFiles.HashFile(file)) + "){throw 'The timer helper changed; review its startup registration again.'}\n";
@@ -145,7 +149,7 @@ public static class TimerStartupControl
                             if (NativeFiles.Info(receiptFile).Links != 1) throw new InvalidDataException("The timer startup receipt has another hard link.");
                             var bytes = File.ReadAllBytes(scriptPath);
                             if (!string.Equals(OperationFiles.Hash(bytes), receipt.ScriptHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer startup script hash differs from its receipt.");
-                            if (!new[] { StartupScript(assembly, launcher, true, startupRoot), EarlierStartupScript(assembly, launcher, true, startupRoot) }.Any(script => bytes.AsSpan().SequenceEqual(new UTF8Encoding(false).GetBytes(script))))
+                            if (!EarlierStartupScripts(assembly, launcher, true, startupRoot).Prepend(StartupScript(assembly, launcher, true, startupRoot)).Any(script => bytes.AsSpan().SequenceEqual(new UTF8Encoding(false).GetBytes(script))))
                                 throw new InvalidDataException("The timer startup script bytes differ from this install.");
                             if (!string.Equals(Fingerprint(found), receipt.DefinitionHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer task fingerprint differs from its receipt.");
                             if (rootLease.Moved || operationLease.Moved) throw new IOException("The timer recovery folder moved while its ownership was checked.");
