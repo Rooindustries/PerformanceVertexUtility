@@ -592,7 +592,8 @@ static class ChildEnvironmentChecks
                         catch (Exception error) when (error is IOException or JsonException or InvalidDataException) { }
                     check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + runner.Output + runner.Error : "no watch.json: " + runner.Output + runner.Error) + ")" : ""));
                     var handed = OperationFiles.Read<JsonElement>(Path.Combine(session, "watch-request.json")).GetProperty("repoRoot").GetString();
-                    check(RuntimeEnvironment.Release ? handed is not null && handed != install + "\\" && NativeFiles.DirectoryIdentity(handed) == NativeFiles.DirectoryIdentity(install) : handed == install + "\\", "The " + kind + " hands its recovery watcher " + (RuntimeEnvironment.Release ? "its own installation folder, not the spelling the request used" : "the requested folder") + ": " + handed);
+                    static string? Final(string path) { using var handle = NativeFiles.OpenDirectory(path); return NativeFiles.FinalPath(handle); }
+                    check(RuntimeEnvironment.Release ? handed is not null && handed != install + "\\" && NativeFiles.SameFinalPath(Final(handed), Final(install)) : handed == install + "\\", "The " + kind + " hands its recovery watcher " + (RuntimeEnvironment.Release ? "its own installation folder, not the spelling the request used" : "the requested folder") + ": " + handed);
                     var own = ProcessEnvironmentReader.Read(runner.Id);
                     ChildEnv.Report(check, kind + " own environment", env, own, Verify(env, own, expectedImage));
                     var seen = ProcessEnvironmentReader.Read(ready!.Watcher.ProcessId);
