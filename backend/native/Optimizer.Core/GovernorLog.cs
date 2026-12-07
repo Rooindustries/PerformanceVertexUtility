@@ -108,14 +108,12 @@ public sealed record GovernorDamagedRulesSkipped(int Rules, GovernorFailure[] Fa
 
 public sealed record GovernorRulesUnusable(GovernorFailure? Folder, int Rules, GovernorFailure[] Failures) : GovernorRecord
 {
-    internal override bool Valid => Failures is not null && (Folder is null
-        ? Failures.Length > 0 && Rules >= Failures.Length && Failures.All(failure => failure is { Valid: true }) && Failures.Distinct().Count() == Failures.Length
-        : Folder.Valid && Rules == 0 && Failures.Length == 0);
+    internal override bool Valid => Failures is not null && (Folder is null ? new GovernorDamagedRules(Rules, Failures).Valid : Folder.Valid && Rules == 0 && Failures.Length == 0);
 }
 
-public sealed record GovernorReloadFailed(GovernorStateProblem? Reason = null, GovernorFailure? Failure = null) : GovernorRecord
+public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRecord
 {
-    internal override bool Valid => Reason is null ? Failure is { Valid: true } : Failure is null;
+    internal override bool Valid => Failure is { Valid: true };
 }
 
 public sealed record GovernorSessionConflict(string RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord

@@ -756,6 +756,9 @@ function Test-ScenarioRuleFileUnreadable {
     Assert-GovernorLogSafe $logged @($script:policyRoot,$ruleB.ruleId,'Rule B')
     [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"schemaVersion"\s*:\s*1','"schemaVersion":2'),[Text.UTF8Encoding]::new($false))
     Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures|Where-Object {$_.exception -ceq 'InvalidDataException'}).Count -gt 0}).Count -gt 0} 10 250)) 'A rule file that fails in a new way at the same count is logged again'
+    Assert (@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -ceq 'InvalidDataException' -and $_.failures[0].reason -ceq 'IncompleteRule'}).Count -eq 1) 'A rule that fails validation is logged with its reason'
+    [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"controls"\s*:\s*\{','"controls":{"cpuSets":[1],'),[Text.UTF8Encoding]::new($false))
+    Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.rules -eq 1 -and $_.failures[0].reason -ceq 'OpaqueCpuSets'}).Count -gt 0} 10 250)) 'A rule that fails validation for another reason at the same count is logged again'
     $rules=Join-Path $script:policyRoot 'rules'
     $script:deniedRules=$rules
     $script:cleanups.Add({Set-ScenarioListDenied $script:deniedRules $false})
