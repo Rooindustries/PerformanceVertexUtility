@@ -1,9 +1,9 @@
 [
-{"file": "LeanClientOptimizer.ps1", "function": "", "sink": "Write-JsonFile", "target": "$path", "kind": "not-report", "reason": "LeanClient benchmark baseline snapshot (state)"},
+{"file": "LeanClientOptimizer.ps1", "function": "", "sink": "Write-JsonFile", "target": "$path", "kind": "report", "route": "LeanClientOptimizer -Mode Baseline baselines/baseline-<stamp>.json and -Mode SmokeTest smoke/smoke-<stamp>.json, each path returned to the caller"},
 {"file": "LeanClientOptimizer.ps1", "function": "Invoke-ApplyModule", "sink": "New-ModuleBackup", "target": "$module", "kind": "not-report", "reason": "module backup folder"},
 {"file": "LeanClientOptimizer.ps1", "function": "Invoke-ApplyModule", "sink": "Set-ServiceFromManifest", "target": "$backupPath", "kind": "not-report", "reason": "service backup manifest"},
 {"file": "LeanClientOptimizer.ps1", "function": "Invoke-ApplyModule", "sink": "Write-JsonFile", "target": "$backupPath", "kind": "not-report", "reason": "LeanClient apply backup.json (backup)"},
-{"file": "LeanClientOptimizer.ps1", "function": "Invoke-ApplyModule", "sink": "Write-JsonFile", "target": "$runPath", "kind": "not-report", "reason": "harness run record runs/apply-*.json, read back to find applied backups (LeanClientOptimizer.ps1:936) and passed back as -PreviewPath"},
+{"file": "LeanClientOptimizer.ps1", "function": "Invoke-ApplyModule", "sink": "Write-JsonFile", "target": "$runPath", "kind": "report", "route": "LeanClientOptimizer -Mode ApplyModule result runs/apply-<module>-<stamp>.json, its path returned as the preview the caller reviews"},
 {"file": "LeanClientOptimizer.ps1", "function": "Invoke-RollbackModule", "sink": "Save-DependentRestoreComplete", "target": "$backupPath", "kind": "not-report", "reason": "service backup JSON"},
 {"file": "LeanClientOptimizer.ps1", "function": "Invoke-RollbackModule", "sink": "Write-JsonFile", "target": "$backupPath", "kind": "not-report", "reason": "LeanClient rollback backup (backup)"},
 {"file": "LeanClientOptimizer.ps1", "function": "New-Report", "sink": "Set-Content", "target": "$path", "kind": "report", "route": "LeanClientOptimizer New-Report HTML under DataRoot reports"},
