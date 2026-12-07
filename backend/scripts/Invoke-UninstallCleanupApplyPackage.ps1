@@ -185,7 +185,7 @@ try {
         $executableReviewed = -not [string]::IsNullOrWhiteSpace($reviewedExecutableSha256) -and -not (Test-RooIndustriesCleanupReparsePath $commandExecutable) -and (Get-RooIndustriesReviewedUninstallExecutableHash $commandExecutable) -ceq $reviewedExecutableSha256
     }
     if ($AllowFixtureClaims -and ([string]::IsNullOrWhiteSpace($claimRoot) -or ($hasOfficialCommand -and -not (Test-RooIndustriesCleanupPathWithin $commandExecutable $claimRoot)))) { throw 'Fixture claims apply only to removers inside the fixture root.' }
-    $officialExecutableAllowlisted = (-not $hasOfficialCommand) -or (-not [string]::IsNullOrWhiteSpace($AllowedOfficialExecutablePath) -and $commandExecutable.Equals((Resolve-RooIndustriesPath $AllowedOfficialExecutablePath), [System.StringComparison]::OrdinalIgnoreCase))
+    $officialExecutableAllowlisted = (-not $hasOfficialCommand) -or (-not [string]::IsNullOrWhiteSpace($AllowedOfficialExecutablePath) -and $commandExecutable.Equals($AllowedOfficialExecutablePath, [System.StringComparison]::OrdinalIgnoreCase))
     $itemsProperty = $cleanupManifest.PSObject.Properties['items']
     $exactTargetsApproved = if (@($fileFolderItems).Count -eq 0) { $hasOfficialCommand -and $null -ne $itemsProperty -and $itemsProperty.Value -is [array] } else { Test-ApplyPackageTargetAllowlist $fileFolderItems $ExactTargetAllowlist }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {

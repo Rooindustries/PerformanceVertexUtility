@@ -160,7 +160,7 @@ try {
     }
 
     $hardwareSatisfied = [bool](Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $preview 'hardwareGate' $null) 'nvidiaGpuPresent' $false)
-    $mockShimPresent = (-not [string]::IsNullOrWhiteSpace($MockNvpiShimPath) -and (Test-Path -LiteralPath (Resolve-RooIndustriesPath $MockNvpiShimPath $MockNvpiShimPath)))
+    $mockShimPresent = (-not [string]::IsNullOrWhiteSpace($MockNvpiShimPath) -and (Test-Path -LiteralPath $MockNvpiShimPath))
     $realMode = ($ExecutorMode -eq 'Real')
     $mockMode = ($ExecutorMode -eq 'Mock')
     $executeRequested = ($ExecutorMode -ne 'Preview')

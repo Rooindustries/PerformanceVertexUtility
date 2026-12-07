@@ -49,7 +49,7 @@ try {
         productName = $script:RooIndustriesUninstallProductName
         capturedAtUtc = Get-RooIndustriesUninstallUtcStamp
         source = 'local-read-only'
-        inventoryPath = if ([string]::IsNullOrWhiteSpace($InventoryPath)) { $null } else { (Resolve-RooIndustriesUninstallPath $InventoryPath $InventoryPath) }
+        inventoryPath = if ([string]::IsNullOrWhiteSpace($InventoryPath)) { $null } else { $InventoryPath }
         protectedCatalogPath = Get-RooIndustriesProtectedAppsPath $ProtectedAppsPath
         policyPath = Get-RooIndustriesUninstallPolicyPath $PolicyPath
         summary = $summary

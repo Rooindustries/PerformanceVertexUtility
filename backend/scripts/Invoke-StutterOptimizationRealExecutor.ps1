@@ -204,7 +204,7 @@ try {
             $nextStep = "Build and sign the native helper source at $helperSourcePath, then run the executable elevated behind approval and before/after counter capture."
         }
         'shader-cache-cleanup' {
-            $root = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { Join-Path $env:LOCALAPPDATA 'NVIDIA' } else { (Resolve-RooIndustriesPath $ShaderCacheRoot) }
+            $root = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { Join-Path $env:LOCALAPPDATA 'NVIDIA' } else { $ShaderCacheRoot }
             $fixtureRun = $AllowDisposableFixtureApply -and (Test-RooIndustriesStutterPathInsideTemp $root)
             if ($canRunReal -and $ConfirmApply -and $AllowRealSystemExecution -and $fixtureRun) {
                 $applyParams = @{

@@ -101,9 +101,9 @@ if($Scenario -eq 'RequestFiles'){
     $stdinOnly='Requests must be passed on standard input.'
     $netNames=@(Get-ChildItem Env:|Where-Object {$_.Name -match '^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'}|ForEach-Object {[pscustomobject]@{name=$_.Name;value=$_.Value}})
     foreach($item in $netNames){Remove-Item -LiteralPath ('Env:\'+$item.name)}
-    function Invoke-HostRaw([string]$Dll,[string]$HostAction,[string]$Argument,[string]$Body){
+    function Invoke-HostRaw([string]$Dll,[string]$HostAction,[string]$Argument,[string]$Body,[string[]]$More=@()){
         $ErrorActionPreference='Continue'
-        $output=@(if($Argument -eq '-'){$Body|& $DotNetPath $Dll $HostAction '-' 2>&1}else{& $DotNetPath $Dll $HostAction $Argument 2>&1})
+        $output=@(if($Argument -eq '-'){$Body|& $DotNetPath $Dll $HostAction '-' @More 2>&1}else{& $DotNetPath $Dll $HostAction $Argument @More 2>&1})
         $code=$LASTEXITCODE
         $text=@($output|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}) -join "`n"
         $diagnostics=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n"
@@ -174,6 +174,13 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
         $occupied=Join-Path $caseRoot 'occupied-report.json'
         [IO.File]::WriteAllText($occupied,'earlier report')
+        $orderBody=@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$occupied;processId=$PID;controls=@{memoryPriority=5}}
+        $otherRepo=Invoke-HostRaw $dll 'process-preview' '-' ($orderBody|ConvertTo-Json -Compress -Depth 5) @($caseRoot)
+        Assert ($otherRepo.exit -ne 0 -and $otherRepo.message -ceq ('Something is already saved at the output path, so nothing was changed: '+$occupied) -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') ('A release helper refuses an occupied report path before it compares the request with the selected backend '+$otherRepo.message)
+        $orderBody.outputPath=Split-Path $occupied -Leaf
+        Push-Location -LiteralPath $caseRoot
+        try {$relative=Invoke-HostRaw $dll 'process-preview' '-' ($orderBody|ConvertTo-Json -Compress -Depth 5)}finally{Pop-Location}
+        Assert ($relative.exit -ne 0 -and $relative.message -ceq ('Something is already saved at the output path, so nothing was changed: '+$occupied)) ('A release helper decides a relative report path once, in its working folder, and names that full path '+$relative.message)
         $owned=Join-Path $caseRoot 'owned-file.txt'
         [IO.File]::WriteAllText($owned,'fixture')
         $leftover=[IO.Directory]::CreateDirectory((Join-Path $caseRoot 'removed-app')).FullName

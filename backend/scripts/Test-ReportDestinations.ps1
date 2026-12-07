@@ -4,7 +4,12 @@ $ErrorActionPreference='Stop'
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-report-destinations-'+[Guid]::NewGuid().ToString('N'))
 $missingState=Join-Path $repoRoot 'backend\state\missing-report-destinations'
-function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
+$failures=[Collections.Generic.List[string]]::new()
+function Assert([bool]$Condition,[string]$Message){if(-not $Condition){$failures.Add($Message);Write-Output ('FAIL '+$Message)}else{Write-Output ('PASS '+$Message)}}
+function Test-Kept([string]$Taken,[string]$Aside){
+    if(Test-Path -LiteralPath $Aside){return -not(Test-Path -LiteralPath $Taken) -and [IO.File]::ReadAllText($Aside) -ceq ('earlier '+(Split-Path $Taken -Leaf))}
+    return [IO.File]::ReadAllText($Taken) -ceq ('earlier '+(Split-Path $Taken -Leaf))
+}
 function Read-Result($Lines){return (@($Lines|Where-Object {$_ -isnot [Management.Automation.ErrorRecord]}) -join [Environment]::NewLine)|ConvertFrom-Json}
 function New-Earlier([string]$Name){$path=Join-Path $root $Name;[IO.File]::WriteAllText($path,'earlier '+$Name);return $path}
 function Test-Refused($Result,[string]$Path){return @($Result.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($Path) -ceq ('earlier '+(Split-Path $Path -Leaf))}
@@ -66,8 +71,7 @@ try {
         [IO.File]::WriteAllText($handoffRequest,($handoff.fields|ConvertTo-Json -Compress))
         $moving=Set-PSBreakpoint -Script $dispatcher -Line $childLine -Action {if(Test-Path -LiteralPath $taken){Move-Item -LiteralPath $taken -Destination $aside}}
         try {$handed=Read-Result (& $dispatcher -Feature $handoff.feature -Action $handoff.action -RequestPath $handoffRequest 2>&1)}finally{Remove-PSBreakpoint $moving}
-        $kept=if(Test-Path -LiteralPath $aside){-not(Test-Path -LiteralPath $taken) -and [IO.File]::ReadAllText($aside) -ceq ('earlier '+(Split-Path $taken -Leaf))}else{Test-Refused $handed $taken}
-        Assert ($LASTEXITCODE -ne 0 -and @($handed.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and $kept) ('The request dispatcher refuses an existing '+$handoff.feature+' '+$handoff.action+' report path before it hands the request on, so moving the file away before the handoff leaves no new report there')
+        Assert ($LASTEXITCODE -ne 0 -and @($handed.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Test-Kept $taken $aside)) ('The request dispatcher refuses an existing '+$handoff.feature+' '+$handoff.action+' report path before it hands the request on, so moving the file away before the handoff leaves no new report there')
     }
     $probe=New-Earlier 'probe.json'
     $probed=Invoke-Outer 'Invoke-NvidiaNipElevatedReadOnlyProbeHelper.ps1' ('-NvpiExecutablePath "'+(Join-Path $root 'missing-nvpi.exe')+'" -ExportPath "'+(Join-Path $root 'probe-export.nip')+'" -OutputPath "'+$probe+'"')
@@ -180,17 +184,47 @@ exit 0
     }
 
     $unmapped=@([char[]](68..90)|Where-Object {-not(Test-Path -LiteralPath ([string]$_+':\'))})[-1]
+    $common=Join-Path $PSScriptRoot 'OperationState.Common.ps1'
+    $resolveLine=(Select-String -LiteralPath $common -SimpleMatch 'if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $DefaultPath }').LineNumber
     foreach($elsewhere in ([string]$unmapped+':\missing\input.json'),'Env:\TEMP'){
-        $taken=New-Earlier 'elsewhere-report.json';$elsewhereRequest=Join-Path $root 'elsewhere-request.json'
-        [IO.File]::WriteAllText($elsewhereRequest,(@{schemaVersion=1;appIds=@('registry:roo-industries-missing');inventoryPath=$elsewhere;outputPath=$taken}|ConvertTo-Json -Compress))
+        $elsewhereRequest=Join-Path $root 'elsewhere-request.json'
         foreach($run in @(
-            @{script='Invoke-OptimizerRequest.ps1';args=('-Feature BulkUninstall -Action Preview -RequestPath "'+$elsewhereRequest+'"')},
-            @{script='Invoke-NvidiaNipExecutor.ps1';args=('-CatalogPath "'+$elsewhere+'" -OutputPath "'+$taken+'"')},
-            @{script='Restore-NvidiaNipProfile.ps1';args=('-CatalogPath "'+$elsewhere+'" -OutputPath "'+$taken+'"')},
-            @{script='Invoke-BulkUninstall.ps1';args=('-Action Status -JournalPath "'+$elsewhere+'" -OutputPath "'+$taken+'"')})){
-            Assert (Test-OuterRefused (Invoke-Outer $run.script $run.args) $taken) ($run.script+' refuses its occupied report path before it reads '+$elsewhere)
+            @{script='Invoke-OptimizerRequest.ps1';args=@{Feature='BulkUninstall';Action='Preview';RequestPath=$elsewhereRequest}},
+            @{script='Invoke-NvidiaNipExecutor.ps1';args=@{CatalogPath=$elsewhere}},
+            @{script='Restore-NvidiaNipProfile.ps1';args=@{CatalogPath=$elsewhere}},
+            @{script='Invoke-BulkUninstall.ps1';args=@{Action='Status';JournalPath=(Join-Path $root 'absent-journal.json');InputPath=$elsewhere}})){
+            $lookupMove=@{unrelated=$elsewhere;taken=(New-Earlier 'elsewhere-report.json');aside=(Join-Path $root 'elsewhere-report.moved')}
+            Remove-Item -LiteralPath $lookupMove.aside -Force -ErrorAction SilentlyContinue
+            [IO.File]::WriteAllText($elsewhereRequest,(@{schemaVersion=1;appIds=@('registry:roo-industries-missing');inventoryPath=$elsewhere;outputPath=$lookupMove.taken}|ConvertTo-Json -Compress))
+            $given=$run.args;if($run.script -ne 'Invoke-OptimizerRequest.ps1'){$given.OutputPath=$lookupMove.taken}
+            $moving=Set-PSBreakpoint -Script $common -Line $resolveLine -Action {if($Path -ceq $lookupMove.unrelated -and (Test-Path -LiteralPath $lookupMove.taken)){Move-Item -LiteralPath $lookupMove.taken -Destination $lookupMove.aside}}
+            try {$ran=Read-Result (& (Join-Path $PSScriptRoot $run.script) @given 2>&1)}finally{Remove-PSBreakpoint $moving}
+            Assert ($LASTEXITCODE -ne 0 -and @($ran.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Test-Kept $lookupMove.taken $lookupMove.aside)) ($run.script+' refuses its occupied report path before it reads '+$elsewhere+', so moving the file away at that lookup leaves no new report there')
         }
     }
+
+    $startHome=[IO.Directory]::CreateDirectory((Join-Path $root 'start-home')).FullName;$startSession=Join-Path $root 'start-session'
+    $startLog=Join-Path $root 'start-host.txt';$startHost=Join-Path $fakeHost 'start-host.ps1'
+    [IO.Directory]::CreateDirectory((Join-Path $fakeHost 'session'))|Out-Null
+    [IO.File]::WriteAllText((Join-Path $fakeHost 'session\RooIndustries.SessionHost.exe'),'')
+    [IO.File]::WriteAllText($startHost,@'
+$request=(@($input) -join "`n")|ConvertFrom-Json
+if($args[1] -eq 'protected-session-check'){[IO.File]::AppendAllText('START_LOG',$request.previewPath+"`n")}
+'{"schemaVersion":1,"status":"completed","data":{"cancelled":true}}'
+exit 0
+'@.Replace('START_LOG',$startLog))
+    function Get-ScheduledTask{[CmdletBinding()]param([string[]]$TaskName)}
+    function Register-ScheduledTask{[CmdletBinding()]param([string]$TaskName,[string]$Description,$Action,$Principal,$Settings,$Trigger,[switch]$Force)}
+    function Start-ScheduledTask{[CmdletBinding()]param([string]$TaskName);throw 'The stand-in scheduler starts nothing.'}
+    function Unregister-ScheduledTask{[CmdletBinding()]param([string]$TaskName,[switch]$Confirm)}
+    Push-Location -LiteralPath $startHome
+    $caught=''
+    try {$null=& $sessionScript -Action Start -PreviewPath 'start-preview.json' -ReviewHash ('0'*64) -SessionRoot $startSession -HostDirectory $fakeHost -DotNetPath $startHost -ConfirmApply 2>&1}catch{$caught=$_.Exception.Message}
+    finally{Pop-Location;Remove-Item function:Get-ScheduledTask,function:Register-ScheduledTask,function:Start-ScheduledTask,function:Unregister-ScheduledTask}
+    $startPreview=Join-Path $startHome 'start-preview.json';$workerRequest=Join-Path $startSession 'worker-request.json'
+    $checked=@(if(Test-Path -LiteralPath $startLog){[IO.File]::ReadAllLines($startLog)})
+    $handed=if(Test-Path -LiteralPath $workerRequest){([IO.File]::ReadAllText($workerRequest)|ConvertFrom-Json).previewPath}
+    Assert ($caught -like '*The stand-in scheduler starts nothing.*' -and $checked.Count -eq 1 -and $checked[0] -ceq $startPreview -and $handed -ceq $startPreview) ('The protected-session Start hands the preview it resolved at entry to both the review check and the worker request '+$caught)
 
     $tools=[IO.Directory]::CreateDirectory((Join-Path $root 'utilities')).FullName
     $cleanupFacts=Join-Path $PSScriptRoot 'Get-CleanupToolFacts.ps1';$systemFacts=Join-Path $PSScriptRoot 'Get-SystemOptimizationFacts.ps1'
@@ -289,3 +323,4 @@ Write-RooIndustriesReport ([ordered]@{schemaVersion=1;status='completed';writer=
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
 Assert (-not(Test-Path -LiteralPath $root)) 'The report destination scenarios remove their folder'
+if($failures.Count){throw ('Report destination checks failed: '+($failures -join ' | '))}

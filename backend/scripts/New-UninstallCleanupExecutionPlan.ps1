@@ -25,7 +25,7 @@ function Get-OfficialPreviewForPlan {
     )
 
     if (-not [string]::IsNullOrWhiteSpace($OfficialPreviewPath)) {
-        return Read-RooIndustriesUninstallJsonFile (Resolve-RooIndustriesUninstallPath $OfficialPreviewPath $OfficialPreviewPath)
+        return Read-RooIndustriesUninstallJsonFile $OfficialPreviewPath
     }
     if ([string]::IsNullOrWhiteSpace($AppId)) {
         throw 'Either -OfficialPreviewPath or -AppId is required for the execution plan.'
@@ -45,7 +45,7 @@ function Get-CleanupManifestForPlan {
     )
 
     if (-not [string]::IsNullOrWhiteSpace($CleanupManifestPath)) {
-        return Read-RooIndustriesUninstallJsonFile (Resolve-RooIndustriesUninstallPath $CleanupManifestPath $CleanupManifestPath)
+        return Read-RooIndustriesUninstallJsonFile $CleanupManifestPath
     }
     if ([string]::IsNullOrWhiteSpace($ScanPath) -and [string]::IsNullOrWhiteSpace($AppId)) {
         throw 'Either -CleanupManifestPath, -ScanPath, or -AppId is required for the execution plan.'
@@ -159,8 +159,8 @@ try {
         status = if ($blockingGateCount -gt 0) { 'blocked' } else { 'review-ready' }
         policyPath = Get-RooIndustriesUninstallPolicyPath $PolicyPath
         sourceArtifacts = [pscustomobject]@{
-            officialPreviewPath = if ([string]::IsNullOrWhiteSpace($OfficialPreviewPath)) { $null } else { Resolve-RooIndustriesUninstallPath $OfficialPreviewPath $OfficialPreviewPath }
-            cleanupManifestPath = if ([string]::IsNullOrWhiteSpace($CleanupManifestPath)) { $null } else { Resolve-RooIndustriesUninstallPath $CleanupManifestPath $CleanupManifestPath }
+            officialPreviewPath = if ([string]::IsNullOrWhiteSpace($OfficialPreviewPath)) { $null } else { $OfficialPreviewPath }
+            cleanupManifestPath = if ([string]::IsNullOrWhiteSpace($CleanupManifestPath)) { $null } else { $CleanupManifestPath }
             officialActionId = [string](Get-RooIndustriesUninstallPropertyValue $officialPreview 'actionId' '')
             cleanupManifestId = [string](Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'manifestId' '')
             sourceScanId = [string](Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'sourceScanId' '')

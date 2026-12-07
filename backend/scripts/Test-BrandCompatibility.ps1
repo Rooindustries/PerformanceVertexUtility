@@ -42,10 +42,11 @@ try{
     $script:fixtureTasks=@()
     $null=& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') @watch
     Check ($scheduled.Count -eq 1) 'Saved launch settings register one sign-in task'
-    $saved=$scheduled[0];$at=$saved.Description.LastIndexOf(' | ')+3
+    $saved=$scheduled[0];$at=$saved.Description.LastIndexOf(' | ')+3;$registered=$saved.Description
     foreach($case in @(
         @{name='the folder in other letter case';description=$saved.Description.Substring(0,$at)+$saved.Description.Substring($at).ToLowerInvariant();same=$true},
         @{name='the product and owner in other letter case';description=$saved.Description.Substring(0,$at).ToLowerInvariant()+$saved.Description.Substring($at);same=$false})){
+        Check ($case.description -cne $registered -and $case.description -ieq $registered) ('The fixture for '+$case.name+' changes the letter case of at least one letter and nothing else')
         $saved.Description=$case.description;$script:fixtureTasks=@($saved);$scheduled.Clear()
         $null=& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') @watch
         Check (($scheduled.Count -eq 0) -eq $case.same) ('Saved launch settings registered with '+$case.name+' are '+$(if($case.same){'kept as they are'}else{'registered again'}))

@@ -246,6 +246,60 @@ try {
     if (@($directRefusals | Where-Object { $_.status -eq 'failed' -and @($_.errors).Count -eq 1 -and $_.errors[0].message -eq 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' }).Count -eq 2 -and -not (Test-Path -LiteralPath $absentExportPath)) {
         Add-Pass 'The direct restore preview refuses the absent export its rollback manifest names as its output, twice, and leaves it absent'
     } else { Add-Failure 'The direct restore preview must refuse the absent export its rollback manifest names as its output and leave it absent' }
+    $separateRefusal = 'The export, rollback manifest and output paths must be three different files. Nothing was changed.'
+    $restoreScript = Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1'
+    $jsonCommon = Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1'
+    $jsonReadLine = (Select-String -LiteralPath $jsonCommon -SimpleMatch 'function Read-RooIndustriesJsonFile').LineNumber + 2
+    $swapExport = Join-Path $tempRoot 'swap-export.nip'; $swapManifest = Join-Path $tempRoot 'swap-rollback.json'
+    $absentManifest.exportPath = $absentExportPath; $firstManifestText = $absentManifest | ConvertTo-Json -Depth 16
+    $absentManifest.exportPath = $swapExport; $swappedManifestText = $absentManifest | ConvertTo-Json -Depth 16
+    $swapMisses = @()
+    for ($step = 1; ; $step++) {
+        [IO.File]::WriteAllText($swapManifest, $firstManifestText)
+        $manifestSwap = @{ at = $step; hits = 0 }
+        $swapping = Set-PSBreakpoint -Script $jsonCommon -Line $jsonReadLine -Action { if ($Path -ceq $swapManifest) { $manifestSwap.hits++; if ($manifestSwap.hits -eq $manifestSwap.at) { [IO.File]::WriteAllText($swapManifest, $swappedManifestText) } } }
+        try { $swapped = ConvertFrom-ScriptJson (& $restoreScript -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $swapManifest -OutputPath $swapExport) } finally { Remove-PSBreakpoint $swapping }
+        if ($manifestSwap.hits -lt $step) { break }
+        if (-not ($swapped.status -eq 'failed' -and @($swapped.errors).Count -eq 1 -and $swapped.errors[0].message -eq $separateRefusal -and -not (Test-Path -LiteralPath $swapExport))) { $swapMisses += $step }
+        Remove-Item -LiteralPath $swapExport -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $swapExport -Force -ErrorAction SilentlyContinue
+    if ($swapMisses.Count -eq 0) {
+        Add-Pass 'The direct restore preview checks the export of the rollback manifest it uses, so a manifest swapped at any read leaves its export absent with the three-files message'
+    } else { Add-Failure ('The direct restore preview must check the export of the rollback manifest it uses; a manifest swapped at read ' + ($swapMisses -join ', ') + ' let its report fill that export') }
+
+    $relativeHome = [IO.Directory]::CreateDirectory((Join-Path $tempRoot 'relative-home')).FullName
+    $relativeLater = [IO.Directory]::CreateDirectory((Join-Path $tempRoot 'relative-later')).FullName
+    $relativeManifest = Join-Path $tempRoot 'relative-rollback.json'; $relativeOutput = Join-Path $relativeLater 'relative-export.nip'
+    $absentManifest.exportPath = 'relative-export.nip'
+    [IO.File]::WriteAllText($relativeManifest, ($absentManifest | ConvertTo-Json -Depth 16))
+    $outputAsJson = ($relativeOutput | ConvertTo-Json).Trim('"')
+    $relativeMisses = @()
+    for ($step = 1; ; $step++) {
+        $pathStep = @{ at = $step; hits = 0 }
+        $moving = Set-PSBreakpoint -Command Resolve-RooIndustriesPath -Action { $pathStep.hits++; if ($pathStep.hits -eq $pathStep.at) { Set-Location -LiteralPath $relativeLater } }
+        Push-Location -LiteralPath $relativeHome
+        try { $relative = ConvertFrom-ScriptJson (& $restoreScript -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $relativeManifest -OutputPath $relativeOutput) } finally { Remove-PSBreakpoint $moving; Pop-Location }
+        $refused = $relative.status -eq 'failed' -and @($relative.errors).Count -eq 1 -and $relative.errors[0].message -eq $separateRefusal -and -not (Test-Path -LiteralPath $relativeOutput)
+        $elsewhere = (Test-Path -LiteralPath $relativeOutput) -and -not [IO.File]::ReadAllText($relativeOutput).Contains($outputAsJson)
+        if (-not ($refused -or $elsewhere)) { $relativeMisses += $step }
+        Remove-Item -LiteralPath $relativeOutput -Force -ErrorAction SilentlyContinue
+        if ($pathStep.hits -lt $step) { break }
+    }
+    if ($relativeMisses.Count -eq 0) {
+        Add-Pass 'The direct restore preview resolves a relative export in its rollback manifest once, so moving PowerShell at any path step never puts its report into the export it uses'
+    } else { Add-Failure ('The direct restore preview must resolve a relative export once; moving PowerShell at path step ' + ($relativeMisses -join ', ') + ' put its report into the export it uses') }
+
+    $sameLeaf = Join-Path $tempRoot 'same-absent-leaf.nip'; $takenOutput = Join-Path $tempRoot 'taken-output.json'
+    [IO.File]::WriteAllText($takenOutput, 'earlier output')
+    foreach ($route in @(@{ name = 'Invoke-NvidiaNipExecutor.ps1'; args = @{ Operation = 'Restore' } }, @{ name = 'Restore-NvidiaNipProfile.ps1'; args = @{} })) {
+        $routeArgs = $route.args
+        $takenRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot $route.name) -HardwareInventoryPath $nvidiaHardware -ExportPath $sameLeaf -RollbackManifestPath $sameLeaf -OutputPath $takenOutput @routeArgs)
+        $evidence.cases['occupied-output-before-input-collision-' + $route.name] = $takenRun
+        if (@($takenRun.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and [IO.File]::ReadAllText($takenOutput) -ceq 'earlier output' -and -not (Test-Path -LiteralPath $sameLeaf)) {
+            Add-Pass ($route.name + ' refuses its occupied report path before it compares an export and rollback manifest that share one absent file')
+        } else { Add-Failure ($route.name + ' must refuse its occupied report path before it compares an export and rollback manifest that share one absent file') }
+    }
 
     $hardLinkOutputPath = Join-Path $tempRoot 'manifest-output-hardlink.json'
     $manifestHashBeforeHardLink = (Get-FileHash -LiteralPath $rollbackPath -Algorithm SHA256).Hash
