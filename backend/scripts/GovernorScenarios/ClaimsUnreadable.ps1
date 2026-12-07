@@ -461,6 +461,46 @@ $counts+=Step @($locked,$second)
     Assert-GovernorLogSafe $logged (@($script:claimsData)+@($result.files))
 }
 
+function Test-ScenarioClaimsRulesFolderHidden {
+    Initialize-ClaimsRedirect
+    $body=@'
+. (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')
+$root=Join-Path (Get-RooIndustriesLocalDataRoot) 'process-rules'
+$rules=Join-Path $root 'rules'
+[IO.Directory]::CreateDirectory($root)|Out-Null
+$user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+function Deny([string]$Path,[string]$Rights,[bool]$On){
+    $folder=[IO.DirectoryInfo]::new($Path)
+    $acl=$folder.GetAccessControl()
+    $rule=[Security.AccessControl.FileSystemAccessRule]::new($user,[Security.AccessControl.FileSystemRights]$Rights,'Deny')
+    if($On){$acl.AddAccessRule($rule)}else{[void]$acl.RemoveAccessRule($rule)}
+    $folder.SetAccessControl($acl)
+}
+function Read-Folder {
+    $script:RooIndustriesGovernorOwnership=$null
+    $script:RooIndustriesGovernorOwnershipFailedAtUtc=[DateTime]::MinValue
+    $script:RooIndustriesGovernorOwnershipLoggedAtUtc=[DateTime]::MinValue
+    return [bool](Get-RooIndustriesGovernorOwnership).failure
+}
+$results=[ordered]@{missing=(Read-Folder)}
+[IO.File]::WriteAllText($rules,'')
+$results.file=Read-Folder
+[IO.File]::Delete($rules)
+[IO.Directory]::CreateDirectory($rules)|Out-Null
+Deny $rules 'ReadAttributes,ListDirectory' $true
+Deny $root 'ListDirectory' $true
+try {$results.hidden=-not [IO.Directory]::Exists($rules);$results.denied=Read-Folder}
+finally {Deny $root 'ListDirectory' $false;Deny $rules 'ReadAttributes,ListDirectory' $false}
+[IO.File]::WriteAllText($resultPath,($results|ConvertTo-Json -Compress))
+'@
+    $result=Invoke-ClaimsChild $body
+    $logged=Read-GovernorRecords $script:claimsRules
+    $folders=@(Get-GovernorRecords $logged 'Could not read the saved rules'|ForEach-Object {[string]$_.folder.exception+'/'+$_.folder.win32Error})
+    Note 'claimsRulesFolderHidden' ([ordered]@{result=$result;folders=$folders})
+    Assert (-not $result.missing -and $result.file -and $result.hidden -and $result.denied -and ($folders -join ',') -ceq 'IOException/267,UnauthorizedAccessException/5') 'The ownership check treats a missing rules folder as empty, and logs a file in its place or a folder whose attributes cannot be read as a rules folder failure'
+    Assert-GovernorLogSafe $logged @($script:claimsData)
+}
+
 function Test-ScenarioClaimsLogTwoWriters {
     Initialize-ClaimsRedirect
     $logs=Join-Path $script:claimsRules 'logs'

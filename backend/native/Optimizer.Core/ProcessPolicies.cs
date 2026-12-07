@@ -349,7 +349,9 @@ public sealed class ProcessPolicyStore
 
     public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<(string Rule, GovernorFailure Failure)>? failures = null)
     {
-        var paths = Directory.Exists(RulesDirectory) ? Directory.GetFiles(RulesDirectory, "*.json") : [];
+        string[] paths;
+        try { paths = Directory.GetFiles(RulesDirectory, "*.json"); }
+        catch (DirectoryNotFoundException) { paths = []; }
         var found = new List<(SavedProcessRule Rule, string Hash)>();
         var read = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var damaged = new List<GovernorFailure>();
