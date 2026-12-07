@@ -222,19 +222,25 @@ try {
     $absentManifest = [IO.File]::ReadAllText($rollbackPath) | ConvertFrom-Json
     $absentManifest.exportPath = $absentExportPath
     [IO.File]::WriteAllText($absentManifestPath, ($absentManifest | ConvertTo-Json -Depth 16))
+    $exportHome = Join-Path $tempRoot 'export-home'; $exportLink = Join-Path $tempRoot 'export-link'
+    [IO.Directory]::CreateDirectory($exportHome) | Out-Null
+    $linkedExportPath = Join-Path $exportHome 'linked-absent.nip'; $linkedManifestPath = Join-Path $tempRoot 'linked-export-rollback.json'
+    $absentManifest.exportPath = Join-Path $exportLink 'linked-absent.nip'
+    [IO.File]::WriteAllText($linkedManifestPath, ($absentManifest | ConvertTo-Json -Depth 16))
     New-PSDrive -Name ReviewNvidia -PSProvider FileSystem -Root $tempRoot | Out-Null
+    New-Item -ItemType Junction -Path $exportLink -Target $exportHome | Out-Null
     try {
-        foreach ($aliasCase in @(@{ name = 'present'; manifest = $rollbackPath; export = $exportPath }, @{ name = 'absent'; manifest = $absentManifestPath; export = $absentExportPath }, @{ name = 'absent, rollback manifest through the drive'; manifest = ('ReviewNvidia:\' + (Split-Path $absentManifestPath -Leaf)); export = $absentExportPath; output = $absentExportPath })) {
+        foreach ($aliasCase in @(@{ name = 'present'; manifest = $rollbackPath; export = $exportPath }, @{ name = 'absent'; manifest = $absentManifestPath; export = $absentExportPath }, @{ name = 'absent, rollback manifest through the drive'; manifest = ('ReviewNvidia:\' + (Split-Path $absentManifestPath -Leaf)); export = $absentExportPath; output = $absentExportPath }, @{ name = 'absent, named through a junction in the rollback manifest'; manifest = $linkedManifestPath; export = $linkedExportPath; output = $linkedExportPath })) {
             $aliasOutput = if ($aliasCase.output) { $aliasCase.output } else { 'ReviewNvidia:\' + (Split-Path $aliasCase.export -Leaf) }
             $aliasCollision = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $aliasCase.manifest -OutputPath $aliasOutput)
-            $exportKept = if ($aliasCase.name -eq 'present') { (Get-FileHash -LiteralPath $exportPath -Algorithm SHA256).Hash -eq $exportHashBeforeCollision } else { -not (Test-Path -LiteralPath $absentExportPath) }
+            $exportKept = if ($aliasCase.name -eq 'present') { (Get-FileHash -LiteralPath $exportPath -Algorithm SHA256).Hash -eq $exportHashBeforeCollision } else { -not (Test-Path -LiteralPath $aliasCase.export) }
             $evidence.cases['output-inherited-export-drive-alias-' + $aliasCase.name] = $aliasCollision
             if ($aliasCollision.status -eq 'failed' -and @($aliasCollision.errors).Count -eq 1 -and
                 $aliasCollision.errors[0].message -eq 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' -and $exportKept) {
                 Add-Pass ('An output path naming the inherited export through a drive alias is refused like its full path, export ' + $aliasCase.name)
             } else { Add-Failure ('An output path naming the inherited export through a drive alias must be refused like its full path, export ' + $aliasCase.name) }
         }
-    } finally { Remove-PSDrive ReviewNvidia }
+    } finally { Remove-PSDrive ReviewNvidia; [IO.Directory]::Delete($exportLink) }
 
     $hardLinkOutputPath = Join-Path $tempRoot 'manifest-output-hardlink.json'
     $manifestHashBeforeHardLink = (Get-FileHash -LiteralPath $rollbackPath -Algorithm SHA256).Hash
