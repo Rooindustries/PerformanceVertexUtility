@@ -165,7 +165,7 @@ try
             break;
         case "protected-session-remove-task":
             RequireConfirmation(request);
-            data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Folder == true) };
+            data = new { removed = ProtectedSessions.RemoveStart(Require(request.SessionRoot, "session directory"), request.StartToken ?? "", request.Ended == true, request.Files == true, request.Folder == true, request.Orphan == true) };
             break;
         case "protected-session-stop":
         case "protected-session-affinity":
@@ -511,6 +511,7 @@ sealed record HostRequest
     public bool? Ended { get; init; }
     public bool? Files { get; init; }
     public bool? Folder { get; init; }
+    public bool? Orphan { get; init; }
     public bool? AcceptLauncherScope { get; init; }
     public AffinityState? Affinity { get; init; }
     public Dictionary<string, JsonElement>? Controls { get; init; }

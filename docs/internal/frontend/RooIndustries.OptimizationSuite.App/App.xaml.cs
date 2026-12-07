@@ -103,7 +103,7 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         var commandLine = System.Environment.GetCommandLineArgs();
-        var savedSettings = commandLine.Length == 2 && commandLine[1] == OptimizerService.SavedSettingsArgument;
+        var savedSettings = commandLine.Length is 2 or 3 && commandLine[1] == OptimizerService.SavedSettingsArgument;
         AppInstance? primary = null;
         try { primary = AppInstance.FindOrRegisterForKey("RooIndustries.OptimizationSuite.Main"); }
         catch (Exception error) { AppLog.Write("start", "Single-window check unavailable: " + error.Message); }

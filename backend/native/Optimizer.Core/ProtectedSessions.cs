@@ -357,10 +357,12 @@ public sealed class ProtectedSessions
         }
     }
 
-    public static bool RemoveStart(string root, string startToken, bool ended, bool files = false, bool folder = false)
+    public static bool RemoveStart(string root, string startToken, bool ended, bool files = false, bool folder = false, bool orphan = false)
     {
         root = Path.GetFullPath(root);
-        if (!Directory.Exists(root)) return false;
+        var made = new List<string>();
+        for (var directory = root; orphan && directory is not null && !Directory.Exists(directory); directory = Path.GetDirectoryName(directory)) made.Add(directory);
+        if (!Directory.Exists(root) && made.Count == 0) return false;
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(root, "worker")); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
@@ -380,11 +382,12 @@ public sealed class ProtectedSessions
 #endif
             foreach (var name in tasks) ScheduledTasks.Delete(name);
             foreach (var path in notes) File.Delete(path);
-            if (!folder || !owned) return true;
-            foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos().Where(entry => !entry.Name.Equals("worker.lock", StringComparison.OrdinalIgnoreCase)))
-                if (entry is DirectoryInfo directory) directory.Delete(true); else entry.Delete();
+            if (made.Count == 0 && (!folder || !owned)) return true;
+            if (made.Count == 0)
+                foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos().Where(entry => !entry.Name.Equals("worker.lock", StringComparison.OrdinalIgnoreCase)))
+                    if (entry is DirectoryInfo directory) directory.Delete(true); else entry.Delete();
         }
-        try { File.Delete(Path.Combine(root, "worker.lock")); Directory.Delete(root); }
+        try { File.Delete(Path.Combine(root, "worker.lock")); foreach (var directory in made.Count == 0 ? [root] : made) Directory.Delete(directory); }
         catch (IOException) { }
         return true;
     }
