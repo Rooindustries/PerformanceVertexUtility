@@ -70,7 +70,8 @@ try {
             return [pscustomobject]@{exit=$run.ExitCode;text=[IO.File]::ReadAllText($output)+[IO.File]::ReadAllText([IO.Path]::ChangeExtension($output,'.err'))}
         }
         function Invoke-Worker([string]$Name){
-            $command="`$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false);& '"+(Join-Path $release 'backend\scripts\Invoke-ProcessPolicyWorker.ps1')+"' -Action Status -PolicyRoot '"+(Join-Path $fixture ('policy-'+$Name))+"'"
+            $modules=(Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules')+';'+(Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsPowerShell\Modules')
+            $command="`$ProgressPreference='SilentlyContinue'; `$env:PSModulePath='"+$modules+"'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); try{`$ErrorActionPreference='Stop';& '"+(Join-Path $release 'backend\scripts\Invoke-ProcessPolicyWorker.ps1')+"' -Action Status -PolicyRoot '"+(Join-Path $fixture ('policy-'+$Name))+"'}catch{[Console]::Error.WriteLine(`$_.Exception.Message);exit 1}"
             $output=Join-Path $OutDir ('worker-'+$Name+'.out')
             Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WorkingDirectory $release -Wait -NoNewWindow -RedirectStandardOutput $output -RedirectStandardError ([IO.Path]::ChangeExtension($output,'.err'))|Out-Null
             return [IO.File]::ReadAllText($output)+[IO.File]::ReadAllText([IO.Path]::ChangeExtension($output,'.err'))
@@ -141,4 +142,4 @@ try {
     if($fixture){Remove-RooIndustriesProtectedFixtureRoot $fixture}
     [IO.File]::WriteAllText((Join-Path $OutDir 'result.json'),([pscustomobject]@{checks=@($checks);limits=$limits}|ConvertTo-Json -Depth 4))
 }
-if(@($checks|Where-Object {-not $_.passed}).Count -gt 0 -or $checks.Count -eq 0){exit 1}
+exit [int](@($checks|Where-Object {-not $_.passed}).Count -gt 0 -or $checks.Count -eq 0)
