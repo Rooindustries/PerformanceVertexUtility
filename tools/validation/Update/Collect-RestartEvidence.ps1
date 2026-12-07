@@ -7,6 +7,7 @@ if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong evidence machine.'}
 if($EndUtc -le $StartUtc -or ($EndUtc-$StartUtc).TotalHours -gt 1){throw 'Supply an increasing evidence window no longer than one hour.'}
 . (Join-Path $PSScriptRoot 'Harness.Common.ps1')
 $nonce=Initialize-HarnessInvocation 'restart-evidence' $OutRoot
+$failure=$null;try{
 Ensure-HarnessOutputDirectory $OutRoot
 $OutRoot=New-HarnessEvidenceDirectory $OutRoot 'restart-evidence'
 $utf8=[Text.UTF8Encoding]::new($false)
@@ -66,6 +67,6 @@ $sshAdmin=Query 'OpenSSH/Admin';Save 'openssh-admin-events.json' $sshAdmin
 $powershell=Query 'Microsoft-Windows-PowerShell/Operational' @(4103,4104)
 $matching=@($powershell.events|Where-Object {($_.message+' '+$_.xml) -match '(?i)shutdown|restart'})
 Save 'powershell-shutdown-restart-events.json' @{log=$powershell.log;enabled=$powershell.enabled;oldest=$powershell.oldest;newest=$powershell.newest;status=$powershell.status;error=$powershell.error;windowEventCount=@($powershell.events).Count;events=$matching}
-Save 'receipt.json' @{machine=$env:COMPUTERNAME;collectedAtUtc=[DateTime]::UtcNow.ToString('o');startUtc=$StartUtc.ToUniversalTime().ToString('o');endUtc=$EndUtc.ToUniversalTime().ToString('o');timeZone=@{id=$tz.Id;baseUtcOffset=[string]$tz.BaseUtcOffset;displayName=$tz.DisplayName};auditPolicyExit=$auditExit;appFiles=$logs.Count;appWindowLines=$windowLines.Count;appRestartLines=$restartLines.Count;systemEvents=@($system.events).Count;securityEvents=@($security.events).Count;shutdownEvents=$shutdown.Count;taskEvents=@($task.events).Count;sshEvents=@($ssh.events).Count;sshAdminEvents=@($sshAdmin.events).Count;powerShellWindowEvents=@($powershell.events).Count;powerShellMatchingEvents=$matching.Count}
-
-Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
+$receipt=@{machine=$env:COMPUTERNAME;collectedAtUtc=[DateTime]::UtcNow.ToString('o');startUtc=$StartUtc.ToUniversalTime().ToString('o');endUtc=$EndUtc.ToUniversalTime().ToString('o');timeZone=@{id=$tz.Id;baseUtcOffset=[string]$tz.BaseUtcOffset;displayName=$tz.DisplayName};auditPolicyExit=$auditExit;appFiles=$logs.Count;appWindowLines=$windowLines.Count;appRestartLines=$restartLines.Count;systemEvents=@($system.events).Count;securityEvents=@($security.events).Count;shutdownEvents=$shutdown.Count;taskEvents=@($task.events).Count;sshEvents=@($ssh.events).Count;sshAdminEvents=@($sshAdmin.events).Count;powerShellWindowEvents=@($powershell.events).Count;powerShellMatchingEvents=$matching.Count}
+}catch{$failure=$_}
+Invoke-HarnessFinish $failure @({param($f) $status=@(Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup)[-1];if(-not$f){if($status -cne 'pass'){throw 'The harness invocation completed as fail.'};Save 'receipt.json' $receipt}})

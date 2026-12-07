@@ -41,10 +41,8 @@ foreach($item in @(Get-HarnessTree $root)){
 }
 [array]::Reverse($entries)
 $lease=@($entries|Where-Object purpose -EQ 'host-lease')
-foreach($entry in $entries){
- if($entry.purpose -eq 'host-lease' -or $entry.id -ceq $rootEntry[0].id -or $entry.lifetime -eq 'retained'){continue}
- Remove-HarnessEntry $entry
-}
+$queue=[Collections.Generic.Queue[object]]::new(@($entries|Where-Object {$_.purpose -ne 'host-lease' -and $_.id -cne $rootEntry[0].id -and $_.lifetime -ne 'retained'}))
+Invoke-HarnessFinish $null @($queue|ForEach-Object {{Remove-HarnessEntry $queue.Dequeue()}})
 foreach($entry in $lease){Remove-HarnessEntry $entry}
 $actual=Get-HarnessFolderIdentity $root
 if($actual.creationTimeFileTimeUtc -cne $rootEntry[0].identity.creationTimeFileTimeUtc){throw 'Frame identity changed; retained.'}
@@ -59,12 +57,11 @@ if(Test-HarnessPath ($script:Harness.LedgerPath+'.previous')){Read-HarnessLedger
 [IO.File]::Delete((Get-HarnessLongPath $script:Harness.LedgerPath))
 return @{saved=$saved;final=$final;rootCreated=$rootEntry[0].identity.creationTimeFileTimeUtc}
 } -NoWrite
-$saved=$teardown.saved;$final=$teardown.final
-try{[IO.Directory]::Delete((Get-HarnessLongPath $root),$false)}catch{
+$saved=$teardown.saved;$final=$teardown.final;$script:Harness.ReadOnly=$true
+try{[IO.Directory]::Delete((Get-HarnessLongPath $root),$false)}catch{Invoke-HarnessFinish $_ @({
  if([IO.Directory]::Exists((Get-HarnessLongPath $root)) -and (Get-HarnessFolderIdentity $root).creationTimeFileTimeUtc -ceq $teardown.rootCreated -and -not(Test-HarnessPath $script:Harness.LedgerPath)){
   $stream=[IO.FileStream]::new((Get-HarnessLongPath $script:Harness.LedgerPath),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
   try{$stream.Write($saved,0,$saved.Length);$stream.Flush($true)}finally{$stream.Dispose()}
  }
- throw
-}
+})}
 $final|ConvertTo-Json -Depth 60 -Compress
