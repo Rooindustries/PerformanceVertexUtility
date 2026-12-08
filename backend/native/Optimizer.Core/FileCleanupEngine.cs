@@ -195,9 +195,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { entry.Status = "deleted"; continue; }
             held.Add(entry.Original.Path, source);
             var current = source.Capture();
-            entry.Status = current.Identity == entry.Original.Identity ? "backedUp" : "deleteIntent";
+            var same = current.Identity == entry.Original.Identity;
+            if (same) entry.Status = "backedUp";
             var emptied = journal.Entries.Any(child => child.Status == "deleted" && string.Equals(Path.GetDirectoryName(child.Original.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase));
-            if (entry.Status == "deleteIntent" || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
+            if (!same || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
                 entry.Original.Differences(current).Any(field => !(emptied && field == "last-write time")))
                 throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
         }

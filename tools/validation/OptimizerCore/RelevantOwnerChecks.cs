@@ -52,6 +52,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "changed");
         ManyApps(check, 3, failAt: "replaced");
         ManyApps(check, 3, failAt: "acl");
+        ManyApps(check, 3, failAt: "swapped");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -383,7 +384,8 @@ static class RelevantOwnerChecks
                 var name = "Roo Industries Batch " + index;
                 var folder = Directory.CreateDirectory(Path.Combine(apps, name)).FullName;
                 File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
-                if (failAt == "changed") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
+                if (failAt is "changed" or "swapped") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
+                if (failAt == "swapped") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
                 var app = new CleanupApplication { AppId = "fixture:batch-" + index, DisplayName = name, Publisher = "Fixture", InstallLocation = folder, PackageFamilyName = null };
                 var authority = new CleanupAuthority
                 {
@@ -437,6 +439,13 @@ static class RelevantOwnerChecks
             {
                 File.Delete(replaced);
                 File.WriteAllText(replaced, "new data");
+            }
+            var swapped = failed && failAt == "swapped" ? Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
+                .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => entry.Status == "backedUp" && !entry.Original.Directory).Original.Path : null;
+            if (swapped is not null)
+            {
+                File.WriteAllText(swapped + ".new", "new data");
+                File.Move(swapped + ".new", swapped, true);
             }
             var opened = failed && failAt == "acl" ? Path.Combine(apps, "Roo Industries Batch 0") : null;
             if (opened is not null)
@@ -499,6 +508,18 @@ static class RelevantOwnerChecks
                     restored.Status == "needsReconciliation" && undo.Contains(replaced + " was kept") && backup && kept,
                     "R-replaced: a batch stopped after saving a delete intent, whose file is then replaced by new data, stays stopped when resumed, and Undo keeps the new file and the backup and says so: failed " +
                     failed + ", resumed " + resumed.Status + ", undo " + restored.Status + ", backup kept " + backup + ", new file kept " + kept + ", undo reason " + undo);
+                return;
+            }
+            if (failAt == "swapped")
+            {
+                var stored = swapped is null ? null : Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
+                    .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => string.Equals(entry.Original.Path, swapped, StringComparison.OrdinalIgnoreCase));
+                var kept = swapped is not null && File.ReadAllText(swapped) == "new data";
+                var whole = swapped is not null && Directory.GetFiles(Path.GetDirectoryName(swapped)!).Length == 3;
+                check(failed && resumed.Status == "needsReconciliation" && swapped is not null && (resumed.Entries[0].Error ?? "").Contains(swapped) &&
+                    stored?.Status == "backedUp" && restored.Status == "restored" && kept && whole && back,
+                    "R-swapped: a batch stopped after its first delete, whose untouched file another program then replaces, stays stopped when resumed naming that file, and Undo puts the deleted file back and settles with the replacement kept: failed " +
+                    failed + ", resumed " + resumed.Status + ", entry " + stored?.Status + ", undo " + restored.Status + ", replacement kept " + kept + ", files back " + whole + ", reason " + resumed.Entries[0].Error);
                 return;
             }
             if (failAt == "acl")
