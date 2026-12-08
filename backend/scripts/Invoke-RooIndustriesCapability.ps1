@@ -490,7 +490,7 @@ function Invoke-RooIndustriesRoutedScript {
     }
     if ($TimeoutSeconds -le 0) { $TimeoutSeconds = 60 }
 
-    $processArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath) + @($Arguments)
+    $processArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath) + @($Arguments | Where-Object { $null -ne $_ })
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     $psi.Arguments = Join-RooIndustriesCommandLine $processArgs
