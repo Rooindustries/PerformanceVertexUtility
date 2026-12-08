@@ -35,6 +35,7 @@ public static class RooIndustriesProcessFixture
     [DllImport("kernel32.dll")] private static extern bool WaitForDebugEvent(byte[] debugEvent, uint milliseconds);
     [DllImport("kernel32.dll")] private static extern bool ContinueDebugEvent(int processId, int threadId, uint status);
     private static int heldThread;
+    public static string Events = "";
 
     public static void Allow(IntPtr process, int rights)
     {
@@ -95,7 +96,7 @@ public static class RooIndustriesProcessFixture
         ContinueDebugEvent(processId, heldThread, 0x10002);
     }
 
-    public static bool HoldExit(int processId, int milliseconds) { return NextEvent(processId, milliseconds, 5) != 0; }
+    public static bool HoldExit(int processId, int milliseconds) { Events = ""; return NextEvent(processId, milliseconds, 5) != 0; }
 
     public static void ReleaseExit(int processId) { ContinueDebugEvent(processId, heldThread, 0x10002); }
 
@@ -109,6 +110,7 @@ public static class RooIndustriesProcessFixture
         {
             if (!WaitForDebugEvent(debugEvent, 100)) continue;
             int code = BitConverter.ToInt32(debugEvent, 0);
+            Events += (Events.Length == 0 ? "" : ",") + code;
             heldThread = BitConverter.ToInt32(debugEvent, 8);
             if (code == 3 || code == 6)
             {
