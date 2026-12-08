@@ -4,7 +4,7 @@ New-Item -ItemType Directory -Path $OutDir|Out-Null
 $work=Join-Path $OutDir ('fixture-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work|Out-Null
 $rows=[Collections.Generic.List[object]]::new()
-function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Name}
+function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passed=$Passed;check=$Name;detail=$Detail});$(if($Passed){'PASS '+$Name}elseif($Detail){'FAIL '+$Name+': '+$Detail}else{'FAIL '+$Name})}
 $setupLimit=125000
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
@@ -367,7 +367,7 @@ $wrapper
             if($case -eq 'null-acl'){
                 $descriptor=[IntPtr]::Zero
                 if(-not([RooIndustriesProof.Acl]::ConvertStringSecurityDescriptorToSecurityDescriptor('D:NO_ACCESS_CONTROL',1,[ref]$descriptor,[IntPtr]::Zero) -and [RooIndustriesProof.Acl]::SetFileSecurity($app,4,$descriptor))){throw 'The app folder fixture could not be left without a permission list'}
-                if((Get-Acl -LiteralPath $app).Sddl -notmatch 'NO_ACCESS_CONTROL'){throw 'The app folder fixture still has a permission list'}
+                $sddl=(Get-Acl -LiteralPath $app).Sddl;if($sddl -notmatch 'NO_ACCESS_CONTROL'){throw ('The app folder fixture still has a permission list: '+$sddl)}
             }
             if($case -eq 'protected'){
                 $tree=@($app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))

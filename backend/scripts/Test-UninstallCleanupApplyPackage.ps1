@@ -10,8 +10,8 @@ $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
 $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
 $realRestore = @{ ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
 $realRestore += @{ FixtureMarkerKey = $markerKey; AllowDisposableFixtureApply = $true }
-function Assert([bool]$Condition, [string]$Message) {
-    if (-not $Condition) { throw $Message }
+function Assert([bool]$Condition, [string]$Message, [string]$Detail = '') {
+    if (-not $Condition) { throw ($Message + $(if ($Detail) { ': ' + $Detail })) }
     Write-Host "PASS $Message"
 }
 function Write-Input($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8 }
@@ -346,7 +346,7 @@ try {
         $case.manifest.items += @{itemId='linked'; type='file'; target=$linked; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $linked); Refresh-Hashes $case
         $result=Read-Result (& $applyScript @a)
         Assert (Test-RooIndustriesAdminCanary $canary) 'A leftover under a link the check cannot read never reaches the link target'
-        Assert ($result.status -eq 'success' -and $result.summary.deletedCount -eq 2 -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $linked -and $result.skipped[0].reason -like '*link*' -and -not (Test-Path -LiteralPath $case.targets[0])) 'That leftover is named as left in place and the other leftovers are removed'
+        Assert ($result.status -eq 'success' -and $result.summary.deletedCount -eq 2 -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $linked -and $result.skipped[0].reason -like '*link*' -and -not (Test-Path -LiteralPath $case.targets[0])) 'That leftover is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
     } finally { Remove-RooIndustriesFixtureLinks $case.root }
     $case=New-Case 'unreadable-leftover'; $a=$case.args
     try {
@@ -355,7 +355,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'The unreadable fixture folder could not be made' }
         $case.manifest.items += @{itemId='held'; type='folder'; target=$unreadable; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $unreadable); Refresh-Hashes $case
         $result=Read-Result (& $applyScript @a)
-        Assert ($result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $unreadable -and [IO.Directory]::Exists($unreadable) -and -not (Test-Path -LiteralPath $case.targets[0])) 'A leftover holding a folder the check cannot read is named as left in place and the other leftovers are removed'
+        Assert ($result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $unreadable -and [IO.Directory]::Exists($unreadable) -and -not (Test-Path -LiteralPath $case.targets[0])) 'A leftover holding a folder the check cannot read is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
     } finally { Remove-RooIndustriesFixtureLinks $case.root }
     $case=New-Case 'kind-mismatch'; $a=$case.args
     $canary=Join-Path $tempRoot 'kind-canary'; New-RooIndustriesAdminCanary $canary
@@ -363,7 +363,7 @@ try {
         $swapped=Join-Path $case.root 'note.txt'; New-RooIndustriesJunction $swapped $canary
         $case.manifest.items += @{itemId='note'; type='file'; target=$swapped; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $swapped); Refresh-Hashes $case
         $result=Read-Result (& $applyScript @a)
-        Assert ((Test-RooIndustriesAdminCanary $canary) -and $result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $swapped -and -not (Test-Path -LiteralPath $case.targets[0])) 'A file leftover replaced by a folder link is named as left in place and the other leftovers are removed'
+        Assert ((Test-RooIndustriesAdminCanary $canary) -and $result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $swapped -and -not (Test-Path -LiteralPath $case.targets[0])) 'A file leftover replaced by a folder link is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
     } finally { Remove-RooIndustriesFixtureLinks $case.root }
     $case=New-Case 'success'; $a=$case.args
     $case.official.commands[0].reviewRequired=$true; Refresh-Hashes $case; $a.ManualReviewApproved=$true

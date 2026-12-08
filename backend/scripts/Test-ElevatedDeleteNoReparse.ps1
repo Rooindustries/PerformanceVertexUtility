@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-elevated-delete-' + [guid]::NewGuid().ToString('N'))
 $canary = Join-Path $tempRoot 'canary'
-function Assert([bool]$Condition, [string]$Message) {
-    if (-not $Condition) { throw $Message }
+function Assert([bool]$Condition, [string]$Message, [string]$Detail = '') {
+    if (-not $Condition) { throw ($Message + $(if ($Detail) { ': ' + $Detail })) }
     Write-Host "PASS $Message"
 }
 function New-Tree([string]$Path) {
@@ -143,13 +143,13 @@ try {
         summary = [pscustomobject]@{ itemCount = 1; willDeleteOnApply = $false; dryRunWritesState = $false }; warnings = @(); errors = @()
     } | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath $manifest -Encoding UTF8
     $execution = (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $official -CleanupManifestPath $manifest -FixtureRoot $executionRoot -BackupRoot (Join-Path $tempRoot 'execution-backup') -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved) -join [Environment]::NewLine | ConvertFrom-Json
-    Assert ((Test-RooIndustriesAdminCanary $executionCanary) -and $execution.status -eq 'blocked' -and -not (Test-Path -LiteralPath (Join-Path $tempRoot 'execution-backup'))) 'Uninstall cleanup refuses a fixture reached through a link the elevated check cannot read, before it copies anything'
+    Assert ((Test-RooIndustriesAdminCanary $executionCanary) -and $execution.status -eq 'blocked' -and -not (Test-Path -LiteralPath (Join-Path $tempRoot 'execution-backup'))) 'Uninstall cleanup refuses a fixture reached through a link the elevated check cannot read, before it copies anything' ('canary intact ' + (Test-RooIndustriesAdminCanary $executionCanary) + ', backup made ' + (Test-Path -LiteralPath (Join-Path $tempRoot 'execution-backup')) + ', result ' + ($execution | ConvertTo-Json -Depth 8 -Compress))
 
     $stutterCanary = Join-Path $tempRoot 'stutter-canary'
     New-RooIndustriesAdminCanary $stutterCanary
     $stutterRoot = New-RooIndustriesWalledLink (Join-Path $tempRoot 'stutter-wall') $stutterCanary
     $stutter = (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -OptimizationId shader-cache-cleanup -ShaderCacheRoot $stutterRoot -BackupRoot (Join-Path $tempRoot 'stutter-backup') -ConfirmApply -AllowDisposableFixtureApply) -join [Environment]::NewLine | ConvertFrom-Json
-    Assert ((Test-RooIndustriesAdminCanary $stutterCanary) -and $stutter.status -eq 'blocked' -and -not (Test-Path -LiteralPath (Join-Path $tempRoot 'stutter-backup'))) 'Shader cache cleanup refuses a cache reached through a link the elevated check cannot read, before it copies anything'
+    Assert ((Test-RooIndustriesAdminCanary $stutterCanary) -and $stutter.status -eq 'blocked' -and -not (Test-Path -LiteralPath (Join-Path $tempRoot 'stutter-backup'))) 'Shader cache cleanup refuses a cache reached through a link the elevated check cannot read, before it copies anything' ('canary intact ' + (Test-RooIndustriesAdminCanary $stutterCanary) + ', backup made ' + (Test-Path -LiteralPath (Join-Path $tempRoot 'stutter-backup')) + ', result ' + ($stutter | ConvertTo-Json -Depth 8 -Compress))
 } finally {
     Remove-RooIndustriesFixtureLinks $tempRoot
     if ([IO.Directory]::Exists($tempRoot)) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }

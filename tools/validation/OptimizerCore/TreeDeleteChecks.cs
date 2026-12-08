@@ -79,6 +79,7 @@ static class TreeDeleteChecks
                     var step = 0;
                     var swapped = false;
                     var ancestorHeld = true;
+                    Exception? stopped = null;
                     TestStorage.DeleteStep = (parent, name) =>
                     {
                         if (step++ != order) return;
@@ -91,9 +92,13 @@ static class TreeDeleteChecks
                         try { Directory.Move(folder, aside + "-parent"); ancestorHeld = false; } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { ancestorHeld = true; }
                     };
                     try { FileLease.DeleteTree(tree, null, keep); }
-                    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { }
+                    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { stopped = error; }
                     finally { TestStorage.DeleteStep = null; }
-                    if (!swapped) break;
+                    if (!swapped)
+                    {
+                        if (orders == 0) Console.WriteLine("The walk stopped before its first step: " + stopped);
+                        break;
+                    }
                     orders++;
                     check(Intact() && ancestorHeld, "A link swapped in at step " + order + (keep is null ? "" : " of a kept tree") + " never reaches its target and the folder being walked cannot be moved");
                 }
