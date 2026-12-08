@@ -112,6 +112,14 @@ internal static class NativeFiles
         return new((FileAttributes)information.Attributes, ((long)information.SizeHigh << 32) | information.SizeLow, information.Write, information.Links, information.Creation);
     }
 
+    public static string? Identity(SafeFileHandle handle)
+    {
+        var information = new byte[24];
+        if (!GetFileInformationByHandleEx(handle, 18, information, 24)) return null;
+        var id = information.AsSpan(8);
+        return id.IndexOfAnyExcept((byte)0) < 0 || id.IndexOfAnyExcept((byte)0xFF) < 0 ? null : Convert.ToHexString(information);
+    }
+
     public static string? FinalPath(SafeFileHandle handle, uint flags = 0)
     {
         var buffer = new StringBuilder(1024);
@@ -417,6 +425,8 @@ internal static class NativeFiles
     private static extern bool DeviceIoControl(SafeFileHandle handle, uint control, IntPtr input, uint inputLength, byte[] output, uint outputLength, out uint returned, IntPtr overlapped);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, IntPtr buffer, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, byte[] buffer, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
