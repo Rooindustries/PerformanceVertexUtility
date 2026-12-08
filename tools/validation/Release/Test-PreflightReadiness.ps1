@@ -6,9 +6,19 @@ if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong fixture machine'}
 $errors=$null;$tokens=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source 'tools\validation\Release\Invoke-IntegrationVerification.ps1'),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Runner parse failed'}
-foreach($name in 'Get-MachineState','Get-VerificationInvocationTask','Assert-SealedRecovery','Assert-PlainRecoveryPath','Invoke-Native','Get-RegistryFingerprint','Get-RecoveryRegistry','Resolve-RecoveryRegistryKey','Get-RecoveryRegistryHandleValue','Get-RecoveryRegistryValue','Restore-RecoveryRegistryField','Assert-RecoveryEqual','New-RecoveryScope','Assert-RecoveryEvidenceParent','New-SealedDirectory','Get-RecoveryNames','Get-TreeFingerprint','Save-RecoveryJson','Get-RecoveryAuxiliaryBaseline'){
-    $f=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
-    if($f.Count -eq 1){. ([scriptblock]::Create($f[0].Extent.Text))}elseif($name -cne 'Get-VerificationInvocationTask'){throw ('Missing function '+$name)}
+$defined=@{}
+foreach($f in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)){if($defined.ContainsKey($f.Name)){throw ('Duplicate runner function '+$f.Name)};$defined[$f.Name]=$f}
+$own=@{};foreach($f in [Management.Automation.Language.Parser]::ParseFile($PSCommandPath,[ref]$null,[ref]$null).FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)){$own[$f.Name]=$true}
+$pending=[Collections.Generic.Queue[string]]::new([string[]]@('Get-MachineState','Get-RegistryFingerprint','Get-RecoveryRegistry','Get-RecoveryRegistryValue','Restore-RecoveryRegistryField','New-RecoveryScope'));$loaded=@{}
+while($pending.Count){
+    $name=$pending.Dequeue();if($loaded.ContainsKey($name)){continue}
+    if(-not$defined.ContainsKey($name)){throw ('Missing function '+$name)}
+    $loaded[$name]=$true;. ([scriptblock]::Create($defined[$name].Extent.Text))
+    foreach($call in $defined[$name].Body.FindAll({param($n)$n -is [Management.Automation.Language.CommandAst]},$true)){
+        $called=$call.GetCommandName()
+        if(-not$called){continue}
+        if($defined.ContainsKey($called)){$pending.Enqueue($called)}elseif(-not$own.ContainsKey($called) -and -not(Get-Command $called -ErrorAction SilentlyContinue)){throw ('Unresolved command '+$called+' in '+$name)}
+    }
 }
 $personalize='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $productKeys=@('HKLM:\SOFTWARE\RooIndustries\OptimizationSuite','HKLM:\SOFTWARE\RooIndustries')

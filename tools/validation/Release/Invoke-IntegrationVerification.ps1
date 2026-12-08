@@ -167,12 +167,12 @@ function Get-VerificationInvocationTask {
         if($actions.Count -ne 1 -or @($xml.SelectNodes('/t:Task/t:Actions/*',$ns)).Count -ne 1){throw 'Verification invocation task actions differ'}
         $action=$actions[0]
         if($action.WorkingDirectory -cne $context.run -or [RooIndustriesValidationOwnership.Native]::Canonical([string]$action.Command) -cne [RooIndustriesValidationOwnership.Native]::Canonical((Join-Path $system 'conhost.exe'))){throw 'Verification invocation task frame differs'}
-        $wrapperFile=Join-Path $context.run 'wrapper.ps1'
-        $pattern='^--headless "'+[regex]::Escape((Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'))+'" (-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+[regex]::Escape($wrapperFile)+'")$'
-        if([string]$action.Arguments -cnotmatch $pattern){throw 'Verification invocation task command differs'}
-        $suffix=$Matches[1]
+        $wrapperFile=Join-Path $context.run 'wrapper.ps1';$powershell=Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
+        $expected='--headless "'+$powershell+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$wrapperFile+'"'
+        if([string]$action.Arguments -cne $expected){throw ('Verification invocation task command differs: actual '+$action.Arguments+'; expected '+$expected)}
+        $expected=@($powershell,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$wrapperFile|ForEach-Object {if($_ -match '\s'){'"'+$_+'"'}else{$_}}) -join ' '
         $parentRow=Get-CimInstance Win32_Process -Filter ('ProcessId='+$wrapper.pid) -ErrorAction Stop
-        if(-not$parentRow -or -not([string]$parentRow.CommandLine).EndsWith(' '+$suffix,[StringComparison]::Ordinal)){throw 'Verification task does not launch the current wrapper'}
+        if(-not$parentRow -or [string]$parentRow.CommandLine -cne $expected){throw ('Verification task does not launch the current wrapper: actual '+$(if($parentRow){$parentRow.CommandLine}else{'<no process>'})+'; expected '+$expected)}
         if((Get-FileHash -LiteralPath $wrapperFile -Algorithm SHA256).Hash -cne $context.wrapperSha256){throw 'Verification wrapper file differs from the one this run wrote'}
         Assert-OwnedTaskUnchanged $task
         if($parent.HasExited){throw 'Verification wrapper exited during capture'}
