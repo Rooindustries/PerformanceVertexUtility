@@ -203,7 +203,7 @@ try {
         }
         try {
             if ($ConfirmApply -and -not $gateMissed) {
-                $saved = Read-RooIndustriesJsonFile $sessionStatePath
+                $saved = Read-RooIndustriesSessionRecord $sessionStatePath $sessionId
                 $interrupted = [string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -ne 'running' -or (Test-RooIndustriesGameTuneOwnerEnded $state.ownerProcessId $state.ownerStartTimeUtc)
                 if ($interrupted) { break }
             }
@@ -481,7 +481,7 @@ try {
         $finalGate = Enter-RooIndustriesGovernorGate
         if ($null -eq $finalGate) { throw 'Game Tune could not save its final state while another process was using it. Its saved recovery was kept.' }
         try {
-            $current = Read-RooIndustriesJsonFile $sessionStatePath
+            $current = Read-RooIndustriesSessionRecord $sessionStatePath $sessionId
             $interrupted = [string](Get-RooIndustriesPropertyValue $current 'sessionStatus' '') -ne 'running' -or (Test-RooIndustriesGameTuneOwnerEnded $state.ownerProcessId $state.ownerStartTimeUtc)
             if (-not $interrupted) {
                 $state.sessionStatus = $sessionStatus
