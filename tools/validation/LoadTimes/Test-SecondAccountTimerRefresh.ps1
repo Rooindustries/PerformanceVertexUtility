@@ -195,20 +195,34 @@ public static class SecondAccountNative {
   } finally { CloseHandle(token); }
  }
  public static Dictionary<string,object> TokenFacts(IntPtr process) {
-  IntPtr token; Check(OpenProcessToken(process,0xA,out token));
+  IntPtr token;
+  if(!OpenProcessToken(process,8,out token)) { int error=Marshal.GetLastWin32Error(); throw new Win32Exception(error,"OpenProcessToken(TOKEN_QUERY) failed with Win32 "+error+"."); }
   try {
-   using(var identity=new WindowsIdentity(token)) {
-    var facts=new Dictionary<string,object>();
-    facts["elevationType"]=TokenInt(token,18); facts["elevated"]=TokenInt(token,20)==1;
-    facts["administratorsEnabled"]=new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-    facts["owner"]=identity.Owner.Value;
-    int size; GetTokenInformation(token,25,IntPtr.Zero,0,out size);
-    IntPtr label=Marshal.AllocHGlobal(size);
-    try { Check(GetTokenInformation(token,25,label,size,out size)); facts["integrity"]=new SecurityIdentifier(Marshal.ReadIntPtr(label)).Value; }
-    finally { Marshal.FreeHGlobal(label); }
-    return facts;
-   }
+   var facts=new Dictionary<string,object>();
+   facts["elevationType"]=TokenInt(token,18); facts["elevated"]=TokenInt(token,20)==1;
+   IntPtr groups=TokenBuffer(token,2);
+   try {
+    bool enabled=false; int count=Marshal.ReadInt32(groups);
+    for(int i=0;i<count;i++) {
+     IntPtr entry=IntPtr.Add(groups,IntPtr.Size+i*2*IntPtr.Size); int attributes=Marshal.ReadInt32(entry,IntPtr.Size);
+     if(new SecurityIdentifier(Marshal.ReadIntPtr(entry)).Value=="S-1-5-32-544" && (attributes&0x4)!=0 && (attributes&0x10)==0) enabled=true;
+    }
+    facts["administratorsEnabled"]=enabled;
+   } finally { Marshal.FreeHGlobal(groups); }
+   IntPtr owner=TokenBuffer(token,4);
+   try { facts["owner"]=new SecurityIdentifier(Marshal.ReadIntPtr(owner)).Value; } finally { Marshal.FreeHGlobal(owner); }
+   IntPtr label=TokenBuffer(token,25);
+   try { facts["integrity"]=new SecurityIdentifier(Marshal.ReadIntPtr(label)).Value; } finally { Marshal.FreeHGlobal(label); }
+   return facts;
   } finally { CloseHandle(token); }
+ }
+ static IntPtr TokenBuffer(IntPtr token,int kind) {
+  int size; GetTokenInformation(token,kind,IntPtr.Zero,0,out size);
+  if(size==0) { int error=Marshal.GetLastWin32Error(); throw new Win32Exception(error,"GetTokenInformation("+kind+") failed with Win32 "+error+"."); }
+  IntPtr value=Marshal.AllocHGlobal(size); int returned;
+  if(GetTokenInformation(token,kind,value,size,out returned)) return value;
+  int failure=Marshal.GetLastWin32Error(); Marshal.FreeHGlobal(value);
+  throw new Win32Exception(failure,"GetTokenInformation("+kind+") failed with Win32 "+failure+".");
  }
  static int TokenInt(IntPtr token,int kind) {
   IntPtr value=Marshal.AllocHGlobal(4);
