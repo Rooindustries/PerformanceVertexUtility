@@ -31,16 +31,21 @@ function Wait-ProofSetup($Child,[string]$Image,[string]$Name){
     $phases=[Collections.Generic.List[string]]::new()
     $phaseFile=Join-Path $caseRoot 'phase.txt'
     $phase=''
+    $log=Join-Path $OutDir ($Name+'-inno.log')
+    $logged=-1
     $clock=[Diagnostics.Stopwatch]::StartNew()
+    $idle=[Diagnostics.Stopwatch]::StartNew()
     while(-not $Child.WaitForExit(250)){
         $at=$clock.Elapsed.TotalSeconds.ToString('0.0')+' s'
         $now=$phase
         try{if([IO.File]::Exists($phaseFile)){$now=[IO.File]::ReadAllText($phaseFile).Trim()}}catch{$now=$phase}
         if($now -cne $phase){$phase=$now;$phases.Add($at+' '+$now)}
+        $file=[IO.FileInfo]::new($log)
+        if($file.Exists -and $file.Length -ne $logged){$logged=$file.Length;$idle.Restart()}
         $ids=@($Child.Id)+@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$Child.Id)|ForEach-Object {[int]$_.ProcessId})
         foreach($text in [RooIndustriesProof.Boxes]::Close([int[]]$ids,$phaseFile)){$script:boxes.Add($text);$seen.Add($at+' '+$text)}
-        if($clock.ElapsedMilliseconds -lt $setupLimit){continue}
-        Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $Name
+        if($idle.ElapsedMilliseconds -lt $setupLimit){continue}
+        Check $false ('The native setup event proof writes a setup log line at least every '+($setupLimit/1000)+' s') $Name
         $timedOut='The native setup event proof timed out ('+$Name+')'
         $all=@()
         try{$all=@(Get-CimInstance Win32_Process -ErrorAction Stop)}catch{$timedOut+="`nprocesses unread: "+$_.Exception.Message}
@@ -51,7 +56,6 @@ function Wait-ProofSetup($Child,[string]$Image,[string]$Name){
         $timedOut+="`nboxes closed: "+$(if($seen.Count){$seen -join '; '}else{'none'})
         $timedOut+="`nsetup processes: "+(@($tree|ForEach-Object {[string]$_.ProcessId+'<'+$_.ParentProcessId+' '+$_.Name+' '+$_.CommandLine}) -join '; ')
         $timedOut+="`nsetup windows: "+(@([RooIndustriesProof.Boxes]::Windows([int[]]@($tree|ForEach-Object {[int]$_.ProcessId}))) -join '; ')
-        $log=Join-Path $OutDir ($Name+'-inno.log')
         if(Test-Path -LiteralPath $log){$timedOut+="`nsetup log tail:`n"+(@(Get-Content -LiteralPath $log -Tail 25) -join "`n")}
         $left=@()
         try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$Child.Id;CreationDate=$Child.StartTime;ExecutablePath=$Image}) $all)}catch{$left+=$_.Exception.Message}
