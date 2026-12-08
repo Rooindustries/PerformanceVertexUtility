@@ -6,6 +6,9 @@ if (-not $IsccPath) {
 }
 if (-not $IsccPath) { throw 'Inno Setup 6 was not found.' }
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; Write-Output ('PASS ' + $Message) }
+& (Join-Path $repoRoot 'tools\validation\Shared\Initialize-SetupModuleCache.ps1') -IsccPath $IsccPath
+$cacheFile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\Windows\PowerShell\ModuleAnalysisCache'
+function Get-CacheSize { $file = Get-Item -LiteralPath $cacheFile -Force -ErrorAction SilentlyContinue; if ($file) { $file.Length } else { 0 } }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))
 if (@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*', 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
 try {
@@ -78,8 +81,10 @@ try {
         [RooIndustriesProcessFixture]::RestoreDebug($debug)
         & subst.exe ($drive + ':') /d | Out-Null
     }
+    $cacheBefore = Get-CacheSize
     $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
     $process.WaitForExit()
+    $cacheAfter = Get-CacheSize
     Assert ($process.ExitCode -eq 1) 'The check setup exits without installing anything'
     $report = @(Get-Content -LiteralPath (Join-Path $work 'report.txt'))
     $windows = [Environment]::GetFolderPath('Windows')
@@ -105,8 +110,13 @@ try {
     $machine = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
     foreach ($name in @('NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PROCESSOR_IDENTIFIER','PROCESSOR_LEVEL','PROCESSOR_REVISION')) { Assert ($env[$name] -and $env[$name] -ceq $machine.$name) ('The helper receives the machine value for ' + $name) }
     $timed = @($report | Where-Object { $_ -match '^B ran=0 exit=258 ms=(\d+)$' })
-    Assert ($timed.Count -eq 1 -and [int]([regex]::Match($timed[0], '\d+$').Value) -lt 65000) 'A hung script is stopped at the limit with the timed out code'
-    Assert ($report -contains 'B finished=0' -and (Test-Path -LiteralPath (Join-Path $work 'started.txt')) -and -not (Test-Path -LiteralPath (Join-Path $work 'finished.txt'))) ('The hung script was running and never finished: ' + (@($report | Where-Object { $_ -like 'A *' -or $_ -like 'B *' }) -join ', ') + '; started.txt ' + (Test-Path -LiteralPath (Join-Path $work 'started.txt')) + ', child.txt ' + (Test-Path -LiteralPath (Join-Path $work 'child.txt')) + ', finished.txt ' + (Test-Path -LiteralPath (Join-Path $work 'finished.txt')))
+    $limitMs = if ($timed.Count -eq 1) { [int64][regex]::Match($timed[0], '\d+$').Value } else { -1 }
+    $startedFile = Join-Path $work 'started.txt'
+    $bStart = [int64][regex]::Match(($report -join "`n"), '(?m)^B start=(\d+)$').Groups[1].Value
+    $split = if (Test-Path -LiteralPath $startedFile) { $toFirst = ([int64](Get-Content -LiteralPath $startedFile -Raw).Trim() - $bStart + 4294967296) % 4294967296; 'start to first statement ' + $toFirst + ' ms, first statement to the limit ' + ($limitMs - $toFirst) + ' ms' } else { 'no first statement within ' + $limitMs + ' ms' }
+    $split += '; module cache ' + $cacheFile + ' ' + $cacheBefore + ' -> ' + $cacheAfter + ' bytes'
+    Assert ($timed.Count -eq 1 -and $limitMs -lt 8000) ('A hung script is stopped at the limit with the timed out code (' + $split + ')')
+    Assert ($report -contains 'B finished=0' -and (Test-Path -LiteralPath $startedFile) -and -not (Test-Path -LiteralPath (Join-Path $work 'finished.txt'))) ('The hung script was running and never finished (' + $split + '): ' + (@($report | Where-Object { $_ -like 'A *' -or $_ -like 'B *' }) -join ', ') + '; started.txt ' + (Test-Path -LiteralPath (Join-Path $work 'started.txt')) + ', child.txt ' + (Test-Path -LiteralPath (Join-Path $work 'child.txt')) + ', finished.txt ' + (Test-Path -LiteralPath (Join-Path $work 'finished.txt')))
     $childFile = Join-Path $work 'child.txt'
     Assert ((Test-Path -LiteralPath $childFile) -and -not (Get-Process -Id ([int](Get-Content -LiteralPath $childFile -Raw)) -ErrorAction SilentlyContinue)) 'A program the hung script started is stopped with it'
     Assert ($report -contains 'C ran=0 exit=1') 'A missing program reports failure'
