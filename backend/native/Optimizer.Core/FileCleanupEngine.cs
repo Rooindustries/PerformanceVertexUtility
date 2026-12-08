@@ -97,8 +97,14 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     source.Dispose(); held.Remove(entry.Original.Path);
                     source = Recheck(entry.Original.Path, () => FileLease.Open(entry.Original.Path, writable: true));
                     held.Add(entry.Original.Path, source);
-                    if (Recheck(entry.Original.Path, source.Capture).Identity != entry.Original.Identity || Recheck(entry.Original.Path, source.Children).Length != 0)
-                        throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
+                    if (Recheck(entry.Original.Path, source.Capture).Identity != entry.Original.Identity) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
+                    if (Recheck(entry.Original.Path, source.Children).Length != 0)
+                    {
+                        source.Dispose(); held.Remove(entry.Original.Path);
+                        var open = journal.Entries.FirstOrDefault(child => child.Status == "deleted" && string.Equals(Path.GetDirectoryName(child.Original.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase) &&
+                            Recheck(child.Original.Path, () => StillPending(child.Original.Path)));
+                        throw new InvalidDataException(open is null ? ChangedAfterReview + entry.Original.Path : StoppedAt + open.Original.Path + ": " + new Win32Exception(32).Message);
+                    }
                 }
                 entry.Status = "deleteIntent";
                 Commit();
@@ -236,7 +242,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static string Plain(Exception error) => error is Win32Exception win32 ? new Win32Exception(win32.NativeErrorCode).Message : error.Message;
 
     private static string Named(FileBackupEntry entry, Exception error) =>
-        new[] { ChangedAfterReview, RecheckFailed, KeptAtRestore }.Any(prefix => error.Message.StartsWith(prefix, StringComparison.Ordinal)) ? error.Message : StoppedAt + entry.Original.Path + ": " + Plain(error);
+        new[] { ChangedAfterReview, RecheckFailed, KeptAtRestore, StoppedAt }.Any(prefix => error.Message.StartsWith(prefix, StringComparison.Ordinal)) ? error.Message : StoppedAt + entry.Original.Path + ": " + Plain(error);
 
     private static bool DropBackups(FileCleanupJournal journal)
     {
@@ -254,6 +260,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     private static bool Gone(Win32Exception error) => error.NativeErrorCode is 2 or 3 || Pending(error);
     private static bool Pending(Exception error) => error is Win32Exception && error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
+
+    private static bool StillPending(string path)
+    {
+        try { FileLease.Open(path).Dispose(); return false; }
+        catch (Win32Exception error) when (Gone(error)) { return Pending(error); }
+    }
 
     private static void Settle(FileCleanupJournal journal)
     {

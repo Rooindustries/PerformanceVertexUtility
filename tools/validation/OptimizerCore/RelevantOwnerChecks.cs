@@ -61,6 +61,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "pending");
         ManyApps(check, 3, failAt: "undo");
         ManyApps(check, 3, failAt: "busy");
+        ManyApps(check, 3, failAt: "child");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -426,10 +427,11 @@ static class RelevantOwnerChecks
             {
                 "pending" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
                 "busy" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 1, 1, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
+                "child" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt"), 0x80, 7, IntPtr.Zero, 3, 0, IntPtr.Zero),
                 _ => null,
             };
 #if GOVERNOR_TEST_HOOKS
-            if (failAt is not (null or "undo" or "busy")) OperationFiles.Writing = (_, bytes) =>
+            if (failAt is not (null or "undo" or "busy" or "child")) OperationFiles.Writing = (_, bytes) =>
             {
                 if (refusals == 0 || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
                 var status = (string?)saved["status"];
@@ -491,7 +493,7 @@ static class RelevantOwnerChecks
             var held = holder is { IsInvalid: false };
             var heldUndo = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             holder?.Dispose();
-            var again = changed is null && failAt is not ("recreated" or "busy") ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var again = changed is null && failAt is not ("recreated" or "busy" or "child") ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
             var stale = failAt is "backup" or "delete" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories).SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Error is not null);
