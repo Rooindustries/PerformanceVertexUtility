@@ -94,6 +94,7 @@ def main():
     receipt = windows.upload_frame(args.host, args.expected_machine, 'roo-industries-ra', include_frontend, args.parent)
     (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
     results = {}
+    uncopied = []
     failure = None
     try:
         lease(args, receipt)
@@ -115,6 +116,7 @@ def main():
             results['checks'] = 'pass' if 'ROO_INDUSTRIES_CHECKS passed' in output else 'fail'
         for item in args.scenario:
             label = item['Label']
+            uncopied.append(label)
             output = run(lambda: windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-RowApply.ps1',
                                                            {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + '\\capture-' + label, **item}, 40))
             (args.out_dir / (label + '.log')).write_text(output)
@@ -125,6 +127,7 @@ def main():
                 folder = marker[2] if marker else receipt['runRoot'] + '\\capture-' + label + '\\row-apply-' + label + '-' + windows.completion(output)['nonce']
                 windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + folder.replace('\\', '/'), str(args.out_dir / label)],
                                       timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+                uncopied.remove(label)
             except (windows.HostUnreachable, windows.RemoteTimeout):
                 raise
             except (subprocess.SubprocessError, ValueError) as error:
@@ -136,6 +139,8 @@ def main():
     def clear(f):
         command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
         results['cleanup'] = 'fail'
+        if uncopied:
+            raise windows.kept_frame(receipt['runRoot'])
         try:
             closed = windows.invoke(args.host, args.expected_machine, command, timeout=windows.CLEANUP_TIMEOUT).stdout
         except subprocess.CalledProcessError as error:

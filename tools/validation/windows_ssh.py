@@ -79,6 +79,10 @@ def finish(failure: BaseException | None, steps):
         raise failure
 
 
+def kept_frame(root: str):
+    return RuntimeError(f'The evidence was not copied, so the Windows frame {root} was kept with it. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
+
+
 def ps_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 

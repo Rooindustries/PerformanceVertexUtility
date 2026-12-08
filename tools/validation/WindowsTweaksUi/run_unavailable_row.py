@@ -102,12 +102,11 @@ def main():
 
     def download(f):
         nonlocal uncopied
-        found = marker()
-        try:
-            folder = found[2] if found else receipt['runRoot'] + '\\capture\\unavailable-row-' + args.label + '-' + windows.completion(output or '')['nonce']
-        except ValueError:
+        if output is None:
             return
         uncopied = True
+        found = marker()
+        folder = found[2] if found else receipt['runRoot'] + '\\capture\\unavailable-row-' + args.label + '-' + windows.completion(output)['nonce']
         windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + folder.replace('\\', '/'), str(args.out_dir / 'evidence')],
                               timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
         uncopied = False
@@ -122,7 +121,7 @@ def main():
 
     def clear(f):
         if uncopied:
-            raise RuntimeError(f'The evidence was not copied, so the Windows frame {receipt["runRoot"]} was kept with it. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
+            raise windows.kept_frame(receipt['runRoot'])
         command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
         try:
             closed = windows.invoke(args.host, args.expected_machine, command, timeout=windows.CLEANUP_TIMEOUT).stdout

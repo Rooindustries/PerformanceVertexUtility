@@ -26,9 +26,10 @@ $rootEntry=@($entries|Where-Object {$_.kind -eq 'folder' -and $_.identity.path -
 if($rootEntry.Count -ne 1){throw 'Frame root has no unique creation identity; retained.'}
 $source=Join-Path $root 'source'
 $sourceEntry=@($entries|Where-Object {$_.kind -eq 'folder' -and $_.identity.path -ieq $source})
+$sourceRetry=@($entries|Where-Object {$_.state -eq 'error' -and $_.identity.path -and ($_.identity.path -ieq $source -or $_.identity.path.StartsWith($source+'\',[StringComparison]::OrdinalIgnoreCase))}).Count
 foreach($expected in $receipt.files.PSObject.Properties){
  $path=Join-Path $source $expected.Name
- if($sourceEntry[0].state -eq 'error' -and -not[IO.File]::Exists((Get-HarnessLongPath $path))){continue}
+ if($sourceRetry -and -not[IO.File]::Exists((Get-HarnessLongPath $path))){continue}
  if(-not[IO.File]::Exists((Get-HarnessLongPath $path)) -or (Get-HarnessFileSha256 $path) -ine $expected.Value){throw ('Source file changed; retained: '+$expected.Name)}
 }
 foreach($item in @(Get-HarnessTree $root)){
@@ -48,11 +49,13 @@ foreach($item in @(Get-HarnessTree $root)){
  if(-not$manifestFile -and -not$tracked -and -not$container -and -not$journalFile){throw ('Unrecorded frame file retained: '+$path)}
 }
 [array]::Reverse($entries)
-$queue=[Collections.Generic.Queue[object]]::new(@($entries|Where-Object {$_.purpose -notin 'host-lease','source-frame' -and $_.lifetime -ne 'retained'}))
-Invoke-HarnessFinish $null @($queue|ForEach-Object {{Remove-HarnessEntry $queue.Dequeue()}})
-foreach($entry in @($entries|Where-Object purpose -EQ 'host-lease')){Remove-HarnessEntry $entry}
 $manifestPath=Join-Path $source 'source-verification.json';$manifestBytes=[IO.File]::ReadAllBytes((Get-HarnessLongPath $manifestPath))
-try{foreach($entry in @($entries|Where-Object {$_.purpose -eq 'source-frame' -and $_.id -cne $rootEntry[0].id})){Remove-HarnessEntry $entry}}catch{Invoke-HarnessFinish $_ @({Restore-FrameFile $source $sourceEntry[0].identity.creationTimeFileTimeUtc $manifestPath $manifestBytes})}
+$lease=@($entries|Where-Object {$_.purpose -eq 'host-lease' -or $_.identity.path -ieq 'C:\RooBuild\host-lease.json'})
+$held=@($entries|Where-Object {$_.id -cne $rootEntry[0].id -and $_.id -cnotin $lease.id -and ($_.purpose -eq 'source-frame' -or ($_.identity.path -and ($_.identity.path -ieq $source -or $_.identity.path.StartsWith($source+'\',[StringComparison]::OrdinalIgnoreCase))))})
+$queue=[Collections.Generic.Queue[object]]::new(@($entries|Where-Object {$_.id -cne $rootEntry[0].id -and $_.id -cnotin $lease.id -and $_.id -cnotin $held.id -and $_.lifetime -ne 'retained'}))
+Invoke-HarnessFinish $null @($queue|ForEach-Object {{Remove-HarnessEntry $queue.Dequeue()}})
+foreach($entry in $lease){Remove-HarnessEntry $entry}
+try{foreach($entry in $held){Remove-HarnessEntry $entry}}catch{Invoke-HarnessFinish $_ @({Restore-FrameFile $source $sourceEntry[0].identity.creationTimeFileTimeUtc $manifestPath $manifestBytes})}
 $actual=Get-HarnessFolderIdentity $root
 if($actual.creationTimeFileTimeUtc -cne $rootEntry[0].identity.creationTimeFileTimeUtc){throw 'Frame identity changed; retained.'}
 $saved=[IO.File]::ReadAllBytes((Get-HarnessLongPath (Get-HarnessLedgerGeneration)))

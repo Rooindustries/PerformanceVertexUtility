@@ -31,6 +31,7 @@ def main():
     receipt = windows.upload_frame(args.host, args.expected_machine, 'roo-industries-trace-series', True, r'C:\RooBuild')
     (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
     rows = []
+    evidence = []
     loaded = False
     failure = None
     try:
@@ -38,6 +39,7 @@ def main():
         for number in range(1, 9):
             if number == 6:
                 loaded = True
+                evidence.append(args.out_dir / 'load.json')
                 result = run(args, receipt, 'tools/validation/Update/Invoke-TraceLoad.ps1', {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\checks', 'Action': 'start'}, 4,
                              args.out_dir / 'load-start.log', 'load.json', args.out_dir / 'load.json')
                 (args.out_dir / 'load-start.log').write_text(result.stdout)
@@ -50,6 +52,7 @@ def main():
                 totals = [row['value'] for row in json.loads(counters.stdout) if '(_total)' in row['path'].lower()]
                 if not totals or statistics.mean(totals) < 85:
                     raise RuntimeError('Owned CPU load did not saturate the PC: ' + str(totals))
+            evidence.append(args.out_dir / ('trace-' + str(number) + '.json'))
             result = run(args, receipt, 'tools/validation/Update/Invoke-TraceOwnershipChecks.ps1', {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\checks'}, 6,
                          args.out_dir / ('trace-' + str(number) + '-failure.log'), 'receipt.json', args.out_dir / ('trace-' + str(number) + '.json'))
             (args.out_dir / ('trace-' + str(number) + '.log')).write_text(result.stdout)
@@ -71,12 +74,15 @@ def main():
             (args.out_dir / 'load-stop.log').write_text(result.stdout)
 
     def read_ledger(f):
+        evidence.append(args.out_dir / 'ledger-before-cleanup.json')
         scope = '. ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Harness.Common.ps1') + ';Open-HarnessRun ' + ' '.join(windows.ps_literal(receipt[key]) for key in ('runRoot', 'frameId', 'manifestSha256')) + " '' -ReadOnly;"
         ledger = json.loads(windows.invoke(args.host, args.expected_machine, scope + 'Invoke-HarnessLedger {param($l) $l} -NoWrite|ConvertTo-Json -Depth 60', timeout=windows.EVIDENCE_TIMEOUT).stdout)
         (args.out_dir / 'ledger-before-cleanup.json').write_text(json.dumps(ledger, indent=2))
         lags.extend(entry['metadata']['ownershipProof']['lagMs'] for entry in ledger['entries'] if entry.get('metadata') and entry['metadata'].get('ownershipProof', {}).get('kind') == 'trace')
 
     def clear(f):
+        if not all(path.exists() for path in evidence):
+            raise windows.kept_frame(receipt['runRoot'])
         script = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
         closed = windows.invoke(args.host, args.expected_machine, script, timeout=windows.CLEANUP_TIMEOUT)
         (args.out_dir / 'cleanup.json').write_text(closed.stdout)

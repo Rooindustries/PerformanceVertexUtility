@@ -22,6 +22,7 @@ def main():
     failures = []
     copied = False
     kept = ''
+    output = None
     failure = None
     try:
         (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
@@ -63,7 +64,7 @@ def main():
             copied = True
 
     def clear(f):
-        if kept and not copied:
+        if output is not None and not copied:
             return
         command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
         try:
@@ -76,8 +77,8 @@ def main():
     def report(f):
         if f is not None:
             failures.append(f'The run stopped early: {f}')
-        if kept and not copied:
-            failures.append(f'Copying the capture evidence failed, so the Windows frame {receipt["runRoot"]} on {args.host} was kept with its evidence in {kept}. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
+        if output is not None and not copied:
+            failures.append(f'The capture evidence was not copied, so the Windows frame {receipt["runRoot"]} on {args.host} was kept with its evidence in {kept or receipt["runRoot"]}. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
         elif not copied:
             failures.append('The capture evidence was not copied from the Windows frame.')
         print(marker, flush=True)

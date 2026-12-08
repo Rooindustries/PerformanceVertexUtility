@@ -53,7 +53,7 @@ def install(host, machine, legacy_receipt, fields, out_dir,
 
     def clear(f):
         if uncopied:
-            raise RuntimeError(f'The evidence was not copied, so the Windows frame {receipt["runRoot"]} was kept with it. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
+            raise windows.kept_frame(receipt['runRoot'])
         script = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(machine)
         closed = windows.invoke(host, machine, script, timeout=windows.CLEANUP_TIMEOUT)
         (out_dir / 'cleanup.json').write_text(closed.stdout)

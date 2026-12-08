@@ -286,7 +286,7 @@ class Measurement:
                     self.collect()
                 except BaseException as error:
                     errors.append('Evidence: ' + describe_error(error))
-                if restored:
+                if restored and not any(e.startswith('Evidence:') for e in errors):
                     try:
                         self.clear()
                     except BaseException as error:
