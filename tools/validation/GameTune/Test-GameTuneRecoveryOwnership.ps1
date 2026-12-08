@@ -220,6 +220,7 @@ try {
     }
     if ($Scenario -in 'All', 'LegacySelection') {
         $stateRoot = Join-Path $Out 'legacy-state'
+        if (Test-Path -LiteralPath $stateRoot) { Remove-Item -LiteralPath $stateRoot -Recurse -Force }
         $oldPath = Join-Path $stateRoot 'game-tune-sessions/legacy-before-first-write/session.json'
         $newPath = Join-Path $stateRoot 'game-tune-sessions/current-with-backup/session.json'
         foreach ($item in @(@{ path = $oldPath; id = 'legacy-before-first-write'; status = 'running'; restorable = $false; started = '2026-10-22T01:00:00Z' }, @{ path = $newPath; id = 'current-with-backup'; status = 'completed'; restorable = $true; started = '2026-10-23T01:00:00Z' })) {
@@ -235,7 +236,7 @@ try {
         foreach ($recover in @($false, $true, $true, $true)) {
             $status = & (Join-Path $engine 'Get-GameTuneSessionStatus.ps1') -StateRoot $stateRoot -RecoverInterrupted:$recover | ConvertFrom-Json
             $results.Add($status) | Out-Null
-            Check ($status.sessionId -eq 'current-with-backup' -and $status.restorable -and -not $status.active -and -not $status.recoveryPerformed) "Upgrade refresh with recovery=$recover keeps the newer Restore"
+            Check ($status.sessionId -eq 'current-with-backup' -and $status.restorable -and -not $status.active -and -not $status.recoveryPerformed -and @($status.errors).Count -eq 0) "Upgrade refresh with recovery=$recover keeps the newer Restore"
         }
         $explicit = & (Join-Path $engine 'Get-GameTuneSessionStatus.ps1') -SessionPath $oldPath -RecoverInterrupted | ConvertFrom-Json
         Check ($explicit.sessionId -eq 'legacy-before-first-write' -and [IO.File]::ReadAllText($oldPath) -ceq $oldBytes -and [IO.File]::ReadAllText($newPath) -ceq $newBytes -and (Test-Path -LiteralPath (Join-Path (Split-Path $newPath -Parent) 'backup.json'))) 'The legacy record remains addressable and both journals and the current backup remain intact'
