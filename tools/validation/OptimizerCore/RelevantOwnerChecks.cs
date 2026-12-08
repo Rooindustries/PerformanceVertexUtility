@@ -46,8 +46,10 @@ static class RelevantOwnerChecks
         ManyApps(check, 51);
         ManyApps(check, 120);
         ManyApps(check, 3, lockFirst: true);
+#if GOVERNOR_TEST_HOOKS
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
+#endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
@@ -399,6 +401,7 @@ static class RelevantOwnerChecks
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
             CleanupBatchJournal applied;
             var failed = false;
+#if GOVERNOR_TEST_HOOKS
             if (failAt is not null) OperationFiles.Writing = (_, bytes) =>
             {
                 if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null) return;
@@ -409,12 +412,18 @@ static class RelevantOwnerChecks
                     throw new UnauthorizedAccessException("Access is denied.");
                 }
             };
+#endif
             try
             {
                 using (lockFirst ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
                     applied = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             }
-            finally { OperationFiles.Writing = null; }
+            finally
+            {
+#if GOVERNOR_TEST_HOOKS
+                OperationFiles.Writing = null;
+#endif
+            }
             var gone = Directory.GetDirectories(apps).Length == 0;
             var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
