@@ -247,8 +247,9 @@ try {
         $raw=@($script:shown|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*' -or $_ -like '*Firmware inspection exited*'})
         if($raw.Count){throw ('Shown: '+($script:shown -join ' | '))}
     }
-    Test-Arm 'With advanced options shown, the Teredo row says Not available here and why, with no Retry' {
+    Test-Arm 'With advanced options shown, the Teredo row says Not available here and why, with no Retry, within 30 s of the app starting' {
         Open-App 'windows'
+        $clock=[Diagnostics.Stopwatch]::StartNew()
         $script:ready=$false
         $script:rows=@()
         Wait-Until {
@@ -267,6 +268,9 @@ try {
             })
             $script:rows.Count -and -not @($script:rows|Where-Object {-not ($_.texts -ccontains 'Game network compatibility: current value Not available here' -and $_.texts -ccontains $sentence)}).Count
         } {'Ready: '+$script:ready+' || rows: '+(($script:rows|ForEach-Object {$_.texts -join ' | '}) -join ' || ')}
+        $seconds=[int]$clock.Elapsed.TotalSeconds
+        'The Teredo row showed the refusal '+$seconds+' s after the app started'
+        if($seconds -ge 30){throw ('The refusal reached the row after '+$seconds+' s, too close to the 60 s Windows read limit')}
         foreach($row in $script:rows){
             $seen=($row.texts -join ' | ')+' || buttons: '+($row.buttons -join ' | ')
             if(-not ($row.texts -ccontains 'Game network compatibility: current value Not available here')){throw ('The row is not marked Not available here: '+$seen)}
