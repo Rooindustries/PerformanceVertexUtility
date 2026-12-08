@@ -651,7 +651,6 @@ public sealed partial class LiveDataService
         bool realCleanupApproved,
         CancellationToken ct = default)
     {
-        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         PreparedCleanupInputs? inputs = null;
         string? rollbackPath = null;
         try
@@ -1267,6 +1266,7 @@ public sealed partial class LiveDataService
             LastError = error;
             return new(null, error);
         }
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         var dir = Path.Combine(await _operations.Value.EnsureStorageAsync().ConfigureAwait(false), "cleanup-inputs-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var officialPath = Path.Combine(dir, "official-preview.json");
