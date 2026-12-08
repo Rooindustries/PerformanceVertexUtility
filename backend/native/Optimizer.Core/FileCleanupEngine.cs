@@ -193,6 +193,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
             catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { entry.Status = "deleted"; continue; }
             held.Add(entry.Original.Path, source);
+            entry.Status = "backedUp";
             var current = source.Capture();
             if (entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
                 (entry.Original.Directory ? current.Identity != entry.Original.Identity : !entry.Original.SameObjectAndContent(current)))

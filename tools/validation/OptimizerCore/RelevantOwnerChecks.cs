@@ -49,6 +49,7 @@ static class RelevantOwnerChecks
 #if GOVERNOR_TEST_HOOKS
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
+        ManyApps(check, 3, failAt: "changed");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -380,6 +381,7 @@ static class RelevantOwnerChecks
                 var name = "Roo Industries Batch " + index;
                 var folder = Directory.CreateDirectory(Path.Combine(apps, name)).FullName;
                 File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
+                if (failAt == "changed") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
                 var app = new CleanupApplication { AppId = "fixture:batch-" + index, DisplayName = name, Publisher = "Fixture", InstallLocation = folder, PackageFamilyName = null };
                 var authority = new CleanupAuthority
                 {
@@ -426,7 +428,11 @@ static class RelevantOwnerChecks
             }
             var gone = Directory.GetDirectories(apps).Length == 0;
             var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
+            var changed = failed && failAt == "changed" ? Directory.GetFiles(Path.Combine(apps, "Roo Industries Batch 0")).Single() : null;
+            if (changed is not null) File.AppendAllText(changed, " changed");
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
+            var folders = Directory.GetDirectories(apps).Length;
             if (failAt is not null)
             {
                 gone = Directory.GetDirectories(apps).Length == 0;
@@ -452,6 +458,16 @@ static class RelevantOwnerChecks
                     resumed.Status == "applied" && restored.Status == "restored" && back,
                     "B3: a batch whose first fingerprint file can't be deleted when it applies still applies in full and keeps that file; once it is older than seven days a review prepared while it is still locked succeeds and leaves it, and the next review prunes it: " +
                     applied.Status + ", fingerprint files left " + mapsLeft + ", review while locked " + (previewError ?? "prepared") + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
+                return;
+            }
+            if (failAt == "changed")
+            {
+                var reason = resumed.Entries[0].Error ?? "";
+                var whole = changed is not null && Directory.GetFiles(Path.GetDirectoryName(changed)!).Length == 2 && File.ReadAllText(changed).EndsWith(" changed");
+                check(failed && applied.Status == "needsReconciliation" && resumed.Status == "needsReconciliation" && changed is not null && reason.Contains(changed) &&
+                    keptChanged && folders == count && restored.Status == "restored" && back && whole,
+                    "R-changed: a batch resumed after a failed save keeps a file that changed in between, stops naming it, and Undo puts everything back with that file as changed: failed " +
+                    failed + ", resumed " + resumed.Status + ", kept " + keptChanged + ", folders " + folders + ", undo " + restored.Status + ", restored whole " + whole + ", reason " + reason);
                 return;
             }
             if (failAt is not null)
