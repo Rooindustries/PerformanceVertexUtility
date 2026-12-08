@@ -9,7 +9,7 @@ internal static class GovernorClaims
 {
     private sealed record Check(string Field, JsonElement? Original, JsonElement? Proposed);
     private sealed record Claim(string Feature, int ProcessId, long? Created, string? ExecutablePath, string? ImageName, string[] Fields, Check[]? Checks = null, string? Journal = null, string? Record = null, DateTime? Captured = null);
-    private sealed record Doubt(string Feature, string Path, string Reason, string[] Fields);
+    private sealed record Doubt(string Feature, string Path, string Reason, string[] Fields, GovernorDoubt? Code = null, GovernorFailure? Failure = null);
 
     private sealed class Evidence(string dataRoot, HashSet<string> wanted)
     {
@@ -141,7 +141,15 @@ internal static class GovernorClaims
     {
         var labels = ProcessTarget.ControlNames.Where(name => doubt.Fields.Contains(name) && fields.Contains(name)).Select(name => Labels[name]);
         var reason = doubt.Reason.Trim();
-        GovernorLog.Write(Path.Combine(dataRoot, "process-rules"), "Refused a rule change because " + doubt.Path + " could not be read (" + reason + ").");
+        var record = doubt.Feature switch
+        {
+            "Apply once" => GovernorRecordKind.ApplyOnce,
+            "CPU selection" => GovernorRecordKind.CpuSelection,
+            "Background priorities" => GovernorRecordKind.BackgroundPriorities,
+            "Game priority" => GovernorRecordKind.GamePriority,
+            _ => GovernorRecordKind.BackgroundLimits,
+        };
+        GovernorLog.Write(Path.Combine(dataRoot, "process-rules"), new GovernorRefusedChange(record, doubt.Code, doubt.Failure));
         return new InvalidOperationException("The app could not read " + doubt.Path + " (" + reason + "), so it cannot tell whether " + doubt.Feature + " still changes " + string.Join(", ", labels) +
             ". Wait for it to finish or undo the " + doubt.Feature + " change in the app. If that file is damaged or its app is gone, delete it, then try again.");
     }
@@ -264,7 +272,7 @@ internal static class GovernorClaims
             if (status is "restored" or "expired") continue;
             if (status is not ("applying" or "applied" or "needsReconciliation") || Child(root, "changes") is not { ValueKind: JsonValueKind.Array })
             {
-                evidence.Doubts.Add(new("Apply once", path, "it is not a complete Apply once record", ProcessTarget.ControlNames));
+                evidence.Doubts.Add(new("Apply once", path, "it is not a complete Apply once record", ProcessTarget.ControlNames, GovernorDoubt.NotComplete));
                 continue;
             }
             var applying = status == "applying";
@@ -272,12 +280,12 @@ internal static class GovernorClaims
             foreach (var change in Items(root, "changes").Where(change => Text(change, "status") is "applyIntent" or "applied" or "restoreIntent" || applying && Text(change, "status") == "pending"))
             {
                 if (Field(Text(change, "name")) is { } field) fields.Add(field);
-                else evidence.Doubts.Add(new("Apply once", path, "it changes a setting this app does not know", ProcessTarget.ControlNames));
+                else evidence.Doubts.Add(new("Apply once", path, "it changes a setting this app does not know", ProcessTarget.ControlNames, GovernorDoubt.UnknownSetting));
             }
             var changed = fields.Distinct().ToArray();
             if (changed.Length == 0) continue;
             if (Identity(Child(Child(root, "preview"), "identity"), "Apply once", changed) is { } claim) evidence.Claims.Add(claim with { Journal = path });
-            else evidence.Doubts.Add(new("Apply once", path, "it does not say which process it changed", changed));
+            else evidence.Doubts.Add(new("Apply once", path, "it does not say which process it changed", changed, GovernorDoubt.NoProcess));
         }
     }
 
@@ -292,12 +300,12 @@ internal static class GovernorClaims
             var status = Text(root, "status");
             if (Text(root, "kind") != "cpu-set-journal" || status is not ("apply-intent" or "applied" or "restore-intent" or "needs-reconciliation" or "restored"))
             {
-                evidence.Doubts.Add(new("CPU selection", path, "it is not a complete CPU selection record", CpuFields));
+                evidence.Doubts.Add(new("CPU selection", path, "it is not a complete CPU selection record", CpuFields, GovernorDoubt.NotComplete));
                 continue;
             }
             if (status == "restored") continue;
             if (Identity(Child(Child(root, "preview"), "identity"), "CPU selection", CpuFields) is { } claim) evidence.Claims.Add(claim);
-            else evidence.Doubts.Add(new("CPU selection", path, "it does not say which process it changed", CpuFields));
+            else evidence.Doubts.Add(new("CPU selection", path, "it does not say which process it changed", CpuFields, GovernorDoubt.NoProcess));
         }
     }
 
@@ -330,14 +338,14 @@ internal static class GovernorClaims
             var restorable = Child(state, "restorable")?.ValueKind;
             if (restorable is not (JsonValueKind.True or JsonValueKind.False) && Text(state, "status") is null && Text(state, "sessionStatus") is null)
             {
-                evidence.Doubts.Add(new(feature, sessionPath, "it does not say whether the session is still active", OriginalFields));
+                evidence.Doubts.Add(new(feature, sessionPath, "it does not say whether the session is still active", OriginalFields, GovernorDoubt.NoSessionState));
                 continue;
             }
             if (restorable != JsonValueKind.True && Text(state, "status") != "running" && Text(state, "sessionStatus") != "running") continue;
             foreach (var active in Items(state, "activeRestraints"))
             {
                 if (Child(active, "snapshot") is { ValueKind: JsonValueKind.Object } snapshot) Snapshot(snapshot, feature, sessionPath, evidence);
-                else evidence.Doubts.Add(new(feature, sessionPath, "an active restraint lists no process snapshot", OriginalFields));
+                else evidence.Doubts.Add(new(feature, sessionPath, "an active restraint lists no process snapshot", OriginalFields, GovernorDoubt.NoSnapshot));
             }
             var backupPath = Path.Combine(directory, "backup.json");
             if (!File.Exists(backupPath) && Text(state, "backupManifestPath") is { } recorded && Path.IsPathFullyQualified(recorded)) backupPath = recorded;
@@ -352,7 +360,7 @@ internal static class GovernorClaims
     {
         if (snapshot.ValueKind != JsonValueKind.Object)
         {
-            evidence.Doubts.Add(new(feature, path, "it lists something that is not a process snapshot", OriginalFields));
+            evidence.Doubts.Add(new(feature, path, "it lists something that is not a process snapshot", OriginalFields, GovernorDoubt.NotSnapshot));
             return;
         }
         var checks = new Dictionary<string, Check>(StringComparer.Ordinal);
@@ -371,7 +379,7 @@ internal static class GovernorClaims
         var name = Text(snapshot, "processName");
         if (Number(snapshot, "processId") is not { } processId || processId <= 0 || string.IsNullOrWhiteSpace(executablePath) && string.IsNullOrWhiteSpace(name))
         {
-            evidence.Doubts.Add(new(feature, path, "it does not say which process it changed", checks.Keys.ToArray()));
+            evidence.Doubts.Add(new(feature, path, "it does not say which process it changed", checks.Keys.ToArray(), GovernorDoubt.NoProcess));
             return;
         }
         var started = Time(Text(snapshot, "processStartTimeUtc"));
@@ -451,7 +459,7 @@ internal static class GovernorClaims
         var document = Read(path, feature, fields, evidence);
         if (document is null || document.RootElement.ValueKind == JsonValueKind.Object) return document;
         document.Dispose();
-        evidence.Doubts.Add(new(feature, path, "it does not hold a record this app wrote", fields));
+        evidence.Doubts.Add(new(feature, path, "it does not hold a record this app wrote", fields, GovernorDoubt.NotRecord));
         return null;
     }
 
@@ -472,14 +480,14 @@ internal static class GovernorClaims
                 catch (Exception unread) when (unread is IOException or UnauthorizedAccessException
                     or InvalidDataException or JsonException)
                 {
-                    evidence.Doubts.Add(new(feature, path, unread.Message, fields));
+                    evidence.Doubts.Add(new(feature, path, unread.Message, fields, Failure: GovernorFailure.Of(unread)));
                     return null;
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
             {
                 if (attempt < 20) { Thread.Sleep(50); continue; }
-                evidence.Doubts.Add(new(feature, path, error.Message, fields));
+                evidence.Doubts.Add(new(feature, path, error.Message, fields, Failure: GovernorFailure.Of(error)));
                 return null;
             }
         }

@@ -17,8 +17,9 @@ static class DeniedReleaseChecks
         foreach (var scenario in new[] { "registry-denied", "control-denied", "registry-unauthorized", "control-transition", "control-reader-missing", "control-missing", "unknown-option", "control-adapter-missing", "control-adapter-batch-missing", "control-blocker-changed", "control-timer-changed", "control-helper-denied", "control-timer-malformed", "control-blocker-malformed", "control-blocker-file-malformed" })
         {
             var controls = scenario.StartsWith("control", StringComparison.Ordinal);
-            var knownChanged = scenario is "control-adapter-missing" or "control-adapter-batch-missing" or "control-blocker-changed" or "control-timer-changed";
-            var service = scenario.Contains("adapter", StringComparison.Ordinal) ? new ControlAddress("network-adapter", "interfaces:11111111-2222-3333-4444-555555555555", "ipv6-binding") : new ControlAddress("service", "RooIndustriesUiModelFixture", "running");
+            var gone = scenario.Contains("adapter", StringComparison.Ordinal);
+            var knownChanged = gone || scenario is "control-blocker-changed" or "control-timer-changed";
+            var service = gone ? new ControlAddress("network-adapter", "interfaces:11111111-2222-3333-4444-555555555555", "ipv6-binding") : new ControlAddress("service", "RooIndustriesUiModelFixture", "running");
             var definition = controls ? new TweakDefinition("edition-control", "Edition control", "Windows", "Fixture", 10240, 26200, ["*"], "none",
                 [new("on", "Running", [], [new(10240, 26200, ["Enterprise"])], [new(service, ControlValues.From(true))])], [new("Fixture", "fixture", "isolated control validation")]) : consumer;
             var option = definition.Options.Single(item => controls || item.Changes.Single().Dword == 1);
@@ -44,7 +45,7 @@ static class DeniedReleaseChecks
             bool ControlEnabled() { var value = fixture.Windows.ReadControl(service).Value; return service.Kind == "network-adapter" ? value.EnumerateObject().All(item => item.Value.GetBoolean()) : value.GetBoolean(); }
             check(controls ? ControlEnabled() : fixture.Windows.Read(address!).Value!.Bytes.SequenceEqual(BitConverter.GetBytes(1u)), "The obsolete " + scenario + " fixture starts with its applied value and original backup");
             if (scenario == "control-missing") { data = OperationFiles.Read<TweakFixture>(path); data.Controls.Remove(service.Key); OperationFiles.Write(path, data); }
-            var nativeFailure = scenario.Contains("adapter", StringComparison.Ordinal) ? await MissingAdapter(repo, service, scenario.Contains("batch", StringComparison.Ordinal)) : null;
+            var nativeFailure = gone ? await MissingAdapter(repo, service, scenario.Contains("batch", StringComparison.Ordinal)) : null;
             var replacementFailure = scenario == "control-blocker-file-malformed" ? ReplacedBlockerFailure() : null;
             if (replacementFailure is not null) check(replacementFailure is InvalidDataException && replacementFailure.Message == "Download-folder applied permissions differ from their original receipt.", "Malformed receipt validation precedes the native replacement-file drift signal");
             Exception Failure() => scenario switch
@@ -69,14 +70,19 @@ static class DeniedReleaseChecks
             var other = model.Rows.Single(row => row.Id == extensions.Id); other.Selected = other.Choices.Single(choice => choice.Id == (knownChanged ? "hide" : "show"));
             var before = OperationFiles.HashFile(path);
             await model.ReviewCommand.ExecuteAsync(null);
-            check(model.ApplyLabel == "Save choices" && model.Changes.Count == 0, "A partial edit refuses automatic release during " + scenario);
+            if (gone) check(model.ApplyLabel == "3. Apply" && model.Changes.Count == 1 && model.Changes[0].Name == extensions.Name, "A partial edit keeps the gone adapter and reviews only the other change during " + scenario);
+            else check(model.ApplyLabel == "Save choices" && model.Changes.Count == 0, "A partial edit refuses automatic release during " + scenario);
             model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
-            check(fixture.Applies == 0 && OperationFiles.HashFile(path) == before && fixture.Windows.ReadState()!.Profiles.Single().Selections.Contains(new(definition.Id, oldOption.Id)), "Saving the other choice preserves the entire original Windows backup during " + scenario);
+            bool KeepsAdapter(TweakSelection[] selections) { var state = fixture.Windows.ReadState()!; return state.Profiles.Single().Selections.OrderBy(item => item.SettingId).SequenceEqual(selections.OrderBy(item => item.SettingId)) && state.Controls!.Single().Original.Address == service; }
+            if (gone) check(fixture.Applies == 1 && KeepsAdapter([new(definition.Id, oldOption.Id), new(extensions.Id, "hide")]), "Saving the other choice keeps the gone adapter's way back during " + scenario);
+            else check(fixture.Applies == 0 && OperationFiles.HashFile(path) == before && fixture.Windows.ReadState()!.Profiles.Single().Selections.Contains(new(definition.Id, oldOption.Id)), "Saving the other choice preserves the entire original Windows backup during " + scenario);
             if (scenario is "control-missing" or "unknown-option" || knownChanged)
             {
-                if (knownChanged) check(fixture.Engine.Preview("my-settings", []).LeftAsChanged.Contains(definition.Id), "Explicit restore reports the confirmed changed target: " + scenario);
+                if (gone) check(!fixture.Engine.Preview("my-settings", []).LeftAsChanged.Contains(definition.Id), "Explicit restore holds the gone adapter instead of letting it go: " + scenario);
+                else if (knownChanged) check(fixture.Engine.Preview("my-settings", []).LeftAsChanged.Contains(definition.Id), "Explicit restore reports the confirmed changed target: " + scenario);
                 await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
-                check(fixture.Windows.ReadState()!.Profiles.Length == 0 && (controls ? fixture.Windows.ReadState()!.Controls!.Length == 0 : fixture.Windows.Read(address!).Value!.Bytes.SequenceEqual(BitConverter.GetBytes(0u))), "Explicit restore handles a removed control or renamed option without getting stuck: " + scenario);
+                if (gone) check(KeepsAdapter([new(definition.Id, oldOption.Id)]), "Explicit restore keeps only the gone adapter in the profile: " + scenario);
+                else check(fixture.Windows.ReadState()!.Profiles.Length == 0 && (controls ? fixture.Windows.ReadState()!.Controls!.Length == 0 : fixture.Windows.Read(address!).Value!.Bytes.SequenceEqual(BitConverter.GetBytes(0u))), "Explicit restore handles a removed control or renamed option without getting stuck: " + scenario);
                 if (knownChanged) check(!fixture.Windows.Read(extensions.Options.Single(item => item.Id == "show").Changes.Single().Address).KeyExists, "A confirmed changed target does not block exact undo of the other profile settings: " + scenario);
                 continue;
             }

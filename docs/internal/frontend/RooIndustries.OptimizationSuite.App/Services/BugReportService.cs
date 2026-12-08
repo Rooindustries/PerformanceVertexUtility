@@ -70,6 +70,7 @@ public sealed class BugReportService
     public const string WebhookResource = "RooIndustries.BugReportWebhook";
     public static readonly TimeSpan SendInterval = TimeSpan.FromSeconds(60);
     private const long LogBudgetBytes = 7_000_000;
+    private const int GovernorNotesRoom = 256;
     private const int MinimumDescription = 500;
     private static readonly JsonSerializerOptions ReadableJson = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -284,19 +285,69 @@ public sealed class BugReportService
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
         Add(zip, "specs.json", SpecsJson(specs));
         Add(zip, "tweak-state.json", _redactor.Redact(tweakSummaryJson));
-        var remaining = budget;
+        var remaining = budget - GovernorNotesRoom;
         var logs = Directory.Exists(_logFolder)
             ? new DirectoryInfo(_logFolder).GetFiles().OrderBy(file => file.Name == "app.log" ? 0 : 1).ThenByDescending(file => file.LastWriteTimeUtc).ToArray()
             : Array.Empty<FileInfo>();
-        foreach (var log in logs)
+        foreach (var log in logs.Take(1)) AddLog(zip, log, ref remaining);
+        AddGovernorLogs(zip, ref remaining);
+        foreach (var log in logs.Skip(1)) AddLog(zip, log, ref remaining);
+    }
+
+    private void AddLog(ZipArchive zip, FileInfo log, ref long remaining)
+    {
+        if (remaining <= 0) return;
+        var bytes = Encoding.UTF8.GetBytes(_redactor.Redact(ReadTail(log.FullName, remaining)));
+        if (bytes.LongLength > remaining) bytes = bytes[^(int)remaining..];
+        AddBytes(zip, "logs/" + log.Name, bytes, ref remaining);
+    }
+
+    internal void AddGovernorLogs(ZipArchive zip, ref long remaining)
+    {
+        var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
+        var notes = new StringBuilder();
+        foreach (var log in new[] { governor, governor + ".1" })
         {
-            if (remaining <= 0) break;
-            var bytes = Encoding.UTF8.GetBytes(_redactor.Redact(ReadTail(log.FullName, remaining)));
-            if (bytes.LongLength > remaining) bytes = bytes[^(int)remaining..];
-            var entry = zip.CreateEntry("logs/" + log.Name, CompressionLevel.Optimal);
-            using (var output = entry.Open()) output.Write(bytes, 0, bytes.Length);
-            remaining -= bytes.LongLength;
+            var name = Path.GetFileName(log);
+            byte[] records;
+            try
+            {
+                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                records = ReadGovernorLog(stream, name, notes, remaining);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                notes.Append(name).Append(error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : " could not be read.\n");
+                continue;
+            }
+            if (records.Length > 0) AddBytes(zip, "governor/" + name, records, ref remaining);
         }
+        remaining += GovernorNotesRoom;
+        var note = Encoding.UTF8.GetBytes(notes.ToString());
+        if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
+    }
+
+    private static byte[] ReadGovernorLog(FileStream stream, string name, StringBuilder notes, long remaining)
+    {
+        var length = stream.Length;
+        var cut = length > remaining;
+        if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");
+        if (remaining <= 0) return [];
+        var bytes = new byte[cut ? remaining + 1 : length];
+        stream.Seek(length - bytes.LongLength, SeekOrigin.Begin);
+        var read = stream.ReadAtLeast(bytes, bytes.Length, false);
+        var newline = cut ? Array.IndexOf(bytes, (byte)'\n', 0, read) : -1;
+        var text = cut && newline < 0 ? "" : Encoding.UTF8.GetString(bytes, newline + 1, read - newline - 1);
+        var (records, leftOut) = RooIndustries.Optimizer.GovernorLog.Records(text);
+        if (leftOut > 0) notes.Append(name).Append(": ").Append(leftOut).Append(" lines left out because they are not governor records.\n");
+        return Encoding.UTF8.GetBytes(records);
+    }
+
+    private static void AddBytes(ZipArchive zip, string name, byte[] bytes, ref long remaining)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using (var output = entry.Open()) output.Write(bytes, 0, bytes.Length);
+        remaining -= bytes.LongLength;
     }
 
     private string SpecsJson(IReadOnlyList<BugSpec> specs)

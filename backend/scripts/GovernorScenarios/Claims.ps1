@@ -910,7 +910,10 @@ $two=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$processId) -Exec
     $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     Note 'governorLog' $text
-    Assert ($text -like '*Could not read the saved rules*') 'The fail-closed read is logged'
+    $logged=Read-GovernorRecords $script:claimsRules
+    $unread=@(Get-GovernorRecords $logged 'Could not read the saved rules')
+    Assert ($unread.Count -gt 0 -and $unread[0].hostState.exception -eq 'UnauthorizedAccessException' -and -not $unread[0].PSObject.Properties['folder']) 'The fail-closed read is logged with the host state cause and its failure type'
+    Assert-GovernorLogSafe $logged @($script:claimsData)
     Assert ((@($result.second) -join ',') -eq 'cpuPriority') 'The next read right after recovery is not served from the failed result'
 }
 
@@ -1166,7 +1169,9 @@ function Test-ScenarioClaimsDamagedRuleFile {
     Assert ($applied.status -eq 'applied') 'CPU selection still works for that app'
     $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
-    Assert ($text -like '*Skipped a damaged saved rule*') 'The skipped file is logged'
+    $logged=Read-GovernorRecords $script:claimsRules
+    Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|Where-Object {$_.rules -eq 1}).Count -gt 0) 'The skipped file is counted'
+    Assert-GovernorLogSafe $logged @($script:claimsData,(Split-Path $damaged -Leaf))
 }
 
 function Test-ScenarioClaimsRepoRootRequired {

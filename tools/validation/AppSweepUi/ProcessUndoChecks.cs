@@ -17,6 +17,7 @@ static class ProcessUndoChecks
             ?? throw new InvalidOperationException("The fixture did not start.");
         try
         {
+            probe.PriorityClass = ProcessPriorityClass.Normal;
             var engine = new ProcessControlEngine(identity => identity.ProcessId != probe.Id);
             using (var target = new ProcessTarget(probe.Id)) App.Operations.ProcessSnapshot = target.Snapshot();
             App.Operations.Review = desired =>
@@ -42,8 +43,8 @@ static class ProcessUndoChecks
             await Review("BelowNormal");
             await page.ApplyCommand.ExecuteAsync(null);
             probe.Refresh();
-            check(probe.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && !page.CanEdit,
-                "Apply once lowers the fixture's CPU priority and the Processes page waits for Undo" + " | got: " + probe.PriorityClass + " | " + page.Status);
+            check(probe.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && !page.CanEdit && page.Detail == "CPU priority: set to Below normal",
+                "Apply once lowers the fixture's CPU priority and the Processes page waits for Undo" + " | got: " + probe.PriorityClass + " | " + page.Status + " | " + page.Detail);
             probe.PriorityClass = ProcessPriorityClass.Idle;
             await page.RestoreCommand.ExecuteAsync(null);
             probe.Refresh();

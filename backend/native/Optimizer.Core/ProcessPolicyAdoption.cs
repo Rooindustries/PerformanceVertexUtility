@@ -33,7 +33,7 @@ public static class ProcessPolicyAdoption
         }
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
         if (adopted.Count > 0 || discarded)
-            GovernorLog.Write(store.Root, "The PC name changed: kept " + adopted.Count + " saved rules for this Windows user" + (discarded ? " and discarded the earlier worker state, whose processes ended with the restart" : "") + ".");
+            GovernorLog.Write(store.Root, new GovernorAdoption(adopted.Count, discarded));
         return adopted.ToArray();
     }
 

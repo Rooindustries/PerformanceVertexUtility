@@ -170,7 +170,9 @@ function Test-ScenarioHostStateUnknownStatus {
     Assert ($status.hostRunning -ne $true) 'The governor does not start while a saved record has an unknown status'
     Assert ((Read-Field $b 'cpuPriority') -eq 'Idle') 'The app named by the unknown record is not enforced'
     Assert ($kept.Count -eq 1 -and $kept[0].status -eq 'weird' -and @($after.instances).Count -eq $count) 'The record is left as it was and no record is added'
-    Assert ($text -like '*A governor record has an unknown status*') 'The refusal is written to the governor log'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used'|Where-Object {$_.failure.reason -ceq 'UnknownStatus'}).Count -gt 0) 'The refusal is written to the governor log with its reason'
+    Assert-GovernorLogSafe $logged @($script:policyRoot)
     $refusal=$null
     try {Core 'policy-run' @{durationSeconds=0}|Out-Null} catch {$refusal=$_.Exception.Message}
     Note 'putBack' $refusal
@@ -184,6 +186,11 @@ function Test-ScenarioHostStateUnknownStatus {
     $restored=Core 'process-restore' @{journalPath=$journal}
     Assert ($restored.status -eq 'restored' -and (Read-Field $c 'memoryPriority') -eq $memoryBefore) 'Undo of that change still works'
     $repair=(Read-RooIndustriesOperationJson $statePath).data
+    $repair.schemaVersion=2
+    Write-RooIndustriesOperationJson $repair $statePath
+    try {Core 'policy-run' @{durationSeconds=0}|Out-Null} catch {}
+    Assert (@(Get-GovernorRecords (Read-GovernorRecords) 'The governor did not start because its saved state could not be used'|Where-Object {$_.failure.reason -ceq 'UnsupportedVersion'}).Count -gt 0) 'A saved state from an unsupported version is logged with that reason'
+    $repair.schemaVersion=1
     foreach($instance in @($repair.instances|Where-Object {$_.status -eq 'weird'})){$instance.status='active'}
     Write-RooIndustriesOperationJson $repair $statePath
     Start-ScheduledTask -TaskName $synced.taskName
@@ -191,6 +198,36 @@ function Test-ScenarioHostStateUnknownStatus {
     Worker 'Pause'|Out-Null
     Note 'afterPause' ([ordered]@{a=(Read-Field $a 'cpuPriority');b=(Read-Field $b 'cpuPriority');openA=@(Get-Open $a.Id).Count;openB=@(Get-Open $b.Id).Count})
     Assert ((Read-Field $a 'cpuPriority') -eq 'Normal' -and (Read-Field $b 'cpuPriority') -eq 'Normal' -and @(Get-Open $a.Id).Count -eq 0 -and @(Get-Open $b.Id).Count -eq 0) 'Put settings back then restores every app that the records cover'
+}
+
+function Test-ScenarioHostStateReloadFails {
+    Save-Rule (New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Reload rule')|Out-Null
+    $statePath=Join-Path $script:policyRoot 'host.json'
+    $pause=Join-Path $script:policyRoot 'state-reload-pause.request'
+    $script:cleanups.Add({Remove-Item -LiteralPath $statePath,$pause -Force -ErrorAction SilentlyContinue}.GetNewClosure())
+    Core 'policy-run' @{durationSeconds=0}|Out-Null
+    $saved=(Read-RooIndustriesOperationJson $statePath).data
+    $breaks=[ordered]@{
+        json={[IO.File]::WriteAllText($statePath,'not json',[Text.UTF8Encoding]::new($false))}
+        version={$saved.schemaVersion=2;Write-RooIndustriesOperationJson $saved $statePath;$saved.schemaVersion=1}
+        owner={$owner=$saved.owner;$saved.owner=@{machine=$owner.machine;userSid='S-1-5-21-1-2-3-4001'};Write-RooIndustriesOperationJson $saved $statePath;$saved.owner=$owner}
+    }
+    $results=[ordered]@{}
+    foreach($name in $breaks.Keys){
+        Write-RooIndustriesOperationJson $saved $statePath
+        [IO.File]::WriteAllText($pause,'15000')
+        $call=Invoke-HostLater 'policy-run' @{durationSeconds=0}
+        Assert ($null -ne (Wait-Until {-not (Test-Path -LiteralPath $pause)} 20 20)) ('The governor loaded its saved state and paused before loading it again ('+$name+')')
+        & $breaks[$name]
+        $results[$name]=Read-HostLater $call
+    }
+    $logged=Read-GovernorRecords
+    $reloads=@(Get-GovernorRecords $logged 'The governor stopped because its saved state could not be reloaded')
+    Note 'stateReload' ([ordered]@{status=@($results.Values|ForEach-Object {$_.status});log=$logged.text})
+    Assert (@($results.Values|Where-Object {$null -eq $_ -or $_.status -eq 'completed'}).Count -eq 0) 'The run still fails when its saved state cannot be loaded again'
+    Assert (@($reloads|Where-Object {$_.failure.exception -ceq 'JsonException' -and $null -ne $_.failure.hResult -and $null -eq $_.failure.reason}).Count -eq 1 -and @(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used').Count -eq 0) 'The failed reload is written to the governor log as a JSON failure'
+    Assert (@($reloads|Where-Object {$_.failure.reason -ceq 'UnsupportedVersion'}).Count -eq 1 -and @($reloads|Where-Object {$_.failure.reason -ceq 'OtherOwner'}).Count -eq 1) 'A reload of a state from an unsupported version and one of another owner each carry their own reason'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,'Reload rule')
 }
 
 function Test-ScenarioRuleFileDamagedLogged {
@@ -208,8 +245,97 @@ function Test-ScenarioRuleFileDamagedLogged {
     $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     Note 'damagedRuleLog' ([ordered]@{status=$applied.status;log=$text})
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'memoryPriority') -eq 3) 'Apply once on an app no readable rule owns still works while one rule file is damaged'
-    Assert (Test-InOneEntry $text 'Skipped a damaged saved rule' ($id+'.json')) 'The skipped file is named in the governor log when the ownership check reads the rules'
+    $logged=Read-GovernorRecords
+    Note 'damagedRuleRecords' @($logged.records|ForEach-Object {$_.kind})
+    Assert (@(@(Get-GovernorRecords $logged 'Skipped damaged saved rules')+@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages')|Where-Object {$_.rules -ge 1}).Count -gt 0) 'The skipped rule is counted in the governor log when the ownership check reads the rules'
+    Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -ge 1 -and $_.failures[0].exception -ceq 'JsonException'}).Count -gt 0) 'The governor logs the damaged rule as a JSON failure'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$id)
     Core 'process-restore' @{journalPath=$journal}|Out-Null
+}
+
+function Test-ScenarioDamagedFileReasons {
+    $member='QuillReasonMember'
+    $utf8=[Text.UTF8Encoding]::new($false)
+    $damaged=@('null',('{"'+$member+'":1,"'+$member+'":1}'))
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorReasonsFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Reason rule')|Out-Null
+    $rules=Join-Path $script:policyRoot 'rules'
+    foreach($text in $damaged){
+        [IO.File]::WriteAllText((Join-Path $rules ([Guid]::NewGuid().ToString('N')+'.json')),$text,$utf8)
+        $session=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session')
+        [IO.Directory]::CreateDirectory($session)|Out-Null
+        [IO.File]::WriteAllText((Join-Path $session 'session.json'),$text,$utf8)
+    }
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorReasonsSecond.exe' 'second') @{cpuPriority='AboveNormal'} 'Reason rule')|Out-Null
+    $statePath=Join-Path $script:policyRoot 'host.json'
+    try {
+        foreach($text in $damaged){
+            [IO.File]::WriteAllText($statePath,$text,$utf8)
+            try {Core 'policy-run' @{durationSeconds=0}|Out-Null} catch {}
+        }
+    } finally {[IO.File]::Delete($statePath)}
+    $logged=Read-GovernorRecords
+    $ruleReasons=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|ForEach-Object {(@($_.failures|ForEach-Object {$_.reason}|Sort-Object) -join ',')})
+    $sessionReasons=(@(Get-GovernorRecords $logged 'Skipped a game session that could not be read'|ForEach-Object {$_.failure.reason}|Sort-Object -Unique) -join ',')
+    $stateReasons=(@(Get-GovernorRecords $logged 'The governor did not start because its saved state could not be used'|ForEach-Object {$_.failure.reason}|Sort-Object -Unique) -join ',')
+    Note 'damagedFileReasons' ([ordered]@{rules=$ruleReasons;sessions=$sessionReasons;states=$stateReasons;log=$logged.text})
+    Assert ($ruleReasons.Count -gt 0 -and @($ruleReasons|Where-Object {$_ -cne 'DuplicateMember,EmptyDocument'}).Count -eq 0) 'Two saved rules damaged for different reasons are logged as two failures, each with its reason code'
+    Assert ($sessionReasons -ceq 'DuplicateMember,EmptyDocument') 'A game session file holding no JSON value and one with a repeated member are logged with different reason codes'
+    Assert ($stateReasons -ceq 'DuplicateMember,EmptyDocument') 'A governor state holding no JSON value and one with a repeated member are logged with different reason codes'
+    Assert-GovernorLogSafe $logged @($script:policyParent,$member,'Reason rule')
+}
+
+function Test-ScenarioRuleValueReasons {
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorValueFirst.exe' 'first') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $path=Copy-Probe 'RooIndustriesGovernorValueRule.exe' 'values'
+    foreach($controls in @(@{cpuPriority='Fastest'},@{ioPriority=9},@{executionQoS=$null},@{cpuPriority='Realtime'},@{gpuPriority=5})){
+        $rule=New-Rule $path $controls 'Value rule'
+        $rule.revision=[Guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllText((Join-Path $script:policyRoot ('rules\'+$rule.ruleId+'.json')),($rule|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+    }
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorValueSecond.exe' 'second') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $logged=Read-GovernorRecords
+    $reasons=@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|ForEach-Object {(@($_.failures|ForEach-Object {$_.reason}|Sort-Object) -join ',')})
+    Note 'ruleValueReasons' ([ordered]@{reasons=$reasons;log=$logged.text})
+    Assert ($reasons.Count -gt 0 -and @($reasons|Where-Object {$_ -cne 'InvalidCpuPriority,IoPriorityRange,NoQosState,RealtimeCpuPriority,RealtimeGpuPriority'}).Count -eq 0) 'Saved rules refused for an unknown CPU priority, an I/O priority out of range, a missing QoS state, real-time CPU and real-time GPU are logged as five failures, each with its own reason code'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'Value rule')
+}
+
+function Test-ScenarioSessionReasons {
+    $context=New-GameContext
+    $session=New-GameSession $context
+    $preview=[IO.File]::ReadAllText($session.file)
+    $unknown=([regex]'"controls":\s*\{').Replace($preview,'"controls": {"unknownControl": 1, ',1)
+    $cases=@(@($preview,'',$session.hash),@($unknown,$session.file,$session.hash),@($preview,$session.file,('0'*64)))
+    foreach($case in $cases){
+        $root=Join-Path $script:policyParent ('operations\game-session-'+[Guid]::NewGuid().ToString('N')+'\session')
+        [IO.Directory]::CreateDirectory($root)|Out-Null
+        $state='{"schemaVersion":1,"preview":'+$case[0]+',"previewPath":'+(ConvertTo-Json $case[1])+',"reviewHash":"'+$case[2]+'","host":{"processId":4,"creationTimeFileTimeUtc":"1","executablePath":"C:\\Windows\\notepad.exe"},'+
+            '"status":"stopped","registryStatus":"unchanged","jobStatus":"none","desiredAffinity":{"group":0,"mask":"1"},"launcherJournal":null,"games":[],"errors":[],"updatedAtUtc":"2026-12-07T10:00:00Z"}'
+        [IO.File]::WriteAllText((Join-Path $root 'session.json'),$state,[Text.UTF8Encoding]::new($false))
+    }
+    $unrelated=New-Rule (Copy-Probe 'RooIndustriesGovernorSessionReasons.exe' 'unrelated') @{cpuPriority='AboveNormal'} 'Session reason rule'
+    Save-Rule $unrelated|Out-Null
+    $logged=Read-GovernorRecords
+    $reasons=(@(Get-GovernorRecords $logged 'Skipped a game session that could not be read'|Where-Object {$_.ruleId -ceq $unrelated.ruleId}|ForEach-Object {$_.failure.reason}|Sort-Object) -join ',')
+    Note 'sessionReasons' ([ordered]@{reasons=$reasons;log=$logged.text})
+    Assert ($reasons -ceq 'IncompleteSessionState,ReviewedBytesChanged,UnknownSessionControl') 'Game sessions with incomplete recovery state, an unknown control and changed reviewed bytes are logged with three different reason codes'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'Session reason rule')
+}
+
+function Test-ScenarioRuleFileDamagedThenLocked {
+    Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorLockedValid.exe' 'valid') @{cpuPriority='AboveNormal'} 'Readable rule')|Out-Null
+    $rules=Join-Path $script:policyRoot 'rules'
+    $id=[Guid]::NewGuid().ToString('N').Substring(1)
+    [IO.File]::WriteAllText((Join-Path $rules ('0'+$id+'.json')),'{"schemaVersion":1,"ruleId":',[Text.UTF8Encoding]::new($false))
+    $held=[IO.File]::Open((Join-Path $rules ('f'+$id+'.json')),[IO.FileMode]::Create,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $refused=$null
+    try {
+        try {Save-Rule (New-Rule (Copy-Probe 'RooIndustriesGovernorLockedNew.exe' 'new') @{cpuPriority='AboveNormal'} 'New rule')|Out-Null} catch {$refused=$_.Exception.Message}
+    } finally {$held.Dispose()}
+    $logged=Read-GovernorRecords
+    Note 'damagedThenLocked' ([ordered]@{refused=$refused;records=@($logged.records|ForEach-Object {$_.line})})
+    Assert ($null -ne $refused) 'Saving a rule stops while a later rule file cannot be read'
+    Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules'|Where-Object {$_.rules -eq 1 -and $_.failures[0].exception -ceq 'JsonException'}).Count -gt 0) 'The damaged rule found before the unreadable file is still logged'
 }
 
 function Test-ScenarioHeartbeatBootIdMissing {

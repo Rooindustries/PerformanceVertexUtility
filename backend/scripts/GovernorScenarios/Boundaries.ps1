@@ -277,8 +277,9 @@ function Test-ScenarioRenamedMachine {
     Assert ($resumed.worker.hostRunning -eq $true) 'The governor starts again after the rename'
     $fresh=Start-Probe $path
     Assert ($null -ne (Wait-Field $fresh 'cpuPriority' 'AboveNormal')) 'A new matching process gets the rule after the rename'
-    $log=Join-Path $script:policyRoot 'logs\governor.log'
-    Assert ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw) -like '*The PC name changed: kept 1 saved rules*') 'The adoption is logged'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'Kept saved rules after a PC name change'|Where-Object {$_.keptRules -eq 1}).Count -gt 0) 'The adoption is logged with the count of kept rules'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$current,$renamed,'Kept across a PC rename')
     Assert ((Test-SameText (Get-FileHash -LiteralPath $otherFile).Hash $otherHash) -and @((Core 'policy-summary').unreadableRules).Count -eq 1) 'A rule of another Windows user is neither adopted nor changed and is still reported'
     $document=(Read-RooIndustriesOperationJson $ruleFile).data
     $document.owner.machine=$renamed
@@ -349,6 +350,9 @@ function Test-ScenarioLaunchFieldsByName {
     try {Save-Rule (New-Rule $ruleProbe @{cpuPriority='AboveNormal'} 'Path rule again')|Out-Null} catch {$saveRefused=$_.Exception.Message}
     Note 'ruleWhileSessionForSameFileName' $saveRefused
     Assert ($saveRefused -like 'A game session for RooIndustriesGovernorGame.exe already controls cpuPriority*') 'A path rule is refused while a game session sets launch CPU priority for the same file name elsewhere'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'Refused a rule change because a game session controls the same settings'|Where-Object {(@($_.controls) -join ',') -eq 'cpuPriority' -and $null -eq $_.failure}).Count -eq 1) 'The refusal is logged with the setting the game session holds'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'RooIndustriesGovernorGame','Path rule again')
 }
 
 function Test-ScenarioUnreadableSession {
@@ -356,20 +360,37 @@ function Test-ScenarioUnreadableSession {
     [IO.Directory]::CreateDirectory($broken)|Out-Null
     [IO.File]::WriteAllText((Join-Path $broken 'session.json'),'not json',[Text.UTF8Encoding]::new($false))
     $saved=$null;$error1=$null
-    try {$saved=Save-Rule (New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Unrelated rule')} catch {$error1=$_.Exception.Message}
-    $log=Join-Path $script:policyRoot 'logs\governor.log'
-    Note 'unrelated' ([ordered]@{error=$error1;log=$(if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{$null})})
+    $unrelated=New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Unrelated rule'
+    try {$saved=Save-Rule $unrelated} catch {$error1=$_.Exception.Message}
+    $logged=Read-GovernorRecords
+    Note 'unrelated' ([ordered]@{error=$error1;log=$logged.text})
     Assert ($null -ne $saved -and $null -eq $error1) 'A broken game session folder does not block an unrelated rule'
-    Assert ((Test-Path -LiteralPath $log) -and (Test-HasText ([IO.File]::ReadAllText($log)) (Split-Path (Split-Path $broken -Parent) -Leaf))) 'The skipped folder is logged'
+    $skipped=@(Get-GovernorRecords $logged 'Skipped a game session that could not be read')
+    Assert ($skipped.Count -gt 0 -and $skipped[0].ruleId -ceq $unrelated.ruleId -and $skipped[0].failure.exception -ceq 'JsonException' -and $null -ne $skipped[0].failure.hResult) 'The skipped session is logged with the rule ID and the JSON failure type'
+    Assert-GovernorLogSafe $logged @($script:policyParent,(Split-Path (Split-Path $broken -Parent) -Leaf),'Unrelated rule')
+    $journal=Join-Path $script:policyParent ('operations\process-'+[Guid]::NewGuid().ToString('N')+'\journal.json')
+    [IO.Directory]::CreateDirectory((Split-Path $journal -Parent))|Out-Null
+    [IO.File]::WriteAllText($journal,'{"status":"unfinished"}',[Text.UTF8Encoding]::new($false))
+    $refused=$null
+    try {Save-Rule (New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Refused while a record is damaged')|Out-Null} catch {$refused=$_.Exception.Message}
+    Remove-Item -LiteralPath (Split-Path $journal -Parent) -Recurse -Force
+    $logged=Read-GovernorRecords
+    Note 'damagedApplyOnce' ([ordered]@{error=$refused;log=$logged.text})
+    Assert ($refused -like 'The app could not read*' -and @(Get-GovernorRecords $logged 'Refused a rule change because a saved change file could not be read'|Where-Object {$_.record -eq 'ApplyOnce' -and $_.reason -eq 'NotComplete'}).Count -eq 1) 'A rule change refused over a damaged Apply once record is logged with the record kind and the reason code'
+    Assert-GovernorLogSafe $logged @($script:policyParent,(Split-Path (Split-Path $journal -Parent) -Leaf),'Refused while a record is damaged')
     $context=New-GameContext
     $session=New-GameSession $context
     [IO.Directory]::CreateDirectory($session.root)|Out-Null
     Copy-Item -LiteralPath $session.file -Destination (Join-Path $session.root 'reviewed-preview.json')
     [IO.File]::WriteAllText((Join-Path $session.root 'session.json'),'not json',[Text.UTF8Encoding]::new($false))
     $error2=$null
-    try {Save-Rule (New-Rule $context.game @{gpuPriority=1} 'Game rule')|Out-Null} catch {$error2=$_.Exception.Message}
+    $gameRule=New-Rule $context.game @{gpuPriority=1} 'Game rule'
+    try {Save-Rule $gameRule|Out-Null} catch {$error2=$_.Exception.Message}
     Note 'matching' $error2
     Assert ($error2 -like 'A game session for RooIndustriesGovernorGame.exe could not be read*') 'A broken session for the same game and field still blocks the rule'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'Refused a rule change because a game session controls the same settings'|Where-Object {$_.ruleId -ceq $gameRule.ruleId -and (@($_.controls) -join ',') -eq 'gpuPriority' -and $_.failure.exception -ceq 'JsonException' -and $null -ne $_.failure.hResult}).Count -eq 1) 'The refusal over a broken session is logged with the rule ID, the setting and the JSON failure type'
+    Assert-GovernorLogSafe $logged @($script:policyParent,'RooIndustriesGovernorGame','Game rule')
     Remove-Item -LiteralPath (Join-Path $session.root 'session.json') -Force
 }
 
@@ -407,6 +428,9 @@ function Test-ScenarioGovernorLog {
     $text=[IO.File]::ReadAllText($log)
     Note 'firstEntry' ($text -split "`n"|Select-Object -First 1)
     Assert ($text -like '*A governor check failed and will be retried*') 'A failed governor check is written to the log'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'A governor check failed and will be retried'|Where-Object {$_.retrySeconds -ge 1 -and $_.failure.exception}).Count -gt 0) 'The failed check is logged with its retry delay and failure type'
+    Assert-GovernorLogSafe $logged @($script:policyRoot)
     $exposed=New-Object System.Collections.Generic.List[string]
     foreach($item in @((Split-Path $log -Parent),$log)){foreach($line in @(Get-ExposedWriters $item)){$exposed.Add($line)}}
     Note 'writableByOthers' @($exposed)

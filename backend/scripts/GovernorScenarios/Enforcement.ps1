@@ -750,6 +750,30 @@ function Test-ScenarioRuleFileUnreadable {
     Note 'damaged' ([ordered]@{unreadableRules=$summary.unreadableRules;rulesError=$summary.rulesError;rules=$summary.rules;errors=$state.errors;status=$state.status})
     Assert (@($summary.unreadableRules).Count -eq 1 -and (Test-HasText @($summary.unreadableRules)[0] ($ruleB.ruleId+'.json')) -and -not $summary.rulesError -and $state.status -eq 'running') 'The damaged file is named and the governor keeps running'
     Assert ((Read-Field $b 'cpuPriority') -eq 'Normal') 'The app of the damaged rule is given its original setting back'
+    $logged=Read-GovernorRecords
+    Note 'damagedRuleWorkerLog' @($logged.records|ForEach-Object {$_.kind})
+    Assert (@(Get-GovernorRecords $logged 'The running governor could not use saved rules').Count -eq 1 -and @(Get-GovernorRecords $logged 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.rules -eq 1 -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -ceq 'JsonException' -and $null -ne $_.failures[0].hResult}).Count -eq 1) 'The running governor logs the damaged rule file once as a JSON failure'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$ruleB.ruleId,'Rule B')
+    [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"schemaVersion"\s*:\s*1','"schemaVersion":2'),[Text.UTF8Encoding]::new($false))
+    Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures|Where-Object {$_.exception -ceq 'InvalidDataException'}).Count -gt 0}).Count -gt 0} 10 250)) 'A rule file that fails in a new way at the same count is logged again'
+    Assert (@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and @($_.failures).Count -eq 1 -and $_.failures[0].exception -ceq 'InvalidDataException' -and $_.failures[0].reason -ceq 'IncompleteRule'}).Count -eq 1) 'A rule that fails validation is logged with its reason'
+    [IO.File]::WriteAllText($file,([Text.Encoding]::UTF8.GetString($good) -replace '"controls"\s*:\s*\{','"controls":{"cpuSets":[1],'),[Text.UTF8Encoding]::new($false))
+    Assert ($null -ne (Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$null -eq $_.folder -and $_.rules -eq 1 -and $_.failures[0].reason -ceq 'OpaqueCpuSets'}).Count -gt 0} 10 250)) 'A rule that fails validation for another reason at the same count is logged again'
+    $rules=Join-Path $script:policyRoot 'rules'
+    $script:deniedRules=$rules
+    $script:cleanups.Add({Set-ScenarioListDenied $script:deniedRules $false})
+    Set-ScenarioListDenied $rules $true
+    $folderLogged=Wait-Until {@(Get-GovernorRecords (Read-GovernorRecords) 'The running governor could not use saved rules'|Where-Object {$_.folder.exception -ceq 'UnauthorizedAccessException'}).Count -gt 0} 10 250
+    Set-ScenarioListDenied $rules $false
+    Assert ($null -ne $folderLogged) 'An unreadable rules folder after a damaged rule file is logged'
+    Start-Sleep -Seconds 3
+    $logged=Read-GovernorRecords
+    $sequence=@(Get-GovernorRecords $logged 'The running governor could not use saved rules'|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5})
+    Note 'ruleFailureSequence' $sequence
+    $repeats=0
+    for($index=1;$index -lt $sequence.Count;$index++){if($sequence[$index] -ceq $sequence[$index-1]){$repeats++}}
+    Assert ($repeats -eq 0) 'The same rule failure seen at every check is logged once, not again until it changes'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,$ruleB.ruleId,'Rule B')
     Worker 'Pause'|Out-Null
     $resumed=$null;$resumeError=$null
     try {$resumed=Worker 'Resume'} catch {$resumeError=$_.Exception.Message}
@@ -851,6 +875,32 @@ function Test-ScenarioConflictHoldsField {
     Assert ((Read-Field $fixture 'cpuPriority') -eq 'Normal' -and @(Get-Open $fixture.Id).Count -eq 0) 'The pending restore then puts back the original value'
 }
 
+function Test-ScenarioRuleFailureMoves {
+    $path=Copy-Probe
+    $probe=Start-Probe $path
+    $rule=New-Rule $path @{cpuPriority='AboveNormal'} 'Moving failure rule'
+    Use-Rule $rule|Out-Null
+    Assert ($null -ne (Wait-Field $probe 'cpuPriority' 'AboveNormal' 10)) 'The readable rule is applied'
+    $rules=Join-Path $script:policyRoot 'rules'
+    $good=[IO.File]::ReadAllText((Join-Path $rules ($rule.ruleId+'.json')))
+    $put={param([string]$Id,[string[]]$Change)
+        $temp=Join-Path $rules ($Id+'.tmp');$target=Join-Path $rules ($Id+'.json')
+        [IO.File]::WriteAllText($temp,($good.Replace($rule.ruleId,$Id) -replace $Change[0],$Change[1]),[Text.UTF8Encoding]::new($false))
+        if(Test-Path -LiteralPath $target){[IO.File]::Replace($temp,$target,[NullString]::Value,$true)}else{[IO.File]::Move($temp,$target)}}
+    $incomplete=@('"schemaVersion"\s*:\s*1','"schemaVersion":2')
+    $opaque=@('"controls"\s*:\s*\{','"controls":{"cpuSets":[1],')
+    $ids=@('fffffffffffffffffffffffffffffffd','fffffffffffffffffffffffffffffffe','ffffffffffffffffffffffffffffffff')
+    & $put $ids[0] $incomplete;& $put $ids[1] $incomplete;& $put $ids[2] $opaque
+    $kind='The running governor could not use saved rules'
+    $threeRules={@(Get-GovernorRecords (Read-GovernorRecords) $kind|Where-Object {$null -eq $_.folder -and $_.rules -eq 3})}
+    $first=Wait-Until {@(& $threeRules|Where-Object {(@($_.failures|ForEach-Object {$_.reason}) -join ',') -ceq 'IncompleteRule,OpaqueCpuSets'}).Count -gt 0} 10 250
+    $logged=@(& $threeRules).Count
+    & $put $ids[1] $opaque
+    $again=if($null -ne $first){Wait-Until {@(& $threeRules).Count -gt $logged} 10 250}
+    Note 'ruleFailureMoves' @(Get-GovernorRecords (Read-GovernorRecords) $kind|ForEach-Object {$_|ConvertTo-Json -Compress -Depth 5})
+    Assert ($null -ne $first -and $null -ne $again) 'A rule failure that moves to another rule at the same total and the same reasons is logged again'
+}
+
 function Set-ScenarioListDenied([string]$Path,[bool]$Denied){
     $directory=[IO.DirectoryInfo]::new($Path)
     $security=$directory.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
@@ -873,6 +923,9 @@ function Test-ScenarioConfigErrorRestoreBackoff {
     $configError=Wait-Until {(Get-GovernorState).status -eq 'configurationError'} 30 500
     Note 'secondsToConfigurationError' $(if($configError){[Math]::Round($configError,1)})
     Assert ($null -ne $configError) 'With the rules folder unreadable the governor reports a configuration error after its grace period'
+    $logged=Read-GovernorRecords
+    Assert (@(Get-GovernorRecords $logged 'The running governor could not use saved rules'|Where-Object {$_.folder.exception -ceq 'UnauthorizedAccessException' -and $_.rules -eq 0}).Count -eq 1) 'The running governor logs the unreadable rules folder once as an access failure'
+    Assert-GovernorLogSafe $logged @($script:policyRoot,'Config error backoff')
     $null=Wait-Until {$started.Elapsed.TotalSeconds -ge 49} 55 500
     $stillHeld=[string](Read-Field $fixture 'cpuPriority')
     Note 'fiveSecondsAfterDenialEnded' $stillHeld

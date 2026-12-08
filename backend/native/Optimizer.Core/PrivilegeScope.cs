@@ -35,8 +35,8 @@ sealed class PrivilegeScope : IDisposable
             catch (Exception cleanup)
             {
                 var message = error.Message + " A privilege could not be returned to its previous state afterwards: " + cleanup.Message;
-                if (error is Win32Exception win32) throw new Win32Exception(win32.NativeErrorCode, message);
-                throw new InvalidOperationException(message, error);
+                if (error is Win32Exception win32) throw new Win32Exception(win32.NativeErrorCode, message).WithReason(GovernorReason.PrivilegeNotRestored);
+                throw new InvalidOperationException(message, error).WithReason(GovernorReason.PrivilegeNotRestored);
             }
             throw;
         }

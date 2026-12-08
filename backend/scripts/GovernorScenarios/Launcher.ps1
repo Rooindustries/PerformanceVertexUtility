@@ -29,7 +29,9 @@ public static class RooIndustriesGovernorEnvOracle {
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, ref Basic info, int size, out int length);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
     static byte[] Read(IntPtr process, long address, int size) { var buffer=new byte[size]; IntPtr read; if(!ReadProcessMemory(process,(IntPtr)address,buffer,(IntPtr)size,out read)) throw new System.ComponentModel.Win32Exception(); return buffer; }
+    public static Action BeforeRead;
     public static string[] Entries(IntPtr process) {
+        if(BeforeRead!=null) BeforeRead();
         var basic=new Basic(); int length;
         if(NtQueryInformationProcess(process,0,ref basic,Marshal.SizeOf(basic),out length)!=0) throw new InvalidOperationException("The process block could not be read.");
         var parameters=BitConverter.ToInt64(Read(process,(long)basic.Peb+0x20,8),0);
@@ -46,6 +48,11 @@ public static class RooIndustriesGovernorEnvOracle {
     }
 }
 '@
+}
+
+function Get-OwnEnvironmentNames {
+    $self=[Diagnostics.Process]::GetCurrentProcess()
+    try {return [RooIndustriesGovernorEnvOracle]::Names($self.Handle)} finally {$self.Dispose()}
 }
 
 function Test-ScenarioLauncherSpaces {
@@ -87,8 +94,11 @@ function Test-ScenarioLauncherSpaces {
 function Test-ScenarioLauncherCleansEnvironment {
     . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
     Initialize-EnvironmentOracle
-    $own=[RooIndustriesGovernorEnvOracle]::Names([Diagnostics.Process]::GetCurrentProcess().Handle)
+    $own=@(Get-OwnEnvironmentNames)
     Assert ((Test-Listed $own 'PATH') -and (Test-Listed $own 'SystemRoot')) 'The environment reader sees the names of a known process'
+    [RooIndustriesGovernorEnvOracle]::BeforeRead={[GC]::Collect();[GC]::WaitForPendingFinalizers()}
+    try {$collected=@(Get-OwnEnvironmentNames)} finally {[RooIndustriesGovernorEnvOracle]::BeforeRead=$null}
+    Assert ((Test-Listed $collected 'PATH') -and (Test-Listed $collected 'SystemRoot')) 'The environment reader still sees them when a garbage collection runs between taking the handle and reading it'
     $profiler=Join-Path $script:scenarioRoot 'no-such-profiler.dll'
     Use-UserEnvironment
     $pipe='roo-industries-no-listener-'+[Guid]::NewGuid().ToString('N').Substring(0,8)

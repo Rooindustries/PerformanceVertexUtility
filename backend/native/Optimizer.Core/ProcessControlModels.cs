@@ -43,7 +43,7 @@ public sealed record ControlRead([property: JsonRequired] bool Known, [property:
     public JsonElement Require()
     {
         if (!Known || Value is null || Value.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined || Error is not null)
-            throw new InvalidDataException(Error?.Message ?? "The original control state is unknown.", Error is null ? null : new ControlReadException(Error));
+            throw new InvalidDataException(Error?.Message ?? "The original control state is unknown.", Error is null ? null : new ControlReadException(Error)).WithReason(GovernorReason.OriginalUnknown);
         return Value.Value;
     }
 }
@@ -54,7 +54,7 @@ public sealed record RunningProcess([property: JsonRequired] int ProcessId, [pro
     {
         if (ProcessId <= 0 || ProcessId != actual.ProcessId || CreationTimeFileTimeUtc != actual.CreationTimeFileTimeUtc ||
             string.IsNullOrWhiteSpace(ExecutablePath) || !string.Equals(ExecutablePath, actual.ExecutablePath, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The running process identity changed. A process ID alone cannot authorize this operation.");
+            throw new InvalidDataException("The running process identity changed. A process ID alone cannot authorize this operation.").WithReason(GovernorReason.IdentityChanged);
     }
 }
 

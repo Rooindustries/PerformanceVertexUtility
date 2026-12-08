@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using RooIndustries.Optimizer;
 using RooIndustries.OptimizationSuite.Services;
 
 static class BugReportChecks
@@ -18,6 +19,37 @@ static class BugReportChecks
             Calls.Add((webhookUrl, payloadJson, zipPath));
             if (Throw is not null) throw Throw;
             return Task.FromResult(Result);
+        }
+    }
+
+    private sealed class FailOnceStream : MemoryStream
+    {
+        public const string Failure = "The report zip could not be written.";
+        public bool Armed { get; set; }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Fail();
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Fail();
+            base.Write(buffer);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            Fail();
+            base.WriteByte(value);
+        }
+
+        private void Fail()
+        {
+            if (!Armed) return;
+            Armed = false;
+            throw new IOException(Failure);
         }
     }
 
@@ -193,6 +225,7 @@ static class BugReportChecks
             RedactorBoundaries(check, root, logs, specs);
             await RedactorComponentsAsync(check, root, logs);
             await AccountFormsAsync(check, root);
+            await GovernorRecordsAsync(check, root);
 
             var longText = "@everyone " + new string('x', 10_000);
             var payload = BugReportService.BuildPayload(Report(longText, "<@123> me@example.com",
@@ -1374,6 +1407,174 @@ static class BugReportChecks
             check(isOwn ? plain == @"%USERPROFILE%\AppData\x.log" && json == plain
                 : !plain.Split('\\', '/').Contains(folder, StringComparer.OrdinalIgnoreCase) && !json.Split('\\', '/').Contains(folder, StringComparer.OrdinalIgnoreCase),
                 "Registered profile " + index + " of " + real.Count + " on this PC is redacted in plain and JSON paths");
+        }
+    }
+
+    private static async Task GovernorRecordsAsync(Action<bool, string> check, string root)
+    {
+        var fixture = Path.Combine(root, "governor-records");
+        var logs = Directory.CreateDirectory(Path.Combine(fixture, "logs")).FullName;
+        var governor = Path.Combine(Directory.CreateDirectory(Path.Combine(fixture, "process-rules", "logs")).FullName, "governor.log");
+        var savedService = RooIndustries.OptimizationSuite.App.BugReports;
+        var sender = new FakeSender { Result = new(false, 404) };
+        const string Data = @"C:\Users\Carol\AppData\Local\RooIndustriesOptimizationSuite";
+        const string Denied = @"Access to the path '" + Data + @"\process-rules\host.json' is denied for QUILL-RIG9\Carol.";
+        string[] identifiers = ["Carol", "QUILL-RIG9", @"C:\Users", "Access to the path", "Quill game", "r1.json"];
+        var failure = new GovernorFailure(GovernorException.IOException, unchecked((int)0x80070020), 32);
+        var stamp = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
+        GovernorRecord[] records =
+        [
+            new GovernorCheck(4242, "133456789012345678", 7, 6, 133456789012340000, 133456789012330000, ["cpuPriority"], new() { ["ioPriority"] = new(2, 1000, 3000) }, 1500, 0.25),
+            new GovernorAdoption(3, true),
+            new GovernorRefusedChange(GovernorRecordKind.ApplyOnce, GovernorDoubt.NotComplete),
+            new GovernorRefusedChange(GovernorRecordKind.GamePriority, Failure: new(GovernorException.UnauthorizedAccessException, unchecked((int)0x80070005), 5)),
+            new GovernorDamagedRules(2, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.EmptyDocument), new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.DuplicateMember)]),
+            new GovernorStartFailed(new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.UnsupportedVersion)),
+            new GovernorCheckFailed(2, new(GovernorException.Win32Exception, unchecked((int)0x80004005), 5)),
+            new GovernorOwnershipUnread(3, 812, failure, failure, 1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.EmptyDocument)], 2, [failure, new(GovernorException.UnauthorizedAccessException, unchecked((int)0x80070005), 5)]),
+            new GovernorDamagedRulesSkipped(1, [new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.NoEnabledState)]),
+            new GovernorCheck(4243, "133456789012345679", 9, 9, 133456789012330000, 133456789012340000, [], [], 1600, 0),
+            new GovernorRulesUnusable(null, 2, [new(GovernorException.JsonException, unchecked((int)0x80131500))]),
+            new GovernorReloadFailed(new(GovernorException.JsonException, unchecked((int)0x80131500))),
+            new GovernorSessionConflict("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f", ["gpuPriority"], failure),
+            new GovernorReloadFailed(new(GovernorException.InvalidDataException, unchecked((int)0x80131501), Reason: GovernorReason.OtherOwner)),
+        ];
+        var prefix = stamp.ToString("o") + " ";
+        string Skipped(string ruleId) => prefix + @"Skipped a game session that could not be read: {""ruleId"":""" + ruleId + @""",""failure"":{""exception"":""IOException"",""hResult"":-2147024864,""win32Error"":32}}";
+        var current = records.Select(record => GovernorLog.Line(record, stamp)).Append(Skipped("00000000000000000000000000000000")).ToList();
+        current.Insert(4, Skipped("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f"));
+        string[] legacy =
+        [
+            prefix + @"Checked a matching process: {""processId"":4242,""created"":""133456789012345678"",""check"":7,""firstCheck"":6,""firstCheckStarted"":1,""beforeFirstCheckStarted"":0,""applied"":[""C:\\Users\\Carol\\game.exe on QUILL-RIG9""],""refused"":{},""started"":1,""processorSeconds"":0.5}",
+            prefix + @"The PC name changed: kept 3 saved rules for this Windows user (QUILL-RIG9\Carol, C:\Users\Carol).",
+            prefix + "Refused a rule change because " + Data + @"\operations\process-1\journal.json could not be read (" + Denied + ").",
+            prefix + "Skipped a game session that could not be read while checking the rule Quill game: " + Data + @"\operations\game-session-1 (" + Denied + ")",
+            prefix + "Skipped a damaged saved rule while reading the saved rules. The saved rule r1.json could not be read: " + Denied,
+            prefix + "The governor did not start because its saved state could not be used: " + Denied,
+            prefix + "A governor check failed and will be retried in 2 s: " + Denied,
+            prefix + "Could not read the saved rules in " + Data + @"\process-rules: the folder failed after 3 attempts over 812 ms, so this change treats every process setting as managed by the governor (" + Denied + ")",
+            prefix + "Skipped a damaged saved rule while checking which process settings the governor manages: r1.json",
+        ];
+        string[] forged =
+        [
+            current[6] + @" C:\Users\Carol",
+            current[6].Replace("InvalidDataException", "CarolException", StringComparison.Ordinal),
+            current[6].Replace("UnsupportedVersion", "CarolReason", StringComparison.Ordinal),
+            current[7].Replace(@"""retrySeconds"":2,", @"""retrySeconds"":2,""retrySeconds"":2,", StringComparison.Ordinal),
+            current[1].Replace("true}", @"true,""user"":""Carol""}", StringComparison.Ordinal),
+            prefix + @"Checked a matching process: C:\Users\Carol",
+            prefix + "The governor did not start because its saved state could not be used: {}",
+            prefix + @"A governor check failed and will be retried: {""retrySeconds"":2}",
+            current[7].Replace(@"""retrySeconds"":2", @"""retrySeconds"":3", StringComparison.Ordinal),
+            prefix + @"Skipped a game session that could not be read: {""ruleId"":""4f1c2d3e-5a6b-7c8d-9e0f-1a2b3c4d5e6f""}",
+            prefix + @"Skipped damaged saved rules: {""rules"":1,""failures"":[null]}",
+            current[0].Replace(@"{""attempt"":2,""scheduled"":1000,""due"":3000}", "null", StringComparison.Ordinal),
+            current[0].Replace(@"""processId"":4242", @"""processId"":-1", StringComparison.Ordinal),
+            current[0].Replace(@"""processorSeconds"":0.25", @"""processorSeconds"":1E+308", StringComparison.Ordinal),
+            current[1].Replace(@"""keptRules"":3,""discardedWorkerState"":true", @"""keptRules"":0,""discardedWorkerState"":false", StringComparison.Ordinal),
+            current[8].Replace(@"""attempts"":3", @"""attempts"":0", StringComparison.Ordinal),
+            current[3].Replace(@"""win32Error"":5", @"""win32Error"":6", StringComparison.Ordinal),
+            current[4].Replace("4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f", "Carol", StringComparison.Ordinal),
+            prefix + @"The running governor could not use saved rules: {""rules"":1,""failures"":[null]}",
+            current[11].Replace(@"""rules"":2,""failures"":[{""exception"":""JsonException"",""hResult"":-2146233088}]", @"""rules"":2,""failures"":[{""exception"":""JsonException"",""hResult"":-2146233088},{""exception"":""JsonException"",""hResult"":-2146233088}]", StringComparison.Ordinal),
+            prefix + "The governor stopped because its saved state could not be reloaded: {}",
+            current[12].Replace(@"""hResult"":-2146233088", @"""hResult"":-2147024891", StringComparison.Ordinal),
+            prefix + @"Refused a rule change because a game session controls the same settings: {""ruleId"":""4f1c2d3e-5a6b-7c8d-9e0f-1a2b3c4d5e6f""}",
+            current[13].Replace(@"[""gpuPriority""]", @"[""gpuPriority"",""gpuPriority""]", StringComparison.Ordinal),
+        ];
+        var torn = current[5][40..];
+        check(current.All(line => GovernorLog.Parse(line) is not null) && legacy.Concat(forged).Append(torn).Append(current[0][..^1]).All(line => GovernorLog.Parse(line) is null),
+            "The governor log parser takes every current record and refuses older free-text lines, extra text after a known record, unknown codes, repeated or extra members and torn records");
+        var activeKept = current.Take(6).ToArray();
+        var rotatedKept = current.Skip(6).ToArray();
+        string Lines(IEnumerable<string> lines, string end = "\n") => string.Concat(lines.Select(line => line + end));
+        string? Entry(ZipArchive zip, string name) => zip.GetEntry(name) is null ? null : Read(zip, name);
+        try
+        {
+            File.WriteAllText(governor + ".1", Lines(new[] { torn }.Concat(rotatedKept.Take(2)).Append(legacy[6]).Concat(rotatedKept.Skip(2)).Append(legacy[7])));
+            File.WriteAllText(governor, Lines(activeKept.Take(3).Concat(legacy).Concat(forged).Concat(activeKept.Skip(3)), "\r\n") + current[9]);
+            File.WriteAllText(Path.Combine(logs, "app.log"), "2026-12-07 10:00:00 [backend] Process rules page opened" + Environment.NewLine);
+            const string Notes = "governor.log: 34 lines left out because they are not governor records.\ngovernor.log.1: 3 lines left out because they are not governor records.\n";
+            void Verify(string path, string flow, string extra = "")
+            {
+                using var zip = ZipFile.OpenRead(path);
+                var all = extra + string.Concat(zip.Entries.Select(entry => Read(zip, entry.FullName)));
+                check(Entry(zip, "governor/governor.log") == Lines(activeKept, "\r\n") && Entry(zip, "governor/governor.log.1") == Lines(rotatedKept),
+                    "The " + flow + " bug report carries every current governor record of both log files, newest file first, and nothing else from them");
+                check(Entry(zip, "governor/notes.txt") == Notes, "The " + flow + " bug report says how many lines of each governor log were left out");
+                check(!identifiers.Any(value => all.Contains(value, StringComparison.OrdinalIgnoreCase)), "The " + flow + " bug report holds no user name, profile path, PC name, rule name, file name or error text from the governor logs");
+            }
+            RooIndustries.OptimizationSuite.App.BugReports = new(Webhook, sender, Path.Combine(fixture, "reports"), logs, new BugRedactor(null, null, null));
+            var view = new RooIndustries.OptimizationSuite.ViewModels.BugReportViewModel { Description = "Process rules stopped working", Contact = "kai#1" };
+            await view.LoadAsync();
+            await view.AttachAsync();
+            var attached = Directory.GetFiles(Path.Combine(fixture, "reports", "outgoing"), "*.zip");
+            check(attached.Length == 1, "Attach logs builds one report zip");
+            if (attached.Length == 1) Verify(attached[0], "attached");
+            await view.SaveAsync();
+            Verify(view.SavedPath!, "saved");
+            await view.SendAsync();
+            var sent = sender.Calls.Single();
+            Verify(sent.ZipPath, "sent", sent.Payload);
+
+            var service = new BugReportService(null, new FakeSender(), Path.Combine(fixture, "direct"), logs, new BugRedactor(null, null, null));
+            File.Delete(governor + ".1");
+            using (new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                using var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath);
+                check(zip.GetEntry("governor/governor.log") is null && zip.GetEntry("governor/governor.log.1") is null
+                    && Entry(zip, "governor/notes.txt") == "governor.log could not be read.\ngovernor.log.1 was not found.\n",
+                    "A locked governor log and a missing rotated log are noted in fixed words and the report is still made");
+            }
+            const long Budget = 7_000_000;
+            string Filler(long bytes) => string.Concat(Enumerable.Repeat(new string('a', 99) + "\n", (int)(bytes / 100))) + new string('a', (int)(bytes % 100));
+            long Logged(ZipArchive zip) => zip.Entries.Where(entry => entry.FullName.StartsWith("logs/", StringComparison.Ordinal) || entry.FullName.StartsWith("governor/", StringComparison.Ordinal)).Sum(entry => entry.Length);
+            var full = Lines(current, "\r\n");
+            File.WriteAllText(governor, full + "x\r\n");
+            File.WriteAllText(Path.Combine(logs, "app.log"), Filler(Budget - Encoding.UTF8.GetByteCount(full) - 50));
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+            {
+                var tail = Entry(zip, "governor/governor.log") ?? "";
+                check(Logged(zip) <= Budget && tail.Length > 0 && full.EndsWith(tail, StringComparison.Ordinal) && tail.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).All(line => GovernorLog.Parse(line) is not null)
+                    && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log: 1 lines left out because they are not governor records.\ngovernor.log.1 was not found.\n",
+                    "With the log budget nearly spent, the governor log still sends only whole current records and the notes, and everything stays within the shared limit");
+            }
+            var refusals = ProcessTarget.ControlNames.ToDictionary(name => name, _ => new GovernorRefusal(12, 133456789012345678, 133456789012345678));
+            File.WriteAllText(governor, full + GovernorLog.Line(new GovernorCheck(4242, "133456789012345678", 7, 6, 133456789012340000, 133456789012330000, [], refusals, 1500, 0.25), stamp) + "\r\n");
+            File.WriteAllText(Path.Combine(logs, "app.log"), Filler(Budget - 556));
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+                check(Logged(zip) <= Budget && Entry(zip, "governor/governor.log") is null && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log.1 was not found.\n",
+                    "A governor log tail cut inside a record starts at the next whole record, the cut part is not counted as left out and the notes say the log was cut");
+            var single = new string('a', (int)Budget + 1);
+            File.WriteAllText(Path.Combine(logs, "app.log"), single);
+            File.WriteAllText(governor, full);
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+            {
+                check(Entry(zip, "logs/app.log") == single[^(int)(Budget - 256)..], "A one-line app log longer than its share keeps its newest bytes, as before");
+                check(Logged(zip) <= Budget && Entry(zip, "governor/governor.log") is null && Entry(zip, "governor/notes.txt") == "governor.log was left out to fit the size limit.\ngovernor.log.1 was not found.\n",
+                    "With the log budget spent, the notes say the governor log was left out and no empty governor entry is added");
+            }
+            var newest = current[^1] + "\r\n";
+            File.WriteAllText(Path.Combine(logs, "app.log"), Filler(Budget - 256 - newest.Length));
+            using (var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath))
+                check(Entry(zip, "governor/governor.log") == newest && Entry(zip, "governor/notes.txt") == "governor.log was cut to fit the size limit.\ngovernor.log.1 was not found.\n",
+                    "A governor log cut exactly where its newest record starts keeps that whole record");
+
+            var failing = new FailOnceStream();
+            var broken = new ZipArchive(failing, ZipArchiveMode.Create, true);
+            var room = Budget;
+            failing.Armed = true;
+            Exception? stopped = null;
+            try { service.AddGovernorLogs(broken, ref room); }
+            catch (Exception error) { stopped = error; }
+            check(stopped is IOException { Message: FailOnceStream.Failure } && !failing.Armed,
+                "A report zip that fails while it writes the governor log stops the report instead of calling the log unreadable");
+
+        }
+        finally
+        {
+            RooIndustries.OptimizationSuite.App.BugReports = savedService;
+            Directory.Delete(fixture, true);
         }
     }
 
