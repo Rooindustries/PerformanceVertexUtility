@@ -311,6 +311,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     private string? _journal;
     private string? _editingRuleId;
     private int _selectionVersion;
+    private int _outcomes;
     private ushort _affinityGroup;
     private Task _readTask = Task.CompletedTask;
     private bool _observing;
@@ -345,7 +346,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     partial void OnRetryAvailableChanged(bool value) => NotifyState();
     partial void OnSelectedDamagedRuleChanged(DamagedRuleChoice? value) => NotifyState();
 
-    partial void OnBusyChanged(bool value) => NotifyState();
+    partial void OnBusyChanged(bool value) { _outcomes++; NotifyState(); }
     partial void OnGovernorStateChanged(string value) => NotifyState();
     partial void OnRestoreAvailableChanged(bool value) => NotifyState();
     partial void OnCpuSetsAvailableChanged(bool value) => NotifyState();
@@ -737,6 +738,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (Busy || _observing) return;
         _observing = true;
         var version = _selectionVersion;
+        var outcome = _outcomes;
         try
         {
             if (_finishing) ReadSavedChange();
@@ -744,12 +746,12 @@ public partial class ProcessControlsViewModel : ObservableObject
             Exception? unreadable = null;
             try { governor = await App.Operations.ReadGovernorAsync(); }
             catch (Exception error) { unreadable = error; }
-            if (Busy || version != _selectionVersion) return;
+            if (outcome != _outcomes || version != _selectionVersion) return;
             if (governor is not null) ShowGovernor(governor);
             else ShowGovernorError(unreadable!);
             if (_snapshot is null || cancel.IsCancellationRequested) return;
             var fresh = await App.Operations.ReadProcessControlsAsync(_snapshot.Identity.ProcessId);
-            if (Busy || version != _selectionVersion) return;
+            if (outcome != _outcomes || version != _selectionVersion) return;
             _snapshot.Identity.Verify(fresh.Identity);
             if (CpuSelection.Fingerprint(_snapshot.Topology) != CpuSelection.Fingerprint(fresh.Topology)) throw new InvalidOperationException("CPU topology changed. Refresh the application before reviewing another selection.");
             if (_review is not null && _review.Plan.Original.Any(pair => !fresh.Controls[pair.Key].Known || fresh.Controls[pair.Key].Error is not null ||
@@ -767,7 +769,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         }
         catch (Exception error)
         {
-            if (Busy || version != _selectionVersion) return;
+            if (outcome != _outcomes || version != _selectionVersion) return;
             _snapshot = null;
             Invalidate();
             Status = "Live controls need refreshing.";
