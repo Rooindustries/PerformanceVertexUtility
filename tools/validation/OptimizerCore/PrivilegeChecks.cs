@@ -67,8 +67,8 @@ static class PrivilegeChecks
             File.WriteAllText(launcher, "launcher");
             var bundled = TimerStartupControl.StartupScript(assembly, launcher, true, root);
             var framework = TimerStartupControl.StartupScript(assembly, launcher, false, root);
-            check(bundled.Contains("Get-FileHash -LiteralPath '" + launcher + "'", StringComparison.Ordinal) && bundled.Contains(OperationFiles.HashFile(launcher), StringComparison.Ordinal), "Installed timer startup verifies the executable it launches");
-            check(bundled.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal) && framework.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal), "Timer startup verifies the helper assembly in both layouts");
+            check(bundled.Contains("Get-FileHash -LiteralPath " + RuntimeEnvironment.PowerShellLiteral(launcher), StringComparison.Ordinal) && bundled.Contains(OperationFiles.HashFile(launcher), StringComparison.Ordinal), "Installed timer startup verifies the executable it launches");
+            check(bundled.Contains("Get-FileHash -LiteralPath " + RuntimeEnvironment.PowerShellLiteral(assembly), StringComparison.Ordinal) && framework.Contains("Get-FileHash -LiteralPath " + RuntimeEnvironment.PowerShellLiteral(assembly), StringComparison.Ordinal), "Timer startup verifies the helper assembly in both layouts");
         }
         finally { Directory.Delete(root, true); }
     }
