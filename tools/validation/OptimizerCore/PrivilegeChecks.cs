@@ -82,22 +82,23 @@ static class PrivilegeChecks
             File.WriteAllText(probe, "$ExecutionContext.SessionState.LanguageMode");
             var run = StartScript(script);
             check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in FullLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
-            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide AppLocker policy and starts its service, so it runs only on a GitHub-hosted runner"); return; }
-            if (!PolicyRootSecurity.Elevated()) { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the AppLocker policy that sets the mode needs an administrator session"); return; }
+            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner"); return; }
+            if (!PolicyRootSecurity.Elevated()) { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the app control policy that sets the mode needs an administrator session"); return; }
             var before = StartScript(probe).Output.Trim();
-            var restore = LockDownScripts(root, command);
+            var restore = LockDownScripts(root);
             try
             {
                 var mode = "";
                 for (var deadline = DateTime.UtcNow.AddSeconds(60); mode != "ConstrainedLanguage" && DateTime.UtcNow < deadline; Thread.Sleep(500)) mode = StartScript(probe).Output.Trim();
-                check(before == "FullLanguage" && mode == "ConstrainedLanguage", "AppLocker's default script rules, which trust only Windows and Program Files, turn the timer's install folder from FullLanguage to ConstrainedLanguage: " + before + " then " + mode);
+                check(before == "FullLanguage" && mode == "ConstrainedLanguage", "Windows' DefaultWindows app control policy, which trusts Windows code and folders only administrators can write, turns the timer's install folder from FullLanguage to ConstrainedLanguage: " + before + " then " + mode);
                 run = StartScript(script);
                 check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in ConstrainedLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
             }
             finally
             {
                 var undo = PowerShell(restore);
-                check(undo.Exit == 0, "The AppLocker policy and its service are back as the check found them" + (undo.Exit == 0 ? "" : ": CLEANUP NEEDED " + undo.Output.Trim()));
+                var after = undo.Exit == 0 ? StartScript(probe).Output.Trim() : "";
+                check(undo.Exit == 0 && after == "FullLanguage", "The app control policy is removed and the folder runs in FullLanguage again" + (undo.Exit == 0 ? after == "FullLanguage" ? "" : ": " + after : ": CLEANUP NEEDED " + undo.Output.Trim()));
             }
         }
         finally { Directory.Delete(root, true); }
@@ -109,28 +110,40 @@ static class PrivilegeChecks
     static (int Exit, string Output) PowerShell(string command) =>
         DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
 
-    static string LockDownScripts(string folder, string launcher)
+    static string LockDownScripts(string folder)
     {
         string Literal(string value) => RooIndustries.Optimizer.RuntimeEnvironment.PowerShellLiteral(value);
-        var policy = Path.Combine(folder, "applocker.xml");
-        var empty = Path.Combine(folder, "applocker-empty.xml");
-        string Allow(string name, string path) => "<FilePathRule Id=\"" + Guid.NewGuid() + "\" Name=\"" + name + "\" Description=\"\" UserOrGroupSid=\"S-1-1-0\" Action=\"Allow\"><Conditions><FilePathCondition Path=\"" + System.Security.SecurityElement.Escape(path) + "\" /></Conditions></FilePathRule>";
-        File.WriteAllText(policy, "<AppLockerPolicy Version=\"1\"><RuleCollection Type=\"Script\" EnforcementMode=\"Enabled\">" +
-            Allow("Windows", "%WINDIR%\\*") + Allow("Program Files", "%PROGRAMFILES%\\*") + Allow("Launcher", launcher) + "</RuleCollection></AppLockerPolicy>");
-        File.WriteAllText(empty, "<AppLockerPolicy Version=\"1\" />");
+        var policy = Path.Combine(folder, "app-control.xml");
         var set = PowerShell("$ErrorActionPreference='Stop'\n" +
-            "if(([xml](Get-AppLockerPolicy -Local -Xml)).SelectNodes('//RuleCollection[* or @EnforcementMode!=''NotConfigured'']').Count){throw 'This PC already has an AppLocker policy; the check needs a PC without one.'}\n" +
-            "$running=(Get-Service AppIDSvc).Status -eq 'Running'\n" +
-            "'running='+$running\n" +
-            "Set-AppLockerPolicy -XmlPolicy " + Literal(policy) + "\n" +
-            "if(-not $running){Start-Service AppIDSvc}\n");
-        var found = System.Text.RegularExpressions.Regex.Match(set.Output, "running=(True|False)");
-        if (!found.Success) throw new InvalidOperationException("The AppLocker policy was not changed: " + set.Output.Trim());
-        var restore = "$ErrorActionPreference='Stop'\nSet-AppLockerPolicy -XmlPolicy " + Literal(empty) + "\n" + (found.Groups[1].Value == "True" ? "" : "Stop-Service AppIDSvc -Force\n");
+            "$policy=" + Literal(policy) + "\n" +
+            "Copy-Item -LiteralPath (Join-Path $env:windir 'schemas\\CodeIntegrity\\ExamplePolicies\\DefaultWindows_Enforced.xml') -Destination $policy\n" +
+            "[xml]$x=Get-Content -LiteralPath $policy -Raw\n" +
+            "$ns=$x.DocumentElement.NamespaceURI\n" +
+            "$rules=$x.SiPolicy.FileRules\n" +
+            "if(-not $rules){$rules=$x.CreateElement('FileRules',$ns);[void]$x.SiPolicy.InsertBefore($rules,$x.SiPolicy.Signers)}\n" +
+            "$user=$x.SiPolicy.SigningScenarios.SigningScenario|Where-Object {$_.Value -eq '12'}\n" +
+            "$refs=$user.ProductSigners.FileRulesRef\n" +
+            "if(-not $refs){$refs=$x.CreateElement('FileRulesRef',$ns);[void]$user.ProductSigners.AppendChild($refs)}\n" +
+            "$n=0\n" +
+            "foreach($root in (Get-PSDrive -PSProvider FileSystem).Root){$n++;$allow=$x.CreateElement('Allow',$ns);$allow.SetAttribute('ID','ID_ALLOW_PATH_'+$n);$allow.SetAttribute('FriendlyName',$root);$allow.SetAttribute('FilePath',$root+'*');[void]$rules.AppendChild($allow);$ref=$x.CreateElement('FileRuleRef',$ns);$ref.SetAttribute('RuleID','ID_ALLOW_PATH_'+$n);[void]$refs.AppendChild($ref)}\n" +
+            "$x.Save($policy)\n" +
+            "Set-RuleOption -FilePath $policy -Option 3 -Delete\n" +
+            "Set-RuleOption -FilePath $policy -Option 19 -Delete\n" +
+            "Set-RuleOption -FilePath $policy -Option 16\n" +
+            "$id=[regex]::Match((Set-CIPolicyIdInfo -FilePath $policy -ResetPolicyID -PolicyName 'Timer startup check'|Out-String),'[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}').Value\n" +
+            "if(-not $id){throw 'The policy has no ID.'}\n" +
+            "$binary=Join-Path " + Literal(folder) + " ('{'+$id+'}.cip')\n" +
+            "ConvertFrom-CIPolicy -XmlFilePath $policy -BinaryFilePath $binary|Out-Null\n" +
+            "'policy='+$id\n" +
+            "$result=CiTool.exe --update-policy $binary -json|Out-String\n" +
+            "if(($result|ConvertFrom-Json).OperationResult -ne 0){throw ('CiTool did not add the policy: '+$result)}\n");
+        var found = System.Text.RegularExpressions.Regex.Match(set.Output, "policy=([0-9A-Fa-f-]{36})");
+        if (!found.Success) throw new InvalidOperationException("The app control policy was not added: " + set.Output.Trim());
+        var restore = "$ErrorActionPreference='Stop'\n$result=CiTool.exe --remove-policy '{" + found.Groups[1].Value + "}' -json|Out-String\nif(($result|ConvertFrom-Json).OperationResult -ne 0){throw ('CiTool did not remove the policy: '+$result)}\n";
         if (set.Exit != 0)
         {
             var undo = PowerShell(restore);
-            throw new InvalidOperationException("The AppLocker policy could not be set: " + set.Output.Trim() + (undo.Exit == 0 ? "" : " CLEANUP NEEDED " + undo.Output.Trim()));
+            throw new InvalidOperationException("The app control policy could not be added: " + set.Output.Trim() + (undo.Exit == 0 ? "" : " CLEANUP NEEDED " + undo.Output.Trim()));
         }
         return restore;
     }
