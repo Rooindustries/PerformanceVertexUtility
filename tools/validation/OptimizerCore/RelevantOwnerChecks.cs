@@ -606,12 +606,13 @@ static class RelevantOwnerChecks
             if (failAt == "undo")
             {
                 var lines = restored.Entries.SelectMany(entry => (entry.Error ?? "").Split(Environment.NewLine)).ToArray();
+                var files = Enumerable.Range(0, count).All(index => File.ReadAllText(Path.Combine(apps, "Roo Industries Batch " + index, "settings.txt")) == "fixture " + index);
                 var retried = batch.Restore(journal);
                 var whole = Directory.GetDirectories(apps).Length == count;
-                check(failed && resumed.Status == "applied" && restored.Status == "needsReconciliation" && lines.Contains("Access is denied.") && !lines.Any(line => line.EndsWith(": Access is denied.")) &&
-                    retried.Status == "restored" && whole,
-                    "R-undo: Undo whose file journal save fails once stops on the save without naming a reviewed file, and Undo again puts everything back: failed " + failed +
-                    ", undo " + restored.Status + ", again " + retried.Status + ", folders back " + whole + ", reasons " + string.Join(" / ", lines.Where(line => line.Length != 0)));
+                check(failed && resumed.Status == "applied" && restored.Status == "needsReconciliation" && lines.Contains("Access is denied.") && !lines.Any(line => line.StartsWith(FileCleanupEngine.StoppedAt, StringComparison.Ordinal)) &&
+                    files && retried.Status == "restored" && whole,
+                    "R-undo: Undo whose file journal save fails once stops on the save without naming a reviewed file or its folder, with every file put back, and Undo again finishes: failed " + failed +
+                    ", undo " + restored.Status + ", files back " + files + ", again " + retried.Status + ", folders back " + whole + ", reasons " + string.Join(" / ", lines.Where(line => line.Length != 0)));
                 return;
             }
             if (failAt == "acl")

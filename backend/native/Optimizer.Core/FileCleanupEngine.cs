@@ -178,7 +178,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Error = null;
                 Commit();
             }
-            catch (Exception error) { entry.Error = saving ? error.Message : Named(entry, error); saving = false; conflicts = true; Save(journalPath, journal); }
+            catch (Exception error) when (!saving) { entry.Error = Named(entry, error); conflicts = true; Save(journalPath, journal); }
         }
         foreach (var entry in journal.Entries.Where(entry => createdDirectories.ContainsKey(entry.Original.Path)).OrderByDescending(entry => Depth(entry.Original.Path)))
         {
