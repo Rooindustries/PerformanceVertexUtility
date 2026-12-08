@@ -220,7 +220,16 @@ try
         },
         entries = new[] { new { appId = removedApp, state = "removed", registrationAbsent = true } },
     }));
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", repo);
+    var removalBackend = Path.Combine(fixture, "removal-backend");
+    Directory.CreateDirectory(Path.Combine(removalBackend, "backend", "samples"));
+    foreach (var (from, part) in new[] { (repo, @"backend\scripts"), (repo, @"backend\native\ProcessOutput"), (fixture, @"backend\bin\optimizer") })
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(from, part), "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(removalBackend, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", removalBackend);
     var removal = new OptimizerService(new BackendLocator(), fixtureOperations!);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", fixture);
     try
@@ -245,6 +254,11 @@ try
     var stranded = new List<string>();
     await CpuPanelChecks.Run(stranded, repo, fixture);
     await ProfilePointerChecks.Run(stranded, fixture, repo);
+    using (var realMarkers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots"))
+    {
+        var leaked = (realMarkers?.GetValueNames() ?? []).Where(name => name.StartsWith(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(fixture), StringComparison.OrdinalIgnoreCase)).ToArray();
+        Check(leaked.Length == 0, "No folder of this run is marked in the real protection key" + string.Concat(leaked.Select(name => "\n    " + name)));
+    }
     Check(stranded.Count == 0, "Every record left under a temporary name keeps Restore" + string.Concat(stranded.Select(item => "\n    " + item)));
 }
 finally
