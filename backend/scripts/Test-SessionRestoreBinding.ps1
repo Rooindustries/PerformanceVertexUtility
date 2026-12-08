@@ -273,13 +273,13 @@ try {
         }
     }
 
-    $global:RooIndustriesSwap = @{ Path = ''; At = 0; Seen = 0; Decoy = ''; Join = ''; Joined = '' }
+    $global:RooIndustriesSwap = @{ Path = ''; At = 0; Seen = 0; Decoy = ''; InWrite = $false; Join = ''; Joined = '' }
     function global:Test-Path {
         $swap = $global:RooIndustriesSwap
         if ($swap.Join -and @($args | Where-Object { "$_".StartsWith($swap.Join, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { $swap.Joined = "$($args[-1])"; throw 'START_JOIN_REACHED' }
         if ($swap.Path -and $args -contains $swap.Path) {
             $swap.Seen++
-            if ($swap.Seen -eq $swap.At) { Copy-Item -LiteralPath $swap.Decoy -Destination $swap.Path -Force }
+            if ($swap.Seen -eq $swap.At) { $swap.InWrite = @(Get-PSCallStack | Where-Object { $_.FunctionName -like 'Write-RooIndustries*JsonFile' }).Count -gt 0; Copy-Item -LiteralPath $swap.Decoy -Destination $swap.Path -Force }
         }
         Microsoft.PowerShell.Management\Test-Path @args
     }
@@ -302,13 +302,13 @@ try {
         $reads = 0
         for ($at = 0; $at -le $reads; $at++) {
             [IO.File]::WriteAllBytes($kept.SessionPath, $original)
-            $global:RooIndustriesSwap.Path = $kept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.Decoy = $decoyFile
+            $global:RooIndustriesSwap.Path = $kept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.InWrite = $false; $global:RooIndustriesSwap.Decoy = $decoyFile
             $json = Invoke-InProcess $route[0] @{ SessionId = 'order-session'; StateRoot = $orderRoot; ConfirmApply = $route[4] }
             $global:RooIndustriesSwap.Path = ''
             if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
             $paired = [string]$json.errors[0].message -clike '*belongs to another session*'
             $untouched = $at -gt 0 -and (Get-Bytes $kept.SessionPath) -ceq $decoyBytes
-            $own = [string](Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json).sessionId -ceq 'order-session'
+            $own = [string](Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json).sessionId -ceq 'order-session' -and ($at -eq 0 -or $global:RooIndustriesSwap.InWrite)
             $orders += [pscustomobject]@{ At = $at; Refused = (Test-Mismatch $json) -and -not $paired -and $untouched; Kept = (Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath) -and ($own -or $untouched); Decoy = $paired -or (Test-SamePath ([string]$json.backupManifestPath) $decoyBackup) -or -not ($own -or $untouched) }
         }
         $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
@@ -330,7 +330,7 @@ try {
     for ($at = 0; $at -le $reads; $at++) {
         [IO.File]::WriteAllBytes($recoverKept.SessionPath, $original)
         [IO.File]::WriteAllBytes($recoverKept.BackupPath, $originalBackup)
-        $global:RooIndustriesSwap.Path = $recoverKept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.Decoy = $decoyFile
+        $global:RooIndustriesSwap.Path = $recoverKept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.InWrite = $false; $global:RooIndustriesSwap.Decoy = $decoyFile
         $json = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = $recoverOrderRoot; RecoverInterrupted = $true }
         $global:RooIndustriesSwap.Path = ''
         if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
@@ -338,7 +338,7 @@ try {
         $untouched = $at -gt 0 -and (Get-Bytes $recoverKept.SessionPath) -ceq $decoyBytes
         $own = [string]$saved.sessionId -ceq 'order-session'
         $named = @($json.errors | Where-Object { [string]$_.message -clike 'STATE_ID_MISMATCH:*' -and (Test-SamePath ([string]$_.target) $recoverKept.SessionPath) }).Count -eq 1
-        $recovered = $own -and [string]$saved.sessionStatus -ceq 'completed' -and -not [bool]$saved.restorable
+        $recovered = $own -and [string]$saved.sessionStatus -ceq 'completed' -and -not [bool]$saved.restorable -and ($at -eq 0 -or $global:RooIndustriesSwap.InWrite)
         $orders += [pscustomobject]@{ At = $at; Refused = $named -and $untouched; Kept = $recovered; Decoy = -not ($untouched -or $recovered) -and ($at -gt 0 -or -not $own) }
     }
     $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
