@@ -39,10 +39,19 @@ function Open-App([string]$Nav){
     Close-App
     $env:ROO_INDUSTRIES_INITIAL_NAV=$Nav
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
+    [void]$script:app.Handle
 }
 function Get-Name([string]$Id){
     $element=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))
     if($element){$element.Current.Name}
+}
+function Get-Screen{
+    if(-not $script:app){return 'No app was started.'}
+    if($script:app.HasExited){return 'The app exited with code '+$script:app.ExitCode+'.'}
+    $window=Get-Window
+    if(-not $window){return 'The app is running with no window.'}
+    $ids=@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.AutomationId}|Where-Object {$_}|Sort-Object -Unique)
+    'The app is running. Window: '+$window.Current.Name+' || ids: '+($ids -join ' ')
 }
 function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
     $deadline=[DateTime]::UtcNow.AddSeconds(240)
@@ -52,7 +61,7 @@ function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
         Start-Sleep -Milliseconds 250
     }
     $failed=if($last){' The last check failed: '+$last.Exception.Message}else{''}
-    throw ('Timed out. '+(& $Seen)+$failed)
+    throw ('Timed out. '+(& $Seen)+$failed+' || '+$(try{Get-Screen}catch{'The screen could not be read: '+$_.Exception.Message}))
 }
 function Get-Sha([string]$Path){
     $sha=[Security.Cryptography.SHA256]::Create()
