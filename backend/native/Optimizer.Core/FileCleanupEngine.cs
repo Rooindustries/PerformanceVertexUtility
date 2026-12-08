@@ -29,9 +29,15 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (preview.Roots.Any(root => Within(directory, root)) || string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Recovery files and the journal must stay outside deletion targets and reviewed inputs.");
         using var lease = OperationFiles.Lock(journalPath);
-        if (OperationFiles.WriteStarted<FileCleanupJournal>(journalPath))
-            return ReconcileApplied(journalPath, ReadJournal(journalPath, reviewHash));
-        var journal = new FileCleanupJournal
+        var saved = OperationFiles.WriteStarted<FileCleanupJournal>(journalPath) ? ReadJournal(journalPath, reviewHash) : null;
+        if (saved?.Status == "applied") return ReconcileApplied(journalPath, saved);
+        var resuming = saved?.Entries.Any(entry => entry.Status is "deleteIntent" or "deleted") == true;
+        if (saved is not null && (resuming ? saved.Entries.Any(entry => entry.Status is not ("backedUp" or "deleteIntent" or "deleted")) : !DropBackups(saved)))
+        {
+            Save(journalPath, saved);
+            return saved;
+        }
+        var journal = resuming ? saved! : new FileCleanupJournal
         {
             SchemaVersion = 1, Preview = preview, PreviewPath = Path.GetFullPath(previewPath), ReviewHash = reviewHash,
             Status = "preparing", UpdatedAtUtc = DateTime.UtcNow,
@@ -43,32 +49,36 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         var held = new Dictionary<string, FileLease>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var file in preview.Files)
+            if (resuming) Reopen(journal, held);
+            else
             {
-                var source = FileLease.Open(file.Path, writable: !file.Directory);
-                held.Add(file.Path, source);
-                if (!file.SameObjectAndContent(source.Capture())) throw new InvalidDataException("A file changed after review: " + file.Path);
-                if (file.Directory)
+                foreach (var file in preview.Files)
                 {
-                    var expected = preview.Files.Where(child => string.Equals(Path.GetDirectoryName(child.Path), file.Path, StringComparison.OrdinalIgnoreCase)).Select(child => child.Path).Order(StringComparer.OrdinalIgnoreCase);
-                    if (!source.Children().SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed directory gained or lost an entry.");
+                    var source = FileLease.Open(file.Path, writable: !file.Directory);
+                    held.Add(file.Path, source);
+                    if (!file.SameObjectAndContent(source.Capture())) throw new InvalidDataException("A file changed after review: " + file.Path);
+                    if (file.Directory)
+                    {
+                        var expected = preview.Files.Where(child => string.Equals(Path.GetDirectoryName(child.Path), file.Path, StringComparison.OrdinalIgnoreCase)).Select(child => child.Path).Order(StringComparer.OrdinalIgnoreCase);
+                        if (!source.Children().SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed directory gained or lost an entry.");
+                    }
                 }
-            }
-            Save(journalPath, journal);
-            foreach (var entry in journal.Entries)
-            {
-                var source = held[entry.Original.Path];
-                source.Backup(entry.BackupPath);
-                entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
-                VerifyBackup(entry, directory);
-                if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException("File contents or metadata changed during backup.");
-                entry.Status = "backedUp";
                 Save(journalPath, journal);
+                foreach (var entry in journal.Entries)
+                {
+                    var source = held[entry.Original.Path];
+                    source.Backup(entry.BackupPath);
+                    entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
+                    VerifyBackup(entry, directory);
+                    if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException("File contents or metadata changed during backup.");
+                    entry.Status = "backedUp";
+                    Save(journalPath, journal);
+                }
             }
             currentAuthority().Verify(preview.AppId, preview.ProviderIdentityHash);
             journal.Status = "deleting";
             Save(journalPath, journal);
-            foreach (var entry in journal.Entries.OrderByDescending(entry => Depth(entry.Original.Path)))
+            foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted").OrderByDescending(entry => Depth(entry.Original.Path)))
             {
                 var source = held[entry.Original.Path];
                 if (entry.Original.Directory)
@@ -94,14 +104,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             journal.Status = "needsReconciliation";
             var active = journal.Entries.FirstOrDefault(entry => entry.Status is "deleteIntent" or "pending") ?? journal.Entries.First();
             active.Error = error.Message;
-            if (journal.Entries.All(entry => entry.Status is "pending" or "backedUp"))
-                foreach (var entry in journal.Entries)
-                {
-                    try { File.Delete(entry.BackupPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                    if (File.Exists(entry.BackupPath)) continue;
-                    entry.BackupHash = null;
-                    entry.Status = "pending";
-                }
+            DropBackups(journal);
             Save(journalPath, journal);
         }
         finally { foreach (var source in held.Values) source.Dispose(); }
@@ -183,6 +186,34 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         journal.Status = conflicts ? "needsReconciliation" : "restored";
         Save(journalPath, journal);
         return journal;
+    }
+
+    private static void Reopen(FileCleanupJournal journal, Dictionary<string, FileLease> held)
+    {
+        foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted"))
+        {
+            FileLease source;
+            try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
+            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { entry.Status = "deleted"; continue; }
+            held.Add(entry.Original.Path, source);
+            var current = source.Capture();
+            if (entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
+                (entry.Original.Directory ? current.Identity != entry.Original.Identity : !entry.Original.SameObjectAndContent(current)))
+                throw new InvalidDataException("A file changed after review: " + entry.Original.Path);
+        }
+    }
+
+    private static bool DropBackups(FileCleanupJournal journal)
+    {
+        if (!journal.Entries.All(entry => entry.Status is "pending" or "backedUp")) return false;
+        foreach (var entry in journal.Entries)
+        {
+            try { File.Delete(entry.BackupPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (File.Exists(entry.BackupPath)) continue;
+            entry.BackupHash = null;
+            entry.Status = "pending";
+        }
+        return journal.Entries.All(entry => entry.Status == "pending");
     }
 
     private static FileCleanupJournal ReconcileApplied(string path, FileCleanupJournal journal)
