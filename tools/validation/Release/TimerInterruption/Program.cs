@@ -20,7 +20,7 @@ switch (args[0])
         Console.WriteLine("aged=" + aged.Length);
         return 0;
     case "earlier":
-        Earlier(args[1] == "quote");
+        Earlier(args[1] == "quote", args.Length > 2 ? args[2] : "created");
         return 0;
     case "refresh":
         Interrupter.Begin();
@@ -65,7 +65,7 @@ object State()
     return new { error, on, lost, phase, receipt, pending = OperationFiles.Temporaries(receiptPath).Count(), root, name, task = task is not null, enabled = task is not null && (bool)Com(task, "Enabled"), arguments, script = File.Exists(scriptPath) };
 }
 
-void Earlier(bool quote)
+void Earlier(bool quote, string phase)
 {
     OperationsFolder.Ensure(Path.GetDirectoryName(root)!);
     Directory.CreateDirectory(root);
@@ -73,6 +73,7 @@ void Earlier(bool quote)
     var bytes = new UTF8Encoding(false).GetBytes(RooIndustriesEarlierTimerScript.Text(assembly, launcher, bundled, root, quote, file => "'" + OperationFiles.HashFile(file) + "'"));
     File.WriteAllBytes(scriptPath, bytes);
     var owner = OperationOwner.Current();
+    if (phase != "created") { OperationFiles.Write(receiptPath, new TimerStartupReceipt(owner, name, phase, "", OperationFiles.Hash(bytes))); return; }
     var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
     dynamic service = Scheduler();
     dynamic definition = service.NewTask(0);

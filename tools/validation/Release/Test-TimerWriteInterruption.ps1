@@ -62,6 +62,8 @@ $scenarios=[ordered]@{
     'earlier-quote-toggle-on'=@{setup=@('earlier quote');verb='on';want='on';toggle=$true;changes=@('publish','delete','register')}
     'toggle-off'=@{setup=@('on');verb='off';want='off';changes=@('publish','delete')}
     'earlier-toggle-off'=@{setup=@('earlier base64');verb='off';want='off';changes=@('publish','delete')}
+    'earlier-creating-refresh'=@{setup=@('earlier quote creating');verb='refresh';want='on';changes=@('publish','register')}
+    'earlier-removing-toggle-on'=@{setup=@('earlier base64 removing');verb='on';want='on';toggle=$true;shipped=$true;changes=@('publish','register')}
 }
 try{
     $security=[Security.AccessControl.DirectorySecurity]::new()
@@ -80,6 +82,7 @@ try{
     $fixtureRoot=(Get-State).root
     foreach($name in $scenarios.Keys){
         $scenario=$scenarios[$name]
+        if($scenario.shipped -and -not (Test-Path -LiteralPath $shipped)){Add-Row $name 0 $true $true 'Skipped: this source has no removing phase for an earlier task.';continue}
         try{$dry=Invoke-Interrupted $scenario 0}catch{$dry=[pscustomobject]@{hits=-1;exit=$null;output=$_.Exception.Message}}finally{Reset-Timer}
         if($dry.hits -lt 0 -or $dry.exit -ne 0){Add-Row $name 0 $false $false ('The uninterrupted run failed: '+$dry.output);continue}
         if(-not $dry.hits){Add-Row $name 0 $false $false 'The uninterrupted run reached no cut point.';continue}

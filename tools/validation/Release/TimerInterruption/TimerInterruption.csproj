@@ -5,6 +5,7 @@
   <ItemGroup>
     <Compile Include="../ReleaseHostFixture/PrivateRegistry.cs" Link="PrivateRegistry.cs" />
     <Compile Include="../../Shared/EarlierTimerScript.cs" Link="EarlierTimerScript.cs" />
+    <Compile Include="../../Shared/TaskSchedulerTypeInfo.cs" Link="TaskSchedulerTypeInfo.cs" />
     <ProjectReference Include="../../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" AdditionalProperties="RooIndustriesRelease=true" />
   </ItemGroup>
 </Project>

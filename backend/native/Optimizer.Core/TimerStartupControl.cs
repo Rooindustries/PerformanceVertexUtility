@@ -317,9 +317,10 @@ public static class TimerStartupControl
             }
             var replaced = ScriptOwned();
             if (!ReferenceEquals(proof, prior)) Delete();
+            if (replaced && !ReferenceEquals(legacy, prior)) File.Delete(scriptPath);
             OperationFiles.Write(receiptPath, planned with { Replaces = prior });
             Delete();
-            if (replaced) File.Delete(scriptPath);
+            if (replaced && ReferenceEquals(legacy, prior)) File.Delete(scriptPath);
             dynamic definition = service.NewTask(0);
             try
             {
