@@ -128,19 +128,26 @@ static class ChildEnvironmentChecks
             var overrides = new Dictionary<string, string> { ["ROO_INDUSTRIES_BACKEND_ROOT"] = root, ["ROO_INDUSTRIES_TEST_LANGUAGE_MODE"] = "ConstrainedLanguage" };
             await ChildEnv.RunAsync(Check, mode, overrides, async env =>
             {
+                var failed = new List<string>();
+                void Each(bool condition, string message)
+                {
+                    Console.WriteLine((condition ? "PASS " : "FAIL ") + message);
+                    if (!condition) failed.Add(message);
+                }
                 string? shown = null;
                 var operations = Path.Combine(root, "operations");
                 var service = new OptimizerService(new BackendLocator(), operations);
                 try { await service.ReadCpuSetsAsync(Environment.ProcessId); }
                 catch (InvalidOperationException error) { shown = error.Message; }
-                Check(shown == AppLog.FullLanguageRequired && !File.Exists(ran), "With its PowerShell locked down, OptimizerService.RunScriptAsync shows the readable refusal and the script never runs: " + shown);
+                Each(shown == AppLog.FullLanguageRequired && !File.Exists(ran), "With its PowerShell locked down, OptimizerService.RunScriptAsync shows the readable refusal and the script never runs: " + shown);
                 var pointer = Path.Combine(operations, "cpu-active.txt");
                 Directory.CreateDirectory(operations);
                 File.WriteAllText(pointer, "earlier journal");
                 shown = null;
                 try { await service.ApplyCpuSetsAsync(new CpuSetReview(new CpuSetPlan(), Path.Combine(root, "preview.json"), "", Path.Combine(operations, "cpu-next", "journal.json"))); }
                 catch (Exception error) { shown = error.Message; }
-                Check(shown == AppLog.FullLanguageRequired && File.ReadAllText(pointer) == "earlier journal" && !Directory.Exists(Path.Combine(operations, "cpu-next")), "With its PowerShell locked down, OptimizerService.ApplyCpuSetsAsync refuses before it saves a recovery pointer: " + shown);
+                Each(shown == AppLog.FullLanguageRequired && File.ReadAllText(pointer) == "earlier journal" && !Directory.Exists(Path.Combine(operations, "cpu-next")), "With its PowerShell locked down, OptimizerService.ApplyCpuSetsAsync refuses before it saves a recovery pointer: " + shown);
+                if (failed.Count > 0) throw new InvalidOperationException(string.Join("; ", failed));
             });
         }
         finally { Directory.Delete(root, true); }
