@@ -246,6 +246,18 @@ public static class GovernorLog
         catch (UnauthorizedAccessException) { }
     }
 
+    public static FileStream Hold(string path)
+    {
+        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
+        {
+            try
+            {
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            }
+            catch (IOException error) when (error.HResult is SharingViolation or LockViolation && clock.Elapsed < BusyWait) { }
+        }
+    }
+
     private static bool Rotated(string path)
     {
 #if GOVERNOR_TEST_HOOKS

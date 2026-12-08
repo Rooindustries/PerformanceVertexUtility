@@ -1570,6 +1570,43 @@ static class BugReportChecks
             check(stopped is IOException { Message: FailOnceStream.Failure } && !failing.Armed,
                 "A report zip that fails while it writes the governor log stops the report instead of calling the log unreadable");
 
+            var policy = Path.Combine(fixture, "process-rules");
+            string Generation(int kept, int lines) => Lines(Enumerable.Repeat(GovernorLog.Line(new GovernorAdoption(kept, true), stamp), lines));
+            int First(string? text) => text is null ? 0 : ((GovernorAdoption)GovernorLog.Parse(text[..text.IndexOf('\n')].TrimEnd('\r'))!).KeptRules;
+            void Rotate(int times)
+            {
+                GovernorLog.Write(policy, new GovernorAdoption(3, true));
+                if (times < 2) return;
+                while (new FileInfo(governor).Length <= GovernorLog.Limit) GovernorLog.Write(policy, new GovernorAdoption(3, true));
+                GovernorLog.Write(policy, new GovernorAdoption(4, true));
+            }
+            var orders = new List<string>();
+            foreach (var times in new[] { 1, 2 })
+            {
+                for (var step = -1; step <= 5; step++)
+                {
+                    File.WriteAllText(governor + ".1", Generation(1, 1));
+                    File.WriteAllText(governor, Generation(2, 2400));
+                    Task? writer = null;
+                    service.GovernorStep = at =>
+                    {
+                        if (at != step) return;
+                        writer = Task.Run(() => Rotate(times));
+                        writer.Wait(1000);
+                    };
+                    if (step < 0) Rotate(times);
+                    var memory = new MemoryStream();
+                    var budget = Budget;
+                    using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) service.AddGovernorLogs(zip, ref budget);
+                    writer?.Wait();
+                    using var read = new ZipArchive(memory, ZipArchiveMode.Read);
+                    orders.Add(times + "@" + step + ":" + First(Entry(read, "governor/governor.log")) + "," + First(Entry(read, "governor/governor.log.1"))
+                        + (read.GetEntry("governor/notes.txt") is null ? "" : "+notes"));
+                }
+            }
+            check(string.Join(" ", orders) == "1@-1:3,2 1@0:2,1 1@1:2,1 1@2:2,1 1@3:2,1 1@4:2,1 1@5:2,1 2@-1:4,3 2@0:2,1 2@1:2,1 2@2:2,1 2@3:2,1 2@4:2,1 2@5:2,1",
+                "With the governor log rotating once or twice through the real writer before, while or after the report opens and reads its two files, the report always holds one real pair of logs and never one log twice: " + string.Join(" ", orders));
+            service.GovernorStep = null;
         }
         finally
         {
