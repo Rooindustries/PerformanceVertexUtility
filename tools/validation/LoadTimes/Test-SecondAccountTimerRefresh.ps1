@@ -26,7 +26,7 @@ $FailureModes = @(
     'The startup hash checks fail or the helper/session identity disagrees: retain the script, session, launch receipt and native process identity; stop only proven owned processes.',
     'Uninstall retains the secondary task or omits its removal log: record FAIL before fixture cleanup, keeping the native uninstall evidence.',
     'Cleanup leaves a loaded profile, account, data, registry State or markers, or finds changed ownership: retain evidence and record FAIL; never delete another account or foreign process.',
-    'Runner recovery or the independent audit differs from the exact 9070 baseline: retain per-field differences and FAIL, including State bytes/hash, 349 rows and six CS2 tasks.'
+    'Runner recovery or the independent audit differs from the as-found audit taken before any install: retain per-field differences and FAIL, including main-account State presence, bytes and hash, data rows and CS2 tasks.'
 )
 if (Test-Path -LiteralPath $OutDir) { throw 'Use a fresh protected evidence directory; previous evidence is retained.' }
 [IO.Directory]::CreateDirectory($OutDir) | Out-Null
@@ -500,9 +500,14 @@ public static class SecondAccountNative {
     }
     function Independent-Audit {
         $mainSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\' + $mainSid)
-        $bytes = $key.GetValue('State', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        if ($bytes -isnot [byte[]]) { throw 'Main account State is not binary; independent audit refuses.' }
+        $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\' + $mainSid) -ErrorAction SilentlyContinue
+        $state = '<absent>'
+        if ($key -and $key.GetValueNames() -contains 'State') {
+            $bytes = $key.GetValue('State', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $kind = [string]$key.GetValueKind('State')
+            if ($bytes -isnot [byte[]] -or $kind -cne 'Binary') { throw 'Main account State is not binary; independent audit refuses.' }
+            $state = [ordered]@{kind=$kind;length=$bytes.Length;sha256=(Hash-Bytes $bytes)}
+        }
         $local = [Environment]::GetFolderPath('LocalApplicationData')
         $siblings = @(Get-ChildItem -LiteralPath $local -Directory -Force | Where-Object Name -like 'Roo*OptimizationSuite*' | Sort-Object Name | ForEach-Object Name)
         $rows = @(foreach ($name in $siblings) {
@@ -529,7 +534,7 @@ public static class SecondAccountNative {
         })
         [ordered]@{
             machine=$env:COMPUTERNAME; sid=$mainSid
-            state=[ordered]@{kind=[string]$key.GetValueKind('State');length=$bytes.Length;sha256=(Hash-Bytes $bytes)}
+            state=$state
             tasks=$tasks; siblings=$siblings; dataRows=$rows; appFolder=(Test-Path -LiteralPath $install); uninstall=$uninstall
             productTasks=@(Get-ScheduledTask | Where-Object {
                 $_.TaskName -like '*OptimizationSuite.ProcessRules.*' -or $_.TaskName -like 'Roo Industries Protected Session*' -or
@@ -629,11 +634,8 @@ public static class SecondAccountNative {
         $NewInstallerSha256 -ine '94C63DE7F717B385EE51D279E08FAAF5CA13F4EA1332EA58F4299C3E31D1FE4B') 'the fixed installer differs from both earlier installers'
     $script:BeforeAudit = Independent-Audit
     Save-Json 'as-found-before.json' $script:BeforeAudit
-    Require ($script:BeforeAudit.state.kind -ceq 'Binary' -and $script:BeforeAudit.state.length -eq 7529986 -and
-        $script:BeforeAudit.state.sha256 -ceq '3E83144CD3269C9000E8F36F935CE9FBEE4CABDC0E1F929E347DEA12E5ED924F' -and
-        $script:BeforeAudit.dataRows.Count -eq 349 -and $script:BeforeAudit.tasks.Count -eq 6 -and
-        -not $script:BeforeAudit.appFolder -and $script:BeforeAudit.uninstall.Count -eq 0 -and
-        $script:BeforeAudit.productTasks.Count -eq 0 -and $script:BeforeAudit.productProcesses.Count -eq 0) 'the exact 9070 as-found baseline is present before any install' 'State=7529986/3E83144C; rows=349; CS2 tasks=6; no app/tasks/processes'
+    Require (-not $script:BeforeAudit.appFolder -and $script:BeforeAudit.uninstall.Count -eq 0 -and
+        $script:BeforeAudit.productTasks.Count -eq 0 -and $script:BeforeAudit.productProcesses.Count -eq 0) 'nothing of the app is installed or running before any install' 'no app folder, uninstall entries, product tasks or processes'
     Run-Runner 'preflight' 'preflight' | Out-Null
     $script:RecoveryOpened = $true
     $script:CurrentStage = 'create-B'
