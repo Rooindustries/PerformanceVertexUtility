@@ -48,7 +48,7 @@ try {
         exit 0
     }
 
-    $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId
+    $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId -Found:([string]::IsNullOrWhiteSpace($SessionPath))
     $sessionDirectory = Split-Path $resolvedSessionPath -Parent
     $rawStatus = [string](Get-RooIndustriesPropertyValue $session 'sessionStatus' (Get-RooIndustriesPropertyValue $session 'status' 'completed'))
     $isRunning = $rawStatus -eq 'running'

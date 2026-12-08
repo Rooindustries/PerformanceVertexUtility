@@ -49,14 +49,15 @@ try {
     $scanErrors = New-Object System.Collections.Generic.List[object]
     $sessions = New-Object System.Collections.Generic.List[object]
     $sessionFiles = @($resolvedSessionPath)
-    if ($RecoverInterrupted -and $null -eq $selectedId -and [string]::IsNullOrWhiteSpace($SessionPath)) {
+    $scanning = $RecoverInterrupted -and $null -eq $selectedId -and [string]::IsNullOrWhiteSpace($SessionPath)
+    if ($scanning) {
         $sessionFiles = @(Get-RooIndustriesSessionFiles $resolvedStateRoot | ForEach-Object { $_.FullName })
     }
     foreach ($path in $sessionFiles) {
         try {
-            $data = Read-RooIndustriesSessionRecord $path $selectedId
+            $data = Read-RooIndustriesSessionRecord $path $selectedId -Found:([string]::IsNullOrWhiteSpace($SessionPath))
             $sessions.Add([pscustomobject]@{ path = $path; data = $data; started = [datetime](Get-RooIndustriesPropertyValue $data 'startedAtUtc' ([datetime]::MinValue)) }) | Out-Null
-        } catch { if ($null -ne $selectedId) { throw }; $scanErrors.Add((New-RooIndustriesIssue 'GAME_TUNE_STATUS_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $path $false 'Check the saved session before restoring.' $null)) | Out-Null }
+        } catch { if (-not $scanning) { throw }; $scanErrors.Add((New-RooIndustriesIssue 'GAME_TUNE_STATUS_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $path $false 'Check the saved session before restoring.' $null)) | Out-Null }
     }
     foreach ($record in @($sessions | Sort-Object started -Descending)) {
         $before = [string](Get-RooIndustriesPropertyValue $record.data 'sessionStatus' '')

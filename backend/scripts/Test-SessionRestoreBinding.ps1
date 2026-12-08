@@ -174,6 +174,21 @@ try {
         $latest = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind 'latest-session' 'latest-profile'
         $omitted = Invoke-InProcess $route.Status @{ StateRoot = $statusRoot }
         Add-Check ($omitted.sessionId -ceq 'latest-session' -and $omitted.status -eq 'restorable') "$($route.Status) keeps the latest session when no id is given" "$($route.Status) lost the latest session when no id was given: returned $($omitted.status) $($omitted.sessionId)"
+        $foundRoot = Join-Path $tempRoot ('found-' + $route.Folder)
+        $found = New-SessionFixture (Join-Path $foundRoot $route.Folder) $route.Kind 'found-session' 'found-profile'
+        foreach ($path in $found.SessionPath, $found.BackupPath) {
+            $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            $record.sessionId = 'other-session'
+            Write-Json $path $record
+        }
+        $foundBytes = (Get-Bytes $found.SessionPath) + (Get-Bytes $found.BackupPath)
+        $foundStatus = Invoke-InProcess $route.Status @{ StateRoot = $foundRoot }
+        Add-RouteCheck "$($route.Status) refuses the latest session when its saved id is not its folder's name" (Test-Mismatch $foundStatus) ($null -ne $foundStatus -and $foundStatus.status -ne 'failed') "returned $($foundStatus.sessionId) from $($foundStatus.sessionPath)"
+        foreach ($confirm in $false, $true) {
+            $foundStop = Invoke-InProcess $route.Stop @{ StateRoot = $foundRoot; ConfirmApply = $confirm }
+            $foundKept = (Get-Bytes $found.SessionPath) + (Get-Bytes $found.BackupPath) -ceq $foundBytes -and -not (Test-Path -LiteralPath (Join-Path (Split-Path $found.SessionPath -Parent) 'events.jsonl'))
+            Add-RouteCheck "a $(if ($confirm) { 'confirmed' } else { 'preview' }) $($route.Stop) refuses the latest session when its saved id is not its folder's name and leaves its files as they were" ((Test-Mismatch $foundStop) -and $foundKept) (($null -ne $foundStop -and $foundStop.status -ne 'failed') -or -not $foundKept) "went ahead with $($foundStop.status) $($foundStop.sessionPath)"
+        }
         $ignorable = New-SessionFixture (Join-Path $statusRoot $route.Folder) $route.Kind ([string][char]0xAD) 'latest-profile'
         foreach ($pair in @(@('', 'empty', $latest), @(' ', 'blank', $latest), @([string][char]0xAD, 'ignorable', $ignorable))) {
             $given = $pair[0]; $label = $pair[1]
@@ -284,7 +299,7 @@ try {
         for ($at = 0; $at -le $reads; $at++) {
             [IO.File]::WriteAllBytes($kept.SessionPath, $original)
             $global:RooIndustriesSwap.Path = $kept.SessionPath; $global:RooIndustriesSwap.At = $at; $global:RooIndustriesSwap.Seen = 0; $global:RooIndustriesSwap.Decoy = $decoyFile
-            $json = Invoke-InProcess $route[0] @{ SessionId = 'order-session'; StateRoot = $orderRoot }
+            $json = Invoke-InProcess $route[0] @{ SessionId = 'order-session'; StateRoot = $orderRoot; ConfirmApply = $route[4] }
             $global:RooIndustriesSwap.Path = ''
             if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
             $paired = [string]$json.errors[0].message -clike '*belongs to another session*'
@@ -311,26 +326,33 @@ try {
     Remove-Variable -Name RooIndustriesSwap -Scope Global
 
     $recoverRoot = Join-Path $tempRoot 'recover-scan'
-    $good, $bad = @(foreach ($name in 'scan-good', 'scan-bad') { New-InterruptedFixture (Join-Path $recoverRoot 'game-tune-sessions') $name })
-    foreach ($path in $bad.SessionPath, $bad.BackupPath) {
-        $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-        $record.sessionId = 'scan-bad.'
-        Write-Json $path $record
+    $good, $bad, $moved = @(foreach ($name in 'scan-good', 'scan-bad', 'scan-moved') { New-InterruptedFixture (Join-Path $recoverRoot 'game-tune-sessions') $name })
+    foreach ($pair in @($bad, 'scan-bad.'), @($moved, 'scan-elsewhere')) {
+        foreach ($path in $pair[0].SessionPath, $pair[0].BackupPath) {
+            $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+            $record.sessionId = $pair[1]
+            Write-Json $path $record
+        }
     }
     $badBytes = (Get-Bytes $bad.SessionPath) + (Get-Bytes $bad.BackupPath)
+    $movedBytes = (Get-Bytes $moved.SessionPath) + (Get-Bytes $moved.BackupPath)
+    $scan = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = $recoverRoot; RecoverInterrupted = $true }
+    $movedNamed = @($scan.errors | Where-Object { [string]$_.message -clike 'STATE_ID_MISMATCH:*' -and (Test-SamePath ([string]$_.target) $moved.SessionPath) }).Count -eq 1
+    $movedChanged = (Get-Bytes $moved.SessionPath) + (Get-Bytes $moved.BackupPath) -cne $movedBytes
+    $goodRecovered = -not (Get-Content -LiteralPath $good.SessionPath -Raw | ConvertFrom-Json).restorable
+    Add-RouteCheck 'Game Tune recovery scan refuses a session whose saved id is not its folder''s name before changing anything, leaves it as it was and still recovers the others' ($movedNamed -and $goodRecovered -and -not $movedChanged) $movedChanged "changed the refused session or its backup; named=$movedNamed recovered=$goodRecovered"
     $global:RooIndustriesReads = @{ Path = [IO.Path]::GetFullPath($bad.SessionPath); Seen = 0 }
     function global:Convert-Path {
         if ("$($args[-1])" -eq $global:RooIndustriesReads.Path) { $global:RooIndustriesReads.Seen++ }
         Microsoft.PowerShell.Management\Convert-Path @args
     }
-    $scan = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = $recoverRoot; RecoverInterrupted = $true }
+    $badScan = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ SessionPath = $bad.SessionPath; StateRoot = $recoverRoot; RecoverInterrupted = $true }
     Remove-Item -LiteralPath Function:\Convert-Path -Force
     $badReads = $global:RooIndustriesReads.Seen
     Remove-Variable -Name RooIndustriesReads -Scope Global
     $badChanged = (Get-Bytes $bad.SessionPath) + (Get-Bytes $bad.BackupPath) -cne $badBytes
-    $named = @($scan.errors | Where-Object { [string]$_.message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Test-SamePath ([string]$_.target) $bad.SessionPath) }).Count -eq 1
-    $goodRecovered = -not (Get-Content -LiteralPath $good.SessionPath -Raw | ConvertFrom-Json).restorable
-    Add-RouteCheck 'Game Tune recovery scan names a session whose saved id is not one folder name before it rereads it, leaves it as it was and still recovers the others' ($named -and $goodRecovered -and -not $badChanged -and $badReads -eq 1) ($badChanged -or $badReads -gt 1) "changed the refused session or its backup or read it again; reads=$badReads named=$named recovered=$goodRecovered"
+    $named = @($badScan.errors | Where-Object { [string]$_.message -clike 'STATE_ID_NOT_SEGMENT:*' -and (Test-SamePath ([string]$_.target) $bad.SessionPath) }).Count -eq 1
+    Add-RouteCheck 'Game Tune recovery names a session given by path whose saved id is not one folder name before it rereads it and leaves it as it was' ($named -and -not $badChanged -and $badReads -eq 1) ($badChanged -or $badReads -gt 1) "changed the refused session or its backup or read it again; reads=$badReads named=$named"
     $linkScanFolder = Join-Path $tempRoot 'recover-links\game-tune-sessions'
     $scanLinked = New-InterruptedFixture $linkScanFolder 'scan-linked'
     $scanPlain = New-InterruptedFixture $linkScanFolder 'scan-plain'

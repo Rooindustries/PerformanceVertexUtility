@@ -162,7 +162,7 @@ try {
             $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
         }
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-            if ($null -eq $session) { $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId }
+            if ($null -eq $session) { $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId -Found }
             $BackupPath = Resolve-RooIndustriesSessionBackupFile $resolvedSessionPath ([string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' ''))
         }
     }

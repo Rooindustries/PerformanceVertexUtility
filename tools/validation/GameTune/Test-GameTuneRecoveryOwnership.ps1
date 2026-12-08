@@ -220,8 +220,8 @@ try {
     }
     if ($Scenario -in 'All', 'LegacySelection') {
         $stateRoot = Join-Path $Out 'legacy-state'
-        $oldPath = Join-Path $stateRoot 'game-tune-sessions/older/session.json'
-        $newPath = Join-Path $stateRoot 'game-tune-sessions/current/session.json'
+        $oldPath = Join-Path $stateRoot 'game-tune-sessions/legacy-before-first-write/session.json'
+        $newPath = Join-Path $stateRoot 'game-tune-sessions/current-with-backup/session.json'
         foreach ($item in @(@{ path = $oldPath; id = 'legacy-before-first-write'; status = 'running'; restorable = $false; started = '2026-10-22T01:00:00Z' }, @{ path = $newPath; id = 'current-with-backup'; status = 'completed'; restorable = $true; started = '2026-10-23T01:00:00Z' })) {
             $data = Read-RooIndustriesJsonFile (Join-Path $Source 'backend/samples/game-tune-session-confirmed.sample.json')
             $data.sessionId = $item.id; $data.sessionPath = $item.path; $data.status = $item.status; $data.sessionStatus = $item.status; $data.startedAtUtc = $item.started; $data.restorable = $item.restorable

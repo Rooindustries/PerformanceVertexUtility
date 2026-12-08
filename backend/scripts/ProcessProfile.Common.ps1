@@ -40,7 +40,8 @@ function Resolve-RooIndustriesPath {
     return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
 }
 
-function Read-RooIndustriesSessionRecord([string]$Path,$SessionId) {
+function Read-RooIndustriesSessionRecord([string]$Path,$SessionId,[switch]$Found) {
+    if ($Found -and $null -eq $SessionId) { $SessionId = Split-Path (Split-Path $Path -Parent) -Leaf }
     $record = Read-RooIndustriesJsonFile $Path
     if ($null -ne $SessionId -and [string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $record 'sessionId' ''), $SessionId) -ne 0) {
         throw 'STATE_ID_MISMATCH: The session saved under that id has a different id, so it was not used.'

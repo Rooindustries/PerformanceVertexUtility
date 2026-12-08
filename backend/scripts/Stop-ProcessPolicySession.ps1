@@ -121,7 +121,7 @@ try {
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-            $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId
+            $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId -Found:([string]::IsNullOrWhiteSpace($SessionPath))
             $BackupPath = Resolve-RooIndustriesSessionBackupFile $resolvedSessionPath ([string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' ''))
         }
     }
