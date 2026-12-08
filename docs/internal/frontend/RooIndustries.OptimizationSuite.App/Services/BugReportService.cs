@@ -306,11 +306,9 @@ public sealed class BugReportService
     {
         var governor = Path.Combine(Path.GetDirectoryName(_logFolder)!, "process-rules", "logs", "governor.log");
         var room = remaining;
-        var (whole, pair) = RooIndustries.Optimizer.GovernorLog.ReadPair(governor, Math.Max(room, 0) + 1);
-        var newest = ReadGovernorLog(pair[^1], room);
-        (string Name, byte[] Records, string Notes)[] logs = whole
-            ? [newest, ReadGovernorLog(pair[0], room - newest.Records.LongLength)]
-            : [newest with { Notes = newest.Notes + RooIndustries.Optimizer.GovernorLog.EarlierChanged + "\n" }];
+        var (_, pair) = RooIndustries.Optimizer.GovernorLog.ReadPair(governor, Math.Max(room, 0) + 1);
+        var newest = ReadGovernorLog(pair[1], room);
+        (string Name, byte[] Records, string Notes)[] logs = [newest, ReadGovernorLog(pair[0], room - newest.Records.LongLength)];
         foreach (var log in logs)
             if (log.Records.Length > 0) AddBytes(zip, "governor/" + log.Name, log.Records, ref remaining);
         remaining += GovernorNotesRoom;
@@ -318,10 +316,10 @@ public sealed class BugReportService
         if (note.Length > 0) AddBytes(zip, "governor/notes.txt", note, ref remaining);
     }
 
-    private static (string Name, byte[] Records, string Notes) ReadGovernorLog((string Name, byte[] Tail, Exception? Error) log, long remaining)
+    private static (string Name, byte[] Records, string Notes) ReadGovernorLog((string Name, byte[] Tail, string Note) log, long remaining)
     {
-        var (name, tail, error) = log;
-        if (error is not null) return (name, [], name + (error is FileNotFoundException or DirectoryNotFoundException ? " was not found.\n" : error is TimeoutException ? " was busy and skipped.\n" : " could not be read.\n"));
+        var (name, tail, note) = log;
+        if (note.Length > 0) return (name, [], note);
         var notes = new StringBuilder();
         var cut = tail.LongLength > remaining;
         if (cut) notes.Append(name).Append(remaining > 0 ? " was cut" : " was left out").Append(" to fit the size limit.\n");

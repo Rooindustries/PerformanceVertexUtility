@@ -249,7 +249,7 @@ try
             var governorLog = Path.Combine(Require(request.PolicyRoot, "policy root"), "logs", "governor.log");
             var (governorWhole, governorPair) = GovernorLog.ReadPair(governorLog, GovernorLog.ReadLimit);
             var governorReads = governorPair.Select(log => GovernorLog.Records(new StreamReader(new MemoryStream(log.Tail)).ReadToEnd())).ToArray();
-            data = new { whole = governorWhole, note = governorWhole ? "" : GovernorLog.EarlierChanged, records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
+            data = new { whole = governorWhole, note = governorPair[1].Note + governorPair[0].Note, records = governorReads.SelectMany(read => read.Records.Split('\n', StringSplitOptions.RemoveEmptyEntries)).Select(line => line.TrimEnd('\r')).ToArray(), leftOut = governorReads.Sum(read => read.LeftOut),
                 exceptions = Enum.GetNames<GovernorException>(), reasons = Enum.GetNames<GovernorReason>() };
             break;
         case "governor-log-write":

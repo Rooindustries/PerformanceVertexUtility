@@ -208,41 +208,55 @@ public static class GovernorLog
         return (kept.ToString(), leftOut);
     }
 
-    public const string EarlierChanged = "governor.log.1: the earlier log changed or was busy during collection; older part left out.";
+    private const string EarlierChanged = "governor.log.1: the earlier log changed or was busy during collection; older part left out.";
     public const long ReadLimit = 8 * 1024 * 1024;
     private static readonly TimeSpan Busy = TimeSpan.FromSeconds(3);
 
-    public static (bool Whole, List<(string Name, byte[] Tail, Exception? Error)> Logs) ReadPair(string path, long room)
+    public static (bool Whole, List<(string Name, byte[] Tail, string Note)> Logs) ReadPair(string path, long room)
     {
         var name = Path.GetFileName(path);
         room = Math.Clamp(room, 0, ReadLimit);
+        var earlierBusy = false;
         var clock = Stopwatch.StartNew();
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             var active = Open(path, clock);
             using var activeStream = active.Stream;
-            (string, byte[], Exception?) older;
+            (string Name, byte[] Tail, Exception? Error) older;
             var earlier = Open(path + ".1", clock);
+            Exception? recheck = null;
             using (earlier.Stream)
             {
-                if (!Same(path, active, clock) || !Same(path + ".1", earlier, clock)
-                    || active.Stream is { } activeHeld && earlier.Stream is { } earlierHeld && NativeFiles.Identity(activeHeld.SafeFileHandle) == NativeFiles.Identity(earlierHeld.SafeFileHandle)) continue;
+                var same = Same(path, active, clock, out _) && Same(path + ".1", earlier, clock, out recheck)
+                    && (active.Identity is not { } identity || identity != earlier.Identity);
+                earlierBusy |= earlier.Error is TimeoutException || recheck is TimeoutException;
+                if (!same) continue;
                 older = Tail(name + ".1", earlier, room, clock);
             }
+            earlierBusy |= older.Error is TimeoutException;
             var newer = Tail(name, active, room, clock);
-            if (Usable(older.Item3) && Usable(newer.Item3)) return (true, [older, newer]);
+            if (Usable(older.Error) && Usable(newer.Error)) return (true, [Part(older), Part(newer)]);
         }
         clock.Restart();
         var fresh = Open(path, clock);
-        using (fresh.Stream) return (false, [Tail(name, fresh, room, clock)]);
+        using (fresh.Stream) return (false, [(name + ".1", [], (earlierBusy ? name + ".1 was busy and skipped.\n" : "") + EarlierChanged + "\n"), Part(Tail(name, fresh, room, clock))]);
     }
 
-    private static T? Bounded<T>(Func<T> work, Action<T> late, Stopwatch clock, out Exception? error)
+    private static (string, byte[], string) Part((string Name, byte[] Tail, Exception? Error) log) => (log.Name, log.Tail, log.Error switch
     {
-        error = new TimeoutException();
+        null => "",
+        FileNotFoundException or DirectoryNotFoundException => log.Name + " was not found.\n",
+        TimeoutException or OperationCanceledException => log.Name + " was busy and skipped.\n",
+        _ => log.Name + " could not be read.\n",
+    });
+
+    private static T? Bounded<T>(Func<CancellationToken, T> work, Action<T> late, Stopwatch clock, out Exception? error)
+    {
+        error = new OperationCanceledException();
         var left = Busy - clock.Elapsed;
         if (left <= TimeSpan.Zero) return default;
-        var task = Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var abandon = new CancellationTokenSource();
+        var task = Task.Factory.StartNew(() => work(abandon.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
             if (task.Wait(left))
@@ -256,43 +270,48 @@ public static class GovernorLog
             error = caught.InnerException;
             return default;
         }
+        error = new TimeoutException();
+        abandon.Cancel();
         task.ContinueWith(done => late(done.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
         return default;
     }
 
-    private static (FileStream? Stream, long Length, Exception? Error) Open(string path, Stopwatch clock)
+    private static (FileStream? Stream, long Length, string? Identity, Exception? Error) Open(string path, Stopwatch clock)
     {
-        var (stream, length) = Bounded<(FileStream?, long)>(() =>
+        var (stream, length, identity) = Bounded<(FileStream?, long, string?)>(abandoned =>
         {
             var opened = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            try { return (opened, opened.Length); }
+            try
+            {
+                abandoned.ThrowIfCancellationRequested();
+                return (opened, opened.Length, NativeFiles.Identity(opened.SafeFileHandle));
+            }
             catch
             {
                 opened.Dispose();
                 throw;
             }
         }, late => late.Item1?.Dispose(), clock, out var error);
-        return (stream, length, error);
+        return (stream, length, identity, error);
     }
 
-    private static bool Same(string path, (FileStream? Stream, long Length, Exception? Error) held, Stopwatch clock)
+    private static bool Same(string path, (FileStream? Stream, long Length, string? Identity, Exception? Error) held, Stopwatch clock, out Exception? error)
     {
         var now = Open(path, clock);
-        using (now.Stream)
-        {
-            if (held.Stream is null || now.Stream is null) return Missing(held.Error) && Missing(now.Error);
-            return NativeFiles.Identity(held.Stream.SafeFileHandle) is { } identity && NativeFiles.Identity(now.Stream.SafeFileHandle) == identity;
-        }
+        now.Stream?.Dispose();
+        error = now.Error;
+        if (held.Stream is null || now.Stream is null) return Missing(held.Error) && Missing(now.Error);
+        return held.Identity is { } identity && now.Identity == identity;
     }
 
     private static bool Missing(Exception? error) => error is FileNotFoundException or DirectoryNotFoundException;
 
     private static bool Usable(Exception? error) => error is null || Missing(error);
 
-    private static (string, byte[], Exception?) Tail(string name, (FileStream? Stream, long Length, Exception? Error) log, long room, Stopwatch clock)
+    private static (string Name, byte[] Tail, Exception? Error) Tail(string name, (FileStream? Stream, long Length, string? Identity, Exception? Error) log, long room, Stopwatch clock)
     {
         if (log.Stream is not { } stream) return (name, [], log.Error);
-        var tail = Bounded(() =>
+        var tail = Bounded(_ =>
         {
             var bytes = new byte[Math.Min(log.Length, room)];
             stream.Seek(log.Length - bytes.LongLength, SeekOrigin.Begin);
