@@ -13,7 +13,7 @@ import uuid
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--case', choices=('all', 'release-pass-counters', 'timestamped-failure'), default='all')
+    parser.add_argument('--case', choices=('all', 'release-pass-counters', 'timestamped-failure', 'known-skip', 'known-skip-with-failure'), default='all')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     root = Path(__file__).resolve().parents[3]
@@ -41,6 +41,10 @@ if values.get('Phase') == 'release-build':
         print('2026-10-05T00:35:56.8511127Z PASS build-release exit 0 in 122 s; PASS lines 2, FAIL lines 0, SKIP lines 0; last line: {')
     elif os.environ['MODES_CASE'] == 'timestamped-failure':
         print('2026-10-05T00:35:56.8511127Z FAIL the release build produced a production installer :: missing')
+    elif os.environ['MODES_CASE'].startswith('known-skip'):
+        print('2026-10-05T00:35:56.8511127Z SKIP optimizer-core exit 0 in 208 s; PASS lines 1134, FAIL lines 0, SKIP lines 1; last line: PASS x :: SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner')
+        if os.environ['MODES_CASE'] == 'known-skip-with-failure':
+            print('2026-10-05T00:35:57.8511127Z FAIL protected-sessions exit 0 in 70 s; PASS lines 70, FAIL lines 1, SKIP lines 0; last line: FAIL x :: FAIL x')
 elif script.endswith('Build-Release.ps1'):
     if values.get('TestHooks') is not True or values.get('OutputRoot') == os.environ['MODES_PRODUCTION_ROOT']:
         print('FAIL hook build is not isolated');status=1
@@ -70,7 +74,7 @@ sys.exit(status)
     adapter.chmod(0o700)
     results = []
     exact_paths = True
-    cases = ('success', 'modes-failure', 'build-failure', 'release-pass-counters', 'timestamped-failure') if args.case == 'all' else (args.case,)
+    cases = ('success', 'modes-failure', 'build-failure', 'release-pass-counters', 'timestamped-failure', 'known-skip', 'known-skip-with-failure') if args.case == 'all' else (args.case,)
     for name in cases:
         directory = args.out / name
         directory.mkdir()
@@ -93,15 +97,16 @@ sys.exit(status)
                            MODES_TRACE=str(trace.resolve()), MODES_PRODUCTION_ROOT=production_root,
                            MODES_PRODUCTION_INSTALLER=production_installer)
         environment.pop('SKIP', None)
-        command = ['phase', 'release-build', '-BuildOutput', production_root] if name in ('release-pass-counters', 'timestamped-failure') else ['all']
+        single = name in ('release-pass-counters', 'timestamped-failure', 'known-skip', 'known-skip-with-failure')
+        command = ['phase', 'release-build', '-BuildOutput', production_root] if single else ['all']
         result = subprocess.run(['bash', str(root / 'tools/validation/Release/Run-FinalVerification.sh'), *command],
                                 env=environment, capture_output=True, text=True)
         (directory / 'driver.log').write_text(result.stdout + result.stderr)
         calls = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
         exact_paths = exact_paths and bool(calls) and all(row['script'] in ('tools\\scripts\\Build-Release.ps1', 'tools\\validation\\Release\\Invoke-IntegrationVerification.ps1') for row in calls)
         state = json.loads(state_file.read_text())
-        if name in ('release-pass-counters', 'timestamped-failure'):
-            passed = len(calls) == 1 and (result.returncode == 0) == (name == 'release-pass-counters')
+        if single:
+            passed = len(calls) == 1 and (result.returncode == 0) == (name in ('release-pass-counters', 'known-skip'))
             results.append({'name': name, 'passed': passed, 'exit': result.returncode})
             continue
         builds = [row for row in calls if row['script'].endswith('Build-Release.ps1')]

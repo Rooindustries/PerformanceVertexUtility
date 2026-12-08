@@ -33,6 +33,10 @@ $userEnvironment='HKCU:\Environment'
 $plantedName='DOTNET_STARTUP_HOOKS'
 $plantedValue='C:\RooIndustriesNoSuchFolder\hook.dll'
 $rooHklm='HKLM\SOFTWARE\RooIndustries'
+$knownSkips=@{
+    'optimizer-core'=@('SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner')
+    'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
+}
 $requiredChecks=@{
     'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
     'setup-fallbacks'=@('setup-fallbacks exit 0')
@@ -58,6 +62,7 @@ if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'
 function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add-Content -LiteralPath $log -Value $line -Encoding UTF8;$line}
 $script:Failures=0
 function Check([bool]$Ok,[string]$Name,[string]$Detail=''){if(-not $Ok){$script:Failures++};Log ($(if($Ok){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail)}
+function Skip([string]$Name,[string]$Detail){Log ('SKIP '+$Name+' :: '+$Detail)}
 function Invoke-Native([string]$File,[string[]]$Arguments,[string[]]$Stdin=@()){
     $previous=$ErrorActionPreference;$ErrorActionPreference='Continue'
     try {
@@ -121,7 +126,10 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
         }
         Check $same ($Name+' left the real data folders and the protection markers as it found them') $guardDetail
     }
-    Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) ($Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))) (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')
+    $summary=$Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))
+    $unknownSkips=@($skips|Where-Object {$knownSkips[$Name] -cnotcontains $_})
+    if($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -and -not$unknownSkips.Count){foreach($skip in $skips){Skip $summary $skip}}
+    else{Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) $summary (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')}
 }
 function Uninstall-App {
     $uninstaller=Get-ChildItem -LiteralPath $app -Filter 'unins*.exe' -ErrorAction SilentlyContinue|Select-Object -First 1
@@ -1291,10 +1299,15 @@ switch($Phase){
             $passLines=@($lines|Where-Object {$_ -cmatch '^\S+ PASS '}|ForEach-Object {($_ -creplace '^\S+ PASS ','')})
             $failed=@($lines|Where-Object {$_ -cmatch '^\S+ (FAIL|FATAL|ERROR) '}).Count
             $skipped=@($lines|Where-Object {$_ -cmatch '^\S+ (SKIPPED|NOT RUN) '}).Count
-            Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            $skipLines=@($lines|Where-Object {$_ -cmatch '^\S+ SKIP '}|ForEach-Object {($_ -creplace '^\S+ SKIP ','')})
+            $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
+            Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            foreach($line in $known){Skip ('phase '+$name) $line}
             foreach($needle in @($requiredChecks[$name]|Where-Object {$_})){
                 $found=@($passLines|Where-Object {$_ -like ('*'+$needle+'*')}).Count
-                Check ($found -ge 1) ('phase '+$name+' ran the check: '+$needle) ('passed '+$found+' time(s)')
+                $skippedFor=@($known|Where-Object {$_ -like ('*'+$needle+'*')})
+                if(-not$found -and $skippedFor.Count){Skip ('phase '+$name+' ran the check: '+$needle) $skippedFor[0]}
+                else{Check ($found -ge 1) ('phase '+$name+' ran the check: '+$needle) ('passed '+$found+' time(s)')}
             }
         }
     }

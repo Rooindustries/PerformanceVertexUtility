@@ -44,10 +44,11 @@ stage() {
   echo "staged fresh verified source at $(field stagingPath)"
 }
 interactive() {
-  local directory="$1" script="$2" minutes="$3" log="$4" status=0; shift 4
+  local directory="$1" script="$2" minutes="$3" log="$4" status=0 known='^$'; shift 4
   load_run
   "$PY" "$ROOT/tools/validation/windows_ssh.py" --host "$HOST" --expected-machine "$MACHINE" interactive --receipt "$OUT/stage.json" --script "${directory}\\${script}" --minutes "$minutes" --arguments "$(args_json "$@")" > "$log" 2>&1 || status=$?
-  [[ "$status" -eq 0 ]] && ! grep -aqE '^[[:space:]]*([0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ +)?(FAIL|FATAL|ERROR|SKIP(PED)?|NOT RUN)([[:space:]:]|$)' "$log"
+  [[ "$script" != Invoke-IntegrationVerification.ps1 ]] || known='^[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ +SKIP '
+  [[ "$status" -eq 0 ]] && ! grep -avE "$known" "$log" | grep -aE '^[[:space:]]*([0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ +)?(FAIL|FATAL|ERROR|SKIP(PED)?|NOT RUN)([[:space:]:]|$)' > /dev/null
 }
 phase() {
   local name="$1"; shift; load_run
