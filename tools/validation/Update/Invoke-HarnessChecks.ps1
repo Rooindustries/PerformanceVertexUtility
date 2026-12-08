@@ -395,7 +395,7 @@ DefaultDirName={tmp}\roo-owned-wizard-fixture
 OutputBaseFilename=window-fixture
 Uninstallable=no
 CreateAppDir=no
-PrivilegesRequired=admin
+PrivilegesRequired=lowest
 [Code]
 procedure InitializeWizard;
 var InfoButton: TNewButton;
@@ -613,6 +613,6 @@ public static class RooIndustriesSuspendedShell {
 }catch{$failure=$_}
 $script:Harness=$main
 Invoke-HarnessFinish $failure @(
- {AsForeign {$errors=@(foreach($item in @($foreign.scope.Handles.Values)){if($item){try{Stop-HarnessProcess $item|Out-Null}catch{$_.Exception.Message}}});if($errors){throw ($errors -join '; ')}}},
+ {if($foreign){AsForeign {$processes=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.state -in 'active','error'});[array]::Reverse($processes);$errors=@(foreach($entry in $processes){try{Remove-HarnessEntry $entry|Out-Null}catch{$_.Exception.Message}});$running=@(Get-CimInstance Win32_Process|ForEach-Object ExecutablePath);$created=@(Get-HarnessEntries|Where-Object {$_.kind -notin 'process','trace' -and $_.state -in 'active','error'});[array]::Reverse($created);$errors+=@(foreach($entry in $created){if($entry.kind -eq 'file' -and $entry.identity.path -in $running){'Fixture copy kept while its process runs: '+$entry.identity.path}else{try{Remove-HarnessEntry $entry|Out-Null}catch{$_.Exception.Message}}});if($errors){throw ($errors -join '; ')}}}},
  $complete,$receipt)
 'PASS '+$rows.Count+' owned fixture checks'

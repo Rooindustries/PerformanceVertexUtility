@@ -141,6 +141,8 @@ class Tour(memory.Measurement):
                         errors.append('Frame cleanup: ' + memory.describe_error(error))
                 else:
                     result['retainedFrame'] = self.frame['runRoot']
+                    if restored:
+                        errors.append('Frame cleanup: ' + memory.describe_error(self.windows.kept_frame(self.frame['runRoot'])))
                 if self.before:
                     try:
                         after = self.final_snapshot()
