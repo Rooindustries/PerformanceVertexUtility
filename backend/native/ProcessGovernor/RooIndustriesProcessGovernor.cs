@@ -2094,9 +2094,9 @@ public sealed class RooIndustriesProcessGovernor
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
             stream.Dispose();
-            if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
             WhileDenied(delegate
             {
+                if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
                 if (File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
             });

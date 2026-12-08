@@ -226,17 +226,18 @@ public static class OperationFiles
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
-            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
             try
             {
                 WhileDenied(() =>
                 {
+                    Owned();
                     if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
                     else File.Move(name, target);
                 });
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
+                Owned();
                 File.Move(name, target);
             }
             published = true;
@@ -251,6 +252,11 @@ public static class OperationFiles
                 else if (Ours()) File.Delete(name);
             }
             finally { Stream.Dispose(); }
+        }
+
+        private void Owned()
+        {
+            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
         }
 
         private bool Ours()
