@@ -39,7 +39,7 @@ function Interrupted([string]$Name, [switch]$AppOwner, [int]$Duration = 120) {
     $profile = Join-Path $directory 'profile.json'
     $state = Join-Path $directory 'state'
     $reviewPath = Join-Path $directory 'review.json'
-    $scripts = $PSScriptRoot.Replace("'", "''")
+    $scripts = $PSScriptRoot
     $profileData = [pscustomobject]@{ schemaVersion = 1; profileId = 'recovery-probe'; name = 'Recovery probe'; profileKind = 'process-controls'; foregroundGame = @{ ruleId = 'recovery-game'; processNames = @('RooIndustriesRecoveryProbe.exe'); priorityClass = 'AboveNormal'; reason = 'Disposable recovery probe.' }; protectedCatalogPath = (Join-Path $PSScriptRoot '..\profiles\protected-processes.json'); targetGames = @(); rules = @(); safeCandidates = @(); protectedCompanions = @(); protectedPreviewProcessNames = @() }
     Write-RooIndustriesOperationJson $profileData $profile
     $review = & (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1') -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json

@@ -40,7 +40,7 @@ try {
     New-Item -ItemType Directory -Path $root | Out-Null
     Set-RooIndustriesValidationNormalPriority
     $kill = 'Stop-Process -Id $PID -Force'
-    $scripts = $PSScriptRoot.Replace("'", "''")
+    $scripts = $PSScriptRoot
     $probeName = 'RooIndustriesRecoveryProbe.exe'
     $foreign = 'Another program changed a saved app setting. Its value was kept; review the session before restoring.'
     $kept = "Left as another program set it: $probeName CPU priority (High), $probeName memory priority (3)."
@@ -365,7 +365,7 @@ try {
     if (-not $text.Contains($readback)) { throw 'The process writer readback was not found.' }
     $throw = "        if (`$control -eq 'priorityClass') { throw 'Windows could not read back CPU priority.' }"
     [IO.File]::WriteAllText($writer, $text.Replace($readback, $throw + "`r`n" + $readback))
-    $from = (Join-Path $patched 'scripts').Replace("'", "''")
+    $from = Join-Path $patched 'scripts'
     foreach ($ended in $false, $true) {
         $name = 'readback-throws-' + $(if ($ended) { 'restore' } else { 'recover' })
         $directory = Join-Path $root $name
