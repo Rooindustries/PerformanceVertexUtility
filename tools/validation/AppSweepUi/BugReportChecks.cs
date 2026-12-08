@@ -1799,7 +1799,7 @@ static class BugReportChecks
         });
 
         foreach (var onEarlier in new[] { false, true })
-            Arm("A bug report over a governor log whose " + (onEarlier ? "governor.log.1" : "governor.log") + " break is never acknowledged ends within the read deadline, names what it skipped and then holds no handle on it", newer, older, () =>
+            Arm("A bug report over a governor log whose " + (onEarlier ? "governor.log.1" : "governor.log") + " break is never acknowledged ends within the 6 s bound plus 0.5 s for thread start and timer rounding, names what it skipped and then holds no handle on it", newer, older, () =>
             {
                 var path = onEarlier ? earlier : governor;
                 bool ended;
@@ -1810,7 +1810,7 @@ static class BugReportChecks
                 }
                 var parts = Finish();
                 measured = " (took " + took.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + " s)";
-                return ended && parts == (onEarlier ? (newer, "", "governor.log.1 was busy and skipped.\n" + Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
+                return ended && took <= TimeSpan.FromSeconds(6.5) && parts == (onEarlier ? (newer, "", "governor.log.1 was busy and skipped.\n" + Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
             });
 
         Arm("A governor log pair whose two names are one file is reported once, with the note that the earlier log was left out", newer, null, () =>
