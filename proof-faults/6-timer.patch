@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/TimerStartupControl.cs b/backend/native/Optimizer.Core/TimerStartupControl.cs
+index c13e5627b..5d39c6a3e 100644
+--- a/backend/native/Optimizer.Core/TimerStartupControl.cs
++++ b/backend/native/Optimizer.Core/TimerStartupControl.cs
+@@ -42,7 +42,7 @@ public static class TimerStartupControl
+         catch { Marshal.FinalReleaseComObject(scheduler); throw; }
+     }
+     internal static string StartupScript(string assembly, string launcher, bool bundled, string root) => Script(assembly, launcher, bundled, root, value => value.All(char.IsAscii)
+-        ? RuntimeEnvironment.PowerShellLiteral(value) : "(-join [char[]](" + string.Join(",", value.Select(c => (int)c)) + "))");
++        ? RuntimeEnvironment.PowerShellLiteral(value) : "([Text.Encoding]::UTF8.GetString([byte[]](" + string.Join(",", Encoding.UTF8.GetBytes(value)) + ")))");
+     private static string[] EarlierStartupScripts(string assembly, string launcher, bool bundled, string root) =>
+     [
+         Script(assembly, launcher, bundled, root, value => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'"),

@@ -1,0 +1,7 @@
+diff --git a/backend/scripts/FullLanguage.Common.ps1 b/backend/scripts/FullLanguage.Common.ps1
+index 3328e4d0b..10d1a7118 100644
+--- a/backend/scripts/FullLanguage.Common.ps1
++++ b/backend/scripts/FullLanguage.Common.ps1
+@@ -1 +1 @@
+-if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){$ErrorActionPreference='Stop';throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'}
++if($ExecutionContext.SessionState.LanguageMode -eq 'NoLanguage'){$ErrorActionPreference='Stop';throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'}

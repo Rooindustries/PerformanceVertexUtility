@@ -1,0 +1,152 @@
+name: Constrained Language proof
+on:
+  push:
+    branches: [servi/proof-cl-guard-28439f869]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Head (${{ matrix.group }})
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [scripts, desktop, setup, desktop-2, desktop-3]
+    runs-on: windows-2025
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 28439f869af95288b7d90dd18ebf4f0a3b6954eb
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare Windows validation
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'Windows PowerShell 5.1 is required.' }
+          if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'The proof needs an elevated shell.' }
+          if ((git rev-parse HEAD) -ne '28439f869af95288b7d90dd18ebf4f0a3b6954eb') { throw 'The checkout does not match the cleared commit.' }
+          python -m pip install -r tools/validation/requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Find Inno Setup
+        if: matrix.group == 'setup'
+        run: |
+          $paths = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")
+          if (-not ($paths | Where-Object { Test-Path -LiteralPath $_ })) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Run proof
+        env:
+          PROOF_GROUP: ${{ matrix.group }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'clguard-proof'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $root = (Get-Location).Path
+          $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $dotnet = (Get-Command dotnet.exe -ErrorAction Stop).Source
+          $failures = [Collections.Generic.List[string]]::new()
+          function Proof([string]$Name, [string]$Exe, [string[]]$Options) {
+            $log = Join-Path $out ($Name + '.log')
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $ErrorActionPreference = 'Continue'
+            & $Exe @Options 2>&1 | ForEach-Object { [string]$_ } | Tee-Object -FilePath $log
+            $rc = $LASTEXITCODE
+            $timer.Stop()
+            $skipped = @(Select-String -LiteralPath $log -Pattern '^\s*SKIP.*admin').Count
+            Write-Output ("RESULT {0} exit={1} seconds={2:F2} admin-skips={3}" -f $Name, $rc, $timer.Elapsed.TotalSeconds, $skipped)
+            if ($rc -or $skipped) { $failures.Add($Name) }
+          }
+          function ScriptProof([string]$Path, [string[]]$Options = @(), [string]$Name = '') {
+            if (-not $Name) { $Name = [IO.Path]::GetFileNameWithoutExtension($Path) }
+            Proof $Name $shell (@('-NoProfile','-ExecutionPolicy','Bypass','-File',$Path) + $Options)
+          }
+          switch ($env:PROOF_GROUP) {
+            scripts {
+              ScriptProof 'backend/scripts/Test-LanguageGuard.ps1'
+              ScriptProof 'tools/scripts/Test-ReleaseChecks.ps1'
+              ScriptProof 'backend/scripts/Test-ProcessStopCallers.ps1'
+              ScriptProof 'backend/scripts/Test-ProcessPolicyWorker.ps1'
+              ScriptProof 'tools/validation/Release/Test-OwnedProcessExitRace.ps1' @('-Source',$root,'-OutDir',(Join-Path $out 'exit-race'))
+              ScriptProof 'backend/scripts/Test-OptimizerCore.ps1'
+              ScriptProof 'backend/scripts/Test-OptimizerCore.ps1' @('-Area','data-folder','-Scenario','timer-uninstall') 'timer-uninstall'
+              ScriptProof 'backend/scripts/Test-ClientCleanupBoundary.ps1'
+            }
+            desktop {
+              ScriptProof 'backend/scripts/Test-ConstrainedLanguageUi.ps1'
+              ScriptProof 'backend/scripts/Test-ChildEnvironment.ps1'
+              ScriptProof 'backend/scripts/Test-WindowsTweaksNewerBuildUi.ps1'
+              Proof 'AppSweepUi-history' $dotnet @('run','--project','tools/validation/AppSweepUi/AppSweepUi.csproj','--configuration','Release','--','history')
+              Proof 'AppSweepUi-action-order' $dotnet @('run','--project','tools/validation/AppSweepUi/AppSweepUi.csproj','--configuration','Release','--','action-order')
+            }
+            { $_ -like 'desktop-*' } {
+              ScriptProof 'backend/scripts/Test-ConstrainedLanguageUi.ps1'
+            }
+            setup {
+              ScriptProof 'tools/scripts/Test-SetupProcess.ps1'
+              ScriptProof 'backend/scripts/Test-SetupAppDataAbort.ps1'
+              ScriptProof 'tools/validation/Governor/Test-GovernorSetupFallbacks.ps1' @('-Script',(Join-Path $root 'backend/scripts/Invoke-GovernorSetup.ps1'),'-OutDir',(Join-Path $out 'setup-fallbacks'))
+              ScriptProof 'backend/scripts/Test-UninstallClosesApp.ps1'
+              ScriptProof 'tools/validation/Background/Test-GovernorRestoreExit.ps1' @('-Source',$root,'-OutRoot',(Join-Path $out 'governor-restore-exit'))
+            }
+          }
+          if ($failures.Count) { throw ('Failed proof: ' + ($failures -join ', ')) }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: head-${{ matrix.group }}
+          path: ${{ runner.temp }}/clguard-proof
+  fault:
+    name: Fault ${{ matrix.fault }}
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [1-guard, 4-app-message, 5-closer, 6-timer, 7-prelude, 9-tweak-row, 15-saved-settings-off, 24-busy-read, 25-no-warm-up, 26-cleanup-approval-order, 28-removal-on-repo-host, teredo-before]
+    runs-on: windows-2025
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 28439f869af95288b7d90dd18ebf4f0a3b6954eb
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply fault
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git fetch -q --depth 1 origin ${{ github.sha }}
+          git checkout FETCH_HEAD -- proof-faults
+          git apply "proof-faults/${{ matrix.fault }}.patch"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --stat
+          python -m pip install -r tools/validation/requirements.txt
+          .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Find Inno Setup
+        if: matrix.fault == '25-no-warm-up' || matrix.fault == '5-closer'
+        run: |
+          $paths = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")
+          if (-not ($paths | Where-Object { Test-Path -LiteralPath $_ })) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Run the suite the fault targets
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $suite = switch ('${{ matrix.fault }}') { '6-timer' { 'backend/scripts/Test-OptimizerCore.ps1' } '25-no-warm-up' { 'tools/scripts/Test-SetupProcess.ps1' } '5-closer' { 'tools/scripts/Test-SetupProcess.ps1' } '26-cleanup-approval-order' { 'backend/scripts/Test-ClientCleanupBoundary.ps1' } '28-removal-on-repo-host' { 'backend/scripts/Test-ClientCleanupBoundary.ps1' } default { 'backend/scripts/Test-ConstrainedLanguageUi.ps1' } }
+          if ('${{ matrix.fault }}' -eq '24-busy-read') { dotnet run --project tools/validation/AppSweepUi/AppSweepUi.csproj --configuration Release -- action-order 2>&1 | ForEach-Object { [string]$_ } } else { & $shell -NoProfile -ExecutionPolicy Bypass -File $suite 2>&1 | ForEach-Object { [string]$_ } }
+          Write-Output ("RESULT fault=${{ matrix.fault }} exit=" + $LASTEXITCODE)

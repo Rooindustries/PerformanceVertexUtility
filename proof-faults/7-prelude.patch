@@ -1,0 +1,10 @@
+diff --git a/backend/native/Optimizer.Core/Invoke-RooIndustriesScript.ps1 b/backend/native/Optimizer.Core/Invoke-RooIndustriesScript.ps1
+index 75b13e213..591c45033 100644
+--- a/backend/native/Optimizer.Core/Invoke-RooIndustriesScript.ps1
++++ b/backend/native/Optimizer.Core/Invoke-RooIndustriesScript.ps1
+@@ -1,5 +1,4 @@
+ if($env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE){$ExecutionContext.SessionState.LanguageMode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE}
+-. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+ $env:PSModulePath=(Join-Path $PSHOME 'Modules')+';'+(Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsPowerShell\Modules')
+ $ProgressPreference='SilentlyContinue'
+ [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
