@@ -1,8 +1,14 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 using RooIndustries.OptimizationSuite.Services;
+using Microsoft.Win32.SafeHandles;
 
 static class BugReportChecks
 {
@@ -115,6 +121,7 @@ static class BugReportChecks
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-bug-report-" + Guid.NewGuid().ToString("N"));
         var logs = Path.Combine(root, "logs");
         Directory.CreateDirectory(logs);
+        var governorKept = false;
         try
         {
             var redactor = new BugRedactor(@"C:\Users\Alice", "Alice", "GAMER-PC");
@@ -226,6 +233,7 @@ static class BugReportChecks
             await RedactorComponentsAsync(check, root, logs);
             await AccountFormsAsync(check, root);
             await GovernorRecordsAsync(check, root);
+            GovernorRotation(check, root, ref governorKept);
 
             var longText = "@everyone " + new string('x', 10_000);
             var payload = BugReportService.BuildPayload(Report(longText, "<@123> me@example.com",
@@ -327,7 +335,7 @@ static class BugReportChecks
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            if (!governorKept) Directory.Delete(root, recursive: true);
         }
     }
 
@@ -1576,6 +1584,397 @@ static class BugReportChecks
             RooIndustries.OptimizationSuite.App.BugReports = savedService;
             Directory.Delete(fixture, true);
         }
+    }
+
+    private sealed class Oplock : IDisposable
+    {
+        private readonly SafeFileHandle _handle;
+        private readonly ManualResetEvent _broken = new(false);
+        private readonly IntPtr _overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+
+        public Oplock(string path)
+        {
+            _handle = CreateFile(path, 0x80000000 | 0x10000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+            if (_handle.IsInvalid) throw new Win32Exception();
+            Marshal.StructureToPtr(new NativeOverlapped { EventHandle = _broken.SafeWaitHandle.DangerousGetHandle() }, _overlapped, false);
+            Granted = !DeviceIoControl(_handle, 0x90008, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, _overlapped) && Marshal.GetLastWin32Error() == 997;
+        }
+
+        public bool Granted { get; }
+
+        public bool Broken() => Granted && _broken.WaitOne(TimeSpan.FromSeconds(30));
+
+        public void Rename(string path)
+        {
+            var text = Encoding.Unicode.GetBytes(path);
+            var info = new byte[2 * IntPtr.Size + 4 + text.Length + 2];
+            info[0] = 1;
+            BitConverter.GetBytes(text.Length).CopyTo(info, 2 * IntPtr.Size);
+            text.CopyTo(info, 2 * IntPtr.Size + 4);
+            if (!SetFileInformationByHandle(_handle, 3, info, info.Length)) throw new Win32Exception();
+        }
+
+        public void Dispose()
+        {
+            _handle.Dispose();
+            if (Granted && !_broken.WaitOne(TimeSpan.FromSeconds(30))) return;
+            Marshal.FreeHGlobal(_overlapped);
+            _broken.Dispose();
+        }
+
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, IntPtr input, uint inputSize, IntPtr output, uint outputSize, IntPtr returned, IntPtr overlapped);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] info, int size);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string link, string existing, IntPtr security);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+    private static string FinalPath(SafeFileHandle file)
+    {
+        var path = new StringBuilder(1024);
+        return GetFinalPathNameByHandle(file, path, (uint)path.Capacity, 0) is > 0 and < 1024 ? path.ToString() : "";
+    }
+
+    private static void DiskPart(string folder, params string[] lines)
+    {
+        var script = Path.Combine(folder, "diskpart-" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllLines(script, lines);
+        using var run = Process.Start(new ProcessStartInfo("diskpart.exe", "/s \"" + script + "\"") { RedirectStandardOutput = true, UseShellExecute = false })!;
+        var output = run.StandardOutput.ReadToEnd();
+        run.WaitForExit();
+        if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.ReplaceLineEndings(" "));
+    }
+
+    private static void GovernorRotation(Action<bool, string> check, string root, ref bool kept)
+    {
+        var fixture = Path.Combine(root, "governor-rotation");
+        var stamp = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc);
+        string Lines(int first) => string.Concat(Enumerable.Range(first, 3).Select(record => GovernorLog.Line(new GovernorAdoption(record, false), stamp) + "\r\n"));
+        var older = Lines(1);
+        var newer = Lines(4);
+        const string Changed = "governor.log.1: the earlier log changed or was busy during collection; older part left out.\n";
+        string rules = "", governor = "", earlier = "";
+        string Aside(int index) => Path.Combine(rules, "logs", "governor.log.replaced" + index);
+        BugReportService? service = null;
+        Task<(string Active, string Earlier, string Notes)>? report = null;
+        var took = TimeSpan.Zero;
+        var seen = "";
+        var measured = "";
+        void Start(long room)
+        {
+            var current = service!;
+            var started = Stopwatch.StartNew();
+            report = Task.Run(() =>
+            {
+                using var memory = new MemoryStream();
+                using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) current.AddGovernorLogs(zip, ref room);
+                memory.Position = 0;
+                using var read = new ZipArchive(memory, ZipArchiveMode.Read);
+                string Entry(string name) => read.GetEntry("governor/" + name) is null ? "" : Read(read, "governor/" + name);
+                var parts = (Entry("governor.log"), Entry("governor.log.1"), Entry("notes.txt"));
+                took = started.Elapsed;
+                return parts;
+            });
+        }
+        static string Records(string part) => string.Join(" ", part.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Select(line => GovernorLog.Parse(line) is GovernorAdoption record ? record.KeptRules.ToString(CultureInfo.InvariantCulture) : "?"));
+        bool Ended(double seconds) => ((IAsyncResult)report!).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(seconds));
+        (string Active, string Earlier, string Notes) Finish()
+        {
+            var parts = Ended(30) ? report!.Result : throw new TimeoutException("its bug report did not end within 30 s");
+            seen = "read active [" + Records(parts.Active) + "], earlier [" + Records(parts.Earlier) + "], notes \"" + parts.Notes.Replace("\n", "\\n") + "\"";
+            return parts;
+        }
+        static bool Released(string path)
+        {
+            for (var until = Environment.TickCount64 + 5000; Environment.TickCount64 < until;)
+            {
+                try
+                {
+                    using var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                    return true;
+                }
+                catch (IOException) { Thread.Sleep(50); }
+            }
+            return false;
+        }
+        var rows = new List<(bool Passed, string Message)>();
+        var live = false;
+        var arm = 0;
+        var disks = new List<string>();
+        void Arm(string message, string? active, string? previous, Func<bool> body, string? under = null)
+        {
+            if (live)
+            {
+                rows.Add((false, message + " (not run: an earlier bug report is still running)"));
+                return;
+            }
+            string? failure = null;
+            var passed = false;
+            seen = "";
+            measured = "";
+            took = TimeSpan.Zero;
+            try
+            {
+                var armRoot = Path.Combine(under ?? fixture, (++arm).ToString());
+                rules = Directory.CreateDirectory(Path.Combine(armRoot, "process-rules", "logs")).Parent!.FullName;
+                governor = Path.Combine(rules, "logs", "governor.log");
+                earlier = governor + ".1";
+                service = new BugReportService(null, new FakeSender(), Path.Combine(armRoot, "reports"), Directory.CreateDirectory(Path.Combine(armRoot, "logs")).FullName, new BugRedactor(null, null, null));
+                if (previous is not null) File.WriteAllText(earlier, previous);
+                if (active is not null) File.WriteAllText(governor, active);
+                passed = body();
+            }
+            catch (Exception error) { failure = error.GetBaseException().Message; }
+            finally
+            {
+                if (report is not null && !Ended(30))
+                {
+                    live = true;
+                    failure ??= "its bug report did not end, so the fixture is kept";
+                }
+                else
+                {
+                    if (report?.Exception is { } faulted) failure ??= faulted.GetBaseException().Message;
+                    report = null;
+                }
+            }
+            rows.Add((passed && failure is null, message + measured + (failure is null ? "" : " (" + failure + ")") + (passed || seen.Length == 0 ? "" : " (" + seen + ")")));
+        }
+
+        foreach (var onEarlier in new[] { false, true })
+            Arm("A governor log that rotates while the bug report opens " + (onEarlier ? "governor.log.1" : "governor.log") + " is reported with each record once: the rotated file as the earlier log and the new record as the active log", newer, older, () =>
+            {
+                string newest;
+                using (var oplock = new Oplock(onEarlier ? earlier : governor))
+                {
+                    Start(1_000_000);
+                    if (!oplock.Broken()) return false;
+                    if (onEarlier)
+                    {
+                        oplock.Rename(Aside(0));
+                        File.Move(governor, earlier);
+                    }
+                    else oplock.Rename(earlier);
+                    GovernorLog.Write(rules, new GovernorAdoption(99, true));
+                    newest = File.ReadAllText(governor);
+                }
+                return Finish() == (newest, newer, "");
+            });
+
+        Arm("A governor record appended while the bug report reads waits for the next report and pushes no earlier record out of the size limit", newer, older, () =>
+        {
+            using (var oplock = new Oplock(earlier))
+            {
+                Start(Encoding.UTF8.GetByteCount(newer));
+                if (!oplock.Broken()) return false;
+                GovernorLog.Write(rules, new GovernorAdoption(99, true));
+                if (File.ReadAllLines(governor).Length != 4) return false;
+            }
+            return Finish() == (newer, "", "governor.log.1 was left out to fit the size limit.\n");
+        });
+
+        Arm("A governor log that is created and rotated while the bug report finds no active file is reported from the earlier file it left behind", null, older, () =>
+        {
+            using (var oplock = new Oplock(earlier))
+            {
+                Start(1_000_000);
+                if (!oplock.Broken()) return false;
+                oplock.Rename(Aside(0));
+                File.WriteAllText(governor, newer);
+                File.Move(governor, earlier);
+            }
+            return Finish() == ("", newer, "governor.log was not found.\n");
+        });
+
+        Arm("A governor log that rotates on every check of the bug report is reported from the file it now names, never from a file it rotated away", newer, older, () =>
+        {
+            var rotations = 0;
+            var latest = newer;
+            var previous = "";
+            var current = new Oplock(governor);
+            try
+            {
+                Start(1_000_000);
+                while (rotations < 6 && current?.Broken() == true)
+                {
+                    File.Move(earlier, Aside(rotations));
+                    previous = latest;
+                    current.Rename(earlier);
+                    GovernorLog.Write(rules, new GovernorAdoption(100 + rotations, true));
+                    latest = File.ReadAllText(governor);
+                    var next = ++rotations < 6 ? new Oplock(governor) : null;
+                    current.Dispose();
+                    current = next;
+                }
+            }
+            finally { current?.Dispose(); }
+            var read = Finish();
+            return rotations == 6 && (read == (latest, "", Changed) || read == (latest, previous, ""));
+        });
+
+        foreach (var onEarlier in new[] { false, true })
+            Arm("A bug report over a governor log whose " + (onEarlier ? "governor.log.1" : "governor.log") + " break is never acknowledged ends within the 6 s bound plus 0.5 s for thread start and timer rounding, names what it skipped and then holds no handle on it", newer, older, () =>
+            {
+                var path = onEarlier ? earlier : governor;
+                bool ended;
+                using (var oplock = new Oplock(path))
+                {
+                    Start(1_000_000);
+                    ended = oplock.Broken() && Ended(10);
+                }
+                var parts = Finish();
+                measured = " (took " + took.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + " s)";
+                return ended && took <= TimeSpan.FromSeconds(6.5) && parts == (onEarlier ? (newer, "", "governor.log.1 was busy and skipped.\n" + Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
+            });
+
+        Arm("A bug report whose governor.log break is answered late and whose governor.log.1 break is never answered leaves governor.log.1 out without calling it busy, because its open started with under half of the 3 s left", newer, older, () =>
+        {
+            double answered;
+            bool ended;
+            using (var held = new Oplock(earlier))
+            {
+                var since = Stopwatch.StartNew();
+                using (var answering = new Oplock(governor))
+                {
+                    Start(1_000_000);
+                    if (!held.Granted || !answering.Broken()) return false;
+                    var wait = TimeSpan.FromSeconds(2.25) - since.Elapsed;
+                    if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+                }
+                answered = since.Elapsed.TotalSeconds;
+                ended = Ended(10);
+            }
+            var parts = Finish();
+            measured = string.Create(CultureInfo.InvariantCulture, $" (governor.log.1 open started {answered:0.000} s in, {answered - 1.5:0.000} s past the 1.5 s half-phase line; took {took.TotalSeconds:0.000} s)");
+            return ended && answered is > 1.5 and < 2.9 && took <= TimeSpan.FromSeconds(6.5) && parts == (newer, "", Changed);
+        });
+
+        Arm("A bug report over a governor.log whose break is never answered starts no second open of that file, however many reports run, and the first report after the answer reads the pair whole", newer, older, () =>
+        {
+            var pending = typeof(GovernorLog).GetField("Pending", BindingFlags.NonPublic | BindingFlags.Static);
+            int Count() => pending?.GetValue(null) is System.Collections.ICollection open ? open.Count : -1;
+            bool Settled()
+            {
+                for (var until = Environment.TickCount64 + 5000; Count() != 0 && Environment.TickCount64 < until;) Thread.Sleep(50);
+                return Count() == 0;
+            }
+            var settled = Settled();
+            var counts = new List<int>();
+            var busy = true;
+            using (var oplock = new Oplock(governor))
+            {
+                for (var run = 0; run < 3; run++)
+                {
+                    Start(1_000_000);
+                    if (run == 0 && !oplock.Broken()) return false;
+                    busy &= Finish() == ("", "", "governor.log was busy and skipped.\n" + Changed);
+                    counts.Add(Count());
+                }
+            }
+            var released = Settled();
+            measured = " (pending opens after each report: " + string.Join(", ", counts) + ")";
+            Start(1_000_000);
+            return Finish() == (newer, older, "") && settled && released && busy && counts.All(count => count == 1);
+        });
+
+        Arm("A governor log pair whose two names are one file is reported once, with the note that the earlier log was left out", newer, null, () =>
+        {
+            if (!CreateHardLink(earlier, governor, IntPtr.Zero)) throw new Win32Exception();
+            Start(1_000_000);
+            return Finish() == (newer, "", Changed);
+        });
+
+        Arm("A governor log whose earlier file cannot be read is reported from the active file with the note that the earlier log was left out", newer, older, () =>
+        {
+            using var locked = new FileStream(earlier, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            locked.Lock(0, locked.Length);
+            Start(1_000_000);
+            return Finish() == (newer, "", Changed);
+        });
+
+        Arm("A governor log whose active file cannot be opened is reported with the note that the earlier log was left out", newer, older, () =>
+        {
+            using var held = new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.None);
+            Start(1_000_000);
+            return Finish() == ("", "", "governor.log could not be read.\n" + Changed);
+        });
+
+        Arm("A governor log whose active file is locked and whose governor.log.1 has never existed is reported with the note that governor.log.1 was not found", newer, null, () =>
+        {
+            using var locked = new FileStream(governor, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            locked.Lock(0, locked.Length);
+            Start(1_000_000);
+            return Finish() == ("", "", "governor.log could not be read.\ngovernor.log.1 was not found.\n");
+        });
+
+        foreach (var format in new[] { "fat32", "exfat" })
+        {
+            var message = "A governor log on a " + format + " volume, which has no 128-bit file id, that rotates while the bug report opens governor.log.1 and gets a new governor.log in the freed slot is reported with each record once, because the held file's final path follows the rename";
+            string? volume = null;
+            if (!live)
+            {
+                try
+                {
+                    if (!Environment.IsPrivilegedProcess) throw new UnauthorizedAccessException("a " + format + " volume needs an elevated session");
+                    var disk = Path.Combine(Directory.CreateDirectory(fixture).FullName, format + ".vhdx");
+                    var letter = Enumerable.Range('F', 21).Select(code => (char)code).First(code => !Directory.Exists(code + @":\"));
+                    disks.Add(disk);
+                    DiskPart(fixture, "create vdisk file=\"" + disk + "\" maximum=256 type=expandable", "select vdisk file=\"" + disk + "\"", "attach vdisk", "create partition primary", "format fs=" + format + " quick", "assign letter=" + letter);
+                    volume = letter + @":\";
+                }
+                catch (Exception error)
+                {
+                    rows.Add((false, message + " (" + error.Message + ")"));
+                    continue;
+                }
+            }
+            Arm(message, newer, older, () =>
+            {
+                string newest, before, after;
+                using (var probe = new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var oplock = new Oplock(earlier))
+                {
+                    before = FinalPath(probe.SafeFileHandle);
+                    Start(1_000_000);
+                    if (!oplock.Broken()) return false;
+                    oplock.Rename(Aside(0));
+                    File.Move(governor, earlier);
+                    GovernorLog.Write(rules, new GovernorAdoption(99, true));
+                    newest = File.ReadAllText(governor);
+                    after = FinalPath(probe.SafeFileHandle);
+                }
+                measured = " (held governor.log final path before " + before + ", after " + after + ")";
+                return Finish() == (newest, newer, "")
+                    && before.EndsWith(@"\governor.log", StringComparison.OrdinalIgnoreCase) && after.EndsWith(@"\governor.log.1", StringComparison.OrdinalIgnoreCase);
+            }, volume);
+        }
+
+        foreach (var onEarlier in new[] { false, true })
+            Arm("A governor log pair with only " + (onEarlier ? "governor.log.1" : "governor.log") + " on disk is reported whole, with no note that it changed", onEarlier ? null : older, onEarlier ? older : null, () =>
+            {
+                Start(1_000_000);
+                return Finish() == (onEarlier ? ("", older, "governor.log was not found.\n") : (older, "", "governor.log.1 was not found.\n"));
+            });
+
+        kept = live;
+        if (!live)
+            foreach (var disk in disks)
+            {
+                try { DiskPart(fixture, "select vdisk file=\"" + disk + "\"", "detach vdisk"); }
+                catch (Exception error) { rows.Add((false, "The governor rotation fixture detaches " + Path.GetFileName(disk) + " (" + error.Message + ")")); }
+            }
+        if (report?.Exception is { } late) rows.Add((false, "A governor bug report that outlived its row failed: " + late.GetBaseException().Message));
+        foreach (var (passed, message) in rows) if (!passed) Console.WriteLine("FAIL " + message);
+        if (!live) Directory.Delete(fixture, true);
+        check(!live, "The governor rotation fixture is removed only after every bug report over it ended");
+        foreach (var (passed, message) in rows) check(passed, message);
     }
 
     private static string Read(ZipArchive zip, string name)
