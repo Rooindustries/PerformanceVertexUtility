@@ -18,9 +18,10 @@ $shipped=Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
 $work=Join-Path $base 'work'
 $local=Join-Path $base 'local'
 $hostLength=$null
+$fixtureRoot=$null
 $rows=[Collections.Generic.List[object]]::new()
 New-Item -ItemType Directory -Path $OutDir -Force|Out-Null
-function Add-Row([string]$Scenario,[int]$Point,[bool]$Reached,[bool]$Right,[string]$Detail){$rows.Add(@{scenario=$Scenario;point=$Point;reached=$Reached;right=($Reached -and $Right);detail=$Detail})}
+function Add-Row([string]$Scenario,[int]$Point,[bool]$Reached,[bool]$Right,[string]$Detail,$Changes=$null){$rows.Add(@{scenario=$Scenario;point=$Point;reached=$Reached;right=($Reached -and $Right);detail=$Detail;changes=$Changes})}
 function Invoke-Host([string[]]$Arguments){
     $ErrorActionPreference='Continue'
     $output=& $hostExe @Arguments 2>&1|ForEach-Object {[string]$_}
@@ -28,26 +29,39 @@ function Invoke-Host([string[]]$Arguments){
 }
 function Get-State{$result=Invoke-Host @('state');if($result.exit -ne 0){throw 'The fixture could not read the timer state: '+$result.output};$result.output|ConvertFrom-Json}
 function Restore-Host{if($null -ne $hostLength){$stream=[IO.File]::Open($hostExe,'Open','Write');try{$stream.SetLength($hostLength)}finally{$stream.Dispose()}}}
+function Remove-FixtureTask{
+    if(-not (Test-Task)){return}
+    $service=New-Object -ComObject Schedule.Service;$service.Connect()
+    try{$arguments=try{[string]$service.GetFolder('\').GetTask($taskName).Definition.Actions.Item(1).Arguments}catch{''}}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}
+    $named=''
+    if($arguments -cmatch ' ([0-9A-F]+)$' -and $Matches[1].Length % 2 -eq 0){$hex=$Matches[1];$named=[Text.Encoding]::UTF8.GetString([byte[]]@(for($i=0;$i -lt $hex.Length;$i+=2){[Convert]::ToByte($hex.Substring($i,2),16)}))}
+    $current=$fixtureRoot -and $named -eq $fixtureRoot -and $arguments.IndexOf('"'+$shipped+'"',[StringComparison]::OrdinalIgnoreCase) -ge 0
+    $earlier=$fixtureRoot -and $arguments.EndsWith('-File "'+(Join-Path $fixtureRoot 'startup.ps1')+'"',[StringComparison]::OrdinalIgnoreCase)
+    if(-not ($current -or $earlier)){throw 'A sign-in timer task the check did not make exists; it was kept.'}
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+}
 function Reset-Timer{
     Restore-Host
     if(Test-Path -LiteralPath $hostExe){$null=Invoke-Host @('off')}
-    if(Test-Task){Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+    Remove-FixtureTask
     if(Test-Path -LiteralPath $work){foreach($item in @(Get-ChildItem -LiteralPath $local -Force)+@(Get-ChildItem -LiteralPath $work -Filter '*.hive*' -Force)){Remove-Item -LiteralPath $item.FullName -Recurse -Force}}
 }
 function Invoke-Interrupted([hashtable]$Scenario,[int]$Point){
     foreach($step in $Scenario.setup){$result=Invoke-Host ($step -split ' ');if($result.exit -ne 0){throw 'The setup step '+$step+' failed: '+$result.output}}
     if($Scenario.grow){$stream=[IO.File]::Open($hostExe,'Append');try{$stream.WriteByte(0)}finally{$stream.Dispose()}}
+    $before=Get-State
     $run=Invoke-Host @('interrupt',[string]$Point,$Scenario.verb)
-    if($run.output -notmatch 'hits=(\d+) killed=(True|False) exit=(-?\d+)'){return [pscustomobject]@{hits=-1;killed=$false;exit=$null;output=$run.output}}
-    [pscustomobject]@{hits=[int]$Matches[1];killed=($Matches[2] -eq 'True');exit=[int]$Matches[3];output=$run.output}
+    $cut=Get-State
+    if($run.output -notmatch 'hits=(\d+) killed=(True|False) exit=(-?\d+)'){return [pscustomobject]@{hits=-1;killed=$false;exit=$null;output=$run.output;before=$before;cut=$cut}}
+    [pscustomobject]@{hits=[int]$Matches[1];killed=($Matches[2] -eq 'True');exit=[int]$Matches[3];output=$run.output;before=$before;cut=$cut}
 }
 $scenarios=[ordered]@{
-    'update-refresh'=@{setup=@('on');grow=$true;verb='refresh';want='on'}
-    'earlier-quote-refresh'=@{setup=@('earlier quote');verb='refresh';want='on'}
-    'earlier-base64-refresh'=@{setup=@('earlier base64');verb='refresh';want='on'}
-    'earlier-quote-toggle-on'=@{setup=@('earlier quote');verb='on';want='on';toggle=$true}
-    'toggle-off'=@{setup=@('on');verb='off';want='off'}
-    'earlier-toggle-off'=@{setup=@('earlier base64');verb='off';want='off'}
+    'update-refresh'=@{setup=@('on');grow=$true;verb='refresh';want='on';changes=@('publish')}
+    'earlier-quote-refresh'=@{setup=@('earlier quote');verb='refresh';want='on';changes=@('publish','delete','register')}
+    'earlier-base64-refresh'=@{setup=@('earlier base64');verb='refresh';want='on';changes=@('publish','delete','register')}
+    'earlier-quote-toggle-on'=@{setup=@('earlier quote');verb='on';want='on';toggle=$true;changes=@('publish','delete','register')}
+    'toggle-off'=@{setup=@('on');verb='off';want='off';changes=@('publish','delete')}
+    'earlier-toggle-off'=@{setup=@('earlier base64');verb='off';want='off';changes=@('publish','delete')}
 }
 try{
     $security=[Security.AccessControl.DirectorySecurity]::new()
@@ -63,31 +77,46 @@ try{
     $null=icacls $install /setowner '*S-1-5-32-544' /T /C
     if($LASTEXITCODE -ne 0){throw 'icacls could not give the fixture install to the Administrators group.'}
     $hostLength=(Get-Item -LiteralPath $hostExe).Length
+    $fixtureRoot=(Get-State).root
     foreach($name in $scenarios.Keys){
         $scenario=$scenarios[$name]
         try{$dry=Invoke-Interrupted $scenario 0}catch{$dry=[pscustomobject]@{hits=-1;exit=$null;output=$_.Exception.Message}}finally{Reset-Timer}
         if($dry.hits -lt 0 -or $dry.exit -ne 0){Add-Row $name 0 $false $false ('The uninterrupted run failed: '+$dry.output);continue}
-        if(-not $dry.hits){continue}
+        if(-not $dry.hits){Add-Row $name 0 $false $false 'The uninterrupted run reached no cut point.';continue}
+        $cuts=[Collections.Generic.List[object]]::new()
         foreach($point in 1..$dry.hits){
             try{
                 $run=Invoke-Interrupted $scenario $point
+                if($run.killed){$cuts.Add([pscustomobject]@{published=(($run.cut.receipt -and $run.cut.receipt -ne $run.before.receipt) -or $run.cut.pending -gt 0);task=[bool]$run.cut.task})}
+                $want=if($run.cut.phase -eq 'created'){'on'}else{$scenario.want}
                 $recovery=@(Invoke-Host @('refresh'))
                 if($scenario.toggle -and -not (Get-State).on){$recovery+=Invoke-Host @('on')}
                 $state=Get-State
-                $detail=$run.output+' | '+(@($recovery|ForEach-Object {$_.output}) -join ' | ')+' | '+($state|ConvertTo-Json -Compress)
-                if($scenario.want -eq 'on'){
+                $detail='want '+$want+' | cut '+($run.cut|ConvertTo-Json -Compress)+' | '+$run.output+' | '+(@($recovery|ForEach-Object {$_.output}) -join ' | ')+' | '+($state|ConvertTo-Json -Compress)
+                if($want -eq 'on'){
                     $right=-not $state.error -and $state.on -and -not $state.lost -and $state.phase -eq 'created' -and $state.task -and $state.enabled -and (-not (Test-Path -LiteralPath $shipped) -or ($state.arguments.Contains('Start-RooIndustriesTimer.ps1') -and -not $state.script))
                     $off=Invoke-Host @('off');$after=Get-State
                     $right=$right -and $off.exit -eq 0 -and -not $after.task -and -not $after.phase
                     $detail+=' | off: '+$off.output+' '+($after|ConvertTo-Json -Compress)
                 }else{
-                    $right=-not $state.error -and -not $state.on -and -not $state.task
+                    $right=-not $state.error -and -not $state.on -and -not $state.lost -and -not $state.task -and -not $state.phase -and -not $state.script
                 }
+                $aged=Invoke-Host @('age')
+                $null=Get-State
+                $again=Invoke-Host @('refresh')
+                $last=Get-State
+                $right=$right -and $aged.exit -eq 0 -and $again.exit -eq 0 -and -not $last.error -and -not $last.on -and -not $last.task -and -not $last.phase
+                $detail+=' | '+$aged.output+' | '+$again.output+' '+($last|ConvertTo-Json -Compress)
                 Add-Row $name $point $run.killed $right $detail
             }catch{
                 Add-Row $name $point $false $false ('The point stopped early: '+$_.Exception.Message)
             }finally{Reset-Timer}
         }
+        $tasks=@($cuts|ForEach-Object {$_.task})
+        $gone=[array]::IndexOf($tasks,$false)
+        $changes=[ordered]@{}
+        foreach($change in $scenario.changes){$changes[$change]=switch($change){'publish'{@($cuts|Where-Object {$_.published}).Count -gt 0}'delete'{$gone -ge 0}'register'{$gone -ge 0 -and [array]::LastIndexOf($tasks,$true) -gt $gone}}}
+        Add-Row $name 0 $true (-not @($changes.Values|Where-Object {-not $_}).Count) ('Cuts landed after: '+(@($changes.Keys|ForEach-Object {$_+'='+$changes[$_]}) -join ' ')) $changes
     }
 }catch{
     Add-Row 'check' 0 $false $false ('The check stopped early: '+$_.Exception.Message)

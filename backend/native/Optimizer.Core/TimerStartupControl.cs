@@ -31,6 +31,11 @@ public static class TimerStartupControl
         return (root, name);
     }
     private static string ReceiptPath(string root) => Path.Combine(root, "startup.json");
+    private static void DeleteReceipt(string root)
+    {
+        foreach (var temporary in OperationFiles.Temporaries(ReceiptPath(root)).ToArray()) File.Delete(temporary);
+        File.Delete(ReceiptPath(root));
+    }
     private static TimerStartupReceipt? Receipt(string root, string name)
     {
         TimerStartupReceipt receipt;
@@ -298,10 +303,10 @@ public static class TimerStartupControl
             if (planned is null)
             {
                 var owned = ScriptOwned();
-                if (existing is { Phase: "creating" }) OperationFiles.Write(receiptPath, existing with { Phase = "removing" });
+                if (existing is { Phase: not "removing" }) OperationFiles.Write(receiptPath, existing with { Phase = "removing", DefinitionHash = "" });
                 Delete();
                 if (owned) File.Delete(scriptPath);
-                File.Delete(receiptPath);
+                DeleteReceipt(target.Root);
                 return;
             }
             if (found is not null && string.Equals(proof!.Script, planned.Script, StringComparison.OrdinalIgnoreCase))

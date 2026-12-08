@@ -14,6 +14,11 @@ switch (args[0])
     case "state":
         Console.WriteLine(JsonSerializer.Serialize(State()));
         return 0;
+    case "age":
+        var aged = OperationFiles.Temporaries(receiptPath).ToArray();
+        foreach (var file in aged) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-1));
+        Console.WriteLine("aged=" + aged.Length);
+        return 0;
     case "earlier":
         Earlier(args[1] == "quote");
         return 0;
@@ -49,15 +54,15 @@ object State()
     string? error = null; var on = false; var lost = false;
     try { var read = TimerStartupControl.Read(address); on = read.Value.GetBoolean(); lost = read.LostLease; }
     catch (Exception failure) { error = failure.GetType().Name + ": " + failure.Message; }
-    var phase = "";
+    var (phase, receipt) = ("", "");
     if (File.Exists(receiptPath))
-        try { phase = OperationFiles.Read<TimerStartupReceipt>(receiptPath).Phase; }
+        try { phase = OperationFiles.Read<TimerStartupReceipt>(receiptPath).Phase; receipt = OperationFiles.Hash(File.ReadAllBytes(receiptPath)); }
         catch (Exception failure) { phase = "unreadable: " + failure.Message; }
     object? task = null;
     try { task = Com(Com(Scheduler(), "GetFolder", BindingFlags.InvokeMethod, @"\"), "GetTask", BindingFlags.InvokeMethod, name); }
     catch (Exception failure) when (failure is FileNotFoundException or COMException) { }
     var arguments = task is null ? "" : (string)Com(Com(Com(Com(task, "Definition"), "Actions"), "Item", BindingFlags.GetProperty, 1), "Arguments");
-    return new { error, on, lost, phase, root, name, task = task is not null, enabled = task is not null && (bool)Com(task, "Enabled"), arguments, script = File.Exists(scriptPath) };
+    return new { error, on, lost, phase, receipt, pending = OperationFiles.Temporaries(receiptPath).Count(), root, name, task = task is not null, enabled = task is not null && (bool)Com(task, "Enabled"), arguments, script = File.Exists(scriptPath) };
 }
 
 void Earlier(bool quote)
