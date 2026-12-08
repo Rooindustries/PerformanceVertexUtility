@@ -45,9 +45,10 @@ function Get-Name([string]$Id){
     $element=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))
     if($element){$element.Current.Name}
 }
+function Get-AppLog([int]$Tail=15){' || app log: '+(@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail $Tail}) -join ' | ')}
 function Get-Screen{
     if(-not $script:app){return 'No app was started.'}
-    $log=' || app log: '+(@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail 15}) -join ' | ')
+    $log=Get-AppLog
     if($script:app.HasExited){
         $copies=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.OptimizationSuite.App.exe'"|ForEach-Object {[string]$_.ProcessId+' '+$_.CommandLine})
         return 'The app exited with code '+$script:app.ExitCode+'. Other copies: '+($copies -join ' | ')+$log
@@ -136,7 +137,7 @@ function Test-SavedSettingsOff([switch]$WithSession){
         } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || detail: '+$script:detail}
         Close-App
         $seen='Status: '+$script:status+' || detail: '+$script:detail
-        if($script:status -cne 'Couldn''t turn off the saved settings.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
+        if($script:status -cne 'Couldn''t turn off the saved settings.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen+(Get-AppLog 40))}
         $after=Get-Contents $folders
         if(Compare-Object $before $after -CaseSensitive){throw ('The saved settings or the session changed: '+($after -join ' | '))}
         if($worker -and $worker.HasExited){throw 'The planted session host ended.'}
