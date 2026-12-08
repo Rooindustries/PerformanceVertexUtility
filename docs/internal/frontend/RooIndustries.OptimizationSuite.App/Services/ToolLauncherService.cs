@@ -155,7 +155,7 @@ public sealed class ToolLauncherService
                 entry.ExtractToFile(destination);
             }
             File.WriteAllText(Path.Combine(staging, ".complete"), tool.ArchivePath);
-            try { Directory.Move(staging, directory); }
+            try { RooIndustries.Optimizer.OperationFiles.WhileDenied(() => Directory.Move(staging, directory)); }
             catch (IOException) when (File.Exists(target) && File.Exists(Path.Combine(directory, ".complete"))) { }
         }
         finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
