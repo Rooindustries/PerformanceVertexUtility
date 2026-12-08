@@ -106,12 +106,12 @@ function Get-RooIndustriesStutterMemorySnapshot {
 function Get-RooIndustriesStutterShaderCacheItems {
     param([string]$ShaderCacheRoot)
     $items = New-Object System.Collections.Generic.List[object]
-    if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot) -or -not (Test-Path -LiteralPath $ShaderCacheRoot)) {
+    if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) {
         return @($items.ToArray())
     }
     $root = [System.IO.Path]::GetFullPath($ShaderCacheRoot)
-    try { $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue) }
-    catch [System.UnauthorizedAccessException], [System.ComponentModel.Win32Exception] { $files = @() }
+    try { $files = if (Test-Path -LiteralPath $ShaderCacheRoot) { @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue) } else { @() } }
+    catch [System.UnauthorizedAccessException] { $files = @() }
     foreach ($file in $files) {
         $relative = $file.FullName.Substring($root.Length).TrimStart('\','/')
         $family = if ($relative -match 'nvidia') { 'nvidia' } elseif ($relative -match 'directx|dxcache|d3d') { 'directx' } elseif ($relative -match 'amd') { 'amd' } elseif ($relative -match 'intel') { 'intel' } elseif ($relative -match 'steam') { 'steam' } else { 'unknown' }
