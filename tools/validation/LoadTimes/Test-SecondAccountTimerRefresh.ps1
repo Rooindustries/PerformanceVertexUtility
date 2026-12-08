@@ -23,7 +23,7 @@ $FailureModes = @(
     'The secondary token is filtered or desktop/UIA access fails: record FAIL; never substitute the main account or claim the dashboard loaded.',
     'The earlier release refuses the timer preview/apply: retain request, response, exit and owned identities; stop the scenario and clean the secondary account.',
     'An interactive-token task cannot run without a signed-in secondary account: retain LogonType and trigger SID; use the specified credentialed startup script launch.',
-    'An installer has the wrong hash, installs a version out of earlier < current < fixed order, fails, or rewrites the secondary script: retain stage-specific runner evidence and fail the exact stale-script assertion.',
+    'An installer has the wrong hash, installs a version out of earlier < current < fixed order, fails, or its main-account upgrade rewrites the secondary script: retain stage-specific runner evidence and fail the exact script assertion.',
     'The app fails to refresh, its log rotates, or a second launch changes the task/receipt: retain both log generations, script bytes and native task fingerprints and fail.',
     'The startup hash checks fail or the helper/session identity disagrees: retain the script, session, launch receipt and native process identity; stop only proven owned processes.',
     'Uninstall retains the secondary task or omits its removal log: record FAIL before fixture cleanup, keeping the native uninstall evidence.',
@@ -711,16 +711,17 @@ public static class SecondAccountNative {
     Require ($earlierVersion.number -lt $currentVersion.number) 'the current release installs a later version than the earlier release' ('earlier=' + $earlierVersion.text + ' current=' + $currentVersion.text)
     $currentBefore = Timer-Evidence 'current-before-app'
     Require ($currentBefore.scriptSha256 -ceq $old.scriptSha256 -and -not $currentBefore.shipped) 'current-release main-account upgrade leaves B script old and stale' ('old=' + $old.scriptSha256 + ' arguments=' + $currentBefore.arguments)
-    Launch-App 'current-B-app' | Out-Null
+    $currentLog = @(Launch-App 'current-B-app')
     $currentAfter = Timer-Evidence 'current-after-app'
-    Require ($currentAfter.scriptSha256 -ceq $old.scriptSha256) 'RC-F2 reproduced: the current-release B app leaves the old script after dashboard plus 60 seconds' $currentAfter.scriptSha256
+    Require (@($currentLog | Where-Object { $_ -match ('\[timer\] Sign-in start: refreshed: timer startup ' + [regex]::Escape($script:TimerTaskName) + '$') }).Count -ge 1) 'current-release B app.log confirms its exact sign-in startup refresh' 'current-B-app-new-log-lines.json'
+    Require (-not $currentAfter.shipped -and $currentAfter.scriptSha256 -and $currentAfter.scriptSha256 -cne $old.scriptSha256) 'current-release B app rewrites its per-account startup script and the task still does not run the shipped script' ('old=' + $old.scriptSha256 + ' current=' + $currentAfter.scriptSha256 + ' arguments=' + $currentAfter.arguments)
 
     $script:CurrentStage = 'fixed-B-refresh'
     Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller} | Out-Null
     $fixedVersion = Installed-Version 'fixed-build'
     Require ($currentVersion.number -lt $fixedVersion.number) 'the fixed build installs a later version than the current release' ('current=' + $currentVersion.text + ' fixed=' + $fixedVersion.text)
     $fixedBefore = Timer-Evidence 'fixed-before-app'
-    Require ($fixedBefore.scriptSha256 -ceq $old.scriptSha256) 'fixed main-account upgrade still leaves B script old before B app' $fixedBefore.scriptSha256
+    Require ($fixedBefore.scriptSha256 -ceq $currentAfter.scriptSha256 -and -not $fixedBefore.shipped) 'fixed main-account upgrade leaves the B script the current-release app wrote before B app' ('current=' + $currentAfter.scriptSha256 + ' fixed=' + $fixedBefore.scriptSha256)
     if (-not $UninstallBeforeSecondUser) {
         $refreshLog = @(Launch-App 'fixed-B-app-first')
         $fixedAfter = Timer-Evidence 'fixed-after-first-app'
