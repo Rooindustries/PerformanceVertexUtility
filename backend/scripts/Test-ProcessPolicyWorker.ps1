@@ -64,7 +64,7 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
         gpuOnTime=($inFirst -and (@($first.applied) -contains 'gpuPriority' -or $gpuNext))
         processorSeconds=[double]$finish.processorSeconds}
 }
-function Stop-Fixture($Process){foreach($problem in @(Stop-RooIndustriesProcess $Process)){throw $problem}}
+function Stop-Fixture($Process){foreach($problem in @(Stop-RooIndustriesTestProcess $Process)){throw $problem}}
 function Start-Limited([string]$Script){return (Start-RooIndustriesLimited $root $Script $limitedLaunches)}
 function Start-Probe([string]$Name='RooIndustriesGovernorProbe.exe') {
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory $Name),'3600')

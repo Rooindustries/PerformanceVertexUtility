@@ -32,7 +32,7 @@ function Close-App{
     if(-not $open -or $open.HasExited){return}
     $open.CloseMainWindow()|Out-Null
     if($open.WaitForExit(20000)){return}
-    $problem=Stop-RooIndustriesProcess $open
+    $problem=Stop-RooIndustriesTestProcess $open
     if($problem){throw $problem}
 }
 function Open-App([string]$Nav){
@@ -142,7 +142,7 @@ function Test-SavedSettingsOff([switch]$WithSession){
         if($worker -and $worker.HasExited){throw 'The planted session host ended.'}
     } finally {
         try{Close-App}finally{
-            try{if($problem=Stop-RooIndustriesProcess $worker){throw $problem}}
+            try{if($problem=Stop-RooIndustriesTestProcess $worker){throw $problem}}
             finally{foreach($folder in $folders){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}}
         }
     }
