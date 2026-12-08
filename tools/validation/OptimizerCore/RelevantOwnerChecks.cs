@@ -399,7 +399,7 @@ static class RelevantOwnerChecks
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
             CleanupBatchJournal applied;
             var failed = false;
-            OperationFiles.Writing = failAt is null ? null : (_, bytes) =>
+            if (failAt is not null) OperationFiles.Writing = (_, bytes) =>
             {
                 if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null) return;
                 var states = saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray();
