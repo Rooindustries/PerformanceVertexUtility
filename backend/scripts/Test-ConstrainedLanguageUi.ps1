@@ -47,15 +47,15 @@ function Get-Name([string]$Id){
 }
 function Get-Screen{
     if(-not $script:app){return 'No app was started.'}
+    $log=' || app log: '+(@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail 15}) -join ' | ')
     if($script:app.HasExited){
         $copies=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.OptimizationSuite.App.exe'"|ForEach-Object {[string]$_.ProcessId+' '+$_.CommandLine})
-        $log=@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail 8})
-        return 'The app exited with code '+$script:app.ExitCode+'. Other copies: '+($copies -join ' | ')+' || app log: '+($log -join ' | ')
+        return 'The app exited with code '+$script:app.ExitCode+'. Other copies: '+($copies -join ' | ')+$log
     }
     $window=Get-Window
-    if(-not $window){return 'The app is running with no window.'}
+    if(-not $window){return 'The app is running with no window.'+$log}
     $ids=@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.AutomationId}|Where-Object {$_}|Sort-Object -Unique)
-    'The app is running. Window: '+$window.Current.Name+' || ids: '+($ids -join ' ')+' || texts: '+(@(Get-Texts|Select-Object -First 60) -join ' | ')
+    'The app is running. Window: '+$window.Current.Name+' || ids: '+($ids -join ' ')+' || texts: '+(@(Get-Texts|Select-Object -First 60) -join ' | ')+$log
 }
 function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
     $deadline=[DateTime]::UtcNow.AddSeconds(240)
