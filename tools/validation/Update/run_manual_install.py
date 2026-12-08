@@ -39,14 +39,21 @@ def install(host, machine, legacy_receipt, fields, out_dir,
         if isinstance(f, subprocess.CalledProcessError):
             (out_dir / 'install.log').write_text((f.stdout or '') + (f.stderr or ''))
 
+    uncopied = False
+
     def collect(f):
+        nonlocal uncopied
+        uncopied = True
         scope = '. ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Harness.Common.ps1') + ';Open-HarnessRun ' + ' '.join(windows.ps_literal(receipt[key]) for key in ('runRoot', 'frameId', 'manifestSha256')) + ' ' + windows.ps_literal(receipt['frameId']) + ';'
         destination = receipt['runRoot'] + '\\evidence-' + uuid.uuid4().hex + '.zip'
         script = scope + '$root=' + windows.ps_literal(receipt['runRoot']) + ';New-HarnessArchive $root ' + windows.ps_literal(destination) + " {param($item,$relative) $relative -notlike 'source\\*' -and [IO.Path]::GetExtension($item.FullName) -in '.json','.png','.log'}|Out-Null"
         windows.invoke(host, machine, script, timeout=windows.EVIDENCE_TIMEOUT)
         windows.run_transport(host, 'scp', [host + ':' + destination.replace('\\', '/'), str(out_dir / 'evidence.zip')], timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+        uncopied = False
 
     def clear(f):
+        if uncopied:
+            raise RuntimeError(f'The evidence was not copied, so the Windows frame {receipt["runRoot"]} was kept with it. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
         script = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(machine)
         closed = windows.invoke(host, machine, script, timeout=windows.CLEANUP_TIMEOUT)
         (out_dir / 'cleanup.json').write_text(closed.stdout)

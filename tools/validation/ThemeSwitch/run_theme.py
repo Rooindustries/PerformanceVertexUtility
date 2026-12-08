@@ -94,19 +94,28 @@ def main():
     except BaseException as error:
         failure = error
 
+    uncopied = False
+
     def read(f):
-        nonlocal completion, receipt
+        nonlocal completion, receipt, uncopied
         if output is not None:
+            uncopied = True
             completion = windows.completion(output)
             receipt = windows.read_result(args.host, args.expected_machine, frame, 'receipt.json', completion['nonce'])
             result.update(receipt=receipt, harnessPassed=completion['passed'])
+            uncopied = False
 
     def gather(f):
+        nonlocal uncopied
         if receipt or completion:
+            uncopied = True
             collect(args, frame, receipt['evidence'] if receipt else frame['runRoot'] + '\\theme\\theme-' + completion['nonce'], out)
+            uncopied = False
 
     def close(f):
         try:
+            if uncopied:
+                raise RuntimeError(f'The evidence was not copied, so the Windows frame {frame["runRoot"]} was kept with it. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
             clear(args, frame, out)
         except BaseException:
             result['retainedFrame'] = frame['runRoot']

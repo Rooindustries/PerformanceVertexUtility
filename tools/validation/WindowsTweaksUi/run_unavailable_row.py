@@ -98,14 +98,19 @@ def main():
     def marker():
         return next((line.split(' ', 2) for line in (output or '').splitlines() if line.startswith('ROO_INDUSTRIES_ROW_CAPTURE ')), None)
 
+    uncopied = False
+
     def download(f):
+        nonlocal uncopied
         found = marker()
         try:
             folder = found[2] if found else receipt['runRoot'] + '\\capture\\unavailable-row-' + args.label + '-' + windows.completion(output or '')['nonce']
         except ValueError:
             return
+        uncopied = True
         windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + folder.replace('\\', '/'), str(args.out_dir / 'evidence')],
                               timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+        uncopied = False
 
     def conclude(f):
         if f is None:
@@ -116,6 +121,8 @@ def main():
             encode(capture, args.out_dir / 'evidence' / 'frames', args.out_dir / (args.label + '.mp4'))
 
     def clear(f):
+        if uncopied:
+            raise RuntimeError(f'The evidence was not copied, so the Windows frame {receipt["runRoot"]} was kept with it. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
         command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
         try:
             closed = windows.invoke(args.host, args.expected_machine, command, timeout=windows.CLEANUP_TIMEOUT).stdout
