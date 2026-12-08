@@ -118,6 +118,7 @@ static class BulkRemovalChecks
             Entries = [new() { OperationId = "operation-0", Status = first, Error = error }, new() { OperationId = "operation-1", Status = second }],
         });
         var denied = System.Runtime.InteropServices.Marshal.GetExceptionForHR(unchecked((int)0x80070005))!.Message;
+        var recheck = FileCleanupEngine.RecheckFailed + @"C:\Fixture\Roo Industries Batch 0\settings.txt: " + new System.ComponentModel.Win32Exception(32).Message;
         var applies = 0;
         var restores = 0;
         string? restoredPath = null;
@@ -127,7 +128,7 @@ static class BulkRemovalChecks
             App.Operations.ApplyCleanupBatch = batch =>
             {
                 applies++;
-                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", FileCleanupEngine.ChangedAfterReview + (applies < 3 ? kept : folder) + Environment.NewLine + denied, "pending")];
+                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", (applies switch { < 3 => FileCleanupEngine.ChangedAfterReview + kept, 3 => FileCleanupEngine.ChangedAfterReview + folder, _ => recheck }) + Environment.NewLine + denied, "pending")];
                 return Task.FromResult(App.Operations.CleanupHistory[0].State);
             };
             App.Operations.RestoreCleanupBatch = path =>
@@ -158,6 +159,11 @@ static class BulkRemovalChecks
             check(applies == 3 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + folder + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted.\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
                 && model.CanRestoreFiles && model.CanApplyFiles && Shown(model) is null,
                 "Resuming after a reviewed folder gains a new file names that folder as kept and offers Restore this cleanup: " + model.FileSummary);
+
+            await model.ApplyFilesCommand.ExecuteAsync(null);
+            check(applies == 4 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + recheck + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+                && model.CleanupApplyLabel == "Resume cleanup" && model.CanApplyFiles && model.CanRestoreFiles,
+                "Resuming when a reviewed file can't be checked again names that file and why it stays, with Resume cleanup and Restore this cleanup offered: " + model.FileSummary);
 
             await model.RestoreFilesCommand.ExecuteAsync(null);
             check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\n" + undoStopped + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
