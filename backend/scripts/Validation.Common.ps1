@@ -216,9 +216,8 @@ function New-RooIndustriesWalledLink([string]$Wall, [string]$Target) {
     $denied = $LASTEXITCODE
     icacls.exe $Wall /deny '*S-1-5-32-544:(RD)' | Out-Null
     if ($denied -ne 0 -or $LASTEXITCODE -ne 0) { throw ('The fixture link could not be hidden from administrators: ' + $link) }
-    try { [void][IO.File]::GetAttributes($link); $hidden = $false } catch { $hidden = $true }
-    if (-not $hidden) { throw ('The fixture link can still be read by administrators: ' + $link) }
-    return $link
+    try { [void][IO.File]::GetAttributes($link) } catch { return $link }
+    throw ('The fixture link can still be read by administrators: ' + $link)
 }
 
 function Remove-RooIndustriesFixtureLinks([string]$Root) {
