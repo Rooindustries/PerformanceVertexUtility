@@ -50,6 +50,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
         ManyApps(check, 3, failAt: "changed");
+        ManyApps(check, 3, failAt: "replaced");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -408,7 +409,7 @@ static class RelevantOwnerChecks
             {
                 if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null) return;
                 var states = saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray();
-                if (failAt == "backup" ? (string?)saved["status"] == "preparing" && states.Contains("backedUp") : states.Contains("deleted") && states.Contains("deleteIntent"))
+                if (failAt == "backup" ? (string?)saved["status"] == "preparing" && states.Contains("backedUp") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted")))
                 {
                     failed = true;
                     throw new UnauthorizedAccessException("Access is denied.");
@@ -430,6 +431,12 @@ static class RelevantOwnerChecks
             var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             var changed = failed && failAt == "changed" ? Directory.GetFiles(Path.Combine(apps, "Roo Industries Batch 0")).Single() : null;
             if (changed is not null) File.AppendAllText(changed, " changed");
+            var replaced = failed && failAt == "replaced" ? Directory.GetFiles(Path.Combine(apps, "Roo Industries Batch 0")).Single() : null;
+            if (replaced is not null)
+            {
+                File.Delete(replaced);
+                File.WriteAllText(replaced, "new data");
+            }
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var again = changed is null ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
@@ -469,6 +476,19 @@ static class RelevantOwnerChecks
                     again?.Status == "needsReconciliation" && again.Entries[0].Error == reason && keptChanged && folders == count && restored.Status == "restored" && back && whole,
                     "R-changed: a batch resumed after a failed save keeps a file that changed in between, stops naming it, stops the same way when resumed again, and Undo puts everything back with that file as changed: failed " +
                     failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", kept " + keptChanged + ", folders " + folders + ", undo " + restored.Status + ", restored whole " + whole + ", reason " + reason);
+                return;
+            }
+            if (failAt == "replaced")
+            {
+                var stored = replaced is null ? null : Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
+                    .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => string.Equals(entry.Original.Path, replaced, StringComparison.OrdinalIgnoreCase));
+                var backup = stored?.BackupHash is not null && File.Exists(stored.BackupPath) && OperationFiles.HashFile(stored.BackupPath) == stored.BackupHash;
+                var kept = replaced is not null && File.ReadAllText(replaced) == "new data";
+                var undo = restored.Entries[0].Error ?? "";
+                check(failed && resumed.Status == "needsReconciliation" && replaced is not null && (resumed.Entries[0].Error ?? "").Contains(replaced) &&
+                    restored.Status == "needsReconciliation" && undo.Contains(replaced + " was kept") && backup && kept,
+                    "R-replaced: a batch stopped after saving a delete intent, whose file is then replaced by new data, stays stopped when resumed, and Undo keeps the new file and the backup and says so: failed " +
+                    failed + ", resumed " + resumed.Status + ", undo " + restored.Status + ", backup kept " + backup + ", new file kept " + kept + ", undo reason " + undo);
                 return;
             }
             if (failAt is not null)

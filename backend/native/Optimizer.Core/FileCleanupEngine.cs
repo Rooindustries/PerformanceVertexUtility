@@ -132,7 +132,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         var current = existing.Capture();
                         var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored && entry.RestoredIdentity == current.Identity;
                         var compared = unfinishedDirectory ? current with { LastWriteTime = entry.Original.LastWriteTime } : current;
-                        if (!entry.Original.SameRestorableData(compared)) throw new InvalidDataException("New or changed data occupies the restore destination.");
+                        if (!entry.Original.SameRestorableData(compared)) throw new InvalidDataException("New or changed data at " + entry.Original.Path + " was kept, and its backup stays for recovery.");
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
                         {
                             entry.RestoredIdentity = current.Identity;
@@ -194,10 +194,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
             catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { entry.Status = "deleted"; continue; }
             held.Add(entry.Original.Path, source);
-            entry.Status = "backedUp";
             var current = source.Capture();
-            if (entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
-                (entry.Original.Directory ? current.Identity != entry.Original.Identity : !entry.Original.SameObjectAndContent(current)))
+            entry.Status = current.Identity == entry.Original.Identity ? "backedUp" : "deleteIntent";
+            if (entry.Status == "deleteIntent" || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
+                !entry.Original.Directory && !entry.Original.SameRestorableData(current))
                 throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
         }
     }
