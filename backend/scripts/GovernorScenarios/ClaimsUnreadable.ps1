@@ -540,5 +540,5 @@ Write-RooIndustriesGovernorOwnershipLog 'Skipped damaged saved rules while check
     Assert ($read -and @($read.records).Count -eq 2402 -and $read.leftOut -eq 0) 'The test log reader reads both governor logs while a writer holds the active log'
     $locked=[IO.FileStream]::new($log,'Open','Read','None')
     try {$read=try {Core 'governor-log-read' @{} $script:claimsRules} catch {$null}} finally {$locked.Dispose()}
-    Assert ($read -and -not $read.whole -and $read.note -ceq 'governor.log.1: the earlier log changed or was busy during collection; older part left out.' -and @($read.records).Count -eq 0) 'The test log reader still answers, with the note that the earlier log was left out, when the active log cannot be opened'
+    Assert ($read -and -not $read.whole -and $read.note -ceq "governor.log could not be read.`ngovernor.log.1: the earlier log changed or was busy during collection; older part left out.`n" -and @($read.records).Count -eq 0) 'The test log reader still answers, with the note that the earlier log was left out, when the active log cannot be opened'
 }

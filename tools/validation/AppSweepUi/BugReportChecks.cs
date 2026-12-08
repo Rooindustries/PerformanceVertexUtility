@@ -1528,7 +1528,7 @@ static class BugReportChecks
             {
                 using var zip = ZipFile.OpenRead(service.CreateAttachment([], "{}").FilePath);
                 check(zip.GetEntry("governor/governor.log") is null && zip.GetEntry("governor/governor.log.1") is null
-                    && Entry(zip, "governor/notes.txt") == "governor.log could not be read.\ngovernor.log.1 was not found.\n",
+                    && Entry(zip, "governor/notes.txt") == "governor.log could not be read.\ngovernor.log.1: the earlier log changed or was busy during collection; older part left out.\n",
                     "A locked governor log and a missing rotated log are noted in fixed words and the report is still made");
             }
             const long Budget = 7_000_000;
@@ -1637,7 +1637,7 @@ static class BugReportChecks
         string Lines(int first) => string.Concat(Enumerable.Range(first, 3).Select(record => GovernorLog.Line(new GovernorAdoption(record, false), stamp) + "\r\n"));
         var older = Lines(1);
         var newer = Lines(4);
-        const string Changed = GovernorLog.EarlierChanged + "\n";
+        const string Changed = "governor.log.1: the earlier log changed or was busy during collection; older part left out.\n";
         string rules = "", governor = "", earlier = "";
         string Aside(int index) => Path.Combine(rules, "logs", "governor.log.replaced" + index);
         BugReportService? service = null;
@@ -1675,6 +1675,11 @@ static class BugReportChecks
         var arm = 0;
         void Arm(string message, string? active, string? previous, Func<bool> body)
         {
+            if (live)
+            {
+                rows.Add((false, message + " (not run: an earlier bug report is still running)"));
+                return;
+            }
             string? failure = null;
             var passed = false;
             try
@@ -1696,8 +1701,11 @@ static class BugReportChecks
                     live = true;
                     failure ??= "its bug report did not end, so the fixture is kept";
                 }
-                else if (report?.Exception is { } faulted) failure ??= faulted.GetBaseException().Message;
-                report = null;
+                else
+                {
+                    if (report?.Exception is { } faulted) failure ??= faulted.GetBaseException().Message;
+                    report = null;
+                }
             }
             rows.Add((passed && failure is null, message + (failure is null ? "" : " (" + failure + ")")));
         }
@@ -1783,7 +1791,7 @@ static class BugReportChecks
                     Start(1_000_000);
                     ended = oplock.Broken() && Ended(10);
                 }
-                return ended && Finish() == (onEarlier ? (newer, "", Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
+                return ended && Finish() == (onEarlier ? (newer, "", "governor.log.1 was busy and skipped.\n" + Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
             });
 
         Arm("A governor log pair whose two names are one file is reported once, with the note that the earlier log was left out", newer, null, () =>
@@ -1816,6 +1824,7 @@ static class BugReportChecks
             });
 
         kept = live;
+        if (report?.Exception is { } late) rows.Add((false, "A governor bug report that outlived its row failed: " + late.GetBaseException().Message));
         foreach (var (passed, message) in rows) if (!passed) Console.WriteLine("FAIL " + message);
         if (!live) Directory.Delete(fixture, true);
         check(!live, "The governor rotation fixture is removed only after every bug report over it ended");
