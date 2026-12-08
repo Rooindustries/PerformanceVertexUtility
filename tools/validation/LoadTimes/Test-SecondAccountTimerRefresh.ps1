@@ -306,9 +306,11 @@ public static class SecondAccountNative {
         [IO.File]::WriteAllText(($stem + '.request.json'), ($request | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
         $body = '$ErrorActionPreference = ''Stop''; . ' + (Literal (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')) + [char]10 +
             '$start = [Diagnostics.ProcessStartInfo]::new(); $start.FileName = ' + (Literal $hostExe) +
-            '; $start.Arguments = ' + (Literal ($Action + ' "' + $stem + '.request.json"')) +
-            '; $start.UseShellExecute = $false; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.CreateNoWindow = $true' + [char]10 +
+            '; $start.Arguments = ' + (Literal ($Action + ' -')) + '; $start.WorkingDirectory = ' + (Literal $install) +
+            '; $start.UseShellExecute = $false; $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.CreateNoWindow = $true' + [char]10 +
+            'foreach ($name in @($start.EnvironmentVariables.Keys)) { if ($name -match ''^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'') { $start.EnvironmentVariables.Remove($name) } }' + [char]10 +
             '$process = [Diagnostics.Process]::Start($start); $owned = New-OwnedProcess $process; if (-not $owned) { throw ''Old Host exited before its identity was retained'' }; $owned.Identity | ConvertTo-Json | Set-Content -LiteralPath ' + (Literal ($stem + '.host-process.json')) + ' -Encoding UTF8' + [char]10 +
+            '$request = [IO.File]::ReadAllBytes(' + (Literal ($stem + '.request.json')) + '); try { $process.StandardInput.BaseStream.Write($request, 0, $request.Length); $process.StandardInput.Close() } catch [IO.IOException] { }' + [char]10 +
             '$out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); if (-not $process.WaitForExit(180000)) { Stop-OwnedProcess $owned; throw ''Old Host timed out'' }; $out.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.out')) + ' -Encoding UTF8; $err.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.err')) + ' -Encoding UTF8; $process.ExitCode | Set-Content -LiteralPath ' + (Literal ($stem + '.exit')) + '; exit $process.ExitCode'
         [IO.File]::WriteAllText(($stem + '.ps1'), $body, [Text.UTF8Encoding]::new($true))
         $child = Start-Secondary ('old-' + $Action) $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ($stem + '.ps1'))
