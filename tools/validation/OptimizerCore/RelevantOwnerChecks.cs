@@ -59,6 +59,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "final");
         ManyApps(check, 3, failAt: "held");
         ManyApps(check, 3, failAt: "pending");
+        ManyApps(check, 3, failAt: "undo");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -422,7 +423,7 @@ static class RelevantOwnerChecks
             var refusals = failAt == "pending" ? 2 : 1;
             var holder = failAt == "pending" ? CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
 #if GOVERNOR_TEST_HOOKS
-            if (failAt is not null) OperationFiles.Writing = (_, bytes) =>
+            if (failAt is not (null or "undo")) OperationFiles.Writing = (_, bytes) =>
             {
                 if (refusals == 0 || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
                 var status = (string?)saved["status"];
@@ -492,7 +493,23 @@ static class RelevantOwnerChecks
                 gone = Directory.GetDirectories(apps).Length == 0;
                 mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             }
-            var restored = batch.Restore(journal);
+#if GOVERNOR_TEST_HOOKS
+            if (failAt == "undo") OperationFiles.Writing = (_, bytes) =>
+            {
+                if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null ||
+                    saved["entries"]!.AsArray().Any(entry => (string?)entry!["status"] != "restored")) return;
+                failed = true;
+                throw new UnauthorizedAccessException("Access is denied.");
+            };
+#endif
+            CleanupBatchJournal restored;
+            try { restored = batch.Restore(journal); }
+            finally
+            {
+#if GOVERNOR_TEST_HOOKS
+                OperationFiles.Writing = null;
+#endif
+            }
             var back = Directory.GetDirectories(apps).Length == count;
             var first = applied.Entries.FirstOrDefault(entry => entry.Status != "applied");
             if (lockFirst)
@@ -584,6 +601,17 @@ static class RelevantOwnerChecks
                     "R-" + failAt + ": a batch " + (failAt == "held" ? "stopped after its first delete and resumed" : "whose last delete was never recorded, resumed") +
                     " while another program holds its folder open, finishes, the folder is gone once that program lets go, and Undo puts everything back: failed " +
                     failed + ", held " + held + ", resumed " + resumed.Status + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
+                return;
+            }
+            if (failAt == "undo")
+            {
+                var lines = restored.Entries.SelectMany(entry => (entry.Error ?? "").Split(Environment.NewLine)).ToArray();
+                var retried = batch.Restore(journal);
+                var whole = Directory.GetDirectories(apps).Length == count;
+                check(failed && resumed.Status == "applied" && restored.Status == "needsReconciliation" && lines.Contains("Access is denied.") && !lines.Any(line => line.EndsWith(": Access is denied.")) &&
+                    retried.Status == "restored" && whole,
+                    "R-undo: Undo whose file journal save fails once stops on the save without naming a reviewed file, and Undo again puts everything back: failed " + failed +
+                    ", undo " + restored.Status + ", again " + retried.Status + ", folders back " + whole + ", reasons " + string.Join(" / ", lines.Where(line => line.Length != 0)));
                 return;
             }
             if (failAt == "acl")

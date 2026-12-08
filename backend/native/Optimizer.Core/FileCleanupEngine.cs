@@ -131,6 +131,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (journal.Entries.All(entry => entry.Status is "pending" or "backedUp")) return journal;
         var conflicts = false;
         var createdDirectories = new Dictionary<string, FileIdentity>(StringComparer.OrdinalIgnoreCase);
+        var saving = false;
+        void Commit() { saving = true; Save(journalPath, journal); saving = false; }
         foreach (var entry in journal.Entries.Where(entry => entry.Status is "deleted" or "deleteIntent" or "restoreIntent" or "restored").OrderBy(entry => Depth(entry.Original.Path)))
         {
             try
@@ -155,11 +157,11 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     }
                     entry.Status = "restored";
                     entry.Error = null;
-                    Save(journalPath, journal);
+                    Commit();
                     continue;
                 }
                 entry.Status = "restoreIntent";
-                Save(journalPath, journal);
+                Commit();
                 if (entry.Original.Directory)
                 {
                     using var restored = FileLease.Create(entry.Original.Path, true);
@@ -169,14 +171,14 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     createdDirectories.Add(entry.Original.Path, snapshot.Identity);
                     entry.RestoredIdentity = snapshot.Identity;
                     entry.DirectoryMetadataRestored = false;
-                    Save(journalPath, journal);
+                    Commit();
                 }
-                else RestoreFile(entry, journalPath, journal);
+                else RestoreFile(entry, Commit);
                 entry.Status = "restored";
                 entry.Error = null;
-                Save(journalPath, journal);
+                Commit();
             }
-            catch (Exception error) { entry.Error = Named(entry, error); conflicts = true; Save(journalPath, journal); }
+            catch (Exception error) { entry.Error = saving ? error.Message : Named(entry, error); saving = false; conflicts = true; Save(journalPath, journal); }
         }
         foreach (var entry in journal.Entries.Where(entry => createdDirectories.ContainsKey(entry.Original.Path)).OrderByDescending(entry => Depth(entry.Original.Path)))
         {
@@ -265,10 +267,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         }
     }
 
-    private static void RestoreFile(FileBackupEntry entry, string journalPath, FileCleanupJournal journal)
+    private static void RestoreFile(FileBackupEntry entry, Action commit)
     {
         entry.RestoreStagingPath ??= Path.Combine(Path.GetDirectoryName(entry.Original.Path)!, ".roo-industries-restore-" + Guid.NewGuid().ToString("N"));
-        Save(journalPath, journal);
+        commit();
         FileLease? staging = null;
         var created = false;
         var renamed = false;
