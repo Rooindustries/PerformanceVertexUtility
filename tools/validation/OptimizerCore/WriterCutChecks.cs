@@ -178,6 +178,34 @@ static class WriterCutChecks
             check(saved, $"{label}: {name} saves its record when given a bare file name");
         if (marked is not null)
             check(marked == "new", $"{label}: setup fallback saves its record in a folder named with &, %, ^ and )");
+        if (label == "NTFS") Mapped(check, shell, governor, method, directory);
+    }
+
+    private static void Mapped(Action<bool, string> check, string shell, string governor, string method, string directory)
+    {
+        var path = Path.Combine(directory, "governor-mapped", "state.json");
+        var start = Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
+            "$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))");
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        using var writer = Process.Start(start) ?? throw new InvalidOperationException("The governor writer did not start.");
+        string? outcome;
+        try
+        {
+            outcome = writer.StandardOutput.ReadLine();
+            if (outcome?.StartsWith("ready ") == true)
+                using (ReplaceRaceChecks.Map(path, 300))
+                {
+                    writer.StandardInput.WriteLine();
+                    outcome = writer.StandardOutput.ReadLine();
+                }
+            if (outcome != "done") outcome += " " + writer.StandardError.ReadToEnd();
+        }
+        finally
+        {
+            writer.StandardInput.Close();
+            if (!writer.WaitForExit(10000)) writer.Kill();
+        }
+        check(outcome == "done" && Outcome(path) == "new", $"NTFS: a governor writer waits while another process maps the file it replaces and lands once the mapping closes: {outcome}");
     }
 
     private static void Seed(string path, string text)

@@ -52,7 +52,7 @@ static class ReplaceRaceChecks
         }
     }
 
-    private sealed class Holder(Process process) : IDisposable
+    internal sealed class Holder(Process process) : IDisposable
     {
         public void Dispose()
         {
@@ -61,7 +61,7 @@ static class ReplaceRaceChecks
         }
     }
 
-    private static Holder Map(string path, int milliseconds)
+    internal static Holder Map(string path, int milliseconds)
     {
         var script = "$s=[IO.File]::Open(" + RooIndustriesPowerShellText.Literal(path) + ",'Open','Read','ReadWrite, Delete');" +
             "$m=[IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($s,$null,0,'Read',$null,'None',$true);$s.Dispose();" +
