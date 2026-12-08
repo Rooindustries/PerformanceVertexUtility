@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -1642,9 +1644,13 @@ static class BugReportChecks
         string Aside(int index) => Path.Combine(rules, "logs", "governor.log.replaced" + index);
         BugReportService? service = null;
         Task<(string Active, string Earlier, string Notes)>? report = null;
+        var took = TimeSpan.Zero;
+        var seen = "";
+        var measured = "";
         void Start(long room)
         {
             var current = service!;
+            var started = Stopwatch.StartNew();
             report = Task.Run(() =>
             {
                 using var memory = new MemoryStream();
@@ -1652,11 +1658,19 @@ static class BugReportChecks
                 memory.Position = 0;
                 using var read = new ZipArchive(memory, ZipArchiveMode.Read);
                 string Entry(string name) => read.GetEntry("governor/" + name) is null ? "" : Read(read, "governor/" + name);
-                return (Entry("governor.log"), Entry("governor.log.1"), Entry("notes.txt"));
+                var parts = (Entry("governor.log"), Entry("governor.log.1"), Entry("notes.txt"));
+                took = started.Elapsed;
+                return parts;
             });
         }
+        static string Records(string part) => string.Join(" ", part.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Select(line => GovernorLog.Parse(line) is GovernorAdoption record ? record.KeptRules.ToString(CultureInfo.InvariantCulture) : "?"));
         bool Ended(double seconds) => ((IAsyncResult)report!).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(seconds));
-        (string Active, string Earlier, string Notes) Finish() => Ended(30) ? report!.Result : throw new TimeoutException("its bug report did not end within 30 s");
+        (string Active, string Earlier, string Notes) Finish()
+        {
+            var parts = Ended(30) ? report!.Result : throw new TimeoutException("its bug report did not end within 30 s");
+            seen = "read active [" + Records(parts.Active) + "], earlier [" + Records(parts.Earlier) + "], notes \"" + parts.Notes.Replace("\n", "\\n") + "\"";
+            return parts;
+        }
         static bool Released(string path)
         {
             for (var until = Environment.TickCount64 + 5000; Environment.TickCount64 < until;)
@@ -1682,6 +1696,9 @@ static class BugReportChecks
             }
             string? failure = null;
             var passed = false;
+            seen = "";
+            measured = "";
+            took = TimeSpan.Zero;
             try
             {
                 var armRoot = Path.Combine(fixture, (++arm).ToString());
@@ -1707,7 +1724,7 @@ static class BugReportChecks
                     report = null;
                 }
             }
-            rows.Add((passed && failure is null, message + (failure is null ? "" : " (" + failure + ")")));
+            rows.Add((passed && failure is null, message + measured + (failure is null ? "" : " (" + failure + ")") + (passed || seen.Length == 0 ? "" : " (" + seen + ")")));
         }
 
         foreach (var onEarlier in new[] { false, true })
@@ -1791,7 +1808,9 @@ static class BugReportChecks
                     Start(1_000_000);
                     ended = oplock.Broken() && Ended(10);
                 }
-                return ended && Finish() == (onEarlier ? (newer, "", "governor.log.1 was busy and skipped.\n" + Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
+                var parts = Finish();
+                measured = " (took " + took.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + " s)";
+                return ended && parts == (onEarlier ? (newer, "", "governor.log.1 was busy and skipped.\n" + Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
             });
 
         Arm("A governor log pair whose two names are one file is reported once, with the note that the earlier log was left out", newer, null, () =>
