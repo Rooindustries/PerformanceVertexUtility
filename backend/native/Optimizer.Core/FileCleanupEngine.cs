@@ -188,7 +188,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     private static void Reopen(FileCleanupJournal journal, Dictionary<string, FileLease> held)
     {
-        foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted"))
+        foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted").OrderByDescending(entry => Depth(entry.Original.Path)))
         {
             FileLease source;
             try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
@@ -196,8 +196,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             held.Add(entry.Original.Path, source);
             var current = source.Capture();
             entry.Status = current.Identity == entry.Original.Identity ? "backedUp" : "deleteIntent";
+            var emptied = journal.Entries.Any(child => child.Status == "deleted" && string.Equals(Path.GetDirectoryName(child.Original.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase));
             if (entry.Status == "deleteIntent" || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
-                !entry.Original.Directory && !entry.Original.SameRestorableData(current))
+                entry.Original.Differences(current).Any(field => !(emptied && field == "last-write time")))
                 throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
         }
     }

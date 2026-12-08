@@ -51,6 +51,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "delete");
         ManyApps(check, 3, failAt: "changed");
         ManyApps(check, 3, failAt: "replaced");
+        ManyApps(check, 3, failAt: "acl");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -437,6 +438,15 @@ static class RelevantOwnerChecks
                 File.Delete(replaced);
                 File.WriteAllText(replaced, "new data");
             }
+            var opened = failed && failAt == "acl" ? Path.Combine(apps, "Roo Industries Batch 0") : null;
+            if (opened is not null)
+            {
+                var info = new DirectoryInfo(opened);
+                var acl = info.GetAccessControl();
+                acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null),
+                    System.Security.AccessControl.FileSystemRights.ReadAttributes, System.Security.AccessControl.AccessControlType.Allow));
+                info.SetAccessControl(acl);
+            }
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var again = changed is null ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
@@ -489,6 +499,15 @@ static class RelevantOwnerChecks
                     restored.Status == "needsReconciliation" && undo.Contains(replaced + " was kept") && backup && kept,
                     "R-replaced: a batch stopped after saving a delete intent, whose file is then replaced by new data, stays stopped when resumed, and Undo keeps the new file and the backup and says so: failed " +
                     failed + ", resumed " + resumed.Status + ", undo " + restored.Status + ", backup kept " + backup + ", new file kept " + kept + ", undo reason " + undo);
+                return;
+            }
+            if (failAt == "acl")
+            {
+                var reason = resumed.Entries[0].Error ?? "";
+                var kept = opened is not null && Directory.Exists(opened);
+                check(failed && resumed.Status == "needsReconciliation" && opened is not null && reason.Contains(opened) && kept && restored.Status == "restored" && back,
+                    "R-acl: a batch stopped after its first delete, whose folder's permissions then change, keeps that folder when resumed, stops naming it, and Undo puts the deleted file back: failed " +
+                    failed + ", resumed " + resumed.Status + ", folder kept " + kept + ", undo " + restored.Status + ", reason " + reason);
                 return;
             }
             if (failAt is not null)
