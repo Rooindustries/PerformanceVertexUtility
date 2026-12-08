@@ -226,16 +226,18 @@ public static class GovernorLog
             using var activeStream = active.Stream;
             (string Name, byte[] Tail, Exception? Error) older;
             var earlier = Open(path + ".1", clock);
-            Exception? recheck = new OperationCanceledException();
+            Exception? recheck = NotStarted;
             using (earlier.Stream)
             {
-                var same = Same(path, active, clock, out _) && Same(path + ".1", earlier, clock, out recheck)
+                var activeSame = Same(path, active, clock, out var activeError);
+                var same = activeSame && Same(path + ".1", earlier, clock, out recheck)
                     && (active.Identity is not { } identity || identity != earlier.Identity);
+                var changed = !activeSame && (active.Stream is not null || Missing(active.Error)) && (activeError is null || Missing(activeError));
                 earlierBusy |= earlier.Error is TimeoutException || recheck is TimeoutException;
-                if (earlier.Error is not OperationCanceledException)
+                if (earlier.Error != NotStarted)
                 {
                     earlierChecked = true;
-                    earlierMissing &= Missing(earlier.Error) && (recheck is OperationCanceledException || Missing(recheck));
+                    earlierMissing &= Missing(earlier.Error) && (recheck == NotStarted || Missing(recheck)) && !changed;
                 }
                 if (!same) continue;
                 older = Tail(path + ".1", earlier, room, clock);
@@ -259,10 +261,11 @@ public static class GovernorLog
     });
 
     private static readonly List<string> Pending = [];
+    private static readonly OperationCanceledException NotStarted = new();
 
     private static T? Bounded<T>(string path, Func<CancellationToken, T> work, Action<T> late, Stopwatch clock, out Exception? error)
     {
-        error = new OperationCanceledException();
+        error = NotStarted;
         var left = Busy - clock.Elapsed;
         if (!clock.IsRunning || left <= TimeSpan.Zero) return default;
         var abandon = new CancellationTokenSource();
@@ -327,7 +330,7 @@ public static class GovernorLog
         if (held.Stream is not { } stream || now.Stream is null) return Missing(held.Error) && Missing(now.Error);
         if (held.Identity is { } identity) return now.Identity == identity;
         return now.Identity is null && now.Final is not null
-            && NativeFiles.SameFinalPath(Bounded(path, _ => NativeFiles.FinalPath(stream.SafeFileHandle), static _ => { }, clock, out _), now.Final);
+            && NativeFiles.SameFinalPath(Bounded(path, _ => NativeFiles.FinalPath(stream.SafeFileHandle), static _ => { }, clock, out error), now.Final);
     }
 
     private static bool Missing(Exception? error) => error is FileNotFoundException or DirectoryNotFoundException;
