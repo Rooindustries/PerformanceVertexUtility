@@ -332,13 +332,13 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
     $workerEnded = Test-RooIndustriesGameTuneOwnerEnded ([int](Get-RooIndustriesPropertyValue $Session 'workerProcessId' 0)) ([string](Get-RooIndustriesPropertyValue $Session 'workerStartTimeUtc' ''))
     if ($rawStatus -eq 'running') { if (-not $ownerIdentityUnreadable -and -not $ownerEnded -and -not $workerEnded) { return $Session } }
     elseif ($rawStatus -ne 'completed' -or (-not $ownerEnded -and -not $ownerIdentityUnreadable) -or -not $recoverWhenOwnerEnds -or -not [bool](Get-RooIndustriesPropertyValue $Session 'restorable' $false)) { return $Session }
-    $null = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $Session 'sessionId' '')) 'The Game Tune session id'
+    $sessionIdValue = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $Session 'sessionId' '')) 'The Game Tune session id'
     $sessionFiles = Get-RooIndustriesSessionFilePaths (Split-Path $SessionPath -Parent)
     $gate = Enter-RooIndustriesGovernorGate
     if ($null -eq $gate) { return $Session }
     try {
         $SessionPath = Join-RooIndustriesSessionFile (Split-Path $SessionPath -Parent) (Split-Path $SessionPath -Leaf)
-        $Session = Read-RooIndustriesJsonFile $SessionPath
+        $Session = Read-RooIndustriesSessionRecord $SessionPath $sessionIdValue
         if ([string](Get-RooIndustriesPropertyValue $Session 'sessionStatus' '') -ne $rawStatus) { return $Session }
         if ([int](Get-RooIndustriesPropertyValue $Session 'ownerProcessId' 0) -ne $ownerId -or [string](Get-RooIndustriesPropertyValue $Session 'ownerStartTimeUtc' '') -ne $ownerStart) { return $Session }
         $Session.sessionStatus = 'failed'
@@ -373,7 +373,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                     }
                 }
                 $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $SessionPath -ConfirmApply | ConvertFrom-Json
-                $Session = Read-RooIndustriesJsonFile $SessionPath
+                $Session = Read-RooIndustriesSessionRecord $SessionPath $sessionIdValue
                 if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
             } else {
                 if (Test-Path -LiteralPath $sessionFiles.Backup) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }

@@ -502,7 +502,7 @@ try {
     }
 
     if ($ConfirmApply -and $interrupted) {
-        $state = Repair-RooIndustriesInterruptedGameTuneSession (Read-RooIndustriesJsonFile $sessionStatePath) $sessionStatePath
+        $state = Repair-RooIndustriesInterruptedGameTuneSession (Read-RooIndustriesSessionRecord $sessionStatePath $sessionId) $sessionStatePath
         $envelope.status = $state.sessionStatus
         $envelope.sessionStatus = $state.sessionStatus
         $envelope.restorable = $state.restorable
