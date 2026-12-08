@@ -291,7 +291,7 @@ try {
     }
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+        $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = $false

@@ -283,9 +283,12 @@ try {
         }
         Microsoft.PowerShell.Management\Test-Path @args
     }
-    foreach ($route in @(@('Get-GameTuneSessionStatus.ps1', 'game-tune-sessions', ''), @('Get-ProcessGovernorSessionStatus.ps1', 'process-governor-sessions', ''), @('Get-ProcessPolicySessionStatus.ps1', 'process-policy-sessions', ''), @('Stop-ProcessPolicySession.ps1', 'process-policy-sessions', ''), @('Stop-ProcessPolicySession.ps1', 'process-policy-sessions', ' to pair its backup'))) {
-        $orderRoot = Join-Path $tempRoot ('order-' + $route[0] + $route[2].Length)
-        $kept = New-SessionFixture (Join-Path $orderRoot $route[1]) 'governor' 'order-session' 'order-profile'
+    $orderRoutes = @(@('Get-GameTuneSessionStatus.ps1', 'game-tune-sessions', '', 'governor', $false), @('Get-ProcessGovernorSessionStatus.ps1', 'process-governor-sessions', '', 'governor', $false), @('Get-ProcessPolicySessionStatus.ps1', 'process-policy-sessions', '', 'governor', $false))
+    foreach ($confirm in $false, $true) { $orderRoutes += @(@('Stop-ProcessPolicySession.ps1', 'process-policy-sessions', '', 'governor', $confirm), @('Stop-ProcessPolicySession.ps1', 'process-policy-sessions', ' to pair its backup', 'governor', $confirm)) }
+    $orderRoutes += @(@('Stop-GameTuneSession.ps1', 'game-tune-sessions', '', 'game', $true), @('Stop-ProcessGovernorSession.ps1', 'process-governor-sessions', '', 'governor', $true))
+    foreach ($route in $orderRoutes) {
+        $orderRoot = Join-Path $tempRoot ('order-' + $route[0] + $route[2].Length + $route[4])
+        $kept = New-SessionFixture (Join-Path $orderRoot $route[1]) $route[3] 'order-session' 'order-profile'
         $decoyRecord = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
         $decoyRecord.sessionId = 'decoy-session'
         $decoyBackup = Join-Path $orderRoot 'decoy-backup.json'
@@ -293,6 +296,7 @@ try {
         $decoyRecord.backupManifestPath = if ($route[2]) { $kept.BackupPath } else { $decoyBackup }
         $decoyFile = Join-Path $orderRoot 'decoy-session.json'
         Write-Json $decoyFile $decoyRecord
+        $decoyBytes = Get-Bytes $decoyFile
         $original = [IO.File]::ReadAllBytes($kept.SessionPath)
         $orders = @()
         $reads = 0
@@ -303,11 +307,13 @@ try {
             $global:RooIndustriesSwap.Path = ''
             if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
             $paired = [string]$json.errors[0].message -clike '*belongs to another session*'
-            $orders += [pscustomobject]@{ At = $at; Refused = (Test-Mismatch $json) -and -not $paired; Kept = Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath; Decoy = $paired -or (Test-SamePath ([string]$json.backupManifestPath) $decoyBackup) }
+            $untouched = $at -gt 0 -and (Get-Bytes $kept.SessionPath) -ceq $decoyBytes
+            $own = [string](Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json).sessionId -ceq 'order-session'
+            $orders += [pscustomobject]@{ At = $at; Refused = (Test-Mismatch $json) -and -not $paired -and $untouched; Kept = (Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath) -and ($own -or $untouched); Decoy = $paired -or (Test-SamePath ([string]$json.backupManifestPath) $decoyBackup) -or -not ($own -or $untouched) }
         }
         $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
         $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
-        Add-RouteCheck "$($route[0]) uses only the session record it checked$($route[2]), whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "returned the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
+        Add-RouteCheck "$(if ($route[4]) { 'a confirmed ' })$($route[0]) uses only the session record it checked$($route[2]), whichever read the file changes before" $checked ($decoyOrders.Count -gt 0) "used or wrote over the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
     }
     foreach ($start in @(@('Start-GameTuneSession.ps1', 'game-session', 'game-tune-sessions', 'game-tune-', 'The Game Tune session id'), @('Start-ProcessGovernorSession.ps1', 'probalance-governor', 'process-governor-sessions', 'process-governor-', 'The governor session id'), @('Start-ProcessPolicySession.ps1', 'persistent-policy', 'process-policy-sessions', 'process-policy-', 'The process policy session id'))) {
         $startState = Join-Path $tempRoot ('start-' + $start[1])
