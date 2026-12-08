@@ -143,6 +143,7 @@ public static class SecondAccountNative {
  static extern bool CreateProcessWithTokenW(IntPtr token,int logon,string exe,StringBuilder command,int flags,IntPtr env,string cwd,ref Startup startup,out Launch launch);
  [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
  [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int kind,IntPtr value,int length,out int returned);
+ [DllImport("advapi32.dll",SetLastError=true)] static extern bool SetTokenInformation(IntPtr token,int kind,IntPtr value,int length);
  [DllImport("userenv.dll",SetLastError=true)] static extern bool CreateEnvironmentBlock(out IntPtr block,IntPtr token,bool inherit);
  [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr block);
  [DllImport("kernel32.dll",SetLastError=true)] public static extern bool CloseHandle(IntPtr handle);
@@ -179,7 +180,19 @@ public static class SecondAccountNative {
     throw new Win32Exception(error,"LogonUserW(LOGON32_LOGON_BATCH) failed with Win32 "+error+".");
    }
   } finally { Marshal.ZeroFreeGlobalAllocUnicode(secret); }
-  try { return Elevated(token,exe,command,cwd); } finally { CloseHandle(token); }
+  try {
+   var admins=new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null);
+   var sid=new byte[admins.BinaryLength]; admins.GetBinaryForm(sid,0);
+   IntPtr owner=Marshal.AllocHGlobal(IntPtr.Size+sid.Length);
+   try {
+    Marshal.Copy(sid,0,IntPtr.Add(owner,IntPtr.Size),sid.Length); Marshal.WriteIntPtr(owner,IntPtr.Add(owner,IntPtr.Size));
+    if(!SetTokenInformation(token,4,owner,IntPtr.Size+sid.Length)) {
+     int error=Marshal.GetLastWin32Error();
+     throw new Win32Exception(error,"SetTokenInformation(TokenOwner, Administrators S-1-5-32-544) on the batch token failed with Win32 "+error+".");
+    }
+   } finally { Marshal.FreeHGlobal(owner); }
+   return Elevated(token,exe,command,cwd);
+  } finally { CloseHandle(token); }
  }
  public static Dictionary<string,object> TokenFacts(IntPtr process) {
   IntPtr token; Check(OpenProcessToken(process,0xA,out token));
