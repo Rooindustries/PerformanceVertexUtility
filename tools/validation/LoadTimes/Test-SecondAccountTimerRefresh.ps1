@@ -529,7 +529,7 @@ public static class SecondAccountNative {
         $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object TaskName -like 'RooIndustriesCS2_*' | Sort-Object TaskPath,TaskName | ForEach-Object { Get-OwnedTaskReceipt $_.TaskName $_.TaskPath })
         $uninstall = @(foreach ($parent in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
             Get-ChildItem -LiteralPath $parent | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
-                Where-Object DisplayName -like '*Optimization Suite*' | Sort-Object PSPath |
+                Where-Object { $_.PSChildName -like '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*' -or $_.DisplayName -like '*Optimization Suite*' } | Sort-Object PSPath |
                 ForEach-Object { [ordered]@{name=$_.DisplayName;path=$_.PSPath;version=$_.DisplayVersion} }
         })
         [ordered]@{

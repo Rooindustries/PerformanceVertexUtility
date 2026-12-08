@@ -141,14 +141,20 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
-function Control-State($e) { try { "'" + $e.Current.Name + "' (id '" + $e.Current.AutomationId + "', enabled " + $e.Current.IsEnabled + ')' } catch { 'a control that is no longer available' } }
+function Control-State($e) { "'" + $e.GetCurrentPropertyValue($A::NameProperty) + "' (id '" + $e.GetCurrentPropertyValue($A::AutomationIdProperty) + "', enabled " + $e.GetCurrentPropertyValue($A::IsEnabledProperty) + ')' }
 function Use-Control($e, [scriptblock]$act) {
     if (-not $e) { throw 'The control to use was not found.' }
+    $seen = $null
     try {
+        $seen = Control-State $e
         $deadline = (Get-Date).AddSeconds(60)
-        while (-not $e.Current.IsEnabled) { if ((Get-Date) -ge $deadline) { throw 'it stayed disabled for 60 seconds' }; Start-Sleep -Milliseconds 100 }
+        while (-not $e.GetCurrentPropertyValue($A::IsEnabledProperty)) { if ((Get-Date) -ge $deadline) { throw 'it stayed disabled for 60 seconds' }; Start-Sleep -Milliseconds 100 }
         & $act
-    } catch { throw [InvalidOperationException]::new('Could not use ' + (Control-State $e) + ': ' + $_.Exception.Message, $_.Exception) }
+    } catch {
+        $failure = $_.Exception
+        try { $seen = Control-State $e } catch { $seen = if ($seen) { 'the control last seen as ' + $seen + ', now gone' } else { 'a control that is no longer available' } }
+        throw [InvalidOperationException]::new('Could not use ' + $seen + ': ' + $failure.Message, $failure)
+    }
 }
 function Invoke-Element($e) {
     Use-Control $e {
@@ -162,13 +168,13 @@ function Invoke-Element($e) {
 function Set-Toggle($e, [bool]$on) {
     Use-Control $e {
         $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-        if (([string]$pattern.Current.ToggleState -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
+        if (([string]$e.GetCurrentPropertyValue([Windows.Automation.TogglePattern]::ToggleStateProperty) -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
     }
 }
 function Set-Expanded($e, [bool]$open) {
     Use-Control $e {
         $pattern = $e.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-        if (([string]$pattern.Current.ExpandCollapseState -eq 'Expanded') -ne $open) { if ($open) { $pattern.Expand() } else { $pattern.Collapse() } }
+        if (([string]$e.GetCurrentPropertyValue([Windows.Automation.ExpandCollapsePattern]::ExpandCollapseStateProperty) -eq 'Expanded') -ne $open) { if ($open) { $pattern.Expand() } else { $pattern.Collapse() } }
     }
 }
 function Select-Item($e) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } }
