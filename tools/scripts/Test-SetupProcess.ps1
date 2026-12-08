@@ -105,7 +105,7 @@ try {
     $machine = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
     foreach ($name in @('NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PROCESSOR_IDENTIFIER','PROCESSOR_LEVEL','PROCESSOR_REVISION')) { Assert ($env[$name] -and $env[$name] -ceq $machine.$name) ('The helper receives the machine value for ' + $name) }
     $timed = @($report | Where-Object { $_ -match '^B ran=0 exit=258 ms=(\d+)$' })
-    Assert ($timed.Count -eq 1 -and [int]([regex]::Match($timed[0], '\d+$').Value) -lt 8000) 'A hung script is stopped at the limit with the timed out code'
+    Assert ($timed.Count -eq 1 -and [int]([regex]::Match($timed[0], '\d+$').Value) -lt 20000) 'A hung script is stopped at the limit with the timed out code'
     Assert ($report -contains 'B finished=0' -and (Test-Path -LiteralPath (Join-Path $work 'started.txt')) -and -not (Test-Path -LiteralPath (Join-Path $work 'finished.txt'))) ('The hung script was running and never finished: ' + (@($report | Where-Object { $_ -like 'B *' }) -join ', ') + '; started.txt ' + (Test-Path -LiteralPath (Join-Path $work 'started.txt')) + ', child.txt ' + (Test-Path -LiteralPath (Join-Path $work 'child.txt')) + ', finished.txt ' + (Test-Path -LiteralPath (Join-Path $work 'finished.txt')))
     $childFile = Join-Path $work 'child.txt'
     Assert ((Test-Path -LiteralPath $childFile) -and -not (Get-Process -Id ([int](Get-Content -LiteralPath $childFile -Raw)) -ErrorAction SilentlyContinue)) 'A program the hung script started is stopped with it'

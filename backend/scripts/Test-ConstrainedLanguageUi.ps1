@@ -265,11 +265,11 @@ try {
                 $texts=Get-Names $_ $CT::Text
                 if(@($texts|Where-Object {$_ -ceq 'Game network compatibility'}).Count){[pscustomobject]@{texts=$texts;buttons=(Get-Names $_ $CT::Button)}}
             })
-            $script:rows.Count -and -not @($script:rows|Where-Object {-not ($_.texts -ccontains 'Not available here' -and $_.texts -ccontains $sentence)}).Count
+            $script:rows.Count -and -not @($script:rows|Where-Object {-not ($_.texts -ccontains 'Game network compatibility: current value Not available here' -and $_.texts -ccontains $sentence)}).Count
         } {'Ready: '+$script:ready+' || rows: '+(($script:rows|ForEach-Object {$_.texts -join ' | '}) -join ' || ')}
         foreach($row in $script:rows){
             $seen=($row.texts -join ' | ')+' || buttons: '+($row.buttons -join ' | ')
-            if(-not ($row.texts -ccontains 'Not available here')){throw ('The row is not marked Not available here: '+$seen)}
+            if(-not ($row.texts -ccontains 'Game network compatibility: current value Not available here')){throw ('The row is not marked Not available here: '+$seen)}
             if(-not ($row.texts -ccontains $sentence)){throw ('The row does not say why: '+$seen)}
             if($row.buttons -contains 'Retry'){throw ('The row offers Retry: '+$seen)}
             if(@($row.texts|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*'}).Count){throw ('The row shows the raw code: '+$seen)}
