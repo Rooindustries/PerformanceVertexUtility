@@ -83,7 +83,9 @@ static class TreeDeleteChecks
                     TestStorage.DeleteStep = (parent, name) =>
                     {
                         if (step++ != order) return;
-                        var folder = parent.StartsWith(@"\\?\", StringComparison.Ordinal) ? parent[4..] : parent;
+                        var volume = parent.IndexOf(@"}\", StringComparison.Ordinal);
+                        if (!parent.StartsWith(@"\\?\Volume{", StringComparison.Ordinal) || volume < 0) throw new InvalidOperationException("The walk named its folder in an unexpected form: " + parent);
+                        var folder = Path.Combine(Path.GetPathRoot(root)!, parent[(volume + 2)..]);
                         var child = Path.Combine(folder, name);
                         var aside = Path.Combine(root, "aside-" + Guid.NewGuid().ToString("N"));
                         if (Directory.Exists(child)) Directory.Move(child, aside); else File.Move(child, aside);

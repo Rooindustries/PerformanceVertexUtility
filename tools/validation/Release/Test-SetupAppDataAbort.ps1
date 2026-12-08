@@ -260,7 +260,8 @@ $wrapper
     icacls.exe $programFiles /setowner '*S-1-5-32-544'|Out-Null;$given=$LASTEXITCODE
     icacls.exe $programFiles /reset|Out-Null
     if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The Program Files fixture folder could not be given to administrators'}
-    Add-Type -Namespace RooIndustriesProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);'
+    Add-Type -Namespace RooIndustriesProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool GetFileSecurity(string n,int i,byte[] sd,int l,out int need);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptor(byte[] sd,int r,int i,out string s,IntPtr l);'
+    function Get-Dacl([string]$Path){$need=0;[void][RooIndustriesProof.Acl]::GetFileSecurity($Path,4,$null,0,[ref]$need);$sd=New-Object byte[] $need;$text=$null;if(-not([RooIndustriesProof.Acl]::GetFileSecurity($Path,4,$sd,$need,[ref]$need) -and [RooIndustriesProof.Acl]::ConvertSecurityDescriptorToStringSecurityDescriptor($sd,1,4,[ref]$text,[IntPtr]::Zero))){throw ('The permission list could not be read: '+$Path)};$text}
     $owned=@('owned','owned-parent')
     $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','retry-relaunch')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
@@ -367,7 +368,7 @@ $wrapper
             if($case -eq 'null-acl'){
                 $descriptor=[IntPtr]::Zero
                 if(-not([RooIndustriesProof.Acl]::ConvertStringSecurityDescriptorToSecurityDescriptor('D:NO_ACCESS_CONTROL',1,[ref]$descriptor,[IntPtr]::Zero) -and [RooIndustriesProof.Acl]::SetFileSecurity($app,4,$descriptor))){throw 'The app folder fixture could not be left without a permission list'}
-                $sddl=(Get-Acl -LiteralPath $app).Sddl;if($sddl -notmatch 'NO_ACCESS_CONTROL'){throw ('The app folder fixture still has a permission list: '+$sddl)}
+                $sddl=Get-Dacl $app;if($sddl -ne 'D:NO_ACCESS_CONTROL'){throw ('The app folder fixture still has a permission list: '+$sddl)}
             }
             if($case -eq 'protected'){
                 $tree=@($app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))
@@ -404,7 +405,7 @@ $wrapper
                 if($case -eq 'file-hardlink-unreadable'){icacls.exe (Join-Path $canary 'keep.txt') /remove:d '*S-1-5-32-544' /Q|Out-Null;$untouched=$untouched -and $LASTEXITCODE -eq 0}
                 $untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and [IO.File]::ReadAllText((Join-Path $canary 'keep.txt')) -ceq 'canary'
             }
-            elseif($case -eq 'null-acl'){$untouched=$untouched -and (Get-Acl -LiteralPath $app).Sddl -match 'NO_ACCESS_CONTROL'}
+            elseif($case -eq 'null-acl'){$untouched=$untouched -and (Get-Dacl $app) -eq 'D:NO_ACCESS_CONTROL'}
             elseif($case -eq 'child-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'backend\scripts\keep.txt'))}
             elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
             elseif(-not($case -in $owned -or $case -in $layout)){$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
