@@ -13,6 +13,8 @@ $taskName='RooIndustriesTweakProbe_ec3d917cb672498785218eb3d0aa790f'
 $adminOnly='O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 $readable=$adminOnly+'(A;OICI;0x1200a9;;;BU)'
 $install=Join-Path $base 'install'
+$work=Join-Path $base 'work'
+$local=Join-Path $base 'local'
 $opened=$false
 $tempScript=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-parity-'+$id+'.ps1')
 $links=@()
@@ -37,6 +39,8 @@ function Invoke-Preview([string]$Scripts,[string]$AppId,[string]$Name){
 try{
     if(Test-Probe){throw 'The fixture timer task already exists; the check does not reuse it.'}
     New-Level $base $readable
+    New-Item -ItemType Directory -Path $work,$local|Out-Null
+    [IO.File]::WriteAllText((Join-Path $work 'fixture-owner.txt'),$id)
     $fixtureProgram=Join-Path $OutDir 'FixtureProgram.cs'
     [IO.File]::WriteAllText($fixtureProgram,@'
 using System.Reflection;
@@ -63,6 +67,7 @@ catch (Exception error) when ((error is TargetInvocationException { InnerExcepti
 '@,[Text.UTF8Encoding]::new($false))
     $build=& $DotNetPath publish (Join-Path $Source 'tools\validation\Release\ReleaseHostFixture\ReleaseHostFixture.csproj') -c Release -r win-x64 --self-contained true -p:RooIndustriesRelease=true -p:EnableWindowsTargeting=true ('-p:FixtureProgram='+$fixtureProgram) -o (Join-Path $install 'backend\bin\optimizer') 2>&1|Out-String
     if($LASTEXITCODE -ne 0){[IO.File]::WriteAllText((Join-Path $OutDir 'build.log'),$build);throw 'The release host fixture did not build; see build.log'}
+    [IO.File]::WriteAllText((Join-Path $install 'backend\bin\optimizer\release-host-fixture.json'),(@{work=$work;local=$local}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
     Copy-ReleaseScripts $Source $install
     Copy-ReleaseData $Source $install
     Set-Owner $install 'S-1-5-32-544'
