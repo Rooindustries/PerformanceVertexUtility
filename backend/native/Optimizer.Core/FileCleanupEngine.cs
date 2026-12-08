@@ -34,7 +34,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             throw new InvalidDataException("Recovery files and the journal must stay outside deletion targets and reviewed inputs.");
         using var lease = OperationFiles.Lock(journalPath);
         var saved = OperationFiles.WriteStarted<FileCleanupJournal>(journalPath) ? ReadJournal(journalPath, reviewHash) : null;
-        if (saved?.Status == "applied") return ReconcileApplied(journalPath, saved);
+        if (saved?.Status == "applied")
+        {
+            Settle(saved);
+            Save(journalPath, saved);
+            return saved;
+        }
         var resuming = saved?.Entries.Any(entry => entry.Status is "deleteIntent" or "deleted") == true;
         if (saved is not null && (resuming ? saved.Entries.Any(entry => entry.Status is not ("backedUp" or "deleteIntent" or "deleted")) : !DropBackups(saved)))
         {
@@ -102,7 +107,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Status = "deleted";
                 Commit();
             }
-            journal.Status = "applied";
+            if (resuming) Settle(journal);
+            else journal.Status = "applied";
             Commit();
         }
         catch (Exception error)
@@ -241,22 +247,21 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal.Entries.All(entry => entry.Status == "pending");
     }
 
-    private static FileCleanupJournal ReconcileApplied(string path, FileCleanupJournal journal)
+    private static void Settle(FileCleanupJournal journal)
     {
-        if (journal.Status != "applied") return journal;
+        journal.Status = "applied";
         foreach (var entry in journal.Entries)
         {
+            entry.Error = null;
             try
             {
                 using var present = FileLease.Open(entry.Original.Path);
                 entry.Error = StoppedAt + entry.Original.Path + ": Data exists again. It will not be removed again.";
-                journal.Status = "needsReconciliation";
             }
             catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
-            catch (Exception error) { entry.Error = Named(entry, error); journal.Status = "needsReconciliation"; }
+            catch (Exception error) { entry.Error = Named(entry, error); }
+            if (entry.Error is not null) journal.Status = "needsReconciliation";
         }
-        Save(path, journal);
-        return journal;
     }
 
     private static void RestoreFile(FileBackupEntry entry, string journalPath, FileCleanupJournal journal)

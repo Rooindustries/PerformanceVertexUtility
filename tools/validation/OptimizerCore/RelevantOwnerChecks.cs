@@ -55,6 +55,8 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "swapped");
         ManyApps(check, 3, failAt: "gained");
         ManyApps(check, 3, failAt: "tampered");
+        ManyApps(check, 3, failAt: "recreated");
+        ManyApps(check, 3, failAt: "final");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -418,9 +420,10 @@ static class RelevantOwnerChecks
 #if GOVERNOR_TEST_HOOKS
             if (failAt is not null) OperationFiles.Writing = (_, bytes) =>
             {
-                if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null) return;
-                var states = saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray();
-                if (failAt == "backup" ? (string?)saved["status"] == "preparing" && states.Contains("backedUp") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted")))
+                if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
+                var status = (string?)saved["status"];
+                if (failAt == "recreated" ? status == "applied" && saved["fileStatus"] is not null : saved["entries"]?[0]?["backupPath"] is not null && saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray() is var states &&
+                    (failAt == "final" ? status == "applied" : failAt == "backup" ? status == "preparing" && states.Contains("backedUp") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
                 {
                     failed = true;
                     throw new UnauthorizedAccessException("Access is denied.");
@@ -469,10 +472,12 @@ static class RelevantOwnerChecks
             var tampered = failed && failAt == "tampered" ? Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
                 .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => entry.Status == "deleted") : null;
             if (tampered is not null) File.AppendAllText(tampered.BackupPath, " changed");
+            var recreated = failed && failAt is "recreated" or "final" ? Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName : null;
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
-            var again = changed is null ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var again = changed is null && failAt != "recreated" ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
+            var stale = failAt is "backup" or "delete" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories).SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Error is not null);
             if (failAt is not null)
             {
                 gone = Directory.GetDirectories(apps).Length == 0;
@@ -554,6 +559,16 @@ static class RelevantOwnerChecks
                     "R-tampered: Undo of a batch whose deleted file's backup changed stops naming that file: failed " + failed + ", resumed " + resumed.Status + ", undo " + restored.Status + ", undo reason " + undo);
                 return;
             }
+            if (failAt is "recreated" or "final")
+            {
+                var stop = FileCleanupEngine.StoppedAt + recreated + ": Data exists again. It will not be removed again.";
+                bool Stops(CleanupBatchJournal? state) => state is null || state.Status == "needsReconciliation" && (state.Entries[0].Error ?? "").Split(Environment.NewLine).Contains(stop);
+                check(failed && recreated is not null && Stops(resumed) && Stops(again) && (again is not null) == (failAt == "recreated"),
+                    "R-" + failAt + ": a batch " + (failAt == "recreated" ? "whose file cleanup applied but whose app journal save failed" : "whose final file journal save failed after every delete") +
+                    ", and whose reviewed folder is then recreated, stops naming that folder when resumed" + (failAt == "recreated" ? " and again when resumed a second time" : "") +
+                    ", never reporting done: failed " + failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", reason " + resumed.Entries[0].Error + " / " + again?.Entries[0].Error);
+                return;
+            }
             if (failAt == "acl")
             {
                 var reason = resumed.Entries[0].Error ?? "";
@@ -565,10 +580,10 @@ static class RelevantOwnerChecks
             }
             if (failAt is not null)
             {
-                check(failed && applied.Status == "needsReconciliation" && first?.Error == "Access is denied." && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                check(failed && applied.Status == "needsReconciliation" && first?.Error == "Access is denied." && resumed.Status == "applied" && !stale && gone && mapsLeft == 0 && restored.Status == "restored" && back,
                     "R-" + failAt + ": a batch whose file journal save fails once " + (failAt == "backup" ? "during backup" : "after the first delete") +
-                    " stops on the save without naming a reviewed file, finishes when resumed, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
-                    ", resumed " + resumed.Status + ", fingerprint files left " + mapsLeft + ", undo " + restored.Status + (first is null ? "" : ", first stop " + first.Error));
+                    " stops on the save without naming a reviewed file, finishes when resumed with that stop cleared, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
+                    ", resumed " + resumed.Status + ", stale stop " + stale + ", fingerprint files left " + mapsLeft + ", undo " + restored.Status + (first is null ? "" : ", first stop " + first.Error));
                 return;
             }
             check(applied.Status == "applied" && gone && mapsLeft == 0 && resumed.Status == "applied" && restored.Status == "restored" && back,
