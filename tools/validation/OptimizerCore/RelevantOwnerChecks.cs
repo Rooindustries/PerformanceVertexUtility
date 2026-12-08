@@ -58,6 +58,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "recreated");
         ManyApps(check, 3, failAt: "final");
         ManyApps(check, 3, failAt: "held");
+        ManyApps(check, 3, failAt: "pending");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -418,15 +419,19 @@ static class RelevantOwnerChecks
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
             CleanupBatchJournal applied;
             var failed = false;
+            var refusals = failAt == "pending" ? 2 : 1;
+            var holder = failAt == "pending" ? CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
 #if GOVERNOR_TEST_HOOKS
             if (failAt is not null) OperationFiles.Writing = (_, bytes) =>
             {
-                if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
+                if (refusals == 0 || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
                 var status = (string?)saved["status"];
                 if (failAt == "recreated" ? status == "applied" && saved["fileStatus"] is not null : saved["entries"]?[0]?["backupPath"] is not null && saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray() is var states &&
-                    (failAt == "final" ? status == "applied" : failAt == "backup" ? status == "preparing" && states.Contains("backedUp") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
+                    (failAt == "final" ? status == "applied" : failAt == "backup" ? status == "preparing" && states.Contains("backedUp") :
+                    failAt == "pending" ? status is "deleting" or "needsReconciliation" && states.All(state => state == "deleted") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
                 {
                     failed = true;
+                    refusals--;
                     throw new UnauthorizedAccessException("Access is denied.");
                 }
             };
@@ -474,7 +479,7 @@ static class RelevantOwnerChecks
                 .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => entry.Status == "deleted") : null;
             if (tampered is not null) File.AppendAllText(tampered.BackupPath, " changed");
             var recreated = failed && failAt is "recreated" or "final" ? Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName : null;
-            var holder = failed && failAt == "held" ? CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
+            if (failed && failAt == "held") holder = CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var held = holder is { IsInvalid: false };
             holder?.Dispose();
@@ -573,10 +578,11 @@ static class RelevantOwnerChecks
                     ", never reporting done: failed " + failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", reason " + resumed.Entries[0].Error + " / " + again?.Entries[0].Error);
                 return;
             }
-            if (failAt == "held")
+            if (failAt is "held" or "pending")
             {
                 check(failed && held && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
-                    "R-held: a batch stopped after its first delete and resumed while another program holds its folder open finishes, the folder is gone once that program lets go, and Undo puts everything back: failed " +
+                    "R-" + failAt + ": a batch " + (failAt == "held" ? "stopped after its first delete and resumed" : "whose last delete was never recorded, resumed") +
+                    " while another program holds its folder open, finishes, the folder is gone once that program lets go, and Undo puts everything back: failed " +
                     failed + ", held " + held + ", resumed " + resumed.Status + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
                 return;
             }

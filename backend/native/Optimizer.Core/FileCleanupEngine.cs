@@ -36,7 +36,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         var saved = OperationFiles.WriteStarted<FileCleanupJournal>(journalPath) ? ReadJournal(journalPath, reviewHash) : null;
         if (saved?.Status == "applied")
         {
-            Settle(saved, saved.Entries);
+            Settle(saved);
             Save(journalPath, saved);
             return saved;
         }
@@ -84,7 +84,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Status = "backedUp";
                 Commit();
             }
-            var earlier = journal.Entries.Where(entry => entry.Status == "deleted").ToList();
             currentAuthority().Verify(preview.AppId, preview.ProviderIdentityHash);
             journal.Status = "deleting";
             Commit();
@@ -108,7 +107,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Status = "deleted";
                 Commit();
             }
-            Settle(journal, earlier);
+            Settle(journal);
             Commit();
         }
         catch (Exception error)
@@ -210,7 +209,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 FileLease source;
                 try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
-                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { entry.Status = "deleted"; continue; }
+                catch (Win32Exception error) when (Gone(error)) { entry.Status = "deleted"; continue; }
                 held.Add(entry.Original.Path, source);
                 var current = source.Capture();
                 var same = current.Identity == entry.Original.Identity;
@@ -247,19 +246,20 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal.Entries.All(entry => entry.Status == "pending");
     }
 
-    private static void Settle(FileCleanupJournal journal, List<FileBackupEntry> deleted)
+    private static bool Gone(Win32Exception error) => error.NativeErrorCode is 2 or 3 || error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
+
+    private static void Settle(FileCleanupJournal journal)
     {
         journal.Status = "applied";
         foreach (var entry in journal.Entries)
         {
             entry.Error = null;
-            if (!deleted.Contains(entry)) continue;
             try
             {
                 using var present = FileLease.Open(entry.Original.Path);
                 entry.Error = StoppedAt + entry.Original.Path + ": Data exists again. It will not be removed again.";
             }
-            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
+            catch (Win32Exception error) when (Gone(error)) { }
             catch (Exception error) { entry.Error = Named(entry, error); }
             if (entry.Error is not null) journal.Status = "needsReconciliation";
         }
