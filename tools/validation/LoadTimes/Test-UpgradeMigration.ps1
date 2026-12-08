@@ -143,12 +143,12 @@ function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
 function Control-State($e) { try { "'" + $e.Current.Name + "' (id '" + $e.Current.AutomationId + "', enabled " + $e.Current.IsEnabled + ')' } catch { 'a control that is no longer available' } }
 function Use-Control($e, [scriptblock]$act) {
-    if (-not $e) { throw 'The control to click was not found.' }
+    if (-not $e) { throw 'The control to use was not found.' }
     try {
         $deadline = (Get-Date).AddSeconds(60)
         while (-not $e.Current.IsEnabled) { if ((Get-Date) -ge $deadline) { throw 'it stayed disabled for 60 seconds' }; Start-Sleep -Milliseconds 100 }
         & $act
-    } catch { throw ('Could not click ' + (Control-State $e) + ': ' + $_.Exception.Message) }
+    } catch { throw [InvalidOperationException]::new('Could not use ' + (Control-State $e) + ': ' + $_.Exception.Message, $_.Exception) }
 }
 function Invoke-Element($e) {
     Use-Control $e {
@@ -165,6 +165,14 @@ function Set-Toggle($e, [bool]$on) {
         if (([string]$pattern.Current.ToggleState -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
     }
 }
+function Set-Expanded($e, [bool]$open) {
+    Use-Control $e {
+        $pattern = $e.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if (([string]$pattern.Current.ExpandCollapseState -eq 'Expanded') -ne $open) { if ($open) { $pattern.Expand() } else { $pattern.Collapse() } }
+    }
+}
+function Select-Item($e) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } }
+function Set-Text($e, [string]$text) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text) } }
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item; Log "nav $name"
@@ -240,19 +248,18 @@ function Find-PickItem($combo, [string]$like) {
 function Pick([string]$id, [string]$like) {
     for ($attempt = 1; $attempt -le 4; $attempt++) {
         $combo = WaitFor { $c = ById $id; if ($c -and $c.Current.IsEnabled) { $c } } 60 "$id enabled"
-        $pattern = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-        $pattern.Expand(); Start-Sleep -Milliseconds 700
+        Set-Expanded $combo $true; Start-Sleep -Milliseconds 700
         $item = WaitFor { Find-PickItem $combo $like } 20 "$id item $like"
-        try { $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+        try { Select-Item $item }
         catch {
-            if ($_.FullyQualifiedErrorId -ne 'ElementNotEnabledException' -or $attempt -eq 4) { throw }
+            $cause = $_.Exception; while ($cause -and $cause -isnot [Windows.Automation.ElementNotEnabledException] -and $cause -isnot [Windows.Automation.ElementNotAvailableException]) { $cause = $cause.InnerException }
+            if (-not $cause -or $attempt -eq 4) { throw }
             Log "the $id list was refreshed while choosing $like; trying again"
-            try { $pattern.Collapse() } catch {}
             Start-Sleep -Seconds 2
             continue
         }
         Start-Sleep -Milliseconds 500
-        try { $pattern.Collapse() } catch {}
+        Set-Expanded $combo $false
         return
     }
 }
@@ -262,9 +269,9 @@ function Set-Profile([string]$profileName = $Profile) {
     $advanced = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options'
     Set-Toggle $advanced $true; Start-Sleep 1
     $expander = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profiles & tools')) } 20 'Profiles & tools'
-    try { $expander.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
+    Set-Expanded $expander $true; Start-Sleep 1
     $name = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profile name'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Edit))) } 20 'Profile name box'
-    $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($profileName); Start-Sleep 1
+    Set-Text $name $profileName; Start-Sleep 1
 }
 function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid) {
     Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
@@ -276,14 +283,14 @@ function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid)
 function Show-Advanced { Set-Toggle (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options') $true; Start-Sleep 1 }
 function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
-    $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($search); Start-Sleep 1
+    Set-Text $box $search; Start-Sleep 1
     $selector = WaitFor { ById ($settingId + '.select') } 30 ($search + ' row')
     Set-Toggle $selector $false; Set-Toggle $selector $true
     $combo = $null; try { $combo = WaitFor { ById ($settingId + '.value') } 5 'value combo' } catch {}
     if ($combo) {
-        $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 800
+        Set-Expanded $combo $true; Start-Sleep -Milliseconds 800
         $item = WaitFor { $combo.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $choice)) } 10 "choice $choice"
-        $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
+        Select-Item $item; Start-Sleep -Milliseconds 500
     } else {
         Log ("$search offers a single change, so its switch alone selects it")
     }
@@ -352,14 +359,14 @@ try {
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile
         $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
-        $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Transparency Effects'); Start-Sleep 1
+        Set-Text $search 'Transparency Effects'; Start-Sleep 1
         $row = WaitFor { ById ($Setting + '.select') } 30 'Transparency Effects row'
         $target = if ($registryBefore -eq '0') { 'On (1)' } else { 'Off (0)' }
         Set-Toggle $row $true
         $combo = WaitFor { ById ($Setting + '.value') } 20 'value combo'
-        $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 800
+        Set-Expanded $combo $true; Start-Sleep -Milliseconds 800
         $choice = WaitFor { $combo.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $target)) } 10 "choice $target"
-        $choice.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
+        Select-Item $choice; Start-Sleep -Milliseconds 500
         Invoke-Element (ById 'WindowsTweaksPreview'); Start-Sleep 2; Tweaks-Idle | Out-Null
         Apply-Reviewed 'apply'
         WaitFor { if ((Transparency) -ne $registryBefore) { $true } } 60 'registry change' | Out-Null
@@ -382,8 +389,8 @@ try {
         Pick 'cpuPriority' 'Below normal'
         Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'review button')
         Process-Status '^Review the requested controls' 60 'process review' | Out-Null
-        try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
-        (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($RuleName); Start-Sleep 1
+        Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
+        Set-Text (WaitFor { ById 'ProcessRuleName' } 10 'rule name') $RuleName; Start-Sleep 1
         Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'save rule button')
         $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the earlier version saved the governor rule' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
@@ -555,7 +562,7 @@ try {
             Check (@(Get-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path -ErrorAction SilentlyContinue).Count -eq 0) 'the timer profile cleanup removes the exact upgraded sign-in task' $timerTaskReceipt.name
         } finally { $timerProcess.Dispose() }
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
+        Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
         Pick 'ProcessRulesList' ($RuleName + '*')
         Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'delete rule button')
         $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
