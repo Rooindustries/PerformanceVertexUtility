@@ -18,7 +18,7 @@ public sealed record TimerStartupReceipt([property: JsonRequired] OperationOwner
 
 public static class TimerStartupControl
 {
-    private const string Description = "Roo Industries timer request at Windows sign-in";
+    private const string TaskDescription = "Roo Industries timer request at Windows sign-in";
     private static string SystemFolder => Environment.GetFolderPath(Environment.SpecialFolder.System);
     private static string LegacyPrefix => "--headless \"" + Path.Combine(SystemFolder, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"";
 
@@ -128,7 +128,7 @@ public static class TimerStartupControl
                 try { return new SecurityIdentifier(value).Value; }
                 catch (ArgumentException) { return ((SecurityIdentifier)new NTAccount(value).Translate(typeof(SecurityIdentifier))).Value; }
             }
-            if ((string)ReadCom(ReadCom(definition, "RegistrationInfo"), "Description") != Description || Sid((string)ReadCom(principal, "UserId")) != sid || (int)ReadCom(principal, "LogonType") != 3 || (int)ReadCom(principal, "RunLevel") != 0 || (int)ReadCom(actions, "Count") != 1 || (int)ReadCom(triggers, "Count") != 1) throw new InvalidDataException("The timer principal or description differs from the native definition.");
+            if ((string)ReadCom(ReadCom(definition, "RegistrationInfo"), "Description") != TaskDescription || Sid((string)ReadCom(principal, "UserId")) != sid || (int)ReadCom(principal, "LogonType") != 3 || (int)ReadCom(principal, "RunLevel") != 0 || (int)ReadCom(actions, "Count") != 1 || (int)ReadCom(triggers, "Count") != 1) throw new InvalidDataException("The timer principal or description differs from the native definition.");
             var action = ReadCom(actions, "Item", 1); var trigger = ReadCom(triggers, "Item", 1);
             arguments = (string)ReadCom(action, "Arguments");
             if ((int)ReadCom(action, "Type") != 0 || !string.Equals((string)ReadCom(action, "Path"), Path.Combine(SystemFolder, "conhost.exe"), StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty((string)ReadCom(action, "WorkingDirectory")) || (int)ReadCom(trigger, "Type") != 9 || Sid((string)ReadCom(trigger, "UserId")) != sid) throw new InvalidDataException("The timer action or trigger differs from the native definition.");
@@ -324,7 +324,7 @@ public static class TimerStartupControl
             dynamic definition = service.NewTask(0);
             try
             {
-                definition.RegistrationInfo.Description = Description;
+                definition.RegistrationInfo.Description = TaskDescription;
                 definition.Principal.UserId = planned.Owner.UserSid; definition.Principal.LogonType = 3; definition.Principal.RunLevel = 0;
                 definition.Settings.Enabled = true; definition.Settings.ExecutionTimeLimit = "PT0S"; definition.Settings.MultipleInstances = 2;
                 definition.Settings.DisallowStartIfOnBatteries = false; definition.Settings.StopIfGoingOnBatteries = false; definition.Settings.StartWhenAvailable = true;
