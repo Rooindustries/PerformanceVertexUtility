@@ -57,6 +57,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "tampered");
         ManyApps(check, 3, failAt: "recreated");
         ManyApps(check, 3, failAt: "final");
+        ManyApps(check, 3, failAt: "held");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -473,7 +474,10 @@ static class RelevantOwnerChecks
                 .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => entry.Status == "deleted") : null;
             if (tampered is not null) File.AppendAllText(tampered.BackupPath, " changed");
             var recreated = failed && failAt is "recreated" or "final" ? Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName : null;
+            var holder = failed && failAt == "held" ? CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var held = holder is { IsInvalid: false };
+            holder?.Dispose();
             var again = changed is null && failAt != "recreated" ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
@@ -569,6 +573,13 @@ static class RelevantOwnerChecks
                     ", never reporting done: failed " + failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", reason " + resumed.Entries[0].Error + " / " + again?.Entries[0].Error);
                 return;
             }
+            if (failAt == "held")
+            {
+                check(failed && held && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                    "R-held: a batch stopped after its first delete and resumed while another program holds its folder open finishes, the folder is gone once that program lets go, and Undo puts everything back: failed " +
+                    failed + ", held " + held + ", resumed " + resumed.Status + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
+                return;
+            }
             if (failAt == "acl")
             {
                 var reason = resumed.Entries[0].Error ?? "";
@@ -607,4 +618,7 @@ static class RelevantOwnerChecks
         check(hash == "529B7C1995D75E9A9B8E95D0A371B9E83FC5AD8AC0D82167F833BB38B6532C02",
             "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
 }

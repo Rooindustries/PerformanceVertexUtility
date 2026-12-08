@@ -36,7 +36,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         var saved = OperationFiles.WriteStarted<FileCleanupJournal>(journalPath) ? ReadJournal(journalPath, reviewHash) : null;
         if (saved?.Status == "applied")
         {
-            Settle(saved);
+            Settle(saved, saved.Entries);
             Save(journalPath, saved);
             return saved;
         }
@@ -84,6 +84,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Status = "backedUp";
                 Commit();
             }
+            var earlier = journal.Entries.Where(entry => entry.Status == "deleted").ToList();
             currentAuthority().Verify(preview.AppId, preview.ProviderIdentityHash);
             journal.Status = "deleting";
             Commit();
@@ -107,8 +108,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Status = "deleted";
                 Commit();
             }
-            if (resuming) Settle(journal);
-            else journal.Status = "applied";
+            Settle(journal, earlier);
             Commit();
         }
         catch (Exception error)
@@ -247,12 +247,13 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal.Entries.All(entry => entry.Status == "pending");
     }
 
-    private static void Settle(FileCleanupJournal journal)
+    private static void Settle(FileCleanupJournal journal, List<FileBackupEntry> deleted)
     {
         journal.Status = "applied";
         foreach (var entry in journal.Entries)
         {
             entry.Error = null;
+            if (!deleted.Contains(entry)) continue;
             try
             {
                 using var present = FileLease.Open(entry.Original.Path);
