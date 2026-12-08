@@ -51,10 +51,17 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         if not passed:
             failures.append(name)
     driver = runner.with_name('Run-FinalVerification.sh')
-    for name, command, expected, extra in [('transport-failure', ['phase', 'summary'], 1, {'PY': '/bin/false'}), ('unknown-start-phase', ['all'], 2, {'FROM': 'unknown'})]:
-        result = subprocess.run(['bash', str(driver), *command], env=env | extra | {'OUT': str(Path(scratch) / name)}, text=True, capture_output=True)
+    adapter = Path(scratch) / 'python-adapter'
+    adapter.write_text('#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec python3 "$@"\n')
+    adapter.chmod(0o700)
+    for name, command, expected, extra in [('transport-failure', ['phase', 'summary'], 1, {}), ('unknown-start-phase', ['all'], 2, {'FROM': 'unknown'})]:
+        out = Path(scratch) / name
+        out.mkdir()
+        (out / 'stage.json').write_text(json.dumps({'machine': 'FIXTURE-ONLY', 'stagingPath': 'C:\\fixture\\source', 'runRoot': 'C:\\fixture', 'manifestSha256': '0' * 64, 'frameId': '0' * 32}))
+        mark = out / 'transport-reached'
+        result = subprocess.run(['bash', str(driver), *command], env=env | extra | {'OUT': str(out), 'HOST': 'fixture-only', 'MACHINE': 'FIXTURE-ONLY', 'PY': str(adapter), 'TRANSPORT_MARK': str(mark)}, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
-        passed = result.returncode == expected
+        passed = result.returncode == expected and mark.exists() == (name == 'transport-failure')
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} expected={expected}')
         if not passed:
             failures.append(name)

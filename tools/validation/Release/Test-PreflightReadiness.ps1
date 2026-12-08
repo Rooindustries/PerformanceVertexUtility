@@ -86,11 +86,19 @@ if($Mode -eq 'contexts'){
         $results.Add('verified-current-only')
         $global:RooIndustriesVerificationInvocationContext=$null
         Refuses {Get-MachineState} 'missing explicit context';$results.Add('missing-context-refuses')
-        foreach($field in 'task','wrapper'){
+        foreach($field in 'task','wrapper','wrapperSha256'){
             $bad=$original|ConvertTo-Json -Depth 15|ConvertFrom-Json
             $bad.$field=$null;$global:RooIndustriesVerificationInvocationContext=$bad
             Refuses {Get-MachineState} ('missing '+$field);$results.Add('missing-'+$field+'-refuses')
         }
+        $bad=$original|ConvertTo-Json -Depth 15|ConvertFrom-Json;$bad.wrapperSha256='0'*64;$global:RooIndustriesVerificationInvocationContext=$bad
+        Refuses {Get-MachineState} 'substituted wrapper hash';$results.Add('wrapper-hash-refuses')
+        $global:RooIndustriesVerificationInvocationContext=$original
+        $wrapperFile=Join-Path $original.run 'wrapper.ps1';$wrapperBytes=[IO.File]::ReadAllBytes($wrapperFile)
+        try{
+            [IO.File]::AppendAllText($wrapperFile,"`n'substituted wrapper'")
+            Refuses {Get-MachineState} 'changed wrapper file';$results.Add('wrapper-file-changed-refuses')
+        }finally{[IO.File]::WriteAllBytes($wrapperFile,$wrapperBytes)}
         $bad=$original|ConvertTo-Json -Depth 15|ConvertFrom-Json;$bad.task=$foreign;$global:RooIndustriesVerificationInvocationContext=$bad
         Refuses {Get-MachineState} 'foreign task context';$results.Add('foreign-task-refuses')
         foreach($field in 'pid','creationTimeFileTimeUtc','imagePath'){

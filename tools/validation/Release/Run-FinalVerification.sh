@@ -30,6 +30,13 @@ load_run() {
   [[ "$(field machine)" == "$MACHINE" ]] || { echo 'Source receipt belongs to another machine.' >&2; return 1; }
   REMOTE_EVIDENCE="$RUN_ROOT\evidence"; REMOTE_BACKUP="$RUN_ROOT\recovery"; GI_WORK="$RUN_ROOT\gi-$FRAME_ID"; REMOTE_RELEASE="$RUN_ROOT\release"
 }
+load_versions() {
+  OLD_VERSION="$(sed '1s/^\xEF\xBB\xBF//; s/\r$//; s/^[[:space:]]*//; s/[[:space:]]*$//' "$ROOT/tools/release/released-versions.txt" 2>/dev/null | grep -v '^#' | grep . | tail -1)" || true
+  NEW_VERSION="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' "$ROOT/docs/internal/frontend/RooIndustries.OptimizationSuite.App/RooIndustries.OptimizationSuite.App.csproj" 2>/dev/null | head -1)" || true
+  [[ -n "$OLD_VERSION" ]] || { echo 'Missing the last released version in tools/release/released-versions.txt.' >&2; return 1; }
+  [[ -n "$NEW_VERSION" ]] || { echo 'Missing the head build version in the app project.' >&2; return 1; }
+}
+installer() { printf 'RooIndustries-OptimizationSuite-%s-setup.exe' "$1"; }
 stage() {
   [[ ! -e "$OUT/stage.json" ]] || { echo 'This run already has a source receipt; use it or select a fresh OUT.' >&2; return 1; }
   "$PY" "$ROOT/tools/validation/windows_ssh.py" --host "$HOST" --expected-machine "$MACHINE" upload --directory roo-industries-final-run --parent "${STAGING_PARENT:?Set an existing admin-protected staging parent}" --include-frontend > "$OUT/stage.json.pending"
@@ -97,13 +104,13 @@ reboot_wait() {
 }
 fetch() { local remote="$1" local_dir="$2"; mkdir -p "$local_dir"; scp -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -r "$HOST:${remote//\\//}" "$local_dir/"; }
 run_all() {
-  load_run
-  [[ -n "$OLD_INSTALLER" ]] || { echo 'Set OLD_INSTALLER to the explicit retained 0.9.0-beta installer.' >&2; return 1; }
-  local old="$OLD_INSTALLER" new="${NEW_INSTALLER:-$REMOTE_RELEASE\RooIndustries-OptimizationSuite-0.10.0-beta-setup.exe}"
-  [[ "$old" == *0.9.0-beta-setup.exe && "$new" == *0.10.0-beta-setup.exe ]] || { echo 'Explicit old/new installer versions do not match.' >&2; return 1; }
   local from="${FROM:-preflight}" go=0 name
   local -a steps=(preflight validators release-build install-old migration-before upgrade migration-after static-checks migration-undo-blocker migration-timer-on migration-clm-remove permissions launchers override incomplete invalidation modes setup-fallbacks hardware loadtimes summary)
   [[ " ${steps[*]} " == *" $from "* ]] || { echo "Unknown starting phase: $from"; return 2; }
+  load_run; load_versions
+  [[ -n "$OLD_INSTALLER" ]] || { echo "Set OLD_INSTALLER to the explicit retained $OLD_VERSION installer." >&2; return 1; }
+  local old="$OLD_INSTALLER" new="${NEW_INSTALLER:-$REMOTE_RELEASE\\$(installer "$NEW_VERSION")}"
+  [[ "$old" == *"\\$(installer "$OLD_VERSION")" && "$new" == *"\\$(installer "$NEW_VERSION")" ]] || { echo "Explicit old/new installers are not $OLD_VERSION and $NEW_VERSION." >&2; return 1; }
   [[ -z "${SKIP:-}" ]] || { echo 'Required verification phases cannot be skipped.' >&2; return 1; }
   for name in "${steps[@]}"; do
     [[ "$name" == "$from" ]] && go=1; [[ "$go" -eq 1 ]] || continue
@@ -118,7 +125,7 @@ run_all() {
       summary) phase summary ;;
       modes)
         local hook_release="$RUN_ROOT\release-test-hooks" modes_status=0
-        local hook_installer="$hook_release\RooIndustries-OptimizationSuite-0.10.0-beta-setup.exe"
+        local hook_installer="$hook_release\\$(installer "$NEW_VERSION")"
         script 'tools\scripts' Build-Release.ps1 40 -TestHooks -OutputRoot "$hook_release" || return 1
         phase install-other -OtherInstaller "$hook_installer" -Label modes-hooks || return 1
         MINUTES=45 phase scenario -Scenario modes || modes_status=$?
@@ -131,8 +138,8 @@ run_all() {
   done
 }
 lifecycle() {
-  load_run; local new="${1:?Specify the retained 0.10.0-beta installer}"
-  [[ "$new" == *0.10.0-beta-setup.exe ]] || { echo 'Expected 0.10.0-beta installer.' >&2; return 1; }
+  load_run; load_versions; local new="${1:?Specify the retained head build installer}"
+  [[ "$new" == *"\\$(installer "$NEW_VERSION")" ]] || { echo "Expected the $NEW_VERSION installer." >&2; return 1; }
   phase uninstall
   phase install-other -OtherInstaller "$new" -Label fresh
   gi initialize initialize

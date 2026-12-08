@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import uuid
@@ -16,6 +17,8 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     root = Path(__file__).resolve().parents[3]
+    released = [line.strip() for line in (root/'tools/release/released-versions.txt').read_text(encoding='utf-8-sig').splitlines() if line.strip() and not line.strip().startswith('#')][-1]
+    head = re.search(r'<Version>([^<]*)</Version>', (root/'docs/internal/frontend/RooIndustries.OptimizationSuite.App/RooIndustries.OptimizationSuite.App.csproj').read_text()).group(1)
     adapter = args.out / 'python-adapter'
     adapter.write_text('#!' + sys.executable + '\n' + r'''
 import json, os, pathlib, subprocess, sys
@@ -73,7 +76,7 @@ sys.exit(status)
         directory.mkdir()
         frame = 'C:\\RooFixture\\roo-industries-final-run-' + uuid.uuid4().hex
         production_root = frame + '\\release'
-        production_installer = production_root + '\\RooIndustries-OptimizationSuite-0.10.0-beta-setup.exe'
+        production_installer = production_root + '\\RooIndustries-OptimizationSuite-' + head + '-setup.exe'
         (directory / 'stage.json').write_text(json.dumps({
             'machine': 'FIXTURE-ONLY', 'stagingPath': frame + '\\source',
             'runRoot': frame, 'manifestSha256': '0' * 64,
@@ -84,7 +87,7 @@ sys.exit(status)
         trace = directory / 'trace.jsonl'
         environment = dict(os.environ, HOST='fixture-only', MACHINE='FIXTURE-ONLY',
                            OUT=str(directory.resolve()), PY=str(adapter.resolve()),
-                           OLD_INSTALLER='C:\\retained\\RooIndustries-OptimizationSuite-0.9.0-beta-setup.exe',
+                           OLD_INSTALLER='C:\\retained\\RooIndustries-OptimizationSuite-' + released + '-setup.exe',
                            NEW_INSTALLER=production_installer, FROM='modes',
                            MODES_CASE=name, MODES_STATE=str(state_file.resolve()),
                            MODES_TRACE=str(trace.resolve()), MODES_PRODUCTION_ROOT=production_root,
