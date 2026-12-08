@@ -372,7 +372,9 @@ try {
     $escaped = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter 'escape-*').Count -gt 0
     Add-RouteCheck 'profile apply refuses a profile id that is not one folder name before changing the process' ($byId.Refused -and $byId.Priority -eq 'Normal') $escaped "wrote its backup outside the state folder, priority $($byId.Priority)"
     $longId = Invoke-Apply 'apply-profile-long' ('p' * 190)
-    Add-RouteCheck 'profile apply refuses a profile id that makes its backup path too long before changing the process' ($longId.Refused -and $longId.Priority -eq 'Normal') ($longId.Message -like '*too long*' -or $longId.Priority -ne 'Normal') "went on to the file system: $($longId.Message) priority $($longId.Priority)"
+    $longBackups = Join-Path $tempRoot 'apply-state\process-profile-backups'
+    $longMade = [IO.Directory]::Exists($longBackups) -and @([IO.Directory]::GetFileSystemEntries($longBackups)).Count -gt 0
+    Add-RouteCheck 'profile apply refuses a profile id that makes its backup path too long before changing the process' ($longId.Refused -and $longId.Priority -eq 'Normal') ($longId.Message -like '*too long*' -or $longId.Priority -ne 'Normal' -or $longMade) "went on to the file system: $($longId.Message) priority $($longId.Priority) backup folder made=$longMade"
     $generation = [guid]::NewGuid().ToString('N')
     $journal = Join-Path $tempRoot 'apply-journal\process-apply.json'
     $spacedBackup = Join-Path $tempRoot "apply-journal\process-profile-backups\ $generation\backup.json"
