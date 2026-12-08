@@ -1915,28 +1915,29 @@ static class BugReportChecks
             return Finish() == ("", "", "governor.log could not be read.\ngovernor.log.1 was not found.\n");
         });
 
-        Arm("A governor log pair that changes while the bug report checks governor.log.1, leaving no governor.log.1 and a new governor.log that cannot be read, is reported with the note that the earlier log changed, not that governor.log.1 was not found", newer, older, () =>
-        {
-            FileStream? locked = null;
-            try
+        foreach (var replaced in new[] { true, false })
+            Arm("A governor log pair whose governor.log is " + (replaced ? "replaced" : "created") + " while the bug report checks governor.log.1, leaving no governor.log.1 and a new governor.log that cannot be read, is reported with the note that the earlier log changed, not that governor.log.1 was not found", replaced ? newer : null, older, () =>
             {
-                using (var oplock = new Oplock(earlier))
+                FileStream? locked = null;
+                try
                 {
-                    Start(1_000_000);
-                    if (!oplock.Broken()) return false;
-                    oplock.Rename(Aside(0));
-                    File.Move(governor, Aside(1));
-                    File.WriteAllText(governor, newer);
-                    locked = new FileStream(governor, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
-                    locked.Lock(0, locked.Length);
+                    using (var oplock = new Oplock(earlier))
+                    {
+                        Start(1_000_000);
+                        if (!oplock.Broken()) return false;
+                        oplock.Rename(Aside(0));
+                        if (replaced) File.Move(governor, Aside(1));
+                        File.WriteAllText(governor, newer);
+                        locked = new FileStream(governor, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+                        locked.Lock(0, locked.Length);
+                    }
+                    var read = Finish();
+                    measured = " (" + seen + ")";
+                    seen = "";
+                    return read == ("", "", "governor.log could not be read.\n" + Changed);
                 }
-                var read = Finish();
-                measured = " (" + seen + ")";
-                seen = "";
-                return read == ("", "", "governor.log could not be read.\n" + Changed);
-            }
-            finally { locked?.Dispose(); }
-        });
+                finally { locked?.Dispose(); }
+            });
 
         foreach (var format in new[] { "fat32", "exfat" })
         {

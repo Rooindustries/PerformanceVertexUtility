@@ -232,12 +232,12 @@ public static class GovernorLog
                 var activeSame = Same(path, active, clock, out var activeError);
                 var same = activeSame && Same(path + ".1", earlier, clock, out recheck)
                     && (active.Identity is not { } identity || identity != earlier.Identity);
-                var rotated = !activeSame && active.Stream is not null && (activeError is null || Missing(activeError));
+                var changed = !activeSame && (active.Stream is not null || Missing(active.Error)) && (activeError is null || Missing(activeError));
                 earlierBusy |= earlier.Error is TimeoutException || recheck is TimeoutException;
                 if (earlier.Error != NotStarted)
                 {
                     earlierChecked = true;
-                    earlierMissing &= Missing(earlier.Error) && (recheck == NotStarted || Missing(recheck)) && !rotated;
+                    earlierMissing &= Missing(earlier.Error) && (recheck == NotStarted || Missing(recheck)) && !changed;
                 }
                 if (!same) continue;
                 older = Tail(path + ".1", earlier, room, clock);
