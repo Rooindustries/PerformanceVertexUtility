@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory)][string]$OutDir,
     [Parameter(Mandatory)][string]$BackupRoot,
     [Parameter(Mandatory)][string]$OldInstaller,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$OldInstallerSha256,
     [Parameter(Mandatory)][string]$CurrentInstaller,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$CurrentInstallerSha256,
     [Parameter(Mandatory)][string]$NewInstaller,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$NewInstallerSha256,
     [string]$Source,
@@ -19,9 +21,9 @@ $FailureModes = @(
     'Account creation or Administrators membership fails: record FAIL, retain the created SID and remove only that account.',
     'LOGON_WITH_PROFILE fails or loads the wrong profile: record FAIL before any timer request and retain the native error and token identity.',
     'The secondary token is filtered or desktop/UIA access fails: record FAIL; never substitute the main account or claim the dashboard loaded.',
-    'Released 0.9 refuses the timer preview/apply: retain request, response, exit and owned identities; stop the scenario and clean the secondary account.',
+    'The earlier release refuses the timer preview/apply: retain request, response, exit and owned identities; stop the scenario and clean the secondary account.',
     'An interactive-token task cannot run without a signed-in secondary account: retain LogonType and trigger SID; use the specified credentialed startup script launch.',
-    'An installer has the wrong hash, fails, or rewrites the secondary script: retain stage-specific runner evidence and fail the exact stale-script assertion.',
+    'An installer has the wrong hash, installs a version out of earlier < current < fixed order, fails, or rewrites the secondary script: retain stage-specific runner evidence and fail the exact stale-script assertion.',
     'The app fails to refresh, its log rotates, or a second launch changes the task/receipt: retain both log generations, script bytes and native task fingerprints and fail.',
     'The startup hash checks fail or the helper/session identity disagrees: retain the script, session, launch receipt and native process identity; stop only proven owned processes.',
     'Uninstall retains the secondary task or omits its removal log: record FAIL before fixture cleanup, keeping the native uninstall evidence.',
@@ -312,9 +314,9 @@ public static class SecondAccountNative {
         $child = Start-Secondary ('old-' + $Action) $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ($stem + '.ps1'))
         if (-not $child.process.WaitForExit(210000)) { Stop-Receipt $child; throw ('Old Host wrapper timed out: ' + $Action) }
         $code = if (Test-Path -LiteralPath ($stem + '.exit')) { [int](Get-Content -LiteralPath ($stem + '.exit') -Raw) } else { -1 }
-        Require ($child.process.ExitCode -eq 0 -and $code -eq 0) ('0.9 B ' + $Action + ' completed') ('wrapper=' + $child.process.ExitCode + ' host=' + $code + ' evidence=' + $stem)
+        Require ($child.process.ExitCode -eq 0 -and $code -eq 0) ('earlier-release B ' + $Action + ' completed') ('wrapper=' + $child.process.ExitCode + ' host=' + $code + ' evidence=' + $stem)
         $reply = Get-Content -LiteralPath ($stem + '.out') -Raw | ConvertFrom-Json
-        Require ($reply.status -ceq 'completed' -and $null -ne $reply.data) ('0.9 B ' + $Action + ' returned completed data') ($stem + '.out')
+        Require ($reply.status -ceq 'completed' -and $null -ne $reply.data) ('earlier-release B ' + $Action + ' returned completed data') ($stem + '.out')
         $reply.data
     }
     function Timer-Evidence([string]$Name) {
@@ -367,7 +369,7 @@ public static class SecondAccountNative {
         }
     }
     function Capture-TimerWorker([string]$Name, [DateTime]$StartedAfter, [string]$LaunchKind) {
-        $sessionPath = if ($LaunchKind -ceq 'worker') { Join-Path $script:ControlRoot 'session.json' } else { Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json' }
+        $sessionPath = Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json'
         $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
         if (-not $session.acquired -or $session.released -or $null -ne $session.error -or
             $null -eq $session.acquireStatus -or $session.acquireStatus -lt 0 -or
@@ -498,6 +500,21 @@ public static class SecondAccountNative {
         })
         Hash-Bytes ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Depth 20 -Compress)))
     }
+    function Uninstall-Entries {
+        foreach ($parent in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+            Get-ChildItem -LiteralPath $parent | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
+                Where-Object { $_.PSChildName -like '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*' -or $_.DisplayName -like '*Optimization Suite*' } | Sort-Object PSPath |
+                ForEach-Object { [ordered]@{name=$_.DisplayName;path=$_.PSPath;version=$_.DisplayVersion} }
+        }
+    }
+    function Installed-Version([string]$Role) {
+        $entries = @(Uninstall-Entries)
+        Save-Json ('installed-' + $Role + '.json') $entries
+        $version = $null
+        Require ($entries.Count -eq 1 -and $entries[0].path -like '*{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*' -and
+            [Version]::TryParse(([string]$entries[0].version -replace '-.*$', ''), [ref]$version)) ('the ' + $Role + ' stage installed one AppId entry with a version') ($entries | ConvertTo-Json -Compress)
+        [pscustomobject]@{ text = [string]$entries[0].version; number = $version }
+    }
     function Independent-Audit {
         $mainSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\' + $mainSid) -ErrorAction SilentlyContinue
@@ -527,11 +544,7 @@ public static class SecondAccountNative {
             }
         })
         $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object TaskName -like 'RooIndustriesCS2_*' | Sort-Object TaskPath,TaskName | ForEach-Object { Get-OwnedTaskReceipt $_.TaskName $_.TaskPath })
-        $uninstall = @(foreach ($parent in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
-            Get-ChildItem -LiteralPath $parent | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
-                Where-Object { $_.PSChildName -like '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*' -or $_.DisplayName -like '*Optimization Suite*' } | Sort-Object PSPath |
-                ForEach-Object { [ordered]@{name=$_.DisplayName;path=$_.PSPath;version=$_.DisplayVersion} }
-        })
+        $uninstall = @(Uninstall-Entries)
         [ordered]@{
             machine=$env:COMPUTERNAME; sid=$mainSid
             state=$state
@@ -623,15 +636,15 @@ public static class SecondAccountNative {
     }
     Require ([Diagnostics.Process]::GetCurrentProcess().SessionId -gt 0) 'the runner has an interactive main-account desktop'
     Require ($install -ieq 'C:\Program Files\Roo Industries\Optimization Suite') 'the scenario uses the normal installed Program Files path' $install
-    foreach ($entry in @(
-        @{name='released 0.9';path=$OldInstaller;hash='94C63DE7F717B385EE51D279E08FAAF5CA13F4EA1332EA58F4299C3E31D1FE4B'},
-        @{name='ce2305c reproduction';path=$CurrentInstaller;hash='C956F4ECA74DEE873A56B35874069AA4B4B4967BB629C8944F1512980112552E'},
+    $installers = @(
+        @{name='earlier release';path=$OldInstaller;hash=$OldInstallerSha256.ToUpperInvariant()},
+        @{name='current release';path=$CurrentInstaller;hash=$CurrentInstallerSha256.ToUpperInvariant()},
         @{name='fixed build';path=$NewInstaller;hash=$NewInstallerSha256.ToUpperInvariant()}
-    )) {
+    )
+    foreach ($entry in $installers) {
         Require ((Get-FileHash -LiteralPath $entry.path).Hash -ceq $entry.hash) ($entry.name + ' installer has its exact expected SHA256') ($entry.path + ' SHA256=' + $entry.hash)
     }
-    Require ($NewInstallerSha256 -ine 'C956F4ECA74DEE873A56B35874069AA4B4B4967BB629C8944F1512980112552E' -and
-        $NewInstallerSha256 -ine '94C63DE7F717B385EE51D279E08FAAF5CA13F4EA1332EA58F4299C3E31D1FE4B') 'the fixed installer differs from both earlier installers'
+    Require (@($installers | ForEach-Object { $_.hash } | Sort-Object -Unique).Count -eq 3) 'the earlier, current and fixed installers all differ' (($installers | ForEach-Object { $_.name + '=' + $_.hash }) -join ' ')
     $script:BeforeAudit = Independent-Audit
     Save-Json 'as-found-before.json' $script:BeforeAudit
     Require (-not $script:BeforeAudit.appFolder -and $script:BeforeAudit.uninstall.Count -eq 0 -and
@@ -670,37 +683,42 @@ public static class SecondAccountNative {
         (Test-Path -LiteralPath ('Registry::HKEY_USERS\' + $script:AccountSid))) 'LOGON_WITH_PROFILE loaded the exact B profile and hive' ($script:ProfilePath + ' :: ' + $script:LocalPath)
     Save-Json 'B-profile.json' ([ordered]@{sid=$script:AccountSid;profile=$script:ProfilePath;localAppData=$script:LocalPath;loaded=$profile.Loaded})
 
-    $script:CurrentStage = '0.9-B-timer-on'
+    $script:CurrentStage = 'earlier-release-B-timer-on'
     Run-Runner 'install-old' 'install-old' @{OldInstaller=$OldInstaller} | Out-Null
-    $previewPath = Join-Path $OutDir 'B-0.9-preview.json'
+    $earlierVersion = Installed-Version 'earlier-release'
+    $previewPath = Join-Path $OutDir 'B-earlier-release-preview.json'
     $preview = Run-OldHost 'tweak-preview' @{
         profileId='roo-industries-migration-timer'
         selections=@(@{settingId='windows.e9d78835a38cf818';optionId='choice-88665aca77848447'})
         outputPath=$previewPath
     }
     Require ($preview.context.owner.userSid -ceq $script:AccountSid -and
-        $preview.selections.Count -eq 1 -and $preview.selections[0].settingId -ceq 'windows.e9d78835a38cf818') '0.9 preview belongs to B and selects only the migration sign-in timer'
+        $preview.selections.Count -eq 1 -and $preview.selections[0].settingId -ceq 'windows.e9d78835a38cf818') 'earlier-release preview belongs to B and selects only the migration sign-in timer'
     $oldApplyStarted = [DateTime]::UtcNow
     Run-OldHost 'tweak-apply' @{previewPath=$previewPath;reviewHash=(Get-FileHash -LiteralPath $previewPath).Hash;confirm=$true} | Out-Null
     $roots = @('RooOptimizationSuite', 'RooIndustriesOptimizationSuite' | ForEach-Object { Join-Path $script:LocalPath ($_ + '\operations\windows-timer') } |
         Where-Object { Test-Path -LiteralPath (Join-Path $_ 'startup.json') })
-    Require ($roots.Count -eq 1) '0.9 created exactly one B timer startup receipt' ($roots -join ',')
+    Require ($roots.Count -eq 1) 'the earlier release created exactly one B timer startup receipt' ($roots -join ',')
     $script:ControlRoot = $roots[0]
-    $old = Timer-Evidence 'old-0.9'
-    $oldWorker = Capture-TimerWorker 'old-0.9' $oldApplyStarted 'worker'
+    $old = Timer-Evidence 'earlier-release'
+    $oldWorker = Capture-TimerWorker 'earlier-release' $oldApplyStarted 'worker'
     Stop-Receipt $oldWorker
-    Check $true 'the exact 0.9 B timer worker was stopped before upgrade' ($oldWorker.Identity | ConvertTo-Json -Compress)
+    Check $true 'the exact earlier-release B timer worker was stopped before upgrade' ($oldWorker.Identity | ConvertTo-Json -Compress)
 
-    $script:CurrentStage = 'reproduce-C956'
+    $script:CurrentStage = 'reproduce-current-release'
     Run-Runner 'upgrade' 'current-upgrade' @{NewInstaller=$CurrentInstaller} | Out-Null
+    $currentVersion = Installed-Version 'current-release'
+    Require ($earlierVersion.number -lt $currentVersion.number) 'the current release installs a later version than the earlier release' ('earlier=' + $earlierVersion.text + ' current=' + $currentVersion.text)
     $currentBefore = Timer-Evidence 'current-before-app'
-    Require ($currentBefore.scriptSha256 -ceq $old.scriptSha256 -and -not $currentBefore.shipped) 'C956 main-account upgrade leaves B script old and stale' ('old=' + $old.scriptSha256 + ' arguments=' + $currentBefore.arguments)
+    Require ($currentBefore.scriptSha256 -ceq $old.scriptSha256 -and -not $currentBefore.shipped) 'current-release main-account upgrade leaves B script old and stale' ('old=' + $old.scriptSha256 + ' arguments=' + $currentBefore.arguments)
     Launch-App 'current-B-app' | Out-Null
     $currentAfter = Timer-Evidence 'current-after-app'
-    Require ($currentAfter.scriptSha256 -ceq $old.scriptSha256) 'RC-F2 reproduced: C956 B app leaves the old script after dashboard plus 60 seconds' $currentAfter.scriptSha256
+    Require ($currentAfter.scriptSha256 -ceq $old.scriptSha256) 'RC-F2 reproduced: the current-release B app leaves the old script after dashboard plus 60 seconds' $currentAfter.scriptSha256
 
     $script:CurrentStage = 'fixed-B-refresh'
     Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller} | Out-Null
+    $fixedVersion = Installed-Version 'fixed-build'
+    Require ($currentVersion.number -lt $fixedVersion.number) 'the fixed build installs a later version than the current release' ('current=' + $currentVersion.text + ' fixed=' + $fixedVersion.text)
     $fixedBefore = Timer-Evidence 'fixed-before-app'
     Require ($fixedBefore.scriptSha256 -ceq $old.scriptSha256) 'fixed main-account upgrade still leaves B script old before B app' $fixedBefore.scriptSha256
     if (-not $UninstallBeforeSecondUser) {
@@ -753,11 +771,11 @@ public static class SecondAccountNative {
                 if (-not $script:ControlRoot) {
                     $partialRoots = @('RooOptimizationSuite', 'RooIndustriesOptimizationSuite' | ForEach-Object {
                         Join-Path $script:LocalPath ($_ + '\operations\windows-timer')
-                    } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'session.json') })
+                    } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'launch.json') })
                     if ($partialRoots.Count -eq 1) { $script:ControlRoot = $partialRoots[0] }
                 }
                 if ($script:ControlRoot) {
-                    foreach ($sessionPath in @((Join-Path $script:ControlRoot 'session.json'), (Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json'))) {
+                    foreach ($sessionPath in @(Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json')) {
                         if (-not (Test-Path -LiteralPath $sessionPath)) { continue }
                         $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
                         $known = @($script:Processes | Where-Object {
@@ -765,7 +783,8 @@ public static class SecondAccountNative {
                         })
                         if ($known.Count -or -not $session.acquired -or $session.released -or
                             -not (Get-Process -Id $session.processId -ErrorAction SilentlyContinue)) { continue }
-                        $kind = if ($sessionPath -ieq (Join-Path $script:ControlRoot 'session.json')) { 'worker' } else { 'autostart' }
+                        $workerLaunch = Join-Path $script:ControlRoot 'launch.json'
+                        $kind = if ((Test-Path -LiteralPath $workerLaunch) -and (Get-Content -LiteralPath $workerLaunch -Raw | ConvertFrom-Json).sessionId -ceq $session.launch.sessionId) { 'worker' } else { 'autostart' }
                         Capture-TimerWorker ('cleanup-' + $kind) $script:StartedUtc $kind | Out-Null
                     }
                 }
