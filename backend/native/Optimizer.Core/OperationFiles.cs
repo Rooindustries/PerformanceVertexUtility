@@ -92,6 +92,7 @@ public static class OperationFiles
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
+        Writing?.Invoke(path, bytes);
 #endif
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var file = new TemporaryFile(path);
@@ -108,6 +109,7 @@ public static class OperationFiles
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
+    internal static Action<string, byte[]>? Writing { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)

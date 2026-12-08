@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using RooIndustries.Optimizer;
 
 static class ReplaceRaceChecks
@@ -7,6 +9,70 @@ static class ReplaceRaceChecks
         Race(check, "Read", path => { OperationFiles.Read<Dictionary<string, int>>(path); OperationFiles.HashFile(path); });
         Race(check, "ReadAllText", path => OperationFiles.ReadAllText(path));
         Race(check, "ReadAllBytes", path => OperationFiles.ReadAllBytes(path));
+        Mapped(check);
+    }
+
+    private static void Mapped(Action<bool, string> check)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "roo-industries-mapped-replace-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(root, "state.json");
+        void Reset() => OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 1 });
+        string Replace()
+        {
+            try { OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 2 }); return "written"; }
+            catch (Exception error) { return error.GetType().Name + " 0x" + error.HResult.ToString("X8") + ": " + error.Message; }
+        }
+        bool Kept() => OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 1 && !Directory.GetFiles(root, "*.tmp").Any();
+        const string Denied = "UnauthorizedAccessException 0x80070005";
+        try
+        {
+            Directory.CreateDirectory(root);
+            string outcome;
+            Reset();
+            using (Map(path, 300)) outcome = Replace();
+            check(outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
+                "A replace waits while another process maps the file it replaces and lands once the mapping closes: " + outcome);
+            var clock = new Stopwatch();
+            Reset();
+            using (Map(path, 5000)) { clock.Start(); outcome = Replace(); clock.Stop(); }
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(),
+                "A replace that another process blocks past the wait fails with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
+            Reset();
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            clock.Restart();
+            outcome = Replace();
+            clock.Stop();
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(),
+                "A replace the file system refuses for good fails with access denied after the wait and keeps the previous file whole: " + outcome);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(root, true);
+        }
+    }
+
+    private sealed class Holder(Process process) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (!process.WaitForExit(10000)) process.Kill();
+            process.Dispose();
+        }
+    }
+
+    private static Holder Map(string path, int milliseconds)
+    {
+        var script = "$s=[IO.File]::Open(" + RooIndustriesPowerShellText.Literal(path) + ",'Open','Read','ReadWrite, Delete');" +
+            "$m=[IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($s,$null,0,'Read',$null,'None',$true);$s.Dispose();" +
+            "$v=$m.CreateViewAccessor(0,0,'Read');[Console]::Out.WriteLine('mapped');[Console]::Out.Flush();" +
+            "Start-Sleep -Milliseconds " + milliseconds + ";$v.Dispose();$m.Dispose()";
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
+        var process = Process.Start(start)!;
+        var line = process.StandardOutput.ReadLine();
+        if (line != "mapped") { process.Kill(); throw new InvalidOperationException("The mapping process did not map " + path + ": " + line); }
+        return new Holder(process);
     }
 
     private static void Race(Action<bool, string> check, string name, Action<string> read)

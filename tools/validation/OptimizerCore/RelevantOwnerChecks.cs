@@ -46,6 +46,8 @@ static class RelevantOwnerChecks
         ManyApps(check, 51);
         ManyApps(check, 120);
         ManyApps(check, 3, lockFirst: true);
+        ManyApps(check, 3, failAt: "backup");
+        ManyApps(check, 3, failAt: "delete");
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
@@ -362,7 +364,7 @@ static class RelevantOwnerChecks
                 row.Id + ": " + row.Text + " is " + row.Outcome + ", so the cleanup stops before any backup or deletion: " + string.Join("; ", result.Errors));
         }
     }
-    static void ManyApps(Action<bool, string> check, int count, bool lockFirst = false)
+    static void ManyApps(Action<bool, string> check, int count, bool lockFirst = false, string? failAt = null)
     {
         var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
         var maps = Path.Combine(root, "maps");
@@ -396,11 +398,31 @@ static class RelevantOwnerChecks
             var journal = Path.Combine(root, "batch-journal.json");
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
             CleanupBatchJournal applied;
-            using (lockFirst ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
-                applied = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var failed = false;
+            OperationFiles.Writing = failAt is null ? null : (_, bytes) =>
+            {
+                if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null) return;
+                var states = saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray();
+                if (failAt == "backup" ? (string?)saved["status"] == "preparing" && states.Contains("backedUp") : states.Contains("deleted") && states.Contains("deleteIntent"))
+                {
+                    failed = true;
+                    throw new UnauthorizedAccessException("Access is denied.");
+                }
+            };
+            try
+            {
+                using (lockFirst ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                    applied = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            }
+            finally { OperationFiles.Writing = null; }
             var gone = Directory.GetDirectories(apps).Length == 0;
             var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            if (failAt is not null)
+            {
+                gone = Directory.GetDirectories(apps).Length == 0;
+                mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
+            }
             var restored = batch.Restore(journal);
             var back = Directory.GetDirectories(apps).Length == count;
             var first = applied.Entries.FirstOrDefault(entry => entry.Status != "applied");
@@ -421,6 +443,14 @@ static class RelevantOwnerChecks
                     resumed.Status == "applied" && restored.Status == "restored" && back,
                     "B3: a batch whose first fingerprint file can't be deleted when it applies still applies in full and keeps that file; once it is older than seven days a review prepared while it is still locked succeeds and leaves it, and the next review prunes it: " +
                     applied.Status + ", fingerprint files left " + mapsLeft + ", review while locked " + (previewError ?? "prepared") + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
+                return;
+            }
+            if (failAt is not null)
+            {
+                check(failed && applied.Status == "needsReconciliation" && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                    "R-" + failAt + ": a batch whose file journal save fails once " + (failAt == "backup" ? "during backup" : "after the first delete") +
+                    " finishes when resumed, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
+                    ", resumed " + resumed.Status + ", fingerprint files left " + mapsLeft + ", undo " + restored.Status + (first is null ? "" : ", first stop " + first.Error));
                 return;
             }
             check(applied.Status == "applied" && gone && mapsLeft == 0 && resumed.Status == "applied" && restored.Status == "restored" && back,
