@@ -122,7 +122,7 @@ function Test-Path {
 }
 
 '@
-$fixtureOnly=$fixtureOnly.Replace('CURRENT_RULES',(Join-Path $local 'RooIndustriesOptimizationSuite\process-rules\rules').Replace("'","''")).Replace('LEGACY_RULES',(Join-Path $local 'RooOptimizationSuite\process-rules\rules').Replace("'","''"))
+$fixtureOnly=$fixtureOnly.Replace('CURRENT_RULES',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $local 'RooIndustriesOptimizationSuite\process-rules\rules'))).Replace('LEGACY_RULES',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $local 'RooOptimizationSuite\process-rules\rules')))
 $clm='$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; '
 $noWmi='function Get-CimInstance { throw ''WMI is unavailable'' }; function Invoke-CimMethod { throw ''WMI is unavailable'' }; '
 $noTasks=$noWmi+'function Get-ScheduledTask { }; function Disable-ScheduledTask { throw ''WMI is unavailable'' }; function Enable-ScheduledTask { throw ''WMI is unavailable'' }; function Register-ScheduledTask { throw ''WMI is unavailable'' }; '
@@ -368,7 +368,7 @@ end;
         [IO.File]::WriteAllText((Join-Path $decoyTasks $taskName),$decoyXml,[Text.Encoding]::Unicode)
         foreach($mode in @(@{name='nowmi';prefix=$noTasks},@{name='clm';prefix=$clm})){
             Set-Fixture $false $true $false
-            $prefix='@()|ConvertTo-Json|Out-Null; '+$mode.prefix+'$env:SystemRoot='''+$decoyWindows.Replace("'","''")+'''; '
+            $prefix='@()|ConvertTo-Json|Out-Null; '+$mode.prefix+'$env:SystemRoot='''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($decoyWindows)+'''; '
             $run=Invoke-Setup ($mode.name+'-systemroot-decoy-suspend') 'Suspend' $prefix $setup.Id
             $state=[string](Get-ScheduledTask -TaskName $taskName).State
             Check ($run.exit -eq 0 -and $state -eq 'Disabled' -and $run.log -match 'Suspended 1 governor tasks' -and $run.log -notmatch ('Ignoring.*'+[regex]::Escape($taskName))) ('RV2e: scheduler XML stays authoritative under poisoned SystemRoot with a fabricated native task file ('+$mode.name+')') ('exit='+$run.exit+' state='+$state+' '+$run.log)
@@ -501,7 +501,7 @@ public static class RooIndustriesSetupResponseHelper {
         $selectedResponses++
         Set-Fixture $false $true $false
         $null=Invoke-Setup ($response.name+'-suspend') 'Suspend' '' $setup.Id
-        $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+"if(`$PolicyRoot -ine '"+$policyRoot.Replace("'","''")+"'){throw 'Worker request escaped fixture'}; "+$response.body
+        $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+"if(`$PolicyRoot -ine '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($policyRoot)+"'){throw 'Worker request escaped fixture'}; "+$response.body
         [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'),$body,[Text.UTF8Encoding]::new($true))
         $run=Invoke-Setup ($response.name+'-resume') 'Resume' '' $setup.Id
         $recovery=[bool](Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)

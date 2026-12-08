@@ -55,8 +55,8 @@ try {
 
     $results = Join-Path $env:TEMP ('roo-industries-standard-token-' + [Guid]::NewGuid().ToString('N') + '.json')
     $inner = Join-Path $env:TEMP 'roo-industries-standard-token.ps1'
-    $targets = ($paths.Keys | ForEach-Object { "'" + $_ + "'='" + $paths[$_].Replace("'", "''") + "'" }) -join ';'
-    $log = (Join-Path $paths['logs'] 'app.log').Replace("'", "''")
+    $targets = ($paths.Keys | ForEach-Object { "'" + $_ + "'='" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($paths[$_]) + "'" }) -join ';'
+    $log = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $paths['logs'] 'app.log'))
     @"
 `$ErrorActionPreference='Stop'
 `$out=[ordered]@{groups=@(whoami /groups | Select-String 'S-1-5-32-544' | ForEach-Object { [string]`$_ })}

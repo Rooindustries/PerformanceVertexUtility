@@ -94,7 +94,6 @@ function Hash-Bytes([byte[]]$Bytes) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '') } finally { $sha.Dispose() }
 }
-function Literal([string]$Value) { "'" + $Value.Replace("'", "''") + "'" }
 function Command-Argument([string]$Value) {
     '"' + [regex]::Replace([regex]::Replace($Value, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
 }
@@ -301,12 +300,12 @@ public static class SecondAccountNative {
         $request = @{ schemaVersion = 1; repoRoot = $install }
         foreach ($name in $Fields.Keys) { $request[$name] = $Fields[$name] }
         [IO.File]::WriteAllText(($stem + '.request.json'), ($request | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
-        $body = '$ErrorActionPreference = ''Stop''; . ' + (Literal (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')) + [char]10 +
-            '$start = [Diagnostics.ProcessStartInfo]::new(); $start.FileName = ' + (Literal $hostExe) +
-            '; $start.Arguments = ' + (Literal ($Action + ' "' + $stem + '.request.json"')) +
+        $body = '$ErrorActionPreference = ''Stop''; . ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1'))+"'") + [char]10 +
+            '$start = [Diagnostics.ProcessStartInfo]::new(); $start.FileName = ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($hostExe)+"'") +
+            '; $start.Arguments = ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($Action + ' "' + $stem + '.request.json"'))+"'") +
             '; $start.UseShellExecute = $false; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.CreateNoWindow = $true' + [char]10 +
-            '$process = [Diagnostics.Process]::Start($start); $owned = New-OwnedProcess $process; if (-not $owned) { throw ''Old Host exited before its identity was retained'' }; $owned.Identity | ConvertTo-Json | Set-Content -LiteralPath ' + (Literal ($stem + '.host-process.json')) + ' -Encoding UTF8' + [char]10 +
-            '$out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); if (-not $process.WaitForExit(180000)) { Stop-OwnedProcess $owned; throw ''Old Host timed out'' }; $out.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.out')) + ' -Encoding UTF8; $err.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.err')) + ' -Encoding UTF8; $process.ExitCode | Set-Content -LiteralPath ' + (Literal ($stem + '.exit')) + '; exit $process.ExitCode'
+            '$process = [Diagnostics.Process]::Start($start); $owned = New-OwnedProcess $process; if (-not $owned) { throw ''Old Host exited before its identity was retained'' }; $owned.Identity | ConvertTo-Json | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.host-process.json'))+"'") + ' -Encoding UTF8' + [char]10 +
+            '$out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); if (-not $process.WaitForExit(180000)) { Stop-OwnedProcess $owned; throw ''Old Host timed out'' }; $out.Result | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.out'))+"'") + ' -Encoding UTF8; $err.Result | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.err'))+"'") + ' -Encoding UTF8; $process.ExitCode | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.exit'))+"'") + '; exit $process.ExitCode'
         [IO.File]::WriteAllText(($stem + '.ps1'), $body, [Text.UTF8Encoding]::new($true))
         $child = Start-Secondary ('old-' + $Action) $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ($stem + '.ps1'))
         if (-not $child.process.WaitForExit(210000)) { Stop-Receipt $child; throw ('Old Host wrapper timed out: ' + $Action) }

@@ -66,7 +66,7 @@ function New-NvpiMockShim {
         [ValidateSet('Success','ExportFail','ExportNoFile','ExportEmpty','ImportFail','Timeout')]
         [string]$Behavior
     )
-    $escapedLog = $LogPath.Replace("'", "''")
+    $escapedLog = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($LogPath)
     $content = @'
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 $logPath = '__LOG__'

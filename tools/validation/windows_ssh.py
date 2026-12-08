@@ -63,7 +63,7 @@ def run_transport(host: str, program: str, arguments, timeout: float = COMMAND_T
 
 
 def ps_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    return "'" + re.sub("['\u2018-\u201b]", r'\g<0>\g<0>', value) + "'"
 
 
 def invoke(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):

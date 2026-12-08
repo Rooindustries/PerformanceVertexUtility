@@ -247,8 +247,8 @@ foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
 [IO.File]::AppendAllText('@LOG@',($seen|ConvertTo-Json -Compress)+[Environment]::NewLine)
 & '@SCRIPTS@\Get-CleanupAuthority.ps1' -QueueJournalPath $QueueJournalPath -AppId $AppId -AllowFixtureExecution:$AllowFixtureExecution
 '@
-    $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''"))
-    $authority=$authority.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
+    $authority=$authority.Replace('@LOG@',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($helperLog))
+    $authority=$authority.Replace('@SCRIPTS@',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PSScriptRoot))
     [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority)
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
     Add-Type @'
