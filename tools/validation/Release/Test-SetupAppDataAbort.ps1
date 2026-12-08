@@ -27,16 +27,35 @@ function Stop-Tree($Root,$Processes){
 }
 function Wait-ProofSetup($Child,[string]$Image,[string]$Name){
     $script:boxes=[Collections.Generic.List[string]]::new()
+    $seen=[Collections.Generic.List[string]]::new()
+    $phases=[Collections.Generic.List[string]]::new()
+    $phaseFile=Join-Path $caseRoot 'phase.txt'
+    $phase=''
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while(-not $Child.WaitForExit(250)){
+        $at=$clock.Elapsed.TotalSeconds.ToString('0.0')+' s'
+        $now=$phase
+        try{if([IO.File]::Exists($phaseFile)){$now=[IO.File]::ReadAllText($phaseFile).Trim()}}catch{$now=$phase}
+        if($now -cne $phase){$phase=$now;$phases.Add($at+' '+$now)}
         $ids=@($Child.Id)+@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$Child.Id)|ForEach-Object {[int]$_.ProcessId})
-        foreach($text in [RooIndustriesProof.Boxes]::Close([int[]]$ids,(Join-Path $caseRoot 'phase.txt'))){$script:boxes.Add($text)}
+        foreach($text in [RooIndustriesProof.Boxes]::Close([int[]]$ids,$phaseFile)){$script:boxes.Add($text);$seen.Add($at+' '+$text)}
         if($clock.ElapsedMilliseconds -lt $setupLimit){continue}
         Check $false ('The native setup event proof finishes within '+($setupLimit/1000)+' s') $Name
         $timedOut='The native setup event proof timed out ('+$Name+')'
+        $all=@()
+        try{$all=@(Get-CimInstance Win32_Process -ErrorAction Stop)}catch{$timedOut+="`nprocesses unread: "+$_.Exception.Message}
+        $tree=[Collections.Generic.List[object]]::new()
+        $tree.AddRange(@($all|Where-Object {$_.ProcessId -eq $Child.Id}))
+        for($i=0;$i -lt $tree.Count;$i++){$tree.AddRange(@($all|Where-Object {$_.ParentProcessId -eq $tree[$i].ProcessId -and $_.CreationDate -gt $tree[$i].CreationDate}))}
+        $timedOut+="`nphase.txt="+$phase+"`nphases: "+($phases -join '; ')+'; timed out at '+$clock.Elapsed.TotalSeconds.ToString('0.0')+' s'
+        $timedOut+="`nboxes closed: "+$(if($seen.Count){$seen -join '; '}else{'none'})
+        $timedOut+="`nsetup processes: "+(@($tree|ForEach-Object {[string]$_.ProcessId+'<'+$_.ParentProcessId+' '+$_.Name+' '+$_.CommandLine}) -join '; ')
+        $timedOut+="`nsetup windows: "+(@([RooIndustriesProof.Boxes]::Windows([int[]]@($tree|ForEach-Object {[int]$_.ProcessId}))) -join '; ')
+        $log=Join-Path $OutDir ($Name+'-inno.log')
+        if(Test-Path -LiteralPath $log){$timedOut+="`nsetup log tail:`n"+(@(Get-Content -LiteralPath $log -Tail 25) -join "`n")}
         $left=@()
-        try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$Child.Id;CreationDate=$Child.StartTime;ExecutablePath=$Image}) @(Get-CimInstance Win32_Process -ErrorAction Stop))}catch{$left+=$_.Exception.Message}
-        if($left.Count){$timedOut+=': '+($left -join '; ')}
+        try{$left+=@(Stop-Tree ([pscustomobject]@{ProcessId=$Child.Id;CreationDate=$Child.StartTime;ExecutablePath=$Image}) $all)}catch{$left+=$_.Exception.Message}
+        if($left.Count){$timedOut+="`nleft running: "+($left -join '; ')}
         throw $timedOut
     }
     $Child.ExitCode
@@ -99,7 +118,13 @@ var text=new List<string>();
 EnumChildWindows(w,(k,m)=>{var n=new StringBuilder(64);GetClassName(k,n,n.Capacity);var t=new StringBuilder(4096);SendMessage(k,0x0D,(IntPtr)t.Capacity,t);if(n.ToString()=="Static"&&t.Length>0)text.Add(t.ToString());return true;},IntPtr.Zero);
 shown.Add((System.IO.File.Exists(phase)?System.IO.File.ReadAllText(phase).Trim():"")+"-box="+string.Join(" ",text).Replace("\r"," ").Replace("\n"," ").Trim());
 PostMessage(w,0x10,IntPtr.Zero,IntPtr.Zero);return true;},IntPtr.Zero);
-return shown.ToArray();}}}
+return shown.ToArray();}
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr w,StringBuilder s,int n);
+public static string[] Windows(int[] ids){
+var found=new List<string>();
+EnumWindows((w,l)=>{int p;GetWindowThreadProcessId(w,out p);if(Array.IndexOf(ids,p)<0)return true;var c=new StringBuilder(64);GetClassName(w,c,c.Capacity);var t=new StringBuilder(512);GetWindowText(w,t,t.Capacity);
+found.Add(p+" "+c+(IsWindowVisible(w)?" visible ":" hidden ")+t.ToString().Replace("\r"," ").Replace("\n"," "));return true;},IntPtr.Zero);
+return found.ToArray();}}}
 '@
     $stage=Join-Path $work 'payload';New-Item -ItemType Directory -Path (Join-Path $stage 'backend\scripts'),(Join-Path $stage 'assets\brand\roo-industries')|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'assets\brand\roo-industries\favicon.ico') -Destination (Join-Path $stage 'assets\brand\roo-industries\favicon.ico')
