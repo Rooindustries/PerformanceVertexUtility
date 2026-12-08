@@ -42,6 +42,7 @@ $counts = [ordered]@{}
 $term = ''
 $oneMatch = ''
 $app = $null
+$failure = $null
 $handle = [IntPtr]::Zero
 $buildLog = Join-Path $directory 'build.log'
 
@@ -215,16 +216,23 @@ try {
     Add-Check 'One matching tool reads "1 tool", never "1 tools"' ($oneMatch -ceq '1 tool' -and -not @($counts.Values | Where-Object { $_ -ceq '1 tools' }).Count) ($term + ': ' + $oneMatch)
 }
 catch {
+    $failure = $_
     Add-Check ('UI run finished: ' + $_.Exception.Message) $false
 }
+function Clean([scriptblock]$Do) { try { & $Do } catch { Add-Check ('Cleanup finished: ' + $_.Exception.Message) $false; throw } }
+try {
+    Invoke-HarnessFinish $failure @(
+        { if ($env:ROO_INDUSTRIES_INITIAL_NAV) { Remove-Item Env:ROO_INDUSTRIES_INITIAL_NAV } },
+        { Clean { if ($app -and -not $app.process.HasExited) { [void]$app.process.CloseMainWindow(); [void]$app.process.WaitForExit(20000) } } },
+        { Clean { if ($app) { Stop-HarnessProcess $app } } },
+        { $checks | ForEach-Object { $(if ($_.passed) { 'PASS ' } else { 'FAIL ' }) + $_.name + $(if ($_.detail) { ' :: ' + $_.detail } else { '' }) } | Set-Content -LiteralPath (Join-Path $directory 'tools-page-ui.txt') -Encoding UTF8 },
+        { [ordered]@{ categories = $categories; counts = $counts; search = $term; oneMatch = $oneMatch; texts = $seen; checks = $checks } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $directory 'tools-page-ui.json') -Encoding UTF8 })
+}
+catch {
+    $failure = $_
+    throw
+}
 finally {
-    if ($env:ROO_INDUSTRIES_INITIAL_NAV) { Remove-Item Env:ROO_INDUSTRIES_INITIAL_NAV }
-    if ($app) {
-        if (-not $app.process.HasExited) { [void]$app.process.CloseMainWindow(); [void]$app.process.WaitForExit(20000) }
-        Stop-HarnessProcess $app
-    }
-    $checks | ForEach-Object { $(if ($_.passed) { 'PASS ' } else { 'FAIL ' }) + $_.name + $(if ($_.detail) { ' :: ' + $_.detail } else { '' }) } | Set-Content -LiteralPath (Join-Path $directory 'tools-page-ui.txt') -Encoding UTF8
-    [ordered]@{ categories = $categories; counts = $counts; search = $term; oneMatch = $oneMatch; texts = $seen; checks = $checks } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $directory 'tools-page-ui.json') -Encoding UTF8
-    Write-Output ('ROO_INDUSTRIES_TOOLS_PAGE ' + $(if (@($checks | Where-Object { -not $_.passed }).Count) { 'fail' } else { 'pass' }) + ' ' + $directory)
+    Write-Output ('ROO_INDUSTRIES_TOOLS_PAGE ' + $(if ($failure -or @($checks | Where-Object { -not $_.passed }).Count) { 'fail' } else { 'pass' }) + ' ' + $directory)
 }
 if (@($checks | Where-Object { -not $_.passed }).Count) { exit 1 }

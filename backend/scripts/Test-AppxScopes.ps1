@@ -1,4 +1,5 @@
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 . (Join-Path $PSScriptRoot 'InstalledAppIdentity.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 function Assert([bool]$condition,[string]$name){if(-not $condition){throw $name};Write-Host ('PASS '+$name)}
@@ -60,3 +61,62 @@ $bundle.Version='2.0.0.0'
 Assert ($null -eq (Get-RooIndustriesAppxParentBundle $main @($main,$bundle) $other -AllUsers)) 'A different bundle version cannot hide another installed package'
 $bundle.Version='1.0.0.0'
 Reject {Get-RooIndustriesAppxParentBundle $main @($main,$bundle,$bundle) $other -AllUsers} 'Ambiguous parent bundles require review instead of choosing one arbitrarily'
+
+$work=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-appx-queue-'+[guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($work)|Out-Null
+try {
+    $removed=Join-Path $work 'removed.txt';$received=Join-Path $work 'received.txt';$oldRan=Join-Path $work 'old-ran.txt'
+    $package.Dependencies=@();$package.NonRemovable=$false
+    function Get-AppxPackage {[CmdletBinding()]param([string]$User,[string[]]$PackageTypeFilter) if($User -eq $current -and -not (Test-Path -LiteralPath $removed)){$package}}
+    $app=[pscustomobject]@{appId='appx:roo-industries-queue-fixture';displayName='Roo Industries package fixture';publisher='Roo Industries Fixture';sourceType='appx';packageId=$full
+        sourceIdentity=$first;packageFacts=(Get-RooIndustriesAppxFacts $package);risk='low';protected=$false;categories=@('application')}
+    $inventory=Join-Path $work 'inventory.json';Write-RooIndustriesOperationJson @{schemaVersion=1;apps=@($app)} $inventory
+    $planPath=Join-Path $work 'plan.json'
+    $preview=(& (Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1') -AppId $app.appId -InventoryPath $inventory -OutputPath $planPath)|Out-String|ConvertFrom-Json
+    $entry=$preview.data.entries[0];$remover=Join-Path $PSScriptRoot 'Remove-RooIndustriesAppx.ps1'
+    Assert ($preview.status -eq 'preview' -and ($entry.arguments -join '|') -ceq ((Get-RooIndustriesPowerShellStart $remover).arguments -join '|') -and $entry.commandLine -notlike ('*'+$current+'*') -and $entry.commandLine -notlike ('*'+$full+'*') -and $entry.scriptSha256 -ceq (Get-FileHash -LiteralPath $remover -Algorithm SHA256).Hash.ToLowerInvariant()) 'A new package removal plan runs the shipped script with no account or package on its command line and records the script hash'
+    $recorder=Join-Path $work 'Remove-RooIndustriesAppx.ps1'
+    [IO.File]::WriteAllText($recorder,"[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($received))',([string]`$args.Count+'|'+`$env:ROO_INDUSTRIES_APPX_USER_SID+'|'+`$env:ROO_INDUSTRIES_APPX_PACKAGE));[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($removed))','removed');exit 0")
+    function New-QueueEntry {
+        $copy=$entry|ConvertTo-Json -Depth 20|ConvertFrom-Json
+        $copy.arguments=@($copy.arguments|ForEach-Object {if($_ -ceq $remover){$recorder}else{$_}})
+        $copy.commandLine=Get-RooIndustriesBulkCommandLine $copy;$copy.scriptSha256=(Get-FileHash -LiteralPath $recorder -Algorithm SHA256).Hash.ToLowerInvariant()
+        return $copy
+    }
+    function Invoke-QueueEntry($Entry) {
+        $state=[pscustomobject]@{entryId=$Entry.entryId;appId=$Entry.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}
+        $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';plan=[pscustomobject]@{queueId=$preview.data.queueId;fixtureUninstallKey=''};entries=@($state)}
+        Assert-RooIndustriesValidationScript $recorder
+        Invoke-RooIndustriesBulkEntry $Entry $state $journal (Join-Path $work ('journal-'+[guid]::NewGuid().ToString('N')+'.json')) 60 '' $work
+        return $state
+    }
+    $state=Invoke-QueueEntry (New-QueueEntry)
+    $values=if(Test-Path -LiteralPath $received){[IO.File]::ReadAllText($received)}else{''}
+    Assert ($state.outcome.success -and $values -ceq ('0|'+$current+'|'+$full) -and (Test-Path -LiteralPath $removed) -and -not (Test-Path Env:ROO_INDUSTRIES_APPX_USER_SID) -and -not (Test-Path Env:ROO_INDUSTRIES_APPX_PACKAGE)) ('A package removal runs the reviewed script with the reviewed account and package passed only through its environment: '+$values)
+    Remove-Item -LiteralPath $removed,$received
+    $changed=New-QueueEntry
+    [IO.File]::AppendAllText($recorder,"`r`n")
+    $state=Invoke-QueueEntry $changed
+    Assert ($state.state -eq 'failed-before-start' -and $state.error -ceq 'The removal script changed after review. Create a fresh plan.' -and $state.attemptCount -eq 0 -and -not (Test-Path -LiteralPath $received) -and -not (Test-Path -LiteralPath $removed)) 'A package removal script changed after review is refused before anything starts'
+    $old=$entry|ConvertTo-Json -Depth 20|ConvertFrom-Json
+    $old.PSObject.Properties.Remove('scriptSha256')
+    $old.arguments=@('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($oldRan))','ran')")))
+    $old.commandLine=Get-RooIndustriesBulkCommandLine $old
+    $oldPlan=Join-Path $work 'old-plan.json';$oldResult=$preview|ConvertTo-Json -Depth 32|ConvertFrom-Json;$oldResult.data.entries=@($old)
+    Write-RooIndustriesOperationJson $oldResult $oldPlan
+    $oldHash=(Get-FileHash -LiteralPath $oldPlan).Hash;$oldJournal=Join-Path $work 'old-journal.json'
+    $review=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $oldPlan -ReviewSha256 $oldHash -JournalPath $oldJournal)|Out-String|ConvertFrom-Json
+    $apply=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $oldPlan -ReviewSha256 $oldHash -JournalPath $oldJournal -ConfirmApply -ManualReviewApproved)|Out-String|ConvertFrom-Json
+    $state=Invoke-QueueEntry $old
+    $earlier='This removal list was reviewed by an earlier version of the app. Choose the apps again to review it with this version.'
+    Assert ($review.status -eq 'preview' -and $apply.status -eq 'failed' -and $apply.errors[0].message -ceq $earlier -and -not (Test-Path -LiteralPath $oldJournal) -and $state.state -eq 'failed-before-start' -and $state.error -ceq $earlier -and -not (Test-Path -LiteralPath $oldRan) -and -not (Test-Path -LiteralPath $removed)) 'A saved plan with an encoded package removal command still opens for review, but Apply refuses it before anything is written or run'
+    $oldState=[pscustomobject]@{entryId=$old.entryId;appId=$old.appId;state='needs-reconciliation';attemptCount=1;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}
+    Write-RooIndustriesOperationJson ([pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$oldHash;plan=$oldResult.data;entries=@($oldState);bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}) $oldJournal
+    $status=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Status -JournalPath $oldJournal)|Out-String|ConvertFrom-Json
+    $check=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Reconcile -JournalPath $oldJournal -ConfirmApply)|Out-String|ConvertFrom-Json
+    Assert ($status.status -eq 'needs-reconciliation' -and $check.status -eq 'needs-reconciliation' -and -not $check.errors.Count -and $check.data.entries[0].attemptCount -eq 1 -and -not (Test-Path -LiteralPath $oldRan)) 'A journal an earlier version wrote for such a plan still reports and checks its removal without running anything'
+} finally {
+    Remove-Item -LiteralPath Env:ROO_INDUSTRIES_APPX_USER_SID,Env:ROO_INDUSTRIES_APPX_PACKAGE -ErrorAction SilentlyContinue
+    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
+}
+Assert (-not (Test-Path -LiteralPath $work)) 'The package queue fixtures are removed'

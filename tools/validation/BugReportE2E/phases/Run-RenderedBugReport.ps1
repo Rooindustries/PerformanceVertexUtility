@@ -181,6 +181,7 @@ function Assert-RooIndustriesAttachmentRefresh($Final){
 }
 $owned=$null;$stdout=$null;$stderr=$null;$recorder=$null;$seenIds=New-Object System.Collections.Generic.List[string];$observed=New-Object System.Collections.Generic.List[object];$timer=[Diagnostics.Stopwatch]::StartNew();$done=$false
 $frames=Join-Path $CaptureOut 'video-frames';$null=New-HarnessDirectory $frames 'roo70-owned-window-video' 'frame'
+$failure=$null
 try{
  $exe=Join-Path $BuildOut 'desktop\Roo70.RenderedBugReportFixture.exe';$null=Get-RooIndustriesOriginalFile $exe;Assert-HarnessInstallStart $exe
  $start=[Diagnostics.ProcessStartInfo]::new($exe);$start.UseShellExecute=$false;$start.WorkingDirectory=(Join-Path $BuildOut 'desktop');$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true;$start.EnvironmentVariables['DOTNET_ROOT']=Join-Path $env:USERPROFILE '.dotnet'
@@ -271,21 +272,15 @@ try{
  Assert-RooIndustries ($metadata.stderr -match 'Duration: 00:00:10\.' -and $metadata.stderr -match '\bVideo: h264\b[^\r\n]*\byuv420p\(tv(?:,|\))') 'Actual encoded video metadata differs.'
  Assert-RooIndustries (@(Get-HarnessChildren $CaptureOut -File -Filter '*.png').Count -eq 16) 'Exactly sixteen actual screenshots required.'
  $null=Register-RooIndustriesTree $frames 'roo70-actual-video-frame'
-  Write-HarnessResult $CaptureOut 'rendered-proof.json' @{readerAdverse=$read.readerAdverse;sourceCommit=$script:RooIndustriesCommit;binaryFiles=$build.files;sourceManifestSha256=(ConvertTo-RooIndustriesSha256 $script:Harness.Manifest);uiNonce=$binding.uiNonce;invocationNonce=$binding.invocationNonce;nativeExit=$exit;checkpoints=@($observed.ToArray());nativeFinal=$finalEntry;host=$final.host;attachmentRefreshMarker=$final.attachmentRefreshMarker;attachmentRefresh=$refreshProof;fallbackProof=$refreshProof[3].fallbackProof;movie=$movieEntry;actualFrames=$frameCount;actualSeconds=$seconds;skipped=$skipped;actualNative=$true;productionStartupProved=$false;leadAndSolVision='PENDING';stateHash='carried producer hash; all model/spec fields independently compared, not PS reserialized'}|Out-Null
  $done=$true
-}catch{
- Write-HarnessResult $CaptureOut 'rendered-failure.json' @{error=$_.Exception.ToString();stack=$_.ScriptStackTrace;sourceCommit=$script:RooIndustriesCommit;observed=@($observed.ToArray())}|Out-Null
- throw
-}finally{
- try{if($recorder){$recorder.Dispose()}}finally{
-  if($owned){
-   Stop-OwnedProcess $owned
-   Assert-RooIndustries ($owned.process.WaitForExit(5000)) 'Original owned UI process failed to end.'
-   Set-HarnessEntryState $owned.LedgerId 'absent'
-   foreach($stream in @(@($stdout,'stdout'),@($stderr,'stderr'))){$logPath=Join-Path $CaptureOut ('ui-'+$stream[1]+'.log');if($stream[0] -and $stream[0].Wait(3000) -and -not(Test-HarnessPath $logPath)){$null=New-HarnessText $logPath ($stream[0].GetAwaiter().GetResult()) 'roo70-retained-ui-output' 'frame'}}
-  }
- }
- foreach($root in @($DataRoot,$UiOutput,$CaptureOut)){if(Test-HarnessPath $root){$null=Register-RooIndustriesTree $root 'roo70-retained-native-resource'}}
- Write-HarnessResult $OutRoot 'rendered-phase-end.json' @{completed=$done;sourceCommit=$script:RooIndustriesCommit;observed=@($observed.ToArray());processEnded=($null -eq $owned -or $owned.process.HasExited);vision='PENDING'}|Out-Null
- $null=Assert-RooIndustriesSource $Source;Assert-HarnessHostLease
-}
+}catch{$failure=$_}
+Invoke-HarnessFinish $failure @(
+ {param($f) if($f){Write-HarnessResult $CaptureOut 'rendered-failure.json' @{error=$f.Exception.ToString();stack=$f.ScriptStackTrace;sourceCommit=$script:RooIndustriesCommit;observed=@($observed.ToArray())}|Out-Null}},
+ {if($recorder){$recorder.Dispose()}},
+ {if($owned){Stop-OwnedProcess $owned;Assert-RooIndustries ($owned.process.WaitForExit(5000)) 'Original owned UI process failed to end.';Set-HarnessEntryState $owned.LedgerId 'absent'}},
+ {if($owned){foreach($stream in @(@($stdout,'stdout'),@($stderr,'stderr'))){$logPath=Join-Path $CaptureOut ('ui-'+$stream[1]+'.log');if($stream[0] -and $stream[0].Wait(3000) -and -not(Test-HarnessPath $logPath)){$null=New-HarnessText $logPath ($stream[0].GetAwaiter().GetResult()) 'roo70-retained-ui-output' 'frame'}}}},
+ {foreach($root in @($DataRoot,$UiOutput,$CaptureOut)){if(Test-HarnessPath $root){$null=Register-RooIndustriesTree $root 'roo70-retained-native-resource'}}},
+ {param($f) Write-HarnessResult $OutRoot 'rendered-phase-end.json' @{completed=($done -and -not$f);sourceCommit=$script:RooIndustriesCommit;observed=@($observed.ToArray());processEnded=($null -eq $owned -or $owned.process.HasExited);vision='PENDING'}|Out-Null},
+ {$null=Assert-RooIndustriesSource $Source},
+ {Assert-HarnessHostLease},
+ {param($f) if(-not$f){Write-HarnessResult $CaptureOut 'rendered-proof.json' @{readerAdverse=$read.readerAdverse;sourceCommit=$script:RooIndustriesCommit;binaryFiles=$build.files;sourceManifestSha256=(ConvertTo-RooIndustriesSha256 $script:Harness.Manifest);uiNonce=$binding.uiNonce;invocationNonce=$binding.invocationNonce;nativeExit=$exit;checkpoints=@($observed.ToArray());nativeFinal=$finalEntry;host=$final.host;attachmentRefreshMarker=$final.attachmentRefreshMarker;attachmentRefresh=$refreshProof;fallbackProof=$refreshProof[3].fallbackProof;movie=$movieEntry;actualFrames=$frameCount;actualSeconds=$seconds;skipped=$skipped;actualNative=$true;productionStartupProved=$false;leadAndSolVision='PENDING';stateHash='carried producer hash; all model/spec fields independently compared, not PS reserialized'}|Out-Null}})

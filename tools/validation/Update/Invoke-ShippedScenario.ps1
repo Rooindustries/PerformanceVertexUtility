@@ -57,7 +57,7 @@ function Remember-Owned($Process){
  return $ownedProcess
 }
 function CollectStarts{
- Receive-ProcessTrace
+ Receive-ProcessTrace -Drain
  foreach($entry in @(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce})){
   if(-not$script:loggedEvents.Add($entry.identity.eventNonce)){continue}
   $p=$entry.identity
@@ -207,7 +207,7 @@ function Uninstall{
  Assert-HarnessInstallStart $exe
  $ownedProcess=Start-OwnedProcess -FilePath $unins -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+(Get-HarnessOutputPath $directory 'uninstall.log')+'"') -Purpose uninstaller
  $p=$ownedProcess.process
- try{if(-not$p.WaitForExit(360000)){throw 'Uninstall timed out.'};Check 'uninstall completed' $p.ExitCode ($p.ExitCode -eq 0) 'uninstall.log'}finally{Stop-HarnessProcess $ownedProcess}
+ $failure=$null;try{if(-not$p.WaitForExit(360000)){throw 'Uninstall timed out.'};Check 'uninstall completed' $p.ExitCode ($p.ExitCode -eq 0) 'uninstall.log'}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({Stop-HarnessProcess $ownedProcess})}
 }
 function DownloadPublished{
  $downloadFolder=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('Downloads\RooTest-Shipped-'+$nonce)
@@ -249,7 +249,7 @@ function SeedTester{
  $fixture=Join-Path $data ('shipped-fixture\'+$nonce);New-HarnessDirectory $fixture 'tester-data' 'retained'|Out-Null
  $target=Join-Path $fixture 'RooTesterGame.exe';Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $target 'tester-data' 'retained'|Out-Null
  $ownedProcess=Start-OwnedProcess -FilePath $target -ArgumentList '-t 127.0.0.1' -Purpose fixture;$p=$ownedProcess.process
- try{$snapshot=Core 'process-status' @{processId=$p.Id};Save 'seed-process-status.json' $snapshot}finally{Stop-HarnessProcess $ownedProcess}
+ $failure=$null;try{$snapshot=Core 'process-status' @{processId=$p.Id};Save 'seed-process-status.json' $snapshot}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({Stop-HarnessProcess $ownedProcess})}
  $text=(@($snapshot.topology|Sort-Object group,index|ForEach-Object {'{0}:{1}:{2}:{3}:{4}:{5}' -f $_.group,$_.index,$_.core,$_.cache,$_.numa,$_.efficiency}) -join ';')
  $sha=[Security.Cryptography.SHA256]::Create();try{$fingerprint=([BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes($text)))).Replace('-','')}finally{$sha.Dispose()}
  $rule=@{schemaVersion=1;ruleId=([Guid]::NewGuid().ToString('N'));owner=@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value};name='Shipped tester game rule';enabled=$true;matchMode='path';executablePath=$target;executableHash=$null;controls=@{cpuPriority='High';memoryPriority=2;affinity=@{group=0;mask='0x3'}};cpuSelection=$null;affinityTopologyHash=$fingerprint}
@@ -335,7 +335,7 @@ function SavedRuleReadback{
  $seed=Read-HarnessLatestResult 'tester-preservation.json' $seedPart
  $governor=GovernorRead
  if(-not$governor.status.hostRunning){throw 'Saved-rule check requires the published governor running.'}
- $attempts=@();$observed=$false;$ownedProcess=$null
+ $attempts=@();$observed=$false;$ownedProcess=$null;$failure=$null
  try{
   for($attempt=1;$attempt -le 3;$attempt++){
    $ownedProcess=Start-HarnessExplorerProcess $seed.fixturePath '-t 127.0.0.1' 'saved-rule-fixture';$script:fixtures.Add($ownedProcess)
@@ -357,8 +357,8 @@ function SavedRuleReadback{
    Stop-HarnessProcess $ownedProcess;$observed=$true;break
   }
   if(-not$observed){throw 'Harness could not sample three distinct initial control values in three desktop launches.'}
- }finally{
-  if($ownedProcess){Stop-HarnessProcess $ownedProcess}
+ }catch{$failure=$_}finally{
+  Invoke-HarnessFinish $failure @({if($ownedProcess){Stop-HarnessProcess $ownedProcess}})
  }
 }
 function AppLog{
@@ -432,19 +432,25 @@ function RestoreFreshP5Installation{
  $script:freshP5Installed=$false
 }
 if($HarnessOnly){return}
+$script:defender=$null;$script:defenderOld=$null;$caught=$null
 try{
  Receipt
+ $script:defender=Get-HarnessDefender
+ Check 'Defender real-time and behavior monitoring are on' $script:defender ($script:defender.realTime -and $script:defender.behavior)
+ if($AlphaVersion -and $script:HarnessReleaseThreats.ContainsKey([string]$release.payload.version)){$script:HarnessReleaseThreats[$AlphaVersion]=$script:HarnessReleaseThreats[[string]$release.payload.version]}
  switch($Part){
   'p2'{
    if(-not$PayloadHashes -or -not$OldInstaller -or -not$OldVersion){throw 'p2 requires PayloadHashes, OldInstaller and OldVersion.'}
    Save 'as-found-updates.json' @(UpdateFiles)
    Initialize-HarnessCache $updates @($release.payload.version,($release.payload.version.Split('-')[0]+'-alpha'))
    Uninstall
-   Wizard $OldInstaller 'baseline' $OldVersion
+   $baselineFrom=[DateTime]::UtcNow;Wizard $OldInstaller 'baseline' $OldVersion
+   $script:defenderOld=@{version=$OldVersion;from=$baselineFrom;images=@($install)+@($script:setupReceipts.Identity.imagePath)}
    SeedTester
-   $oldApp=$script:owned
-   $published=DownloadPublished
+   $oldApp=$script:owned;Set-HarnessOldReleaseEnd $script:defenderOld $oldApp
+   $published=DownloadPublished;Set-HarnessOldReleaseEnd $script:defenderOld -Installer $published
    $script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
+   Set-HarnessOldReleaseEnd $script:defenderOld -Press
    try{Wizard $published 'published' $release.payload.version}catch{
     if(-not$CandidateInstaller -or $_.Exception.Message -notlike 'SmartScreen shown;*'){throw}
     Save 'candidate-smartscreen-release-fact.json' @{shown=$true;action='owned launcher canceled; SmartScreen was never clicked';candidate=$published}
@@ -477,12 +483,14 @@ try{
     $CandidateInstaller='';$item=$release.liveRelease.installer;$publishedBaseline=DownloadPublished
     if((Get-HarnessFileSha256 $publishedBaseline) -cne (Get-HarnessFileSha256 $OldInstaller)){throw 'Live baseline bytes differ from the supplied verified baseline.'}
    }finally{$CandidateInstaller=$candidateInput;$item=$candidateMetadata}
-   Wizard $publishedBaseline 'published-baseline' $OldVersion;SeedTester
+   $baselineFrom=[DateTime]::UtcNow;Wizard $publishedBaseline 'published-baseline' $OldVersion
+   $script:defenderOld=@{version=$OldVersion;from=$baselineFrom;images=@($install)+@($script:setupReceipts.Identity.imagePath)}
+   SeedTester
    $folder=Join-Path $updates $release.payload.version
    New-HarnessDirectory $folder 'candidate-ota-cache' 'invocation'|Out-Null
    $candidate=Join-Path $folder ([IO.Path]::GetFileName($CandidateInstaller));Copy-HarnessFile $CandidateInstaller $candidate 'candidate-ota-cache' 'invocation'|Out-Null
-   $oldApp=$script:owned;$script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
-   $script:appLogCursor=Get-ShippedLogCursor $logPath;$script:installPressed=[DateTime]::UtcNow;Start-ProcessTrace -Anchor $oldApp|Out-Null
+   $oldApp=$script:owned;Set-HarnessOldReleaseEnd $script:defenderOld $oldApp $candidate;$script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
+   $script:appLogCursor=Get-ShippedLogCursor $logPath;Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Start-ProcessTrace -Anchor $oldApp|Out-Null
    $result=Get-HarnessOutputPath $directory 'handoff.json'
    $env:ROO_HARNESS_NONCE=$nonce
    $arguments='--installer-handoff "'+$exe+'" '+$script:app.Id+' "'+$candidate+'" '+$release.payload.version+' '+$item.size+' '+$item.sha256+' "'+$updates+'" "'+$result+'"'
@@ -510,22 +518,27 @@ try{
    Versions;Payload;Preservation;GovernorVerified;Current $true;SavedRuleReadback;AppLog
   }
   'release-reset'{
+   $script:defenderOld=@{version=$OldVersion;from=[DateTime]::UtcNow;images=@($install)}
    Wizard $OldInstaller 'end-state-published' $OldVersion
+   $script:defenderOld.images+=@($script:setupReceipts.Identity.imagePath)
    Check 'published end-state version installed' @{version=Version;expected=$OldVersion} ((Version) -ceq $OldVersion)
   }
   'p3-alpha'{
    if(-not$AlphaInstaller -or -not$AlphaVersion){throw 'p3-alpha requires AlphaInstaller and AlphaVersion.'}
    $script:governorStarted=$true
+   $script:defenderOld=@{version=$AlphaVersion;images=@($install)}
    Wizard $AlphaInstaller 'alpha' $AlphaVersion
+   $script:defenderOld.images+=@($script:setupReceipts.Identity.imagePath)
    Preservation
    Check 'alpha installed over newer beta' @{version=Version;log=$script:setupLogs['alpha']} ((Version) -eq $AlphaVersion) 'alpha-setup.log'
   }
   'p3'{
-   $script:governorStarted=$true
+   if(-not$AlphaVersion){throw 'p3 requires AlphaVersion.'}
+   $script:governorStarted=$true;$script:defenderOld=@{version=$AlphaVersion;images=@($install)}
    Check 'startup release cache is empty' @(UpdateFiles) ((ReleaseCacheEmpty))
    Governor 'Resume'|Out-Null
    WaitFor {(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 60 'governor running before OTA'|Out-Null
-   Launch
+   Launch;Set-HarnessOldReleaseEnd $script:defenderOld $script:owned
    $launched=[DateTime]::UtcNow
    WaitFor {@(Texts) -contains 'Start here'} 90 'alpha Home'|Out-Null
    $until=[DateTime]::UtcNow.AddSeconds(80);$download=$null
@@ -545,13 +558,13 @@ try{
    Shot 'live-installer-ready'
    $downloads=@(UpdateFiles|Where-Object {$_.path -match '\.exe$'})
    if($downloads.Count -ne 1){throw 'Expected one newly downloaded installer.'}
-   $download=$downloads[0];Register-HarnessCache $release.payload.version|Out-Null;$created=(Get-HarnessItem $download.path).CreationTimeUtc
+   $download=$downloads[0];Set-HarnessOldReleaseEnd $script:defenderOld -Installer $download.path;Register-HarnessCache $release.payload.version|Out-Null;$created=(Get-HarnessItem $download.path).CreationTimeUtc
    Check 'installer was created after this app launch' @{created=$created;appStarted=$script:app.StartTime.ToUniversalTime()} ($created -ge $script:app.StartTime.ToUniversalTime())
    Save 'live-download.json' @{file=$download;secondsFromLaunch=([DateTime]::UtcNow-$launched).TotalSeconds;automaticDownloads=$toggle;checkButtonPressed=$false;status=$ready;texts=@(Texts)}
    Check 'startup live download exactly signed published bytes' $download ($download.bytes -eq $item.size -and $download.sha256 -ieq $item.sha256) 'live-download.json'
    $script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
    $prior=$script:app.Id;Click 'UpdateInstallButton'
-   WaitFor {ByName 'Install'} 30 'Install confirmation'|Out-Null;Shot 'install-confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install');Bind-UpdateSetup $script:owned $download.path
+   WaitFor {ByName 'Install'} 30 'Install confirmation'|Out-Null;Shot 'install-confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install');Bind-UpdateSetup $script:owned $download.path
    $until=[DateTime]::UtcNow.AddMinutes(5)
    while([DateTime]::UtcNow -lt $until){CollectStarts;$pending=Join-Path $updates 'pending-install.json';if(Test-HarnessPath $pending){try{Save 'pending-install-observed.json' ([IO.File]::ReadAllText((Get-HarnessLongPath $pending))|ConvertFrom-Json)}catch{}};if($script:app.HasExited -and (Version) -eq $release.payload.version){break};Start-Sleep -Milliseconds 100}
    Check 'alpha exits for silent setup' @{pid=$prior;exited=$script:app.HasExited} $script:app.HasExited
@@ -648,7 +661,7 @@ try{
  }
  CollectStarts;$script:receiptStatus='pass'
 }catch{
- CollectStarts;$script:receiptStatus='fail';Save 'failure.json' @{error=$_.Exception.ToString();stack=$_.ScriptStackTrace;position=$_.InvocationInfo.PositionMessage;texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};checks=@($script:checks)};Receipt;throw
+ $caught=$_;try{CollectStarts}catch{$script:cleanupErrors.Add($_.Exception.Message)};$script:receiptStatus='fail';try{Save 'failure.json' @{error=$caught.Exception.ToString();stack=$caught.ScriptStackTrace;position=$caught.InvocationInfo.PositionMessage;texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};checks=@($script:checks)}}catch{$script:cleanupErrors.Add($_.Exception.Message)};try{Receipt}catch{$script:cleanupErrors.Add($_.Exception.Message)};throw $caught
 }finally{
  Start-Sleep -Milliseconds 800
  try{CollectStarts}catch{$script:cleanupErrors.Add($_.Exception.Message)}
@@ -657,14 +670,20 @@ try{
  foreach($fixture in $script:fixtures){try{Stop-HarnessProcess $fixture}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
  try{StopApp}catch{$script:cleanupErrors.Add($_.Exception.Message)}
  if($script:governorStarted -and (Test-HarnessPath $hostExe)){
-  try{Governor 'Pause'|Out-Null;WaitFor {-not(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 40 'owned governor stops'|Out-Null}catch{$script:cleanupErrors.Add($_.Exception.Message);Save 'governor-cleanup-error.json' @{error=$_.Exception.Message}}
+  try{Governor 'Pause'|Out-Null;WaitFor {-not(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 40 'owned governor stops'|Out-Null}catch{$script:cleanupErrors.Add($_.Exception.Message);try{Save 'governor-cleanup-error.json' @{error=$_.Exception.Message}}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
  }
  foreach($process in @($script:setupReceipts)+@($script:extraProcesses)){try{Stop-HarnessProcess $process}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
  if($Part -eq 'p5' -and $script:freshP5Installed){try{RestoreFreshP5Installation}catch{$script:cleanupErrors.Add($_.Exception.Message)}}
- Save 'process-starts.json' @(ProcessStarts)
+ try{Save 'process-starts.json' @(ProcessStarts)}catch{$script:cleanupErrors.Add($_.Exception.Message)}
+ if($script:defender){
+  try{
+   $defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender
+   $script:checks.Add(@{check='no Defender detection from the new version';status=$(if($defender.failures.Count){'fail'}else{'pass'});observed=@{oldVersion=$defender.oldVersion;failures=$defender.failures};evidence='defender.json'})
+   foreach($reason in $defender.failures){$script:cleanupErrors.Add($reason)}
+  }catch{$script:cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}
+ }
 
  $script:receiptStatus=Get-ShippedFinalStatus $script:receiptStatus @($script:cleanupErrors)
  try{$script:receiptStatus=Complete-HarnessInvocation $script:receiptStatus -Cleanup}catch{$script:cleanupErrors.Add($_.Exception.Message);$script:receiptStatus='fail'}
- Receipt
- if($script:cleanupErrors.Count){throw ('Cleanup failed: '+($script:cleanupErrors -join '; '))}
+ Invoke-HarnessFinish $caught @({Receipt},{if($script:cleanupErrors.Count){throw ('Cleanup failed: '+($script:cleanupErrors -join '; '))}})
 }

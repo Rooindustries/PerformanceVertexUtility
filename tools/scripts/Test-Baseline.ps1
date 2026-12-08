@@ -21,8 +21,12 @@ $ResultsRoot = (Resolve-Path -LiteralPath $ResultsRoot).ProviderPath
 $invocation = [Guid]::NewGuid().ToString('N')
 function Get-ValidationTempPaths {
     $paths = @()
-    foreach ($pattern in @('roo-industries-*','RooIndustriesBackend*','RooIndustriesNvidia*','RooIndustriesStutter*')) {
-        $paths += @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter $pattern -Force -ErrorAction Stop | Select-Object -ExpandProperty FullName)
+    $helperTemp = [IO.Path]::Combine((Get-RooIndustriesProgramData), 'RooIndustriesOptimizationSuite', 'temp')
+    $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    foreach ($root in @([IO.Path]::GetTempPath()) + @($helperTemp | Where-Object { $elevated -and [IO.Directory]::Exists($_) })) {
+        foreach ($pattern in @('roo-industries-*','RooIndustriesBackend*','RooIndustriesNvidia*','RooIndustriesStutter*')) {
+            $paths += @(Get-ChildItem -LiteralPath $root -Filter $pattern -Force -ErrorAction Stop | Select-Object -ExpandProperty FullName)
+        }
     }
     return @($paths | Sort-Object -Unique)
 }

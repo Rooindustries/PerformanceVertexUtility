@@ -41,9 +41,7 @@ def command(args, log=None):
                   subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
     except subprocess.CalledProcessError as error:
         output = (error.stdout or '') + (error.stderr or '')
-        if log:
-            Path(log).write_text(output)
-        raise RuntimeError('Network command failed: ' + output) from None
+        windows.finish(error if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)) else RuntimeError('Network command failed: ' + output), [(lambda f: log and Path(log).write_text(output), False)])
     if log:
         Path(log).write_text(result.stdout)
     if result.returncode:
@@ -56,8 +54,7 @@ def remote(script, name, timeout=windows.COMMAND_TIMEOUT):
         result = windows.invoke(HOST, MACHINE, script, timeout=timeout)
     except subprocess.CalledProcessError as error:
         output = (error.stdout or "") + (error.stderr or "")
-        (OUT / (name + ".log")).write_text(output)
-        raise RuntimeError("Windows command failed: " + name + "\n" + output) from None
+        windows.finish(error if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)) else RuntimeError("Windows command failed: " + name + "\n" + output), [(lambda f: (OUT / (name + ".log")).write_text(output), False)])
     (OUT / (name + ".log")).write_text(result.stdout)
     return result.stdout
 
@@ -69,8 +66,7 @@ def interactive(receipt, script, fields, name, minutes=10):
         output = result.stdout
     except subprocess.CalledProcessError as error:
         output = (error.stdout or "") + (error.stderr or "")
-        (OUT / (name + ".log")).write_text(output)
-        raise RuntimeError("Desktop scenario failed: " + name + "\n" + output) from None
+        windows.finish(error if isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout)) else RuntimeError("Desktop scenario failed: " + name + "\n" + output), [(lambda f: (OUT / (name + ".log")).write_text(output), False)])
     (OUT / (name + ".log")).write_text(output)
     (OUT / (name + "-command.json")).write_text(json.dumps({"script": script, "arguments": fields, "seconds": time.monotonic() - start}, indent=2))
     completed = windows.completion(output)
@@ -302,7 +298,7 @@ def main():
                 except OSError:
                     time.sleep(0.1)
             (OUT / "owned-server.json").write_text(json.dumps({"pid": server.pid, "host": socket.gethostname(), "port": 13684, "httpsPort": 8460}))
-    def stop_server():
+    def stop_server(retire=True):
         nonlocal server, log, server_handle, server_entry
         if server:
             if server.poll() is None:
@@ -311,8 +307,10 @@ def main():
                 signal.pidfd_send_signal(server_handle, signal.SIGTERM)
             server.wait(timeout=10)
             os.close(server_handle)
-            retire_local(server_entry)
-            server_handle = server_entry = None
+            if retire:
+                retire_local(server_entry)
+                server_entry = None
+            server_handle = None
             server = None
         if log:
             log.close()
@@ -335,6 +333,16 @@ def main():
         return last_invocation
     def fixture(action):
         interactive(receipt, "tools/validation/Update/Invoke-UpdateFixture.ps1", {"Source": source, "OutRoot": pc_out, "Action": action, "Version": VERSION_B, "CurrentVersion": VERSION_A}, action.replace("-", "_"), 8)
+    def inside(name, start, stop):
+        fixture(start)
+        first = None
+        try:
+            scenario(name)
+        except BaseException as error:
+            first = error
+        windows.finish(first, [(lambda f: fixture(stop), True)])
+    status = None
+    failure = None
     try:
         status = command(["tailscale", "serve", "status", "--json"], OUT / "tailscale-before.json")
         if "8460" in status:
@@ -394,11 +402,7 @@ def main():
                 scenario(name)
                 scenario("cache-cleanup", evidence_name="installed-cache-locks")
             elif name == "blocked":
-                fixture("start-game")
-                try:
-                    scenario(name)
-                finally:
-                    fixture("stop-game")
+                inside(name, "start-game", "stop-game")
             elif name in ("ready", "scheduled-download"):
                 fixture("reset-download")
                 scenario(name)
@@ -407,11 +411,7 @@ def main():
                 scenario("manual-install", builds + "\\A\\" + a.name, "reset-A")
                 shutil.copyfile(valid, feed_file)
                 scenario("ready")
-                fixture("block-setup")
-                try:
-                    scenario(name)
-                finally:
-                    fixture("unblock-setup")
+                inside(name, "block-setup", "unblock-setup")
             elif name == "copy-failure":
                 shutil.copyfile(OUT / "same.json", feed_file)
                 scenario("manual-install", builds + "\\A\\" + a.name, "reset-A-before-copy-failure")
@@ -436,48 +436,52 @@ def main():
             if name in ("tampered", "tampered-size"):
                 shutil.copyfile(b, installer_file)
         fixture("read-security")
-        ledger["status"] = "pass"
-    except Exception:
+    except BaseException as error:
         ledger["checks"].append({"check": ledger.get("current", "setup"), "status": "fail", "frameId": receipt["frameId"]})
-        ledger["status"] = "fail"
-        raise
-    finally:
-        try:
-            try:
-                if serving:
-                    current = json.loads(command(["tailscale", "serve", "status", "--json"]))
-                    targets = [handler.get('Proxy') for key, web in current.get('Web', {}).items() if key.endswith(':8460') for handler in web.get('Handlers', {}).values()]
-                    if targets != ['http://127.0.0.1:13684']:
-                        raise RuntimeError('Owned tailnet route changed; retained.')
-                    command(["sudo", "-n", "tailscale", "serve", "--https=8460", "off"], OUT / "tailscale-stop.log")
-                    retire_local(serve_entry)
-            finally:
-                stop_server()
+        failure = error
+    def unserve(f):
+        nonlocal serving
+        if serving:
+            current = json.loads(command(["tailscale", "serve", "status", "--json"]))
+            targets = [handler.get('Proxy') for key, web in current.get('Web', {}).items() if key.endswith(':8460') for handler in web.get('Handlers', {}).values()]
+            if targets != ['http://127.0.0.1:13684']:
+                raise RuntimeError('Owned tailnet route changed; retained.')
+            command(["sudo", "-n", "tailscale", "serve", "--https=8460", "off"], OUT / "tailscale-stop.log")
+            serving = False
+    def retire_serve(f):
+        if serve_entry and not serving:
+            retire_local(serve_entry)
+    def retire_server(f):
+        if server_entry and server is None:
+            retire_local(server_entry)
+    def as_found(f):
+        if status is not None:
             after = command(["tailscale", "serve", "status", "--json"], OUT / "tailscale-after.json")
             if json.loads(after) != json.loads(status):
                 raise RuntimeError('Tailnet configuration differs from its as-found JSON.')
-            evidence = pc_out + "\\evidence-" + uuid.uuid4().hex + ".zip"
-            scope = ". " + windows.ps_literal(receipt["stagingPath"] + "/tools/validation/Update/Harness.Common.ps1") + ";Open-HarnessRun " + " ".join(windows.ps_literal(receipt[k]) for k in ("runRoot", "frameId", "manifestSha256")) + " " + windows.ps_literal(receipt["frameId"]) + ";"
-            collection = scope + "$root=" + windows.ps_literal(pc_out) + ";New-HarnessArchive $root " + windows.ps_literal(evidence) + " {param($item,$relative) (Test-HarnessVisiblePath $item $root) -and $relative.Split('\\')[0] -notin @('builds','contracts','game-fixture','rule-inspect','obj','bin','timer-fixtures')}|Out-Null"
-            remote(collection, "collect-evidence", timeout=windows.EVIDENCE_TIMEOUT)
-            copy_from(evidence, OUT / "pc-evidence.zip")
-            import zipfile
-            with zipfile.ZipFile(OUT / "pc-evidence.zip") as archive:
-                for entry in archive.infolist():
-                    relative = windows.safe_archive_path(entry.filename)
-                    if relative.is_absolute() or ".." in relative.parts:
-                        raise RuntimeError("Unexpected evidence archive path")
-                    target = OUT / "pc-artifacts/ota" / relative
-                    if not entry.is_dir() and not entry.filename.endswith(("/", "\\")):
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(archive.read(entry))
-        except Exception:
-            ledger["status"] = "fail"
-            ledger["checks"].append({"check": "cleanup", "status": "fail", "frameId": receipt["frameId"]})
-            raise
-        finally:
-            ledger_path.write_text(json.dumps(ledger, indent=2))
-
+    def collect(f):
+        evidence = pc_out + "\\evidence-" + uuid.uuid4().hex + ".zip"
+        scope = ". " + windows.ps_literal(receipt["stagingPath"] + "/tools/validation/Update/Harness.Common.ps1") + ";Open-HarnessRun " + " ".join(windows.ps_literal(receipt[k]) for k in ("runRoot", "frameId", "manifestSha256")) + " " + windows.ps_literal(receipt["frameId"]) + ";"
+        collection = scope + "$root=" + windows.ps_literal(pc_out) + ";New-HarnessArchive $root " + windows.ps_literal(evidence) + " {param($item,$relative) (Test-HarnessVisiblePath $item $root) -and $relative.Split('\\')[0] -notin @('builds','contracts','game-fixture','rule-inspect','obj','bin','timer-fixtures')}|Out-Null"
+        remote(collection, "collect-evidence", timeout=windows.EVIDENCE_TIMEOUT)
+        copy_from(evidence, OUT / "pc-evidence.zip")
+        import zipfile
+        with zipfile.ZipFile(OUT / "pc-evidence.zip") as archive:
+            for entry in archive.infolist():
+                relative = windows.safe_archive_path(entry.filename)
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise RuntimeError("Unexpected evidence archive path")
+                target = OUT / "pc-artifacts/ota" / relative
+                if not entry.is_dir() and not entry.filename.endswith(("/", "\\")):
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(archive.read(entry))
+    def record(f):
+        ledger["status"] = "fail" if f else "pass"
+        errors = ([] if f is failure else [repr(f)]) + getattr(f, "__notes__", [])
+        if errors:
+            ledger["checks"].append({"check": "cleanup", "status": "fail", "frameId": receipt["frameId"], "errors": errors})
+        ledger_path.write_text(json.dumps(ledger, indent=2))
+    windows.finish(failure, [(unserve, False), (retire_serve, True), (lambda f: stop_server(retire=False), False), (retire_server, True), (as_found, False), (collect, True), (record, False)])
 
 if __name__ == "__main__":
     main()

@@ -100,7 +100,7 @@ function Open-AppWindow{
 function SignInStart{@(Get-ScheduledTask -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -and $_.Description -ieq ('Performance Vertex Utility saved launch settings | '+$owner+' | '+$operations)})}
 function Profiles{@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations,'launch-profile-*')})}
 function State([string]$Root){$file=Join-Path $Root 'state.json';if([IO.File]::Exists($file)){[IO.File]::ReadAllText($file)|ConvertFrom-Json}}
-$status='fail'
+$status='fail';$failure=$null
 try{
  if($Phase -eq 'Save'){
   if(-not $Launcher -or -not $Game){throw 'Save needs -Launcher and -Game.'}
@@ -189,6 +189,8 @@ try{
  }
  if($evidence.unexpected.Count){throw ('Unexpected: '+($evidence.unexpected -join '; '))}
  $status='pass'
-}catch{$evidence.error=$_.Exception.Message;try{Shot 'failure'}catch{}}
-finally{$evidence.status=$status;Save-Evidence;Write-Output ('ROO_INDUSTRIES_SAVED_SETTINGS_RESTART '+$Phase+' '+$status+' '+$OutRoot)}
+}catch{$failure=$_;$evidence.error=$_.Exception.Message;try{Shot 'failure'}catch{}}
+try{$evidence.status=$status;Save-Evidence}catch{$status='fail';$failure=$(if($failure){$failure.Exception.Message+' Later errors: '+$_.Exception.Message}else{$_})}
+Write-Output ('ROO_INDUSTRIES_SAVED_SETTINGS_RESTART '+$Phase+' '+$status+' '+$OutRoot)
+if($failure){throw $failure}
 if($status -ne 'pass'){exit 1}

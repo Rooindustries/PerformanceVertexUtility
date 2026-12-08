@@ -26,7 +26,7 @@ if (args is [var readinessRepo, "--launch-profile-readiness-fault"]) { await Lau
 if (args is [var sameNameRepo, "--launch-profile-same-name"]) { await LaunchProfileChecks.Run(sameNameRepo, false, sameName: true); return; }
 if (args is [_, "--background-priority"]) { PriorityChecks.Run(); return; }
 if (args is [var boundsRepo, "--bounds", .. var boundsFilter]) { await BoundChecks.Run(boundsRepo, boundsFilter.FirstOrDefault()); return; }
-if (args is [_, "--child-environment", var childScenario, var childMode]) { await ChildEnvironmentChecks.Run(childScenario, childMode); return; }
+if (args is [_, "--child-environment", var childScenario, var childMode, var childWork]) { await ChildEnvironmentChecks.Run(childScenario, childMode, childWork); return; }
 
 var repo = Path.GetFullPath(args[0]);
 var fixture = Path.GetFullPath(args[1]);

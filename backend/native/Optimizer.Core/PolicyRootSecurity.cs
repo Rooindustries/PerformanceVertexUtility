@@ -50,6 +50,7 @@ public static class PolicyRootSecurity
     private const int GenericAll = 0x10000000, GenericWrite = 0x40000000;
     private const FileSystemRights WriteRights = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteExtendedAttributes |
         FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.WriteAttributes | FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+    private const FileSystemRights RootRights = FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
     private const int StrayLimit = 200;
     private const int CopyBuffer = 1 << 18;
     private static readonly JsonSerializerOptions ManifestJson = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -958,6 +959,38 @@ public static class PolicyRootSecurity
         FileSystemSecurity security = directory ? new DirectorySecurity() : new FileSecurity();
         security.SetSecurityDescriptorBinaryForm(descriptor);
         return Trusted(security.GetOwner(typeof(SecurityIdentifier))) && Writers(security) is null;
+    }
+
+    internal static bool SharedFolder(string folder)
+    {
+        var levels = new List<string> { folder };
+        for (var entry = Path.GetDirectoryName(folder); entry is not null; entry = Path.GetDirectoryName(entry)) levels.Insert(0, entry);
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        try
+        {
+            for (var index = 0; index < levels.Count; index++)
+            {
+                var own = index >= levels.Count - 2;
+                if (own && !Directory.Exists(levels[index]) && !File.Exists(levels[index])) new DirectoryInfo(levels[index]).Create(security);
+                if (own ? !AdministratorOnlyEntry(levels[index], true) : !ProtectedRoot(levels[index])) return false;
+            }
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
+    }
+
+    internal static bool ProtectedRoot(string root)
+    {
+        using var handle = NativeFiles.OpenEntry(root, false);
+        if (NativeFiles.Info(handle).IsLink || NativeFiles.SecurityDescriptor(handle) is not { } descriptor) return false;
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorBinaryForm(descriptor);
+        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return false;
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if (rule.AccessControlType == AccessControlType.Allow && !Trusted(rule.IdentityReference) && !rule.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)
+                && ((rule.FileSystemRights & RootRights) != 0 || ((int)rule.FileSystemRights & GenericAll) != 0)) return false;
+        return true;
     }
 
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);

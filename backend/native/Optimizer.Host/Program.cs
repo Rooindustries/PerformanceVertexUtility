@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
-using System.Text;
 using RooIndustries.Optimizer;
 
 try
@@ -466,15 +465,7 @@ static JsonElement RunScript(string repoRoot, string script, string[] arguments,
     if (arguments.Length % 2 != 0) throw new InvalidDataException("Provider parameters must be name/value pairs.");
     for (var index = 0; index < arguments.Length; index += 2) parameters.Add((arguments[index], arguments[index + 1]));
     foreach (var name in switches) parameters.Add((name, true));
-    var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
-    {
-        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-        StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-    };
-    RuntimeEnvironment.Apply(start);
-    var call = RuntimeEnvironment.PowerShellScript(start, Path.Combine(repoRoot, "backend", "scripts", script), parameters);
-    var command = RuntimeEnvironment.PowerShellPrelude + "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " + RuntimeEnvironment.PowerShellCall(call);
-    foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }) start.ArgumentList.Add(arg);
+    var start = RuntimeEnvironment.PowerShell(Path.Combine(repoRoot, "backend", "scripts", script), parameters);
     using var process = Process.Start(start) ?? throw new InvalidOperationException("The Windows provider did not start.");
     var output = process.StandardOutput.ReadToEndAsync();
     var errors = process.StandardError.ReadToEndAsync();

@@ -130,7 +130,7 @@ function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$Fixture
 function Get-RooIndustriesUserFolder {
     param([switch]$Roaming,[string]$Sid=([Security.Principal.WindowsIdentity]::GetCurrent().User.Value),[string]$Profile=([Environment]::GetFolderPath('UserProfile')))
     $problem="The app could not use this Windows user's AppData folder settings. Choose an existing local folder on a fixed drive outside Windows and the app's install folder."
-    if($Profile -notmatch '^[A-Za-z]:\\' -or -not [IO.Directory]::Exists($Profile)){throw $problem}
+    if($Profile -cnotmatch '^[A-Za-z]:\\' -or -not [IO.Directory]::Exists($Profile)){throw $problem}
     $hive=Get-Item -LiteralPath ('Registry::HKEY_USERS\'+$Sid) -ErrorAction SilentlyContinue
     if(-not $hive){throw "The app could not read that Windows user's folder settings."}
     $key=Get-Item -LiteralPath ('Registry::HKEY_USERS\'+$Sid+'\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') -ErrorAction SilentlyContinue
@@ -147,7 +147,7 @@ function Get-RooIndustriesUserFolder {
         if($parts.Count -lt 2 -or @($parts|Where-Object {-not $_ -or $_ -in @('.','..') -or $_.Contains(':')}).Count){throw $problem}
         return $path.TrimEnd('\')
     }
-    if($path -notmatch '^[A-Za-z]:\\.+' -or $path.Substring(3).Contains(':') -or $path.TrimEnd('\').Substring(3) -match '(^|\\)\.{1,2}(\\|$)|\\{2}|[. ](\\|$)'){throw $problem}
+    if($path -cnotmatch '^[A-Za-z]:\\.+' -or $path.Substring(3).Contains(':') -or $path.TrimEnd('\').Substring(3) -match '(^|\\)\.{1,2}(\\|$)|\\{2}|[. ](\\|$)'){throw $problem}
     $path=[IO.Path]::GetFullPath($path).TrimEnd('\')
     if(-not $Roaming){
         if(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))).DriveType -ne 'Fixed' -or -not [IO.Directory]::Exists($path)){throw $problem}
@@ -275,17 +275,18 @@ function ConvertTo-RooIndustriesFileTime($Created) {
     -1L
 }
 
+function Import-RooIndustriesProcessStop {
+    if('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]){return}
+    $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
+    if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
+    Add-Type -Path $source
+}
+
 function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
     if(@($Targets).Count -eq 0){return}
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $loadError=$null
-    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
-        try {
-            $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
-            if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
-            Add-Type -Path $source
-        } catch {$loadError=$_}
-    }
+    try {Import-RooIndustriesProcessStop} catch {$loadError=$_}
     $outcomes=@(foreach($target in @($Targets)){
         $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError}
         if(-not $loadError){
@@ -446,4 +447,70 @@ function Read-RooIndustriesSharedText([string]$Path) {
     $stream = Open-RooIndustriesSharedRead (Convert-Path -LiteralPath $Path)
     $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
+function Test-RooIndustriesHelperTempLevel([string]$Path, [bool]$Leaf) {
+    $attributes = [IO.File]::GetAttributes($Path)
+    if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $trusted = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $security = Get-Acl -LiteralPath $Path
+    if ($trusted -notcontains $security.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    $rights = if ($Leaf) { 0x50000000 -bor [int]([Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership') } else { 0x10000000 -bor [int]([Security.AccessControl.FileSystemRights]'DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership') }
+    foreach ($rule in $security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $inheritOnly = $rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly
+        if ($rule.AccessControlType -ne 'Allow' -or $trusted -contains $rule.IdentityReference.Value -or ($inheritOnly -and (-not $Leaf -or $rule.IdentityReference.Value -eq 'S-1-3-0'))) { continue }
+        if ([int]$rule.FileSystemRights -band $rights) { return $false }
+    }
+    return $true
+}
+
+function Get-RooIndustriesProgramData {
+    $drive = [IO.Path]::GetPathRoot([Environment]::GetFolderPath('Windows')).TrimEnd('\')
+    $raw = $null
+    try {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        try {
+            $key = $machine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList')
+            if ($key) { try { $raw = $key.GetValue('ProgramData', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $key.Dispose() } }
+        } finally { $machine.Dispose() }
+    } catch [IO.IOException], [UnauthorizedAccessException], [Security.SecurityException] { $raw = $null }
+    if ($raw -is [string] -and $raw.Length) {
+        $path = $raw -ireplace '%SystemDrive%', $drive.Replace('$', '$$')
+        if ($path.Split('%').Count -le 2 -and $path -cmatch '^(?:[\\/][\\/?]|[A-Za-z]:[\\/])') { return $path }
+    }
+    return [IO.Path]::Combine($drive + '\', 'ProgramData')
+}
+
+function Get-RooIndustriesHelperTemp {
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return $null }
+    $folder = [IO.Path]::Combine((Get-RooIndustriesProgramData), 'RooIndustriesOptimizationSuite', 'temp')
+    $levels = [Collections.Generic.List[string]]::new()
+    for ($entry = $folder; $entry; $entry = Split-Path -Path $entry) { $levels.Insert(0, $entry) }
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    try {
+        for ($index = 0; $index -lt $levels.Count; $index++) {
+            $own = $index -ge $levels.Count - 2
+            if ($own -and -not [IO.Directory]::Exists($levels[$index]) -and -not [IO.File]::Exists($levels[$index])) {
+                if ($PSVersionTable.PSEdition -eq 'Core') { [void][IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($levels[$index]), $security) } else { [void][IO.Directory]::CreateDirectory($levels[$index], $security) }
+            }
+            if (-not (Test-RooIndustriesHelperTempLevel $levels[$index] $own)) { throw 'unsafe' }
+        }
+    } catch {
+        throw ('Another account created or can change ' + $folder + ", so the app did not use it for its helpers' temporary files. Delete that folder, then try again.")
+    }
+    return $folder
+}
+
+function Get-RooIndustriesPowerShellStart {
+    param([Parameter(Mandatory = $true)][string]$Script, [string[]]$Arguments = @())
+    if (-not (Split-Path -Path $Script -IsAbsolute)) { throw 'PowerShell helpers run by full path.' }
+    $all = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + @($Arguments)
+    $temp = Get-RooIndustriesHelperTemp
+    return @{
+        filePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+        arguments = $all
+        environment = $(if ($temp) { @{ TEMP = $temp; TMP = $temp } } else { @{} })
+        commandLine = (@($all | ForEach-Object { if ($_ -match '^$|[\s"]') { '"' + [regex]::Replace([regex]::Replace($_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' ')
+    }
 }
