@@ -372,19 +372,22 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
                         }
                     }
                 }
-                $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $SessionPath -ConfirmApply | ConvertFrom-Json
-                $Session = Read-RooIndustriesSessionRecord $SessionPath $sessionIdValue
-                if ([bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
-            } else {
-                if (Test-Path -LiteralPath $sessionFiles.Backup) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
+                $restore = & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionId $sessionIdValue -SessionPath $SessionPath -ConfirmApply | ConvertFrom-Json
+                if ([string](Get-RooIndustriesPropertyValue $restore 'sessionStatus' '') -cne 'completed' -or [bool](Get-RooIndustriesPropertyValue $restore 'restorable' $true)) { throw 'The interrupted session could not be fully restored. Its backup was kept.' }
+            } elseif (Test-Path -LiteralPath $sessionFiles.Backup) { throw 'The interrupted session lost its backup reference. Its backup was kept.' }
+            $failure = $null
+        } catch { $failure = $_.Exception.Message }
+        $Session = Read-RooIndustriesSessionRecord $SessionPath $sessionIdValue
+        if ($null -ne $failure) {
+            $Session.sessionStatus = 'failed'
+            $Session.status = 'failed'
+            $Session.errors = @(Get-RooIndustriesPropertyArray $Session 'errors') + @((New-RooIndustriesIssue 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION' $failure 'error' 'performance.gameTune' $SessionPath $false 'Review the saved session before restoring.' $null))
+        } else {
+            if ([string]::IsNullOrWhiteSpace($backupPath)) {
                 $Session.sessionStatus = 'completed'
                 $Session.status = 'completed'
             }
             $Session.logs = @(Get-RooIndustriesPropertyArray $Session 'logs') + @((New-RooIndustriesLog 'Restored the interrupted game session from its saved backup.'))
-        } catch {
-            $Session.sessionStatus = 'failed'
-            $Session.status = 'failed'
-            $Session.errors = @(Get-RooIndustriesPropertyArray $Session 'errors') + @((New-RooIndustriesIssue 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION' $_.Exception.Message 'error' 'performance.gameTune' $SessionPath $false 'Review the saved session before restoring.' $null))
         }
         Write-RooIndustriesGameTuneJsonFile $Session $SessionPath
         return $Session

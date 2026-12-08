@@ -338,11 +338,22 @@ try {
         $untouched = $at -gt 0 -and (Get-Bytes $recoverKept.SessionPath) -ceq $decoyBytes
         $own = [string]$saved.sessionId -ceq 'order-session'
         $named = @($json.errors | Where-Object { [string]$_.message -clike 'STATE_ID_MISMATCH:*' -and (Test-SamePath ([string]$_.target) $recoverKept.SessionPath) }).Count -eq 1
-        $orders += [pscustomobject]@{ At = $at; Refused = $named -and $untouched; Kept = $own -and ($at -gt 0 -or -not [bool]$saved.restorable); Decoy = -not ($own -or $untouched) }
+        $recovered = $own -and [string]$saved.sessionStatus -ceq 'completed' -and -not [bool]$saved.restorable
+        $orders += [pscustomobject]@{ At = $at; Refused = $named -and $untouched; Kept = $recovered; Decoy = -not ($untouched -or $recovered) -and ($at -gt 0 -or -not $own) }
     }
     $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
     $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
     Add-RouteCheck 'Game Tune recovery uses only the session record it checked, whichever read the file changes before' $checked ($decoyOrders.Count -gt 0) "used or wrote over the replaced record when it changed before read $($decoyOrders -join ', ') of $reads"
+    $stopFails = New-InterruptedFixture (Join-Path $tempRoot 'recover-stop-fails\game-tune-sessions') 'stop-fails'
+    $unconfirmed = Get-Content -LiteralPath $stopFails.BackupPath -Raw | ConvertFrom-Json
+    $unconfirmed.dryRun = $true
+    Write-Json $stopFails.BackupPath $unconfirmed
+    $stopFailsBackup = Get-Bytes $stopFails.BackupPath
+    $null = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = (Join-Path $tempRoot 'recover-stop-fails'); RecoverInterrupted = $true }
+    $saved = Get-Content -LiteralPath $stopFails.SessionPath -Raw | ConvertFrom-Json
+    $loggedRestored = @($saved.logs | Where-Object { [string]$_.message -clike 'Restored the interrupted game session*' }).Count -gt 0
+    $attention = @($saved.errors | Where-Object { [string]$_.code -ceq 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION' }).Count -eq 1
+    Add-RouteCheck 'Game Tune recovery whose restore fails keeps the session marked as needing attention and never logs it as restored' ($attention -and [string]$saved.sessionStatus -ceq 'failed' -and (Get-Bytes $stopFails.BackupPath) -ceq $stopFailsBackup) $loggedRestored "logged the failed restore as restored; status=$($saved.sessionStatus) attention=$attention"
     foreach ($start in @(@('Start-GameTuneSession.ps1', 'game-session', 'game-tune-sessions', 'game-tune-', 'The Game Tune session id'), @('Start-ProcessGovernorSession.ps1', 'probalance-governor', 'process-governor-sessions', 'process-governor-', 'The governor session id'), @('Start-ProcessPolicySession.ps1', 'persistent-policy', 'process-policy-sessions', 'process-policy-', 'The process policy session id'))) {
         $startState = Join-Path $tempRoot ('start-' + $start[1])
         $joinParent = [IO.Path]::GetFullPath((Join-Path $startState $start[2])) + '\'
