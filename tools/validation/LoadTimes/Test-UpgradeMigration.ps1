@@ -99,10 +99,11 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
     } finally { $process.Dispose() }
 }
 function Expected-TimerStartup([string]$ControlRoot) {
+    $literal = { param([string]$value) if ($value -cmatch '\A[\x00-\x7F]*\z') { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($value) + "'" } else { "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value)) + "')))" } }
     $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
     $text = "`$ErrorActionPreference='Stop'`n"
-    foreach ($file in $assembly, $hostExe) { $text += 'if((Get-FileHash -LiteralPath ' + (Quote-Literal $file) + ' -Algorithm SHA256).Hash -cne ' + (Quote-Literal (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) + "){throw 'The timer helper changed; review its startup registration again.'}`n" }
-    $text += '& ' + (Quote-Literal $hostExe) + " '--timer-autostart' " + (Quote-Literal $ControlRoot) + "`nexit `$LASTEXITCODE`n"
+    foreach ($file in $assembly, $hostExe) { $text += 'if((Get-FileHash -LiteralPath ' + (& $literal $file) + ' -Algorithm SHA256).Hash -cne ' + (& $literal (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) + "){throw 'The timer helper changed; review its startup registration again.'}`n" }
+    $text += '& ' + (& $literal $hostExe) + " '--timer-autostart' " + (& $literal $ControlRoot) + "`nexit `$LASTEXITCODE`n"
     ,([Text.Encoding]::UTF8.GetBytes($text))
 }
 function Timer-StartupEvidence([string]$ControlRoot, $Task) {

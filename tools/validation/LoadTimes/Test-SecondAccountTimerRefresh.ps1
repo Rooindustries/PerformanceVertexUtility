@@ -602,8 +602,8 @@ public static class SecondAccountNative {
 
     Save-Result
     $migrationSource = Join-Path $PSScriptRoot 'Test-UpgradeMigration.ps1'
-    foreach ($name in 'Quote-Literal', 'Expected-TimerStartup') {
-        $helperSource = if ($name -ceq 'Quote-Literal') { Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1' } else { $migrationSource }
+    foreach ($name in 'Expected-TimerStartup') {
+        $helperSource = $migrationSource
         $tokens = $null; $parseErrors = $null
         $helperAst = [Management.Automation.Language.Parser]::ParseFile($helperSource, [ref]$tokens, [ref]$parseErrors)
         Require ($parseErrors.Count -eq 0) 'the migration expected-bytes helper source parses' $helperSource

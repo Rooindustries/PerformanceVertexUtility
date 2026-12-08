@@ -901,7 +901,7 @@ function Test-RecoveryTaskOwnership($Task,$Scope,[string]$Xml,[string]$Sddl) {
             $bytes=[Text.Encoding]::UTF8.GetBytes($x.ToString([System.Xml.Linq.SaveOptions]::DisableFormatting)+"`n"+$Sddl);$sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
             $receiptDefinitionHash=[string]$r.definitionHash
             if($hash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptDefinitionHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($hash,$receiptDefinitionHash,[StringComparison]::OrdinalIgnoreCase)){continue}
-            $text=[IO.File]::ReadAllText($script);if($text.Contains("& '"+$app+'\')){return $true}
+            $text=[IO.File]::ReadAllText($script);if($text.Contains('& '''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($app+'\'))){return $true}
         }
     }
     return $false
