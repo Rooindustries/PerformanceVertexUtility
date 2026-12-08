@@ -92,10 +92,10 @@ public partial class CpuSetsViewModel : ObservableObject
         catch (Exception error) { Status = "Couldn't read saved CPU controls."; Detail = error.Message; }
     }
 
-    public Func<Func<Task<bool>>, Task<bool>>? RefreshThrough { get; set; }
+    public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
 
     [RelayCommand]
-    private Task RefreshAsync() => RefreshThrough is { } through ? through(TryRefreshAsync) : TryRefreshAsync();
+    private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
 
     public async Task<bool> TryRefreshAsync()
     {

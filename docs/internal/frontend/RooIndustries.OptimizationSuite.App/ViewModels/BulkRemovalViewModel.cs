@@ -161,10 +161,10 @@ public partial class BulkRemovalViewModel : ObservableObject
         catch (Exception error) { Status = "Couldn't load your last removal."; Detail = Plain("Close and reopen the app to try again.", error); }
     }
 
-    public Func<Func<Task<bool>>, Task<bool>>? RefreshThrough { get; set; }
+    public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
 
     [RelayCommand]
-    private Task RefreshAsync() => RefreshThrough is { } through ? through(ReloadAppsAsync) : ReloadAppsAsync();
+    private Task RefreshAsync() => RefreshThrough(ReloadAppsAsync);
 
     private async Task<bool> ReloadAppsAsync()
     {

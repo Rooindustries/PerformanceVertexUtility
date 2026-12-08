@@ -280,12 +280,10 @@ public partial class GameSessionViewModel : ObservableObject
         return controls;
     }
 
-    public Func<Func<Task<bool>>, Task<bool>>? RefreshThrough { get; set; }
+    public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
 
     [RelayCommand]
-    private Task RefreshAsync() => RefreshThroughAsync();
-
-    private Task<bool> RefreshThroughAsync() => RefreshThrough is { } through ? through(TryRefreshAsync) : TryRefreshAsync();
+    private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
 
     public async Task<bool> TryRefreshAsync()
     {
@@ -517,7 +515,7 @@ public partial class GameSessionViewModel : ObservableObject
     {
         await RefreshProfilesAsync();
         if (Busy || _review is not null || _sessionRoot is null && (SelectedLauncher is not null || !string.IsNullOrWhiteSpace(GamePath))) return;
-        if (!await RefreshThroughAsync()) return;
+        if (!await RefreshThrough(TryRefreshAsync)) return;
         if (SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
         if (Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) is { } armed) SelectedSession = armed;
     }
