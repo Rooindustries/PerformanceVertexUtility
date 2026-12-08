@@ -208,7 +208,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (!journal.Entries.All(entry => entry.Status is "pending" or "backedUp")) return false;
         foreach (var entry in journal.Entries)
         {
-            try { File.Delete(entry.BackupPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { File.Delete(entry.BackupPath); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
             if (File.Exists(entry.BackupPath)) continue;
             entry.BackupHash = null;
             entry.Status = "pending";
