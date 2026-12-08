@@ -6,6 +6,7 @@ namespace RooIndustries.Optimizer;
 
 public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 {
+    public const string ChangedAfterReview = "A file changed after review: ";
     public FileCleanupPreview Preview(string appId, string providerIdentityHash, string[] roots, bool ownershipReviewed)
     {
         currentAuthority().Verify(appId, providerIdentityHash);
@@ -54,7 +55,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 var source = FileLease.Open(file.Path, writable: !file.Directory);
                 held.Add(file.Path, source);
-                if (!file.SameObjectAndContent(source.Capture())) throw new InvalidDataException("A file changed after review: " + file.Path);
+                if (!file.SameObjectAndContent(source.Capture())) throw new InvalidDataException(ChangedAfterReview + file.Path);
                 if (file.Directory)
                 {
                     var expected = preview.Files.Where(child => string.Equals(Path.GetDirectoryName(child.Path), file.Path, StringComparison.OrdinalIgnoreCase)).Select(child => child.Path).Order(StringComparer.OrdinalIgnoreCase);
@@ -197,7 +198,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             var current = source.Capture();
             if (entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
                 (entry.Original.Directory ? current.Identity != entry.Original.Identity : !entry.Original.SameObjectAndContent(current)))
-                throw new InvalidDataException("A file changed after review: " + entry.Original.Path);
+                throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
         }
     }
 
