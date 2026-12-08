@@ -8,8 +8,8 @@ function Add-Check([bool]$Condition, [string]$Pass, [string]$Fail) {
     else { $failures.Add($Fail) | Out-Null; Write-Host "FAIL $Fail" }
 }
 function Write-Json([string]$Path, [object]$Value) {
-    New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
-    $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8
+    [IO.Directory]::CreateDirectory((Split-Path $Path -Parent)) | Out-Null
+    [IO.File]::WriteAllText($Path, ($Value | ConvertTo-Json -Depth 16), (New-Object Text.UTF8Encoding $true))
 }
 function Invoke-Stop([string]$Script, [string]$SessionId, [string]$SessionPath, [string]$BackupPath, [string]$OutputPath, [switch]$Confirm, [string]$StateRoot = '') {
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script, '-OutputPath', $OutputPath)
@@ -54,7 +54,7 @@ function New-SessionFixture([string]$Root, [string]$Kind, [string]$SessionId, [s
 function New-InterruptedFixture([string]$Root, [string]$SessionId) {
     $record = New-SessionFixture $Root 'game' $SessionId "$SessionId-profile"
     $interrupted = Get-Content -LiteralPath $record.SessionPath -Raw | ConvertFrom-Json
-    $interrupted | Add-Member -Force -NotePropertyMembers @{ recoverWhenOwnerEnds = $true; ownerProcessId = 2147483646; ownerStartTimeUtc = '2000-01-01T00:00:00Z' }
+    $interrupted | Add-Member -Force -NotePropertyMembers @{ recoverWhenOwnerEnds = $true; ownerProcessId = 2147483646; ownerStartTimeUtc = '2000-01-01T00:00:00Z'; logs = @(); errors = @() }
     Write-Json $record.SessionPath $interrupted
     return $record
 }
@@ -463,7 +463,7 @@ try {
     if (Test-Path -LiteralPath $unreadable) { & icacls.exe $unreadable /remove:d '*S-1-1-0' | Out-Null }
     if ($fixture -and -not $fixture.HasExited) { $fixture.Kill(); [void]$fixture.WaitForExit(5000) }
     foreach ($junction in $junctions) { [IO.Directory]::Delete($junction) }
-    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
+    if (Test-Path -LiteralPath $tempRoot) { [IO.Directory]::Delete($tempRoot, $true) }
 }
 $stateAfter = if (Test-Path -LiteralPath $stateRoot) { @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse).Count } else { 0 }
 Add-Check ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) 'Session binding fixtures leave backend/state empty' "Session binding fixtures changed backend/state: before=$stateBefore after=$stateAfter"
