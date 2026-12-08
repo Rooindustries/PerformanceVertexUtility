@@ -78,14 +78,60 @@ static class PrivilegeChecks
             File.WriteAllText(helper, "assembly");
             File.WriteAllText(command, "@exit /b 7");
             File.WriteAllBytes(script, new UTF8Encoding(false).GetBytes(TimerStartupControl.StartupScript(helper, command, true, named)));
-            foreach (var mode in new[] { "FullLanguage", "ConstrainedLanguage" })
+            var probe = Path.Combine(named, "language.ps1");
+            File.WriteAllText(probe, "$ExecutionContext.SessionState.LanguageMode");
+            var run = StartScript(script);
+            check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in FullLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
+            if (!PolicyRootSecurity.Elevated()) { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the AppLocker policy that sets the mode needs an administrator session"); return; }
+            var restore = DenyScripts(root);
+            try
             {
-                var run = DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-                    Convert.ToBase64String(Encoding.Unicode.GetBytes("$ExecutionContext.SessionState.LanguageMode='" + mode + "'; & " + RooIndustries.Optimizer.RuntimeEnvironment.PowerShellLiteral(script) + "; exit $LASTEXITCODE")));
-                check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in " + mode + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
+                var mode = "";
+                for (var deadline = DateTime.UtcNow.AddSeconds(60); mode != "ConstrainedLanguage" && DateTime.UtcNow < deadline; Thread.Sleep(500)) mode = StartScript(probe).Output.Trim();
+                check(mode == "ConstrainedLanguage", "An AppLocker script rule, as on a locked-down PC, runs the timer's install folder in ConstrainedLanguage" + (mode == "ConstrainedLanguage" ? "" : ": " + mode));
+                run = StartScript(script);
+                check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in ConstrainedLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
+            }
+            finally
+            {
+                var undo = PowerShell(restore);
+                check(undo.Exit == 0, "The AppLocker policy and its service are back as the check found them" + (undo.Exit == 0 ? "" : ": CLEANUP NEEDED " + undo.Output.Trim()));
             }
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    static (int Exit, string Output) StartScript(string file) =>
+        DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + file + "\"");
+
+    static (int Exit, string Output) PowerShell(string command) =>
+        DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
+
+    static string DenyScripts(string folder)
+    {
+        string Literal(string value) => RooIndustries.Optimizer.RuntimeEnvironment.PowerShellLiteral(value);
+        var policy = Path.Combine(folder, "applocker.xml");
+        var empty = Path.Combine(folder, "applocker-empty.xml");
+        File.WriteAllText(policy, "<AppLockerPolicy Version=\"1\"><RuleCollection Type=\"Script\" EnforcementMode=\"Enabled\">" +
+            "<FilePathRule Id=\"" + Guid.NewGuid() + "\" Name=\"Everything else\" Description=\"\" UserOrGroupSid=\"S-1-1-0\" Action=\"Allow\"><Conditions><FilePathCondition Path=\"*\" /></Conditions></FilePathRule>" +
+            "<FilePathRule Id=\"" + Guid.NewGuid() + "\" Name=\"Fixture folder\" Description=\"\" UserOrGroupSid=\"S-1-1-0\" Action=\"Deny\"><Conditions><FilePathCondition Path=\"" + System.Security.SecurityElement.Escape(folder) + "\\*\" /></Conditions></FilePathRule>" +
+            "</RuleCollection></AppLockerPolicy>");
+        File.WriteAllText(empty, "<AppLockerPolicy Version=\"1\" />");
+        var set = PowerShell("$ErrorActionPreference='Stop'\n" +
+            "if(([xml](Get-AppLockerPolicy -Local -Xml)).SelectNodes('//RuleCollection[* or @EnforcementMode!=''NotConfigured'']').Count){throw 'This PC already has an AppLocker policy; the check needs a PC without one.'}\n" +
+            "$running=(Get-Service AppIDSvc).Status -eq 'Running'\n" +
+            "'running='+$running\n" +
+            "Set-AppLockerPolicy -XmlPolicy " + Literal(policy) + "\n" +
+            "if(-not $running){Start-Service AppIDSvc}\n");
+        var found = System.Text.RegularExpressions.Regex.Match(set.Output, "running=(True|False)");
+        if (!found.Success) throw new InvalidOperationException("The AppLocker policy was not changed: " + set.Output.Trim());
+        var restore = "$ErrorActionPreference='Stop'\nSet-AppLockerPolicy -XmlPolicy " + Literal(empty) + "\n" + (found.Groups[1].Value == "True" ? "" : "Stop-Service AppIDSvc -Force\n");
+        if (set.Exit != 0)
+        {
+            var undo = PowerShell(restore);
+            throw new InvalidOperationException("The AppLocker policy could not be set: " + set.Output.Trim() + (undo.Exit == 0 ? "" : " CLEANUP NEEDED " + undo.Output.Trim()));
+        }
+        return restore;
     }
 
     static bool PrivilegeEnabled(string name)
