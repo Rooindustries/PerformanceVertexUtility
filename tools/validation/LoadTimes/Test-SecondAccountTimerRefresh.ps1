@@ -600,17 +600,15 @@ public static class SecondAccountNative {
     }
 
     Save-Result
-    $migrationSource = Join-Path $PSScriptRoot 'Test-UpgradeMigration.ps1'
-    foreach ($name in 'Expected-TimerStartup') {
-        $helperSource = $migrationSource
-        $tokens = $null; $parseErrors = $null
-        $helperAst = [Management.Automation.Language.Parser]::ParseFile($helperSource, [ref]$tokens, [ref]$parseErrors)
-        Require ($parseErrors.Count -eq 0) 'the migration expected-bytes helper source parses' $helperSource
-        $definition = @($helperAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | Where-Object Name -ceq $name)
-        Require ($definition.Count -eq 1) ('the exact migration ' + $name + ' helper is available')
-        . ([scriptblock]::Create($definition[0].Extent.Text))
-        Save-Json ('helper-' + $name + '.json') ([ordered]@{source=$helperSource;sourceSha256=(Get-FileHash -LiteralPath $helperSource).Hash;bodySha256=(Hash-Bytes ([Text.Encoding]::UTF8.GetBytes($definition[0].Extent.Text)))})
-    }
+    $name = 'Expected-TimerStartup'
+    $helperSource = Join-Path $PSScriptRoot 'Test-UpgradeMigration.ps1'
+    $tokens = $null; $parseErrors = $null
+    $helperAst = [Management.Automation.Language.Parser]::ParseFile($helperSource, [ref]$tokens, [ref]$parseErrors)
+    Require ($parseErrors.Count -eq 0) 'the migration expected-bytes helper source parses' $helperSource
+    $definition = @($helperAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | Where-Object Name -ceq $name)
+    Require ($definition.Count -eq 1) ('the exact migration ' + $name + ' helper is available')
+    . ([scriptblock]::Create($definition[0].Extent.Text))
+    Save-Json ('helper-' + $name + '.json') ([ordered]@{source=$helperSource;sourceSha256=(Get-FileHash -LiteralPath $helperSource).Hash;bodySha256=(Hash-Bytes ([Text.Encoding]::UTF8.GetBytes($definition[0].Extent.Text)))})
     Require ([Diagnostics.Process]::GetCurrentProcess().SessionId -gt 0) 'the runner has an interactive main-account desktop'
     Require ($install -ieq 'C:\Program Files\Roo Industries\Optimization Suite') 'the scenario uses the normal installed Program Files path' $install
     foreach ($entry in @(
