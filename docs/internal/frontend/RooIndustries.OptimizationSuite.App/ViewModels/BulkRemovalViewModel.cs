@@ -161,14 +161,18 @@ public partial class BulkRemovalViewModel : ObservableObject
         catch (Exception error) { Status = "Couldn't load your last removal."; Detail = Plain("Close and reopen the app to try again.", error); }
     }
 
+    public Func<Func<Task<bool>>, Task<bool>>? RefreshThrough { get; set; }
+
     [RelayCommand]
-    private async Task RefreshAsync()
+    private Task RefreshAsync() => RefreshThrough is { } through ? through(ReloadAppsAsync) : ReloadAppsAsync();
+
+    private async Task<bool> ReloadAppsAsync()
     {
-        if (Busy) return;
+        if (Busy) return false;
         if (CanSelect) SetSelection(Array.Empty<InstalledApp>());
         Busy = true;
-        try { await LoadAppsAsync(); }
-        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); }
+        try { await LoadAppsAsync(); return true; }
+        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); return false; }
         finally { Busy = false; }
     }
     public bool HasUserWork => _selected.Count > 0 || _review is not null;

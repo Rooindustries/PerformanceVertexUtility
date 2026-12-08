@@ -411,8 +411,10 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (RestoreAvailable) { Status = "A previous process change has recovery data."; Detail = "Restore it before making another direct change. Saved rules are managed separately."; }
     }
 
+    public Func<Func<Task<bool>>, Task<bool>>? RefreshThrough { get; set; }
+
     [RelayCommand]
-    private Task RefreshAsync() => TryRefreshAsync();
+    private Task RefreshAsync() => RefreshThrough is { } through ? through(TryRefreshAsync) : TryRefreshAsync();
 
     public async Task<bool> TryRefreshAsync()
     {
