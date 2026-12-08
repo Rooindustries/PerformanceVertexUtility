@@ -182,7 +182,7 @@ var SetupFolder: String;
 $prepare
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  SaveStringToFile('$work\payload-result.txt', IntToStr(Ord(PrepareSetupFolder)), False);
+  SaveStringToFile('$($work.Replace("'", "''"))\payload-result.txt', IntToStr(Ord(PrepareSetupFolder)), False);
   Result := 'The fixture stops before installation.';
 end;
 "@

@@ -67,7 +67,7 @@ foreach(`$key in `$targets.Keys){
   try { `$out[`$key+'List']='LISTED '+@(Get-ChildItem -LiteralPath `$targets[`$key] -Force -ErrorAction Stop).Count } catch { `$out[`$key+'List']='LIST FAILED '+`$_.Exception.Message }
 }
 try { `$out['logRead']='READ '+@(Get-Content -LiteralPath '$log' -TotalCount 1 -ErrorAction Stop).Count } catch { `$out['logRead']='FAILED '+`$_.Exception.Message }
-`$out | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '$results' -Encoding UTF8
+`$out | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($results))' -Encoding UTF8
 "@ | Set-Content -LiteralPath $inner -Encoding UTF8
     & runas.exe /trustlevel:0x20000 ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $inner + '"')
     Log ('runas exit=' + $LASTEXITCODE)
