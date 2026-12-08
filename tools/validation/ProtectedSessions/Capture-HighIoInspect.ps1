@@ -200,7 +200,7 @@ try{
  $signature=Get-AuthenticodeSignature -LiteralPath $ProcessExplorer
  if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation'){throw 'Process Explorer needs a valid Microsoft signature.'}
  $evidence.processExplorer=[ordered]@{version=(Get-Item -LiteralPath $ProcessExplorer).VersionInfo.FileVersion;signer=$signature.SignerCertificate.Subject;elevated=$false}
- $copy=Join-Path $directory 'procexp64.exe';Copy-HarnessFile $ProcessExplorer $copy 'process-explorer'|Out-Null
+ $copy=Join-Path $directory 'procexp64.exe';Copy-HarnessFile $ProcessExplorer $copy 'process-explorer'|Out-Null;Grant-HarnessExplorerRead $copy
  $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
  if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
  $log=Join-Path $directory 'high-io.log';$runner=Join-Path $directory 'run-high-io.ps1'

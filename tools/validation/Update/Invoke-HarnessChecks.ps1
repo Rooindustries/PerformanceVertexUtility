@@ -372,7 +372,7 @@ try{
  Rejected 'existing offline firewall rule retained' {$refusal=$null;try{New-ShippedFirewall $name 'different-owner' "$env:SystemRoot\System32\PING.EXE"}catch{$refusal=$_};Invoke-HarnessFinish $refusal @({Remove-ShippedFirewall $name 'different-owner' $false})} {(Get-NetFirewallRule -Name $name).Description -ceq $foreignNonce}
  $script:Harness=$foreign.scope;Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object kind -EQ 'firewall')[0]);$script:Harness=$main
  $script:Harness=$foreign.scope
- $image=Join-Path $foreign.scope.Root 'RooHarnessGame.exe';Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $image|Out-Null
+ $image=Join-Path $foreign.scope.Root 'RooHarnessGame.exe';Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $image|Out-Null;Grant-HarnessExplorerRead $image
  $older=Start-HarnessExplorerProcess $image '-t 127.0.0.1';$script:Harness=$main;$check=$null
  try{
   Rejected 'pre-running app instance retained' {Assert-NoForeignInstance $image} {-not$older.process.HasExited}
@@ -416,7 +416,7 @@ end;
  foreach($title in 'Setup Roo Industries recovery fixture','Windows protected your PC'){
   $script:Harness=$foreign.scope
   $foreignWindowExe=Join-Path $foreign.scope.Root ([IO.Path]::GetFileName($windowExe))
-  if(-not(Test-HarnessPath $foreignWindowExe)){Copy-HarnessFile $windowExe $foreignWindowExe|Out-Null}
+  if(-not(Test-HarnessPath $foreignWindowExe)){Copy-HarnessFile $windowExe $foreignWindowExe|Out-Null;Grant-HarnessExplorerRead $foreignWindowExe}
   $windowProcess=Start-HarnessExplorerProcess $foreignWindowExe ('/FixtureTitle="'+$title+'"') 'explorer-window';$check=$null
   try{
    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null

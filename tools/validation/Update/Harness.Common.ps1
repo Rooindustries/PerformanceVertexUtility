@@ -375,6 +375,13 @@ function Get-HarnessExplorerBroker{
   return @{shell=$shell;dispatch=$desktop.Document.Application;explorer=$process}
  }catch{[Runtime.InteropServices.Marshal]::ReleaseComObject($shell)|Out-Null;throw}
 }
+function Grant-HarnessExplorerRead([string]$Image){
+ if(@(Get-HarnessEntries|Where-Object {$_.kind -eq 'file' -and $_.identity.path -ieq $Image -and $_.state -eq 'active'}).Count -ne 1){throw 'Explorer read grant requires one file created by this run.'}
+ $broker=Get-HarnessExplorerBroker
+ try{$sid=(Invoke-CimMethod -InputObject $broker.explorer -MethodName GetOwnerSid).Sid}finally{[Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null}
+ if(-not$sid){throw 'Desktop Explorer user could not be read.'}
+ $plain=Get-HarnessPlainPath $Image;$security=[IO.File]::GetAccessControl($plain,'Access');$security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'ReadAndExecute','Allow'));[IO.File]::SetAccessControl($plain,$security)
+}
 function Start-HarnessExplorerProcess([string]$Image,[string]$Arguments,[string]$Purpose='explorer-fixture'){
  $file=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'file' -and $_.identity.path -ieq $Image -and $_.state -eq 'active'})
  if($file.Count -ne 1){throw 'Explorer launch requires one file created by this run.'}
