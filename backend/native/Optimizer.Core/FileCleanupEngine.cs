@@ -10,6 +10,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     public const string RecheckFailed = "Couldn't check a reviewed file again, so it stays: ";
     public const string KeptAtRestore = "New or changed data at ";
     public const string StoppedAt = "Stopped at ";
+    public const string StillHeld = "Another program still has it open, so it can't be put back yet. Close that program, then Restore this cleanup again.";
     public FileCleanupPreview Preview(string appId, string providerIdentityHash, string[] roots, bool ownershipReviewed)
     {
         currentAuthority().Verify(appId, providerIdentityHash);
@@ -141,6 +142,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 FileLease? existing = null;
                 try { existing = FileLease.Open(entry.Original.Path); }
                 catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
+                catch (Win32Exception error) when (Gone(error)) { throw new InvalidDataException(StillHeld, error); }
                 if (existing is not null)
                 {
                     using (existing)

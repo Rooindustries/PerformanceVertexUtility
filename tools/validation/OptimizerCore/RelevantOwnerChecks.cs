@@ -483,6 +483,7 @@ static class RelevantOwnerChecks
             if (failed && failAt == "held") holder = CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var held = holder is { IsInvalid: false };
+            var heldUndo = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             holder?.Dispose();
             var again = changed is null && failAt != "recreated" ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
@@ -597,10 +598,14 @@ static class RelevantOwnerChecks
             }
             if (failAt is "held" or "pending")
             {
-                check(failed && held && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                var heldLines = (heldUndo?.Entries[0].Error ?? "").Split(Environment.NewLine);
+                var plain = heldUndo is null || heldUndo.Status == "needsReconciliation" && heldLines.Contains(FileCleanupEngine.StoppedAt + Path.Combine(apps, "Roo Industries Batch 0") + ": " + FileCleanupEngine.StillHeld) &&
+                    !heldLines.Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal));
+                check(failed && held && resumed.Status == "applied" && plain && gone && mapsLeft == 0 && restored.Status == "restored" && back,
                     "R-" + failAt + ": a batch " + (failAt == "held" ? "stopped after its first delete and resumed" : "whose last delete was never recorded, resumed") +
-                    " while another program holds its folder open, finishes, the folder is gone once that program lets go, and Undo puts everything back: failed " +
-                    failed + ", held " + held + ", resumed " + resumed.Status + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
+                    " while another program holds its folder open, finishes" + (failAt == "held" ? ", Undo while it is still held stops naming that folder in plain words" : "") +
+                    ", the folder is gone once that program lets go, and Undo puts everything back: failed " +
+                    failed + ", held " + held + ", resumed " + resumed.Status + ", undo while held " + heldUndo?.Status + " " + string.Join(" / ", heldLines) + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
                 return;
             }
             if (failAt == "undo")

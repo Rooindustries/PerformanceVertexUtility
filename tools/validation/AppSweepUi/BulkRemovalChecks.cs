@@ -104,6 +104,7 @@ static class BulkRemovalChecks
         const string undoKept = FileCleanupEngine.KeptAtRestore + kept + " was kept, and its backup stays for recovery.";
         const string folder = @"C:\Fixture\Roo Industries Batch 0\data";
         const string undoStopped = FileCleanupEngine.StoppedAt + @"C:\Fixture\Roo Industries Batch 0\settings.txt: The file backup is missing or changed.";
+        const string undoHeld = FileCleanupEngine.StoppedAt + @"C:\Fixture\Roo Industries Batch 0\cache: " + FileCleanupEngine.StillHeld;
         var owner = new OperationOwner("fixture", "fixture");
         var parts = Enumerable.Range(0, 2).Select(index => new CleanupBatchPart(new ApplicationCleanupPreview
         {
@@ -135,7 +136,7 @@ static class BulkRemovalChecks
             {
                 restoredPath = path;
                 App.Operations.CleanupHistory = [++restores == 1
-                    ? Session("needsReconciliation", true, "needsReconciliation", "File restoration requires reconciliation: needsReconciliation" + Environment.NewLine + undoKept + Environment.NewLine + undoStopped, "pending")
+                    ? Session("needsReconciliation", true, "needsReconciliation", "File restoration requires reconciliation: needsReconciliation" + Environment.NewLine + undoKept + Environment.NewLine + undoStopped + Environment.NewLine + undoHeld, "pending")
                     : Session("restored", true, "restored", null, "pending")];
                 return Task.FromResult(App.Operations.CleanupHistory[0].State);
             };
@@ -166,8 +167,8 @@ static class BulkRemovalChecks
                 "Resuming when a reviewed file can't be checked again names that file and why it stays, with Resume cleanup and Restore this cleanup offered: " + model.FileSummary);
 
             await model.RestoreFilesCommand.ExecuteAsync(null);
-            check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\n" + undoStopped + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
-                "Restore this cleanup that keeps a replaced file names that file and its kept backup, names the file whose backup changed, and offers Restore this cleanup again: " + model.FileStatus + " / " + model.FileSummary);
+            check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\n" + undoStopped + "\n" + undoHeld + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
+                "Restore this cleanup that keeps a replaced file names that file and its kept backup, names the file whose backup changed, names the folder another program still holds, and offers Restore this cleanup again: " + model.FileStatus + " / " + model.FileSummary);
 
             await model.RestoreFilesCommand.ExecuteAsync(null);
             check(restores == 2 && restoredPath == review.JournalPath && model.FileStatus == "Restore done." && model.FileSummary.StartsWith("Roo Industries Batch 0: Restored\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
