@@ -51,11 +51,10 @@ static partial class DataFolderChecks
             var launcher = Path.Combine(binary, "Optimizer.Host.exe");
             File.Copy(Assembly.GetEntryAssembly()!.Location, assembly);
             File.Copy(Environment.ProcessPath!, launcher);
-            var legacy = typeof(TimerStartupControl).GetMethod("LegacyScript", BindingFlags.NonPublic | BindingFlags.Static)!;
             var fingerprint = typeof(TimerStartupControl).GetMethod("Fingerprint", BindingFlags.NonPublic | BindingFlags.Static)!;
-            string Legacy(bool earlier, string root) => (string)legacy.Invoke(null, [assembly, launcher, true, root, earlier, (Func<string, string>)(file => "'" + OperationFiles.HashFile(file) + "'")])!;
+            string Legacy(bool earlier, string root) => RooIndustriesEarlierTimerScript.Text(assembly, launcher, true, root, earlier, file => "'" + OperationFiles.HashFile(file) + "'");
             check(Legacy(true, timer) != Legacy(false, timer), "The earlier timer script format differs from the base64 one for an install folder named with a typographic apostrophe");
-            var shipped = TimerStartupControl.ShippedScript(install);
+            var shipped = Path.Combine(install, "backend", "scripts", "Start-RooIndustriesTimer.ps1");
             foreach (var scenario in new[] { "exact", "earlier-format", "different-byte", "unprotected-receipt", "different-root", "older-version", "shipped", "binaries-changed", "earlier-binaries-changed" })
             {
                 var scriptPath = Path.Combine(timer, "startup.ps1");
@@ -79,7 +78,8 @@ static partial class DataFolderChecks
                     var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
                     SetTaskProperty(action, "Path", Path.Combine(system, "conhost.exe"));
                     var selected = scenario is "different-root" or "older-version" ? Path.Combine(parent, scenario, "startup.ps1") : scriptPath;
-                    SetTaskProperty(action, "Arguments", scenario == "shipped" ? TimerStartupControl.TaskArguments(shipped) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(timer))
+                    var shippedAction = new[] { "--headless", Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe"), "-WindowStyle", "Hidden", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", shipped };
+                    SetTaskProperty(action, "Arguments", scenario == "shipped" ? string.Join(' ', shippedAction.Select(value => value.Contains(' ') ? "\"" + value + "\"" : value)) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(timer))
                         : "--headless \"" + Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + selected + "\"");
                     task = CallTaskMember(folder, "RegisterTaskDefinition", name, definition, 2, owner.UserSid, null, 3, null)!;
                     registered = true;
@@ -89,9 +89,11 @@ static partial class DataFolderChecks
                 string originalXml, originalSddl;
                 try
                 {
-                    OperationFiles.Write(receiptPath, scenario == "shipped"
-                        ? new TimerStartupReceipt(owner, name, "created", (string)fingerprint.Invoke(null, [task])!, OperationFiles.Hash(Encoding.UTF8.GetBytes(shipped)), shipped, [launcher], [new(assembly, OperationFiles.HashFile(assembly)), new(launcher, OperationFiles.HashFile(launcher))])
-                        : new TimerStartupReceipt(owner, name, "created", (string)fingerprint.Invoke(null, [task])!, OperationFiles.HashFile(scriptPath)));
+                    var definitionHash = (string)fingerprint.Invoke(null, [task])!;
+                    if (scenario == "shipped")
+                        OperationFiles.Write(receiptPath, new { Owner = owner, TaskName = name, Phase = "created", DefinitionHash = definitionHash, ScriptHash = OperationFiles.Hash(Encoding.UTF8.GetBytes(shipped)), Script = shipped,
+                            Command = new[] { launcher }, Verify = new[] { new { Location = assembly, Hash = OperationFiles.HashFile(assembly) }, new { Location = launcher, Hash = OperationFiles.HashFile(launcher) } } });
+                    else OperationFiles.Write(receiptPath, new TimerStartupReceipt(owner, name, "created", definitionHash, OperationFiles.HashFile(scriptPath)));
                     originalXml = (string)GetTaskProperty(task, "Xml")!;
                     originalSddl = (string)CallTaskMember(task, "GetSecurityDescriptor", 7)!;
                     if (scenario == "exact")

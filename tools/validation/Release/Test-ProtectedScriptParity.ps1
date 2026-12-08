@@ -13,17 +13,21 @@ $taskName='RooIndustriesTweakProbe_ec3d917cb672498785218eb3d0aa790f'
 $adminOnly='O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 $readable=$adminOnly+'(A;OICI;0x1200a9;;;BU)'
 $install=Join-Path $base 'install'
-$open=Join-Path $base 'open'
+$opened=$false
 $tempScript=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-parity-'+$id+'.ps1')
 $links=@()
 New-Item -ItemType Directory -Path $OutDir -Force|Out-Null
 function New-Level([string]$Path,[string]$Sddl){$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl);$null=[IO.Directory]::CreateDirectory($Path,$security)}
+function Set-Level([string]$Path,[string]$Sddl){$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl,'Access');[IO.Directory]::SetAccessControl($Path,$security)}
+function Open-Base{Set-Level $base ($readable+'(A;;0x1301bf;;;BU)');$script:opened=$true}
+function Close-Base{Set-Level $base $readable;$script:opened=$false}
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid) /T /C;if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
 function New-Script([string]$Folder,[string]$Sddl){New-Level $Folder $Sddl;$file=Join-Path $Folder 'run.ps1';[IO.File]::WriteAllText($file,'exit 0');Set-Owner $file 'S-1-5-32-544';$file}
 function Invoke-Host([string]$Folder,[string[]]$Arguments){
     $output=& (Join-Path $Folder 'backend\bin\optimizer\Optimizer.Host.exe') @Arguments 2>&1|ForEach-Object {[string]$_}
     [pscustomobject]@{exit=$LASTEXITCODE;output=@($output)}
 }
+function Get-ProbeXml{$service=New-Object -ComObject Schedule.Service;$service.Connect();try{$service.GetFolder('\').GetTask($taskName).Xml}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}}
 function Test-Probe{$service=New-Object -ComObject Schedule.Service;$service.Connect();try{$service.GetFolder('\').GetTask($taskName)|Out-Null;$true}catch{$false}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}}
 function Invoke-Preview([string]$Scripts,[string]$AppId,[string]$Name){
     $out=Join-Path $OutDir ($Name+'.json')
@@ -49,8 +53,13 @@ if (args[0] == "decide")
 }
 var address = new ControlAddress("timer-startup", "fixture:" + args[1], "enabled");
 var store = new WindowsControlStore();
-try { store.Write(store.Read(address), ControlValues.From(args[0] == "on")); Console.WriteLine("written"); return 0; }
-catch (UnauthorizedAccessException error) { Console.WriteLine(error.Message); return 1; }
+try
+{
+    if (args[0] == "refresh") Console.WriteLine(typeof(TimerStartupControl).GetMethod("Refresh", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [address]));
+    else { store.Write(store.Read(address), ControlValues.From(args[0] == "on")); Console.WriteLine("written"); }
+    return 0;
+}
+catch (Exception error) when ((error is TargetInvocationException { InnerException: { } inner } ? inner : error) is UnauthorizedAccessException refused) { Console.WriteLine(refused.Message); return 1; }
 '@,[Text.UTF8Encoding]::new($false))
     $build=& $DotNetPath publish (Join-Path $Source 'tools\validation\Release\ReleaseHostFixture\ReleaseHostFixture.csproj') -c Release -r win-x64 --self-contained true -p:RooIndustriesRelease=true -p:EnableWindowsTargeting=true ('-p:FixtureProgram='+$fixtureProgram) -o (Join-Path $install 'backend\bin\optimizer') 2>&1|Out-String
     if($LASTEXITCODE -ne 0){[IO.File]::WriteAllText((Join-Path $OutDir 'build.log'),$build);throw 'The release host fixture did not build; see build.log'}
@@ -112,23 +121,29 @@ catch (UnauthorizedAccessException error) { Console.WriteLine(error.Message); re
     $plan=Invoke-Preview $scripts $appx.appId 'writable-remover-preview'
     Check ($plan.status -eq 'failed' -and $null -eq $plan.data -and $plan.errors[0].message -ceq ('The app''s PowerShell helper '+$remover+' is not in an administrator-only folder, so it was not run. Install the app again.')) 'With only its nested removal script writable, the installed preview refuses before a plan is created' ($plan|ConvertTo-Json -Compress -Depth 4)
 
-    New-Level $open ($readable+'(A;;0x1301bf;;;BU)')
-    New-Level (Join-Path $open 'install') $readable
-    Copy-Item -Path (Join-Path $install '*') -Destination (Join-Path $open 'install') -Recurse
-    Set-Owner (Join-Path $open 'install') 'S-1-5-32-544'
-    $openScript=Join-Path $open 'install\backend\scripts\Start-RooIndustriesTimer.ps1'
-    $refused=Invoke-Host (Join-Path $open 'install') @('on',$control)
-    Check ($refused.exit -eq 1 -and ($refused.output -join "`n") -ceq ('The app''s PowerShell helper '+$openScript+' is not in an administrator-only folder, so it was not run. Install the app again.') -and -not (Test-Probe) -and -not (Test-Path -LiteralPath $control)) 'Turning the sign-in timer on from an install below a folder standard users can change refuses before any task, receipt or folder is made' ($refused.output -join ' | ')
+    $timerScript=Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
+    $refusal='The app''s PowerShell helper '+$timerScript+' is not in an administrator-only folder, so it was not run. Install the app again.'
+    $receiptPath=Join-Path $control 'startup.json'
+    Open-Base
+    try{$refused=Invoke-Host $install @('on',$control)}finally{Close-Base}
+    Check ($refused.exit -eq 1 -and ($refused.output -join "`n") -ceq $refusal -and -not (Test-Probe) -and -not (Test-Path -LiteralPath $control)) 'Turning the sign-in timer on from an install below a folder standard users can change refuses before any task, receipt or folder is made' ($refused.output -join ' | ')
     $made=Invoke-Host $install @('on',$control)
-    Check ($made.exit -eq 0 -and (Test-Probe) -and (Test-Path -LiteralPath (Join-Path $control 'startup.json'))) 'The same setting from an administrator-only install registers its task and receipt' ($made.output -join ' | ')
-    $kept=[IO.File]::ReadAllText((Join-Path $control 'startup.json'))
-    $refused=Invoke-Host (Join-Path $open 'install') @('on',$control)
-    Check ($refused.exit -eq 1 -and (Test-Probe) -and [IO.File]::ReadAllText((Join-Path $control 'startup.json')) -ceq $kept) 'A refused registration leaves the existing task and receipt as they were' ($refused.output -join ' | ')
+    Check ($made.exit -eq 0 -and (Test-Probe) -and (Test-Path -LiteralPath $receiptPath)) 'The same install, administrator-only again, registers its task and receipt' ($made.output -join ' | ')
+    $keptXml=Get-ProbeXml
+    $kept=[IO.File]::ReadAllText($receiptPath)
+    Open-Base
+    try{
+        foreach($verb in 'on','refresh'){
+            $refused=Invoke-Host $install @($verb,$control)
+            Check ($refused.exit -eq 1 -and ($refused.output -join "`n") -ceq $refusal -and (Get-ProbeXml) -ceq $keptXml -and [IO.File]::ReadAllText($receiptPath) -ceq $kept) ('Once a folder above the registered install lets standard users change it, '+$verb+' from that install refuses and leaves the task and receipt as they were') ($refused.output -join ' | ')
+        }
+    }finally{Close-Base}
     $off=Invoke-Host $install @('off',$control)
     Check ($off.exit -eq 0 -and -not (Test-Probe) -and -not (Test-Path -LiteralPath (Join-Path $control 'startup.json'))) 'Turning it off removes the task and receipt' ($off.output -join ' | ')
 }catch{
     Check $false 'The check ran to the end' $_.Exception.Message
 }finally{
+    if($opened){try{Close-Base}catch{Check $false 'The check restored its folder permissions' $_.Exception.Message}}
     try{if(Test-Probe){$null=Invoke-Host $install @('off',$control)}}catch{Check $false 'The check removed its timer task' $_.Exception.Message}
     foreach($link in $links){try{if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}catch{Check $false 'The check removed its junction' $_.Exception.Message}}
     try{if(Test-Path -LiteralPath $tempScript){Remove-Item -LiteralPath $tempScript -Force}}catch{Check $false 'The check removed its temp script' $_.Exception.Message}

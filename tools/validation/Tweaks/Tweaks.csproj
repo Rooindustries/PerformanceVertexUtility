@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
+    <Compile Include="../Shared/EarlierTimerScript.cs" Link="EarlierTimerScript.cs" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
     <None Include="../../../backend/scripts/Start-RooIndustriesTimer.ps1" Link="backend/scripts/Start-RooIndustriesTimer.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

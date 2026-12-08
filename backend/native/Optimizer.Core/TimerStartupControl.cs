@@ -14,7 +14,7 @@ namespace RooIndustries.Optimizer;
 public sealed record TimerStartupFile([property: JsonRequired] string Location, [property: JsonRequired] string Hash);
 
 public sealed record TimerStartupReceipt([property: JsonRequired] OperationOwner Owner, [property: JsonRequired] string TaskName, [property: JsonRequired] string Phase, [property: JsonRequired] string DefinitionHash, [property: JsonRequired] string ScriptHash,
-    string? Script = null, string[]? Command = null, TimerStartupFile[]? Verify = null);
+    string? Script = null, string[]? Command = null, TimerStartupFile[]? Verify = null, TimerStartupReceipt? Replaces = null);
 
 public static class TimerStartupControl
 {
@@ -38,9 +38,16 @@ public static class TimerStartupControl
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         receipt.Owner.Verify();
-        if (receipt.TaskName != name || receipt.Phase is not ("creating" or "created") || !Digest(receipt.ScriptHash) ||
-            (receipt.Phase == "created" ? !Digest(receipt.DefinitionHash) : receipt.DefinitionHash != "")) throw new InvalidDataException("Timer startup ownership is incomplete.");
-        return receipt with { DefinitionHash = receipt.DefinitionHash.ToUpperInvariant(), ScriptHash = receipt.ScriptHash.ToUpperInvariant() };
+        return Valid(receipt, name);
+    }
+    private static TimerStartupReceipt Valid(TimerStartupReceipt receipt, string name)
+    {
+        static bool Complete(TimerStartupReceipt receipt, string name) => receipt.TaskName == name && receipt.Phase is "creating" or "created" or "removing" && Digest(receipt.ScriptHash) &&
+            (receipt.Phase == "created" ? Digest(receipt.DefinitionHash) : receipt.DefinitionHash == "");
+        if (!Complete(receipt, name) || receipt.Replaces is { } prior && (receipt.Phase == "created" || prior.Phase != "created" || prior.Replaces is not null || prior.Owner != receipt.Owner || !Complete(prior, name)))
+            throw new InvalidDataException("Timer startup ownership is incomplete.");
+        static TimerStartupReceipt Upper(TimerStartupReceipt receipt) => receipt with { DefinitionHash = receipt.DefinitionHash.ToUpperInvariant(), ScriptHash = receipt.ScriptHash.ToUpperInvariant() };
+        return Upper(receipt) with { Replaces = receipt.Replaces is { } replaced ? Upper(replaced) : null };
     }
     private static bool Digest(string value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
     private static object ConnectScheduler()
@@ -62,6 +69,8 @@ public static class TimerStartupControl
         string Verify(string file) => "if((Get-FileHash -LiteralPath " + literal(file) + " -Algorithm SHA256).Hash -cne " + digest(file) + "){throw 'The timer helper changed; review its startup registration again.'}\n";
         return "$ErrorActionPreference='Stop'\n" + Verify(assembly) + (bundled ? Verify(launcher) : "") + "& " + literal(launcher) + (bundled ? "" : " " + literal(assembly)) + " '--timer-autostart' " + literal(root) + "\nexit $LASTEXITCODE\n";
     }
+    private static (string[] Command, string[] Verify) Shape((string Assembly, string Launcher, bool Bundled) host) =>
+        host.Bundled ? ([host.Launcher], [host.Assembly, host.Launcher]) : ([host.Launcher, host.Assembly], [host.Assembly]);
     private static bool LegacyBytes(byte[] bytes, (string Assembly, string Launcher, bool Bundled) host, string root)
     {
         string text;
@@ -86,9 +95,11 @@ public static class TimerStartupControl
         return OperationFiles.Hash(Encoding.UTF8.GetBytes(xml.ToString(SaveOptions.DisableFormatting) + "\n" + (string)CallTaskMember(registered, "GetSecurityDescriptor", 7)!));
     }
 
-    private static void CheckOwnership(object registered, TimerStartupReceipt receipt, string root, string sid, string install, (string Assembly, string Launcher, bool Bundled)? host, bool confirmed)
+    private static TimerStartupReceipt CheckOwnership(object registered, TimerStartupReceipt receipt, string root, string sid, string install, (string Assembly, string Launcher, bool Bundled)? host)
     {
-        if (receipt.Owner.Machine != Environment.MachineName || receipt.Owner.UserSid != sid || receipt.TaskName != (string)GetTaskProperty(registered, "Name")! || receipt.Phase != (confirmed ? "created" : "creating"))
+        if (receipt.Replaces is { } prior && string.Equals(Fingerprint(registered), prior.DefinitionHash, StringComparison.OrdinalIgnoreCase)) receipt = prior;
+        var confirmed = receipt.Phase == "created";
+        if (receipt.Owner.Machine != Environment.MachineName || receipt.Owner.UserSid != sid || receipt.TaskName != (string)GetTaskProperty(registered, "Name")!)
             throw new InvalidDataException("The timer receipt does not match its Windows owner and task.");
         using (var receiptFile = NativeFiles.OpenFile(ReceiptPath(root)))
             if (NativeFiles.Info(receiptFile).Links != 1) throw new InvalidDataException("The timer startup receipt has another hard link.");
@@ -118,6 +129,7 @@ public static class TimerStartupControl
             if ((int)ReadCom(action, "Type") != 0 || !string.Equals((string)ReadCom(action, "Path"), Path.Combine(SystemFolder, "conhost.exe"), StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty((string)ReadCom(action, "WorkingDirectory")) || (int)ReadCom(trigger, "Type") != 9 || Sid((string)ReadCom(trigger, "UserId")) != sid) throw new InvalidDataException("The timer action or trigger differs from the native definition.");
         }
         finally { for (var member = com.Count - 1; member >= 0; member--) Marshal.FinalReleaseComObject(com[member]); }
+        var helper = host ?? StartupLauncher();
         if (receipt.Script is null)
         {
             var scriptPath = Path.Combine(root, "startup.ps1");
@@ -126,7 +138,7 @@ public static class TimerStartupControl
             if (NativeFiles.Info(scriptFile).Links != 1) throw new InvalidDataException("The timer startup script has another hard link.");
             var bytes = File.ReadAllBytes(scriptPath);
             if (!string.Equals(OperationFiles.Hash(bytes), receipt.ScriptHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer startup script hash differs from its receipt.");
-            if (!LegacyBytes(bytes, host ?? StartupLauncher(), Path.GetDirectoryName(arguments[LegacyPrefix.Length..^1])!)) throw new InvalidDataException("The timer startup script bytes differ from this install.");
+            if (!LegacyBytes(bytes, helper, Path.GetDirectoryName(arguments[LegacyPrefix.Length..^1])!)) throw new InvalidDataException("The timer startup script bytes differ from this install.");
         }
         else
         {
@@ -134,10 +146,13 @@ public static class TimerStartupControl
             string? named = null;
             try { if (arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) named = new UTF8Encoding(false, true).GetString(Convert.FromHexString(arguments[prefix.Length..])); }
             catch (Exception error) when (error is FormatException or DecoderFallbackException) { }
-            if (!string.Equals(receipt.Script, ShippedScript(install), StringComparison.OrdinalIgnoreCase) || receipt.Command is not { Length: > 0 } || receipt.Verify is null || !string.Equals(named, root, StringComparison.OrdinalIgnoreCase))
+            var shape = Shape(helper);
+            if (!string.Equals(receipt.Script, ShippedScript(install), StringComparison.OrdinalIgnoreCase) || receipt.Command is not { } command || !command.SequenceEqual(shape.Command, StringComparer.OrdinalIgnoreCase) ||
+                receipt.Verify is not { } verify || !verify.Select(file => file?.Location).SequenceEqual(shape.Verify, StringComparer.OrdinalIgnoreCase) || !verify.All(file => Digest(file.Hash)) || !string.Equals(named, root, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The timer action differs from this install's startup script.");
         }
         if (confirmed && !string.Equals(Fingerprint(registered), receipt.DefinitionHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer task fingerprint differs from its receipt.");
+        return receipt;
     }
 
     public static string[] RemoveInstalled() => RemoveForInstall(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..")));
@@ -179,12 +194,13 @@ public static class TimerStartupControl
                             using var guard = OperationFiles.Lock(Path.Combine(root, "startup"));
                             var receiptPath = ReceiptPath(root);
                             if (!File.Exists(receiptPath) || !PolicyRootSecurity.AdministratorOnlyEntry(receiptPath, false)) { older = true; continue; }
-                            var receipt = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
-                            if (receipt.Script is null && !PolicyRootSecurity.AdministratorOnlyEntry(Path.Combine(root, "startup.ps1"), false)) { older = true; continue; }
+                            var receipt = Valid(OperationFiles.Read<TimerStartupReceipt>(receiptPath), name);
+                            var scriptPath = Path.Combine(root, "startup.ps1");
+                            if ((receipt.Script is null || receipt.Replaces is { Script: null } && File.Exists(scriptPath)) && !PolicyRootSecurity.AdministratorOnlyEntry(scriptPath, false)) { older = true; continue; }
                             var binary = Path.Combine(install, "backend", "bin", "optimizer");
                             var assembly = Path.Combine(binary, "Optimizer.Host.dll"); var launcher = Path.Combine(binary, "Optimizer.Host.exe");
                             if (!PolicyRootSecurity.AdministratorOnlyEntry(install, true) || !PolicyRootSecurity.AdministratorOnlyEntry(binary, true) || !PolicyRootSecurity.AdministratorOnlyEntry(assembly, false) || !PolicyRootSecurity.AdministratorOnlyEntry(launcher, false)) throw new InvalidDataException("The installed timer helper files are not administrator-owned plain files.");
-                            CheckOwnership(found, receipt, root, candidate.Sid!, install, (assembly, launcher, true), confirmed: true);
+                            CheckOwnership(found, receipt, root, candidate.Sid!, install, (assembly, launcher, true));
                             if (rootLease.Moved || operationLease.Moved) throw new IOException("The timer recovery folder moved while its ownership was checked.");
                             CallTaskMember(folder, "DeleteTask", name, 0);
                             var remaining = Find(scheduler, name);
@@ -221,8 +237,8 @@ public static class TimerStartupControl
             if (found is not null)
             {
                 if (receipt is null) throw new InvalidDataException("The timer startup task exists without confirmed ownership and was left intact.");
-                incomplete = receipt.Phase == "creating";
-                try { CheckOwnership(found, receipt, target.Root, OperationOwner.Current().UserSid, RuntimeEnvironment.InstallFolder(), null, !incomplete); }
+                incomplete = receipt.Phase != "created";
+                try { CheckOwnership(found, receipt, target.Root, OperationOwner.Current().UserSid, RuntimeEnvironment.InstallFolder(), null); }
                 catch (Exception error) when (error is InvalidDataException or FileNotFoundException or DirectoryNotFoundException or IdentityNotMappedException)
                 {
                     if (incomplete) throw new InvalidDataException("The timer startup task exists without confirmed ownership and was left intact.");
@@ -239,9 +255,8 @@ public static class TimerStartupControl
         var script = ShippedScript(RuntimeEnvironment.InstallFolder());
         RuntimeEnvironment.RequireProtectedScript(script);
         if (TaskArguments(script).Count(character => character == '%') > 1) throw new InvalidDataException("The app's install folder " + Path.GetDirectoryName(script) + " has more than one % sign, which Windows reads as a variable when the sign-in task starts. Install the app again into a folder without them.");
-        var (assembly, launcher, bundled) = StartupLauncher();
-        return new(OperationOwner.Current(), name, "creating", "", OperationFiles.HashFile(script), script, bundled ? [launcher] : [launcher, assembly],
-            (bundled ? new[] { assembly, launcher } : [assembly]).Select(file => new TimerStartupFile(file, OperationFiles.HashFile(file))).ToArray());
+        var shape = Shape(StartupLauncher());
+        return new(OperationOwner.Current(), name, "creating", "", OperationFiles.HashFile(script), script, shape.Command, shape.Verify.Select(file => new TimerStartupFile(file, OperationFiles.HashFile(file))).ToArray());
     }
     private static bool Current(TimerStartupReceipt? existing, TimerStartupReceipt planned) => existing is { Phase: "created", Script: { } script, Command: { } command, Verify: { } verify } &&
         string.Equals(script, planned.Script, StringComparison.OrdinalIgnoreCase) && existing.ScriptHash == planned.ScriptHash && command.SequenceEqual(planned.Command!) && verify.SequenceEqual(planned.Verify!);
@@ -257,34 +272,49 @@ public static class TimerStartupControl
         if (before.Address.Target == "system") OperationsFolder.RequireControlFolder(target.Root);
         using var guard = OperationFiles.Lock(Path.Combine(target.Root, "startup"));
         if (!Read(before.Address).Same(before)) throw new InvalidDataException("Timer startup state changed after review.");
+        var existing = Receipt(target.Root, target.Name);
+        var receiptPath = ReceiptPath(target.Root);
         var scheduler = ConnectScheduler(); dynamic service = scheduler; object? found = null;
         try
         {
             found = Find(scheduler, target.Name);
+            var proof = found is null ? null : CheckOwnership(found, existing!, target.Root, OperationOwner.Current().UserSid, RuntimeEnvironment.InstallFolder(), null);
+            var prior = existing?.Phase == "created" ? existing : existing?.Replaces;
+            var legacy = existing is { Script: null } ? existing : existing?.Replaces;
             var scriptPath = Path.Combine(target.Root, "startup.ps1");
-            void RemoveOwned()
+            bool ScriptOwned()
             {
-                var existingReceipt = Receipt(target.Root, target.Name);
-                if (File.Exists(scriptPath) && (existingReceipt is null || OperationFiles.HashFile(scriptPath) != existingReceipt.ScriptHash)) throw new InvalidDataException("The startup script has outside changes and was retained.");
-                if (found is not null) { service.GetFolder(@"\").DeleteTask(target.Name, 0); Marshal.FinalReleaseComObject(found); found = null; }
+                if (!File.Exists(scriptPath)) return false;
+                if (legacy is { Script: null } && OperationFiles.HashFile(scriptPath) == legacy.ScriptHash) return true;
+                throw new InvalidDataException("The startup script has outside changes and was retained.");
+            }
+            void Delete()
+            {
+                if (found is null) return;
+                service.GetFolder(@"\").DeleteTask(target.Name, 0); Marshal.FinalReleaseComObject(found); found = null;
                 var retained = Find(scheduler, target.Name);
                 if (retained is not null) { Marshal.FinalReleaseComObject(retained); throw new IOException("The owned startup task remains after removal."); }
-                File.Delete(scriptPath); File.Delete(ReceiptPath(target.Root));
             }
-            if (planned is null) { RemoveOwned(); return; }
-            if (found is not null)
+            if (planned is null)
             {
-                if (Current(Receipt(target.Root, target.Name), planned)) { ((dynamic)found).Enabled = true; return; }
-                RemoveOwned();
+                var owned = ScriptOwned();
+                if (existing is { Phase: "creating" }) OperationFiles.Write(receiptPath, existing with { Phase = "removing" });
+                Delete();
+                if (owned) File.Delete(scriptPath);
+                File.Delete(receiptPath);
+                return;
             }
-            if (File.Exists(scriptPath))
+            if (found is not null && string.Equals(proof!.Script, planned.Script, StringComparison.OrdinalIgnoreCase))
             {
-                var leftover = Receipt(target.Root, target.Name);
-                if (leftover is null || leftover.Owner.UserSid != OperationOwner.Current().UserSid || leftover.Owner.Machine != Environment.MachineName || OperationFiles.HashFile(scriptPath) != leftover.ScriptHash)
-                    throw new IOException("A timer startup script already exists without an active owned task. Review its retained state before replacing it.");
-                File.Delete(scriptPath); File.Delete(ReceiptPath(target.Root));
+                ((dynamic)found).Enabled = true;
+                if (!Current(existing, planned)) OperationFiles.Write(receiptPath, planned with { Phase = "created", DefinitionHash = Fingerprint(found) });
+                return;
             }
-            OperationFiles.Write(ReceiptPath(target.Root), planned);
+            var replaced = ScriptOwned();
+            if (!ReferenceEquals(proof, prior)) Delete();
+            OperationFiles.Write(receiptPath, planned with { Replaces = prior });
+            Delete();
+            if (replaced) File.Delete(scriptPath);
             dynamic definition = service.NewTask(0);
             try
             {
@@ -297,7 +327,7 @@ public static class TimerStartupControl
                 action.Path = Path.Combine(SystemFolder, "conhost.exe");
                 action.Arguments = TaskArguments(planned.Script!, target.Root);
                 object created = service.GetFolder(@"\").RegisterTaskDefinition(target.Name, definition, 2, planned.Owner.UserSid, null, 3, null);
-                try { OperationFiles.Write(ReceiptPath(target.Root), planned with { Phase = "created", DefinitionHash = Fingerprint(created) }); }
+                try { OperationFiles.Write(receiptPath, planned with { Phase = "created", DefinitionHash = Fingerprint(created) }); }
                 finally { Marshal.FinalReleaseComObject(created); }
             }
             finally { Marshal.FinalReleaseComObject(definition); }
@@ -316,12 +346,21 @@ public static class TimerStartupControl
     public static string RefreshInstalled()
     {
         if (!PolicyRootSecurity.Elevated()) throw new UnauthorizedAccessException(OperationsFolder.NotAdministrator);
-        var address = new ControlAddress("timer-startup", "system", "enabled");
+        return Refresh(new("timer-startup", "system", "enabled"));
+    }
+    internal static string Refresh(ControlAddress address)
+    {
         var target = Target(address);
         if (!File.Exists(ReceiptPath(target.Root))) return "timer startup is not set up";
         var before = Read(address);
-        if (!before.Value.GetBoolean()) return "timer startup is off";
-        if (Current(Receipt(target.Root, target.Name), Planned(target.Name, target.Root))) return "timer startup is current";
+        var receipt = Receipt(target.Root, target.Name)!;
+        if (receipt.Phase == "removing")
+        {
+            using (var off = JsonDocument.Parse("false")) Write(before, off.RootElement);
+            return "removed: timer startup " + target.Name;
+        }
+        if (receipt.Phase != "creating" && !before.Value.GetBoolean()) return "timer startup is off";
+        if (Current(receipt, Planned(target.Name, target.Root))) return "timer startup is current";
         using (var on = JsonDocument.Parse("true")) Write(before, on.RootElement);
         return "refreshed: timer startup " + target.Name;
     }

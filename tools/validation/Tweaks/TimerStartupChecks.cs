@@ -148,6 +148,26 @@ static class TimerStartupChecks
                         "The pre-launch " + file + " hash check refuses changed bytes without starting a host");
                     File.Delete(probeFile);
                 }
+                var otherFile = Path.Combine(control, "verify-other.fixture");
+                File.WriteAllText(otherFile, "reviewed bytes");
+                var otherVerify = receipt.Verify.ToArray(); otherVerify[0] = new(otherFile, OperationFiles.HashFile(otherFile));
+                var tampered = new[] { ("an empty verify list", receipt with { Verify = [] }), ("a verify list naming another file", receipt with { Verify = otherVerify }),
+                    ("a command naming another program", receipt with { Command = [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "whoami.exe")] }) };
+                foreach (var (label, edited) in tampered)
+                {
+                    OperationFiles.Write(receiptPath, edited);
+                    var kept = false;
+                    try { store.Read(startup); }
+                    catch (TweakResourceChangedException) { kept = true; }
+                    Run(task);
+                    var completed = Finished(task, 20);
+                    var processes = Residents(control);
+                    scriptExit = DiagnosticText(Path.Combine(control, "startup-exit.txt")).Trim();
+                    OperationFiles.Write(Path.Combine(evidence, "tampered-" + label.Replace(' ', '-') + ".json"), new { kept, completed, lastTaskResult = (int)task.LastTaskResult, scriptExit, residents = processes });
+                    check(kept && completed && int.TryParse(scriptExit, out var refusedExit) && refusedExit != 0 && processes.Length == 0 && !store.Read(timer).Value.GetBoolean(),
+                        "A receipt with " + label + " is kept as changed and the sign-in task fails without acquiring the timer or leaving a process");
+                }
+                File.Delete(otherFile);
             }
             finally { OperationFiles.Write(receiptPath, receipt); }
             OperationFiles.Write(receiptPath, receipt with { Phase = "creating", DefinitionHash = "" });
@@ -162,6 +182,7 @@ static class TimerStartupChecks
             check(store.Read(startup).Value.GetBoolean() && named == 1 && retried is { Phase: "created", DefinitionHash.Length: 64 },
                 "Turning the setting on again after that interruption leaves one owned task with a complete receipt");
             Marshal.FinalReleaseComObject(registered); registered = null;
+            EarlierRegistrations(control, receipt, shipped, store, startup, (object)scheduler, check);
             ControlExecution.Rollback(plan, 1, store);
             check(!store.Read(startup).Value.GetBoolean() && !store.Read(startup).LostLease, "Startup restoration removes the exact owned registration and receipt");
         }
@@ -191,6 +212,50 @@ static class TimerStartupChecks
         }
         check(!Directory.Exists(root) && Residents(control).Length == 0, "Startup validation leaves no task, helper, script or fixture directory");
         OperationFiles.Write(Path.Combine(evidence, "cleanup.json"), new { removed = true });
+    }
+
+    private static void EarlierRegistrations(string control, TimerStartupReceipt shippedReceipt, string shipped, WindowsControlStore store, ControlAddress startup, dynamic scheduler, Action<bool, string> check)
+    {
+        var bundled = shippedReceipt.Command!.Length == 1;
+        var launcher = shippedReceipt.Command[0]; var assembly = shippedReceipt.Verify![0].Location;
+        var fingerprint = typeof(TimerStartupControl).GetMethod("Fingerprint", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var scriptPath = Path.Combine(control, "startup.ps1"); var receiptPath = Path.Combine(control, "startup.json");
+        var sid = OperationOwner.Current().UserSid;
+        foreach (var quoteOnly in new[] { true, false })
+        foreach (var toggle in new[] { false, true })
+        {
+            var shape = (quoteOnly ? "quote-only" : "UTF-8/Base64") + " earlier registration";
+            store.Write(store.Read(startup), ControlValues.From(false));
+            File.WriteAllText(scriptPath, RooIndustriesEarlierTimerScript.Text(assembly, launcher, bundled, control, quoteOnly, file => "'" + OperationFiles.HashFile(file) + "'"), new System.Text.UTF8Encoding(false));
+            dynamic definition = scheduler.NewTask(0);
+            try
+            {
+                definition.RegistrationInfo.Description = "Roo Industries timer request at Windows sign-in";
+                definition.Principal.UserId = sid; definition.Principal.LogonType = 3; definition.Principal.RunLevel = 0;
+                definition.Settings.Enabled = true; definition.Settings.ExecutionTimeLimit = "PT0S"; definition.Settings.MultipleInstances = 2;
+                definition.Settings.DisallowStartIfOnBatteries = false; definition.Settings.StopIfGoingOnBatteries = false; definition.Settings.StartWhenAvailable = true;
+                dynamic trigger = definition.Triggers.Create(9); trigger.UserId = sid;
+                dynamic action = definition.Actions.Create(0);
+                action.Path = Path.Combine(system, "conhost.exe");
+                action.Arguments = "--headless \"" + Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + scriptPath + "\"";
+                object made = scheduler.GetFolder(@"\").RegisterTaskDefinition(TaskName, definition, 2, sid, null, 3, null);
+                try { OperationFiles.Write(receiptPath, new TimerStartupReceipt(OperationOwner.Current(), TaskName, "created", (string)fingerprint.Invoke(null, [made])!, OperationFiles.HashFile(scriptPath))); }
+                finally { Marshal.FinalReleaseComObject(made); }
+            }
+            finally { Marshal.FinalReleaseComObject(definition); }
+            check(store.Read(startup).Value.GetBoolean(), "The " + shape + " reads as on");
+            if (toggle) store.Write(store.Read(startup), ControlValues.From(true));
+            else TimerStartupControl.Refresh(startup);
+            object task = scheduler.GetFolder(@"\").GetTask(TaskName);
+            string arguments;
+            try { arguments = (string)((dynamic)task).Definition.Actions.Item(1).Arguments; }
+            finally { Marshal.FinalReleaseComObject(task); }
+            var replaced = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
+            check(arguments == TimerStartupControl.TaskArguments(shipped) + " " + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(control)) && !File.Exists(scriptPath) &&
+                replaced is { Phase: "created", Replaces: null } && replaced.Script == shipped && store.Read(startup).Value.GetBoolean(),
+                (toggle ? "Turning the setting on again" : "Opening the app") + " replaces the " + shape + " with the shipped action and no generated script");
+        }
     }
 
     private static void ReusedWorkerId(string control, WindowsControlStore store, ControlAddress timer, Action<bool, string> check, string evidence)

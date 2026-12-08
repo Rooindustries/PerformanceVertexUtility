@@ -62,7 +62,7 @@ function Timer-Pins($task) {
     $script = [regex]::Match([string]$task.Actions[0].Arguments, '-File "([^"]+startup\.ps1)"').Groups[1].Value
     if ($script -and (Test-Path -LiteralPath $script)) { @([regex]::Matches((Get-Content -LiteralPath $script -Raw), '-cne ''([0-9A-F]{64})''') | ForEach-Object { $_.Groups[1].Value }) } else { @() }
 }
-function Timer-Registration($Task, [string]$ControlRoot) {
+function Timer-Registration($Task, [string]$ControlRoot, [switch]$Earlier) {
     $startup = Get-Content -LiteralPath (Join-Path $ControlRoot 'startup.json') -Raw | ConvertFrom-Json
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if (-not $Task -or $Task.TaskPath -cne '\' -or $startup.phase -cne 'created' -or $startup.taskName -cne $Task.TaskName -or $startup.owner.machine -ine $env:COMPUTERNAME -or $startup.owner.userSid -cne $sid) { throw 'Timer registration does not match its ownership receipt; retained.' }
@@ -73,12 +73,19 @@ function Timer-Registration($Task, [string]$ControlRoot) {
     if ($enabled) { $enabled.Remove() }
     $fingerprint = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($definition.ToString([Xml.Linq.SaveOptions]::DisableFormatting) + "`n" + $taskReceipt.sddl))).Replace('-', '')
     if ($fingerprint -ine $startup.definitionHash) { throw 'Timer task native XML/security fingerprint differs from its startup receipt; retained.' }
+    if (@($Task.Actions).Count -ne 1 -or [string]$Task.Actions[0].Execute -ine (Join-Path $system 'conhost.exe')) { throw 'Timer task action differs from its startup receipt; retained.' }
+    if ($Earlier) {
+        $earlierScript = Join-Path $ControlRoot 'startup.ps1'
+        $earlierAction = '--headless "' + (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') + '" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $earlierScript + '"'
+        if ($null -ne $startup.script -or [string]$Task.Actions[0].Arguments -ine $earlierAction -or $startup.scriptHash -ine (Get-FileHash -LiteralPath $earlierScript -Algorithm SHA256).Hash) { throw 'Earlier timer task action differs from its startup receipt; retained.' }
+        return $taskReceipt
+    }
     $shipped = Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
-    if ($startup.script -ine $shipped -or $startup.scriptHash -ine (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -or -not (Test-ShippedTimerAction ([string]$Task.Actions[0].Arguments) $ControlRoot) -or @($Task.Actions).Count -ne 1 -or [string]$Task.Actions[0].Execute -ine (Join-Path $system 'conhost.exe')) { throw 'Timer task action differs from its startup receipt; retained.' }
+    if ($startup.script -ine $shipped -or $startup.scriptHash -ine (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -or -not (Test-ShippedTimerAction ([string]$Task.Actions[0].Arguments) $ControlRoot)) { throw 'Timer task action differs from its startup receipt; retained.' }
     $taskReceipt
 }
-function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [DateTime]$StartedAfter, [ValidateSet('worker','autostart')][string]$LaunchKind = 'worker') {
-    $taskReceipt = Timer-Registration $Task $ControlRoot
+function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [DateTime]$StartedAfter, [ValidateSet('worker','autostart')][string]$LaunchKind = 'worker', [switch]$Earlier) {
+    $taskReceipt = Timer-Registration $Task $ControlRoot -Earlier:$Earlier
     $state = Get-Content -LiteralPath $SessionPath -Raw | ConvertFrom-Json
     $launchPath = Join-Path $(if ($LaunchKind -ceq 'autostart') { Split-Path $SessionPath -Parent } else { $ControlRoot }) 'launch.json'
     $launch = Get-Content -LiteralPath $launchPath -Raw | ConvertFrom-Json
@@ -376,7 +383,7 @@ try {
         $timerTask = $null; try { $timerTask = WaitFor { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'RooIndustries.Timer.*' })[0] } 90 'the sign-in timer task' } catch {}
         Check ($null -ne $timerTask) 'the earlier version registered the sign-in timer' ($(if ($timerTask) { $timerTask.TaskName + ' state=' + $timerTask.State } else { 'no RooIndustries.Timer task' }))
         $timerControl = Join-Path (Data-Root) 'operations\windows-timer'
-        $timerOutput = Timer-Ownership $timerTask $timerControl (Join-Path $timerControl 'session.json') $timerApplyStarted
+        $timerOutput = Timer-Ownership $timerTask $timerControl (Join-Path $timerControl 'session.json') $timerApplyStarted -Earlier
         Check ($null -ne $timerOutput.process) 'the earlier timer worker has an exact native identity and matching launch receipt' ('pid=' + $timerOutput.process.pid + ' session=' + $timerOutput.sessionPath + ' sha256=' + $timerOutput.sessionSha256)
         Shot 'timer'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null

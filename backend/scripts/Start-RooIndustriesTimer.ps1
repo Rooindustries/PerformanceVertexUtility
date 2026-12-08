@@ -5,6 +5,7 @@ for ($index = 0; $index -lt $bytes.Length; $index++) { $bytes[$index] = [Convert
 $folder = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
 $receipt = [IO.File]::ReadAllText([IO.Path]::Combine($folder, 'startup.json')) | ConvertFrom-Json
 if ($receipt.script -ine $PSCommandPath) { throw 'The timer startup registration names another script; turn the setting on again.' }
+if (@($receipt.verify).Count -eq 0) { throw 'The timer startup registration lists no helper files to check; turn the setting on again.' }
 foreach ($file in @($receipt.verify)) {
     if ((Get-FileHash -LiteralPath $file.location -Algorithm SHA256).Hash -cne $file.hash) { throw 'The timer helper changed; review its startup registration again.' }
 }
