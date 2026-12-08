@@ -82,13 +82,15 @@ static class PrivilegeChecks
             File.WriteAllText(probe, "$ExecutionContext.SessionState.LanguageMode");
             var run = StartScript(script);
             check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in FullLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
+            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide AppLocker policy and starts its service, so it runs only on a GitHub-hosted runner"); return; }
             if (!PolicyRootSecurity.Elevated()) { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the AppLocker policy that sets the mode needs an administrator session"); return; }
+            var before = StartScript(probe).Output.Trim();
             var restore = LockDownScripts(root, command);
             try
             {
                 var mode = "";
                 for (var deadline = DateTime.UtcNow.AddSeconds(60); mode != "ConstrainedLanguage" && DateTime.UtcNow < deadline; Thread.Sleep(500)) mode = StartScript(probe).Output.Trim();
-                check(mode == "ConstrainedLanguage", "AppLocker's default script rules, which trust only Windows and Program Files, run the timer's install folder in ConstrainedLanguage" + (mode == "ConstrainedLanguage" ? "" : ": " + mode));
+                check(before == "FullLanguage" && mode == "ConstrainedLanguage", "AppLocker's default script rules, which trust only Windows and Program Files, turn the timer's install folder from FullLanguage to ConstrainedLanguage: " + before + " then " + mode);
                 run = StartScript(script);
                 check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in ConstrainedLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
             }

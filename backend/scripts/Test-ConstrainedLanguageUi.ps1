@@ -27,13 +27,13 @@ function Get-Names($Element,$Type){
 }
 function Get-Texts{Get-Names (Get-Window) $CT::Text}
 function Close-App{
-    if($script:app -and -not $script:app.HasExited){
-        $script:app.CloseMainWindow()|Out-Null
-        if(-not $script:app.WaitForExit(20000)){
-            [void](Stop-RooIndustriesProcess $script:app.Id $script:app.StartTime 1 $script:app.Path 10000)
-        }
-    }
+    $open=$script:app
     $script:app=$null
+    if(-not $open -or $open.HasExited){return}
+    $open.CloseMainWindow()|Out-Null
+    if($open.WaitForExit(20000)){return}
+    $problem=Stop-RooIndustriesProcess $open
+    if($problem){throw $problem}
 }
 function Open-App([string]$Nav){
     Close-App
@@ -61,7 +61,7 @@ function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
     $deadline=[DateTime]::UtcNow.AddSeconds(240)
     $last=$null
     while([DateTime]::UtcNow -lt $deadline){
-        try{if(& $Done){return}}catch{$last=$_}
+        try{if(& $Done){return};$last=$null}catch{$last=$_}
         Start-Sleep -Milliseconds 250
     }
     $failed=if($last){' The last check failed: '+$last.Exception.Message}else{''}
@@ -141,9 +141,10 @@ function Test-SavedSettingsOff([switch]$WithSession){
         if(Compare-Object $before $after -CaseSensitive){throw ('The saved settings or the session changed: '+($after -join ' | '))}
         if($worker -and $worker.HasExited){throw 'The planted session host ended.'}
     } finally {
-        Close-App
-        if($worker -and -not $worker.HasExited){[void](Stop-RooIndustriesProcess $worker.Id $worker.StartTime 1 $worker.Path 10000)}
-        foreach($folder in $folders){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
+        try{Close-App}finally{
+            try{if($problem=Stop-RooIndustriesProcess $worker){throw $problem}}
+            finally{foreach($folder in $folders){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}}
+        }
     }
 }
 function Test-Arm([string]$Name,[scriptblock]$Body){
@@ -254,7 +255,7 @@ try {
             $window=Get-Window
             if(-not $script:ready){
                 $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
-                $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Teredo')
+                $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Game network compatibility')
                 $box=$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::ControlTypeProperty $CT::CheckBox),(Has $A::NameProperty 'Show advanced options')))
                 $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
                 if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
@@ -262,7 +263,7 @@ try {
             }
             $script:rows=@($window.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
                 $texts=Get-Names $_ $CT::Text
-                if(@($texts|Where-Object {$_ -like '*Teredo*'}).Count){[pscustomobject]@{texts=$texts;buttons=(Get-Names $_ $CT::Button)}}
+                if(@($texts|Where-Object {$_ -ceq 'Game network compatibility'}).Count){[pscustomobject]@{texts=$texts;buttons=(Get-Names $_ $CT::Button)}}
             })
             $script:rows.Count -and -not @($script:rows|Where-Object {-not ($_.texts -ccontains 'Not available here' -and $_.texts -ccontains $sentence)}).Count
         } {'Ready: '+$script:ready+' || rows: '+(($script:rows|ForEach-Object {$_.texts -join ' | '}) -join ' || ')}
