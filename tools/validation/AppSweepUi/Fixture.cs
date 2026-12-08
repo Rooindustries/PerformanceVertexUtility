@@ -54,8 +54,12 @@ namespace RooIndustries.OptimizationSuite.Services
 
     public static class OptimizerService
     {
-        public static Task<T?> ReadJournalAsync<T>(string path) =>
-            Task.Run(() => OperationFiles.Read<JsonElement>(path).Deserialize<T>(OperationFiles.Json));
+        public static Func<Task>? JournalGate { get; set; }
+        public static async Task<T?> ReadJournalAsync<T>(string path)
+        {
+            if (JournalGate is { } gate) await gate();
+            return await Task.Run(() => OperationFiles.Read<JsonElement>(path).Deserialize<T>(OperationFiles.Json));
+        }
         public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
             : "Turned off, but a session still needs restoring. Pick it under Previous sessions and select Recover settings.";
     }
@@ -295,7 +299,9 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<string, Task<OptimizerResult<BulkRemovalJournal>>> DismissRemoval { get; set; } = _ => throw new InvalidOperationException("Unexpected dismiss call.");
         public Func<string, Task<OptimizerResult<BulkRemovalJournal>>> ReconcileRemoval { get; set; } = _ => throw new InvalidOperationException("Unexpected reconcile call.");
         public List<string> Dismissed { get; } = new();
-        public Task<BulkRemovalSession?> ReadLastRemovalAsync() => Task.FromResult(LastRemoval);
+        public Func<Task>? LastRemovalGate { get; set; }
+        public Task<BulkRemovalSession?> ReadLastRemovalAsync() => LastRemovalGate is { } gate ? Gated(gate, () => LastRemoval) : Task.FromResult(LastRemoval);
+        private static async Task<T> Gated<T>(Func<Task> gate, Func<T> read) { await gate(); return read(); }
         public Task<(string Path, BulkRemovalJournal State)[]> ReadRemovalHistoryAsync() => Task.FromResult(RemovalHistory);
         public Task<CleanupBatchSession[]> ReadCleanupHistoryAsync() => Task.FromResult(Array.Empty<CleanupBatchSession>());
         public RemovalCleanupReview? FileRestore { get; set; }
@@ -304,10 +310,12 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(string journal) => ReconcileRemoval(journal);
         public Task<BulkRemovalReview> PreviewRemovalAsync(string[] appIds, bool includeAllAppxUsers = false) => throw new InvalidOperationException("Unexpected removal preview call.");
         public string? RemovalPointer { get; set; }
+        public Func<Task<OptimizerResult<BulkRemovalJournal>>>? ApplyRemoval { get; set; }
+        public Func<Task<OptimizerResult<BulkRemovalJournal>>>? CancelRemoval { get; set; }
         public Task<OptimizerResult<BulkRemovalJournal>> ApplyRemovalAsync(BulkRemovalReview review, bool dependenciesReviewed, IProgress<BulkRemovalJournal> progress)
-            => ServiceSteps.Pause is null ? throw new InvalidOperationException("Unexpected removal call.")
+            => ApplyRemoval is { } apply ? apply() : ServiceSteps.Pause is null ? throw new InvalidOperationException("Unexpected removal call.")
                 : ServiceSteps.Then("removal", () => new OptimizerResult<BulkRemovalJournal> { Status = "success" }, () => RemovalPointer = review.JournalPath);
-        public Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(string journal) => throw new InvalidOperationException("Unexpected cancel call.");
+        public Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(string journal) => CancelRemoval?.Invoke() ?? throw new InvalidOperationException("Unexpected cancel call.");
         public Task<LeftoverDiscoveryResult> DiscoverLeftoversAsync(string queueJournalPath, string appId, CancellationToken cancellationToken) => throw new InvalidOperationException("Unexpected leftover scan.");
         public Task<CleanupPart> PreviewDeepCleanupAsync(string queueJournalPath, string appId, string[] itemIds, bool acceptKeyRecreation) => throw new InvalidOperationException("Unexpected cleanup preview.");
         public Task<CleanupBatchReview> PreviewCleanupBatchAsync(CleanupPart[] applications) => throw new InvalidOperationException("Unexpected cleanup batch preview.");
@@ -422,7 +430,8 @@ namespace RooIndustries.OptimizationSuite.Services
             return Task.FromResult(new LaunchProfileEntry(review.SessionRoot, review.Plan));
         }
         public LaunchProfileEntry[] LaunchProfiles { get; set; } = [];
-        public Task<LaunchProfileEntry[]> ReadLaunchProfilesAsync() => Task.FromResult(LaunchProfiles);
+        public Func<Task>? LaunchProfilesGate { get; set; }
+        public Task<LaunchProfileEntry[]> ReadLaunchProfilesAsync() => LaunchProfilesGate is { } gate ? Gated(gate, () => LaunchProfiles) : Task.FromResult(LaunchProfiles);
         public Func<string, Task<string?>>? ProfileTurnOff { get; set; }
         public Task<string?> DisableLaunchProfileAsync(string root) => ProfileTurnOff is { } turnOff ? turnOff(root) : throw new InvalidOperationException("Unexpected saved launch settings turn-off.");
         public Task<ProtectedSessionStatus> ReadGameSessionAsync(string sessionRoot) => RemovedSessions.Contains(sessionRoot) ? Task.FromResult(new ProtectedSessionStatus(null, false, null)) : Task.FromResult(GameSessions.FirstOrDefault(entry => entry.SessionRoot == sessionRoot)?.Worker ?? new ProtectedSessionStatus(null, null, "No fixture session."));

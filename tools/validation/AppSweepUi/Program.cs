@@ -44,6 +44,13 @@ if (args is ["governor-left-as-set"])
     return;
 }
 
+if (args is ["action-order"])
+{
+    await ActionOrderChecks.RunAsync(Check);
+    Console.WriteLine($"Completed {count} action order checks.");
+    return;
+}
+
 if (args is ["poll-guard"])
 {
     await PollGuardChecks.RunAsync(Check);
@@ -1691,6 +1698,7 @@ await RevisitChecks.RunAsync(Check);
 await BugReportChecks.RunAsync(Check);
 await UpdateInstallChecks.RunAsync(Check);
 await PollGuardChecks.RunAsync(Check);
+await ActionOrderChecks.RunAsync(Check);
 await GameSessionPresetChecks.RunAsync(Check);
 await ProcessUndoChecks.RunAsync(Check);
 
