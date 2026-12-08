@@ -141,14 +141,29 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
+function Control-State($e) { try { "'" + $e.Current.Name + "' (id '" + $e.Current.AutomationId + "', enabled " + $e.Current.IsEnabled + ')' } catch { 'a control that is no longer available' } }
+function Use-Control($e, [scriptblock]$act) {
+    if (-not $e) { throw 'The control to click was not found.' }
+    try {
+        $deadline = (Get-Date).AddSeconds(60)
+        while (-not $e.Current.IsEnabled) { if ((Get-Date) -ge $deadline) { throw 'it stayed disabled for 60 seconds' }; Start-Sleep -Milliseconds 100 }
+        & $act
+    } catch { throw ('Could not click ' + (Control-State $e) + ': ' + $_.Exception.Message) }
+}
 function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Use-Control $e {
+        $p = $null
+        if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
+        elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() }
+        elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
+        else { throw 'it offers no Invoke, SelectionItem or Toggle pattern' }
+    }
 }
 function Set-Toggle($e, [bool]$on) {
-    $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-    if (([string]$pattern.Current.ToggleState -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
+    Use-Control $e {
+        $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if (([string]$pattern.Current.ToggleState -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
+    }
 }
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
@@ -254,7 +269,7 @@ function Set-Profile([string]$profileName = $Profile) {
 function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid) {
     Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
     Set-Profile $profileName
-    $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
+    $restore = WaitFor { ById 'WindowsTweaksRestore' } 60 'restore button'
     Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
     Apply-Reviewed "restore $profileName" $expect $forbid
 }
@@ -280,7 +295,7 @@ function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string
     Log ("$what review: " + ($texts -join ' | '))
     if ((($texts -join ' ') -notmatch $expect) -or @($texts | Where-Object { $_ -match $forbid }).Count) { throw "$what review is not exactly the $expect change; refusing to apply" }
     Set-Toggle (ById 'WindowsTweaksApproval') $true
-    Invoke-Element (WaitFor { $b = ById 'WindowsTweaksApply'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'apply button')
+    Invoke-Element (WaitFor { ById 'WindowsTweaksApply' } 30 'apply button')
     Start-Sleep 2
     Tweaks-Idle | Out-Null
 }
@@ -365,11 +380,11 @@ try {
         Pick 'ProcessPicker' '*RooIndustriesMigrationProbe*'
         Process-Status '^Controls for' 60 'probe controls' | Out-Null
         Pick 'cpuPriority' 'Below normal'
-        Invoke-Element (WaitFor { $b = ById 'ProcessPreview'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'review button')
+        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'review button')
         Process-Status '^Review the requested controls' 60 'process review' | Out-Null
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($RuleName); Start-Sleep 1
-        Invoke-Element (WaitFor { $b = ById 'ProcessSaveRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'save rule button')
+        Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'save rule button')
         $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the earlier version saved the governor rule' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         $enforced = $null; try { $enforced = WaitFor { if ((Probe-Priority $probeId) -eq 'BelowNormal') { $true } } 240 'rule enforced' } catch {}
@@ -388,7 +403,7 @@ try {
         Shot 'timer'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile $BlockerProfile
-        $clear = WaitFor { $b = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))); if ($b -and $b.Current.IsEnabled) { $b } } 20 'clear previous timer selections'
+        $clear = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))) } 20 'clear previous timer selections'
         Invoke-Element $clear
         WaitFor { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -eq 'Nothing selected' } 20 'previous selections cleared' | Out-Null
         Choose-Setting $BlockerSetting 'Logitech download folder writes' 'Enabled'
@@ -483,7 +498,7 @@ try {
         Shot 'undo'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile
-        $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
+        $restore = WaitFor { ById 'WindowsTweaksRestore' } 60 'restore button'
         Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
         Apply-Reviewed 'restore'
         $registryRestored = Transparency
@@ -542,7 +557,7 @@ try {
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         Pick 'ProcessRulesList' ($RuleName + '*')
-        Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule button')
+        Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'delete rule button')
         $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
         $released = $null; try { $released = WaitFor { if ((Probe-Priority $state.probeId) -eq 'Normal') { $true } } 60 'rule released' } catch {}
         Check ($deleted -match '^Rule deleted' -and [bool]$released) 'deleting the migrated rule gives the probe its normal priority back' ($deleted + ' priority=' + (Probe-Priority $state.probeId))
