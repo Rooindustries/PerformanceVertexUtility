@@ -431,6 +431,7 @@ static class RelevantOwnerChecks
             var changed = failed && failAt == "changed" ? Directory.GetFiles(Path.Combine(apps, "Roo Industries Batch 0")).Single() : null;
             if (changed is not null) File.AppendAllText(changed, " changed");
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var again = changed is null ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
             if (failAt is not null)
@@ -465,9 +466,9 @@ static class RelevantOwnerChecks
                 var reason = resumed.Entries[0].Error ?? "";
                 var whole = changed is not null && Directory.GetFiles(Path.GetDirectoryName(changed)!).Length == 2 && File.ReadAllText(changed).EndsWith(" changed");
                 check(failed && applied.Status == "needsReconciliation" && resumed.Status == "needsReconciliation" && changed is not null && reason.Contains(changed) &&
-                    keptChanged && folders == count && restored.Status == "restored" && back && whole,
-                    "R-changed: a batch resumed after a failed save keeps a file that changed in between, stops naming it, and Undo puts everything back with that file as changed: failed " +
-                    failed + ", resumed " + resumed.Status + ", kept " + keptChanged + ", folders " + folders + ", undo " + restored.Status + ", restored whole " + whole + ", reason " + reason);
+                    again?.Status == "needsReconciliation" && again.Entries[0].Error == reason && keptChanged && folders == count && restored.Status == "restored" && back && whole,
+                    "R-changed: a batch resumed after a failed save keeps a file that changed in between, stops naming it, stops the same way when resumed again, and Undo puts everything back with that file as changed: failed " +
+                    failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", kept " + keptChanged + ", folders " + folders + ", undo " + restored.Status + ", restored whole " + whole + ", reason " + reason);
                 return;
             }
             if (failAt is not null)
