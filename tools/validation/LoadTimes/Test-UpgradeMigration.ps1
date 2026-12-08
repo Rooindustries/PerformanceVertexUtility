@@ -54,7 +54,7 @@ $script:MigrationFile = $null
 $script:MigrationFileIdentity = $null
 $script:AppReceipt = $null
 $script:AfterOpened = $false
-$script:TimerRestored = $false
+$script:TimerUndo = 'due'
 $script:PersistentOutputTasks = @()
 $script:PersistentOutputProcesses = @()
 function Blocker-Receipts { @(foreach ($folder in (Join-Path $env:LOCALAPPDATA 'RooOptimizationSuite'), (Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite')) { if (Test-Path -LiteralPath $folder) { Get-ChildItem -LiteralPath $folder -Recurse -Filter 'logitech-downloads.json' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } } }) }
@@ -274,7 +274,8 @@ function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid)
     Apply-Reviewed "restore $profileName" $expect $forbid
 }
 function Remove-AfterChanges {
-    if (-not $script:TimerRestored) { try { Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech' } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile may still be applied: ' + $_.Exception.Message) } }
+    if ($script:TimerUndo -eq 'refused') { Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile stays applied because another profile shares its timer-startup') }
+    elseif ($script:TimerUndo -eq 'due') { try { Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech' } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile may still be applied: ' + $_.Exception.Message) } }
     Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
     try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
     Pick 'ProcessRulesList' ($RuleName + '*')
@@ -591,9 +592,9 @@ try {
             $timerUndoState = Read-MigrationTweakState
             $sharedStartup = @($timerUndoState.profiles | Where-Object id -CNE $TimerProfile | ForEach-Object { $_.controls } | Where-Object { $_.target.address.kind -eq 'timer-startup' -and $_.target.identity -ceq ('timer-startup:' + $timerTaskReceipt.name) })
             Check ($sharedStartup.Count -eq 0) 'no other profile claims the upgraded timer-startup before the timer profile undo' ('otherClaims=' + $sharedStartup.Count)
-            if ($sharedStartup.Count -gt 0) { throw 'The timer-startup is shared with another profile; refusing a restore that cannot stop it.' }
+            if ($sharedStartup.Count -gt 0) { $script:TimerUndo = 'refused'; throw 'The timer-startup is shared with another profile; refusing a restore that cannot stop it.' }
             Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech'
-            $script:TimerRestored = $true
+            $script:TimerUndo = 'done'
             $timerReleased = Get-Content -LiteralPath $timerSession -Raw | ConvertFrom-Json
             Check ($timerProcess.WaitForExit(30000) -and $timerReleased.released -and $null -ne $timerReleased.releaseStatus -and $timerReleased.releaseStatus -ge 0 -and $timerReleased.creationTime -ceq $timerOutput.process.creationTimeFileTimeUtc -and $null -eq $timerReleased.error) 'the existing timer profile cleanup stops the exact sign-in worker and confirms its native release' ('pid=' + $timerOutput.process.pid + ' released=' + $timerReleased.released + ' releaseStatus=' + $timerReleased.releaseStatus)
             Check (@(Get-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path -ErrorAction SilentlyContinue).Count -eq 0) 'the timer profile cleanup removes the exact upgraded sign-in task' $timerTaskReceipt.name
