@@ -26,7 +26,7 @@ $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershel
 $hostDirectory=Join-Path $appRoot 'backend\bin\optimizer'
 $hostExe=Join-Path $hostDirectory 'Optimizer.Host.exe'
 $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
-$dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
+$dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';if(-not (Test-Path -LiteralPath $dotnet) -and (Get-Command dotnet.exe -ErrorAction SilentlyContinue)){$dotnet=(Get-Command dotnet.exe).Source}
 $conhost=Join-Path $env:SystemRoot 'System32\conhost.exe'
 $ping=Join-Path $env:SystemRoot 'System32\PING.EXE'
 $request=Join-Path $policyRoot 'worker-request.json'
@@ -525,7 +525,7 @@ public static class RooIndustriesSetupResponseHelper {
         @{label='the earlier conhost Host launch';name=(New-TaskName);description=$goodDescription;action=$direct},
         @{label='the earlier legacy name and description';name=(('RooIndustriesOptimizationSuite' -replace 'Industries','')+'.ProcessRules.'+[Guid]::NewGuid().ToString('N').Substring(0,20).ToUpperInvariant());description=(('Roo Industries process rules' -replace ' Industries','')+' | '+$me+' | '+$policyRoot)}
     )
-    if(-not (Test-Path -LiteralPath $dotnet)){throw 'The retained development action check needs the existing Windows SDK'}
+    if(-not (Test-Path -LiteralPath $dotnet)){throw ('The retained development action check needs the .NET SDK at '+$dotnet)}
     $earlier+=@(
         @{label='direct Host';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $hostExe -Argument ('policy-run "'+$request+'"'))},
         @{label='direct dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $dotnet -Argument ('"'+$hostDll+'" policy-run "'+$request+'"'))},
