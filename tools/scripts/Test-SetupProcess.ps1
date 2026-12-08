@@ -6,6 +6,8 @@ if (-not $IsccPath) {
 }
 if (-not $IsccPath) { throw 'Inno Setup 6 was not found.' }
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; Write-Output ('PASS ' + $Message) }
+$closeFailures = [Collections.Generic.List[string]]::new()
+function Check([bool]$Condition, [string]$Message) { if ($Condition) { Write-Output ('PASS ' + $Message) } else { Write-Output ('FAIL ' + $Message); $closeFailures.Add($Message) } }
 & (Join-Path $repoRoot 'tools\validation\Shared\Initialize-SetupModuleCache.ps1') -IsccPath $IsccPath
 $cacheFile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\Windows\PowerShell\ModuleAnalysisCache'
 function Get-CacheSize { $file = Get-Item -LiteralPath $cacheFile -Force -ErrorAction SilentlyContinue; if ($file) { $file.Length } else { 0 } }
@@ -69,12 +71,12 @@ try {
                     $seen += '; 2 s later setup ended ' + $close.HasExited + ', copy signaled ' + $held.WaitForExit(0)
                     $waiting = $waiting -and -not $close.HasExited -and -not $held.WaitForExit(0)
                     [RooIndustriesProcessFixture]::ReleaseExit($held.Id)
-                    Assert $waiting ('Setup is still waiting while the copy it stopped has not yet ended: ' + $seen)
+                    Check $waiting ('Setup is still waiting while the copy it stopped has not yet ended: ' + $seen)
                 }
                 $close.WaitForExit()
                 $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
                 $ended = $held.WaitForExit($(if ($case[0]) { 15000 } else { 1000 }))
-                Assert ($closeReport -contains ('close=' + $case[0]) -and $close.ExitCode -eq 1 -and $ended -eq ([bool]$case[0] -or $case[5] -eq 'ended')) ('Setup ' + $(if ($case[0]) { 'closes ' } else { 'leaves running ' }) + $case[1] + ': ' + ($closeReport -join ' '))
+                Check ($closeReport -contains ('close=' + $case[0]) -and $close.ExitCode -eq 1 -and $ended -eq ([bool]$case[0] -or $case[5] -eq 'ended')) ('Setup ' + $(if ($case[0]) { 'closes ' } else { 'leaves running ' }) + $case[1] + ': ' + ($closeReport -join ' '))
             } finally { if ($case[5] -eq 'held') { [RooIndustriesProcessFixture]::Detach($held.Id) }; if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
         }
     } finally {
@@ -133,3 +135,4 @@ try {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
 Assert (-not (Test-Path -LiteralPath $work)) 'The setup process check removes its folder'
+if ($closeFailures.Count) { throw ('Setup close cases failed: ' + ($closeFailures -join '; ')) }
