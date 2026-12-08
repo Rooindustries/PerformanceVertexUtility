@@ -100,7 +100,8 @@ static class BulkRemovalChecks
 
     static async Task ChangedFileStopAsync(Action<bool, string> check)
     {
-        const string kept = @"C:\Fixture\Roo Industries Batch 0\notes.txt";
+        const string kept = @"C:\Fixture\Roo Industries Batch 0\notes; old.txt";
+        const string undoKept = FileCleanupEngine.KeptAtRestore + kept + " was kept, and its backup stays for recovery.";
         var owner = new OperationOwner("fixture", "fixture");
         var parts = Enumerable.Range(0, 2).Select(index => new CleanupBatchPart(new ApplicationCleanupPreview
         {
@@ -115,6 +116,7 @@ static class BulkRemovalChecks
             Entries = [new() { OperationId = "operation-0", Status = first, Error = error }, new() { OperationId = "operation-1", Status = second }],
         });
         var applies = 0;
+        var restores = 0;
         string? restoredPath = null;
         try
         {
@@ -122,13 +124,15 @@ static class BulkRemovalChecks
             App.Operations.ApplyCleanupBatch = batch =>
             {
                 applies++;
-                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", FileCleanupEngine.ChangedAfterReview + kept + "; Access is denied.", "pending")];
+                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", FileCleanupEngine.ChangedAfterReview + kept + Environment.NewLine + "Access is denied.", "pending")];
                 return Task.FromResult(App.Operations.CleanupHistory[0].State);
             };
             App.Operations.RestoreCleanupBatch = path =>
             {
                 restoredPath = path;
-                App.Operations.CleanupHistory = [Session("restored", true, "restored", null, "pending")];
+                App.Operations.CleanupHistory = [++restores == 1
+                    ? Session("needsReconciliation", true, "needsReconciliation", "File restoration requires reconciliation: needsReconciliation" + Environment.NewLine + undoKept, "pending")
+                    : Session("restored", true, "restored", null, "pending")];
                 return Task.FromResult(App.Operations.CleanupHistory[0].State);
             };
             var model = new BulkRemovalViewModel();
@@ -148,7 +152,11 @@ static class BulkRemovalChecks
                 "Resuming a second time shows the same stop and the same kept file, with Restore this cleanup still offered: " + model.FileSummary);
 
             await model.RestoreFilesCommand.ExecuteAsync(null);
-            check(restoredPath == review.JournalPath && model.FileStatus == "Restore done." && model.FileSummary.StartsWith("Roo Industries Batch 0: Restored\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+            check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
+                "Restore this cleanup that keeps a replaced file names that file and its kept backup, and offers Restore this cleanup again: " + model.FileStatus + " / " + model.FileSummary);
+
+            await model.RestoreFilesCommand.ExecuteAsync(null);
+            check(restores == 2 && restoredPath == review.JournalPath && model.FileStatus == "Restore done." && model.FileSummary.StartsWith("Roo Industries Batch 0: Restored\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
                 && !model.FileSummary.Contains(kept, StringComparison.Ordinal) && !model.CanRestoreFiles && !model.CanApplyFiles,
                 "Restore this cleanup undoes the stopped cleanup and the batch reads restored: " + model.FileStatus + " / " + model.FileSummary);
         }

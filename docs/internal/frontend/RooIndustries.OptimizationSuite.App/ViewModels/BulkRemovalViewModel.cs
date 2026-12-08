@@ -496,8 +496,10 @@ public partial class BulkRemovalViewModel : ObservableObject
         };
         string Name(CleanupBatchEntry entry) => state.Preview.Parts.Single(part => part.Preview.OperationId == entry.OperationId).Preview.DisplayName;
         foreach (var entry in state.Entries.Where(entry => entry.Error is not null)) Log(Name(entry) + ": " + entry.Error);
-        static string Kept(CleanupBatchEntry entry) => entry.Error?.Split(FileCleanupEngine.ChangedAfterReview, 2) is [_, var rest]
-            ? "\n" + rest.Split(["; ", "\r", "\n"], 2, StringSplitOptions.None)[0] + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted." : "";
+        static string Kept(CleanupBatchEntry entry) => string.Concat((entry.Error ?? "").Split(["\r\n", "\n"], StringSplitOptions.None).Distinct().Select(line =>
+            line.StartsWith(FileCleanupEngine.ChangedAfterReview, StringComparison.Ordinal)
+                ? "\n" + line[FileCleanupEngine.ChangedAfterReview.Length..] + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted."
+                : line.StartsWith(FileCleanupEngine.KeptAtRestore, StringComparison.Ordinal) || line.StartsWith(FileCleanupEngine.RecheckFailed, StringComparison.Ordinal) ? "\n" + line : ""));
         FileSummary = string.Join("\n", state.Entries.Select(entry => Name(entry) + ": " + CleanupHistoryChoice.StatusLabel(entry.Status) + Kept(entry)));
         if (FileReviewReady)
             FileSummary += "\n\nOn the list:\n" + string.Join("\n\n", state.Preview.Parts.Select(part => part.Preview.DisplayName + "\n" + string.Join("\n", part.Preview.Selection.Select(item => item.Target))));

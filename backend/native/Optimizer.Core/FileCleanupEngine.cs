@@ -7,6 +7,8 @@ namespace RooIndustries.Optimizer;
 public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 {
     public const string ChangedAfterReview = "A file changed after review: ";
+    public const string RecheckFailed = "Couldn't check a reviewed file again, so it stays: ";
+    public const string KeptAtRestore = "New or changed data at ";
     public FileCleanupPreview Preview(string appId, string providerIdentityHash, string[] roots, bool ownershipReviewed)
     {
         currentAuthority().Verify(appId, providerIdentityHash);
@@ -132,7 +134,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         var current = existing.Capture();
                         var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored && entry.RestoredIdentity == current.Identity;
                         var compared = unfinishedDirectory ? current with { LastWriteTime = entry.Original.LastWriteTime } : current;
-                        if (!entry.Original.SameRestorableData(compared)) throw new InvalidDataException("New or changed data at " + entry.Original.Path + " was kept, and its backup stays for recovery.");
+                        if (!entry.Original.SameRestorableData(compared)) throw new InvalidDataException(KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.");
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
                         {
                             entry.RestoredIdentity = current.Identity;
@@ -190,17 +192,22 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     {
         foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted").OrderByDescending(entry => Depth(entry.Original.Path)))
         {
-            FileLease source;
-            try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
-            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { entry.Status = "deleted"; continue; }
-            held.Add(entry.Original.Path, source);
-            var current = source.Capture();
-            var same = current.Identity == entry.Original.Identity;
-            if (same) entry.Status = "backedUp";
-            var emptied = journal.Entries.Any(child => child.Status == "deleted" && string.Equals(Path.GetDirectoryName(child.Original.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase));
-            if (!same || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
-                entry.Original.Differences(current).Any(field => !(emptied && field == "last-write time")))
-                throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
+            bool changed;
+            try
+            {
+                FileLease source;
+                try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
+                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { entry.Status = "deleted"; continue; }
+                held.Add(entry.Original.Path, source);
+                var current = source.Capture();
+                var same = current.Identity == entry.Original.Identity;
+                if (same) entry.Status = "backedUp";
+                var emptied = journal.Entries.Any(child => child.Status == "deleted" && string.Equals(Path.GetDirectoryName(child.Original.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase));
+                changed = !same || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
+                    entry.Original.Differences(current).Any(field => !(emptied && field == "last-write time"));
+            }
+            catch (Exception error) { throw new InvalidDataException(RecheckFailed + entry.Original.Path + ": " + error.Message, error); }
+            if (changed) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
         }
     }
 
