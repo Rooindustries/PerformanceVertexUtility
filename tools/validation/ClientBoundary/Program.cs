@@ -221,14 +221,19 @@ try
         entries = new[] { new { appId = removedApp, state = "removed", registrationAbsent = true } },
     }));
     var removalBackend = Path.Combine(fixture, "removal-backend");
-    Directory.CreateDirectory(Path.Combine(removalBackend, "backend", "samples"));
-    foreach (var (from, part) in new[] { (repo, @"backend\scripts"), (repo, @"backend\native\ProcessOutput"), (fixture, @"backend\bin\optimizer") })
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(from, part), "*", SearchOption.AllDirectories))
-        {
-            var target = Path.Combine(removalBackend, Path.GetRelativePath(from, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target);
-        }
+    var repoBackend = Path.Combine(repo, "backend");
+    var copies = Directory.EnumerateFiles(repoBackend, "*", SearchOption.AllDirectories)
+        .Where(file => Path.GetRelativePath(repoBackend, Path.GetDirectoryName(file)!).Split('\\') is var folders
+            && !folders[0].Equals("state", StringComparison.OrdinalIgnoreCase)
+            && !folders.Any(folder => folder.Equals("bin", StringComparison.OrdinalIgnoreCase) || folder.Equals("obj", StringComparison.OrdinalIgnoreCase)))
+        .Select(file => (From: repo, File: file))
+        .Concat(Directory.EnumerateFiles(Path.Combine(fixture, @"backend\bin\optimizer"), "*", SearchOption.AllDirectories).Select(file => (From: fixture, File: file)));
+    foreach (var (from, file) in copies)
+    {
+        var target = Path.Combine(removalBackend, Path.GetRelativePath(from, file));
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Copy(file, target);
+    }
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", removalBackend);
     var removal = new OptimizerService(new BackendLocator(), fixtureOperations!);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", fixture);
