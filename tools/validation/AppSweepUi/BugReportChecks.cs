@@ -234,6 +234,7 @@ static class BugReportChecks
             await AccountFormsAsync(check, root);
             await GovernorRecordsAsync(check, root);
             GovernorRotation(check, root, ref governorKept);
+            GovernorBoundedSteps(check);
 
             var longText = "@everyone " + new string('x', 10_000);
             var payload = BugReportService.BuildPayload(Report(longText, "<@123> me@example.com",
@@ -1998,6 +1999,67 @@ static class BugReportChecks
         if (!live) Directory.Delete(fixture, true);
         check(!live, "The governor rotation fixture is removed only after every bug report over it ended");
         foreach (var (passed, message) in rows) check(passed, message);
+    }
+
+    private static void GovernorBoundedSteps(Action<bool, string> check)
+    {
+        const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Static;
+        var bounded = typeof(GovernorLog).GetMethod("Bounded", Private)!.MakeGenericMethod(typeof(int));
+        var notStarted = typeof(GovernorLog).GetField("NotStarted", Private)?.GetValue(null);
+        var pending = typeof(GovernorLog).GetField("Pending", Private)?.GetValue(null) as System.Collections.ICollection;
+        using var gate = new ManualResetEventSlim(false);
+        var since = Stopwatch.StartNew();
+        var ran = 0;
+        var held = "governor-bounded-held-" + Guid.NewGuid().ToString("N");
+        var late = "governor-bounded-late-" + Guid.NewGuid().ToString("N");
+        int Block(CancellationToken _)
+        {
+            Interlocked.Increment(ref ran);
+            gate.Wait();
+            return 1;
+        }
+        bool Marker(Exception? error) => notStarted is not null && ReferenceEquals(error, notStarted);
+        (int Result, Exception? Error, string Seen) Run(string path, Func<CancellationToken, int> work, Stopwatch clock)
+        {
+            var entry = clock.Elapsed;
+            var args = new object?[] { path, work, (Action<int>)(_ => { }), clock, null };
+            var timer = Stopwatch.StartNew();
+            var result = (int)bounded.Invoke(null, args)!;
+            var error = args[4] as Exception;
+            var name = error is null ? "no error" : Marker(error) ? "the not-started marker" : error.GetType().Name;
+            return (result, error, string.Create(CultureInfo.InvariantCulture, $" (started {entry.TotalSeconds:0.000} s into its 3 s phase, returned {name} after {timer.Elapsed.TotalSeconds:0.000} s)"));
+        }
+        try
+        {
+            var finished = Run("governor-bounded-done-" + Guid.NewGuid().ToString("N"), _ => 7, Stopwatch.StartNew());
+            check(finished.Result == 7 && finished.Error is null, "A governor log step that finishes in time returns its result and no error" + finished.Seen);
+            var timedOut = Run(held, Block, Stopwatch.StartNew());
+            check(timedOut.Error is TimeoutException && ran == 1, "A governor log step that starts with the whole 3 s phase left and never ends returns a timeout" + timedOut.Seen);
+            var heldAgain = Run(held, Block, Stopwatch.StartNew());
+            check(heldAgain.Error is TimeoutException && ran == 1, "A governor log step whose file still has a step pending starts no second step and returns a timeout while half the phase is left" + heldAgain.Seen);
+            var phase = Stopwatch.StartNew();
+            Thread.Sleep(1400);
+            var next = Stopwatch.StartNew();
+            Thread.Sleep(200);
+            var started = phase.Elapsed;
+            var abandoned = Run(late, Block, phase);
+            check(abandoned.Error is OperationCanceledException && !Marker(abandoned.Error) && notStarted is not null && ran == 2 && started > TimeSpan.FromSeconds(1.5) && started < TimeSpan.FromSeconds(2.9),
+                "A governor log step that starts with under half of the 3 s phase left and never ends is abandoned, which is never read as not started" + abandoned.Seen);
+            var lateAgain = next.Elapsed;
+            var pendingLate = Run(late, Block, next);
+            check(pendingLate.Error is OperationCanceledException && !Marker(pendingLate.Error) && notStarted is not null && ran == 2 && lateAgain > TimeSpan.FromSeconds(1.5) && lateAgain < TimeSpan.FromSeconds(2.9),
+                "A governor log step whose file still has a step pending, with under half the phase left, is abandoned, which is never read as not started" + pendingLate.Seen);
+            var spent = Run("governor-bounded-spent-" + Guid.NewGuid().ToString("N"), Block, since);
+            check(Marker(spent.Error) && ran == 2 && since.Elapsed > TimeSpan.FromSeconds(3), "A governor log step with no time left in its phase is not started" + spent.Seen);
+            var stopped = Run("governor-bounded-stopped-" + Guid.NewGuid().ToString("N"), Block, new Stopwatch());
+            check(Marker(stopped.Error) && ran == 2, "A governor log step whose phase clock was stopped by an earlier timeout is not started" + stopped.Seen);
+        }
+        finally
+        {
+            gate.Set();
+            for (var until = Environment.TickCount64 + 5000; pending is { Count: > 0 } && Environment.TickCount64 < until;) Thread.Sleep(50);
+        }
+        check(pending is { Count: 0 }, "The governor log steps held open by this check all end once they are released");
     }
 
     private static string Read(ZipArchive zip, string name)

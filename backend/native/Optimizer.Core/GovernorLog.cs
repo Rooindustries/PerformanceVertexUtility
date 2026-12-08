@@ -232,7 +232,7 @@ public static class GovernorLog
                 var activeSame = Same(path, active, clock, out var activeError);
                 var same = activeSame && Same(path + ".1", earlier, clock, out recheck)
                     && (active.Identity is not { } identity || identity != earlier.Identity);
-                var rotated = !activeSame && active.Stream is not null && activeError is null;
+                var rotated = !activeSame && active.Stream is not null && (activeError is null || Missing(activeError));
                 earlierBusy |= earlier.Error is TimeoutException || recheck is TimeoutException;
                 if (earlier.Error != NotStarted)
                 {
