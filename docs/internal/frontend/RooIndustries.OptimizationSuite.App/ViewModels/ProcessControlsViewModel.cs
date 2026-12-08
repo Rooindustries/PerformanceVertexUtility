@@ -382,9 +382,10 @@ public partial class ProcessControlsViewModel : ObservableObject
         NotifyState();
     }
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync() => RefreshThrough(() => TryRefreshAsync(true));
+
+    private async Task ReadSavedAsync()
     {
-        await RefreshAsync();
         try
         {
             HasLegacyCpuRecovery = App.Operations.FindLastJournal("cpu") is not null;
@@ -417,10 +418,13 @@ public partial class ProcessControlsViewModel : ObservableObject
     [RelayCommand]
     private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
 
-    public async Task<bool> TryRefreshAsync()
+    public Task<bool> TryRefreshAsync() => TryRefreshAsync(false);
+
+    private async Task<bool> TryRefreshAsync(bool saved)
     {
         if (!CanEdit) return false;
         Busy = true;
+        var refreshed = true;
         try
         {
             var inventory = await App.Live.GetProcessInventoryAsync();
@@ -429,10 +433,11 @@ public partial class ProcessControlsViewModel : ObservableObject
             Processes.Clear();
             foreach (var process in inventory.Processes.Where(item => item.Pid > 0 && item.Pid != Environment.ProcessId && item.Category != "windowsCore" && !item.Protected && !item.Blocked).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
                 Processes.Add(new(process.Pid, process.Name ?? "Process"));
-            return true;
         }
-        catch (Exception error) { Status = "Couldn't refresh applications."; Detail = error.Message; return false; }
+        catch (Exception error) { Status = "Couldn't refresh applications."; Detail = error.Message; refreshed = false; }
+        try { if (saved) await ReadSavedAsync(); }
         finally { Busy = false; }
+        return refreshed;
     }
 
     private async Task ReadProcessAsync(CpuProcessChoice? process, int version)

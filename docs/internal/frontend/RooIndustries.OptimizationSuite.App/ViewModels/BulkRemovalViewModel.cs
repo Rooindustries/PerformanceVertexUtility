@@ -140,9 +140,10 @@ public partial class BulkRemovalViewModel : ObservableObject
         RefreshCommands();
     }
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync() => RefreshThrough(() => ReloadAppsAsync(true));
+
+    private async Task ReadSavedAsync()
     {
-        await RefreshAsync();
         try
         {
             var saved = await App.Operations.ReadLastRemovalAsync();
@@ -164,16 +165,19 @@ public partial class BulkRemovalViewModel : ObservableObject
     public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
 
     [RelayCommand]
-    private Task RefreshAsync() => RefreshThrough(ReloadAppsAsync);
+    private Task RefreshAsync() => RefreshThrough(() => ReloadAppsAsync(false));
 
-    private async Task<bool> ReloadAppsAsync()
+    private async Task<bool> ReloadAppsAsync(bool saved)
     {
         if (Busy) return false;
         if (CanSelect) SetSelection(Array.Empty<InstalledApp>());
         Busy = true;
-        try { await LoadAppsAsync(); return true; }
-        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); return false; }
+        var loaded = true;
+        try { await LoadAppsAsync(); }
+        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); loaded = false; }
+        try { if (saved) await ReadSavedAsync(); }
         finally { Busy = false; }
+        return loaded;
     }
     public bool HasUserWork => _selected.Count > 0 || _review is not null;
     public void NoteChanged()
@@ -297,10 +301,11 @@ public partial class BulkRemovalViewModel : ObservableObject
         {
             await App.Operations.CancelRemovalAsync(_review.JournalPath);
             _cancelRequested = true;
+            if (!_removalRunning) return;
             Status = "Stopping after this app.";
             Detail = "Its uninstaller gets to finish. No other app starts.";
         }
-        catch (Exception error) { Status = "Couldn't stop the list."; Detail = Plain("Press Stop to try again.", error); }
+        catch (Exception error) { if (_removalRunning) { Status = "Couldn't stop the list."; Detail = Plain("Press Stop to try again.", error); } }
     }
 
     [RelayCommand]
@@ -479,9 +484,9 @@ public partial class BulkRemovalViewModel : ObservableObject
         try
         {
             await App.Operations.CancelCleanupBatchAsync(_fileReview.JournalPath);
-            FileStatus = "Stopping after this app.";
+            if (_cleanupRunning) FileStatus = "Stopping after this app.";
         }
-        catch (Exception error) { FileStatus = "Couldn't stop the cleanup."; FileSummary = Plain("Press Stop after this app to try again.", error); }
+        catch (Exception error) { if (_cleanupRunning) { FileStatus = "Couldn't stop the cleanup."; FileSummary = Plain("Press Stop after this app to try again.", error); } }
     }
 
     private void UpdateCleanupProgress(CleanupBatchJournal state)

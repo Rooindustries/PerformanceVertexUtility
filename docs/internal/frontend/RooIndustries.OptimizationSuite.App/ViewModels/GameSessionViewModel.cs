@@ -246,9 +246,11 @@ public partial class GameSessionViewModel : ObservableObject
         LoadPresets();
         await RefreshAsync();
         await RefreshProfilesAsync();
-        if (SelectedSession is null && Sessions.Count > 0)
+        if (SelectedSession is null && Sessions.Count > 0 && Untouched)
             SelectedSession = Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) ?? Sessions[0];
     }
+
+    private bool Untouched => !Busy && _review is null && (_sessionRoot is not null || SelectedLauncher is null && string.IsNullOrWhiteSpace(GamePath));
 
     private void LoadPresets()
     {
@@ -521,9 +523,8 @@ public partial class GameSessionViewModel : ObservableObject
     public async Task SessionsChangedAsync()
     {
         await RefreshProfilesAsync();
-        if (Busy || _review is not null || _sessionRoot is null && (SelectedLauncher is not null || !string.IsNullOrWhiteSpace(GamePath))) return;
-        if (!await RefreshThrough(TryRefreshAsync)) return;
-        if (SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
+        if (!Untouched || !await RefreshThrough(TryRefreshAsync)) return;
+        if (!Untouched || SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
         if (Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) is { } armed) SelectedSession = armed;
     }
 
