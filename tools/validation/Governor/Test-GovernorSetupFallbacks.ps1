@@ -104,7 +104,7 @@ function Invoke-Setup([string]$Name,[string]$Action,[string]$Prefix,[int]$SetupI
     $state=Join-Path $work 'state.json'
     $log=Join-Path $work ($Name+'.log')
     $identity=if([IO.File]::ReadAllText($copy) -match 'SetupProcessId'){' -SetupProcessId '+$SetupId}else{''}
-    $command=$Prefix+$fixtureOnly+"try { & '"+$copy+"' -Action "+$Action+" -AppRoot '"+$appRoot+"' -StatePath '"+$state+"' -LogPath '"+$log+"'"+$identity+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
+    $command=$Prefix+$fixtureOnly+"try { & '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($copy)+"' -Action "+$Action+" -AppRoot '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($appRoot)+"' -StatePath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state)+"' -LogPath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($log)+"'"+$identity+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
     $process=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-OutputFormat','Text','-ExecutionPolicy','Bypass','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $work ($Name+'.out')) -RedirectStandardError (Join-Path $work ($Name+'.err'))
     $text=@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log})+@(Get-Content -LiteralPath (Join-Path $work ($Name+'.err')) -ErrorAction SilentlyContinue)
     Copy-Item -LiteralPath $log -Destination (Join-Path $OutDir ($Name+'.log')) -ErrorAction SilentlyContinue
@@ -218,8 +218,8 @@ end;
                 New-Item -ItemType Directory -Force -Path $case.local|Out-Null
                 $hive=Join-Path $work ($case.name+'.hive')
                 $hiveSource=Join-Path $repo 'tools\validation\SetupMigration\FixtureHive.cs'
-                $prefix="Add-Type -Path '"+$hiveSource+"'; "
-                $prefix+='$h=[SetupMigrationHive]::new('+"'"+$hive+"','"+$case.local+"'); "
+                $prefix="Add-Type -Path '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($hiveSource)+"'; "
+                $prefix+='$h=[SetupMigrationHive]::new('+"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($hive)+"','"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($case.local)+"'); "
                 $run=Invoke-Setup $case.name 'Suspend' $prefix $setup.Id
                 Check $(if($case.accepted){$run.exit -eq 0}else{$run.exit -ne 0 -and $run.log -match 'AppData'}) ('Setup '+$(if($case.accepted){'accepts AppData beside'}else{'refuses AppData inside'})+' a custom install outside Program Files') ('exit='+$run.exit+' '+$run.log)
             }

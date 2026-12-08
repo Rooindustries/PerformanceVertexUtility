@@ -107,8 +107,8 @@ try {
                 $start = Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1'
                 $review = & $start -ProfilePath $profile -PollIntervalSeconds 1 -MaxDurationSeconds 1 | ConvertFrom-Json
                 Write-RooIndustriesOperationJson $review.review $reviewPath
-                $reviewArgs = "-ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
-                $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+                $reviewArgs = "-ReviewPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($reviewPath))' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
+                $command = "& '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($scripts))\Start-GameTuneSession.ps1' -ProfilePath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($profile))' -StateRoot '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state))' " +
                     "-PollIntervalSeconds 1 -MaxDurationSeconds 120 $reviewArgs -ConfirmApply"
                 $killed = KilledBy $point.hook $command
                 $path = Get-RooIndustriesGameTuneLatestSessionFile (Join-Path $state 'game-tune-sessions')
@@ -163,8 +163,8 @@ try {
     $state = Join-Path $directory 'state'
     Write-RooIndustriesOperationJson $probeProfile $profile
     $hook = OnBreak 'Write-RooIndustriesOperationJson' "`$change.outcome -eq 'applied'" $kill
-    $command = "& '$scripts\Apply-ProcessProfile.ps1' -ProfilePath '$profile' -TargetGameProcessName '$probeName' " +
-        "-StateRoot '$state' -ConfirmApply"
+    $command = "& '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($scripts))\Apply-ProcessProfile.ps1' -ProfilePath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($profile))' -TargetGameProcessName '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($probeName))' " +
+        "-StateRoot '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state))' -ConfirmApply"
     $killed = KilledBy $hook $command
     $backups = Join-Path $state 'process-profile-backups'
     $backupPath = @(Get-ChildItem -LiteralPath $backups -Filter 'backup.json' -Recurse -File)[0].FullName
@@ -200,7 +200,7 @@ try {
             $profile = Join-Path $directory 'profile.json'
             $state = Join-Path $directory 'state'
             Write-RooIndustriesOperationJson $probeProfile $profile
-            $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+            $command = "& '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($scripts))\Start-GameTuneSession.ps1' -ProfilePath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($profile))' -StateRoot '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state))' " +
                 "-PollIntervalSeconds 1 -MaxDurationSeconds 120 -ConfirmApply"
             $controller = StartedWith $point.hook $command
             $sessions = Join-Path $state 'game-tune-sessions'
@@ -267,7 +267,7 @@ try {
         $data = $probeProfile | ConvertTo-Json -Depth 5 | ConvertFrom-Json
         $data.foregroundGame.priorityClass = $Targets[0]
         Write-RooIndustriesOperationJson $data $profile
-        $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+        $command = "& '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($scripts))\Start-GameTuneSession.ps1' -ProfilePath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($profile))' -StateRoot '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state))' " +
             "-PollIntervalSeconds 1 -MaxDurationSeconds $Duration -ConfirmApply"
         $controller = StartedWith $Hook $command
         $sessions = Join-Path $state 'game-tune-sessions'
@@ -375,7 +375,7 @@ try {
         $state = Join-Path $directory 'state'
         Write-RooIndustriesOperationJson $probeProfile $profile
         $duration = if ($ended) { 4 } else { 120 }
-        $command = "& '$from\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' " +
+        $command = "& '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($from))\Start-GameTuneSession.ps1' -ProfilePath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($profile))' -StateRoot '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state))' " +
             "-PollIntervalSeconds 1 -MaxDurationSeconds $duration -ConfirmApply"
         $controller = StartedWith '' $command
         $sessions = Join-Path $state 'game-tune-sessions'

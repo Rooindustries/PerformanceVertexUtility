@@ -43,7 +43,7 @@ $guidRules=[ordered]@{
     'a generated guid'=@($guid)
     'is not an id the app generated'=@($guid.ToUpperInvariant(),('{'+$guid+'}'),(' '+$guid),($guid+[char]10),$guid.Substring(1),'game-session')
 }
-$aliasParent=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-alias-'+[Guid]::NewGuid().ToString('N'))
+$aliasParent=Join-Path ([IO.Path]::GetTempPath()) ("roo-industries-o'alias-"+[Guid]::NewGuid().ToString('N'))
 $aliasJunction=Join-Path $aliasParent 'link-session'
 try{
     $aliasFolder=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'alias-session') -Force
@@ -61,7 +61,7 @@ $aliasRules=[ordered]@{
 if($shortName -ceq 'alias-session'){Write-Output 'NOT RUN The id rule: an 8.3 short name, because this volume gives folders no short names'}
 $lines=@("[Threading.Thread]::CurrentThread.CurrentCulture='tr-TR'","`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")+$functions
 $expected=@()
-foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a generated id'},@{rules=$pathRules;check="Join-RooIndustriesPathSegment 'C:\$('p'*200)'";ok='a path that fits'},@{rules=$guidRules;check='Assert-RooIndustriesGuidSegment';ok='a generated guid'},@{rules=$aliasRules;check="Join-RooIndustriesPathSegment '$aliasParent'";ok='its own name'})){
+foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a generated id'},@{rules=$pathRules;check="Join-RooIndustriesPathSegment 'C:\$('p'*200)'";ok='a path that fits'},@{rules=$guidRules;check='Assert-RooIndustriesGuidSegment';ok='a generated guid'},@{rules=$aliasRules;check="Join-RooIndustriesPathSegment '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($aliasParent))'";ok='its own name'})){
     foreach($rule in $set.rules.Keys){
         foreach($value in $set.rules[$rule]){
             $literal='(-join [char[]]@('+(@([int[]][char[]]$value) -join ',')+'))'

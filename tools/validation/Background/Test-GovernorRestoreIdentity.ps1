@@ -17,8 +17,8 @@ try{
  $original=Join-Path $Source 'backend\scripts\Stop-ProcessGovernorSession.ps1';$text=[IO.File]::ReadAllText($original)
  $needle='$identity = Get-RooIndustriesProcessGovernorLiveIdentity $entry'
  if(-not$text.Contains($needle)){throw 'Restore no longer reopens through the verified identity path'}
- $text=$text.Replace(". (Join-Path `$PSScriptRoot 'ProcessGovernor.Common.ps1')",(". '"+(Join-Path $Source 'backend\scripts\ProcessGovernor.Common.ps1')+"'"))
- $record='($entry | ConvertTo-Json -Depth 30) | Set-Content -LiteralPath '''+(Join-Path $directory 'valid-entry-before-reopen.json')+''' -Encoding UTF8;'
+ $text=$text.Replace(". (Join-Path `$PSScriptRoot 'ProcessGovernor.Common.ps1')",(". '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $Source 'backend\scripts\ProcessGovernor.Common.ps1'))+"'"))
+ $record='($entry | ConvertTo-Json -Depth 30) | Set-Content -LiteralPath '''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $directory 'valid-entry-before-reopen.json'))+''' -Encoding UTF8;'
  $text=$text.Replace($needle,($record+' $entry.processStartTimeUtc = ''2000-01-01T00:00:00.0000000Z'';' + "`n            "+$needle))
  $driver=Join-Path $directory 'restore-after-identity-change.ps1';[IO.File]::WriteAllText($driver,$text,$utf8)
  Save 'instrumentation' @{source=$original;sourceSha256=(Get-FileHash $original).Hash;driver=$driver;driverSha256=(Get-FileHash $driver).Hash;injectedInput='Only restore entry start time changes after preview, immediately before reopening';physicalPidReuse=$false}

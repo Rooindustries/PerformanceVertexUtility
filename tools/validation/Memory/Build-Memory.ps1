@@ -8,7 +8,7 @@ $dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';$ps=Join-Path $env:Syste
 $clock=[Diagnostics.Stopwatch]::StartNew();$startedAt=[DateTime]::UtcNow
 try{
  $output=Join-Path $OutRoot 'release';New-HarnessDirectory $output 'release-output'|Out-Null
- $command="& '"+(Get-HarnessToolPath (Join-Path $Source 'tools\scripts\Build-Release.ps1'))+"' -OutputRoot '"+(Get-HarnessToolPath $output)+"' -UpdateFeedUrl ''"
+ $command="& '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Get-HarnessToolPath (Join-Path $Source 'tools\scripts\Build-Release.ps1')))+"' -OutputRoot '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Get-HarnessToolPath $output))+"' -UpdateFeedUrl ''"
  Invoke-HarnessProcess (Get-HarnessToolPath $ps) ('-NoProfile -ExecutionPolicy Bypass -Command "'+$command+'"') 'memory-build'|Out-Null
  $version=([xml][IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj')))).SelectSingleNode('//Version').InnerText
  $stage=Join-Path $output ('work-'+$version+'\stage');$installer=Join-Path $output ('RooIndustries-OptimizationSuite-'+$version+'-setup.exe')

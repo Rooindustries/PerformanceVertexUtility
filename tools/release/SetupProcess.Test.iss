@@ -28,6 +28,19 @@ begin
   Report[GetArrayLength(Report) - 1] := Text;
 end;
 
+function PsQuoted(const Text: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(Text) do
+  begin
+    Result := Result + Text[I];
+    if (Text[I] = '''') or (Text[I] = #$2018) or (Text[I] = #$2019) or (Text[I] = #$201A) or (Text[I] = #$201B) then
+      Result := Result + Text[I];
+  end;
+end;
+
 function FolderRegLoad(Path: String; var Key: THandle; Access, Options, Reserved: DWORD): Longint; external 'RegLoadAppKeyW@advapi32.dll stdcall';
 function FolderRegOpen(Key: THandle; Sub: String; Options, Access: DWORD; var ResultKey: THandle): Longint; external 'RegOpenKeyExW@advapi32.dll stdcall';
 function FolderRegOverride(Key, NewKey: THandle): Longint; external 'RegOverridePredefKey@advapi32.dll stdcall';
@@ -77,7 +90,7 @@ begin
         Note('folder refused=0');
         if ExpandConstant('{param:folderchild}') = '1' then
         begin
-          Dump := '-NoProfile -NonInteractive -Command "Get-ChildItem Env: | ForEach-Object { $_.Name + ''='' + $_.Value } | Set-Content -LiteralPath ''' + Work + '\folder-child.txt''; Set-Content -LiteralPath ''' + Work + '\folder-bits.txt'' ([IntPtr]::Size*8); exit 7"';
+          Dump := '-NoProfile -NonInteractive -Command "Get-ChildItem Env: | ForEach-Object { $_.Name + ''='' + $_.Value } | Set-Content -LiteralPath ''' + PsQuoted(Work) + '\folder-child.txt''; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\folder-bits.txt'' ([IntPtr]::Size*8); exit 7"';
           Ran := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Dump, Work + '\setup-temp', 30000, Code);
           Note('folder child=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code));
         end;
@@ -111,13 +124,13 @@ begin
 
   Block := SetupEnvironment(Work + '\setup-temp', '');
   SaveStringToFile(Work + '\block.txt', Block, False);
-  Dump := '-NoProfile -NonInteractive -Command "Get-ChildItem Env: | ForEach-Object { $_.Name + ''='' + $_.Value } | Set-Content -LiteralPath ''' + Work + '\env.txt''; Set-Content -LiteralPath ''' + Work + '\bits.txt'' ([IntPtr]::Size*8); exit 7"';
+  Dump := '-NoProfile -NonInteractive -Command "Get-ChildItem Env: | ForEach-Object { $_.Name + ''='' + $_.Value } | Set-Content -LiteralPath ''' + PsQuoted(Work) + '\env.txt''; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\bits.txt'' ([IntPtr]::Size*8); exit 7"';
   Started := GetTickCount;
   Ran := RunBounded(Shell, Dump, Work + '\setup-temp', 60000, Code);
   Note('A ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
 
   Started := GetTickCount;
-  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "$p=Start-Process -FilePath ''' + ExpandConstant('{sys}') + '\PING.EXE'' -ArgumentList ''-n'',''60'',''127.0.0.1'' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath ''' + Work + '\child.txt'' $p.Id; Set-Content -LiteralPath ''' + Work + '\started.txt'' x; Start-Sleep -Seconds 60; Set-Content -LiteralPath ''' + Work + '\finished.txt'' x"', Work + '\setup-temp', 3000, Code);
+  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "$p=Start-Process -FilePath ''' + ExpandConstant('{sys}') + '\PING.EXE'' -ArgumentList ''-n'',''60'',''127.0.0.1'' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\child.txt'' $p.Id; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\started.txt'' x; Start-Sleep -Seconds 60; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\finished.txt'' x"', Work + '\setup-temp', 3000, Code);
   Note('B ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
   Sleep(2000);
   Note('B finished=' + IntToStr(Ord(FileExists(Work + '\finished.txt'))));

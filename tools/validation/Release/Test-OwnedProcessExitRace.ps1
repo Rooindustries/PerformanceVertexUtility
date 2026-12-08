@@ -135,7 +135,7 @@ New-Item -ItemType Directory -Path $flat|Out-Null
 Copy-Item -LiteralPath (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1') -Destination (Join-Path $flat 'ownership.ps1')
 Copy-Item -LiteralPath (Join-Path $Source 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $flat -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $flat -ErrorAction SilentlyContinue
-$flatScript=". '"+(Join-Path $flat 'ownership.ps1')+"';`$p=Start-Process -FilePath '"+$ping+"' -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden;try{Stop-OwnedProcess (New-OwnedProcess `$p);if(-not `$p.WaitForExit(5000)){exit 2}}finally{if(-not `$p.HasExited){`$p.Kill()}}"
+$flatScript=". '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $flat 'ownership.ps1'))+"';`$p=Start-Process -FilePath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($ping)+"' -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden;try{Stop-OwnedProcess (New-OwnedProcess `$p);if(-not `$p.WaitForExit(5000)){exit 2}}finally{if(-not `$p.HasExited){`$p.Kill()}}"
 $ErrorActionPreference='Continue'
 $flatOutput=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $flatScript 2>&1|ForEach-Object {[string]$_}) -join ' '
 $flatExit=$LASTEXITCODE

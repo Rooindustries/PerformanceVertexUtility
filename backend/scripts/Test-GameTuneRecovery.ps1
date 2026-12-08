@@ -46,9 +46,9 @@ function Interrupted([string]$Name, [switch]$AppOwner, [int]$Duration = 120) {
     $reviewArgs = ''
     if ($null -ne $review.review) {
         Write-RooIndustriesOperationJson $review.review $reviewPath
-        $reviewArgs = " -ReviewPath '$reviewPath' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
+        $reviewArgs = " -ReviewPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($reviewPath))' -ReviewSha256 '$((Get-FileHash $reviewPath).Hash)'"
     }
-    $command = "& '$scripts\Start-GameTuneSession.ps1' -ProfilePath '$profile' -StateRoot '$state' -PollIntervalSeconds 1 -MaxDurationSeconds 120$reviewArgs -ConfirmApply"
+    $command = "& '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($scripts))\Start-GameTuneSession.ps1' -ProfilePath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($profile))' -StateRoot '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state))' -PollIntervalSeconds 1 -MaxDurationSeconds 120$reviewArgs -ConfirmApply"
     $appController = $null
     if ($AppOwner) {
         $appController = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 600' -WindowStyle Hidden -PassThru

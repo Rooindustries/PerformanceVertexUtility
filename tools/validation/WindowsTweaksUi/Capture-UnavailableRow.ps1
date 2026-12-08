@@ -66,7 +66,7 @@ try{
  $modules=@(Get-Command -Name $names -ErrorAction SilentlyContinue|Where-Object {$_.Module.Path -and $_.ModuleName -notin $hidden}|ForEach-Object {$_.ModuleName}|Sort-Object -Unique)
  if(-not$modules.Count){throw 'No helper command providers were found.'}
  $evidence.importedModules=$modules
- $prelude="`$ErrorActionPreference='Stop';`$ProgressPreference='SilentlyContinue';Import-Module "+(($modules|ForEach-Object {"'"+$_.Replace("'","''")+"'"}) -join ',')+";`$global:PSModuleAutoLoadingPreference='None';`$env:PSModulePath='"+(Join-Path $directory 'no-modules')+"';"
+ $prelude="`$ErrorActionPreference='Stop';`$ProgressPreference='SilentlyContinue';Import-Module "+(($modules|ForEach-Object {"'"+$_.Replace("'","''")+"'"}) -join ',')+";`$global:PSModuleAutoLoadingPreference='None';`$env:PSModulePath='"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $directory 'no-modules'))+"';"
  $probeScript=$prelude+"[bool](Get-Command '"+$HiddenCommand.Replace("'","''")+"' -ErrorAction SilentlyContinue);[bool](Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue)"
  $probe=@(& (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probeScript))))
  $evidence.hiddenCommandFound=$probe[0];$evidence.firewallCommandFound=$probe[1]
