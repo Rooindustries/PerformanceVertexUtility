@@ -53,6 +53,8 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "replaced");
         ManyApps(check, 3, failAt: "acl");
         ManyApps(check, 3, failAt: "swapped");
+        ManyApps(check, 3, failAt: "gained");
+        ManyApps(check, 3, failAt: "tampered");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -386,6 +388,12 @@ static class RelevantOwnerChecks
                 File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
                 if (failAt is "changed" or "swapped") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
                 if (failAt == "swapped") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
+                if (failAt == "gained")
+                {
+                    Directory.CreateDirectory(Path.Combine(folder, "data"));
+                    File.WriteAllText(Path.Combine(folder, "data", "a.txt"), "a " + index);
+                    File.WriteAllText(Path.Combine(folder, "data", "b.txt"), "b " + index);
+                }
                 var app = new CleanupApplication { AppId = "fixture:batch-" + index, DisplayName = name, Publisher = "Fixture", InstallLocation = folder, PackageFamilyName = null };
                 var authority = new CleanupAuthority
                 {
@@ -456,6 +464,11 @@ static class RelevantOwnerChecks
                     System.Security.AccessControl.FileSystemRights.ReadAttributes, System.Security.AccessControl.AccessControlType.Allow));
                 info.SetAccessControl(acl);
             }
+            var gained = failed && failAt == "gained" ? Path.Combine(apps, "Roo Industries Batch 0", "data") : null;
+            if (gained is not null) File.WriteAllText(Path.Combine(gained, "new.txt"), "new data");
+            var tampered = failed && failAt == "tampered" ? Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
+                .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => entry.Status == "deleted") : null;
+            if (tampered is not null) File.AppendAllText(tampered.BackupPath, " changed");
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var again = changed is null ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
@@ -520,6 +533,25 @@ static class RelevantOwnerChecks
                     stored?.Status == "backedUp" && restored.Status == "restored" && kept && whole && back,
                     "R-swapped: a batch stopped after its first delete, whose untouched file another program then replaces, stays stopped when resumed naming that file, and Undo puts the deleted file back and settles with the replacement kept: failed " +
                     failed + ", resumed " + resumed.Status + ", entry " + stored?.Status + ", undo " + restored.Status + ", replacement kept " + kept + ", files back " + whole + ", reason " + resumed.Entries[0].Error);
+                return;
+            }
+            if (failAt == "gained")
+            {
+                var reason = resumed.Entries[0].Error ?? "";
+                var kept = gained is not null && File.ReadAllText(Path.Combine(gained, "new.txt")) == "new data";
+                var whole = gained is not null && File.ReadAllText(Path.Combine(gained, "a.txt")) == "a 0" && File.ReadAllText(Path.Combine(gained, "b.txt")) == "b 0";
+                check(failed && resumed.Status == "needsReconciliation" && gained is not null && reason.Split(Environment.NewLine).Contains(FileCleanupEngine.ChangedAfterReview + gained) &&
+                    kept && restored.Status == "restored" && whole && back,
+                    "R-gained: a batch stopped after its first delete, whose half-emptied folder then gains a new file, keeps that folder and the new file when resumed, stops naming the folder, and Undo puts the deleted files back: failed " +
+                    failed + ", resumed " + resumed.Status + ", new file kept " + kept + ", undo " + restored.Status + ", files back " + whole + ", reason " + reason);
+                return;
+            }
+            if (failAt == "tampered")
+            {
+                var undo = restored.Entries[0].Error ?? "";
+                check(failed && resumed.Status == "applied" && tampered is not null && restored.Status == "needsReconciliation" &&
+                    undo.Split(Environment.NewLine).Contains(FileCleanupEngine.StoppedAt + tampered.Original.Path + ": The file backup is missing or changed."),
+                    "R-tampered: Undo of a batch whose deleted file's backup changed stops naming that file: failed " + failed + ", resumed " + resumed.Status + ", undo " + restored.Status + ", undo reason " + undo);
                 return;
             }
             if (failAt == "acl")

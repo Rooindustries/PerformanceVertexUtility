@@ -102,6 +102,8 @@ static class BulkRemovalChecks
     {
         const string kept = @"C:\Fixture\Roo Industries Batch 0\notes; old.txt";
         const string undoKept = FileCleanupEngine.KeptAtRestore + kept + " was kept, and its backup stays for recovery.";
+        const string folder = @"C:\Fixture\Roo Industries Batch 0\data";
+        const string undoStopped = FileCleanupEngine.StoppedAt + @"C:\Fixture\Roo Industries Batch 0\settings.txt: The file backup is missing or changed.";
         var owner = new OperationOwner("fixture", "fixture");
         var parts = Enumerable.Range(0, 2).Select(index => new CleanupBatchPart(new ApplicationCleanupPreview
         {
@@ -124,14 +126,14 @@ static class BulkRemovalChecks
             App.Operations.ApplyCleanupBatch = batch =>
             {
                 applies++;
-                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", FileCleanupEngine.ChangedAfterReview + kept + Environment.NewLine + "Access is denied.", "pending")];
+                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", FileCleanupEngine.ChangedAfterReview + (applies < 3 ? kept : folder) + Environment.NewLine + "Access is denied.", "pending")];
                 return Task.FromResult(App.Operations.CleanupHistory[0].State);
             };
             App.Operations.RestoreCleanupBatch = path =>
             {
                 restoredPath = path;
                 App.Operations.CleanupHistory = [++restores == 1
-                    ? Session("needsReconciliation", true, "needsReconciliation", "File restoration requires reconciliation: needsReconciliation" + Environment.NewLine + undoKept, "pending")
+                    ? Session("needsReconciliation", true, "needsReconciliation", "File restoration requires reconciliation: needsReconciliation" + Environment.NewLine + undoKept + Environment.NewLine + undoStopped, "pending")
                     : Session("restored", true, "restored", null, "pending")];
                 return Task.FromResult(App.Operations.CleanupHistory[0].State);
             };
@@ -151,9 +153,14 @@ static class BulkRemovalChecks
             check(applies == 2 && model.FileSummary == shown && model.CanRestoreFiles && model.CanApplyFiles,
                 "Resuming a second time shows the same stop and the same kept file, with Restore this cleanup still offered: " + model.FileSummary);
 
+            await model.ApplyFilesCommand.ExecuteAsync(null);
+            check(applies == 3 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + folder + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted.\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+                && model.CanRestoreFiles && model.CanApplyFiles && Shown(model) is null,
+                "Resuming after a reviewed folder gains a new file names that folder as kept and offers Restore this cleanup: " + model.FileSummary);
+
             await model.RestoreFilesCommand.ExecuteAsync(null);
-            check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
-                "Restore this cleanup that keeps a replaced file names that file and its kept backup, and offers Restore this cleanup again: " + model.FileStatus + " / " + model.FileSummary);
+            check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\n" + undoStopped + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
+                "Restore this cleanup that keeps a replaced file names that file and its kept backup, names the file whose backup changed, and offers Restore this cleanup again: " + model.FileStatus + " / " + model.FileSummary);
 
             await model.RestoreFilesCommand.ExecuteAsync(null);
             check(restores == 2 && restoredPath == review.JournalPath && model.FileStatus == "Restore done." && model.FileSummary.StartsWith("Roo Industries Batch 0: Restored\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
