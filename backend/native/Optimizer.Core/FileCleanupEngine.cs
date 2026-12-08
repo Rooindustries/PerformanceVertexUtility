@@ -52,6 +52,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         };
         var held = new Dictionary<string, FileLease>(StringComparer.OrdinalIgnoreCase);
         FileBackupEntry? at = null;
+        void Commit() { at = null; Save(journalPath, journal); }
         try
         {
             if (resuming) Reopen(journal, held);
@@ -66,7 +67,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     if (!Recheck(file.Path, source.Children).SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException(ChangedAfterReview + file.Path);
                 }
             }
-            Save(journalPath, journal);
+            Commit();
             foreach (var entry in journal.Entries.Where(entry => entry.Status == "pending"))
             {
                 at = entry;
@@ -76,12 +77,11 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 VerifyBackup(entry, directory);
                 if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
                 entry.Status = "backedUp";
-                Save(journalPath, journal);
+                Commit();
             }
-            at = null;
             currentAuthority().Verify(preview.AppId, preview.ProviderIdentityHash);
             journal.Status = "deleting";
-            Save(journalPath, journal);
+            Commit();
             foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted").OrderByDescending(entry => Depth(entry.Original.Path)))
             {
                 at = entry;
@@ -95,14 +95,15 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
                 }
                 entry.Status = "deleteIntent";
-                Save(journalPath, journal);
+                Commit();
+                at = entry;
                 source.MarkDelete();
                 source.Dispose(); held.Remove(entry.Original.Path);
                 entry.Status = "deleted";
-                Save(journalPath, journal);
+                Commit();
             }
             journal.Status = "applied";
-            Save(journalPath, journal);
+            Commit();
         }
         catch (Exception error)
         {

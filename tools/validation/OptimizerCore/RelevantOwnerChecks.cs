@@ -565,9 +565,9 @@ static class RelevantOwnerChecks
             }
             if (failAt is not null)
             {
-                check(failed && applied.Status == "needsReconciliation" && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                check(failed && applied.Status == "needsReconciliation" && first?.Error == "Access is denied." && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
                     "R-" + failAt + ": a batch whose file journal save fails once " + (failAt == "backup" ? "during backup" : "after the first delete") +
-                    " finishes when resumed, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
+                    " stops on the save without naming a reviewed file, finishes when resumed, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
                     ", resumed " + resumed.Status + ", fingerprint files left " + mapsLeft + ", undo " + restored.Status + (first is null ? "" : ", first stop " + first.Error));
                 return;
             }

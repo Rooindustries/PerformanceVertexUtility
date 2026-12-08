@@ -117,16 +117,17 @@ static class BulkRemovalChecks
             SchemaVersion = 1, PreviewPath = review.PreviewPath, ReviewHash = review.Hash, Preview = review.Plan, RestoreStarted = restoreStarted, Status = status, UpdatedAtUtc = DateTime.UtcNow,
             Entries = [new() { OperationId = "operation-0", Status = first, Error = error }, new() { OperationId = "operation-1", Status = second }],
         });
+        var denied = System.Runtime.InteropServices.Marshal.GetExceptionForHR(unchecked((int)0x80070005))!.Message;
         var applies = 0;
         var restores = 0;
         string? restoredPath = null;
         try
         {
-            App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", "Access is denied.", "pending")];
+            App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", denied, "pending")];
             App.Operations.ApplyCleanupBatch = batch =>
             {
                 applies++;
-                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", FileCleanupEngine.ChangedAfterReview + (applies < 3 ? kept : folder) + Environment.NewLine + "Access is denied.", "pending")];
+                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", FileCleanupEngine.ChangedAfterReview + (applies < 3 ? kept : folder) + Environment.NewLine + denied, "pending")];
                 return Task.FromResult(App.Operations.CleanupHistory[0].State);
             };
             App.Operations.RestoreCleanupBatch = path =>
