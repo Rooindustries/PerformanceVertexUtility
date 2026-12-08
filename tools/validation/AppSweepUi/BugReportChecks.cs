@@ -1813,6 +1813,28 @@ static class BugReportChecks
                 return ended && took <= TimeSpan.FromSeconds(6.5) && parts == (onEarlier ? (newer, "", "governor.log.1 was busy and skipped.\n" + Changed) : ("", "", "governor.log was busy and skipped.\n" + Changed)) && Released(path);
             });
 
+        Arm("A bug report whose governor.log break is answered late and whose governor.log.1 break is never answered leaves governor.log.1 out without calling it busy, because its open started with under half of the 3 s left", newer, older, () =>
+        {
+            double answered;
+            bool ended;
+            using (var held = new Oplock(earlier))
+            {
+                var since = Stopwatch.StartNew();
+                using (var answering = new Oplock(governor))
+                {
+                    Start(1_000_000);
+                    if (!held.Granted || !answering.Broken()) return false;
+                    var wait = TimeSpan.FromSeconds(2.25) - since.Elapsed;
+                    if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+                }
+                answered = since.Elapsed.TotalSeconds;
+                ended = Ended(10);
+            }
+            var parts = Finish();
+            measured = string.Create(CultureInfo.InvariantCulture, $" (governor.log.1 open started {answered:0.000} s in, {answered - 1.5:0.000} s past the 1.5 s half-phase line; took {took.TotalSeconds:0.000} s)");
+            return ended && answered is > 1.5 and < 2.9 && took <= TimeSpan.FromSeconds(6.5) && parts == (newer, "", Changed);
+        });
+
         Arm("A governor log pair whose two names are one file is reported once, with the note that the earlier log was left out", newer, null, () =>
         {
             if (!CreateHardLink(earlier, governor, IntPtr.Zero)) throw new Win32Exception();
