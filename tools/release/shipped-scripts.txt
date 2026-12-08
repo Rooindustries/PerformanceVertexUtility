@@ -48,6 +48,7 @@ Preview-NvidiaNipProfile.ps1
 Preview-OfficialUninstall.ps1
 Preview-ProcessProfile.ps1
 Preview-StutterOptimization.ps1
+Remove-RooIndustriesAppx.ps1
 ProcessGovernor.Common.ps1
 ProcessProfile.Common.ps1
 ResidentSessionHost.Common.ps1

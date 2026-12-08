@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $RooIndustriesJobChildSource = Join-Path $PSScriptRoot '..\..\tools\validation\Shared\JobChild.cs'
 if ($null -eq ('RooIndustriesJobChild' -as [type])) {
     Add-Type -Path $RooIndustriesJobChildSource -IgnoreWarnings
@@ -221,5 +222,20 @@ function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
         }
         try { $launch.runas.Dispose() } catch { "runas could not be released: $($_.Exception.Message)" }
         if ($launch.target) { $launch.target.Dispose() }
+    }
+}
+
+function Get-RooIndustriesValidationTemp {
+    $temp = Get-RooIndustriesHelperTemp
+    if ($temp) { return $temp }
+    return [IO.Path]::GetTempPath()
+}
+
+function Assert-RooIndustriesValidationScript([string]$Path) {
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return }
+    $leaf = $true
+    for ($folder = Split-Path -Path ([IO.Path]::GetFullPath($Path)); $folder; $folder = Split-Path -Path $folder) {
+        if (-not (Test-RooIndustriesHelperTempLevel $folder $leaf)) { throw ('An elevated check runs only scripts the signed-in account cannot change, and ' + $folder + ' is not an administrator-only folder.') }
+        $leaf = $false
     }
 }

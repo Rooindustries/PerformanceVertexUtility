@@ -79,11 +79,11 @@ function Sample([int]$run,[string]$point,[int]$settle,[string]$state='active'){
  Log ('SAMPLE run='+$run+' point='+$point+' privateWs='+$total.privateWorkingSetBytes+' privateBytes='+$total.privateBytes+' processes='+$memory.Count)
 }
 $settings=[Collections.Generic.List[object]]::new()
+$logPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'logs\app.log';$completedRuns=0;$failure=$null
+try{
 foreach($folder in @('RooIndustriesOptimizationSuite','RooOptimizationSuite')){$path=Join-Path $env:LOCALAPPDATA ($folder+'\settings.json');if(Test-HarnessPath $path){$bytes=[IO.File]::ReadAllBytes((Get-HarnessLongPath $path));$settings.Add(@{path=$path;bytes=$bytes;hash=(Get-HarnessFileSha256 $path)});$j=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json;if($j.simpleMode -eq '0'){$j.simpleMode='1';[IO.File]::WriteAllText((Get-HarnessLongPath $path),($j|ConvertTo-Json -Compress),$utf8)}}}
 Save 'settings-as-found.json' @($settings|ForEach-Object {@{path=$_.path;hash=$_.hash;existed=$true}})
 Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).VersionInfo.ProductVersion.TrimEnd(' ');build=(Get-CimInstance Win32_OperatingSystem).Version;administrator=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);session=[Diagnostics.Process]::GetCurrentProcess().SessionId;initialHomeSeconds=60;pageSettleSeconds=15;finalHomeSeconds=60;minimizedSeconds=60;unfocusedSeconds=@(10,40);runs=$Runs;sampleProvider='Win32_PerfRawData_PerfProc_Process.WorkingSetPrivate (Process\Working Set - Private) matched by IDProcess';buildProcessExclusion='Only installed Suite image paths and descendants of this app PID; staged build helpers are excluded';normalLaunchPriority='Parent process normalized to Normal CPU, Normal I/O (2), Normal memory (5) before app launch'}
-$logPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'logs\app.log';$status='fail';$errorText='';$completedRuns=0
-try{
  for($run=1;$run -le $Runs;$run++){
   $script:runClock=[Diagnostics.Stopwatch]::StartNew();Log ('RUN START '+$run)
   $cursor=Get-ShippedLogCursor $logPath;$launchUtc=[DateTime]::UtcNow;$logCaptured=$false
@@ -143,35 +143,33 @@ try{
   [RooIndustriesMemoryNative]::ShowWindow([IntPtr]::new($script:window.Current.NativeWindowHandle),6)|Out-Null;Log 'MINIMIZE';Start-Sleep 60;Sample $run 'minimized-60s' 60 'minimized'
   [RooIndustriesMemoryNative]::ShowWindow([IntPtr]::new($script:window.Current.NativeWindowHandle),9)|Out-Null;Start-Sleep 3
   $focusWindow=[Windows.Forms.Form]::new();$focusWindow.Text='Roo Industries evidence focus window';$focusWindow.Width=500;$focusWindow.Height=150;$focusWindow.TopMost=$true
+  $focusError=$null
   try{
    Assert-HarnessHostLease;$focusWindow.Show();$focusWindow.Activate();[RooIndustriesMemoryNative]::SetForegroundWindow($focusWindow.Handle)|Out-Null;[Windows.Forms.Application]::DoEvents()
    Register-HarnessWindow ($A::FromHandle($focusWindow.Handle))|Out-Null
    if([RooIndustriesMemoryNative]::GetForegroundWindow() -ne $focusWindow.Handle){throw 'Evidence window did not take focus'};Log 'FOCUS LOST to owned evidence window'
    Start-Sleep 10;Sample $run 'unfocused-10s' 10 'unfocused';Start-Sleep 30;Sample $run 'unfocused-40s' 40 'unfocused'
-  }finally{$focusWindow.Close();$focusWindow.Dispose()}
+  }catch{$focusError=$_}finally{Invoke-HarnessFinish $focusError @({$focusWindow.Close()},{$focusWindow.Dispose()})}
   Stop-OwnedValidationApp $script:app $script:receipt;Stop-HarnessProcess $script:receipt;Log ('RUN STOP '+$run)
   $segment=Read-ShippedLog $cursor;$path=Get-HarnessOutputPath $OutRoot ('app-log-run'+$run+'.txt');New-HarnessText $path $segment 'app-log'|Out-Null;$script:files['app-log-run'+$run+'.txt']=@{path=$path;format='text';sha256=Get-HarnessFileSha256 $path}
   $logCaptured=$true;$script:logBindings.Add(@{run=$run;identity=$script:receipt.Identity;launchUtc=$launchUtc.ToString('o');endUtc=[DateTime]::UtcNow.ToString('o');logPath=$logPath;cursorLength=$cursor.length})
   if($segment.Contains('Freeing memory failed')){throw 'The app logged Freeing memory failed'}
   $completedRuns++;$script:app=$null;$script:receipt=$null;$script:window=$null;Start-Sleep 3
  }
- $status='pass'
-}catch{$errorText=$_.Exception.ToString();throw}finally{
- try{
-  if($script:app){
-   Stop-OwnedValidationApp $script:app $script:receipt;Stop-HarnessProcess $script:receipt
-   if(-not$logCaptured){$segment=Read-ShippedLog $cursor;$path=Get-HarnessOutputPath $OutRoot ('app-log-run'+$run+'.txt');New-HarnessText $path $segment 'app-log'|Out-Null;$script:files['app-log-run'+$run+'.txt']=@{path=$path;format='text';sha256=Get-HarnessFileSha256 $path};$script:logBindings.Add(@{run=$run;identity=$script:receipt.Identity;launchUtc=$launchUtc.ToString('o');endUtc=[DateTime]::UtcNow.ToString('o');logPath=$logPath;cursorLength=$cursor.length;partial=$true})}
-  }
-  foreach($receipt in $script:ownedHelpers){Stop-HarnessProcess $receipt}
-  foreach($setting in $settings){[IO.File]::WriteAllBytes((Get-HarnessLongPath $setting.path),$setting.bytes);if((Get-HarnessFileSha256 $setting.path) -cne $setting.hash){throw 'As-found settings bytes were not restored'}}
-  SaveCsv 'memory.csv' @($script:rows);Save 'memory.json' @($script:samples)
-  SaveCsv 'post-reopen-memory.csv' @($script:extraRows);Save 'post-reopen-memory.json' @($script:extraSamples)
-  SaveCsv 'reopen.csv' @($script:reopenRows);Save 'reopen.json' @($script:reopenRows)
-  Save 'sampling-races.json' @($script:samplingRaces)
-  Save 'app-log-bindings.json' @($script:logBindings)
-  Save 'cleanup.json' @{appStopped=(-not$script:app -or $script:app.HasExited);helperProcesses=@($script:ownedHelpers|ForEach-Object {@{identity=$_.Identity;exited=$_.process.HasExited}});settingsRestored=@($settings|ForEach-Object {@{path=$_.path;expectedHash=$_.hash;actualHash=Get-HarnessFileSha256 $_.path}})}
- }catch{$status='fail';$errorText+="`nCleanup: "+$_.Exception.ToString();throw}finally{
-  $journeyWriter.Dispose();$journeyStream.Dispose();Register-HarnessFile $journeyPath 'journey'|Out-Null;$script:files['journey.log']=@{path=$journeyPath;format='text';sha256=Get-HarnessFileSha256 $journeyPath}
-  Write-HarnessResult $OutRoot 'receipt.json' @{status=$status;error=$errorText;requestedRuns=$Runs;completedRuns=$completedRuns;samples=$script:samples.Count;reopens=$script:reopenRows.Count;files=$script:files}|Out-Null
- }
-}
+}catch{$failure=$_}
+Invoke-HarnessFinish $failure @(
+ {if($script:app){Stop-OwnedValidationApp $script:app $script:receipt}},
+ {if($script:app){Stop-HarnessProcess $script:receipt}},
+ {if($script:app -and -not$logCaptured){$segment=Read-ShippedLog $cursor;$path=Get-HarnessOutputPath $OutRoot ('app-log-run'+$run+'.txt');New-HarnessText $path $segment 'app-log'|Out-Null;$script:files['app-log-run'+$run+'.txt']=@{path=$path;format='text';sha256=Get-HarnessFileSha256 $path};$script:logBindings.Add(@{run=$run;identity=$script:receipt.Identity;launchUtc=$launchUtc.ToString('o');endUtc=[DateTime]::UtcNow.ToString('o');logPath=$logPath;cursorLength=$cursor.length;partial=$true})}},
+ {$first=$null;foreach($helper in $script:ownedHelpers){try{Stop-HarnessProcess $helper}catch{if(-not$first){$first=$_}}};if($first){throw $first}},
+ {$first=$null;foreach($setting in $settings){try{[IO.File]::WriteAllBytes((Get-HarnessLongPath $setting.path),$setting.bytes);if((Get-HarnessFileSha256 $setting.path) -cne $setting.hash){throw 'As-found settings bytes were not restored'}}catch{if(-not$first){$first=$_}}};if($first){throw $first}},
+ {SaveCsv 'memory.csv' @($script:rows)},{Save 'memory.json' @($script:samples)},
+ {SaveCsv 'post-reopen-memory.csv' @($script:extraRows)},{Save 'post-reopen-memory.json' @($script:extraSamples)},
+ {SaveCsv 'reopen.csv' @($script:reopenRows)},{Save 'reopen.json' @($script:reopenRows)},
+ {Save 'sampling-races.json' @($script:samplingRaces)},
+ {Save 'app-log-bindings.json' @($script:logBindings)},
+ {Save 'cleanup.json' @{appStopped=(-not$script:app -or $script:app.HasExited);helperProcesses=@($script:ownedHelpers|ForEach-Object {@{identity=$_.Identity;exited=$_.process.HasExited}});settingsRestored=@($settings|ForEach-Object {@{path=$_.path;expectedHash=$_.hash;actualHash=Get-HarnessFileSha256 $_.path}})}},
+ {$journeyWriter.Dispose()},{$journeyStream.Dispose()},
+ {Register-HarnessFile $journeyPath 'journey'|Out-Null;$script:files['journey.log']=@{path=$journeyPath;format='text';sha256=Get-HarnessFileSha256 $journeyPath}},
+ {param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null},
+ {param($f) Write-HarnessResult $OutRoot 'receipt.json' @{status=$(if($f){'fail'}else{'pass'});error=$(if($f){$f.Exception.ToString()}else{''});requestedRuns=$Runs;completedRuns=$completedRuns;samples=$script:samples.Count;reopens=$script:reopenRows.Count;files=$script:files}|Out-Null})

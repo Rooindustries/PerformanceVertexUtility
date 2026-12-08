@@ -97,11 +97,12 @@ function Get-HostHooks([string]$Directory){
     return @($settings|Where-Object {($text -join '').Contains($_)})
 }
 if($Scenario -eq 'RequestFiles'){
-    $caseRoot=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-request-files-'+[Guid]::NewGuid().ToString('N'))
+    $caseRoot=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-host-request-files-'+[Guid]::NewGuid().ToString('N'))
     $stdinOnly='Requests must be passed on standard input.'
     $netNames=@(Get-ChildItem Env:|Where-Object {$_.Name -match '^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'}|ForEach-Object {[pscustomobject]@{name=$_.Name;value=$_.Value}})
     foreach($item in $netNames){Remove-Item -LiteralPath ('Env:\'+$item.name)}
     function Invoke-HostRaw([string]$Dll,[string]$HostAction,[string]$Argument,[string]$Body){
+        Assert-RooIndustriesValidationScript $Dll
         $ErrorActionPreference='Continue'
         $output=@(if($Argument -eq '-'){$Body|& $DotNetPath $Dll $HostAction '-' 2>&1}else{& $DotNetPath $Dll $HostAction $Argument 2>&1})
         $code=$LASTEXITCODE
@@ -141,6 +142,7 @@ if($Scenario -eq 'RequestFiles'){
         $echoBody='{"schemaVersion":1,"profileId":"echo","selections":[{"settingId":"a","optionId":"b"}]}'
         $echoFile=Join-Path $caseRoot 'echo-request.json'
         [IO.File]::WriteAllText($echoFile,$echoBody)
+        foreach($launched in 'echo.cmd','backend\scripts\Invoke-WindowsTweakRequest.ps1'){Assert-RooIndustriesValidationScript (Join-Path $echoRoot $launched)}
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $echoRoot 'backend\scripts\Invoke-WindowsTweakRequest.ps1') -Action Preview -RequestPath $echoFile -DotNetPath (Join-Path $echoRoot 'echo.cmd')|Out-Null
         $echoed=if(Test-Path -LiteralPath (Join-Path $echoRoot 'stdin.txt')){([IO.File]::ReadAllText((Join-Path $echoRoot 'stdin.txt'))).Trim()}else{''}
         Assert ($echoed -ceq $echoBody) 'The tweak request script hands the Host the request text on standard input, not its bytes as numbers'

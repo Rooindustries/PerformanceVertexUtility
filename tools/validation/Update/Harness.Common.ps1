@@ -243,16 +243,17 @@ function Start-ProcessTrace($Anchor=$null){
  Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];$i|Add-Member trace ([pscustomobject]@{nonce=$traceNonce;subscribedAtUtc=$started.ToString('o')}) -Force}|Out-Null
  return $script:Harness.Trace
 }
-function Receive-ProcessTrace{
+function Receive-ProcessTrace([switch]$Drain){
  $trace=$script:Harness.Trace
  if(-not$trace){return}
+ if($Drain){try{$trace.Receiver.Drain()}catch{$message='Process-start trace drain failed: '+$_.Exception.Message;if(-not$trace.DrainError){$trace.DrainError=$message};throw $message}}
  if($trace.Receiver.Error){throw ('Process-start trace failed: '+$trace.Receiver.Error)}
  $batch=@($trace.Receiver.Pending())
  if(-not$batch.Count){return}
  Invoke-HarnessLedger {param($ledger)
   foreach($event in $batch){
    if(@($ledger.entries|Where-Object {$_.kind -eq 'trace' -and $_.identity.eventNonce -ceq $event.EventNonce}).Count){continue}
-   $ledger.entries=@($ledger.entries)+@([pscustomobject]@{id=[Guid]::NewGuid().ToString('N');nonce=$script:Harness.Nonce;kind='trace';identity=[pscustomobject]@{eventNonce=$event.EventNonce;traceNonce=$event.TraceNonce;processId=$event.ProcessId;parentProcessId=$event.ParentProcessId;processName=$event.ProcessName;timeCreatedFileTimeUtc=$event.TimeCreatedFileTimeUtc};purpose='process-start';lifetime='invocation';metadata=$null;createdAtUtc=$event.ReceivedAtUtc;state='active';cleanupError=$null})
+   $ledger.entries=@($ledger.entries)+@([pscustomobject]@{id=[Guid]::NewGuid().ToString('N');nonce=$script:Harness.Nonce;kind='trace';identity=[pscustomobject]@{eventNonce=$event.EventNonce;traceNonce=$event.TraceNonce;processId=$event.ProcessId;parentProcessId=$event.ParentProcessId;processName=$event.ProcessName;timeCreatedFileTimeUtc=$event.TimeCreatedFileTimeUtc;imagePath=$event.ImagePath;creationTimeFileTimeUtc=$event.CreationTimeFileTimeUtc;parentCreationTimeFileTimeUtc=$event.ParentCreationTimeFileTimeUtc};purpose='process-start';lifetime='invocation';metadata=$null;createdAtUtc=$event.ReceivedAtUtc;state='active';cleanupError=$null})
   }
  }|Out-Null
  $trace.Receiver.Acknowledge($batch.Count)
@@ -276,7 +277,7 @@ function Register-HarnessTraceRefusal([int]$ProcessId,[string]$Reason,$Events){
 }
 function Test-TracedDescendant([int]$ProcessId,[switch]$PassThru,$Ancestor=$null){
  if(-not$script:Harness.Trace -or $script:Harness.Trace.Stopped -or $ProcessId -le 4){return $false}
- Receive-ProcessTrace
+ Receive-ProcessTrace -Drain
  $trace=$script:Harness.Trace;$end=[DateTime]::UtcNow.ToFileTimeUtc();$start=$trace.Start.ToFileTimeUtc()
  $entries=@(Get-HarnessEntries);$traceEvents=@($entries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $script:Harness.Nonce -and $_.identity.traceNonce -ceq $trace.Nonce});$events=@($traceEvents|Where-Object {[long]$_.identity.timeCreatedFileTimeUtc -ge $start -and [long]$_.identity.timeCreatedFileTimeUtc -le $end})
  $candidates=@($events|Where-Object {$_.identity.processId -eq $ProcessId})
@@ -374,14 +375,23 @@ function Get-HarnessExplorerBroker{
   return @{shell=$shell;dispatch=$desktop.Document.Application;explorer=$process}
  }catch{[Runtime.InteropServices.Marshal]::ReleaseComObject($shell)|Out-Null;throw}
 }
+function Grant-HarnessExplorerRead([string]$Image){
+ if(@(Get-HarnessEntries|Where-Object {$_.kind -eq 'file' -and $_.identity.path -ieq $Image -and $_.state -eq 'active'}).Count -ne 1){throw 'Explorer read grant requires one file created by this run.'}
+ $broker=Get-HarnessExplorerBroker
+ try{$sid=(Invoke-CimMethod -InputObject $broker.explorer -MethodName GetOwnerSid).Sid}finally{[Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null}
+ if(-not$sid){throw 'Desktop Explorer user could not be read.'}
+ $plain=Get-HarnessPlainPath $Image;$security=[IO.File]::GetAccessControl($plain,'Access');$security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'ReadAndExecute','Allow'));[IO.File]::SetAccessControl($plain,$security)
+}
 function Start-HarnessExplorerProcess([string]$Image,[string]$Arguments,[string]$Purpose='explorer-fixture'){
  $file=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'file' -and $_.identity.path -ieq $Image -and $_.state -eq 'active'})
  if($file.Count -ne 1){throw 'Explorer launch requires one file created by this run.'}
  if(@(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $Image).Count){throw 'A fixture instance already exists; retained.'}
- $broker=Get-HarnessExplorerBroker;$owned=$null
+ $broker=Get-HarnessExplorerBroker;$owned=$null;$pending=$null
  try{
   $started=[DateTime]::UtcNow
-  $broker.dispatch.ShellExecute((Get-HarnessToolPath $Image),(Get-HarnessToolArguments $Arguments),(Get-HarnessToolPath ([IO.Path]::GetDirectoryName($Image))),'open',0)
+  $call=[PowerShell]::Create();$call.Runspace=[runspacefactory]::CreateRunspace();$call.Runspace.ApartmentState='STA';$call.Runspace.Open()
+  $call.AddScript({param($File,$Arguments,$Directory)$shell=New-Object -ComObject Shell.Application;[int]$hwnd=0;$shell.Windows().FindWindowSW(0,$null,8,[ref]$hwnd,1).Document.Application.ShellExecute($File,$Arguments,$Directory,'open',0)}).AddArgument((Get-HarnessToolPath $Image)).AddArgument((Get-HarnessToolArguments $Arguments)).AddArgument((Get-HarnessToolPath ([IO.Path]::GetDirectoryName($Image))))|Out-Null
+  $pending=$call.BeginInvoke()
   $deadline=[DateTime]::UtcNow.AddSeconds(15)
   do{
    $matches=@(Get-CimInstance Win32_Process|Where-Object ExecutablePath -IEQ $Image)
@@ -389,13 +399,23 @@ function Start-HarnessExplorerProcess([string]$Image,[string]$Arguments,[string]
    if($matches.Count -eq 1){break}
    Start-Sleep -Milliseconds 50
   }while([DateTime]::UtcNow -lt $deadline)
-  if($matches.Count -ne 1 -or $matches[0].CreationDate.ToUniversalTime() -lt $started){throw 'New Explorer fixture creation was not observed.'}
+  if($matches.Count -ne 1 -or $matches[0].CreationDate.ToUniversalTime() -lt $started){
+   if($pending.IsCompleted){throw 'New Explorer fixture creation was not observed.'}
+   Add-Type -AssemblyName UIAutomationClient
+   $dialogs=@([RooIndustriesHarnessWindow]::VisibleWindows([int]$broker.explorer.ProcessId)|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)}|Where-Object {$_.Current.Name -ieq (Get-HarnessPlainPath $Image)})
+   foreach($dialog in $dialogs){$dialog.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}
+   $returned=$pending.AsyncWaitHandle.WaitOne(10000)
+   throw ('Explorer did not start the fixture and its launch call did not return; error dialogs closed: '+$dialogs.Count+'; call returned after close: '+$returned)
+  }
   $match=$matches[0];$parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$match.ParentProcessId)
   if(-not$parent -or $parent.ProcessId -ne $broker.explorer.ProcessId -or $parent.CreationDate -ne $broker.explorer.CreationDate){throw 'Fixture was not launched by the verified desktop Explorer; retained.'}
   $owned=Register-HarnessStartedProcess (Get-Process -Id $match.ProcessId) $Purpose
   $owned|Add-Member ExplorerLaunchUtc $started;$owned|Add-Member ExplorerParent $parent
   return $owned
- }finally{[Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null}
+ }finally{
+  try{[Runtime.InteropServices.Marshal]::ReleaseComObject($broker.shell)|Out-Null}
+  finally{if($pending -and ($pending.IsCompleted -or $pending.AsyncWaitHandle.WaitOne(5000))){try{$call.Runspace.Dispose()}finally{$call.Dispose()}}}
+ }
 }
 function Test-OwnedDescendant([int]$ProcessId,[switch]$PassThru,$Ancestor=$null){
  $traced=Test-TracedDescendant $ProcessId -PassThru -Ancestor $Ancestor
@@ -602,20 +622,23 @@ function Remove-HarnessEntry($Entry){
  }catch{Set-HarnessEntryState $Entry.id 'error' $_.Exception.Message;throw}
 }
 function Complete-HarnessInvocation([string]$Status,[switch]$Cleanup){
- $errors=[Collections.Generic.List[string]]::new()
- try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
+ $asked=$Status;$errors=[Collections.Generic.List[string]]::new()
+ if($script:Harness.Trace -and $script:Harness.Trace.DrainError){$errors.Add($script:Harness.Trace.DrainError)};try{Stop-ProcessTrace}catch{$errors.Add($_.Exception.Message)}
  if($Cleanup){
-  $entries=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'invocation' -and $_.state -in 'active','error'});[array]::Reverse($entries)
+  try{$entries=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'invocation' -and $_.state -in 'active','error'});[array]::Reverse($entries)}catch{$entries=@();$errors.Add($_.Exception.Message)}
   foreach($entry in $entries){if($entry.kind -eq 'trace'){continue};try{Remove-HarnessEntry $entry}catch{$errors.Add($_.Exception.Message)}}
   $traceIds=@($entries|Where-Object kind -EQ 'trace'|ForEach-Object {$_.id})
-  if($traceIds.Count){Invoke-HarnessLedger {param($ledger) foreach($id in $traceIds){(@($ledger.entries|Where-Object id -CEQ $id)[0]).state='removed'}}|Out-Null}
+  if($traceIds.Count){try{Invoke-HarnessLedger {param($ledger) foreach($id in $traceIds){(@($ledger.entries|Where-Object id -CEQ $id)[0]).state='removed'}}|Out-Null}catch{$errors.Add($_.Exception.Message)}}
  }
  if($script:Harness.Trace){try{$script:Harness.Trace.Receiver.Dispose()}catch{$errors.Add($_.Exception.Message)}; $global:RooIndustriesHarnessTraces.Remove($script:Harness.FrameId+':'+$script:Harness.Nonce);$script:Harness.Trace=$null}
- $failed=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.state -eq 'error'})
- $previous=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).status} -NoWrite
+ try{$traceNonce=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).trace.nonce} -NoWrite}catch{$traceNonce=$null;$errors.Add($_.Exception.Message)}
+ if($traceNonce){try{if(-not('RooIndustriesHarnessProcessTrace' -as [type])){Add-Type -Path (Get-HarnessToolPath (Join-Path $PSScriptRoot 'HarnessTrace.cs')) -ReferencedAssemblies System.dll,System.Management.dll};[RooIndustriesHarnessProcessTrace]::StopSession($traceNonce)}catch{$errors.Add('Process-start trace session was not stopped: '+$_.Exception.Message)}}
+ try{$failed=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.state -eq 'error'})}catch{$failed=@();$errors.Add($_.Exception.Message)}
+ try{$previous=Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).status} -NoWrite}catch{$previous=$null;$errors.Add($_.Exception.Message)}
  if($errors.Count -or $failed.Count -or $previous -eq 'fail'){$Status='fail'}
- Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];$i.status=$Status;$i.cleanupErrors=@($i.cleanupErrors)+@($errors)}|Out-Null
+ try{Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];$i.status=$Status;$i.cleanupErrors=@($i.cleanupErrors)+@($errors)}|Out-Null}catch{$errors.Add($_.Exception.Message);$Status='fail'}
  if($Status -eq 'fail' -and $errors.Count){throw ('Harness cleanup failed: '+($errors -join '; '))}
+ if($asked -eq 'pass' -and $Status -ne 'pass'){throw 'The harness invocation completed as fail.'}
  return $Status
 }
 function Assert-HarnessFreshData([string]$ActiveRoot,$Before){
@@ -752,6 +775,88 @@ function Get-HarnessMachineSnapshot{
  $tasks=@(Get-ScheduledTask|ForEach-Object {@{name=$_.TaskName;path=$_.TaskPath;state=[string]$_.State;enabled=$_.Settings.Enabled;xml=(Export-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath)}})
  @{takenAtUtc=[DateTime]::UtcNow.ToString('o');installedVersion=if(Test-HarnessPath $key){(Get-ItemProperty $key).DisplayVersion}else{$null};installDirectory=@{path=$install;exists=(Test-HarnessPath $install)};dataRoots=$roots;tasks=$tasks}
 }
+function Get-HarnessDefender{
+ foreach($command in 'Get-MpComputerStatus','Get-MpThreatDetection','Get-MpThreat'){if(-not(Get-Command $command -ErrorAction SilentlyContinue)){throw ('Defender cannot be read: '+$command+' is missing.')}}
+ $status=Get-MpComputerStatus
+ @{readUtc=[DateTime]::UtcNow.ToString('o');product=[string]$status.AMProductVersion;engine=[string]$status.AMEngineVersion;signatures=[string]$status.AntivirusSignatureVersion;realTime=[bool]$status.RealTimeProtectionEnabled;behavior=[bool]$status.BehaviorMonitorEnabled;tamper=[bool]$status.IsTamperProtected;detections=@(Get-MpThreatDetection|ForEach-Object {[string]$_.DetectionID})}
+}
+$script:HarnessReleaseThreats=@{'0.11.2-beta'=@('Behavior:Win32/PShellCobStager.A')}
+function Get-HarnessDetectionRoot($Resources,$Events,$Roots,[long]$Cutoff,[string]$Image){
+ $names=@{}
+ foreach($named in @(@($Resources)|ForEach-Object {[regex]::Match([string]$_,'^behavior:_process: (?:.*\\)?([^\\]+), pid:(\d+):\d+$')}|Where-Object Success)){$names[[int]$named.Groups[2].Value]=$named.Groups[1].Value}
+ $first=$null
+ foreach($process in @(@($Resources)|ForEach-Object {[regex]::Match([string]$_,'^process:_pid:(\d+),ProcessStart:(\d+)$')}|Where-Object Success)){
+  $id=[int]$process.Groups[1].Value
+  $name=if($names.ContainsKey($id)){$names[$id]}else{[regex]::Match($Image,'[^\\]+$').Value}
+  $root=Get-HarnessProcessRoot $id ([long]$process.Groups[2].Value) $name $Events $Roots $Cutoff
+  if(-not$root){return $null}
+  if(-not$first){$first=$root}
+ }
+ return $first
+}
+function Get-HarnessProcessRoot([int]$Id,[long]$Born,[string]$Name,$Events,$Roots,[long]$Cutoff){
+ for($hop=0;$hop -lt 64;$hop++){
+  if($Born -ge $Cutoff){return $null}
+  $self=@($Roots|Where-Object {$_.identity.pid -eq $Id -and [long]$_.identity.creationTimeFileTimeUtc -eq $Born})
+  if($self.Count){return $self[0].identity}
+  $starts=@($Events|Where-Object {$_.identity.processId -eq $Id -and $_.identity.creationTimeFileTimeUtc -and [long]$_.identity.creationTimeFileTimeUtc -eq $Born -and (-not$Name -or $_.identity.processName -ieq $Name)})
+  $links=@($starts|ForEach-Object {if($_.identity.parentCreationTimeFileTimeUtc -and [long]$_.identity.parentCreationTimeFileTimeUtc -le $Born){[string]$_.identity.parentProcessId+':'+$_.identity.parentCreationTimeFileTimeUtc}else{''}}|Sort-Object -Unique)
+  if($links.Count -ne 1 -or -not$links[0]){return $null}
+  $Id=[int]$links[0].Split(':')[0];$Born=[long]$links[0].Split(':')[1];$Name=''
+ }
+ return $null
+}
+function Test-HarnessImageUnder([string]$Image,$Paths){
+ $image=Get-HarnessLongPath $Image
+ return [bool]@($Paths|Where-Object {$image -ieq $_ -or $image.StartsWith($_.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)}).Count
+}
+function Set-HarnessOldReleaseEnd($Old,$App=$null,[string]$Installer='',[switch]$Press){
+ if(-not$Old){return}
+ if($App){$Old.app=$App}
+ if($Installer){$Old.fresh=@($Installer)}
+ if($Press -and -not$Old.pressed){$Old.pressed=(Get-Date).ToUniversalTime()}
+}
+function Compare-HarnessDefender($Before,$Old=$null){
+ Start-Sleep -Seconds 15
+ $after=Get-HarnessDefender
+ $start=[DateTime]::Parse($Before.readUtc,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
+ $events=@();$roots=@();$threats=@();$cutoff=[long]::MaxValue;$newImages=@();$from=$start;$until=$null
+ if($Old){
+  Receive-ProcessTrace -Drain
+  if($Old.from){$from=([DateTime]$Old.from).ToUniversalTime()}
+  $threats=@($script:HarnessReleaseThreats[[string]$Old.version]|Where-Object {$_})
+  $images=@($Old.images|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})
+  $newImages=@($Old.fresh|Where-Object {$_}|ForEach-Object {Get-HarnessLongPath ([string]$_)})
+  $entries=@(Get-HarnessEntries|Where-Object nonce -CEQ $script:Harness.Nonce)
+  $events=@($entries|Where-Object kind -EQ 'trace')
+  $started=@($events|Where-Object {$_.identity.imagePath -and $_.identity.creationTimeFileTimeUtc -and ([long]$_.identity.timeCreatedFileTimeUtc-[long]$_.identity.creationTimeFileTimeUtc) -ge -10000000 -and ([long]$_.identity.timeCreatedFileTimeUtc-[long]$_.identity.creationTimeFileTimeUtc) -le 100000000}|ForEach-Object {[pscustomobject]@{identity=[pscustomobject]@{pid=$_.identity.processId;creationTimeFileTimeUtc=$_.identity.creationTimeFileTimeUtc;imagePath=$_.identity.imagePath}}})
+  $known=@(@($entries|Where-Object kind -EQ 'process')+$started|Where-Object {$_.identity.imagePath})
+  $freshNames=@($newImages|ForEach-Object {[regex]::Match($_,'[^\\]+$').Value})
+  $births=@($known|Where-Object {$_.identity.creationTimeFileTimeUtc -and (Test-HarnessImageUnder ([string]$_.identity.imagePath) $newImages)}|ForEach-Object {[long]$_.identity.creationTimeFileTimeUtc}|Sort-Object)
+  $named=@($events|Where-Object {$_.identity.creationTimeFileTimeUtc -and $freshNames -contains $_.identity.processName -and [long]$_.identity.creationTimeFileTimeUtc -notin $births}|ForEach-Object {[long]$_.identity.creationTimeFileTimeUtc}|Sort-Object)
+  $ends=[ordered]@{appExit=$(if($Old.app -and $Old.app.process.HasExited){$Old.app.process.ExitTime.ToUniversalTime()});setupStart=$(if($births.Count){[DateTime]::FromFileTimeUtc($births[0])});nameMatch=$(if($named.Count){[DateTime]::FromFileTimeUtc($named[0])});pressed=$Old.pressed}
+  $end=@('appExit',$(if($ends.setupStart){'setupStart'}else{'pressed'}),'nameMatch'|Where-Object {$ends[$_]}|Sort-Object {$ends[$_]}|Select-Object -First 1)[0]
+  $why=switch($end){'appExit'{'the old app exited before the new setup started'}'setupStart'{'the new setup''s first process started before the old app exited'}'nameMatch'{'a process with the new installer''s file name, outside its path, started before every other end'}'pressed'{'the trace saw no setup start from the new installer''s path, and the harness pressed update before the old app exited'}}
+  if($end){$until=$ends[$end];$cutoff=$until.ToFileTimeUtc()}
+  $roots=@($known|Where-Object {[long]$_.identity.creationTimeFileTimeUtc -ge $from.ToFileTimeUtc() -and [long]$_.identity.creationTimeFileTimeUtc -lt $cutoff -and (Test-HarnessImageUnder ([string]$_.identity.imagePath) $images)})
+ }
+ $names=@{};foreach($threat in @(Get-MpThreat)){$names[[string]$threat.ThreatID]=[string]$threat.ThreatName}
+ $rows=@(Get-MpThreatDetection|Where-Object {[string]$_.DetectionID -notin @($Before.detections)}|ForEach-Object {
+  $at=if($_.InitialDetectionTime){([DateTime]$_.InitialDetectionTime).ToUniversalTime()}else{$null}
+  $name=$names[[string]$_.ThreatID]
+  $root=if($Old){Get-HarnessDetectionRoot $_.Resources $events $roots $cutoff ([string]$_.ProcessName)}
+  $reason=if(-not$at -or $at -lt $start){'it has no detection time after the first Defender read'}elseif(-not$Old){'this run has no old release'}elseif($at -lt $from -or ($until -and $at -ge $until)){'it is outside the old release''s phase'}elseif($threats -cnotcontains $name){'this threat is not recorded for '+$Old.version}elseif(-not$root){'its process does not descend from a '+$Old.version+' process'}else{''}
+  @{old=-not$reason;reason=$reason;id=[string]$_.DetectionID;threat=$name;threatId=[string]$_.ThreatID;utc=$(if($at){$at.ToString('o')});process=[string]$_.ProcessName;resources=@($_.Resources);action=[string]$_.ActionSuccess;oldRoot=$root}
+ })
+ $attributed=@($rows|Where-Object old)
+ $failures=@(
+  foreach($read in @($Before,$after)){if(-not($read.realTime -and $read.behavior)){'Defender real-time or behavior monitoring was off at '+$read.readUtc+'.'}}
+  foreach($row in @($rows|Where-Object {-not$_.old})){'Defender detection '+$row.threat+' at '+$row.utc+' on '+$row.process+' fails the run: '+$row.reason+'.'}
+ )
+ $release=$null
+ if($Old){$release=@{version=[string]$Old.version;from=$from.ToString('o');until=$null;ends=@{appExit=$(if($ends.appExit){$ends.appExit.ToString('o')});setupStart=$(if($ends.setupStart){$ends.setupStart.ToString('o')});nameMatch=$(if($ends.nameMatch){$ends.nameMatch.ToString('o')});pressed=$(if($ends.pressed){$ends.pressed.ToString('o')})};end=$end;endReason=$why;images=$images;newImages=$newImages;threats=$threats;roots=@($roots|ForEach-Object identity)};if($until){$release.until=$until.ToString('o')}}
+ @{before=$Before;after=$after;oldRelease=$release;detections=$rows;oldVersion=@{count=$attributed.Count;names=@($attributed|ForEach-Object threat|Sort-Object -Unique)};failures=$failures}
+}
 function Add-HarnessHostsLine([string]$Path,[string]$Line,[string]$Marker){
  $stream=[IO.FileStream]::new((Get-HarnessLongPath $Path),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
  try{$reader=[IO.StreamReader]::new($stream,[Text.Encoding]::GetEncoding(28591),$false,4096,$true);try{$text=$reader.ReadToEnd()}finally{$reader.Dispose()};if($text.Contains($Marker)){throw 'Hosts marker already exists; retained.'};$bytes=[Text.Encoding]::GetEncoding(28591).GetBytes("`r`n"+$Line+"`r`n");$stream.Position=$stream.Length;$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true);Add-HarnessEntry 'hosts' @{path=$Path;line=$Line;marker=$Marker} 'offline-hosts'|Out-Null}finally{$stream.Dispose()}
@@ -799,4 +904,12 @@ function New-HarnessArchive([string]$Root,[string]$Destination,[scriptblock]$Inc
  }finally{$zip.Dispose();$file.Dispose()}
  Register-HarnessFile $Destination 'evidence-archive'|Out-Null
  return $Destination
+}
+function Invoke-HarnessFinish($Failure,[scriptblock[]]$Steps){
+ $late=[Collections.Generic.List[string]]::new()
+ foreach($step in $Steps){try{& $step $Failure|Out-Null}catch{if($Failure){$late.Add($_.Exception.Message)}else{$Failure=$_}}}
+ if(-not$Failure){return}
+ if($late.Count -and $script:Harness -and -not$script:Harness.ReadOnly){try{if(Invoke-HarnessLedger {param($ledger) $i=@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0];if($i){$i.status='fail';$i.cleanupErrors=@($i.cleanupErrors)+@($late);$true}}){$late.Clear()}}catch{$late.Add($_.Exception.Message)}}
+ if($late.Count){throw ($Failure.Exception.Message+' Later errors: '+($late -join '; '))}
+ throw $Failure
 }

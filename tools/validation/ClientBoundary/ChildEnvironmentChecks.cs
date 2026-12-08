@@ -13,8 +13,11 @@ static class ChildEnvironmentChecks
         Console.WriteLine("PASS " + message);
     }
 
-    public static async Task Run(string scenario, string mode)
+    static string work = "";
+
+    public static async Task Run(string scenario, string mode, string folder)
     {
+        work = Path.GetFullPath(folder);
         switch (scenario)
         {
             case "app-host": await AppHost(mode, null); break;
@@ -67,7 +70,7 @@ static class ChildEnvironmentChecks
         finally { File.Delete(Marker); File.Delete(values); }
     }
 
-    static string Temporary(string label) => Path.Combine(Path.GetTempPath(), "roo-industries-child-env-" + label + "-" + Guid.NewGuid().ToString("N"));
+    static string Temporary(string label) => Path.Combine(work, "roo-industries-child-env-" + label + "-" + Guid.NewGuid().ToString("N"));
 
     static List<string> Verify(ChildEnv env, ChildObservation seen, string image, IEnumerable<KeyValuePair<string, string?>>? product = null, params string[] tolerated)
     {

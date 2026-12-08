@@ -114,6 +114,8 @@ def main():
 
     for member in ('\\\\?\\C:\\escape.json', '\\\\host\\share\\file', 'C:/escape.json', '../escape.json', '/absolute.json', 'name..json'):
         refused('CR8 unsafe archive member refused: ' + member, lambda member=member: windows.safe_archive_path(member), 'Unsafe archive member')
+    refused(r'upload refuses a staging parent other than C:\RooBuild before SSH', lambda: windows.upload_frame('must-not-contact', 'must-not-contact', 'roo-industries-harness', True, r'D:\TestFrames'), r'directly under C:\RooBuild')
+    refused(r'upload refuses a staging parent spelled c:\roobuild before SSH', lambda: windows.upload_frame('must-not-contact', 'must-not-contact', 'roo-industries-harness', True, r'c:\roobuild'), r'directly under C:\RooBuild')
     dummy = ROOT / 'tools/validation/Update/roo-key-fixture.pem'
     with dummy.open('x') as output:
         output.write('DUMMY FIXTURE - NO KEY')

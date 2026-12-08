@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot 'CapabilityRouter.Common.ps1')
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 
 function New-RooIndustriesRouterError {
     param(
@@ -416,19 +417,6 @@ function ConvertTo-RooIndustriesBoolean {
     return $true
 }
 
-function Join-RooIndustriesCommandLine {
-    param([string[]]$Arguments)
-
-    return (@($Arguments | ForEach-Object {
-        $arg = [string]$_
-        if ($arg.Length -eq 0) { return '""' }
-        if ($arg -match '[\s"]') {
-            return '"' + ($arg -replace '"', '\"') + '"'
-        }
-        return $arg
-    }) -join ' ')
-}
-
 function Test-RooIndustriesPathUnderTemp {
     param([string]$Path)
 
@@ -491,15 +479,16 @@ function Invoke-RooIndustriesRoutedScript {
     }
     if ($TimeoutSeconds -le 0) { $TimeoutSeconds = 60 }
 
-    $processArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath) + @($Arguments)
+    $start = Get-RooIndustriesPowerShellStart $scriptPath @($Arguments)
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-    $psi.Arguments = Join-RooIndustriesCommandLine $processArgs
+    $psi.FileName = $start.filePath
+    $psi.Arguments = $start.commandLine
     $psi.WorkingDirectory = $RepoRoot
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
+    foreach ($name in $start.environment.Keys) { $psi.EnvironmentVariables[$name] = $start.environment[$name] }
 
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $psi

@@ -105,6 +105,7 @@ try {
         $attemptsBefore=($journal.entries|Measure-Object -Property attemptCount -Sum).Sum
         foreach($entry in $plan.entries) {
             Assert-RooIndustriesBulkIdentity $entry.identity $fixtureRoot $uninstallKey
+            if($Action -eq 'Apply'){$null=Get-RooIndustriesBulkScript $entry}
             if($entry.protected -or ($entry.reviewRequired -and -not $ManualReviewApproved -and $Action -eq 'Apply')){throw 'This selection requires dependency review or contains a protected app.'}
         }
         $result.dryRun=$false

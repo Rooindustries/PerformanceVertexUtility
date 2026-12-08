@@ -59,6 +59,15 @@ def lease(args, receipt):
             time.sleep(60)
 
 
+def run(call):
+    try:
+        return call().stdout
+    except (windows.HostUnreachable, windows.RemoteTimeout):
+        raise
+    except subprocess.CalledProcessError as error:
+        return (error.stdout or '') + (error.stderr or '')
+
+
 def scenario(text):
     value = json.loads(text)
     if not isinstance(value, dict) or not {'Label', 'Search', 'SettingId', 'Choice'} <= set(value) or set(value) - SCENARIO_KEYS:
@@ -73,7 +82,7 @@ def main():
     parser.add_argument('--host', required=True)
     parser.add_argument('--expected-machine', required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
-    parser.add_argument('--parent', required=True, help='Existing admin-protected staging parent')
+    parser.add_argument('--parent', required=True, choices=[r'C:\RooBuild'], help=r'Staging parent; frames are staged only under C:\RooBuild')
     parser.add_argument('--lease-minutes', type=float, default=40)
     parser.add_argument('--tweaks', default='--catalog-integration', help='Comma-separated Tweaks suite modes; empty skips them')
     parser.add_argument('--ui', default='--policy-editions,--freshness', help='Comma-separated Windows settings page suite modes, "catalog" for the full suite against this checkout; empty skips them')
@@ -85,14 +94,13 @@ def main():
     receipt = windows.upload_frame(args.host, args.expected_machine, 'roo-industries-ra', include_frontend, args.parent)
     (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
     results = {}
+    uncopied = []
+    failure = None
     try:
         lease(args, receipt)
         if args.recovery:
             check = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\WindowsTweaksUi\Test-RowApplyRecovery.ps1') + ' -Source ' + windows.ps_literal(receipt['stagingPath'])
-            try:
-                output = windows.invoke(args.host, args.expected_machine, check, timeout=600).stdout
-            except subprocess.CalledProcessError as error:
-                output = (error.stdout or '') + (error.stderr or '')
+            output = run(lambda: windows.invoke(args.host, args.expected_machine, check, timeout=600))
             (args.out_dir / 'recovery.log').write_text(output)
             print('\n'.join(line for line in output.splitlines() if line.startswith(('PASS', 'FAIL', 'ROO_INDUSTRIES_ROW_RECOVERY'))), flush=True)
             results['recovery'] = 'pass' if 'ROO_INDUSTRIES_ROW_RECOVERY pass' in output else 'fail'
@@ -102,41 +110,54 @@ def main():
             script = (CHECKS.replace('__SOURCE__', windows.ps_literal(receipt['stagingPath']))
                       .replace('__TWEAKS__', ','.join(windows.ps_literal(mode) for mode in tweaks))
                       .replace('__UI__', ','.join(windows.ps_literal(mode) for mode in ui)))
-            try:
-                output = windows.invoke(args.host, args.expected_machine, script, timeout=3600).stdout
-            except subprocess.CalledProcessError as error:
-                output = (error.stdout or '') + (error.stderr or '')
+            output = run(lambda: windows.invoke(args.host, args.expected_machine, script, timeout=3600))
             (args.out_dir / 'checks.log').write_text(output)
             print('\n'.join(line for line in output.splitlines() if line.startswith(('FAIL', 'ROO_INDUSTRIES_CHECK', 'Completed', 'Unhandled', 'System.InvalidOperationException'))), flush=True)
             results['checks'] = 'pass' if 'ROO_INDUSTRIES_CHECKS passed' in output else 'fail'
         for item in args.scenario:
             label = item['Label']
-            try:
-                output = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-RowApply.ps1',
-                                                   {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + '\\capture-' + label, **item}, 40).stdout
-            except subprocess.CalledProcessError as error:
-                output = (error.stdout or '') + (error.stderr or '')
+            uncopied.append(label)
+            output = run(lambda: windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-RowApply.ps1',
+                                                           {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + '\\capture-' + label, **item}, 40))
             (args.out_dir / (label + '.log')).write_text(output)
             print('\n'.join(line for line in output.splitlines() if line.startswith(('PASS', 'FAIL', 'ROO_INDUSTRIES_ROW_APPLY'))), flush=True)
             marker = next((line.split(' ', 2) for line in output.splitlines() if line.startswith('ROO_INDUSTRIES_ROW_APPLY ')), None)
             results[label] = marker[1] if marker else 'fail'
-            if marker:
-                windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + marker[2].replace('\\', '/'), str(args.out_dir / label)],
+            try:
+                folder = marker[2] if marker else receipt['runRoot'] + '\\capture-' + label + '\\row-apply-' + label + '-' + windows.completion(output)['nonce']
+                windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + folder.replace('\\', '/'), str(args.out_dir / label)],
                                       timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
-    finally:
-        clear = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
+                uncopied.remove(label)
+            except (windows.HostUnreachable, windows.RemoteTimeout):
+                raise
+            except (subprocess.SubprocessError, ValueError) as error:
+                results[label + '-evidence'] = 'fail'
+                print('evidence download failed: ' + repr(error), file=sys.stderr, flush=True)
+    except BaseException as error:
+        failure = error
+
+    def clear(f):
+        command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
+        results['cleanup'] = 'fail'
+        if uncopied:
+            raise windows.kept_frame(receipt['runRoot'])
         try:
-            closed = windows.invoke(args.host, args.expected_machine, clear, timeout=windows.CLEANUP_TIMEOUT)
-            (args.out_dir / 'cleanup.log').write_text(closed.stdout)
-            results['cleanup'] = 'pass'
+            closed = windows.invoke(args.host, args.expected_machine, command, timeout=windows.CLEANUP_TIMEOUT).stdout
         except subprocess.CalledProcessError as error:
             (args.out_dir / 'cleanup.log').write_text((error.stdout or '') + (error.stderr or ''))
-            results['cleanup'] = 'fail'
+            raise
+        (args.out_dir / 'cleanup.log').write_text(closed)
+        results['cleanup'] = 'pass'
+
+    def record(f):
+        if f is not None:
+            results['error'] = repr(f)
         (args.out_dir / 'results.json').write_text(json.dumps(results, indent=2))
         print('row apply results: ' + json.dumps(results) + ' in ' + str(args.out_dir), flush=True)
+
+    windows.finish(failure, [(clear, True), (record, False)])
     if any(value != 'pass' for value in results.values()):
         sys.exit(1)
-
 
 if __name__ == '__main__':
     main()

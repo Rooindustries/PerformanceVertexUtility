@@ -83,8 +83,8 @@ static class ChildEnvironmentChecks
             check(readError is null, "The real file-system control read still works while windir and SystemRoot point at a marker folder" + (readError is null ? "" : ": " + readError));
             check(seen is not null, "The live Windows control helper's environment could be read from outside" + (captureError is null ? "" : ": " + captureError));
             var request = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new { action = "read", address }, OperationFiles.Json));
-            var failures = Verify(env, seen!, ChildEnv.PowerShell, [new("ROO_INDUSTRIES_CONTROL_REQUEST", request), new("ROO_INDUSTRIES_CONTROL_HELPER", null)]);
-            if (seen!.Variables.TryGetValue("ROO_INDUSTRIES_CONTROL_HELPER", out var helper) && helper.Length < 1000) failures.Add("the control helper payload is only " + helper.Length + " characters");
+            var failures = Verify(env, seen!, ChildEnv.PowerShell, [new("ROO_INDUSTRIES_CONTROL_REQUEST", request)], "ROO_INDUSTRIES_VALUE_0", "ROO_INDUSTRIES_VALUE_COUNT", "ROO_INDUSTRIES_PARAMETERS");
+            if (seen!.Variables.TryGetValue("ROO_INDUSTRIES_VALUE_0", out var helper) && helper.Length > 0 && helper != RuntimeEnvironment.HelperScript("WindowsControls.ps1")) failures.Add("the helper script is " + helper);
             ChildEnv.Report(check, "Windows control helper child", env, seen, failures);
             check(marked is not null && marked.Value.GetRawText() == baseline.Value.GetRawText() && marked.Binding == baseline.Binding && marked.Identity == baseline.Identity,
                 "A status read returns the same value, binding and identity with the markers set as without them (" + marked?.Value.GetRawText() + " vs " + baseline.Value.GetRawText() + ")");
@@ -403,11 +403,13 @@ static class ChildEnvironmentChecks
     {
         string? NameRefusal(string name)
         {
-            try { RuntimeEnvironment.PowerShellScript(new ProcessStartInfo(), "fixture.ps1", [(name, "value")]); return null; }
-            catch (InvalidDataException error) { return error.Message; }
+            try { RuntimeEnvironment.PowerShell(RuntimeEnvironment.HelperScript("Invoke-RooIndustriesScript.ps1"), [(name, "value")]); return null; }
+            catch (Exception error) when (error is InvalidDataException or UnauthorizedAccessException) { return error.Message; }
         }
-        check(NameRefusal("-AppId\n") == "Invalid PowerShell parameter name." && NameRefusal("-ReviewSha256") is null, "A parameter name with a trailing line break is refused and a name with digits is accepted");
-        var root = Temporary("host-script");
+        var refused = NameRefusal("-AppId\n");
+        var accepted = NameRefusal("-ReviewSha256");
+        check(refused == "Invalid PowerShell parameter name." && accepted is null, "A parameter name with a trailing line break is refused for its name and a name with digits is accepted (refusals: " + (refused ?? "none") + " | " + (accepted ?? "none") + ")");
+        var root = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(hostDirectory))!, "roo-industries-child-env-host-script-" + Guid.NewGuid().ToString("N"));
         var fixture = Path.Combine(root, "O\u2019Neil caf\u00e9");
         var marker = Path.Combine(RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
         var appId = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(marker) + "; \u2019";

@@ -41,13 +41,52 @@ internal static class Program
             var trusted = type.GetMethod("Trusted", flags)!;
             var writers = type.GetMethod("Writers", flags)!;
             bool Accepted(DirectorySecurity security) => (bool)trusted.Invoke(null, new object?[] { security.GetOwner(typeof(SecurityIdentifier)) })! && writers.Invoke(null, new object[] { security }) is null;
+            var require = assembly.GetType("RooIndustries.Optimizer.RuntimeEnvironment", true)!.GetMethod("RequireProtectedScript", flags)!;
+            bool Runs(string script)
+            {
+                try { require.Invoke(null, new object[] { script }); return true; }
+                catch (TargetInvocationException error) when (error.InnerException is UnauthorizedAccessException) { return false; }
+            }
+            var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            var authenticated = new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null);
+            const InheritanceFlags both = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            void SetRoot(string root, SecurityIdentifier owner, params FileSystemAccessRule[] extra)
+            {
+                var security = new DirectorySecurity();
+                security.SetOwner(owner);
+                security.SetAccessRuleProtection(true, false);
+                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, both, PropagationFlags.None, AccessControlType.Allow));
+                security.AddAccessRule(new FileSystemAccessRule(administrators, FileSystemRights.FullControl, both, PropagationFlags.None, AccessControlType.Allow));
+                security.AddAccessRule(new FileSystemAccessRule(users, FileSystemRights.ReadAndExecute, both, PropagationFlags.None, AccessControlType.Allow));
+                foreach (var rule in extra) security.AddAccessRule(rule);
+                new DirectoryInfo(root).SetAccessControl(security);
+                rows.Add(new { path = root, descriptor = new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner) });
+            }
+            var probe = args.Skip(3).FirstOrDefault(arg => arg.StartsWith("root-probe=", StringComparison.Ordinal))?.Substring(11);
+            if (probe is not null)
+            {
+                var root = Path.GetPathRoot(probe)!;
+                SetRoot(root, administrators, new FileSystemAccessRule(authenticated, FileSystemRights.CreateDirectories, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow),
+                    new FileSystemAccessRule(authenticated, FileSystemRights.Modify, both, PropagationFlags.InheritOnly, AccessControlType.Allow));
+                Check(Runs(probe), "Product runs a helper on a drive whose root lets standard users only add folders, as the Windows drive does");
+                foreach (var right in new[] { FileSystemRights.DeleteSubdirectoriesAndFiles, FileSystemRights.ChangePermissions, FileSystemRights.TakeOwnership, FileSystemRights.FullControl })
+                {
+                    SetRoot(root, administrators, new FileSystemAccessRule(users, right, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+                    Check(!Runs(probe), "Product refuses a helper on a drive whose root gives standard users " + right);
+                }
+                SetRoot(root, WindowsIdentity.GetCurrent().User!);
+                Check(!Runs(probe), "Product refuses a helper on a drive whose root a user account owns");
+            }
+            var protectedRoot = type.GetMethod("ProtectedRoot", flags, new[] { typeof(string) })!;
             DirectorySecurity? template = null;
-            foreach (var path in args.Skip(3))
+            foreach (var path in args.Skip(3).Where(arg => !arg.StartsWith("root-probe=", StringComparison.Ordinal)))
             {
                 var security = new DirectoryInfo(path).GetAccessControl();
                 template ??= security;
                 rows.Add(new { path, descriptor = security.GetSecurityDescriptorSddlForm(AccessControlSections.Access | AccessControlSections.Owner | AccessControlSections.Group) });
                 Check((bool)entry.Invoke(null, new object[] { path, true })!, "Actual product AdministratorOnlyEntry accepts " + path);
+                Check((bool)protectedRoot.Invoke(null, new object[] { Path.GetPathRoot(Path.GetFullPath(path))! })!, "Actual product ProtectedRoot accepts the drive of " + path);
             }
             var unprivileged = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
             foreach (var inheritOnly in new[] { false, true })

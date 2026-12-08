@@ -55,7 +55,7 @@ def main():
     parser.add_argument('--expected-machine', required=True)
     parser.add_argument('--label', required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
-    parser.add_argument('--parent', required=True, help='Existing admin-protected staging parent')
+    parser.add_argument('--parent', required=True, choices=[r'C:\RooBuild'], help=r'Staging parent; frames are staged only under C:\RooBuild')
     parser.add_argument('--lease-minutes', type=float, default=40)
     parser.add_argument('--skip-checks', action='store_true')
     parser.add_argument('--before-fix', action='store_true', help='Expect the row as it read before the fix')
@@ -65,7 +65,8 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=False)
     receipt = windows.upload_frame(args.host, args.expected_machine, 'roo-industries-ur', True, args.parent)
     (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
-    status = 'fail'
+    output = None
+    failure = None
     try:
         lease(args, receipt)
         prepare = '. ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Harness.Common.ps1')
@@ -83,23 +84,54 @@ def main():
                     or any(len(marker) != 3 or marker[1] not in expected or marker[2] != '0' for marker in markers)
                     or {marker[1] for marker in markers} != expected):
                 raise RuntimeError('Remote checks failed or returned incomplete results: ' + json.dumps(markers))
-        result = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-UnavailableRow.ps1',
-                                           {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\capture', 'Label': args.label,
-                                            **({'BeforeFix': True} if args.before_fix else {}), **({'BrokenModule': True} if args.broken_module else {}),
-                                            **({'Reads': True} if args.reads else {})}, 30)
-        (args.out_dir / 'capture.log').write_text(result.stdout)
-        evidence = next(line.split(' ', 2)[2] for line in result.stdout.splitlines() if line.startswith('ROO_INDUSTRIES_ROW_CAPTURE pass '))
-        windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + evidence.replace('\\', '/'), str(args.out_dir / 'evidence')],
-                              timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
-        capture = next((args.out_dir / 'evidence').glob('capture-*.json'))
-        encode(capture, args.out_dir / 'evidence' / 'frames', args.out_dir / (args.label + '.mp4'))
-        status = 'pass'
-    finally:
-        clear = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
-        closed = windows.invoke(args.host, args.expected_machine, clear, timeout=windows.CLEANUP_TIMEOUT)
-        (args.out_dir / 'cleanup.log').write_text(closed.stdout)
-        print('capture ' + status + ': ' + str(args.out_dir), flush=True)
+        try:
+            output = windows.interactive_frame(args.host, args.expected_machine, receipt, 'tools/validation/WindowsTweaksUi/Capture-UnavailableRow.ps1',
+                                               {'Source': receipt['stagingPath'], 'OutRoot': receipt['runRoot'] + r'\capture', 'Label': args.label,
+                                                **({'BeforeFix': True} if args.before_fix else {}), **({'BrokenModule': True} if args.broken_module else {}),
+                                                **({'Reads': True} if args.reads else {})}, 30).stdout
+        except subprocess.CalledProcessError as error:
+            output = error.stdout or ''
+            raise
+    except BaseException as error:
+        failure = error
 
+    def marker():
+        return next((line.split(' ', 2) for line in (output or '').splitlines() if line.startswith('ROO_INDUSTRIES_ROW_CAPTURE ')), None)
+
+    uncopied = False
+
+    def download(f):
+        nonlocal uncopied
+        if output is None:
+            return
+        uncopied = True
+        found = marker()
+        folder = found[2] if found else receipt['runRoot'] + '\\capture\\unavailable-row-' + args.label + '-' + windows.completion(output)['nonce']
+        windows.run_transport(args.host, 'scp', ['-r', args.host + ':' + folder.replace('\\', '/'), str(args.out_dir / 'evidence')],
+                              timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
+        uncopied = False
+
+    def conclude(f):
+        if f is None:
+            found = marker()
+            if not found or found[1] != 'pass':
+                raise RuntimeError('Row capture did not report a pass')
+            capture = next((args.out_dir / 'evidence').glob('capture-*.json'))
+            encode(capture, args.out_dir / 'evidence' / 'frames', args.out_dir / (args.label + '.mp4'))
+
+    def clear(f):
+        if uncopied:
+            raise windows.kept_frame(receipt['runRoot'])
+        command = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)
+        try:
+            closed = windows.invoke(args.host, args.expected_machine, command, timeout=windows.CLEANUP_TIMEOUT).stdout
+        except subprocess.CalledProcessError as error:
+            (args.out_dir / 'cleanup.log').write_text((error.stdout or '') + (error.stderr or ''))
+            raise
+        (args.out_dir / 'cleanup.log').write_text(closed)
+
+    windows.finish(failure, [(lambda f: output is None or (args.out_dir / 'capture.log').write_text(output), False), (download, True), (conclude, False), (clear, True),
+                             (lambda f: print('capture ' + ('fail' if f else 'pass') + ': ' + str(args.out_dir), flush=True), False)])
 
 if __name__ == '__main__':
     main()
