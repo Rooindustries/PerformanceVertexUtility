@@ -50,6 +50,7 @@ try {
             $start = [Diagnostics.ProcessStartInfo]::new($case[2], $case[3])
             $start.UseShellExecute = $false
             $held = [Diagnostics.Process]::Start($start)
+            $image = [RooIndustriesProcessFixture]::ImageName($held.Id)
             try {
                 $deadline = [DateTime]::UtcNow.AddSeconds(30)
                 while ($case[3] -and $held.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50; $held.Refresh() }
@@ -76,7 +77,7 @@ try {
                 $close.WaitForExit()
                 $closeReport = @(Get-Content -LiteralPath (Join-Path $work 'close-report.txt'))
                 $ended = $held.WaitForExit($(if ($case[0]) { 15000 } else { 1000 }))
-                Check ($closeReport -contains ('close=' + $case[0]) -and $close.ExitCode -eq 1 -and $ended -eq ([bool]$case[0] -or $case[5] -eq 'ended')) ('Setup ' + $(if ($case[0]) { 'closes ' } else { 'leaves running ' }) + $case[1] + ': ' + ($closeReport -join ' '))
+                Check ($closeReport -contains ('close=' + $case[0]) -and $close.ExitCode -eq 1 -and $ended -eq ([bool]$case[0] -or $case[5] -eq 'ended')) ('Setup ' + $(if ($case[0]) { 'closes ' } else { 'leaves running ' }) + $case[1] + ': ' + ($closeReport -join ' ') + '; Windows reports the started copy as ' + $image)
             } finally { if ($case[5] -eq 'held') { [RooIndustriesProcessFixture]::Detach($held.Id) }; if (-not $held.HasExited) { $held.Kill(); [void]$held.WaitForExit(15000) } }
         }
     } finally {

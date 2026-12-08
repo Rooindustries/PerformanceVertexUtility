@@ -24,6 +24,7 @@ public static class RooIndustriesProcessFixture
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref Privilege state, int length, ref Privilege previous, out int returned);
     [DllImport("advapi32.dll")] private static extern uint SetSecurityInfo(IntPtr handle, int type, uint information, IntPtr owner, IntPtr group, byte[] dacl, IntPtr sacl);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, char[] buffer, ref int size);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, IntPtr name);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int kind, ref ExtendedLimits value, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
@@ -53,6 +54,20 @@ public static class RooIndustriesProcessFixture
         if (handle == IntPtr.Zero) return true;
         CloseHandle(handle);
         return false;
+    }
+
+    public static string ImageName(int processId)
+    {
+        IntPtr handle = OpenProcess(0x1000, false, processId);
+        if (handle == IntPtr.Zero) return "unreadable (open error " + Marshal.GetLastWin32Error() + ")";
+        try
+        {
+            char[] buffer = new char[32768];
+            int size = buffer.Length;
+            if (!QueryFullProcessImageNameW(handle, 0, buffer, ref size)) return "unreadable (error " + Marshal.GetLastWin32Error() + ")";
+            return new string(buffer, 0, size);
+        }
+        finally { CloseHandle(handle); }
     }
 
     public static IntPtr Job()
