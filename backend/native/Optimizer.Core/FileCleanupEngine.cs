@@ -50,30 +50,27 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         try
         {
             if (resuming) Reopen(journal, held);
-            else
+            else foreach (var file in preview.Files)
             {
-                foreach (var file in preview.Files)
+                var source = FileLease.Open(file.Path, writable: !file.Directory);
+                held.Add(file.Path, source);
+                if (!file.SameObjectAndContent(source.Capture())) throw new InvalidDataException("A file changed after review: " + file.Path);
+                if (file.Directory)
                 {
-                    var source = FileLease.Open(file.Path, writable: !file.Directory);
-                    held.Add(file.Path, source);
-                    if (!file.SameObjectAndContent(source.Capture())) throw new InvalidDataException("A file changed after review: " + file.Path);
-                    if (file.Directory)
-                    {
-                        var expected = preview.Files.Where(child => string.Equals(Path.GetDirectoryName(child.Path), file.Path, StringComparison.OrdinalIgnoreCase)).Select(child => child.Path).Order(StringComparer.OrdinalIgnoreCase);
-                        if (!source.Children().SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed directory gained or lost an entry.");
-                    }
+                    var expected = preview.Files.Where(child => string.Equals(Path.GetDirectoryName(child.Path), file.Path, StringComparison.OrdinalIgnoreCase)).Select(child => child.Path).Order(StringComparer.OrdinalIgnoreCase);
+                    if (!source.Children().SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed directory gained or lost an entry.");
                 }
+            }
+            Save(journalPath, journal);
+            foreach (var entry in journal.Entries.Where(entry => entry.Status == "pending"))
+            {
+                var source = held[entry.Original.Path];
+                source.Backup(entry.BackupPath);
+                entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
+                VerifyBackup(entry, directory);
+                if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException("File contents or metadata changed during backup.");
+                entry.Status = "backedUp";
                 Save(journalPath, journal);
-                foreach (var entry in journal.Entries)
-                {
-                    var source = held[entry.Original.Path];
-                    source.Backup(entry.BackupPath);
-                    entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
-                    VerifyBackup(entry, directory);
-                    if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException("File contents or metadata changed during backup.");
-                    entry.Status = "backedUp";
-                    Save(journalPath, journal);
-                }
             }
             currentAuthority().Verify(preview.AppId, preview.ProviderIdentityHash);
             journal.Status = "deleting";
