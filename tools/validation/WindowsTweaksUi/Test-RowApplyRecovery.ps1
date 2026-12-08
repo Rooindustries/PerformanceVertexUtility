@@ -14,7 +14,7 @@ function Lock([bool]$Deny){
  $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($locked,[Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,[Security.AccessControl.RegistryRights]::ReadPermissions -bor [Security.AccessControl.RegistryRights]::ChangePermissions)
  try{$acl=$key.GetAccessControl();$rule=[Security.AccessControl.RegistryAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.RegistryRights]::SetValue,[Security.AccessControl.AccessControlType]::Deny);if($Deny){$acl.AddAccessRule($rule)}else{[void]$acl.RemoveAccessRule($rule)};$key.SetAccessControl($acl)}finally{$key.Dispose()}
 }
-$denied=$false
+$denied=$false;$failure=$null
 try{
  if(Test-Path -LiteralPath ('HKCU:\'+$fixture)){throw 'The fixture key already exists.'}
  foreach($path in $open,$locked){[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path).Dispose()}
@@ -36,12 +36,12 @@ try{
  Check ($second.errors.Count -eq 0 -and $second.conflicts.Count -eq 0 -and (@($second.restored) -join ';') -eq 'Locked back to REG_DWORD 1') ('The retry restores only Locked, saw restored: '+($second.restored -join '; ')+' conflicts: '+($second.conflicts -join '; ')+' errors: '+($second.errors -join '; '))
  Check (@(Saved).Count -eq 0) 'The saved record is empty after the retry'
 }catch{
- Write-Output ('FAIL '+$_.Exception.Message);$failed+='exception'
-}finally{
- if($denied){Lock $false}
- if(Test-Path -LiteralPath ('HKCU:\'+$fixture)){Remove-Item -LiteralPath ('HKCU:\'+$fixture) -Recurse -Force}
- if(-not$parentExisted -and (Test-Path -LiteralPath ('HKCU:\'+$parent))){$left=Get-Item -LiteralPath ('HKCU:\'+$parent);if($left.SubKeyCount -eq 0 -and $left.ValueCount -eq 0){Remove-Item -LiteralPath ('HKCU:\'+$parent) -Force}}
- Check (-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))) 'The fixture key is removed'
+ Write-Output ('FAIL '+$_.Exception.Message);$failed+='exception';$failure=$_
 }
+$late=@()
+foreach($cleanup in {if($denied){Lock $false}},{if(Test-Path -LiteralPath ('HKCU:\'+$fixture)){Remove-Item -LiteralPath ('HKCU:\'+$fixture) -Recurse -Force}},{if(-not$parentExisted -and (Test-Path -LiteralPath ('HKCU:\'+$parent))){$left=Get-Item -LiteralPath ('HKCU:\'+$parent);if($left.SubKeyCount -eq 0 -and $left.ValueCount -eq 0){Remove-Item -LiteralPath ('HKCU:\'+$parent) -Force}}}){try{& $cleanup}catch{Write-Output ('FAIL cleanup: '+$_.Exception.Message);$failed+='cleanup';if($failure){$late+=$_.Exception.Message}else{$failure=$_}}}
+Check (-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))) 'The fixture key is removed'
 Write-Output ('ROO_INDUSTRIES_ROW_RECOVERY '+$(if($failed.Count){'fail'}else{'pass'}))
+if($late){throw ($failure.Exception.Message+' Later errors: '+($late -join '; '))}
+if($failure){throw $failure}
 if($failed.Count){exit 1}

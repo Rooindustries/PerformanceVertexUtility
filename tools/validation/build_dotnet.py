@@ -1,7 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import subprocess
 import sys
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 EXCLUDED = {
@@ -10,6 +14,79 @@ EXCLUDED = {
     'tools/validation/BugReportE2E/applog/Roo70LogProof.csproj': 'Requires the original-frame RooIndustriesBindingFile; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
     'tools/validation/BugReportE2E/desktop/RenderedBugReport.csproj': 'Requires the original-frame RooIndustriesBindingFile and Windows WinUI; Invoke-BugReportE2E.ps1 builds the selected native scenario explicitly.',
 }
+SERIAL_PROPERTIES = {'outputpath', 'outdir', 'baseoutputpath', 'intermediateoutputpath', 'baseintermediateoutputpath', 'initialbaseintermediateoutputpath', 'initialmsbuildprojectextensionspath', 'projectassetsfile', 'restoreoutputpath', 'artifactspath', 'useartifactsoutput', 'nugetpropsfile'}
+SERIAL_PREFIXES = ('custombefore', 'customafter', 'directorybuild', 'directorypackages', 'msbuildprojectextensions', 'msbuilduserextensions')
+SERIAL_ELEMENTS = {'import', 'sdk', 'target'}
+UNSHARED_ELEMENTS = {'outputtype', 'enablecomhosting', 'useijwhost'}
+DIRECTORY_FILES = {'directory.build.props', 'directory.build.targets', 'directory.build.rsp', 'directory.packages.props'}
+
+
+@cache
+def directory_imports(folder):
+    try:
+        names = {name.lower() for name in os.listdir(folder)}
+    except OSError:
+        return True
+    return bool(names & DIRECTORY_FILES) or folder.parent != folder and directory_imports(folder.parent)
+
+
+def overrides(name):
+    name = name.lower().lstrip('_')
+    return name in SERIAL_PROPERTIES or name.startswith(SERIAL_PREFIXES)
+
+
+def overlaps(folder, other):
+    return folder == other or folder in other.parents or other in folder.parents
+
+
+def plan(projects):
+    references = {project: set() for project in projects}
+    serial = set()
+    unshared = set()
+    for project in projects:
+        if directory_imports((ROOT / project).parent) or (ROOT / f'{project}.user').exists():
+            serial.add(project)
+        try:
+            root = ElementTree.parse(ROOT / project).getroot()
+        except (ElementTree.ParseError, OSError):
+            serial.add(project)
+            continue
+        root_attrs = {key.lower(): value for key, value in root.attrib.items()}
+        if root_attrs.get('sdk', '').lower() != 'microsoft.net.sdk':
+            serial.add(project)
+        for element in root.iter():
+            tag = element.tag.rpartition('}')[2].lower()
+            if tag in SERIAL_ELEMENTS or overrides(tag):
+                serial.add(project)
+            if tag in UNSHARED_ELEMENTS:
+                unshared.add(project)
+            if tag != 'projectreference':
+                continue
+            attrs = {key.lower(): value for key, value in element.attrib.items()}
+            include = attrs.get('include', '').replace('\\', '/')
+            reference = posixpath.normpath(posixpath.join(posixpath.dirname(project), include))
+            references[project].add(reference)
+            if set(attrs) != {'include'} or len(element) or reference not in references or any(c in include for c in '$@%*?;'):
+                serial.add(project)
+    if any(overrides(name) for name in os.environ):
+        serial.update(projects)
+    folders = {project: PurePosixPath(project).parent for project in projects}
+    serial.update(project for project in projects if any(other != project and overlaps(folders[project], folders[other]) for other in projects))
+    serial.update(project for project in projects if references[project] & unshared)
+    while tainted := {project for project in projects if references[project] & serial} - serial:
+        serial |= tainted
+    waves = []
+    built = set()
+    pending = [project for project in projects if project not in serial]
+    while pending:
+        wave = [project for project in pending if references[project] <= built]
+        if not wave:
+            serial.update(pending)
+            break
+        waves.append(wave)
+        built.update(wave)
+        pending = [project for project in pending if project not in built]
+    return waves, [project for project in projects if project in serial], references
 
 
 def main():
@@ -17,13 +94,26 @@ def main():
     projects = [project for project in listed.split('\0') if project]
     failures = [f'{project}: excluded project is no longer tracked' for project in EXCLUDED if project not in projects]
     dotnet = os.environ.get('DOTNET', 'dotnet')
-    built = 0
+    results = {}
+
+    def build(project, *options):
+        results[project] = subprocess.run([dotnet, 'build', project, '--configuration', 'Release', '-p:EnableWindowsTargeting=true', '-nologo', '-verbosity:quiet', *options], cwd=ROOT, capture_output=True, text=True)
+
+    waves, serial, references = plan([project for project in projects if project not in EXCLUDED])
+    stale = set()
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for wave in waves:
+            ready = [project for project in wave if not references[project] & stale]
+            serial += [project for project in wave if project not in ready]
+            list(pool.map(lambda project: build(project, '--no-dependencies', '-p:RestoreRecursive=false'), ready))
+            stale.update(project for project in wave if project not in ready or results[project].returncode)
+    for project in serial:
+        build(project)
     for project in projects:
         if project in EXCLUDED:
             print(f'skip {project}: {EXCLUDED[project]}')
             continue
-        result = subprocess.run([dotnet, 'build', project, '--configuration', 'Release', '-p:EnableWindowsTargeting=true', '-nologo', '-verbosity:quiet'], cwd=ROOT, capture_output=True, text=True)
-        built += 1
+        result = results[project]
         if result.returncode:
             failures.append(f'{project}: build failed')
             print(f'FAILED {project}\n{result.stdout}{result.stderr}')
@@ -31,7 +121,7 @@ def main():
             print(f'ok {project}')
     for failure in failures:
         print(failure)
-    print(f'.NET build: {built} projects built, {len(EXCLUDED)} excluded, {len(failures)} failures')
+    print(f'.NET build: {len(results)} projects built, {len(EXCLUDED)} excluded, {len(failures)} failures')
     return 1 if failures else 0
 
 

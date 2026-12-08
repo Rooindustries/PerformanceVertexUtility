@@ -80,43 +80,67 @@ def main():
     frame = windows.upload_frame(args.host, args.expected_machine, 'roo-industries-theme', True, r'C:\RooBuild')
     (out / 'frame.json').write_text(json.dumps(frame, indent=2))
     result = {'status': 'fail'}
-    errors = []
+    output = completion = receipt = None
+    failure = None
     try:
         lease(args, frame)
         windows.verify_local_source(args.host, args.expected_machine, frame)
-        run = windows.interactive_frame(args.host, args.expected_machine, frame, 'tools/validation/ThemeSwitch/Invoke-ThemeSwitch.ps1',
-                                        {'Source': frame['stagingPath'], 'OutRoot': frame['runRoot'] + '\\theme', **({'FailBeforeUndo': True} if args.fail_before_undo else {})}, 40)
-        (out / 'run.log').write_text(run.stdout)
-        completion = windows.completion(run.stdout)
-        receipt = windows.read_result(args.host, args.expected_machine, frame, 'receipt.json', completion['nonce'])
-        result.update(receipt=receipt, harnessPassed=completion['passed'])
-        collect(args, frame, receipt['evidence'], out)
-    except BaseException as error:
-        result['failure'] = repr(error)
-        if isinstance(error, subprocess.CalledProcessError):
-            (out / 'failure.log').write_text((error.stdout or '') + (error.stderr or ''))
-    finally:
         try:
-            clear(args, frame, out)
-        except BaseException as error:
-            errors.append('Frame cleanup: ' + repr(error))
-            result['retainedFrame'] = frame['runRoot']
-    summaries = sorted((out / 'evidence').glob('summary-*.json')) if (out / 'evidence').exists() else []
-    if summaries:
-        summary = json.loads(summaries[-1].read_text(encoding='utf-8-sig'))['data']
-        result['checks'] = summary['checks']
-        try:
-            result['video'] = str(encode(out, summary))
+            output = windows.interactive_frame(args.host, args.expected_machine, frame, 'tools/validation/ThemeSwitch/Invoke-ThemeSwitch.ps1',
+                                               {'Source': frame['stagingPath'], 'OutRoot': frame['runRoot'] + '\\theme', **({'FailBeforeUndo': True} if args.fail_before_undo else {})}, 40).stdout
         except subprocess.CalledProcessError as error:
-            errors.append('Video: ' + repr(error))
-    result['cleanupErrors'] = errors
-    result['status'] = 'pass' if result.get('receipt', {}).get('status') == 'pass' and result.get('harnessPassed') and not errors and 'failure' not in result else 'fail'
-    (out / 'result.json').write_text(json.dumps(result, indent=2))
-    for check in result.get('checks', []):
-        print(('PASS ' if check['passed'] else 'FAIL ') + check['check'])
-    print('Theme switch check: ' + result['status'])
-    return 0 if result['status'] == 'pass' else 1
+            output = error.stdout or ''
+            raise
+    except BaseException as error:
+        failure = error
 
+    unread = uncopied = False
+
+    def read(f):
+        nonlocal completion, receipt, unread
+        if output is not None:
+            unread = True
+            completion = windows.completion(output)
+            receipt = windows.read_result(args.host, args.expected_machine, frame, 'receipt.json', completion['nonce'])
+            result.update(receipt=receipt, harnessPassed=completion['passed'])
+            unread = False
+
+    def gather(f):
+        nonlocal uncopied
+        if receipt or completion:
+            uncopied = True
+            collect(args, frame, receipt['evidence'] if receipt else frame['runRoot'] + '\\theme\\theme-' + completion['nonce'], out)
+            uncopied = False
+
+    def close(f):
+        try:
+            if unread or uncopied:
+                raise windows.kept_frame(frame['runRoot'])
+            clear(args, frame, out)
+        except BaseException:
+            result['retainedFrame'] = frame['runRoot']
+            raise
+
+    def video(f):
+        summaries = sorted((out / 'evidence').glob('summary-*.json')) if (out / 'evidence').exists() else []
+        if summaries:
+            summary = json.loads(summaries[-1].read_text(encoding='utf-8-sig'))['data']
+            result['checks'] = summary['checks']
+            result['video'] = str(encode(out, summary))
+
+    def record(f):
+        if f is not None:
+            result['failure'] = repr(f)
+        result['cleanupErrors'] = list(getattr(f, '__notes__', []))
+        result['status'] = 'pass' if f is None and result.get('receipt', {}).get('status') == 'pass' and result.get('harnessPassed') else 'fail'
+        (out / 'result.json').write_text(json.dumps(result, indent=2))
+        for check in result.get('checks', []):
+            print(('PASS ' if check['passed'] else 'FAIL ') + check['check'])
+        print('Theme switch check: ' + result['status'])
+
+    windows.finish(failure, [(lambda f: output is None or (out / 'run.log').write_text(output), False), (read, True), (gather, True), (close, True), (video, False),
+                             (lambda f: isinstance(f, subprocess.CalledProcessError) and (out / 'failure.log').write_text((f.stdout or '') + (f.stderr or '')), False), (record, False)])
+    return 0 if result['status'] == 'pass' else 1
 
 if __name__ == '__main__':
     raise SystemExit(main())

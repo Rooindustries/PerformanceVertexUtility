@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 
 function Read-Spec {
     param([scriptblock]$Block)
@@ -121,8 +122,11 @@ $drive = Read-Spec {
             $model = (Get-CimInstance -ClassName Win32_DiskDrive -Property Index,Model -Filter "Index=$index" | Select-Object -First 1).Model
             $media = $null
             try {
-                $shell = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
-                $media = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Get-BugReportDiskKind.ps1') -Index $index 2>$null | Select-Object -Last 1
+                $start = Get-RooIndustriesPowerShellStart (Join-Path $PSScriptRoot 'Get-BugReportDiskKind.ps1') @('-Index', [string]$index)
+                $saved = @{}
+                foreach ($name in $start.environment.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $start.environment[$name]) }
+                try { $media = & $start.filePath @($start.arguments) 2>$null | Select-Object -Last 1 }
+                finally { foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
                 if ($LASTEXITCODE -ne 0) { $media = $null }
             } catch { }
             $kind = (@($model, $media) | Where-Object { $_ }) -join ', '

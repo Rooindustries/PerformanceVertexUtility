@@ -1313,19 +1313,8 @@ public sealed partial class LiveDataService
     private async Task<LiveDataResult<string>> RunScriptCoreAsync(string scriptPath, (string Name, object Value)[] parameters, CancellationToken ct)
     {
         using var change = parameters.Any(parameter => parameter.Name == "-ConfirmApply") ? DataGeneration.BeginChange() : null;
-        var psi = new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            WorkingDirectory = _locator.RepoRoot ?? Environment.CurrentDirectory,
-        };
-        RooIndustries.Optimizer.RuntimeEnvironment.Apply(psi);
-        var call = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellScript(psi, scriptPath, parameters);
-        psi.Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"{RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude}[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall(call)}\"";
+        var psi = RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(scriptPath, parameters);
+        psi.WorkingDirectory = _locator.RepoRoot ?? Environment.CurrentDirectory;
 
         using var process = new Process { StartInfo = psi };
         if (!process.Start())

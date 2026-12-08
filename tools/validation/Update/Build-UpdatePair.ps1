@@ -32,5 +32,5 @@ foreach($build in @(@{name='A';source=$Source},@{name='B';source=$copy})){
 }
 New-HarnessDirectory (Join-Path $OutputRoot 'probe') 'probe-output'|Out-Null
 Invoke-HarnessProcess $dotnet ('publish "'+(Join-Path $Source 'tools\validation\Update\UpdateProbe\UpdateProbe.csproj')+'" -c Release -r win-x64 --self-contained true -p:UseSharedCompilation=false -o "'+(Join-Path $OutputRoot 'probe')+'"') 'build-probe'|Out-Null
-Write-HarnessResult $OutputRoot 'build-times.json' $rows|Out-Null
 Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
+Write-HarnessResult $OutputRoot 'build-times.json' $rows|Out-Null

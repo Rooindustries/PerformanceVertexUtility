@@ -8,20 +8,29 @@ $properties=@();if($Release){$properties+='-p:RooIndustriesRelease=true'}
 $core=Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj'
 $boundary=Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'
 $scenarios=if($Scenario -eq 'all'){@('control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','firmware-provider','firmware-extractor','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','registry-hook','test-modules')}else{@($Scenario)}
-$work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-child-env-run-'+[Guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($work)|Out-Null
+$work=Join-Path $(if($Release){[IO.Path]::GetPathRoot([Environment]::SystemDirectory)}else{[IO.Path]::GetTempPath()}) ('roo-industries-child-env-run-'+[Guid]::NewGuid().ToString('N'))
+if($Release){$adminOnly=New-Object Security.AccessControl.DirectorySecurity;$adminOnly.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)');[IO.Directory]::CreateDirectory($work,$adminOnly)|Out-Null}
+else{[IO.Directory]::CreateDirectory($work)|Out-Null}
 $failed=@()
+function Core([string]$Name,[string]$Folder='',[string[]]$Build=@()){
+    $arguments=@('--child-env',$Name,$mode)+@($Folder|Where-Object {$_})
+    if(-not$Release){& $DotNetPath run --project $core --configuration Release @properties @Build -- @arguments;return}
+    $runner=Join-Path $work $(if($Build.Count){'core-hooks'}else{'core'})
+    if(-not(Test-Path $runner)){& $DotNetPath publish $core -c Release --self-contained false -o $runner @properties @Build|Out-Null;if($LASTEXITCODE -ne 0){throw 'Validation runner publish failed.'}}
+    & (Join-Path $runner 'OptimizerCore.exe') @arguments
+}
 function Compile([string]$Source,[string]$Output){
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if(-not(Test-Path -LiteralPath $compiler)){throw "The fixtures need the Windows .NET Framework C# compiler: $compiler"}
     & $compiler /nologo /target:exe /platform:x64 ('/out:'+$Output) (Join-Path $root ('tools\validation\fixtures\'+$Source))
     if($LASTEXITCODE -ne 0){throw "Could not compile $Source"}
 }
+Push-Location -LiteralPath $root
 try {
     foreach($name in $scenarios){
         Write-Output ('=== '+$name+' ('+$mode+')')
         switch -Wildcard ($name){
-            'app-*' {& $DotNetPath run --project $boundary --configuration Release @properties -- $root '--child-environment' $name $mode}
+            'app-*' {& $DotNetPath run --project $boundary --configuration Release @properties -- $root '--child-environment' $name $mode $work}
             'firmware-*' {
                 $fixture=Join-Path $work 'firmware';[IO.Directory]::CreateDirectory($fixture)|Out-Null
                 if(-not(Test-Path (Join-Path $fixture 'SCEWIN64.exe'))){
@@ -29,23 +38,23 @@ try {
                     Compile 'EnvironmentReporter.cs' (Join-Path $fixture 'EnvironmentReporter.exe')
                     [IO.File]::WriteAllText((Join-Path $fixture 'fixture-authority.txt'),'roo-industries-firmware-cli-fixture/v1')
                 }
-                & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $fixture
+                Core $name $fixture
             }
             'host-*' {
                 $binaries=Join-Path $work ('host-'+$mode)
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}}
-                & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
+                Core $name $binaries
             }
             'session-host-watcher' {
                 $binaries=Join-Path $work ('session-host-'+$mode)
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
-                & $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode $binaries
+                Core $name $binaries
             }
-            {$_ -in 'registry-hook','test-modules'} {& $DotNetPath run --project $core --configuration Release @properties '-p:RooIndustriesTestHooks=true' -- '--child-env' $name $mode}
-            default {& $DotNetPath run --project $core --configuration Release @properties -- '--child-env' $name $mode}
+            {$_ -in 'registry-hook','test-modules'} {Core $name -Build '-p:RooIndustriesTestHooks=true'}
+            default {Core $name}
         }
         if($LASTEXITCODE -ne 0){$failed+=$name;Write-Output ('FAILED '+$name+' (exit '+$LASTEXITCODE+')')}
     }
-} finally {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
+} finally {Pop-Location;Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
 if($failed.Count -gt 0){throw ('Child-environment scenarios failed: '+($failed -join ', '))}
 Write-Output ('Child-environment scenarios passed in '+$mode+' mode: '+($scenarios -join ', '))

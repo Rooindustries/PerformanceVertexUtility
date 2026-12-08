@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -34,20 +33,14 @@ function Invoke-CimMethod {
 
     internal static Func<object, Process> Launcher(string providers, string state, string modules)
     {
-        string helper;
-        using (var resource = typeof(PowerShellControls).Assembly.GetManifestResourceStream("Optimizer.Core.WindowsControls.ps1") ?? throw new FileNotFoundException("The Windows control helper is missing."))
-        using (var reader = new StreamReader(resource)) helper = reader.ReadToEnd();
-        using var packed = new MemoryStream();
-        using (var gzip = new GZipStream(packed, CompressionLevel.Optimal, leaveOpen: true)) gzip.Write(Encoding.UTF8.GetBytes(Hidden(modules) + providers + helper));
-        var encoded = Convert.ToBase64String(packed.ToArray());
+        var script = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(modules))!, "controls-" + Guid.NewGuid().ToString("N") + ".ps1");
+        File.WriteAllText(script, Hidden(modules) + providers + File.ReadAllText(RuntimeEnvironment.HelperScript("WindowsControls.ps1")), new UTF8Encoding(true));
         return request =>
         {
-            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
-            };
-            foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(RuntimeEnvironment.PowerShellPrelude + "$packed=New-Object IO.MemoryStream(,[Convert]::FromBase64String($env:ROO_INDUSTRIES_CONTROL_HELPER)); $source=(New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($packed,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)).ReadToEnd(); & ([ScriptBlock]::Create($source))")) }) start.ArgumentList.Add(argument);
-            start.Environment["ROO_INDUSTRIES_CONTROL_HELPER"] = encoded;
+            TestFixtures.RequireScript(script);
+            foreach (var module in Directory.Exists(modules) ? Directory.GetFiles(modules, "*", SearchOption.AllDirectories) : Array.Empty<string>()) TestFixtures.RequireScript(module);
+            var start = RuntimeEnvironment.PowerShell(script, []);
+            start.RedirectStandardInput = true;
             start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(request, OperationFiles.Json));
             start.Environment["ROO_INDUSTRIES_FIXTURE_DEFENDER"] = state;
             return Process.Start(start) ?? throw new IOException("Could not start the Windows control helper.");
@@ -74,7 +67,7 @@ function Invoke-CimMethod {
     public static void Run(Action<bool, string> check)
     {
         var original = PowerShellControls.Launcher;
-        var folder = Directory.CreateTempSubdirectory("roo-industries-missing-commands-");
+        var folder = TestFixtures.ScriptFolder("roo-industries-missing-commands-");
         var state = Path.Combine(folder.FullName, "defender.json");
         var root = Parent + @"\" + Guid.NewGuid().ToString("N");
         bool parentExisted;
@@ -192,7 +185,7 @@ function Invoke-CimMethod {
         var root = Parent + @"\" + Guid.NewGuid().ToString("N");
         bool parentExisted;
         using (var existing = Registry.CurrentUser.OpenSubKey(Parent)) parentExisted = existing is not null;
-        var folder = Directory.CreateTempSubdirectory("roo-industries-security-rows-");
+        var folder = TestFixtures.ScriptFolder("roo-industries-security-rows-");
         try
         {
             check(rows.Length > 0, "The catalog has Defender rows to apply and undo");

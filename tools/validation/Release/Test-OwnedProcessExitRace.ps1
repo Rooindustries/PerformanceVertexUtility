@@ -135,12 +135,18 @@ New-Item -ItemType Directory -Path $flat|Out-Null
 Copy-Item -LiteralPath (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1') -Destination (Join-Path $flat 'ownership.ps1')
 Copy-Item -LiteralPath (Join-Path $Source 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $flat -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $flat -ErrorAction SilentlyContinue
-$flatScript=". '"+(Join-Path $flat 'ownership.ps1')+"';`$p=Start-Process -FilePath '"+$ping+"' -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden;try{Stop-OwnedProcess (New-OwnedProcess `$p);if(-not `$p.WaitForExit(5000)){exit 2}}finally{if(-not `$p.HasExited){`$p.Kill()}}"
+$flatScript=". '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $flat 'ownership.ps1'))+"';`$p=Start-Process -FilePath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($ping)+"' -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden;try{Stop-OwnedProcess (New-OwnedProcess `$p);if(-not `$p.WaitForExit(5000)){exit 2}}finally{if(-not `$p.HasExited){`$p.Kill()}}"
 $ErrorActionPreference='Continue'
 $flatOutput=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $flatScript 2>&1|ForEach-Object {[string]$_}) -join ' '
 $flatExit=$LASTEXITCODE
 $ErrorActionPreference='Stop'
 Check ($flatExit -eq 0) 'An owned process is ended through the helper staged flat beside its process stop source' $flatOutput
+$slowScript=". '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1'))+"';function Add-Type{param([string[]]`$Path)Start-Sleep -Seconds 6;Microsoft.PowerShell.Utility\Add-Type -Path (`$Path+'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $Source 'tools\validation\ProcessOutput\RooIndustriesProcessStopHooks.cs'))+"');[RooIndustries.Optimization.ProcessOutput.ProcessStop]::SlowExitForTests[`$p.Id]=1000};`$p=Start-Process -FilePath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($ping)+"' -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden;try{Stop-OwnedProcess (New-OwnedProcess `$p);if(-not `$p.WaitForExit(1000)){throw 'still running'}}finally{if(-not `$p.HasExited){`$p.Kill()};`$p.Dispose()}"
+$ErrorActionPreference='Continue'
+$slowOutput=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $slowScript 2>&1|ForEach-Object {[string]$_}) -join ' '
+$slowExit=$LASTEXITCODE
+$ErrorActionPreference='Stop'
+Check ($slowExit -eq 0) 'An owned process stop that first spends 6 s loading the stop helper still gives a process that takes 1 s to end its full wait' $slowOutput
 $passed=@($checks|Where-Object {-not$_.passed}).Count -eq 0
 @{passed=$passed;checks=$checks.ToArray()}|ConvertTo-Json -Depth 7|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 exit [int](-not$passed)
