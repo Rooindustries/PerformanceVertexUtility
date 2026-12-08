@@ -47,11 +47,15 @@ function Get-Name([string]$Id){
 }
 function Get-Screen{
     if(-not $script:app){return 'No app was started.'}
-    if($script:app.HasExited){return 'The app exited with code '+$script:app.ExitCode+'.'}
+    if($script:app.HasExited){
+        $copies=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.OptimizationSuite.App.exe'"|ForEach-Object {[string]$_.ProcessId+' '+$_.CommandLine})
+        $log=@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail 8})
+        return 'The app exited with code '+$script:app.ExitCode+'. Other copies: '+($copies -join ' | ')+' || app log: '+($log -join ' | ')
+    }
     $window=Get-Window
     if(-not $window){return 'The app is running with no window.'}
     $ids=@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.AutomationId}|Where-Object {$_}|Sort-Object -Unique)
-    'The app is running. Window: '+$window.Current.Name+' || ids: '+($ids -join ' ')
+    'The app is running. Window: '+$window.Current.Name+' || ids: '+($ids -join ' ')+' || texts: '+(@(Get-Texts|Select-Object -First 60) -join ' | ')
 }
 function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
     $deadline=[DateTime]::UtcNow.AddSeconds(240)
@@ -261,7 +265,7 @@ try {
                 if(@($texts|Where-Object {$_ -like '*Teredo*'}).Count){[pscustomobject]@{texts=$texts;buttons=(Get-Names $_ $CT::Button)}}
             })
             $script:rows.Count -and -not @($script:rows|Where-Object {-not ($_.texts -ccontains 'Not available here' -and $_.texts -ccontains $sentence)}).Count
-        } {'Rows: '+(($script:rows|ForEach-Object {$_.texts -join ' | '}) -join ' || ')}
+        } {'Ready: '+$script:ready+' || rows: '+(($script:rows|ForEach-Object {$_.texts -join ' | '}) -join ' || ')}
         foreach($row in $script:rows){
             $seen=($row.texts -join ' | ')+' || buttons: '+($row.buttons -join ' | ')
             if(-not ($row.texts -ccontains 'Not available here')){throw ('The row is not marked Not available here: '+$seen)}

@@ -60,11 +60,11 @@ try {
                 } finally { $env:TEMP, $env:TMP = $savedTemp }
                 if ($case[5] -eq 'held') {
                     $exitHeld = [RooIndustriesProcessFixture]::HoldExit($held.Id, 15000)
-                    $seen = 'debug events ' + [RooIndustriesProcessFixture]::Events + ', exit held ' + $exitHeld + ', setup ended ' + $close.HasExited + ', copy ended ' + $held.HasExited
+                    $seen = 'debug events ' + [RooIndustriesProcessFixture]::Events + ', exit held ' + $exitHeld + ', setup ended ' + $close.HasExited + ', copy signaled ' + $held.WaitForExit(0)
                     $waiting = $exitHeld -and -not $close.HasExited
                     Start-Sleep -Seconds 2
-                    $seen += '; 2 s later setup ended ' + $close.HasExited + ', copy ended ' + $held.HasExited
-                    $waiting = $waiting -and -not $close.HasExited -and -not $held.HasExited
+                    $seen += '; 2 s later setup ended ' + $close.HasExited + ', copy signaled ' + $held.WaitForExit(0)
+                    $waiting = $waiting -and -not $close.HasExited -and -not $held.WaitForExit(0)
                     [RooIndustriesProcessFixture]::ReleaseExit($held.Id)
                     Assert $waiting ('Setup is still waiting while the copy it stopped has not yet ended: ' + $seen)
                 }
