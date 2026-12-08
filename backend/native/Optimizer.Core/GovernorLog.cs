@@ -254,7 +254,7 @@ public static class GovernorLog
     {
         error = new OperationCanceledException();
         var left = Busy - clock.Elapsed;
-        if (left <= TimeSpan.Zero) return default;
+        if (!clock.IsRunning || left <= TimeSpan.Zero) return default;
         var abandon = new CancellationTokenSource();
         var task = Task.Factory.StartNew(() => work(abandon.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
@@ -270,7 +270,8 @@ public static class GovernorLog
             error = caught.InnerException;
             return default;
         }
-        error = new TimeoutException();
+        clock.Stop();
+        error = left * 2 >= Busy ? new TimeoutException() : new OperationCanceledException();
         abandon.Cancel();
         task.ContinueWith(done => late(done.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
         return default;
