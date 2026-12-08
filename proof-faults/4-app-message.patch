@@ -1,0 +1,13 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/AppLog.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/AppLog.cs
+index 7c9bcf1b6..983632612 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/AppLog.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/AppLog.cs
+@@ -24,7 +24,7 @@ public static class AppLog
+ 
+     public const string FullLanguageRequired = "Windows locks down PowerShell on this PC (Constrained Language mode), so this can't run here. Nothing was changed.";
+ 
+-    public static string? Refusal(string? detail) => detail is not null && (detail.Contains("FULL_LANGUAGE_REQUIRED", StringComparison.Ordinal) || detail.Contains(FullLanguageRequired, StringComparison.Ordinal)) ? FullLanguageRequired : null;
++    public static string? Refusal(string? detail) => detail is not null && (detail.Contains("FULL_LANGUAGE_REQUIRED", StringComparison.Ordinal) || detail.Contains(FullLanguageRequired, StringComparison.Ordinal)) ? null : null;
+ 
+     public static string Explain(string source, string? detail, string fallback)
+     {

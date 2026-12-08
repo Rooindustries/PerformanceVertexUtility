@@ -1,0 +1,12 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/OptimizerService.LaunchProfiles.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/OptimizerService.LaunchProfiles.cs
+index 2a3547aed..d087f0d99 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/OptimizerService.LaunchProfiles.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/OptimizerService.LaunchProfiles.cs
+@@ -109,7 +109,6 @@ public sealed partial class OptimizerService
+         using (await HoldProfilesAsync().ConfigureAwait(false))
+         {
+             var entry = ReadLaunchProfile(root);
+-            await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+             OperationFiles.Write(Path.Combine(root, "profile.json"), entry.Profile with { Enabled = false });
+             var problems = new List<string>();
+             foreach (var session in (await ReadGameSessionsAsync().ConfigureAwait(false)).Where(session => session.ProfileId == entry.Profile.ProfileId && !GameSessionDisplay.Restored(session.Worker)))

@@ -1,0 +1,17 @@
+diff --git a/tools/release/SetupProcess.iss b/tools/release/SetupProcess.iss
+index c10a80e1d..a82284fda 100644
+--- a/tools/release/SetupProcess.iss
++++ b/tools/release/SetupProcess.iss
+@@ -432,11 +432,7 @@ begin
+     if not CloseImageName(Process, 0, Image, Size) then exit;
+     Image := Copy(Image, 1, Size);
+     if not SameOrdinal(ChangeFileExt(ExtractFileName(Image), ''), ChangeFileExt(ExtractFileName(AppPath), '')) then exit;
+-    if not SameOrdinal(Image, AppPath) then
+-    begin
+-      if (AppIdentity = '') and not FileIdentity(AppPath, AppIdentity) then exit;
+-      if not FileIdentity(Image, Identity) or (Identity <> AppIdentity) then exit;
+-    end;
++    if not SameOrdinal(Image, AppPath) then exit;
+     if HasMainWindow(ProcessId) then exit;
+     if not TerminateProcess(Process, 1) then
+     begin

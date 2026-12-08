@@ -1,0 +1,156 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/BulkRemovalViewModel.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/BulkRemovalViewModel.cs
+index 8daaf3093..dbd82a5fe 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/BulkRemovalViewModel.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/BulkRemovalViewModel.cs
+@@ -140,10 +140,9 @@ public partial class BulkRemovalViewModel : ObservableObject
+         RefreshCommands();
+     }
+ 
+-    public Task InitializeAsync() => RefreshThrough(() => ReloadAppsAsync(true));
+-
+-    private async Task ReadSavedAsync()
++    public async Task InitializeAsync()
+     {
++        await RefreshAsync();
+         try
+         {
+             var saved = await App.Operations.ReadLastRemovalAsync();
+@@ -165,19 +164,16 @@ public partial class BulkRemovalViewModel : ObservableObject
+     public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
+ 
+     [RelayCommand]
+-    private Task RefreshAsync() => RefreshThrough(() => ReloadAppsAsync(false));
++    private Task RefreshAsync() => RefreshThrough(ReloadAppsAsync);
+ 
+-    private async Task<bool> ReloadAppsAsync(bool saved)
++    private async Task<bool> ReloadAppsAsync()
+     {
+         if (Busy) return false;
+         if (CanSelect) SetSelection(Array.Empty<InstalledApp>());
+         Busy = true;
+-        var loaded = true;
+-        try { await LoadAppsAsync(); }
+-        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); loaded = false; }
+-        try { if (saved) await ReadSavedAsync(); }
++        try { await LoadAppsAsync(); return true; }
++        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); return false; }
+         finally { Busy = false; }
+-        return loaded;
+     }
+     public bool HasUserWork => _selected.Count > 0 || _review is not null;
+     public void NoteChanged()
+@@ -301,11 +297,10 @@ public partial class BulkRemovalViewModel : ObservableObject
+         {
+             await App.Operations.CancelRemovalAsync(_review.JournalPath);
+             _cancelRequested = true;
+-            if (!_removalRunning) return;
+             Status = "Stopping after this app.";
+             Detail = "Its uninstaller gets to finish. No other app starts.";
+         }
+-        catch (Exception error) { if (_removalRunning) { Status = "Couldn't stop the list."; Detail = Plain("Press Stop to try again.", error); } }
++        catch (Exception error) { Status = "Couldn't stop the list."; Detail = Plain("Press Stop to try again.", error); }
+     }
+ 
+     [RelayCommand]
+@@ -484,9 +479,9 @@ public partial class BulkRemovalViewModel : ObservableObject
+         try
+         {
+             await App.Operations.CancelCleanupBatchAsync(_fileReview.JournalPath);
+-            if (_cleanupRunning) FileStatus = "Stopping after this app.";
++            FileStatus = "Stopping after this app.";
+         }
+-        catch (Exception error) { if (_cleanupRunning) { FileStatus = "Couldn't stop the cleanup."; FileSummary = Plain("Press Stop after this app to try again.", error); } }
++        catch (Exception error) { FileStatus = "Couldn't stop the cleanup."; FileSummary = Plain("Press Stop after this app to try again.", error); }
+     }
+ 
+     private void UpdateCleanupProgress(CleanupBatchJournal state)
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/CpuSetsViewModel.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/CpuSetsViewModel.cs
+index 2089d55b7..7cc922df3 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/CpuSetsViewModel.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/CpuSetsViewModel.cs
+@@ -111,8 +111,8 @@ public partial class CpuSetsViewModel : ObservableObject
+                 Processes.Add(new CpuProcessChoice(process.Pid, process.Name ?? "Process"));
+         }
+         catch (Exception error) { Status = "Couldn't refresh processes."; Detail = error.Message; refreshed = false; }
+-        try { await ReadSavedSelectionAsync(); }
+         finally { Busy = false; }
++        await ReadSavedSelectionAsync();
+         return refreshed;
+     }
+ 
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/GameSessionViewModel.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/GameSessionViewModel.cs
+index e14d37792..a74d5733c 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/GameSessionViewModel.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/GameSessionViewModel.cs
+@@ -246,12 +246,10 @@ public partial class GameSessionViewModel : ObservableObject
+         LoadPresets();
+         await RefreshAsync();
+         await RefreshProfilesAsync();
+-        if (SelectedSession is null && Sessions.Count > 0 && Untouched)
++        if (SelectedSession is null && Sessions.Count > 0)
+             SelectedSession = Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) ?? Sessions[0];
+     }
+ 
+-    private bool Untouched => !Busy && _review is null && (_sessionRoot is not null || SelectedLauncher is null && string.IsNullOrWhiteSpace(GamePath));
+-
+     private void LoadPresets()
+     {
+         try { Presets = LaunchPresetCatalog.Read(PresetsPath ?? throw new FileNotFoundException("The launch preset list isn't installed.")).Presets; _presetsError = null; }
+@@ -523,8 +521,9 @@ public partial class GameSessionViewModel : ObservableObject
+     public async Task SessionsChangedAsync()
+     {
+         await RefreshProfilesAsync();
+-        if (!Untouched || !await RefreshThrough(TryRefreshAsync)) return;
+-        if (!Untouched || SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
++        if (Busy || _review is not null || _sessionRoot is null && (SelectedLauncher is not null || !string.IsNullOrWhiteSpace(GamePath))) return;
++        if (!await RefreshThrough(TryRefreshAsync)) return;
++        if (SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
+         if (Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) is { } armed) SelectedSession = armed;
+     }
+ 
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/ProcessControlsViewModel.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/ProcessControlsViewModel.cs
+index 5e241add1..bfd988553 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/ProcessControlsViewModel.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/ProcessControlsViewModel.cs
+@@ -382,10 +382,9 @@ public partial class ProcessControlsViewModel : ObservableObject
+         NotifyState();
+     }
+ 
+-    public Task InitializeAsync() => RefreshThrough(() => TryRefreshAsync(true));
+-
+-    private async Task ReadSavedAsync()
++    public async Task InitializeAsync()
+     {
++        await RefreshAsync();
+         try
+         {
+             HasLegacyCpuRecovery = App.Operations.FindLastJournal("cpu") is not null;
+@@ -418,13 +417,10 @@ public partial class ProcessControlsViewModel : ObservableObject
+     [RelayCommand]
+     private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
+ 
+-    public Task<bool> TryRefreshAsync() => TryRefreshAsync(false);
+-
+-    private async Task<bool> TryRefreshAsync(bool saved)
++    public async Task<bool> TryRefreshAsync()
+     {
+         if (!CanEdit) return false;
+         Busy = true;
+-        var refreshed = true;
+         try
+         {
+             var inventory = await App.Live.GetProcessInventoryAsync();
+@@ -433,11 +429,10 @@ public partial class ProcessControlsViewModel : ObservableObject
+             Processes.Clear();
+             foreach (var process in inventory.Processes.Where(item => item.Pid > 0 && item.Pid != Environment.ProcessId && item.Category != "windowsCore" && !item.Protected && !item.Blocked).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+                 Processes.Add(new(process.Pid, process.Name ?? "Process"));
++            return true;
+         }
+-        catch (Exception error) { Status = "Couldn't refresh applications."; Detail = error.Message; refreshed = false; }
+-        try { if (saved) await ReadSavedAsync(); }
++        catch (Exception error) { Status = "Couldn't refresh applications."; Detail = error.Message; return false; }
+         finally { Busy = false; }
+-        return refreshed;
+     }
+ 
+     private async Task ReadProcessAsync(CpuProcessChoice? process, int version)

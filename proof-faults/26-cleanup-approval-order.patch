@@ -1,0 +1,20 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/LiveDataService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/LiveDataService.cs
+index 9d42f2660..d7fa7e528 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/LiveDataService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/LiveDataService.cs
+@@ -651,6 +651,7 @@ public sealed partial class LiveDataService
+         bool realCleanupApproved,
+         CancellationToken ct = default)
+     {
++        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
+         PreparedCleanupInputs? inputs = null;
+         string? rollbackPath = null;
+         try
+@@ -1266,7 +1267,6 @@ public sealed partial class LiveDataService
+             LastError = error;
+             return new(null, error);
+         }
+-        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
+         var dir = Path.Combine(await _operations.Value.EnsureStorageAsync().ConfigureAwait(false), "cleanup-inputs-" + Guid.NewGuid().ToString("N"));
+         Directory.CreateDirectory(dir);
+         var officialPath = Path.Combine(dir, "official-preview.json");

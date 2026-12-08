@@ -1,0 +1,12 @@
+diff --git a/tools/scripts/Test-SetupProcess.ps1 b/tools/scripts/Test-SetupProcess.ps1
+index a7451200f..dd0c63587 100644
+--- a/tools/scripts/Test-SetupProcess.ps1
++++ b/tools/scripts/Test-SetupProcess.ps1
+@@ -8,7 +8,6 @@ if (-not $IsccPath) { throw 'Inno Setup 6 was not found.' }
+ function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; Write-Output ('PASS ' + $Message) }
+ $closeFailures = [Collections.Generic.List[string]]::new()
+ function Check([bool]$Condition, [string]$Message) { if ($Condition) { Write-Output ('PASS ' + $Message) } else { Write-Output ('FAIL ' + $Message); $closeFailures.Add($Message) } }
+-& (Join-Path $repoRoot 'tools\validation\Shared\Initialize-SetupModuleCache.ps1') -IsccPath $IsccPath
+ $cacheFile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\Windows\PowerShell\ModuleAnalysisCache'
+ function Get-CacheSize { $file = Get-Item -LiteralPath $cacheFile -Force -ErrorAction SilentlyContinue; if ($file) { $file.Length } else { 0 } }
+ $work = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))

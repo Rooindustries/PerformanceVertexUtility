@@ -1,0 +1,22 @@
+diff --git a/tools/validation/ClientBoundary/Program.cs b/tools/validation/ClientBoundary/Program.cs
+index 052fda2d2..639dc356a 100644
+--- a/tools/validation/ClientBoundary/Program.cs
++++ b/tools/validation/ClientBoundary/Program.cs
+@@ -220,16 +220,7 @@ try
+         },
+         entries = new[] { new { appId = removedApp, state = "removed", registrationAbsent = true } },
+     }));
+-    var removalBackend = Path.Combine(fixture, "removal-backend");
+-    Directory.CreateDirectory(Path.Combine(removalBackend, "backend", "samples"));
+-    foreach (var (from, part) in new[] { (repo, @"backend\scripts"), (repo, @"backend\native\ProcessOutput"), (fixture, @"backend\bin\optimizer") })
+-        foreach (var file in Directory.EnumerateFiles(Path.Combine(from, part), "*", SearchOption.AllDirectories))
+-        {
+-            var target = Path.Combine(removalBackend, Path.GetRelativePath(from, file));
+-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+-            File.Copy(file, target);
+-        }
+-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", removalBackend);
++    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", repo);
+     var removal = new OptimizerService(new BackendLocator(), fixtureOperations!);
+     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", fixture);
+     try
