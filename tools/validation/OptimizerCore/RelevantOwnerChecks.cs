@@ -60,6 +60,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "held");
         ManyApps(check, 3, failAt: "pending");
         ManyApps(check, 3, failAt: "undo");
+        ManyApps(check, 3, failAt: "busy");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -421,9 +422,14 @@ static class RelevantOwnerChecks
             CleanupBatchJournal applied;
             var failed = false;
             var refusals = failAt == "pending" ? 2 : 1;
-            var holder = failAt == "pending" ? CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
+            var holder = failAt switch
+            {
+                "pending" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
+                "busy" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 1, 1, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
+                _ => null,
+            };
 #if GOVERNOR_TEST_HOOKS
-            if (failAt is not (null or "undo")) OperationFiles.Writing = (_, bytes) =>
+            if (failAt is not (null or "undo" or "busy")) OperationFiles.Writing = (_, bytes) =>
             {
                 if (refusals == 0 || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
                 var status = (string?)saved["status"];
@@ -485,7 +491,7 @@ static class RelevantOwnerChecks
             var held = holder is { IsInvalid: false };
             var heldUndo = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             holder?.Dispose();
-            var again = changed is null && failAt != "recreated" ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var again = changed is null && failAt is not ("recreated" or "busy") ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
             var stale = failAt is "backup" or "delete" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories).SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Error is not null);
@@ -494,6 +500,11 @@ static class RelevantOwnerChecks
                 gone = Directory.GetDirectories(apps).Length == 0;
                 mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             }
+            var busy = failAt == "busy" ? CreateFileW(Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
+            var busyUndo = busy is null ? null : batch.Restore(journal, ["fixture:batch-0"]);
+            var busyHeld = busy is { IsInvalid: false };
+            busy?.Dispose();
+            if (busy is not null) Directory.Delete(Path.Combine(apps, "Roo Industries Batch 0"));
 #if GOVERNOR_TEST_HOOKS
             if (failAt == "undo") OperationFiles.Writing = (_, bytes) =>
             {
@@ -606,6 +617,23 @@ static class RelevantOwnerChecks
                     " while another program holds its folder open, finishes" + (failAt == "held" ? ", Undo while it is still held stops naming that folder in plain words" : "") +
                     ", the folder is gone once that program lets go, and Undo puts everything back: failed " +
                     failed + ", held " + held + ", resumed " + resumed.Status + ", undo while held " + heldUndo?.Status + " " + string.Join(" / ", heldLines) + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
+                return;
+            }
+            if (failAt is "busy" or "child")
+            {
+                var folder = Path.Combine(apps, "Roo Industries Batch 0");
+                var open = new System.ComponentModel.Win32Exception(32).Message;
+                var stop = failAt == "busy" ? FileCleanupEngine.RecheckFailed + folder + ": " + open : FileCleanupEngine.StoppedAt + Path.Combine(folder, "settings.txt") + ": " + open;
+                string[] Lines(CleanupBatchJournal? state) => (state?.Entries[0].Error ?? "").Split(Environment.NewLine);
+                bool Plain(CleanupBatchJournal? state) => !Lines(state).Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal) || line.StartsWith(FileCleanupEngine.ChangedAfterReview, StringComparison.Ordinal));
+                bool Stops(CleanupBatchJournal state) => state.Status == "needsReconciliation" && Lines(state).Contains(stop) && Plain(state);
+                var undoHeld = failAt == "child" || busyHeld && busyUndo?.Status == "needsReconciliation" && Lines(busyUndo).Contains(FileCleanupEngine.StoppedAt + folder + ": " + open) && Plain(busyUndo);
+                check(held && Stops(applied) && Stops(resumed) && again?.Status == "applied" && gone && mapsLeft == 0 && undoHeld && restored.Status == "restored" && back,
+                    "R-" + failAt + ": a batch whose " + (failAt == "busy" ? "folder another program holds open without letting it be deleted" : "deleted file another program still holds open") +
+                    " stops naming " + (failAt == "busy" ? "that folder" : "that file, not its folder,") + " in plain words, stops the same way when resumed while it is held, finishes once that program lets go" +
+                    (failAt == "busy" ? ", Undo while a new folder at that path is held open stops naming it in plain words" : "") + ", and Undo puts everything back: applied " + applied.Status +
+                    ", resumed " + resumed.Status + ", again " + again?.Status + ", undo while held " + busyUndo?.Status + ", folders gone " + gone + ", undo " + restored.Status +
+                    ", reasons " + string.Join(" / ", Lines(applied).Concat(Lines(resumed)).Concat(Lines(busyUndo)).Where(line => line.Length != 0)));
                 return;
             }
             if (failAt == "undo")

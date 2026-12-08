@@ -142,7 +142,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 FileLease? existing = null;
                 try { existing = FileLease.Open(entry.Original.Path); }
                 catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
-                catch (Win32Exception error) when (Gone(error)) { throw new InvalidDataException(StillHeld, error); }
                 if (existing is not null)
                 {
                     using (existing)
@@ -180,7 +179,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Error = null;
                 Commit();
             }
-            catch (Exception error) when (!saving) { entry.Error = Named(entry, error); conflicts = true; Save(journalPath, journal); }
+            catch (Exception error) when (!saving) { entry.Error = Named(entry, Pending(error) ? new InvalidDataException(StillHeld, error) : error); conflicts = true; Save(journalPath, journal); }
         }
         foreach (var entry in journal.Entries.Where(entry => createdDirectories.ContainsKey(entry.Original.Path)).OrderByDescending(entry => Depth(entry.Original.Path)))
         {
@@ -222,7 +221,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 changed = !same || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
                     entry.Original.Differences(current).Any(field => !(emptied && field == "last-write time"));
             }
-            catch (Exception error) { throw new InvalidDataException(RecheckFailed + entry.Original.Path + ": " + error.Message, error); }
+            catch (Exception error) { throw Unreadable(entry.Original.Path, error); }
             if (changed) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
         }
     }
@@ -230,11 +229,14 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static T Recheck<T>(string path, Func<T> read)
     {
         try { return read(); }
-        catch (Exception error) { throw new InvalidDataException(RecheckFailed + path + ": " + error.Message, error); }
+        catch (Exception error) { throw Unreadable(path, error); }
     }
 
+    private static InvalidDataException Unreadable(string path, Exception error) => new(RecheckFailed + path + ": " + Plain(error), error);
+    private static string Plain(Exception error) => error is Win32Exception win32 ? new Win32Exception(win32.NativeErrorCode).Message : error.Message;
+
     private static string Named(FileBackupEntry entry, Exception error) =>
-        new[] { ChangedAfterReview, RecheckFailed, KeptAtRestore }.Any(prefix => error.Message.StartsWith(prefix, StringComparison.Ordinal)) ? error.Message : StoppedAt + entry.Original.Path + ": " + error.Message;
+        new[] { ChangedAfterReview, RecheckFailed, KeptAtRestore }.Any(prefix => error.Message.StartsWith(prefix, StringComparison.Ordinal)) ? error.Message : StoppedAt + entry.Original.Path + ": " + Plain(error);
 
     private static bool DropBackups(FileCleanupJournal journal)
     {
@@ -250,7 +252,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal.Entries.All(entry => entry.Status == "pending");
     }
 
-    private static bool Gone(Win32Exception error) => error.NativeErrorCode is 2 or 3 || error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
+    private static bool Gone(Win32Exception error) => error.NativeErrorCode is 2 or 3 || Pending(error);
+    private static bool Pending(Exception error) => error is Win32Exception && error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
 
     private static void Settle(FileCleanupJournal journal)
     {
