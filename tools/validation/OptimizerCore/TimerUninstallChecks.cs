@@ -51,15 +51,16 @@ static partial class DataFolderChecks
             var launcher = Path.Combine(binary, "Optimizer.Host.exe");
             File.Copy(Assembly.GetEntryAssembly()!.Location, assembly);
             File.Copy(Environment.ProcessPath!, launcher);
-            var generate = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var legacy = typeof(TimerStartupControl).GetMethod("LegacyScript", BindingFlags.NonPublic | BindingFlags.Static)!;
             var fingerprint = typeof(TimerStartupControl).GetMethod("Fingerprint", BindingFlags.NonPublic | BindingFlags.Static)!;
-            var script = (string)generate.Invoke(null, [assembly, launcher, true, timer])!;
-            var earlier = (string)typeof(TimerStartupControl).GetMethod("EarlierStartupScript", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [assembly, launcher, true, timer])!;
-            check(earlier != script, "The earlier timer script format differs from the current one for an install folder named with a typographic apostrophe");
-            foreach (var scenario in new[] { "exact", "earlier-format", "different-byte", "unprotected-receipt", "different-root", "older-version" })
+            string Legacy(bool earlier, string root) => (string)legacy.Invoke(null, [assembly, launcher, true, root, earlier, (Func<string, string>)(file => "'" + OperationFiles.HashFile(file) + "'")])!;
+            check(Legacy(true, timer) != Legacy(false, timer), "The earlier timer script format differs from the base64 one for an install folder named with a typographic apostrophe");
+            var shipped = TimerStartupControl.ShippedScript(install);
+            foreach (var scenario in new[] { "exact", "earlier-format", "different-byte", "unprotected-receipt", "different-root", "older-version", "shipped", "binaries-changed", "earlier-binaries-changed" })
             {
                 var scriptPath = Path.Combine(timer, "startup.ps1");
-                File.WriteAllText(scriptPath, scenario switch { "different-byte" => script + "\n", "earlier-format" => earlier, _ => script }, new UTF8Encoding(false));
+                var script = Legacy(scenario.StartsWith("earlier", StringComparison.Ordinal), timer);
+                if (scenario != "shipped") File.WriteAllText(scriptPath, scenario == "different-byte" ? script + "\n" : script, new UTF8Encoding(false));
                 var parts = new List<object>();
                 object Own(object value) { if (!parts.Any(item => ReferenceEquals(item, value))) parts.Add(value); return value; }
                 object Part(object target, string member) => Own(GetTaskProperty(target, member)!);
@@ -78,7 +79,8 @@ static partial class DataFolderChecks
                     var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
                     SetTaskProperty(action, "Path", Path.Combine(system, "conhost.exe"));
                     var selected = scenario is "different-root" or "older-version" ? Path.Combine(parent, scenario, "startup.ps1") : scriptPath;
-                    SetTaskProperty(action, "Arguments", "--headless \"" + Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + selected + "\"");
+                    SetTaskProperty(action, "Arguments", scenario == "shipped" ? TimerStartupControl.TaskArguments(shipped) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(timer))
+                        : "--headless \"" + Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + selected + "\"");
                     task = CallTaskMember(folder, "RegisterTaskDefinition", name, definition, 2, owner.UserSid, null, 3, null)!;
                     registered = true;
                 }
@@ -87,7 +89,9 @@ static partial class DataFolderChecks
                 string originalXml, originalSddl;
                 try
                 {
-                    OperationFiles.Write(receiptPath, new TimerStartupReceipt(owner, name, "created", (string)fingerprint.Invoke(null, [task])!, OperationFiles.HashFile(scriptPath)));
+                    OperationFiles.Write(receiptPath, scenario == "shipped"
+                        ? new TimerStartupReceipt(owner, name, "created", (string)fingerprint.Invoke(null, [task])!, OperationFiles.Hash(Encoding.UTF8.GetBytes(shipped)), shipped, [launcher], [new(assembly, OperationFiles.HashFile(assembly)), new(launcher, OperationFiles.HashFile(launcher))])
+                        : new TimerStartupReceipt(owner, name, "created", (string)fingerprint.Invoke(null, [task])!, OperationFiles.HashFile(scriptPath)));
                     originalXml = (string)GetTaskProperty(task, "Xml")!;
                     originalSddl = (string)CallTaskMember(task, "GetSecurityDescriptor", 7)!;
                     if (scenario == "exact")
@@ -99,7 +103,7 @@ static partial class DataFolderChecks
                             var principal = Part(actual, "Principal");
                             var trigger = Own(GetTaskProperty(Part(actual, "Triggers"), "Item", 1)!);
                             Console.WriteLine("MEASURE native principal=" + (string)GetTaskProperty(principal, "UserId")! + " logon=" + (int)GetTaskProperty(principal, "LogonType")! + " level=" + (int)GetTaskProperty(principal, "RunLevel")! + " trigger=" + (string)GetTaskProperty(trigger, "UserId")!);
-                            Console.WriteLine("MEASURE canonical script equal=" + (script == (string)generate.Invoke(null, [assembly, launcher, true, PolicyRootSecurity.CanonicalPath(timer)])!));
+                            Console.WriteLine("MEASURE canonical script equal=" + (script == Legacy(false, PolicyRootSecurity.CanonicalPath(timer))));
                             Console.WriteLine("MEASURE install protection=" + PolicyRootSecurity.Problem(install, DataFolder.Kind, false) + " operations protection=" + PolicyRootSecurity.Problem(Path.Combine(root, "operations"), OperationsFolder.Kind, false));
                         }
                         finally { foreach (var part in parts.AsEnumerable().Reverse()) Marshal.FinalReleaseComObject(part); }
@@ -107,6 +111,7 @@ static partial class DataFolderChecks
                 }
                 finally { Marshal.FinalReleaseComObject(task); }
                 if (scenario == "older-version") File.Delete(receiptPath);
+                if (scenario.EndsWith("binaries-changed", StringComparison.Ordinal)) { File.AppendAllText(assembly, " "); File.AppendAllText(launcher, " "); }
                 if (scenario == "unprotected-receipt")
                 {
                     var acl = new FileInfo(receiptPath).GetAccessControl();
@@ -118,7 +123,7 @@ static partial class DataFolderChecks
                 var remaining = Find();
                 try
                 {
-                    var removes = scenario is "exact" or "earlier-format";
+                    var removes = scenario is "exact" or "earlier-format" or "shipped" or "binaries-changed" or "earlier-binaries-changed";
                     check(removes ? remaining is null : remaining is not null, "Timer uninstall " + scenario + (removes ? " removes the exact protected task" : " keeps the task"));
                     if (scenario == "older-version") check(messages.Any(message => message.Contains("kept: older-version timer task", StringComparison.Ordinal)), "An older-version timer task is explicitly logged as kept");
                     if (remaining is not null && ((string)GetTaskProperty(remaining, "Xml")! != originalXml || (string)CallTaskMember(remaining, "GetSecurityDescriptor", 7)! != originalSddl)) throw new InvalidOperationException("The timer fixture changed unexpectedly; cleanup refused.");

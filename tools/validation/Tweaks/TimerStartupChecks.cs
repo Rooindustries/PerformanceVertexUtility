@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
+using RuntimeEnvironment = RooIndustries.Optimizer.RuntimeEnvironment;
 
 static class TimerStartupChecks
 {
@@ -28,7 +29,7 @@ static class TimerStartupChecks
     public static void Native(Action<bool, string> check, string? evidence = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
-        var control = Path.Combine(root, "O\u2019Neil caf\u00e9", "timer");
+        var control = Path.Combine(root, "Data 100% O\u2019Neil caf\u00e9", "timer");
         evidence ??= Path.Combine(Path.GetTempPath(), "roo-industries-timer-startup-proof-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(evidence);
         Console.WriteLine("Startup evidence: " + evidence);
@@ -81,6 +82,10 @@ static class TimerStartupChecks
             dynamic task = registered;
             dynamic definition = task.Definition;
             check((int)definition.Principal.RunLevel == 0 && (int)definition.Principal.LogonType == 3 && (int)definition.Triggers.Item(1).Type == 9, "Startup uses the current interactive user at sign-in without a highest-privilege principal");
+            var shipped = TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder());
+            check((int)definition.Actions.Count == 1 && (string)definition.Actions.Item(1).Path == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe") &&
+                (string)definition.Actions.Item(1).Arguments == TimerStartupControl.TaskArguments(shipped) + " " + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(control)) &&
+                !File.Exists(Path.Combine(control, "startup.ps1")), "The task runs the shipped startup script through the shared PowerShell arguments, with the data folder as data, and nothing is generated");
             Run(task);
             var deadline = Stopwatch.StartNew();
             while (!store.Read(timer).Value.GetBoolean() && deadline.Elapsed < TimeSpan.FromSeconds(20)) Thread.Sleep(100);
@@ -122,22 +127,17 @@ static class TimerStartupChecks
                 File.Delete(probePath); File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
             }
             ReusedWorkerId(control, store, timer, check, evidence);
-            var scriptPath = Path.Combine(control, "startup.ps1");
-            var script = File.ReadAllBytes(scriptPath);
             var receiptPath = Path.Combine(control, "startup.json");
             var receipt = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
             try
             {
-                foreach (var file in new[] { "assembly", "launcher" })
+                for (var index = 0; index < receipt.Verify!.Length; index++)
                 {
-                    var probeFile = Path.Combine(control, file + ".fixture");
+                    var file = Path.GetFileName(receipt.Verify[index].Location);
+                    var probeFile = Path.Combine(control, "verify-" + index + ".fixture");
                     File.WriteAllText(probeFile, "reviewed bytes");
-                    var generate = typeof(TimerStartupControl).GetMethod("StartupScript", BindingFlags.NonPublic | BindingFlags.Static)!;
-                    var generated = (string)generate.Invoke(null, [file == "assembly" ? probeFile : Assembly.GetEntryAssembly()!.Location,
-                        file == "launcher" ? probeFile : Environment.ProcessPath!, true, control])!;
-                    File.WriteAllText(scriptPath, generated, new System.Text.UTF8Encoding(false));
-                    OperationFiles.Write(receiptPath, receipt with { ScriptHash = OperationFiles.HashFile(scriptPath) });
-                    TraceStartupScript(control);
+                    var verify = receipt.Verify.ToArray(); verify[index] = new(probeFile, OperationFiles.HashFile(probeFile));
+                    OperationFiles.Write(receiptPath, receipt with { Verify = verify });
                     File.WriteAllText(probeFile, "changed after registration");
                     Run(task);
                     var completed = Finished(task, 20);
@@ -149,7 +149,18 @@ static class TimerStartupChecks
                     File.Delete(probeFile);
                 }
             }
-            finally { File.WriteAllBytes(scriptPath, script); OperationFiles.Write(receiptPath, receipt); }
+            finally { OperationFiles.Write(receiptPath, receipt); }
+            OperationFiles.Write(receiptPath, receipt with { Phase = "creating", DefinitionHash = "" });
+            var interrupted = store.Read(startup);
+            check(!interrupted.Value.GetBoolean() && interrupted.LostLease, "A registration interrupted after Task Scheduler committed reads as unfinished, not as on");
+            store.Write(interrupted, ControlValues.From(true));
+            var retried = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
+            object tasks = scheduler.GetFolder(@"\").GetTasks(1);
+            var named = 0;
+            try { for (var index = 1; index <= (int)((dynamic)tasks).Count; index++) { object item = ((dynamic)tasks).Item(index); try { if ((string)((dynamic)item).Name == TaskName) named++; } finally { Marshal.FinalReleaseComObject(item); } } }
+            finally { Marshal.FinalReleaseComObject(tasks); }
+            check(store.Read(startup).Value.GetBoolean() && named == 1 && retried is { Phase: "created", DefinitionHash.Length: 64 },
+                "Turning the setting on again after that interruption leaves one owned task with a complete receipt");
             Marshal.FinalReleaseComObject(registered); registered = null;
             ControlExecution.Rollback(plan, 1, store);
             check(!store.Read(startup).Value.GetBoolean() && !store.Read(startup).LostLease, "Startup restoration removes the exact owned registration and receipt");
@@ -159,7 +170,7 @@ static class TimerStartupChecks
             OperationFiles.Write(Path.Combine(evidence, "failure.json"), new { error = error.ToString(), diagnostics = registered is null ? null : StartupDiagnostics(registered, control) });
             var snapshot = Path.Combine(evidence, "failed-fixture");
             Directory.CreateDirectory(snapshot);
-            foreach (var name in new[] { "startup.ps1", "startup.json", "launch.json", "session.json", "stop.json", "startup-exit.txt", "startup-launcher.log", "startup-worker-probe.json" })
+            foreach (var name in new[] { "startup.json", "launch.json", "session.json", "stop.json", "startup-exit.txt", "startup-launcher.log", "startup-worker-probe.json" })
                 File.WriteAllText(Path.Combine(snapshot, name), DiagnosticText(Path.Combine(control, name)));
             Console.Error.WriteLine("Startup failure proof retained at " + evidence);
             throw;
@@ -235,15 +246,12 @@ static class TimerStartupChecks
 
     private static void TraceStartupScript(string control)
     {
-        static string Literal(string value) => "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value)) + "')))";
-        var path = Path.Combine(control, "startup.ps1");
-        var script = File.ReadAllText(path).Replace("\nexit $LASTEXITCODE\n", "\n$script:timerExit=$LASTEXITCODE\n", StringComparison.Ordinal);
-        var traced = "$ErrorActionPreference='Stop'\n$script:timerExit=1\n$script:timerLog=" + Literal(Path.Combine(control, "startup-launcher.log")) + "\n$script:timerExitPath=" + Literal(Path.Combine(control, "startup-exit.txt")) +
-            "\ntry { & {\n" + script + "} *> $script:timerLog\n} catch { $_ | Out-String | Add-Content -LiteralPath $script:timerLog\n} finally { [IO.File]::WriteAllText($script:timerExitPath,[string]$script:timerExit) }\nexit $script:timerExit\n";
-        File.WriteAllText(path, traced, new System.Text.UTF8Encoding(false));
-        var receiptPath = Path.Combine(control, "startup.json");
-        var receipt = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
-        OperationFiles.Write(receiptPath, receipt with { ScriptHash = OperationFiles.HashFile(path) });
+        var path = TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder());
+        var parts = File.ReadAllText(path).Split('\n', 2);
+        var body = parts[1].Replace("\nexit $LASTEXITCODE\n", "\n$script:timerExit=$LASTEXITCODE\n", StringComparison.Ordinal);
+        var traced = parts[0] + "\n$script:timerExit=1\n$script:timerLog=" + RuntimeEnvironment.PowerShellLiteral(Path.Combine(control, "startup-launcher.log")) + "\n$script:timerExitPath=" + RuntimeEnvironment.PowerShellLiteral(Path.Combine(control, "startup-exit.txt")) +
+            "\ntry { & {\n" + body + "} *> $script:timerLog\n} catch { $_ | Out-String | Add-Content -LiteralPath $script:timerLog\n} finally { [IO.File]::WriteAllText($script:timerExitPath,[string]$script:timerExit) }\nexit $script:timerExit\n";
+        File.WriteAllText(path, traced, new System.Text.UTF8Encoding(true));
     }
 
     private static string DiagnosticText(string path)
@@ -297,8 +305,9 @@ static class TimerStartupChecks
         var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         var start = new ProcessStartInfo(powershell) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment["ROO_INDUSTRIES_FIXTURE_ROOT"] = root;
-        var command = "$ErrorActionPreference='Stop'; $root=$env:ROO_INDUSTRIES_FIXTURE_ROOT; $all=@(Get-CimInstance Win32_Process -ErrorAction Stop); " +
-            "$owned=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0 }); " +
+        start.Environment["ROO_INDUSTRIES_FIXTURE_HEX"] = Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(root));
+        var command = "$ErrorActionPreference='Stop'; $root=$env:ROO_INDUSTRIES_FIXTURE_ROOT; $hex=$env:ROO_INDUSTRIES_FIXTURE_HEX; $all=@(Get-CimInstance Win32_Process -ErrorAction Stop); " +
+            "$owned=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine.IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.CommandLine.IndexOf($hex,[StringComparison]::OrdinalIgnoreCase) -ge 0) }); " +
             "do { $ids=@($owned.ProcessId); $children=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids }); $owned+= $children } while($children.Count); " +
             "@($owned | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress";
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", command }) start.ArgumentList.Add(argument);

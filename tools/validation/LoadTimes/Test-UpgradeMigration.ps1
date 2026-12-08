@@ -73,9 +73,8 @@ function Timer-Registration($Task, [string]$ControlRoot) {
     if ($enabled) { $enabled.Remove() }
     $fingerprint = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($definition.ToString([Xml.Linq.SaveOptions]::DisableFormatting) + "`n" + $taskReceipt.sddl))).Replace('-', '')
     if ($fingerprint -ine $startup.definitionHash) { throw 'Timer task native XML/security fingerprint differs from its startup receipt; retained.' }
-    $scriptPath = Join-Path $ControlRoot 'startup.ps1'
-    $expectedArguments = '--headless "' + (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') + '" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $scriptPath + '"'
-    if ($startup.scriptHash -ine (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash -or @($Task.Actions).Count -ne 1 -or [string]$Task.Actions[0].Execute -ine (Join-Path $system 'conhost.exe') -or [string]$Task.Actions[0].Arguments -ine $expectedArguments) { throw 'Timer task action differs from its startup receipt; retained.' }
+    $shipped = Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
+    if ($startup.script -ine $shipped -or $startup.scriptHash -ine (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -or -not (Test-ShippedTimerAction ([string]$Task.Actions[0].Arguments) $ControlRoot) -or @($Task.Actions).Count -ne 1 -or [string]$Task.Actions[0].Execute -ine (Join-Path $system 'conhost.exe')) { throw 'Timer task action differs from its startup receipt; retained.' }
     $taskReceipt
 }
 function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [DateTime]$StartedAfter, [ValidateSet('worker','autostart')][string]$LaunchKind = 'worker') {
@@ -98,12 +97,14 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
         [pscustomobject]@{task=$taskReceipt;process=$owned.Identity;sessionPath=$SessionPath;sessionSha256=(Get-FileHash -LiteralPath $SessionPath -Algorithm SHA256).Hash}
     } finally { $process.Dispose() }
 }
-function Expected-TimerStartup([string]$ControlRoot) {
-    $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
-    $text = "`$ErrorActionPreference='Stop'`n"
-    foreach ($file in $assembly, $hostExe) { $text += 'if((Get-FileHash -LiteralPath ' + (Quote-Literal $file) + ' -Algorithm SHA256).Hash -cne ' + (Quote-Literal (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) + "){throw 'The timer helper changed; review its startup registration again.'}`n" }
-    $text += '& ' + (Quote-Literal $hostExe) + " '--timer-autostart' " + (Quote-Literal $ControlRoot) + "`nexit `$LASTEXITCODE`n"
-    ,([Text.Encoding]::UTF8.GetBytes($text))
+function Test-ShippedTimerAction([string]$Arguments, [string]$ControlRoot) {
+    $values = '--headless', (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'), '-WindowStyle', 'Hidden', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1')
+    $prefix = (@($values | ForEach-Object { if ($_.Contains(' ')) { '"' + $_ + '"' } else { $_ } }) -join ' ') + ' '
+    if (-not $Arguments.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or $Arguments.Substring($prefix.Length) -cnotmatch '\A(?:[0-9A-F]{2})+\z') { return $false }
+    $hex = $Arguments.Substring($prefix.Length)
+    $bytes = [byte[]]::new($hex.Length / 2)
+    for ($index = 0; $index -lt $bytes.Length; $index++) { $bytes[$index] = [Convert]::ToByte($hex.Substring(2 * $index, 2), 16) }
+    [Text.Encoding]::UTF8.GetString($bytes) -ieq $ControlRoot -and -not (Test-Path -LiteralPath (Join-Path $ControlRoot 'startup.ps1'))
 }
 function Timer-StartupEvidence([string]$ControlRoot, $Task) {
     $scriptPath = Join-Path $ControlRoot 'startup.ps1'; $receiptPath = Join-Path $ControlRoot 'startup.json'
@@ -428,10 +429,7 @@ try {
         $timerTask = Timer-Task
         $timerOutput = Timer-Ownership $timerTask $controlRoot $stateFile ([DateTime]::MinValue)
         Check ($null -ne $timerOutput.process) 'the timer worker runs from the installed helper' ('pid=' + $timerOutput.process.pid + ' image=' + $timerOutput.process.imagePath + ' session=' + $timerOutput.sessionPath + ' sha256=' + $timerOutput.sessionSha256)
-        $scriptBytes = [IO.File]::ReadAllBytes((Join-Path $controlRoot 'startup.ps1'))
-        $expectedBytes = Expected-TimerStartup $controlRoot
-        $bytesMatch = [Convert]::ToBase64String($scriptBytes) -ceq [Convert]::ToBase64String($expectedBytes)
-        Check $bytesMatch 'the sign-in startup script bytes match the current installed helper' ('bytes=' + $scriptBytes.Length + ' sha256=' + (Get-FileHash -LiteralPath (Join-Path $controlRoot 'startup.ps1')).Hash)
+        Check (Test-ShippedTimerAction ([string]$timerTask.Actions[0].Arguments) $controlRoot) 'turning the setting on replaces the earlier task with the installed startup script and removes its generated script' ([string]$timerTask.Actions[0].Arguments)
         [ordered]@{ before=$startupBefore; after=(Timer-StartupEvidence $controlRoot $timerTask); task=$timerOutput.task; process=$timerOutput.process; hostDllSha256=(Get-FileHash -LiteralPath (Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll')).Hash; hostExeSha256=(Get-FileHash -LiteralPath $hostExe).Hash } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-applied.json') -Encoding UTF8
         Shot 'timer-on'
         $script:PersistentOutputTasks = @($timerOutput.task)
@@ -498,16 +496,14 @@ try {
         $refreshLines = @([IO.File]::ReadAllLines($setupLog) | Where-Object { $_ -match ('Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$') })
         Check ($refreshLines.Count -ge 1) 'the upgrade setup log confirms that the sign-in timer script was refreshed' ($setupLog + ' :: ' + ($refreshLines -join ' | '))
         if (-not $refreshLines.Count) { throw 'No timer refresh was confirmed by setup; refusing to start it.' }
-        $startupPath = Join-Path $timerControl 'startup.ps1'
-        $startupBytes = [IO.File]::ReadAllBytes($startupPath)
-        $expectedBytes = Expected-TimerStartup $timerControl
+        $startupPath = Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
         $startupHash = (Get-FileHash -LiteralPath $startupPath).Hash
-        $bytesMatch = [Convert]::ToBase64String($startupBytes) -ceq [Convert]::ToBase64String($expectedBytes)
-        Check ($bytesMatch -and $startupHash -cne $state.timerScriptHash) 'the upgraded sign-in timer script equals the installed helper script byte for byte and differs from the old script' ('before=' + $state.timerScriptHash + ' after=' + $startupHash + ' bytes=' + $startupBytes.Length)
-        if (-not $bytesMatch -or $startupHash -ceq $state.timerScriptHash) { throw 'The upgraded startup bytes do not match this install; refusing to start the task.' }
         $startupReceipt = Get-Content -LiteralPath (Join-Path $timerControl 'startup.json') -Raw | ConvertFrom-Json
-        Check ($startupReceipt.scriptHash -ceq $startupHash) 'the refreshed sign-in timer script SHA256 matches its created ownership receipt' ('script=' + $startupHash + ' receipt=' + $startupReceipt.scriptHash)
-        [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
+        $pinned = @($startupReceipt.verify | ForEach-Object { $_.location + '|' + $_.hash }) -join ','
+        $installed = @((Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'), $hostExe | ForEach-Object { $_ + '|' + (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join ','
+        Check ($pinned -ieq $installed -and $startupReceipt.scriptHash -ceq $startupHash) 'the upgrade replaces the earlier generated script with the installed startup script, and the receipt pins the installed helper files' ('pinned=' + $pinned + ' installed=' + $installed)
+        if ($pinned -ine $installed) { throw 'The upgraded startup receipt does not pin this install; refusing to start the task.' }
+        [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;pinned=$pinned;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
         if (Test-Path -LiteralPath $timerSession) {
             $priorTimerState = Get-Content -LiteralPath $timerSession -Raw | ConvertFrom-Json

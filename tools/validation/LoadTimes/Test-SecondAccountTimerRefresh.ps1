@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$NewInstallerSha256,
     [string]$Source,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
-    [Parameter(Mandatory)][string]$ExpectedMachine
+    [Parameter(Mandatory)][string]$ExpectedMachine,
+    [switch]$UninstallBeforeSecondUser
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -319,6 +320,7 @@ public static class SecondAccountNative {
     function Timer-Evidence([string]$Name) {
         $scriptPath = Join-Path $script:ControlRoot 'startup.ps1'
         $receiptPath = Join-Path $script:ControlRoot 'startup.json'
+        $scriptExists = Test-Path -LiteralPath $scriptPath -PathType Leaf
         $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
         $task = Get-OwnedTaskReceipt $script:TimerTaskName '\'
         $service = New-Object -ComObject Schedule.Service
@@ -339,22 +341,24 @@ public static class SecondAccountNative {
                 runLevel = [int]$principal.RunLevel; triggerType = [int]$trigger.Type; triggers = [int]$triggers.Count
                 actions = [int]$actions.Count; actionType = [int]$action.Type; execute = [string]$action.Path
                 arguments = [string]$action.Arguments; workingDirectory = [string]$action.WorkingDirectory
-                scriptSha256 = (Get-FileHash -LiteralPath $scriptPath).Hash; scriptBytes = (Get-Item -LiteralPath $scriptPath).Length
+                scriptSha256 = $(if ($scriptExists) { (Get-FileHash -LiteralPath $scriptPath).Hash }); scriptBytes = $(if ($scriptExists) { (Get-Item -LiteralPath $scriptPath).Length })
                 receiptSha256 = (Get-FileHash -LiteralPath $receiptPath).Hash; receipt = $receipt
-                expectedSha256 = (Hash-Bytes (Expected-TimerStartup $script:ControlRoot))
+                shipped = (Test-ShippedTimerAction ([string]$action.Arguments) $script:ControlRoot)
             }
             Save-Json ($Name + '-timer.json') $evidence
-            Copy-Item -LiteralPath $scriptPath -Destination (Join-Path $OutDir ($Name + '-startup.ps1'))
+            if ($scriptExists) { Copy-Item -LiteralPath $scriptPath -Destination (Join-Path $OutDir ($Name + '-startup.ps1')) }
             Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $OutDir ($Name + '-startup.json'))
             $script:TaskReceipts.Add($task)
             $expectedArguments = '--headless "' + $powershell + '" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $scriptPath + '"'
+            $shippedScript = Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
+            $scriptMatches = if ($evidence.shipped) { $receipt.script -ieq $shippedScript -and $receipt.scriptHash -ieq (Get-FileHash -LiteralPath $shippedScript).Hash } else { $receipt.scriptHash -ieq $evidence.scriptSha256 }
             Require ($receipt.owner.userSid -ceq $script:AccountSid -and $receipt.owner.machine -ieq $env:COMPUTERNAME -and
                 $receipt.taskName -ceq $script:TimerTaskName -and $receipt.phase -ceq 'created' -and
-                $receipt.scriptHash -ieq $evidence.scriptSha256 -and $receipt.definitionHash -ieq $fingerprint) ($Name + ' has a created B receipt matching script and native task') ($Name + '-timer.json')
+                $scriptMatches -and $receipt.definitionHash -ieq $fingerprint) ($Name + ' has a created B receipt matching script and native task') ($Name + '-timer.json')
             Require ($evidence.principalSid -ceq $script:AccountSid -and $evidence.triggerSid -ceq $script:AccountSid -and
                 $evidence.logonType -eq 3 -and $evidence.runLevel -eq 0 -and $evidence.triggerType -eq 9 -and $evidence.triggers -eq 1 -and
                 $evidence.actions -eq 1 -and $evidence.actionType -eq 0 -and $evidence.execute -ieq (Join-Path $system 'conhost.exe') -and
-                $evidence.arguments -ceq $expectedArguments -and -not $evidence.workingDirectory -and $nativeTask.Enabled) ($Name + ' has the exact B interactive sign-in task and startup action') ($Name + '-timer.json')
+                ($evidence.arguments -ceq $expectedArguments -or $evidence.shipped) -and -not $evidence.workingDirectory -and $nativeTask.Enabled) ($Name + ' has the exact B interactive sign-in task and startup action') ($Name + '-timer.json')
             $evidence
         } finally {
             foreach ($com in $action, $trigger, $actions, $triggers, $principal, $definition, $nativeTask, $folder, $service) {
@@ -602,11 +606,11 @@ public static class SecondAccountNative {
 
     Save-Result
     $migrationSource = Join-Path $PSScriptRoot 'Test-UpgradeMigration.ps1'
-    foreach ($name in 'Quote-Literal', 'Expected-TimerStartup') {
-        $helperSource = if ($name -ceq 'Quote-Literal') { Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1' } else { $migrationSource }
+    foreach ($name in @('Test-ShippedTimerAction')) {
+        $helperSource = $migrationSource
         $tokens = $null; $parseErrors = $null
         $helperAst = [Management.Automation.Language.Parser]::ParseFile($helperSource, [ref]$tokens, [ref]$parseErrors)
-        Require ($parseErrors.Count -eq 0) 'the migration expected-bytes helper source parses' $helperSource
+        Require ($parseErrors.Count -eq 0) 'the migration startup-action helper source parses' $helperSource
         $definition = @($helperAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | Where-Object Name -ceq $name)
         Require ($definition.Count -eq 1) ('the exact migration ' + $name + ' helper is available')
         . ([scriptblock]::Create($definition[0].Extent.Text))
@@ -688,7 +692,7 @@ public static class SecondAccountNative {
     $script:CurrentStage = 'reproduce-C956'
     Run-Runner 'upgrade' 'current-upgrade' @{NewInstaller=$CurrentInstaller} | Out-Null
     $currentBefore = Timer-Evidence 'current-before-app'
-    Require ($currentBefore.scriptSha256 -ceq $old.scriptSha256 -and $currentBefore.scriptSha256 -cne $currentBefore.expectedSha256) 'C956 main-account upgrade leaves B script old and stale' ('old=' + $old.scriptSha256 + ' expected=' + $currentBefore.expectedSha256)
+    Require ($currentBefore.scriptSha256 -ceq $old.scriptSha256 -and -not $currentBefore.shipped) 'C956 main-account upgrade leaves B script old and stale' ('old=' + $old.scriptSha256 + ' arguments=' + $currentBefore.arguments)
     Launch-App 'current-B-app' | Out-Null
     $currentAfter = Timer-Evidence 'current-after-app'
     Require ($currentAfter.scriptSha256 -ceq $old.scriptSha256) 'RC-F2 reproduced: C956 B app leaves the old script after dashboard plus 60 seconds' $currentAfter.scriptSha256
@@ -697,33 +701,34 @@ public static class SecondAccountNative {
     Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller} | Out-Null
     $fixedBefore = Timer-Evidence 'fixed-before-app'
     Require ($fixedBefore.scriptSha256 -ceq $old.scriptSha256) 'fixed main-account upgrade still leaves B script old before B app' $fixedBefore.scriptSha256
-    $refreshLog = @(Launch-App 'fixed-B-app-first')
-    $fixedAfter = Timer-Evidence 'fixed-after-first-app'
-    Require (@($refreshLog | Where-Object { $_ -match ('\[timer\] Sign-in start: refreshed: timer startup ' + [regex]::Escape($script:TimerTaskName) + '$') }).Count -ge 1) 'B app.log confirms its exact sign-in startup refresh' 'fixed-B-app-first-new-log-lines.json'
-    Require ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:ControlRoot 'startup.ps1'))) -ceq
-        [Convert]::ToBase64String((Expected-TimerStartup $script:ControlRoot))) 'fixed B startup script equals expected installed bytes' $fixedAfter.scriptSha256
-    $secondLog = @(Launch-App 'fixed-B-app-second')
-    $second = Timer-Evidence 'fixed-after-second-app'
-    Require (@($secondLog | Where-Object { $_ -match '\[timer\] Sign-in start: timer startup is current$' }).Count -ge 1) 'second B app launch confirms timer startup is current' 'fixed-B-app-second-new-log-lines.json'
-    Require ($second.definitionHash -ceq $fixedAfter.definitionHash -and $second.receiptSha256 -ceq $fixedAfter.receiptSha256 -and
-        $second.task.xml -ceq $fixedAfter.task.xml -and $second.task.sddl -ceq $fixedAfter.task.sddl -and
-        $second.scriptSha256 -ceq $fixedAfter.scriptSha256) 'second B app launch preserves exact task fingerprint, receipt and script'
+    if (-not $UninstallBeforeSecondUser) {
+        $refreshLog = @(Launch-App 'fixed-B-app-first')
+        $fixedAfter = Timer-Evidence 'fixed-after-first-app'
+        Require (@($refreshLog | Where-Object { $_ -match ('\[timer\] Sign-in start: refreshed: timer startup ' + [regex]::Escape($script:TimerTaskName) + '$') }).Count -ge 1) 'B app.log confirms its exact sign-in startup refresh' 'fixed-B-app-first-new-log-lines.json'
+        Require ($fixedAfter.shipped -and -not $fixedAfter.scriptSha256) 'fixed B task runs the installed startup script and its generated script is gone' $fixedAfter.arguments
+        $secondLog = @(Launch-App 'fixed-B-app-second')
+        $second = Timer-Evidence 'fixed-after-second-app'
+        Require (@($secondLog | Where-Object { $_ -match '\[timer\] Sign-in start: timer startup is current$' }).Count -ge 1) 'second B app launch confirms timer startup is current' 'fixed-B-app-second-new-log-lines.json'
+        Require ($second.definitionHash -ceq $fixedAfter.definitionHash -and $second.receiptSha256 -ceq $fixedAfter.receiptSha256 -and
+            $second.task.xml -ceq $fixedAfter.task.xml -and $second.task.sddl -ceq $fixedAfter.task.sddl -and
+            $second.scriptSha256 -ceq $fixedAfter.scriptSha256) 'second B app launch preserves exact task fingerprint, receipt and script'
 
-    $script:CurrentStage = 'B-autostart'
-    $autostartTime = [DateTime]::UtcNow
-    $startup = Start-Secondary 'B-startup-script' $powershell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:ControlRoot 'startup.ps1')) -Logon
-    $startupElevated = [SecondAccountNative]::IsElevated($startup.handle)
-    Require ($startupElevated -eq $script:ExpectedStartupElevated) 'B startup script elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $startupElevated)
-    $worker = WaitFor { Capture-TimerWorker 'fixed-autostart' $autostartTime 'autostart' } 60 'the installed B detached timer helper to acquire the timer'
-    $workerRow = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $worker.Identity.pid)
-    $helperElevated = [SecondAccountNative]::IsElevated($worker.handle)
-    Require ($helperElevated -eq $script:ExpectedStartupElevated) 'B detached helper elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $helperElevated + ' parent=' + $workerRow.ParentProcessId)
-    Require ($startup.process.WaitForExit(20000) -and [SecondAccountNative]::Exit($startup.handle) -eq 0 -and -not $worker.process.HasExited) 'B startup script exits successfully while the exact installed timer helper stays acquired'
-    Check $true 'B startup hash checks pass and start the exact installed detached timer helper' ($worker.Identity | ConvertTo-Json -Compress)
-    Stop-Receipt $worker
-    Require ($worker.process.WaitForExit(5000)) 'only the exact owned B autostart helper was stopped'
-    if (-not $startup.process.WaitForExit(10000)) { Stop-Receipt $startup }
-    Save-Json 'B-startup-script-exit.json' ([ordered]@{identity=$startup.Identity;exit=[SecondAccountNative]::Exit($startup.handle);helper=$worker.Identity})
+        $script:CurrentStage = 'B-autostart'
+        $autostartTime = [DateTime]::UtcNow
+        $startup = Start-Secondary 'B-startup-script' $powershell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'), $fixedAfter.arguments.Substring($fixedAfter.arguments.LastIndexOf(' ') + 1)) -Logon
+        $startupElevated = [SecondAccountNative]::IsElevated($startup.handle)
+        Require ($startupElevated -eq $script:ExpectedStartupElevated) 'B startup script elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $startupElevated)
+        $worker = WaitFor { Capture-TimerWorker 'fixed-autostart' $autostartTime 'autostart' } 60 'the installed B detached timer helper to acquire the timer'
+        $workerRow = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $worker.Identity.pid)
+        $helperElevated = [SecondAccountNative]::IsElevated($worker.handle)
+        Require ($helperElevated -eq $script:ExpectedStartupElevated) 'B detached helper elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $helperElevated + ' parent=' + $workerRow.ParentProcessId)
+        Require ($startup.process.WaitForExit(20000) -and [SecondAccountNative]::Exit($startup.handle) -eq 0 -and -not $worker.process.HasExited) 'B startup script exits successfully while the exact installed timer helper stays acquired'
+        Check $true 'B startup hash checks pass and start the exact installed detached timer helper' ($worker.Identity | ConvertTo-Json -Compress)
+        Stop-Receipt $worker
+        Require ($worker.process.WaitForExit(5000)) 'only the exact owned B autostart helper was stopped'
+        if (-not $startup.process.WaitForExit(10000)) { Stop-Receipt $startup }
+        Save-Json 'B-startup-script-exit.json' ([ordered]@{identity=$startup.Identity;exit=[SecondAccountNative]::Exit($startup.handle);helper=$worker.Identity})
+    }
 
     $script:CurrentStage = 'uninstall'
     $uninstallEvidence = Run-Runner 'uninstall' 'uninstall'

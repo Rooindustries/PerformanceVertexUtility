@@ -109,6 +109,11 @@ function Copy-ReleaseScripts([string]$RepoRoot, [string]$Stage) {
         if (-not (Test-Path -LiteralPath (Get-ReleaseToolPath $file) -PathType Leaf)) { throw "shipped-scripts.txt lists $name, which is not in backend\scripts." }
         Copy-Item -LiteralPath (Get-ReleaseToolPath $file) -Destination (Get-ReleaseToolPath (Join-Path $target $name))
     }
+    $common = Get-ReleaseToolPath (Join-Path $target 'BrandCompatibility.Common.ps1')
+    $text = [IO.File]::ReadAllText($common)
+    $stamped = $text.Replace('$script:RooIndustriesRelease = $false', '$script:RooIndustriesRelease = $true')
+    if ($stamped -ceq $text) { throw 'BrandCompatibility.Common.ps1 has no release-mode line to stamp.' }
+    [IO.File]::WriteAllText($common, $stamped, [Text.UTF8Encoding]::new($false))
 }
 
 function Copy-ReleaseData([string]$RepoRoot, [string]$Stage) {
