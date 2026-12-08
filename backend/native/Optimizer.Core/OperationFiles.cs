@@ -247,7 +247,7 @@ public static class OperationFiles
         {
             try
             {
-                if (published || finished && !File.Exists(target)) return;
+                if (published || finished && Missing(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }
@@ -257,6 +257,12 @@ public static class OperationFiles
         private void Owned()
         {
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
+        }
+
+        private static bool Missing(string path)
+        {
+            using var file = CreateFile(path, ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
+            return file.IsInvalid && Marshal.GetLastWin32Error() is 2 or 3;
         }
 
         private bool Ours()

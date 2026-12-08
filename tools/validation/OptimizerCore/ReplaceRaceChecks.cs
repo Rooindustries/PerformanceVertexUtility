@@ -24,6 +24,20 @@ static class ReplaceRaceChecks
         }
         bool Kept() => OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 1 && !Directory.GetFiles(root, "*.tmp").Any();
         const string Denied = "UnauthorizedAccessException 0x80070005";
+        var hidden = false;
+        void Hide(bool on)
+        {
+            hidden = on;
+            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+            var list = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+            var read = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.ReadAttributes, System.Security.AccessControl.AccessControlType.Deny);
+            var (folder, file) = (new DirectoryInfo(root), new FileInfo(path));
+            var (folderAcl, fileAcl) = (folder.GetAccessControl(), file.GetAccessControl());
+            if (on) { folderAcl.AddAccessRule(list); fileAcl.AddAccessRule(read); }
+            else { folderAcl.RemoveAccessRule(list); fileAcl.RemoveAccessRule(read); }
+            file.SetAccessControl(fileAcl);
+            folder.SetAccessControl(folderAcl);
+        }
         try
         {
             Directory.CreateDirectory(root);
@@ -38,6 +52,15 @@ static class ReplaceRaceChecks
             check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(),
                 "A replace that another process blocks past the wait fails with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
             Reset();
+            using (Map(path, 5000))
+            {
+                Hide(true);
+                outcome = Replace();
+                Hide(false);
+            }
+            check(outcome.StartsWith(Denied) && Kept(),
+                "A replace blocked past the wait while the file it replaces can't be seen fails with access denied, keeps the previous file whole and removes its temporary file: " + outcome);
+            Reset();
             File.SetAttributes(path, FileAttributes.ReadOnly);
             clock.Restart();
             outcome = Replace();
@@ -47,6 +70,7 @@ static class ReplaceRaceChecks
         }
         finally
         {
+            if (hidden) Hide(false);
             if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
             Directory.Delete(root, true);
         }
