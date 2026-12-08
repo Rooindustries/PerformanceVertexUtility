@@ -277,7 +277,7 @@ public static class OperationFiles
         for (var attempt = 0; ; attempt++)
         {
             try { move(); return; }
-            catch (UnauthorizedAccessException) when (attempt < 40) { Thread.Sleep(25); }
+            catch (Exception error) when (error.HResult == unchecked((int)0x80070005) && attempt < 40) { Thread.Sleep(25); }
         }
     }
 

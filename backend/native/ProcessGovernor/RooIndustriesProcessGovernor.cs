@@ -2147,9 +2147,9 @@ public sealed class RooIndustriesProcessGovernor
                 move();
                 return;
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception error)
             {
-                if (attempt >= 40) throw;
+                if (error.HResult != unchecked((int)0x80070005) || attempt >= 40) throw;
             }
             Thread.Sleep(25);
         }

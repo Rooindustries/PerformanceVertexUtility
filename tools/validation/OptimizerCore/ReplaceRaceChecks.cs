@@ -10,6 +10,30 @@ static class ReplaceRaceChecks
         Race(check, "ReadAllText", path => OperationFiles.ReadAllText(path));
         Race(check, "ReadAllBytes", path => OperationFiles.ReadAllBytes(path));
         Mapped(check);
+        FolderMove(check);
+    }
+
+    private static void FolderMove(Action<bool, string> check)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "roo-industries-denied-move-" + Guid.NewGuid().ToString("N"));
+        var (staging, folder) = (Path.Combine(root, "staging"), Path.Combine(root, "tool"));
+        string Move(Action move)
+        {
+            try { move(); return "moved"; }
+            catch (Exception error) { return error.GetType().Name + " 0x" + error.HResult.ToString("X8") + ": " + error.Message; }
+        }
+        try
+        {
+            Directory.CreateDirectory(staging);
+            using var open = new FileStream(Path.Combine(staging, ".complete"), FileMode.Create, FileAccess.Write, FileShare.Read);
+            var denied = Move(() => Directory.Move(staging, folder));
+            var closed = Task.Delay(300).ContinueWith(_ => open.Dispose());
+            var outcome = Move(() => OperationFiles.WhileDenied(() => Directory.Move(staging, folder)));
+            closed.Wait();
+            check(denied.Contains(" 0x80070005") && outcome == "moved" && File.Exists(Path.Combine(folder, ".complete")),
+                "A folder publish that Windows denies while a file inside it is open waits and lands once the file closes: " + denied + ", then " + outcome);
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     private static void Mapped(Action<bool, string> check)
