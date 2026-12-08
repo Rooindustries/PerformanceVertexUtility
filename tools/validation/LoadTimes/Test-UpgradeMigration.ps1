@@ -104,6 +104,7 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
         [pscustomobject]@{task=$taskReceipt;process=$owned.Identity;sessionPath=$SessionPath;sessionSha256=(Get-FileHash -LiteralPath $SessionPath -Algorithm SHA256).Hash}
     } finally { $process.Dispose() }
 }
+function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue; if (-not $process) { return $false }; try { $owned = New-OwnedProcess $process; $null -ne $owned -and $owned.Identity.creationTimeFileTimeUtc -ceq [string]$Identity.creationTimeFileTimeUtc } finally { $process.Dispose() } }
 function Test-ShippedTimerAction([string]$Arguments, [string]$ControlRoot) {
     $values = '--headless', (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'), '-WindowStyle', 'Hidden', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1')
     $prefix = (@($values | ForEach-Object { if ($_.Contains(' ')) { '"' + $_ + '"' } else { $_ } }) -join ' ') + ' '
@@ -436,9 +437,13 @@ try {
         $oldWorkers = @(Any-Policy-Workers | Where-Object {$_.CommandLine.IndexOf($oldRequest,[StringComparison]::OrdinalIgnoreCase) -ge 0} | ForEach-Object { [ordered]@{ pid = $_.ProcessId; created = $_.CreationDate.ToUniversalTime().ToString('o'); name = $_.Name } })
         $oldTasks = @(Policy-Tasks | ForEach-Object { $_.TaskName })
         Check ($oldWorkers.Count -ge 1 -and $oldTasks.Count -ge 1) 'the earlier version has a governor task and a running governor worker to replace' ('workers=' + $oldWorkers.Count + ' tasks=' + $oldTasks.Count)
+        Stop-OwnedProcessIdentity $timerOutput.process
+        $timerGone = -not (Timer-WorkerLive $timerOutput.process)
+        $timerKept = @(Get-ScheduledTask -TaskName $timerTask.TaskName -TaskPath '\' -ErrorAction SilentlyContinue).Count -eq 1
+        Check ($timerGone -and $timerKept) 'the exact earlier timer worker has ended, as after a crash, and the earlier sign-in task is still registered' ('pid=' + $timerOutput.process.pid + ' creation=' + $timerOutput.process.creationTimeFileTimeUtc + ' gone=' + $timerGone + ' task=' + $timerTask.TaskName + ' registered=' + $timerKept)
         $script:PersistentOutputTasks = @(Policy-Tasks | ForEach-Object { Get-OwnedTaskReceipt $_.TaskName $_.TaskPath }) + @($timerOutput.task)
-        $script:PersistentOutputProcesses = @(Any-Policy-Workers | Where-Object { $_.CommandLine.IndexOf($oldRequest,[StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { (New-OwnedProcess (Get-Process -Id $_.ProcessId)).Identity }) + @($timerOutput.process)
-        [ordered]@{ registryBefore = $registryBefore; registryApplied = $registryApplied; probeId = $probe.Id; probeStart = $probe.StartTime.ToUniversalTime().ToString('o'); probeIdentity = $MigrationProbeIdentity; probeFileIdentity = $MigrationFileIdentity; oldWorkers = $oldWorkers; oldTasks = $oldTasks; timerTask = $(if ($timerTask) { $timerTask.TaskName } else { '' }); timerScriptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.ps1')).Hash; timerReceiptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash } | ConvertTo-Json -Depth 5 | ForEach-Object { $bytes = [Text.Encoding]::UTF8.GetBytes($_); $file = [IO.File]::Open($StatePath, 'CreateNew', 'Write', 'Read'); try { $file.Write($bytes, 0, $bytes.Length) } finally { $file.Dispose() } }
+        $script:PersistentOutputProcesses = @(Any-Policy-Workers | Where-Object { $_.CommandLine.IndexOf($oldRequest,[StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { (New-OwnedProcess (Get-Process -Id $_.ProcessId)).Identity })
+        [ordered]@{ registryBefore = $registryBefore; registryApplied = $registryApplied; probeId = $probe.Id; probeStart = $probe.StartTime.ToUniversalTime().ToString('o'); probeIdentity = $MigrationProbeIdentity; probeFileIdentity = $MigrationFileIdentity; oldWorkers = $oldWorkers; oldTasks = $oldTasks; timerTask = $(if ($timerTask) { $timerTask.TaskName } else { '' }); timerWorker = $timerOutput.process; timerScriptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.ps1')).Hash; timerReceiptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash } | ConvertTo-Json -Depth 5 | ForEach-Object { $bytes = [Text.Encoding]::UTF8.GetBytes($_); $file = [IO.File]::Open($StatePath, 'CreateNew', 'Write', 'Read'); try { $file.Write($bytes, 0, $bytes.Length) } finally { $file.Dispose() } }
     } elseif ($Phase -eq 'undo-blocker') {
         Open-App
         Restore-Profile $BlockerProfile 'Logitech' 'Transparency|timer|Hypervisor|SEHOP|IPv6|Firewall|Defender'
@@ -471,7 +476,7 @@ try {
         $script:PersistentOutputProcesses = @($timerOutput.process)
     } else {
         $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
-        if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z') { throw 'The earlier timer script/receipt hashes are missing; retained.' }
+        if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z' -or [string]$state.timerWorker.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$') { throw 'The earlier timer script/receipt hashes or worker identity are missing; retained.' }
         Copy-Item -LiteralPath $StatePath -Destination (Join-Path $OutDir 'migration-state.json') -Force
         $ownership = Read-MigrationProbeOwnership $state
         $script:MigrationFile = Open-OwnedProbe $ownership.probeFileIdentity
@@ -540,14 +545,9 @@ try {
         if ($pinned -ine $installed) { throw 'The upgraded startup receipt does not pin this install; refusing to start the task.' }
         [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;pinned=$pinned;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
-        if (Test-Path -LiteralPath $timerSession) {
-            $priorTimerState = Get-Content -LiteralPath $timerSession -Raw | ConvertFrom-Json
-            if ($priorTimerState.acquired -and -not $priorTimerState.released -and (Get-Process -Id $priorTimerState.processId -ErrorAction SilentlyContinue)) {
-                $priorTimer = Timer-Ownership $timerTasks[0] $timerControl $timerSession ([DateTime]::MinValue)
-                Stop-OwnedProcessIdentity $priorTimer.process
-                Check $true 'the existing exact owned timer worker was stopped before the sign-in task test' ('pid=' + $priorTimer.process.pid + ' creation=' + $priorTimer.process.creationTimeFileTimeUtc)
-            }
-        }
+        $earlierAlive = Timer-WorkerLive $state.timerWorker
+        Check (-not $earlierAlive) 'the earlier timer worker that before ended is still gone after the upgrade' ('pid=' + $state.timerWorker.pid + ' creation=' + $state.timerWorker.creationTimeFileTimeUtc)
+        if ($earlierAlive) { throw 'The earlier timer worker is running again; refusing to start the sign-in task.' }
         Assert-OwnedTaskUnchanged $timerTaskReceipt
         $taskStarted = [DateTime]::UtcNow
         Start-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path

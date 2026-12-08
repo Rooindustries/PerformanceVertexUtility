@@ -21,7 +21,7 @@ $FailureModes = @(
     'Account creation or Administrators membership fails: record FAIL, retain the created SID and remove only that account.',
     'LOGON_WITH_PROFILE fails or loads the wrong profile: record FAIL before any timer request and retain the native error and token identity.',
     'The secondary token is filtered or desktop/UIA access fails: record FAIL; never substitute the main account or claim the dashboard loaded.',
-    'With EnableLUA=1, the earlier-release host batch logon is refused, or its token lacks enabled Administrators, elevation type 1 or the Administrators default owner: record FAIL naming the values; never use another token.',
+    'With EnableLUA=1, the batch logon for B is refused, or an elevated B launch with that token lacks enabled Administrators, elevation type 1 or the Administrators default owner: record FAIL naming the values; never use another token.',
     'The earlier release refuses the timer preview/apply: retain request, response, exit and owned identities; stop the scenario and clean the secondary account.',
     'An interactive-token task cannot run without a signed-in secondary account: retain LogonType and trigger SID; use the specified credentialed startup script launch.',
     'An installer has the wrong hash, installs a version out of earlier < current < fixed order, fails, or its main-account upgrade rewrites the secondary script: retain stage-specific runner evidence and fail the exact script assertion.',
@@ -171,7 +171,7 @@ public static class SecondAccountNative {
   try { Launch launch; var info=Info(); Check(CreateProcessWithTokenW(token,1,exe,new StringBuilder(command),0x08000424,env,cwd,ref info,out launch)); return launch; }
   finally { DestroyEnvironmentBlock(env); }
  }
- public static Launch Batch(string user,SecureString password,string exe,string command,string cwd) {
+ public static IntPtr BatchToken(string user,SecureString password) {
   IntPtr secret=Marshal.SecureStringToGlobalAllocUnicode(password),token;
   try {
    if(!LogonUserW(user,".",secret,4,0,out token)) {
@@ -191,8 +191,8 @@ public static class SecondAccountNative {
      throw new Win32Exception(error,"SetTokenInformation(TokenOwner, Administrators S-1-5-32-544) on the batch token failed with Win32 "+error+".");
     }
    } finally { Marshal.FreeHGlobal(owner); }
-   return Elevated(token,exe,command,cwd);
-  } finally { CloseHandle(token); }
+   IntPtr result=token; token=IntPtr.Zero; return result;
+  } finally { if(token!=IntPtr.Zero) CloseHandle(token); }
  }
  public static Dictionary<string,object> TokenFacts(IntPtr process) {
   IntPtr token;
@@ -228,18 +228,6 @@ public static class SecondAccountNative {
   IntPtr value=Marshal.AllocHGlobal(4);
   try { int returned; Check(GetTokenInformation(token,kind,value,4,out returned)); return Marshal.ReadInt32(value); }
   finally { Marshal.FreeHGlobal(value); }
- }
- public static IntPtr FullToken(IntPtr process,string sid) {
-  IntPtr token; Check(OpenProcessToken(process,0xB,out token));
-  try {
-   if(TokenInt(token,20)==0) {
-    IntPtr value=Marshal.AllocHGlobal(IntPtr.Size);
-    try { int returned; Check(GetTokenInformation(token,19,value,IntPtr.Size,out returned)); IntPtr linked=Marshal.ReadIntPtr(value); CloseHandle(token); token=linked; }
-    finally { Marshal.FreeHGlobal(value); }
-   }
-   using(var identity=new WindowsIdentity(token)) { if(identity.User.Value!=sid || TokenInt(token,20)!=1) throw new InvalidOperationException("The secondary token is not its own elevated administrator token."); }
-   IntPtr result=token; token=IntPtr.Zero; return result;
-  } finally { if(token!=IntPtr.Zero) CloseHandle(token); }
  }
  public static string ProcessSid(IntPtr process) {
   IntPtr token; Check(OpenProcessToken(process,8,out token));
@@ -284,15 +272,13 @@ public static class SecondAccountNative {
  }
 }
 '@
-    function Start-Secondary([string]$Name, [string]$File, [string[]]$ArgumentList, [switch]$Logon, [switch]$Batch) {
+    function Start-Secondary([string]$Name, [string]$File, [string[]]$ArgumentList, [switch]$Logon) {
         $command = ((@($File) + $ArgumentList | ForEach-Object { Command-Argument $_ }) -join ' ')
-        $credentialed = $Logon -or $script:EnableLUA -eq 0
-        $launch = if ($Batch) {
-            [SecondAccountNative]::Batch($accountName, $script:Password, $File, $command, (Split-Path $File -Parent))
-        } elseif ($credentialed) {
-            [SecondAccountNative]::Logon($accountName, $script:Password, $File, $command, (Split-Path $File -Parent))
-        } else {
+        $full = -not $Logon -and $script:EnableLUA -eq 1
+        $launch = if ($full) {
             [SecondAccountNative]::Elevated($script:FullToken, $File, $command, (Split-Path $File -Parent))
+        } else {
+            [SecondAccountNative]::Logon($accountName, $script:Password, $File, $command, (Split-Path $File -Parent))
         }
         $process = [Diagnostics.Process]::GetProcessById($launch.pid)
         [void]$process.Handle
@@ -309,10 +295,10 @@ public static class SecondAccountNative {
             identity = $receipt.Identity; commandLine = $command
             sid = [SecondAccountNative]::ProcessSid($launch.process)
             elevated = [SecondAccountNative]::IsElevated($launch.process); logonWithProfile = $true; token = $token
-            transport = $(if ($Batch) { 'CreateProcessWithTokenW: LogonUserW batch token' } elseif ($credentialed) { 'CreateProcessWithLogonW' } else { 'CreateProcessWithTokenW: secondary linked administrator token' })
+            transport = $(if ($full) { 'CreateProcessWithTokenW: LogonUserW batch token' } else { 'CreateProcessWithLogonW' })
         })
         Require ([SecondAccountNative]::ProcessSid($launch.process) -ceq $script:AccountSid) ($Name + ' runs as B') $script:AccountSid
-        if ($Batch) {
+        if ($full) {
             Require ($token['administratorsEnabled'] -and $token['elevationType'] -eq 1) ($Name + ' batch token holds enabled Administrators with elevation type 1; otherwise this route does not hold on this Windows build') ('administratorsEnabled=' + $token['administratorsEnabled'] + ' elevationType=' + $token['elevationType'])
             Require ($token['owner'] -ceq 'S-1-5-32-544') ($Name + ' batch token gives new files the Administrators owner an elevated app gives them') ('owner=' + $token['owner'])
         }
@@ -377,7 +363,7 @@ public static class SecondAccountNative {
             '$request = [IO.File]::ReadAllBytes(' + (Literal ($stem + '.request.json')) + '); try { $process.StandardInput.BaseStream.Write($request, 0, $request.Length); $process.StandardInput.Close() } catch [IO.IOException] { }' + [char]10 +
             '$out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); if (-not $process.WaitForExit(180000)) { Stop-OwnedProcess $owned; throw ''Old Host timed out'' }; $out.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.out')) + ' -Encoding UTF8; $err.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.err')) + ' -Encoding UTF8; $process.ExitCode | Set-Content -LiteralPath ' + (Literal ($stem + '.exit')) + '; exit $process.ExitCode'
         [IO.File]::WriteAllText(($stem + '.ps1'), $body, [Text.UTF8Encoding]::new($true))
-        $child = Start-Secondary ('old-' + $Action) $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ($stem + '.ps1')) -Batch:($script:EnableLUA -eq 1)
+        $child = Start-Secondary ('old-' + $Action) $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ($stem + '.ps1'))
         if (-not $child.process.WaitForExit(210000)) { Stop-Receipt $child; throw ('Old Host wrapper timed out: ' + $Action) }
         $code = if (Test-Path -LiteralPath ($stem + '.exit')) { [int](Get-Content -LiteralPath ($stem + '.exit') -Raw) } else { -1 }
         Require ($child.process.ExitCode -eq 0 -and $code -eq 0) ('earlier-release B ' + $Action + ' completed') ('wrapper=' + $child.process.ExitCode + ' host=' + $code + ' evidence=' + $stem)
@@ -739,7 +725,7 @@ public static class SecondAccountNative {
     }
     $holderCommand = '[Threading.Thread]::Sleep(7200000)'
     $holder = Start-Secondary 'B-profile-holder' $powershell @('-NoProfile', '-NonInteractive', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($holderCommand)))) -Logon
-    $script:FullToken = [SecondAccountNative]::FullToken($holder.handle, $script:AccountSid)
+    $script:FullToken = [SecondAccountNative]::BatchToken($accountName, $script:Password)
     $environment = [SecondAccountNative]::EnvironmentFor($script:FullToken)
     $profile = Get-CimInstance Win32_UserProfile -Filter ("SID='" + $script:AccountSid + "'")
     $script:ProfilePath = [string]$environment['USERPROFILE']
