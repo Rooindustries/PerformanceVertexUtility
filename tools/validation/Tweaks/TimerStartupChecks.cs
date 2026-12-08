@@ -73,6 +73,14 @@ static class TimerStartupChecks
             object instance = task.Run(null);
             Marshal.FinalReleaseComObject(instance);
         }
+        int Named()
+        {
+            object tasks = scheduler.GetFolder(@"\").GetTasks(1);
+            var named = 0;
+            try { for (var index = 1; index <= (int)((dynamic)tasks).Count; index++) { object item = ((dynamic)tasks).Item(index); try { if ((string)((dynamic)item).Name == TaskName) named++; } finally { Marshal.FinalReleaseComObject(item); } } }
+            finally { Marshal.FinalReleaseComObject(tasks); }
+            return named;
+        }
         try
         {
             ControlExecution.Apply(plan, store, _ => { });
@@ -175,16 +183,21 @@ static class TimerStartupChecks
             check(!interrupted.Value.GetBoolean() && interrupted.LostLease, "A registration interrupted after Task Scheduler committed reads as unfinished, not as on");
             store.Write(interrupted, ControlValues.From(true));
             var retried = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
-            object tasks = scheduler.GetFolder(@"\").GetTasks(1);
-            var named = 0;
-            try { for (var index = 1; index <= (int)((dynamic)tasks).Count; index++) { object item = ((dynamic)tasks).Item(index); try { if ((string)((dynamic)item).Name == TaskName) named++; } finally { Marshal.FinalReleaseComObject(item); } } }
-            finally { Marshal.FinalReleaseComObject(tasks); }
-            check(store.Read(startup).Value.GetBoolean() && named == 1 && retried is { Phase: "created", DefinitionHash.Length: 64 },
+            check(store.Read(startup).Value.GetBoolean() && Named() == 1 && retried is { Phase: "created", DefinitionHash.Length: 64 },
                 "Turning the setting on again after that interruption leaves one owned task with a complete receipt");
             Marshal.FinalReleaseComObject(registered); registered = null;
             EarlierRegistrations(control, receipt, shipped, store, startup, (object)scheduler, check);
             ControlExecution.Rollback(plan, 1, store);
             check(!store.Read(startup).Value.GetBoolean() && !store.Read(startup).LostLease, "Startup restoration removes the exact owned registration and receipt");
+            var scriptPath = Path.Combine(control, "startup.ps1");
+            File.WriteAllText(scriptPath, "earlier generated script");
+            OperationFiles.Write(receiptPath, retried with { Phase = "creating", DefinitionHash = "", Replaces = new(OperationOwner.Current(), TaskName, "created", retried.DefinitionHash, OperationFiles.HashFile(scriptPath)) });
+            var unfinished = store.Read(startup);
+            var off = new TweakProfile("timer-startup-off", "", [], [], [new ControlClaim("timer-startup", "off", unfinished, ControlValues.From(false))]);
+            ControlExecution.Apply(ControlPlanning.Plan(null, [off], off.Id, store.Read, out _), store, _ => { });
+            TimerStartupControl.Refresh(startup);
+            check(unfinished.LostLease && Named() == 0 && !File.Exists(receiptPath) && !File.Exists(scriptPath),
+                "Choosing off after an interrupted replacement ends the unfinished on, so opening the app again registers nothing");
         }
         catch (Exception error)
         {

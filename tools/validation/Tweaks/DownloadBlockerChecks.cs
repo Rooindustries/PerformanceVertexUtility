@@ -49,6 +49,12 @@ static class DownloadBlockerChecks
             check(store.Read(address).Value.GetBoolean(), "Checking recovery again after the folder was recreated succeeds");
             store.Write(recreated, ControlValues.From(false));
             check(!Directory.Exists(path) && !File.Exists(path + ".blocker.json"), "A later undo removes the recreated folder");
+            OperationFiles.Write(path + ".blocker.json", new DownloadBlockerReceipt(OperationOwner.Current(), path, "creating", true, null, null, 0));
+            var unfinished = store.Read(address);
+            var off = new TweakProfile("download-blocker-off", "", [], [], [new ControlClaim("download-blocker", "off", unfinished, ControlValues.From(false))]);
+            ControlExecution.Apply(ControlPlanning.Plan(null, [off], off.Id, store.Read, out _), store, _ => { });
+            var later = store.Read(address);
+            check(unfinished.LostLease && !File.Exists(path + ".blocker.json") && !later.Value.GetBoolean() && !later.LostLease, "Choosing off after an interrupted creation ends it instead of leaving its receipt behind");
         }
         finally
         {
