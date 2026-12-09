@@ -215,7 +215,7 @@ public static class OperationFiles
             finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
-            WhileDenied(() =>
+            WhileDenied(target, () =>
             {
                 published = Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix);
                 if (!published && !RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
@@ -228,7 +228,7 @@ public static class OperationFiles
             held = false;
             try
             {
-                WhileDenied(() =>
+                WhileDenied(target, () =>
                 {
                     Owned();
                     if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
@@ -272,13 +272,13 @@ public static class OperationFiles
         }
     }
 
-    public static void WhileDenied(Action move)
+    public static void WhileDenied(string target, Action move)
     {
         var deadline = Environment.TickCount64 + 5000;
         for (var wait = 25; ; wait = Math.Min(wait * 2, 250))
         {
             try { move(); return; }
-            catch (Exception error) when (error.HResult == unchecked((int)0x80070005) && Environment.TickCount64 < deadline)
+            catch (Exception error) when (error.HResult == unchecked((int)0x80070005) && Environment.TickCount64 < deadline && new FileInfo(target) is not { Exists: true, IsReadOnly: true })
             {
                 Thread.Sleep((int)Math.Clamp(deadline - Environment.TickCount64, 0, wait));
             }

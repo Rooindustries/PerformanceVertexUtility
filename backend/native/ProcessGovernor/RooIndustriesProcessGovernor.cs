@@ -2094,7 +2094,7 @@ public sealed class RooIndustriesProcessGovernor
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
             stream.Dispose();
-            WhileDenied(delegate
+            WhileDenied(path, delegate
             {
                 if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
                 if (File.Exists(path)) File.Replace(temporary, path, null);
@@ -2128,7 +2128,7 @@ public sealed class RooIndustriesProcessGovernor
         BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
         name.CopyTo(rename, 20);
         bool renamed = false;
-        WhileDenied(delegate
+        WhileDenied(path, delegate
         {
             renamed = SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length);
             if (!renamed && Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
@@ -2138,7 +2138,7 @@ public sealed class RooIndustriesProcessGovernor
         return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
     }
 
-    private static void WhileDenied(Action move)
+    private static void WhileDenied(string path, Action move)
     {
         Stopwatch timer = Stopwatch.StartNew();
         for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
@@ -2150,7 +2150,8 @@ public sealed class RooIndustriesProcessGovernor
             }
             catch (UnauthorizedAccessException)
             {
-                if (timer.ElapsedMilliseconds >= 5000) throw;
+                FileInfo target = new FileInfo(path);
+                if (timer.ElapsedMilliseconds >= 5000 || target.Exists && target.IsReadOnly) throw;
             }
             Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
         }
