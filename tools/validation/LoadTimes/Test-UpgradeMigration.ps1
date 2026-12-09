@@ -34,6 +34,7 @@ $script:OlderText = ''
 $script:SawPreparing = $false
 $Profile = 'roo-industries-migration-check'
 $TimerProfile = 'roo-industries-migration-timer'
+$SharedTimerProfile = 'roo-industries-migration-timer-shared'
 $BlockerProfile = 'roo-industries-migration-blocker'
 $RuleName = 'roo-industries-migration-rule'
 $Personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -533,8 +534,9 @@ try {
         if (Timer-Task) { throw 'A sign-in timer task already exists on this PC; refusing to change it.' }
         if (Timer-Workers) { throw 'A timer worker is already running on this PC; refusing to change it.' }
         Open-App
-        if ((@(Undo-Texts) -ccontains $TimerProfile) -or (Has-SavedChoices $TimerProfile)) { throw "A $TimerProfile profile already exists on this PC; refusing to change it." }
-        $applied = $false
+        $undo = @(Undo-Texts)
+        foreach ($name in $TimerProfile, $SharedTimerProfile) { if (($undo -ccontains $name) -or (Has-SavedChoices $name)) { throw "A $name profile already exists on this PC; refusing to change it." } }
+        $applied = $false; $sharedApplied = $false
         try {
             Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
             Set-Profile $TimerProfile
@@ -547,6 +549,11 @@ try {
             $worker = Timer-Ownership $task $controlRoot (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json') $timerOnStarted
             $taskReceipt = $worker.task
             $receiptHash = (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash
+            Set-Profile $SharedTimerProfile
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            $sharedApplied = $true
+            Apply-Reviewed 'a second profile with sign-in start on' 'timer' $forbid -MayBeEmpty
             Close-App
             Move-Item -LiteralPath $shipped -Destination $aside
             Log ('moved the shipped sign-in script aside: ' + $shipped)
@@ -565,6 +572,18 @@ try {
             Check ($null -ne $read) 'with the shipped script missing, the timer startup row reads Needs repair and says to install the app again' ([string]$read)
             Shot 'timer-repair'
             if (-not $read) { throw 'The timer startup row does not show the repair; refusing to continue.' }
+            $undo = @(Undo-Texts)
+            $listed = ($undo -ccontains $TimerProfile) -and ($undo -ccontains $SharedTimerProfile)
+            Restore-Profile $SharedTimerProfile 'timer' $forbid -MayBeEmpty
+            $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
+            $undo = @(Undo-Texts)
+            $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
+            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Set-Profile $TimerProfile
+            $read = $null; try { $read = Timer-Row 'Needs repair' $repair } catch {}
+            Check ($listed -and ($undo -ccontains $TimerProfile) -and -not ($undo -ccontains $SharedTimerProfile) -and $kept -and (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash -and $null -ne $read) 'with the script missing and two profiles holding sign-in start on, undoing one leaves the other profile, the task and its receipt, and the row still reads Needs repair' ('listed=' + $listed + ' outcome=' + $outcome + ' undo=' + ($undo -join ' | ') + ' taskKept=' + $kept + ' row=' + $read)
+            Shot 'timer-repair-shared-undo'
+            if ($undo -ccontains $SharedTimerProfile) { throw 'The second timer profile was not undone; refusing to continue.' }
             Stop-OwnedProcessIdentity $worker.process
             Check (-not (Timer-WorkerLive $worker.process)) 'the timer worker has ended while sign-in start stays on, as after a sign-in with the script missing' ('pid=' + $worker.process.pid + ' creation=' + $worker.process.creationTimeFileTimeUtc)
             Invoke-Element (ById 'WindowsTweaksRefresh'); Start-Sleep 2; Tweaks-Idle | Out-Null
@@ -612,18 +631,21 @@ try {
             if (-not $restored) { $script:Failures++; Log ('CLEANUP NEEDED: the shipped sign-in script was not restored: ' + $shipped + ' (copy at ' + $aside + ')') }
             if ($applied) {
                 $cleared = $null
+                $owned = @(if ($sharedApplied) { $SharedTimerProfile }) + $TimerProfile
                 try {
-                    $held = $true; try { $held = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile).Count -gt 0 -or (Has-SavedChoices $TimerProfile) } catch {}
-                    if ($held) {
-                        if (-not $script:App -or $script:App.HasExited) { Open-App }
-                        Restore-Profile $TimerProfile 'timer' $forbid -MayBeEmpty
+                    foreach ($name in $owned) {
+                        $held = $true; try { $held = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $name).Count -gt 0 -or (Has-SavedChoices $name) } catch {}
+                        if ($held) {
+                            if (-not $script:App -or $script:App.HasExited) { Open-App }
+                            Restore-Profile $name 'timer' $forbid -MayBeEmpty
+                        }
                     }
                     $cleared = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath) -and -not (Timer-Workers)) { $true } } 90 'the timer profile cleanup'
                 } catch { Log ('timer profile cleanup failed: ' + $_.Exception.Message) }
                 $stray = @(Timer-Workers)
                 foreach ($row in $stray) { try { Stop-OwnedRow $row; Log ('stopped a timer worker left after the cleanup: pid=' + $row.ProcessId) } catch { Log ('CLEANUP NEEDED: timer worker pid=' + $row.ProcessId + ' retained: ' + $_.Exception.Message) } }
                 Check ([bool]$cleared) 'the timer profile cleanup leaves no sign-in task, receipt or timer worker' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath) + ' workers=' + $stray.Count)
-                if (-not $cleared) { Log ('CLEANUP NEEDED: restore the ' + $TimerProfile + ' profile in Windows tweaks') }
+                if (-not $cleared) { Log ('CLEANUP NEEDED: restore the ' + ($owned -join ' and ') + ' profiles in Windows tweaks') }
             }
         }
     } else {
