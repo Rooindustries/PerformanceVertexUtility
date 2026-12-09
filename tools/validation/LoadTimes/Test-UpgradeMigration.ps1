@@ -48,6 +48,7 @@ $hostExe = Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe'
 $system = [Environment]::GetFolderPath('System')
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\ConstrainedRun.Common.ps1')
 $script:MigrationProbe = $null
 $script:MigrationProbeIdentity = $null
 $script:MigrationFile = $null
@@ -115,15 +116,17 @@ function Timer-StartupEvidence([string]$ControlRoot, $Task) {
 }
 function Invoke-ConstrainedSetup([string]$Action) {
     $log = Join-Path $OutDir ('setup-clm-' + $Action.ToLowerInvariant() + '.log')
-    $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-GovernorSetup.ps1')) + ' -Action ' + $Action + ' -AppRoot ' + (Quote-Literal $install) + ' -LogPath ' + (Quote-Literal $log) + '; exit $LASTEXITCODE'
+    $body = Join-Path $OutDir ('setup-clm-' + $Action.ToLowerInvariant() + '.body.txt')
+    $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; ' + (Get-ConstrainedRun (Join-Path $scripts 'Invoke-GovernorSetup.ps1') ('-Action ' + $Action + ' -AppRoot ' + (Quote-Literal $install) + ' -LogPath ' + (Quote-Literal $log)) $body) + '; exit $LASTEXITCODE'
     $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -Wait -PassThru
-    $run, $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' })
+    $run, $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' }), (Get-ConstrainedMode $body)
 }
 function Invoke-ConstrainedGameCleanup {
     $out = Join-Path $OutDir 'uninstall-clm-game-cleanup.out.txt'; $err = Join-Path $OutDir 'uninstall-clm-game-cleanup.err.txt'
-    $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-ProtectedGameSession.ps1')) + ' -Action RemoveAll -ConfirmApply; exit $LASTEXITCODE'
+    $body = Join-Path $OutDir 'uninstall-clm-game-cleanup.body.txt'
+    $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; ' + (Get-ConstrainedRun (Join-Path $scripts 'Invoke-ProtectedGameSession.ps1') '-Action RemoveAll -ConfirmApply' $body) + '; exit $LASTEXITCODE'
     $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WorkingDirectory $install -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    $run, [IO.File]::ReadAllText($out), [IO.File]::ReadAllText($err)
+    $run, [IO.File]::ReadAllText($out), [IO.File]::ReadAllText($err), (Get-ConstrainedMode $body)
 }
 function Stop-PriorTimer($Task, [string]$ControlRoot, [string]$SessionPath) {
     if (-not (Test-Path -LiteralPath $SessionPath)) { return }
@@ -517,14 +520,14 @@ try {
         $tasksBefore = @(Get-ScheduledTask | ForEach-Object { $_.TaskPath + $_.TaskName })
         $filesBefore = Timer-Files $timerControl
         Assert-OwnedTaskUnchanged $timerTaskReceipt
-        $gameRun, $gameOut, $gameErr = Invoke-ConstrainedGameCleanup
-        Check ($gameRun.ExitCode -ne 0 -and $gameErr.Contains('FULL_LANGUAGE_REQUIRED') -and -not $gameOut.Trim()) 'an uninstall in Constrained Language refuses the game session cleanup before its body and exits nonzero, so the uninstaller warns that some game launch settings could not be put back' ('exit=' + $gameRun.ExitCode + ' :: ' + $gameOut + ' :: ' + $gameErr)
-        $clmRun, $clmText = Invoke-ConstrainedSetup 'Remove'
+        $gameRun, $gameOut, $gameErr, $gameMode = Invoke-ConstrainedGameCleanup
+        Check ($gameMode -ceq 'ConstrainedLanguage' -and $gameRun.ExitCode -ne 0 -and $gameErr.Contains('FULL_LANGUAGE_REQUIRED') -and -not $gameOut.Trim()) 'an uninstall in Constrained Language refuses the game session cleanup before its body and exits nonzero, so the uninstaller warns that some game launch settings could not be put back' ('mode=' + $gameMode + ' exit=' + $gameRun.ExitCode + ' :: ' + $gameOut + ' :: ' + $gameErr)
+        $clmRun, $clmText, $clmMode = Invoke-ConstrainedSetup 'Remove'
         $tasksAfter = @(Get-ScheduledTask | ForEach-Object { $_.TaskPath + $_.TaskName })
         $removed = @($tasksBefore | Where-Object { $tasksAfter -cnotcontains $_ })
         $added = @($tasksAfter | Where-Object { $tasksBefore -cnotcontains $_ })
         $filesAfter = Timer-Files $timerControl
-        Check ($clmRun.ExitCode -eq 0 -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: removed: timer task ' + [regex]::Escape($timerTaskReceipt.name) + '\s*$')) 'an uninstall setup in Constrained Language removes the sign-in timer task this install owns' ('exit=' + $clmRun.ExitCode + ' :: ' + $clmText)
+        Check ($clmMode -ceq 'ConstrainedLanguage' -and $clmRun.ExitCode -eq 0 -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: removed: timer task ' + [regex]::Escape($timerTaskReceipt.name) + '\s*$')) 'an uninstall setup in Constrained Language removes the sign-in timer task this install owns' ('mode=' + $clmMode + ' exit=' + $clmRun.ExitCode + ' :: ' + $clmText)
         Check ($removed.Count -eq 1 -and $removed[0] -ceq ($timerTaskReceipt.path + $timerTaskReceipt.name) -and $added.Count -eq 0) 'the Constrained Language uninstall removes exactly that task and no other' ('removed=' + ($removed -join ',') + ' added=' + ($added -join ','))
         Check (($filesBefore -join '|') -ceq ($filesAfter -join '|')) 'the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does' ('before=' + ($filesBefore -join ',') + ' after=' + ($filesAfter -join ','))
     } else {
@@ -609,13 +612,13 @@ try {
         try {
             [IO.File]::WriteAllBytes($startupPath, $startupBytes + [Text.Encoding]::ASCII.GetBytes("`r`n"))
             [IO.File]::WriteAllText($receiptPath, [IO.File]::ReadAllText($receiptPath).Replace($startupHash, (Get-FileHash -LiteralPath $startupPath).Hash))
-            $clmRun, $clmText = Invoke-ConstrainedSetup 'Resume'
+            $clmRun, $clmText, $clmMode = Invoke-ConstrainedSetup 'Resume'
             $clmRefreshed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($startupPath)) -ceq [Convert]::ToBase64String($startupBytes)
         } finally {
             [IO.File]::WriteAllBytes($startupPath, $startupBytes)
             [IO.File]::WriteAllBytes($receiptPath, $receiptBytes)
         }
-        Check ($clmRun.ExitCode -eq 0 -and $clmRefreshed -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$')) 'an upgrade setup in Constrained Language refreshes the existing sign-in timer script from its receipt' ('exit=' + $clmRun.ExitCode + ' refreshed=' + $clmRefreshed + ' :: ' + $clmText)
+        Check ($clmMode -ceq 'ConstrainedLanguage' -and $clmRun.ExitCode -eq 0 -and $clmRefreshed -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$')) 'an upgrade setup in Constrained Language refreshes the existing sign-in timer script from its receipt' ('mode=' + $clmMode + ' exit=' + $clmRun.ExitCode + ' refreshed=' + $clmRefreshed + ' :: ' + $clmText)
         if (-not $clmRefreshed) { throw 'Constrained Language setup left the sign-in timer script stale; refusing to start the task.' }
         $timerTaskReceipt = Timer-Registration (Get-ScheduledTask -TaskName $state.timerTask -TaskPath '\') $timerControl
         [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
