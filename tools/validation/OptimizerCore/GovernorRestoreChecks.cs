@@ -64,7 +64,7 @@ static class GovernorRestoreChecks
             using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             var marker = PolicyRootSecurity.MarkerName(store.Root);
             markers?.DeleteValue(marker, false);
-            markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+            markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(marker + "|identity", false);
         }
         check(!Directory.Exists(parent), "Governor restore validation removes its processes, rules and records");
     }

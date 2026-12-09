@@ -8,6 +8,22 @@ using RooIndustries.Optimizer;
 
 static class TestFixtures
 {
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(SafeRegistryHandle key, string subKey, int reserved, string? className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
+
+    public static void CreateKeys(RegistryKey hive, string path, List<string> created, Action<string>? beforeCreate = null)
+    {
+        var prefix = "";
+        foreach (var part in path.Split('\\'))
+        {
+            prefix = prefix.Length == 0 ? part : prefix + "\\" + part;
+            beforeCreate?.Invoke(prefix);
+            var status = RegCreateKeyEx(hive.Handle, prefix, 0, null, 0, 0x20019 | (int)hive.View, IntPtr.Zero, out var handle, out var disposition);
+            if (status != 0) throw new Win32Exception(status);
+            new SafeRegistryHandle(handle, true).Dispose();
+            if (disposition == 1) created.Add(prefix);
+        }
+    }
+
     public static string InheritingRoot(string label)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-" + label + "-" + Guid.NewGuid().ToString("N"));
@@ -49,7 +65,6 @@ static class TestFixtures
 
 sealed class OwnedRegistryKey : IDisposable
 {
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(SafeRegistryHandle key, string subKey, int reserved, string? className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
     private readonly RegistryKey hive;
     private readonly string path;
     private readonly List<string> created = [];
@@ -59,15 +74,8 @@ sealed class OwnedRegistryKey : IDisposable
     public static OwnedRegistryKey Create(RegistryKey hive, string path)
     {
         var owned = new OwnedRegistryKey(hive, path);
-        var prefix = "";
-        foreach (var part in path.Split('\\'))
-        {
-            prefix = prefix.Length == 0 ? part : prefix + "\\" + part;
-            var status = RegCreateKeyEx(hive.Handle, prefix, 0, null, 0, 0x20019 | (int)hive.View, IntPtr.Zero, out var handle, out var disposition);
-            if (status != 0) { owned.Dispose(); throw new Win32Exception(status); }
-            new SafeRegistryHandle(handle, true).Dispose();
-            if (disposition == 1) owned.created.Add(prefix);
-        }
+        try { TestFixtures.CreateKeys(hive, path, owned.created); }
+        catch { owned.Dispose(); throw; }
         if (owned.created.LastOrDefault() != path) { owned.Dispose(); throw new InvalidDataException("The fixture registry key already exists; it will not be reused: " + path); }
         return owned;
     }

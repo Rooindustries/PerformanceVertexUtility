@@ -46,14 +46,46 @@ string? recoveryRoot = null;
 string? savedRollback = null;
 string? fixtureOperations = null;
 string? gateRoot = null;
+string? releaseRuns = null;
+const string StandardMarkers = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
+var createdMarkerKeys = new List<string>();
+var scratchRoot = @"SOFTWARE\RooIndustriesMarkerCleanup-" + Guid.NewGuid().ToString("N");
+var scratchMarkers = scratchRoot + @"\OptimizationSuite\GovernorRoots";
+var scratchKeys = new List<string>();
 LiveDataService? service = null;
 void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
     Console.WriteLine("PASS " + message);
 }
+string[] OwnMarkers() => [.. new[] { "", "|protected-at", "|identity" }
+    .Select(suffix => RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(releaseRuns!) + suffix)];
+void RemoveMarkers(string path, List<string> created, IEnumerable<string> values)
+{
+    using (var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path, true))
+        foreach (var value in values) markers?.DeleteValue(value, false);
+    for (var index = created.Count - 1; index >= 0; index--)
+    {
+        using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(created[index]))
+            if (key is not null && (key.SubKeyCount > 0 || key.ValueCount > 0)) return;
+        Microsoft.Win32.Registry.LocalMachine.DeleteSubKey(created[index], false);
+        created.RemoveAt(index);
+    }
+}
 try
 {
+    TestFixtures.CreateKeys(Microsoft.Win32.Registry.LocalMachine, scratchMarkers, scratchKeys,
+        level => { if (level == scratchMarkers) Microsoft.Win32.Registry.LocalMachine.CreateSubKey(level).Dispose(); });
+    using (var own = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers, true)!)
+        own.SetValue("fixture", "own marker");
+    RemoveMarkers(scratchMarkers, scratchKeys, ["fixture"]);
+    using (var kept = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchMarkers))
+        Check(kept is not null && kept.GetValue("fixture") is null,
+            "Test cleanup removes its own marker and keeps a key another writer created just before the test did");
+    Microsoft.Win32.Registry.LocalMachine.DeleteSubKey(scratchMarkers, false);
+    RemoveMarkers(scratchMarkers, scratchKeys, []);
+    using (var gone = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(scratchRoot))
+        Check(gone is null, "Test cleanup removes the keys it created once they are empty");
     var scripts = Path.Combine(fixture, "backend", "scripts");
     Directory.CreateDirectory(scripts);
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "samples"));
@@ -94,6 +126,18 @@ try
     File.WriteAllText(Path.Combine(scripts, "cleanup.json"), JsonSerializer.Serialize(Manifest(later)));
     // Hold Apply after it takes its snapshot, then switch to and review another app before it continues.
     var cleanupOperations = ((Lazy<OptimizerService>)typeof(LiveDataService).GetField("_operations", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!).Value;
+    if (args is [_, _, "--release-app"])
+    {
+        releaseRuns = Path.Combine(await cleanupOperations.EnsureStorageAsync(), "cleanup-runs");
+        RooIndustries.Optimizer.PolicyRootSecurity.Secure(releaseRuns, RooIndustries.Optimizer.DataFolder.Kind);
+        TestFixtures.CreateKeys(Microsoft.Win32.Registry.LocalMachine, StandardMarkers, createdMarkerKeys);
+        var name = RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(releaseRuns);
+        using var lease = RooIndustries.Optimizer.PolicyRootLease.Acquire(releaseRuns, RooIndustries.Optimizer.DataFolder.Kind, deep: false);
+        using var standard = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers, true)!;
+        standard.SetValue(name + "|protected-at", DateTime.UtcNow.AddMinutes(-1).ToFileTimeUtc(), Microsoft.Win32.RegistryValueKind.QWord);
+        standard.SetValue(name + "|identity", lease.Identity, Microsoft.Win32.RegistryValueKind.String);
+        standard.SetValue(name, System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value, Microsoft.Win32.RegistryValueKind.String);
+    }
     var storageGate = (SemaphoreSlim)typeof(OptimizerService).GetField("_storageGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cleanupOperations)!;
     Task<LiveDataResult<string>> applying;
     await storageGate.WaitAsync();
@@ -121,13 +165,19 @@ try
     Check(applyResult.RecoveryPath == rollback && File.Exists(rollback), "Client retains the durable recovery location");
     if (args is [_, _, "--release-app"])
     {
+        using (var standard = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(StandardMarkers, true)!)
+            foreach (var suffix in new[] { "", "|protected-at", "|identity" }) standard.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(releaseRuns!) + suffix, false);
+        var unprotected = await service.RequestUninstallCleanupApplyResultAsync(otherAppId, true, true, true);
+        using var unprotectedReply = JsonDocument.Parse(unprotected.Value ?? "{}");
+        var refusal = unprotectedReply.RootElement.TryGetProperty("gates", out var unprotectedGates) && unprotectedGates.EnumerateArray().Any(gate => gate.GetProperty("gateId").GetString() == "recovery-storage-trusted" && gate.GetProperty("blocking").GetBoolean());
+        Check(refusal && File.ReadAllText(otherApp) == "other app original", "The app built without test hooks saves no backup where only a test fixture key protected the folder, and removes nothing" + (refusal ? "" : ": " + (unprotected.Value ?? unprotected.Error)));
         var restoreRoot = Directory.CreateDirectory(Path.Combine(fixture, "fixture-restore")).FullName;
         var restoreBackup = Path.Combine(restoreRoot, "backup.txt");
         File.WriteAllText(restoreBackup, "fixture backup");
-        foreach (var (name, manifestPath, run) in new (string, string, Func<string, CancellationToken, Task<LiveDataResult<string>>>)[]
+        foreach (var (name, manifestPath, run, gateId) in new (string, string, Func<string, CancellationToken, Task<LiveDataResult<string>>>, string)[]
         {
-            ("cleanup restore", Path.Combine(recoveryRoot!, "fixture-rollback.json"), service.RestoreUninstallCleanupResultAsync),
-            ("shader cache restore", Path.Combine(restoreRoot, "fixture-rollback.json"), service.RestoreShaderCacheCleanupResultAsync),
+            ("cleanup restore", Path.Combine(recoveryRoot!, "fixture-rollback.json"), service.RestoreUninstallCleanupResultAsync, "written-after-protection"),
+            ("shader cache restore", Path.Combine(restoreRoot, "fixture-rollback.json"), service.RestoreShaderCacheCleanupResultAsync, "disposable-fixture-flag"),
         })
         {
             var target = Path.Combine(restoreRoot, name.Replace(' ', '-') + ".txt");
@@ -135,7 +185,7 @@ try
             var refused = await run(manifestPath, default);
             using var reply = JsonDocument.Parse(refused.Value ?? "{}");
             var held = !File.Exists(target) && reply.RootElement.TryGetProperty("status", out var replyStatus) && replyStatus.GetString() == "blocked"
-                && reply.RootElement.TryGetProperty("gates", out var replyGates) && replyGates.EnumerateArray().Any(gate => gate.GetProperty("gateId").GetString() == "disposable-fixture-flag" && gate.GetProperty("blocking").GetBoolean());
+                && reply.RootElement.TryGetProperty("gates", out var replyGates) && replyGates.EnumerateArray().Any(gate => gate.GetProperty("gateId").GetString() == gateId && gate.GetProperty("blocking").GetBoolean());
             Check(held, "The app built without test hooks leaves a test fixture rollback blocked through " + name + (held ? "" : ": " + (refused.Value ?? refused.Error)));
         }
         return;
@@ -260,14 +310,17 @@ finally
         }
     }
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previousRoot);
+    if (releaseRuns is not null) RemoveMarkers(StandardMarkers, createdMarkerKeys, OwnMarkers());
+    Microsoft.Win32.Registry.LocalMachine.DeleteSubKey(scratchMarkers, false);
+    RemoveMarkers(scratchMarkers, scratchKeys, []);
     recoveryRoot ??= savedRollback is { } savedPath ? Path.GetDirectoryName(savedPath) : null;
     if (recoveryRoot is not null && Directory.Exists(recoveryRoot)) Directory.Delete(recoveryRoot, true);
     if (Directory.Exists(fixture)) Directory.Delete(fixture, true);
-    foreach (var protectedRoot in new[] { fixtureOperations, gateRoot })
+    foreach (var protectedRoot in new[] { fixtureOperations, gateRoot, releaseRuns })
     {
         if (protectedRoot is null) continue;
         using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
         markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot), false);
-        markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+        markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot) + "|identity", false);
     }
 }

@@ -1,24 +1,31 @@
 $ErrorActionPreference='Stop'
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Data folder marker lookups need administrator rights to write their own marker value';return}
+$wow=Join-Path $env:windir 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+if([Environment]::Is64BitProcess -and (Test-Path -LiteralPath $wow)){
+    & $wow -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath
+    Check ($LASTEXITCODE -eq 0) 'The marker path checks pass in a 32-bit PowerShell too'
+} elseif([Environment]::Is64BitProcess){Write-Output 'SKIP This PC has no 32-bit PowerShell for the marker path checks'}
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-$hklm=[Microsoft.Win32.Registry]::LocalMachine
-$created=$null
-foreach($level in 'SOFTWARE\RooIndustries','SOFTWARE\RooIndustries\OptimizationSuite',$markerKey){
-    $existing=$hklm.OpenSubKey($level)
-    if($existing){$existing.Dispose()}elseif(-not $created){$created=$level}
-}
+$hklm=Get-RooIndustriesMachineHive
+$created=@()
+$scratch='SOFTWARE\RooIndustriesMarkerPaths-'+[Guid]::NewGuid().ToString('N')
 $long=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-marker-paths-'+[Guid]::NewGuid().ToString('N'))
 $names=@($long.ToUpperInvariant(),($long+'\ghost').ToUpperInvariant(),($long+'\inner').ToUpperInvariant(),($long+'\bare').ToUpperInvariant())
 try {
+    $other={param($Level) if($Level -eq $scratch+'\GovernorRoots'){$hklm.CreateSubKey($Level).Dispose()}}.GetNewClosure()
+    Remove-RooIndustriesCreatedMachineKeys (New-RooIndustriesMachineKeys ($scratch+'\GovernorRoots') $other)
+    $kept=$hklm.OpenSubKey($scratch+'\GovernorRoots')
+    Check ($null -ne $kept) 'Cleanup keeps a key another writer created just before the test did'
+    $kept.Dispose()
     [IO.Directory]::CreateDirectory($long)|Out-Null
     $short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath
     if($short -eq $long -or $short -notmatch '~'){Write-Output 'SKIP This volume has no 8.3 short names, so a short path cannot be produced here';return}
-    $key=$hklm.CreateSubKey($markerKey,$true)
+    $created=New-RooIndustriesMachineKeys $markerKey
+    Protect-RooIndustriesFixtureFolder $long $markerKey
+    $key=$hklm.OpenSubKey($markerKey,$true)
     $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $key.SetValue($names[0]+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
-    $key.SetValue($names[0],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.SetValue($names[1],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.Dispose()
     Start-Sleep -Milliseconds 200
@@ -39,9 +46,8 @@ try {
     Check (Test-RooIndustriesWrittenAfterProtection $shortLater) 'A file written after protection is recognized through the 8.3 path'
     Check (-not (Test-RooIndustriesWrittenAfterProtection $shortEarlier)) 'A file older than the protection is still refused through the 8.3 path'
     Check (-not (Test-RooIndustriesWrittenAfterProtection (Join-Path $short 'missing.txt'))) 'A missing file is never recognized as written after protection'
+    Protect-RooIndustriesFixtureFolder (Join-Path $long 'inner') $markerKey ([DateTime]::UtcNow.AddHours(-1))
     $key=$hklm.OpenSubKey($markerKey,$true)
-    $key.SetValue($names[2]+'|protected-at',[DateTime]::UtcNow.AddHours(-1).ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
-    $key.SetValue($names[2],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.SetValue($names[3],$user,[Microsoft.Win32.RegistryValueKind]::String)
     $key.Dispose()
     $carried=Join-Path $long 'inner\carried.txt'
@@ -64,22 +70,14 @@ try {
 } finally {
     $key=$hklm.OpenSubKey($markerKey,$true)
     if($key){
-        foreach($name in $names){$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}
+        foreach($name in $names){foreach($suffix in '','|protected-at','|identity'){$key.DeleteValue($name+$suffix,$false)}}
         $key.Dispose()
     }
-    if($created){
-        foreach($level in @('SOFTWARE\RooIndustries','SOFTWARE\RooIndustries\OptimizationSuite',$markerKey)|Where-Object{$_.Length -ge $created.Length}|Sort-Object Length -Descending){
-            $remaining=$hklm.OpenSubKey($level)
-            if(-not $remaining){continue}
-            $empty=($remaining.ValueCount+$remaining.SubKeyCount) -eq 0
-            $remaining.Dispose()
-            if(-not $empty){break}
-            $hklm.DeleteSubKey($level)
-        }
-    }
+    Remove-RooIndustriesCreatedMachineKeys $created
+    $hklm.DeleteSubKeyTree($scratch,$false)
     if(Test-Path -LiteralPath $long){Remove-Item -LiteralPath $long -Recurse -Force}
 }
 Check (-not (Test-Path -LiteralPath $long)) 'Marker path validation removes its folder'
 $left=$hklm.OpenSubKey($markerKey)
-Check (-not $left -or -not @($left.GetValueNames()|Where-Object{$names -contains ($_ -replace '\|protected-at$','')}).Count) 'Marker path validation removes its own marker values'
+Check (-not $left -or -not @($left.GetValueNames()|Where-Object{$names -contains ($_ -replace '\|(protected-at|identity)$','')}).Count) 'Marker path validation removes its own marker values'
 if($left){$left.Dispose()}

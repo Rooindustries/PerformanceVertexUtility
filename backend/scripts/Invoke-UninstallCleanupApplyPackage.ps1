@@ -21,7 +21,9 @@ param(
     [switch]$UserApproved,
     [switch]$AllowRealSystemExecution,
     [string]$FixtureRoot = '',
-    [switch]$AllowFixtureClaims
+    [switch]$AllowFixtureClaims,
+    [switch]$AllowDisposableFixtureApply,
+    [string]$FixtureMarkerKey = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +155,10 @@ $items = @()
 $reviewRequired = $true
 $hasOfficialCommand = $false
 try {
+    if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
+        throw 'A fixture marker key requires AllowDisposableFixtureApply.'
+    }
+    if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     $officialInput = Read-ApprovalInput $OfficialPreviewPath
     $cleanupInput = Read-ApprovalInput $CleanupManifestPath
     $officialPreview = $officialInput.data
@@ -190,8 +196,13 @@ try {
         Join-Path $(if ($DataRoot) { $DataRoot } else { Get-RooIndustriesLocalDataRoot -Protected }) ('cleanup-backups\' + [guid]::NewGuid().ToString('N'))
     } else { [System.IO.Path]::GetFullPath($BackupRoot) }
     $resolvedRollbackManifestPath = if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { Join-Path $resolvedBackupRoot 'rollback-manifest.json' } else { [System.IO.Path]::GetFullPath($RollbackManifestPath) }
+    $storageHolds = @(
+        (Open-RooIndustriesMarkedHold $resolvedRollbackManifestPath $FixtureMarkerKey),
+        (Open-RooIndustriesMarkedHold (Join-Path $resolvedBackupRoot 'backup') $FixtureMarkerKey)
+    )
+    $storageTrusted = @($storageHolds | Where-Object { -not $_.trusted }).Count -eq 0
     $replayingSavedRun = $false
-    if ($hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
+    if ($storageTrusted -and $hasOfficialCommand -and (Test-Path -LiteralPath $resolvedRollbackManifestPath)) {
         try {
             $saved = Read-RooIndustriesUninstallJsonFile $resolvedRollbackManifestPath
             $replayingSavedRun = $saved.appId -ceq $appId -and $saved.officialPreviewSha256 -eq $officialInput.sha256 -and $saved.cleanupManifestSha256 -eq $cleanupInput.sha256
@@ -238,7 +249,8 @@ try {
         (New-ApplyPackageGate 'exact-target-allowlist' 'Exact cleanup targets approved' $true $exactTargetsApproved 'Every cleanup target must be on the exact allowlist.' $null),
         (New-ApplyPackageGate 'manual-review-items-excluded' 'Protected leftovers excluded' $true ($reviewItems.Count -eq 0) 'Protected leftovers require a separate workflow.' $null),
         (New-ApplyPackageGate 'supported-cleanup-types' 'Only files and folders selected' $true ($unsupportedItems.Count -eq 0) 'Registry, services and tasks remain outside this executor.' $null),
-        (New-ApplyPackageGate 'safe-target-layout' 'Targets and recovery storage are separate' $true $safeTargets 'Reject duplicate IDs, overlapping targets, roots, reparse paths and backups inside deletion targets.' $null)
+        (New-ApplyPackageGate 'safe-target-layout' 'Targets and recovery storage are separate' $true $safeTargets 'Reject duplicate IDs, overlapping targets, roots, reparse paths and backups inside deletion targets.' $null),
+        (New-ApplyPackageGate 'recovery-storage-trusted' 'Recovery storage is trusted' $true $storageTrusted "Backups are saved only where the app's protected data folder checks out. Open the app again so it can check that folder, then try again." $null)
     )
     $canApply = @($gates | Where-Object { $_.blocking }).Count -eq 0
     $status = if ($canApply) { 'success' } elseif ($ConfirmApply -or $ExecutorMode -eq 'Real') { 'blocked' } else { 'preview' }
@@ -355,6 +367,7 @@ try {
     }
 } finally {
     if ($null -ne $lock) { $lock.Dispose() }
+    foreach ($storageHold in @($storageHolds)) { Close-RooIndustriesMarkedHold $storageHold }
 }
 $records = @(if ($null -ne $journal) { Get-RooIndustriesUninstallPropertyArray $journal 'fileBackups' })
 $restoreReady = $executionStarted -and $null -ne $journal -and (Test-Path -LiteralPath $resolvedRollbackManifestPath) -and $records.Count -gt 0

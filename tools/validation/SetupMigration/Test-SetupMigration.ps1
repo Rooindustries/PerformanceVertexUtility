@@ -174,7 +174,7 @@ finally {
             foreach($p in @(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue)){try{if($p.Path -ieq $hostPath){$owned=ProcessIdentity $p;StopIdentity $owned}}finally{$p.Dispose()}}
             foreach($path in @($data,$rules)){
                 $marker=$path.ToUpperInvariant();$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markersPath,$true)
-                try{if($key -and $null -ne $key.GetValue($marker)){if($key.GetValue($marker) -cne $sid){throw 'Marker owner changed; retained'};$key.DeleteValue($marker,$false);$key.DeleteValue($marker+'|protected-at',$false)}}finally{if($key){$key.Dispose()}}
+                try{if($key -and $null -ne $key.GetValue($marker)){if($key.GetValue($marker) -cne $sid){throw 'Marker owner changed; retained'};$key.DeleteValue($marker,$false);$key.DeleteValue($marker+'|protected-at',$false);$key.DeleteValue($marker+'|identity',$false)}}finally{if($key){$key.Dispose()}}
             }
             $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($suspendPath,$true)
             try{if($key -and $null -ne $key.GetValue($data.ToUpperInvariant())){$record=$key.GetValue($data.ToUpperInvariant())|ConvertFrom-Json;if(@($record.tasks).Count -ne 1 -or $record.tasks[0] -cne ('\'+$taskName)){throw 'Suspended record ownership changed; retained'};$key.DeleteValue($data.ToUpperInvariant(),$false)}}finally{if($key){$key.Dispose()}}

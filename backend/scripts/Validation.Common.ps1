@@ -179,3 +179,105 @@ foreach($folder in @($plan.folders)){
     $started=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$line}
     if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
+
+function Get-RooIndustriesMachineHive {
+    return [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Default')
+}
+
+function New-RooIndustriesMachineKeys([string]$Path,[scriptblock]$BeforeCreate={}){
+    if(-not ('RooIndustriesMachineKey' -as [type])){
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesMachineKey {
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(Microsoft.Win32.SafeHandles.SafeRegistryHandle key, string subKey, int reserved, string className, int options, int access, IntPtr security, out IntPtr result, out int disposition);
+    [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr key);
+    public static bool CreateNew(Microsoft.Win32.RegistryKey hive, string path) {
+        IntPtr key; int disposition;
+        int status = RegCreateKeyEx(hive.Handle, path, 0, null, 0, 0x20019 | (int)hive.View, IntPtr.Zero, out key, out disposition);
+        if (status != 0) throw new System.ComponentModel.Win32Exception(status);
+        RegCloseKey(key);
+        return disposition == 1;
+    }
+}
+'@
+    }
+    $created=New-Object System.Collections.Generic.List[string]
+    $prefix=''
+    foreach($part in $Path.Split('\')){
+        $prefix=if($prefix){$prefix+'\'+$part}else{$part}
+        & $BeforeCreate $prefix
+        if([RooIndustriesMachineKey]::CreateNew((Get-RooIndustriesMachineHive),$prefix)){$created.Add($prefix)}
+    }
+    return ,$created
+}
+
+function Remove-RooIndustriesCreatedMachineKeys($Created){
+    for($index=$Created.Count-1;$index -ge 0;$index--){
+        $key=(Get-RooIndustriesMachineHive).OpenSubKey($Created[$index])
+        if($key){
+            $empty=($key.ValueCount+$key.SubKeyCount) -eq 0
+            $key.Dispose()
+            if(-not $empty){return}
+        }
+        (Get-RooIndustriesMachineHive).DeleteSubKey($Created[$index],$false)
+    }
+}
+
+function Protect-RooIndustriesFixtureFolder([string]$Root,[string]$MarkerKey,[DateTime]$ProtectedAtUtc=[DateTime]::UtcNow) {
+    $user=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl=[Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    $acl.SetAccessRuleProtection($true,$false)
+    $inherit=[Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $rules=@(@('S-1-5-18','FullControl'),@('S-1-5-32-544','FullControl'),@('S-1-3-4','ReadAndExecute, Synchronize'),@($user.Value,'ReadAndExecute, Synchronize'))
+    foreach($rule in $rules){
+        $sid=[Security.Principal.SecurityIdentifier]::new($rule[0])
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]$rule[1],$inherit,'None','Allow'))
+    }
+    [IO.Directory]::CreateDirectory($Root)|Out-Null
+    (Get-Item -LiteralPath $Root -Force).SetAccessControl($acl)
+    $handle=Open-RooIndustriesFolderHandle $Root
+    try {$identity=[RooIndustries.FolderHold]::Identity($handle)} finally {$handle.Dispose()}
+    $name=Get-RooIndustriesDataRootMarkerName $Root
+    if(-not $identity){throw ('The fixture could not record '+$name+'|identity for '+$Root)}
+    $key=(Get-RooIndustriesMachineHive).CreateSubKey($MarkerKey,$true)
+    try {
+        $key.SetValue($name+'|protected-at',$ProtectedAtUtc.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)
+        $key.SetValue($name+'|identity',$identity,[Microsoft.Win32.RegistryValueKind]::String)
+        $key.SetValue($name,$user.Value,[Microsoft.Win32.RegistryValueKind]::String)
+    } finally {$key.Dispose()}
+}
+
+function Invoke-RooIndustriesWithEnvironment([hashtable]$Environment,[scriptblock]$Launch) {
+    $saved=@{}
+    foreach($name in $Environment.Keys){
+        $saved[$name]=[Environment]::GetEnvironmentVariable($name)
+        if($Environment[$name]){Set-Item -LiteralPath ('env:'+$name) -Value $Environment[$name]}else{Remove-Item -LiteralPath ('env:'+$name) -ErrorAction SilentlyContinue}
+    }
+    try {& $Launch} finally {
+        foreach($name in $saved.Keys){
+            if($null -eq $saved[$name]){Remove-Item -LiteralPath ('env:'+$name) -ErrorAction SilentlyContinue}else{Set-Item -LiteralPath ('env:'+$name) -Value $saved[$name]}
+        }
+    }
+}
+
+function Invoke-RooIndustriesStandard([string]$Script,[hashtable]$Values) {
+    $result=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('roo-industries-standard-'+[Guid]::NewGuid().ToString('N')+'.txt')
+    $environment=@{ROO_INDUSTRIES_STANDARD_RESULT=$result}
+    foreach($name in $Values.Keys){$environment['ROO_INDUSTRIES_STANDARD_'+$name]=$Values[$name]}
+    $body='$ErrorActionPreference=''Stop'';try{'+$Script+';$outcome=''DONE''}catch{$outcome=''REFUSED ''+$_.Exception.Message}'
+    $body+=';[IO.File]::WriteAllText($env:ROO_INDUSTRIES_STANDARD_RESULT+''.tmp'',$outcome);[IO.File]::Move($env:ROO_INDUSTRIES_STANDARD_RESULT+''.tmp'',$env:ROO_INDUSTRIES_STANDARD_RESULT)'
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+    $system=[Environment]::SystemDirectory
+    $inner=(Join-Path $system 'conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded
+    Invoke-RooIndustriesWithEnvironment $environment {
+        Start-Process -FilePath (Join-Path $system 'runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+$inner+'"') -WindowStyle Hidden
+        $deadline=[DateTime]::UtcNow.AddSeconds(60)
+        while(-not [IO.File]::Exists($result) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
+    }
+    if(-not [IO.File]::Exists($result)){throw 'The standard-token helper did not report.'}
+    $text=[IO.File]::ReadAllText($result)
+    [IO.File]::Delete($result)
+    return $text
+}

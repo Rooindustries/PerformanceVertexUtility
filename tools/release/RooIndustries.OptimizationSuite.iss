@@ -10,6 +10,9 @@
 #ifndef ProcessStopHash
   #error Build the installer with tools\scripts\Build-Release.ps1
 #endif
+#ifndef VerdictHostHash
+  #error Build the installer with tools\scripts\Build-Release.ps1
+#endif
 
 #define AppName "Performance Vertex Utility"
 #define AppExe "RooIndustries.OptimizationSuite.App.exe"
@@ -208,6 +211,54 @@ begin
     Log('The copied setup folder helper did not match the installer.');
 end;
 
+function PrepareVerdictHost: Boolean;
+var
+  Source, Target: String;
+  Lines: AnsiString;
+  Hashes: TStringList;
+  Found: TFindRec;
+  I: Integer;
+begin
+  Result := False;
+  Source := ExpandConstant('{tmp}\') + '{app}\backend\bin\optimizer\';
+  Target := SetupFolder + '\verdict\';
+  try
+    ExtractTemporaryFiles('{app}\backend\bin\optimizer\*');
+  except
+    Log('The new helper could not be extracted: ' + GetExceptionMessage);
+    exit;
+  end;
+  if not ForceDirectories(Target) then
+    exit;
+  Hashes := TStringList.Create;
+  try
+    Result := FindFirst(Source + '*', Found);
+    if Result then
+    try
+      repeat
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        begin
+          if FileCopy(Source + Found.Name, Target + Found.Name, False) then
+            Hashes.Add(Lowercase(GetSHA256OfFile(Target + Found.Name)) + ' ' + Lowercase(Found.Name))
+          else
+            Result := False;
+        end;
+      until (not Result) or (not FindNext(Found));
+    finally
+      FindClose(Found);
+    end;
+    Hashes.Sort;
+    Lines := '';
+    for I := 0 to Hashes.Count - 1 do
+      Lines := Lines + Hashes[I] + #10;
+    Result := Result and (CompareText(GetSHA256OfString(Lines), '{#VerdictHostHash}') = 0);
+  finally
+    Hashes.Free;
+  end;
+  if not Result then
+    Log('The copied helper did not match the installer.');
+end;
+
 function RunGovernorSetup(const Action: String): Boolean;
 var
   Code: DWORD;
@@ -219,7 +270,8 @@ begin
   try
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
-      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()),
+      ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()) +
+      ' -VerdictHost "' + SetupFolder + '\verdict\Optimizer.Host.exe"',
       SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
@@ -241,7 +293,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   SavedSettingsCopyClosed := CloseSavedSettingsCopy();
-  if not PrepareSetupFolder then
+  if not (PrepareSetupFolder and PrepareVerdictHost) then
   begin
     Result := 'Setup could not prepare its governor files safely, so no files were changed. Run setup again.';
     exit;

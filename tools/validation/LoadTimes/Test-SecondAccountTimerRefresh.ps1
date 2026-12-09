@@ -655,6 +655,7 @@ public static class SecondAccountNative {
                         }
                         $markers.DeleteValue($name, $false)
                         $markers.DeleteValue(($name + '|protected-at'), $false)
+                        $markers.DeleteValue(($name + '|identity'), $false)
                     }
                 } finally { $markers.Dispose() }
             }

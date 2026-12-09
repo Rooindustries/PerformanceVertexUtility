@@ -34,7 +34,7 @@ public static class EarlierVersion
     public const string Refusal = Line + " The app cannot check that nobody changed it, so it needs your confirmation first.";
 }
 
-public static class PolicyRootSecurity
+public static partial class PolicyRootSecurity
 {
     public const string NotAdministrator = "Saved rules need administrator rights. Open the app as an administrator and try again.";
     public static string MarkerKey =>
@@ -94,7 +94,7 @@ public static class PolicyRootSecurity
         }
         if (repair is null)
         {
-            if (Directory.Exists(root) && Problem(root, DataFolder.Kind, deep: false) is null) return false;
+            if (Directory.Exists(root) && Problem(root, DataFolder.Kind, deep: false) is null && !IdentityDiffers(root)) return false;
             var present = EntryExists(root);
             repair = new(user.Value, root, present ? root + ".untrusted-" + Guid.NewGuid().ToString("N") : null, present ? "prepared" : "moved");
             key.SetValue(pendingName, JsonSerializer.Serialize(repair, OperationFiles.Json), RegistryValueKind.String); key.Flush();
@@ -119,7 +119,7 @@ public static class PolicyRootSecurity
         else if (Problem(root, DataFolder.Kind, deep: false) is not null) throw new UnauthorizedAccessException("The new data folder changed during its pending repair. The app kept both folders for review.");
         using var lease = PolicyRootLease.Acquire(root, DataFolder.Kind, deep: false);
         if (created) Pause("repair-created");
-        Mark(marker, user);
+        Mark(marker, user, lease, created);
         DataFolder.WriteRecoveryNotice(root, repair.KeptAt is { } retained && EntryExists(retained) ? retained : null);
         if (lease.Moved) throw new UnauthorizedAccessException("The new data folder moved during its repair. The app kept both folders for review.");
         key.DeleteValue(pendingName, false); key.Flush();
@@ -147,7 +147,7 @@ public static class PolicyRootSecurity
         if (user != identity.User && Marked(marker))
         {
             using var markers = Registry.LocalMachine.OpenSubKey(MarkerKey);
-            if (markers?.GetValue(marker) is not string owner || owner != user.Value || !Directory.Exists(root) || Problem(root, kind) is not null)
+            if (markers?.GetValue(marker) is not string owner || owner != user.Value || !Directory.Exists(root) || Problem(root, kind) is not null || IdentityDiffers(root))
                 throw new UnauthorizedAccessException("The protected folder does not belong to that Windows user or is missing or damaged.");
             return false;
         }
@@ -167,20 +167,25 @@ public static class PolicyRootSecurity
         try
         {
             LastReport = null;
-            if (repairMarked && Marked(marker) && RepairDataRoot(root, marker, user)) return false;
-            if (Directory.Exists(parent) && Adopt(root, parent, name, kind, user)) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
+            if (repairMarked && RepairDataRoot(root, marker, user)) return false;
+            if (Directory.Exists(parent) && Adopt(root, parent, name, kind, user)) { Mark(marker, user, root, kind, false); Tidy(root, parent, name, kind); return false; }
             if (Directory.Exists(root) && new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint) && !Marked(marker))
                 Directory.Move(root, Path.Combine(parent, name + ".untrusted-" + Guid.NewGuid().ToString("N")));
             if (!Directory.Exists(root))
             {
                 Directory.CreateDirectory(parent);
                 CreateSecured(root, user, kind);
-                Mark(marker, user);
+                Mark(marker, user, root, kind, true);
                 if (repairMarked) DataFolder.WriteRecoveryNotice(root, null);
                 Tidy(root, parent, name, kind);
                 return false;
             }
-            if (Problem(root, kind) is null) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
+            if (Checked(root, kind) is { } lease)
+            {
+                using (lease) Mark(marker, user, lease, false);
+                Tidy(root, parent, name, kind);
+                return false;
+            }
             if (Marked(marker))
                 throw new UnauthorizedAccessException("The " + kind.Label + " was changed without administrator rights after it was protected, so it is not trusted. Delete " + root + " and " + kind.Restart + ".");
             if (!kind.KeepUntrusted) RequireMigratable(root, kind);
@@ -188,7 +193,7 @@ public static class PolicyRootSecurity
             try
             {
                 Migrate(root, parent, name, user, kind);
-                Mark(marker, user);
+                Mark(marker, user, root, kind, true);
                 Tidy(root, parent, name, kind);
             }
             catch (Exception error)
@@ -205,7 +210,7 @@ public static class PolicyRootSecurity
 
     public static string MutexName(string marker) => @"Global\RooIndustriesGovernorSecure-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(marker)))[..32];
 
-    private sealed record Manifest(string Id, string Source, string? Legacy, string Started, long Files = 0);
+    private sealed record Manifest(string Id, string Source, string? Legacy, string Started, long Files = 0, Dictionary<string, string>? Identities = null);
 
     private static Manifest? ReadManifest(string folder, string file)
     {
@@ -293,6 +298,7 @@ public static class PolicyRootSecurity
         public readonly Dictionary<string, (long Length, long Ticks)> Copied = new(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> Retire = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<string> DroppedFolders = [];
+        public readonly Dictionary<string, string> Identities = new(StringComparer.OrdinalIgnoreCase);
         public string Phase = "copying";
         public bool Retires(string relative) => Retire.Contains(relative) || DroppedFolders.Any(folder => relative.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
         private long _last;
@@ -309,8 +315,10 @@ public static class PolicyRootSecurity
     private static void Pause(string at)
     {
 #if GOVERNOR_TEST_HOOKS
-        if (string.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT") ?? "detached", at, StringComparison.OrdinalIgnoreCase) &&
-            int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 30000));
+        var named = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT");
+        if (!string.Equals(named ?? "detached", at, StringComparison.OrdinalIgnoreCase)) return;
+        if (named is not null && Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_HOLD_SIGNAL") is { Length: > 0 }) Held();
+        else if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 30000));
 #endif
     }
 
@@ -466,7 +474,7 @@ public static class PolicyRootSecurity
                 if (relative is ".migrated" or ".migrating" || run.Kept.Contains(relative) || !Path.Exists(stale)) continue;
                 if (Directory.Exists(stale)) Directory.Delete(stale, true); else { File.SetAttributes(stale, FileAttributes.Normal); File.Delete(stale); }
             }
-        WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
+        WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files, Identities = run.Identities });
         var building = Path.Combine(temporary, ".migrating");
         if (File.Exists(building)) File.Delete(building);
     }
@@ -554,7 +562,7 @@ public static class PolicyRootSecurity
         if (info.IsLink || !info.IsDirectory || !NativeFiles.Inside(NativeFiles.FinalPath(handle), sourceFinal)) { skip(relative, "it changed into a link while it was copied"); return false; }
         if (!Trusted(NativeFiles.Owner(handle))) { skip(relative, "it was not created with administrator rights"); return false; }
         var target = Path.Combine(destination, relative);
-        Directory.CreateDirectory(target);
+        Directory.CreateDirectory(target); NoteIdentity(handle, relative, run.Identities);
         if (NativeFiles.SecurityDescriptor(handle) is { } descriptor)
         {
             var source = new DirectorySecurity();
@@ -683,13 +691,15 @@ public static class PolicyRootSecurity
     private static void Tidy(string root, string parent, string name, ProtectedFolder kind)
     {
         if (!Directory.Exists(parent) || Problem(root, kind, deep: false) is not null) return;
+        var migrated = ReadManifest(root, ".migrated");
+        CarryIdentities(root, migrated?.Identities);
         foreach (var candidate in Siblings(parent, name, "secure").ToArray())
         {
             var building = ReadManifest(candidate, ".migrating");
             if (building is null || File.Exists(Path.Combine(candidate, ".migrated")) || !SamePath(building.Source, root) || Problem(candidate, kind) is not null) continue;
             try { Directory.Delete(candidate, true); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
-        if (ReadManifest(root, ".migrated")?.Legacy is { } legacy && Directory.Exists(legacy) && Path.GetDirectoryName(Normalize(legacy)) is { } legacyParent && SamePath(legacyParent, parent) &&
+        if (migrated?.Legacy is { } legacy && Directory.Exists(legacy) && Path.GetDirectoryName(Normalize(legacy)) is { } legacyParent && SamePath(legacyParent, parent) &&
             Path.GetFileName(legacy).StartsWith(name + ".legacy-", StringComparison.OrdinalIgnoreCase)) RetireCopied(legacy, root, kind, parent, name);
     }
 
@@ -750,7 +760,7 @@ public static class PolicyRootSecurity
         if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "the folder is a link";
         var security = directory.GetAccessControl();
         if (!security.AreAccessRulesProtected) return "the folder inherits permissions";
-        if (!Trusted(security.GetOwner(typeof(SecurityIdentifier)))) return "the folder owner is not Administrators";
+        if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner || owner != Administrators) return "the folder owner is not Administrators";
         if (Writers(security) is { } writer) return writer + " can change the folder";
         if (!Limited(security, OwnerRights)) return "the folder does not limit owner rights";
         var deferred = new List<(string Path, Exception Error)>();
@@ -863,13 +873,6 @@ public static class PolicyRootSecurity
         return key?.GetValue(marker) is not null;
     }
 
-    private static void Mark(string marker, SecurityIdentifier user)
-    {
-        using var key = Registry.LocalMachine.CreateSubKey(MarkerKey, true);
-        if (key.GetValue(marker + ProtectedAtSuffix) is null) key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
-        if (key.GetValue(marker) is null) key.SetValue(marker, user.Value, RegistryValueKind.String);
-    }
-
     public static void RepairMarker(string root)
     {
         var marker = MarkerName(root);
@@ -883,40 +886,6 @@ public static class PolicyRootSecurity
     {
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
         return key?.GetValue(MarkerName(root) + ProtectedAtSuffix) is long time ? DateTime.FromFileTimeUtc(time) : null;
-    }
-
-    public static bool WrittenAfterProtection(string file)
-    {
-        var full = Normalize(file);
-        DateTime? latest = null;
-        for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
-        {
-            if (!Marked(MarkerName(directory))) continue;
-            if (ProtectedAt(directory) is not { } at) return false;
-            if (latest is null || at > latest) latest = at;
-        }
-        return latest is { } protectedAt && File.Exists(full) && File.GetCreationTimeUtc(full) > protectedAt;
-    }
-
-    public static bool SavedBeforeProtection(string file)
-    {
-        var full = Normalize(file);
-        var temporaries = OperationFiles.Temporaries(full).Where(File.Exists).ToArray();
-        string[] saved = File.Exists(full) ? [full] : temporaries;
-        if (saved.Length == 0) return false;
-        for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
-            if (Marked(MarkerName(directory))) return saved.Any(path => !WrittenAfterProtection(path));
-        return false;
-    }
-
-    public static void RequireWrittenAfterProtection(string file, string message)
-    {
-        if (!WrittenAfterProtection(file)) throw new InvalidDataException(message);
-    }
-
-    public static void RequireConfirmedEarlierVersion(string file, bool confirmed)
-    {
-        if (!confirmed && SavedBeforeProtection(file)) throw new EarlierVersionException(EarlierVersion.Refusal);
     }
 
     private static string ProfilePath(SecurityIdentifier user)
@@ -1070,7 +1039,7 @@ public sealed class PolicyRootLease : IDisposable
 
     internal static SafeFileHandle OpenDirectory(string path)
     {
-        var handle = CreateFile(PolicyRootSecurity.Normalize(path), 0x1 | 0x20000 | 0x100000, 0x1 | 0x2, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
+        var handle = CreateFile(PolicyRootSecurity.Normalize(path), 0x1 | 0x80 | 0x20000 | 0x100000, 0x1 | 0x2, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero);
         if (!handle.IsInvalid) return handle;
         var error = Marshal.GetLastWin32Error();
         handle.Dispose();
@@ -1096,6 +1065,8 @@ public sealed class PolicyRootLease : IDisposable
     }
 
     public bool Moved => !string.Equals(FinalPath(_handle), _opened, StringComparison.OrdinalIgnoreCase);
+
+    public string Identity => PolicyRootSecurity.IdentityText(_handle);
 
     internal static string? FinalPath(SafeFileHandle handle) => NativeFiles.FinalPath(handle);
 

@@ -463,7 +463,7 @@ public static class RooIndustriesSetupResponseHelper {
  }
 }
 '@ -OutputAssembly $hostExe -OutputType ConsoleApplication
-    $completed='{"status":"completed","data":{"hostRunning":false,"state":{"status":"stopped"}}}'
+    $completed='{"schemaVersion":1,"status":"completed","data":{"hostRunning":false,"state":{"status":"stopped"}}}'
     $hostResponses=@(
         @{name='nonzero-completed';code=3;stderr='';json=$completed;reason='policy-status failed \(exit 3\)'},
         @{name='stderr-completed';code=0;stderr='host-error-before-completed';json=$completed;reason='policy-status failed \(exit 0\): host-error-before-completed'},

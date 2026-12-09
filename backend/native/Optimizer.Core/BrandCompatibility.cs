@@ -36,8 +36,9 @@ public static class BrandCompatibility
         var parent = PolicyRootSecurity.CanonicalPath(localAppData);
         if (roots.Any(root => !Path.IsPathFullyQualified(root) || !string.Equals(PolicyRootSecurity.CanonicalPath(Path.GetDirectoryName(root)!), parent, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("This Windows user's AppData folder setting changed or names several protected folders. The app kept the existing data. Restore the folder setting before opening the app again.");
+        PolicyRootSecurity.SettleMarkers();
         foreach (var root in roots)
-            if (!Directory.Exists(root) || PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is not null || PolicyRootSecurity.HasPendingDataRootRepair(root))
+            if (!Directory.Exists(root) || PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is not null || PolicyRootSecurity.HasPendingDataRootRepair(root) || PolicyRootSecurity.IdentityDiffers(root))
                 PolicyRootSecurity.RepairMarkedDataRoot(root);
         return DataRoot(localAppData);
     }

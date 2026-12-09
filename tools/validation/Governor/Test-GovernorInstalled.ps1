@@ -399,6 +399,7 @@ switch($Phase){
         $keptMarkers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
         Check (Test-Path -LiteralPath (Join-Path $dataRoot 'operations') -PathType Container) 'Uninstall kept the operations folder with its journals'
         Check ($null -ne $keptMarkers -and $null -ne $keptMarkers.GetValue($dataRoot.ToUpperInvariant())) 'Uninstall kept the data folder protection marker'
+        Check ($null -ne $keptMarkers -and $keptMarkers.GetValue($dataRoot.ToUpperInvariant()+'|identity') -is [string]) 'Uninstall kept the kept data folder''s identity, so a reinstall trusts it again'
         if($probe){Check (Same (Read-Controls $probe) $state.original) 'Uninstall gave the running probe its original 8 controls back'}else{Check $false 'The long-running probe is still alive to verify restoration'}
     }
     'cleanup' {Invoke-GiCleanup}

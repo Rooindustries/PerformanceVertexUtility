@@ -369,7 +369,7 @@ public sealed class FileLease : IDisposable
         if (!GetStandardInformation(handle, 1, out var information, Marshal.SizeOf<FileStandardInfo>())) Fail("GetFileInformationByHandleEx(FileStandardInfo)");
         return information;
     }
-    private static FileIdentity Identity(SafeFileHandle handle)
+    internal static FileIdentity Identity(SafeFileHandle handle)
     {
         var buffer = Marshal.AllocHGlobal(24);
         try

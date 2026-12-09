@@ -54,7 +54,7 @@ public static class DataFolder
 
     public static bool Holds(string child) => string.Equals(Path.GetDirectoryName(PolicyRootSecurity.Normalize(child)), Root, StringComparison.OrdinalIgnoreCase);
 
-    public static bool Secured(string root) => PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) && PolicyRootSecurity.Problem(root, Kind, deep: false) is null;
+    public static bool Secured(string root) => PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) && PolicyRootSecurity.Problem(root, Kind, deep: false) is null && PolicyRootSecurity.IdentityMatches(root);
 
     public static string Ensure()
     {
@@ -82,6 +82,7 @@ public static class DataFolder
             PolicyRootLease lease;
             try { lease = PolicyRootLease.Acquire(root, Kind, deep: false); }
             catch (Exception error) when (error is UnauthorizedAccessException or IOException) { throw new UnauthorizedAccessException(NotProtected + " (" + error.Message + ")", error); }
+            if (!PolicyRootSecurity.IdentityMatches(root)) { lease.Dispose(); throw new UnauthorizedAccessException(NotProtected); }
             _lease?.Dispose();
             _lease = lease;
             return root;

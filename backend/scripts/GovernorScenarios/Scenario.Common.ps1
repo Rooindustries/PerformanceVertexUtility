@@ -206,6 +206,7 @@ function Enter-Scenario([string]$Name){
     $scenarioAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow'))
     (Get-Item -LiteralPath $script:scenarioRoot).SetAccessControl($scenarioAcl)
     [IO.Directory]::CreateDirectory($script:policyParent)|Out-Null
+    Core 'operations-secure' @{operationsRoot=(Join-Path $script:policyParent 'operations')}|Out-Null
 }
 
 function Exit-Scenario {

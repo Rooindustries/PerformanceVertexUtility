@@ -82,6 +82,7 @@ function Initialize-ClaimsRedirect {
         Remove-ClaimsProfile $script:claimsProfile
         $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
     })
+    Core 'operations-secure' @{operationsRoot=(Join-Path $script:claimsData 'operations')}|Out-Null
     Note 'claimsIsolation' @{local=$script:claimsLocal;rules=$script:claimsRules;overlay='child-only HKEY_USERS and HKLM PowerShell drive'}
 }
 
@@ -1225,7 +1226,7 @@ function Test-ScenarioCleanupMarkerIsolation {
     $sameLeaf=Join-Path $outside (Split-Path $script:scenarioRoot -Leaf)
     [IO.Directory]::CreateDirectory($sameLeaf)|Out-Null
     $key='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-    $name=(Join-Path $sameLeaf 'other-rules').ToUpperInvariant()
+    $name=[IO.Directory]::CreateDirectory((Join-Path $sameLeaf 'other-rules')).FullName.ToUpperInvariant()
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     try {
         New-ItemProperty -LiteralPath $key -Name $name -Value $sid -PropertyType String -ErrorAction Stop|Out-Null

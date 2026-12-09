@@ -17,7 +17,7 @@ static class FixtureCleanupChecks
         var checks = new List<string>();
         void Check(bool ok, string text) { if (!ok) throw new Exception(text); checks.Add(text); Console.WriteLine("PASS " + text); }
         string NewRoot() => Path.Combine(frame, "case-" + Guid.NewGuid().ToString("N"));
-        void Mark(string root) => typeof(PolicyRootSecurity).GetMethod("Mark", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, [PolicyRootSecurity.MarkerName(root), new SecurityIdentifier(sid)]);
+        void Mark(string root) { key.SetValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord); key.SetValue(PolicyRootSecurity.MarkerName(root), sid, RegistryValueKind.String); }
         void Reject(Action action, string text) { try { action(); } catch (Exception error) when (error is InvalidDataException or InvalidOperationException or AggregateException or TimeoutException) { Check(true, text); return; } throw new Exception("Expected refusal: " + text); }
         var dotnet = Environment.ProcessPath!; var dll = typeof(FixtureCleanupChecks).Assembly.Location;
         var sealedBin = Path.Combine(frame, "unreadable"); Directory.CreateDirectory(sealedBin);

@@ -39,7 +39,7 @@ public static class OperationsFolder
     {
         root = PolicyRootSecurity.Normalize(root);
         DataFolder.EnsureFor(root);
-        if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) || PolicyRootSecurity.Problem(root, Kind, deep: false) is not null) Secure(root);
+        if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) || PolicyRootSecurity.Problem(root, Kind, deep: false) is not null || !PolicyRootSecurity.IdentityMatches(root)) Secure(root);
         if (PolicyRootSecurity.Elevated()) EnsureTimerFolder(root);
         return root;
     }

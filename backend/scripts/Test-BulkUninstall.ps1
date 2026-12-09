@@ -21,6 +21,7 @@ function Get-Refusal([scriptblock]$Call){
     return [string]$first.message
 }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bulk-uninstall-'+[guid]::NewGuid().ToString('N'))
+$heldRoot=Join-Path $root 'held-restore'
 $artifacts=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'artifacts\validation'
 $outside=Join-Path $artifacts ('bulk-uninstall-outside-'+[guid]::NewGuid().ToString('N'))
 $ordinary=Join-Path ([IO.Path]::GetTempPath()) ('ordinary-program-'+[guid]::NewGuid().ToString('N'))
@@ -109,12 +110,7 @@ public static class RooIndustriesBulkAccessFixture {
     public static void RestoreDebug(int attributes) { Adjust(attributes & 2); }
 }
 '@
-function Set-FixtureProtection([string]$Root){
-    if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Restore checks need administrator rights to protect the fixture folder as the app protects its data folder.'}
-    $script:fixtureMarker=Get-RooIndustriesDataRootMarkerName $Root
-    $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($markerKey,$true)
-    try{$key.SetValue($script:fixtureMarker+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord);$key.SetValue($script:fixtureMarker,[Security.Principal.WindowsIdentity]::GetCurrent().User.Value,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
-}
+function Set-FixtureProtection([string]$Root){Protect-RooIndustriesFixtureFolder $Root $markerKey}
 function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
     $guarded=@($root,$outside,$ordinary,$unmarked)
@@ -634,11 +630,22 @@ function global:Get-FileHash {
     }
     foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
         $blocked=Read-Result (& (Join-Path $PSScriptRoot $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)
-        $flag=@($blocked.gates|Where-Object {$_.gateId -eq 'disposable-fixture-flag' -and $_.blocking})
+        $gate=if($held[0] -like 'Restore-Uninstall*'){'written-after-protection'}else{'disposable-fixture-flag'}
+        $flag=@($blocked.gates|Where-Object {$_.gateId -eq $gate -and $_.blocking})
         $kept=$blocked.status -eq 'blocked' -and $flag.Count -eq 1 -and -not(Test-Path -LiteralPath $restoreTarget)
-        Assert $kept ('Without its fixture switch, '+$held[0]+' answers a fixture manifest as before: blocked, nothing restored')
+        $message='Without its fixture switch, '+$held[0]+' refuses a fixture manifest at '+$gate
+        Assert $kept ($message+', nothing restored')
     }
     $productionKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    Protect-RooIndustriesFixtureFolder $heldRoot $productionKey ([DateTime]::UtcNow.AddMinutes(-1))
+    $heldRollback=Join-Path $heldRoot 'fixture-rollback.json'
+    $heldManifest=@{manifestId='fixture';fixtureRoot=$root;realSystemRollback=$false;fileBackups=$fileBackups}
+    Write-RooIndustriesOperationJson $heldManifest $heldRollback
+    $blocked=Read-Result (& $restoreScript -RollbackManifestPath $heldRollback -ConfirmApply)
+    $flag=@($blocked.gates|Where-Object {$_.gateId -eq 'disposable-fixture-flag' -and $_.blocking})
+    $kept=$blocked.status -eq 'blocked' -and $flag.Count -eq 1 -and -not(Test-Path -LiteralPath $restoreTarget)
+    $message='In a protected folder, without its fixture switch, Restore-UninstallCleanupExecution.ps1 answers '
+    Assert $kept ($message+'a fixture manifest as before: blocked, nothing restored')
     $keyRefusal=Get-Refusal {& $restoreScript -RollbackManifestPath $fixtureRollback -ConfirmApply -AllowDisposableFixtureApply -FixtureMarkerKey $productionKey}
     Assert ($keyRefusal -ceq "A fixture key must be the run's own fixture key." -and -not(Test-Path -LiteralPath $restoreTarget)) 'Restore-UninstallCleanupExecution.ps1 refuses a fixture marker key that is not the run''s own, before either arm'
     [IO.Directory]::CreateDirectory($outside)|Out-Null
@@ -731,6 +738,13 @@ function global:Get-FileHash {
 
 } finally {
     try{Remove-FixtureProtection}catch{Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)"}
+    $appMarkers='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($appMarkers,$true)
+    if($markers){
+        $name=Get-RooIndustriesDataRootMarkerName $heldRoot
+        foreach($suffix in '','|protected-at','|identity'){$markers.DeleteValue($name+$suffix,$false)}
+        $markers.Dispose()
+    }
     foreach($process in @(Get-CimInstance Win32_Process|Where-Object {$_.Name -ieq 'msiexec.exe' -and $_.CommandLine -like "*$msiCode*"})){Stop-Process -Id $process.ProcessId -Force}
     $tracked=@($liveFixtures|ForEach-Object {$_.Id})
     foreach($process in @(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)})){

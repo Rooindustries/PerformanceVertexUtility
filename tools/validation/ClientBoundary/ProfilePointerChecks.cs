@@ -130,7 +130,7 @@ internal static class ProfilePointerChecks
                 File.Delete(rollback);
                 using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
                 markers?.DeleteValue(marker, false);
-                markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+                markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false); markers?.DeleteValue(marker + "|identity", false);
             }
         });
     }

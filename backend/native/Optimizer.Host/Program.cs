@@ -44,10 +44,10 @@ try
             lock (Console.Out) { Console.Out.WriteLine("ROO_INDUSTRIES_PARTIAL " + JsonSerializer.Serialize(new { schemaVersion = 1, status = "partial", data = progress }, progressOptions)); Console.Out.Flush(); }
         };
     }
-    var catalog = OperationFiles.Read<JsonElement>(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
-    var names = catalog.GetProperty("protectedProcesses").EnumerateArray().SelectMany(item => item.GetProperty("names").EnumerateArray())
-        .Select(name => new Regex("^" + Regex.Escape(name.GetString()!).Replace("\\*", ".*").Replace("\\?", ".") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))).ToArray();
-    bool Excluded(RunningProcess process) => names.Any(pattern => pattern.IsMatch(Path.GetFileName(process.ExecutablePath)));
+    var names = new Lazy<Regex[]>(() => OperationFiles.Read<JsonElement>(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"))
+        .GetProperty("protectedProcesses").EnumerateArray().SelectMany(item => item.GetProperty("names").EnumerateArray())
+        .Select(name => new Regex("^" + Regex.Escape(name.GetString()!).Replace("\\*", ".*").Replace("\\?", ".") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))).ToArray());
+    bool Excluded(RunningProcess process) => names.Value.Any(pattern => pattern.IsMatch(Path.GetFileName(process.ExecutablePath)));
     void RequireEarlierReceipts()
     {
         if (request.FixturePath is not null) return;
@@ -170,8 +170,11 @@ try
             break;
         case "protected-session-recover":
             RequireConfirmation(request);
-            PolicyRootSecurity.RequireConfirmedEarlierVersion(Path.Combine(Require(request.SessionRoot, "session directory"), "session.json"), request.AcceptEarlierVersion == true);
-            data = new ProtectedSessions(Excluded).Recover(Require(request.SessionRoot, "session directory"), Require(request.OperationId, "session identity"));
+            using (PolicyRootSecurity.HoldConfirmedEarlierVersion(Path.Combine(Require(request.SessionRoot, "session directory"), "session.json"), request.AcceptEarlierVersion == true))
+            {
+                PolicyRootSecurity.Held();
+                data = new ProtectedSessions(Excluded).Recover(Require(request.SessionRoot, "session directory"), Require(request.OperationId, "session identity"));
+            }
             break;
         case "protected-session-watch":
             RequireConfirmation(request);
@@ -197,11 +200,14 @@ try
             break;
         case "process-restore":
             RequireConfirmation(request);
-            PolicyRootSecurity.RequireConfirmedEarlierVersion(Require(request.JournalPath, "journal path"), request.AcceptEarlierVersion == true);
-            var recorded = OperationFiles.Read<ProcessControlJournal>(Require(request.JournalPath, "journal path"));
-            var restorePolicy = new ProcessPolicyStore(request.PolicyRoot ?? ProcessPolicyStore.DefaultRoot);
-            restorePolicy.RequireUnownedRestore(recorded.Preview.Identity, recorded.Changes.Select(change => change.Name));
-            data = engine.RestoreApplyOnce(Require(request.JournalPath, "journal path"), Path.GetDirectoryName(restorePolicy.Root)!, request.RepoRoot);
+            using (PolicyRootSecurity.HoldConfirmedEarlierVersion(Require(request.JournalPath, "journal path"), request.AcceptEarlierVersion == true))
+            {
+                PolicyRootSecurity.Held();
+                var recorded = OperationFiles.Read<ProcessControlJournal>(Require(request.JournalPath, "journal path"));
+                var restorePolicy = new ProcessPolicyStore(request.PolicyRoot ?? ProcessPolicyStore.DefaultRoot);
+                restorePolicy.RequireUnownedRestore(recorded.Preview.Identity, recorded.Changes.Select(change => change.Name));
+                data = engine.RestoreApplyOnce(Require(request.JournalPath, "journal path"), Path.GetDirectoryName(restorePolicy.Root)!, request.RepoRoot);
+            }
             break;
         case "rules-list":
             data = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).ReadRules().Select(pair => pair.Rule).ToArray();
@@ -220,6 +226,7 @@ try
             break;
         case "policy-run":
             RequireConfirmation(request);
+            _ = names.Value;
             using (var cancellation = new CancellationTokenSource())
             {
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
@@ -263,6 +270,9 @@ try
             if (request.UserSid is null) DataFolder.EnsureFor(securedRoot);
             data = new { migrated = PolicyRootSecurity.Secure(securedRoot, request.UserSid), report = PolicyRootSecurity.LastReport };
             if (request.UserSid is null) ProcessPolicyAdoption.Adopt(securedRoot);
+            break;
+        case "governor-root-verdict":
+            data = PolicyRootSecurity.TrustedRoot(Require(request.PolicyRoot, "policy root"), Require(request.UserSid, "Windows user"));
             break;
         case "policy-adopt":
             RequireConfirmation(request);
@@ -311,16 +321,22 @@ try
             break;
         case "cleanup-restore":
             RequireConfirmation(request);
-            PolicyRootSecurity.RequireWrittenAfterProtection(Require(request.JournalPath, "journal path"), OperationsFolder.EarlierBackup(request.JournalPath!));
-            data = Cleanup(request).Restore(Require(request.JournalPath, "journal path"));
+            using (PolicyRootSecurity.HoldWrittenAfterProtection(Require(request.JournalPath, "journal path"), OperationsFolder.EarlierBackup(request.JournalPath!)))
+            {
+                PolicyRootSecurity.Held();
+                data = Cleanup(request).Restore(Require(request.JournalPath, "journal path"));
+            }
             break;
         case "cleanup-batch-preview":
             data = CleanupBatch.Preview(Require(request.OutputPath, "output path"), request.CleanupOperations ?? throw new InvalidDataException("Application cleanup reviews are required."));
             break;
         case "cleanup-batch-apply":
             RequireConfirmation(request);
-            PolicyRootSecurity.RequireConfirmedEarlierVersion(Require(request.JournalPath, "journal path"), request.AcceptEarlierVersion == true);
-            data = Batch(request).Apply(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"), Require(request.JournalPath, "journal path"), request.CancellationId);
+            using (PolicyRootSecurity.HoldConfirmedEarlierVersion(Require(request.JournalPath, "journal path"), request.AcceptEarlierVersion == true))
+            {
+                PolicyRootSecurity.Held();
+                data = Batch(request).Apply(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"), Require(request.JournalPath, "journal path"), request.CancellationId);
+            }
             break;
         case "cleanup-batch-cancel":
             RequireConfirmation(request);
@@ -328,8 +344,11 @@ try
             break;
         case "cleanup-batch-restore":
             RequireConfirmation(request);
-            PolicyRootSecurity.RequireWrittenAfterProtection(Require(request.JournalPath, "journal path"), OperationsFolder.EarlierBackup(request.JournalPath!));
-            data = Batch(request).Restore(Require(request.JournalPath, "journal path"), request.RestoreAppIds);
+            using (PolicyRootSecurity.HoldWrittenAfterProtection(Require(request.JournalPath, "journal path"), OperationsFolder.EarlierBackup(request.JournalPath!)))
+            {
+                PolicyRootSecurity.Held();
+                data = Batch(request).Restore(Require(request.JournalPath, "journal path"), request.RestoreAppIds);
+            }
             break;
         default: throw new InvalidDataException("Unknown optimizer action.");
     }

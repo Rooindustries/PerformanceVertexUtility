@@ -32,11 +32,17 @@ $iscc=Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe';if(-not(Test-
 $hash=(Get-HarnessFileSha256 (Join-Path $Stage 'backend\scripts\Invoke-GovernorSetup.ps1'))
 $commonHash=(Get-HarnessFileSha256 (Join-Path $Stage 'backend\scripts\BrandCompatibility.Common.ps1'))
 $stopHash=(Get-HarnessFileSha256 (Join-Path $Stage 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs'))
+$verdictFiles=@(Get-HarnessTree (Join-Path $Stage 'backend\bin\optimizer') -FilesOnly -Depth 1)
+$verdictLines=@($verdictFiles|ForEach-Object {
+    (Get-HarnessFileSha256 $_.FullName).ToLowerInvariant()+' '+(Split-Path $_.FullName -Leaf).ToLowerInvariant()+"`n"
+}|Sort-Object)
+$verdictBytes=[Text.Encoding]::ASCII.GetBytes($verdictLines -join '')
+$verdictHash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($verdictBytes)).Replace('-','')
 $version=(Get-HarnessItem (Join-Path $Stage 'app\RooIndustries.OptimizationSuite.App.exe')).VersionInfo.ProductVersion.Trim()
 if($version -notmatch '^(\d+\.\d+\.\d+)(?:-|\+|$)'){throw 'Copy-failure stage ProductVersion is invalid'}
 $numericVersion=$Matches[1]+'.0'
 $name='RooIndustries-OptimizationSuite-'+$version+'-setup'
-$arguments=@('/Q',('/DAppVersion='+$version),('/DAppNumericVersion='+$numericVersion),('/DGovernorSetupHash='+$hash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$Stage),('/DOutputDir='+$OutRoot),('/DOutputName='+$name),$script)|ForEach-Object {'"'+$_+'"'}
+$arguments=@('/Q',('/DAppVersion='+$version),('/DAppNumericVersion='+$numericVersion),('/DGovernorSetupHash='+$hash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DVerdictHostHash='+$verdictHash),('/DSourceDir='+$Stage),('/DOutputDir='+$OutRoot),('/DOutputName='+$name),$script)|ForEach-Object {'"'+$_+'"'}
 Invoke-HarnessProcess $iscc ($arguments -join ' ') 'copy-failure-build'|Out-Null
 $exe=Join-Path $OutRoot ($name+'.exe')
 Complete-HarnessInvocation 'pass' -Cleanup|Out-Null

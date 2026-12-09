@@ -280,7 +280,13 @@ $setupName = "RooIndustries-OptimizationSuite-$version-setup"
 $governorSetupHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1')) -Algorithm SHA256).Hash
 $governorSetupCommonHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1')) -Algorithm SHA256).Hash
 $processStopHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')) -Algorithm SHA256).Hash
-$isccArguments = @('/Q', "/DAppVersion=$version", "/DGovernorSetupHash=$governorSetupHash", "/DGovernorSetupCommonHash=$governorSetupCommonHash", "/DProcessStopHash=$processStopHash", "/DAppNumericVersion=$numericVersion", "/DSourceDir=$stage", "/DOutputDir=$OutputRoot", "/DOutputName=$setupName", (Join-Path $releaseTools 'RooIndustries.OptimizationSuite.iss'))
+$verdictFiles = @(Get-ChildItem -LiteralPath (Join-Path $stage 'backend\bin\optimizer') -File -Force)
+$verdictLines = @($verdictFiles | ForEach-Object {
+    (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + ' ' + $_.Name.ToLowerInvariant() + "`n"
+} | Sort-Object)
+$verdictBytes = [Text.Encoding]::ASCII.GetBytes($verdictLines -join '')
+$verdictHostHash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($verdictBytes)).Replace('-', '')
+$isccArguments = @('/Q', "/DAppVersion=$version", "/DGovernorSetupHash=$governorSetupHash", "/DGovernorSetupCommonHash=$governorSetupCommonHash", "/DProcessStopHash=$processStopHash", "/DVerdictHostHash=$verdictHostHash", "/DAppNumericVersion=$numericVersion", "/DSourceDir=$stage", "/DOutputDir=$OutputRoot", "/DOutputName=$setupName", (Join-Path $releaseTools 'RooIndustries.OptimizationSuite.iss'))
 if ($signing) { $isccArguments += @('/DSignInstaller=1', ('/Sroosign=' + $innoSignCommand)) }
 Invoke-Checked $iscc $isccArguments 'Installer build'
 $setup = Join-Path $OutputRoot ($setupName + '.exe')

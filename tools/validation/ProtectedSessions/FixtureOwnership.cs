@@ -15,12 +15,13 @@ sealed class FixtureScope
     internal string Root { get; }
     readonly string marker, evidence, sid;
     readonly Dictionary<string, (RegistryValueKind Kind, object Value)> owned = [];
+    string[] Names => [marker, marker + PolicyRootSecurity.ProtectedAtSuffix, marker + PolicyRootSecurity.IdentitySuffix];
     internal FixtureScope(string root, string evidenceFolder)
     {
         Root = Path.GetFullPath(root); evidence = Path.Combine(evidenceFolder, "cleanup-" + Guid.NewGuid().ToString("N") + ".json");
         marker = PolicyRootSecurity.MarkerName(Root); using var identity = WindowsIdentity.GetCurrent(); sid = identity.User!.Value;
         using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-        if (Directory.Exists(Root) || File.Exists(Root) || key?.GetValueNames().Any(name => name.Equals(marker, StringComparison.OrdinalIgnoreCase) || name.Equals(marker + PolicyRootSecurity.ProtectedAtSuffix, StringComparison.OrdinalIgnoreCase)) == true) throw new InvalidOperationException("Fixture root or marker collision; preserved " + Root);
+        if (Directory.Exists(Root) || File.Exists(Root) || key?.GetValueNames().Intersect(Names, StringComparer.OrdinalIgnoreCase).Any() == true) throw new InvalidOperationException("Fixture root or marker collision; preserved " + Root);
         Directory.CreateDirectory(evidenceFolder); Save("allocated");
     }
     void Save(string status, string? error = null) => File.WriteAllText(evidence, JsonSerializer.Serialize(new { Root, marker, sid, status, error, fields = owned.Select(pair => new { name = pair.Key, kind = pair.Value.Kind, value = pair.Value.Value }) }, new JsonSerializerOptions { WriteIndented = true }));
@@ -32,17 +33,17 @@ sealed class FixtureScope
         try
         {
             using var before = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-            if (before?.GetValueNames().Any(name => name.Equals(marker, StringComparison.OrdinalIgnoreCase) || name.Equals(marker + PolicyRootSecurity.ProtectedAtSuffix, StringComparison.OrdinalIgnoreCase)) == true || Directory.Exists(Root) || File.Exists(Root)) throw new InvalidOperationException("Fixture changed before Secure; retained " + evidence);
+            if (before?.GetValueNames().Intersect(Names, StringComparer.OrdinalIgnoreCase).Any() == true || Directory.Exists(Root) || File.Exists(Root)) throw new InvalidOperationException("Fixture changed before Secure; retained " + evidence);
             var start = DateTime.UtcNow.ToFileTimeUtc(); Save("securing");
             try { if (action is null) OperationsFolder.Secure(Root); else action(); }
             finally
             {
                 using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-                foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix })
+                foreach (var name in Names)
                 {
                     if (key?.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase) != true) continue;
                     var kind = key.GetValueKind(name); var value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                    if (name == marker ? kind != RegistryValueKind.String || !Equals(value, sid) : kind != RegistryValueKind.QWord || value is not long time || time < start || time > DateTime.UtcNow.ToFileTimeUtc()) { Save("marker-conflict", name); throw new InvalidDataException("Unowned fixture marker retained: " + name + "; receipt " + evidence); }
+                    if (name == marker ? kind != RegistryValueKind.String || !Equals(value, sid) : name.EndsWith("|identity", StringComparison.Ordinal) ? kind != RegistryValueKind.String : kind != RegistryValueKind.QWord || value is not long time || time < start || time > DateTime.UtcNow.ToFileTimeUtc()) { Save("marker-conflict", name); throw new InvalidDataException("Unowned fixture marker retained: " + name + "; receipt " + evidence); }
                     owned[name] = (kind, value!); Save("secured");
                 }
             }
@@ -95,7 +96,7 @@ sealed class FixtureScope
             try
             {
                 using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-                foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix })
+                foreach (var name in Names)
                 {
                     if (key?.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase) != true) continue;
                     if (!owned.TryGetValue(name, out var field) || key.GetValueKind(name) != field.Kind || !Equals(key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames), field.Value)) throw new InvalidDataException("Fixture marker changed; preserved " + name);
