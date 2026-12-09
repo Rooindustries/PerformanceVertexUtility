@@ -157,9 +157,11 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
 function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
+    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch { $first = $_.Exception.Message }
     try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    try { $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle(); return } catch {}
+    $name = $e.Current.AutomationId; if (-not $name) { $name = $e.Current.Name }
+    throw "Could not click '$name' (enabled=$($e.Current.IsEnabled)): $first"
 }
 function Set-Toggle($e, [bool]$on) {
     $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
