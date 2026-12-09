@@ -5,6 +5,9 @@ if (-not $DotNetPath) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop)
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
+. (Join-Path $repoRoot 'tools\validation\Shared\RegistryRedirect.ps1')
+$machineKeys = Get-RooIndustriesMachineKeySnapshot
+$governorRedirect = $null
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
@@ -80,16 +83,6 @@ function Invoke-GovernorWorker {
     $text = @(& $worker -Action $Action -PolicyRoot $policyRoot -DotNetPath $DotNetPath `
         -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
     return $text | ConvertFrom-Json
-}
-
-function Remove-GovernorMarker {
-    $markerKey = 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-    $markers = Get-Item -LiteralPath $markerKey -ErrorAction SilentlyContinue
-    if (-not $markers) { return }
-    $leaf = '*\' + (Split-Path $tempRoot -Leaf).ToUpperInvariant() + '\*'
-    foreach ($name in @($markers.GetValueNames() | Where-Object { $_ -like $leaf })) {
-        Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name
-    }
 }
 
 function Get-FixtureTaskName {
@@ -465,8 +458,10 @@ try {
     $policyRoot = Join-Path $tempRoot 'process-rules'
     $hostExe = [IO.Path]::GetFullPath((Join-Path $hostDirectory 'Optimizer.Host.exe'))
     $hostProject = Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
-    & $DotNetPath publish $hostProject -c Release -r win-x64 --self-contained true -o $hostDirectory | Out-Null
+    & $DotNetPath publish $hostProject -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o $hostDirectory | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Governor host publish failed.' }
+    $governorRedirect = New-RooIndustriesRegistryRedirect 'Resident'
+    Add-RooIndustriesRegistryRedirectFile $governorRedirect $hostDirectory
     $probeExe = Join-Path $tempRoot 'RooIndustriesFootprintProbe.exe'
     $probeSource = 'public static class P { public static void Main() { System.Threading.Thread.Sleep(-1); } }'
     Add-Type -TypeDefinition $probeSource -OutputAssembly $probeExe -OutputType ConsoleApplication
@@ -1070,7 +1065,7 @@ try {
         Add-Failure "backend/state is not empty or changed during resident validation: before=$stateBefore after=$stateAfter"
     }
 
-    Remove-GovernorMarker
+    Remove-RooIndustriesRegistryRedirect $governorRedirect
     $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
     $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {
@@ -1093,7 +1088,7 @@ try {
     foreach ($decoy in $decoys) { try { Stop-RooIndustriesValidationProcess $decoy } catch { } }
     foreach ($item in $suspended) { $item.Dispose() }
     if (-not $cleanupDone) {
-        try { Remove-GovernorMarker } catch { Write-Host "Cleanup: $($_.Exception.Message)" }
+        try { Remove-RooIndustriesRegistryRedirect $governorRedirect } catch { Add-Failure "Registry redirect cleanup: $($_.Exception.Message)" }
         $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
         $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
         if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {
@@ -1102,6 +1097,7 @@ try {
     }
 }
 
+if ((Get-RooIndustriesMachineKeySnapshot) -ceq $machineKeys) { Add-Pass 'The real GovernorRoots and SuspendedForMove keys are exactly as before the run' } else { Add-Failure 'The run changed the real GovernorRoots or SuspendedForMove keys' }
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Resident backend runtime validation completed. $($passes.Count) checks passed."
