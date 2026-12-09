@@ -129,7 +129,7 @@ function Invoke-ConstrainedGameCleanup {
 function Stop-PriorTimer($Task, [string]$ControlRoot, [string]$SessionPath) {
     if (-not (Test-Path -LiteralPath $SessionPath)) { return }
     $prior = Get-Content -LiteralPath $SessionPath -Raw | ConvertFrom-Json
-    if (-not $prior.acquired -or $prior.released -or -not (Get-Process -Id $prior.processId -ErrorAction SilentlyContinue)) { return }
+    if (-not $prior.acquired -or $prior.released -or -not (Timer-WorkerLive @{ pid = $prior.processId; creationTimeFileTimeUtc = $prior.creationTime })) { return }
     $priorTimer = Timer-Ownership $Task $ControlRoot $SessionPath ([DateTime]::MinValue)
     Stop-OwnedProcessIdentity $priorTimer.process
     Check $true 'the existing exact owned timer worker was stopped' ('pid=' + $priorTimer.process.pid + ' creation=' + $priorTimer.process.creationTimeFileTimeUtc)
