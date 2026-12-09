@@ -190,10 +190,12 @@ static class TimerStartupChecks
                 "Turning the setting on again after that interruption puts back the planned task with its sign-in trigger and leaves one owned task with a complete receipt");
             OperationFiles.Write(receiptPath, retried with { Phase = "creating", DefinitionHash = "" });
             var stale = store.Read(startup);
+            var on = new TweakProfile("timer-startup-on", "", [], [], [new ControlClaim("timer-startup", "on", stale, ControlValues.From(true))]);
+            var reviewed = ControlPlanning.Plan(null, [on], on.Id, store.Read, out _);
             store.Write(stale, ControlValues.From(false));
-            var refused = false;
-            try { store.Write(stale, ControlValues.From(true)); }
-            catch (InvalidDataException) { refused = true; }
+            var (refused, attempted) = (false, 0);
+            try { ControlExecution.Apply(reviewed, store, at => attempted = at); }
+            catch (InvalidDataException) { refused = true; ControlExecution.Rollback(reviewed, attempted, store); }
             check(stale.LostLease && refused && Named() == 0 && !File.Exists(receiptPath),
                 "A write reviewed while registration was unfinished is refused after off ended it, so the task stays removed");
             Marshal.FinalReleaseComObject(registered); registered = null;

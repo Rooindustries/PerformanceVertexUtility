@@ -126,8 +126,8 @@ try{
     Add-Row 'check' 0 $false $false ('The check stopped early: '+$_.Exception.Message)
 }finally{
     try{Reset-Timer}catch{Add-Row 'cleanup' 0 $false $false ('The check could not reset its timer: '+$_.Exception.Message)}
-    try{if(Test-Path -LiteralPath $base){Remove-Item -LiteralPath $base -Recurse -Force}}catch{Add-Row 'cleanup' 0 $false $false ('The check could not remove its fixture folder: '+$_.Exception.Message)}
-    $taskLeft=$false;try{$taskLeft=Test-Task}catch{Add-Row 'cleanup' 0 $false $false ('The check could not ask Task Scheduler for its timer task: '+$_.Exception.Message)}
+    $taskLeft=$null;try{$taskLeft=Test-Task}catch{Add-Row 'cleanup' 0 $false $false ('The check could not ask Task Scheduler for its timer task: '+$_.Exception.Message)}
+    if($taskLeft -eq $false){try{if(Test-Path -LiteralPath $base){Remove-Item -LiteralPath $base -Recurse -Force}}catch{Add-Row 'cleanup' 0 $false $false ('The check could not remove its fixture folder: '+$_.Exception.Message)}}
     $left=@($(if(Test-Path -LiteralPath $base){'fixture folder'}),$(if($taskLeft){'timer task'}))|Where-Object {$_}
     if($left.Count){Add-Row 'cleanup' 0 $false $false ('Left behind: '+($left -join ', '))}
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8

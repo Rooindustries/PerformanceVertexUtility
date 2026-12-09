@@ -57,6 +57,17 @@ static class DownloadBlockerChecks
             check(unfinished.LostLease && !File.Exists(path + ".blocker.json") && !later.Value.GetBoolean() && !later.LostLease, "Choosing off after an interrupted creation ends it instead of leaving its receipt behind");
             Directory.CreateDirectory(path); var made = store.Read(policy);
             OperationFiles.Write(path + ".blocker.json", new DownloadBlockerReceipt(OperationOwner.Current(), path, "creating", true, null, null, 0));
+            var (attempted, onRefusal) = (0, "");
+            var on = new TweakProfile("download-blocker-on", "", [], [], [new ControlClaim("download-blocker", "on", store.Read(address), ControlValues.From(true))]);
+            var reviewed = ControlPlanning.Plan(null, [on], on.Id, store.Read, out _);
+            try
+            {
+                try { ControlExecution.Apply(reviewed, store, at => attempted = at); }
+                catch (InvalidDataException error) { onRefusal = error.Message; ControlExecution.Rollback(reviewed, attempted, store); }
+            }
+            catch (Exception error) { onRefusal += " | " + error.Message; }
+            check(onRefusal == "The folder exists without a confirmed creation receipt. Its contents and permissions were left intact." && File.Exists(path + ".blocker.json") && store.Read(address).LostLease && store.Read(policy).Same(made),
+                "A refused on over an interruption that already made the folder keeps it unfinished and leaves the folder and its permissions as they were: " + onRefusal);
             var (cancelled, refusal) = (false, "");
             try
             {
