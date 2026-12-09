@@ -119,8 +119,21 @@ static class ReplaceRaceChecks
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
         var process = Process.Start(start)!;
         var line = process.StandardOutput.ReadLine();
-        if (line != "mapped") { process.Kill(); throw new InvalidOperationException("The mapping process did not map " + path + ": " + line); }
+        var fault = line == "mapped" ? Truncates(path) : line;
+        if (fault is not null) { process.Kill(); throw new InvalidOperationException("The mapping process did not map " + path + ": " + fault); }
         return new Holder(process);
+    }
+
+    private static string? Truncates(string path)
+    {
+        try
+        {
+            using var probe = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            probe.SetLength(probe.Length - 1);
+            return "the file could still be truncated";
+        }
+        catch (IOException error) when (error.HResult == unchecked((int)0x800704C8)) { return null; }
+        catch (Exception error) { return error.Message; }
     }
 
     private static void Race(Action<bool, string> check, string name, Action<string> read)
