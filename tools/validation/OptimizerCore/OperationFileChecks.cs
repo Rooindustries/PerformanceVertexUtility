@@ -58,6 +58,13 @@ static class OperationFileChecks
             var refused = LockFailure(deniedPath);
             check(refused is UnauthorizedAccessException && refused.Message == new Win32Exception(5).Message,
                 "A lock file the user may not open still fails with access denied, got " + refused?.GetType().Name);
+            var refusing = Directory.CreateDirectory(Path.Combine(root, "refusing"));
+            var refusingRule = refusing.GetAccessControl();
+            refusingRule.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateFiles, AccessControlType.Deny));
+            refusing.SetAccessControl(refusingRule);
+            var create = Failure(() => OperationFiles.Write(Path.Combine(refusing.FullName, "state.json"), original));
+            check(create is UnauthorizedAccessException && !Directory.EnumerateFileSystemEntries(refusing.FullName).Any(),
+                "A write into a folder that refuses new files fails with access denied and leaves nothing there, got " + create?.GetType().Name);
             var lockPath = Path.Combine(root, "claim");
             using (var holder = OperationFiles.Lock(lockPath))
             {
