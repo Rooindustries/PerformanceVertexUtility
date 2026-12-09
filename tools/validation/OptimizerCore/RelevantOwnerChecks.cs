@@ -429,11 +429,11 @@ static class RelevantOwnerChecks
                 var folder = Path.Combine(apps, "Roo Industries Batch 0");
                 var settings = Path.Combine(folder, "settings.txt");
                 string[] Stop() => (batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal).Entries[0].Error ?? "").Split(Environment.NewLine);
-                string[] heldStop, pendingStop;
+                string[] heldStop;
                 using (CreateFileW(settings, 1, 0, IntPtr.Zero, 3, 0, IntPtr.Zero)) heldStop = Stop();
                 holder = CreateFileW(settings, 0x80, 7, IntPtr.Zero, 3, 0, IntPtr.Zero);
                 CreateFileW(settings, 0x10000, 7, IntPtr.Zero, 3, 0x04000000, IntPtr.Zero).Dispose();
-                pendingStop = Stop();
+                var pendingStop = Stop();
                 holder.Dispose();
                 var goneStop = Stop();
                 var kept = Directory.Exists(folder);
