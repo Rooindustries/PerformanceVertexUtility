@@ -550,8 +550,7 @@ try {
             $taskReceipt = $worker.task
             $receiptHash = (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash
             Set-Profile $SharedTimerProfile
-            Clear-Picks
-            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            Invoke-Element (ById 'WindowsTweaksPreview'); Start-Sleep 2; Tweaks-Idle | Out-Null
             $sharedApplied = $true
             Apply-Reviewed 'a second profile with sign-in start on' 'timer' $forbid -MayBeEmpty
             Close-App
