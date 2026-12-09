@@ -27,7 +27,7 @@ function Invoke-Entry([string]$Path,[string]$Label,[string[]]$Arguments,[bool]$W
     $env:TEMP=Join-Path $case 'temp';$env:TMP=$env:TEMP
     $env:LOCALAPPDATA=Join-Path $case 'local';$env:APPDATA=Join-Path $case 'roaming'
     $errors=Join-Path $work ([guid]::NewGuid().ToString('N')+'.err')
-    try{$output=@(& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command $command 2>$errors});$code=$LASTEXITCODE}
+    try{$output=@(& {$ErrorActionPreference='Continue';& $shell -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) 2>$errors});$code=$LASTEXITCODE}
     finally{foreach($key in @($saved.Keys)){[Environment]::SetEnvironmentVariable($key,$saved[$key])}}
     $stderr=[IO.File]::ReadAllText($errors)
     $written=@(Get-ChildItem -LiteralPath $case -Recurse -Force -File|ForEach-Object {$_.FullName.Substring($case.Length)})
