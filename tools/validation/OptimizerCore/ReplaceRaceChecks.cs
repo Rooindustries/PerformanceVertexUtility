@@ -112,11 +112,12 @@ static class ReplaceRaceChecks
     internal static Holder Image(string path, int milliseconds)
     {
         File.Copy(Environment.ProcessPath!, path, true);
-        var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, UseShellExecute = false, ArgumentList = { "--image-holder", path, milliseconds.ToString() } };
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, ArgumentList = { "--image-holder", path, milliseconds.ToString() } };
         var process = Process.Start(start)!;
         var line = process.StandardOutput.ReadLine();
         var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
         if (fault is not null) { process.Kill(); process.WaitForExit(); process.Dispose(); throw new InvalidOperationException("The holding process did not map " + path + " as an image that refuses a replace: " + fault); }
+        process.StandardInput.WriteLine();
         return new Holder(process);
     }
 
@@ -125,6 +126,7 @@ static class ReplaceRaceChecks
         var image = LoadLibraryEx(path, IntPtr.Zero, Unresolved);
         if (image == IntPtr.Zero) { Console.WriteLine("LoadLibraryExW failed with " + Marshal.GetLastWin32Error()); return; }
         Console.WriteLine("mapped");
+        Console.ReadLine();
         Thread.Sleep(milliseconds);
         FreeLibrary(image);
     }
