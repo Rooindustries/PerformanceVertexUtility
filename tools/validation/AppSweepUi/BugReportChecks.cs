@@ -1592,12 +1592,13 @@ static class BugReportChecks
     {
         private readonly SafeFileHandle _handle;
         private readonly ManualResetEvent _broken = new(false);
-        private readonly IntPtr _overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+        private readonly IntPtr _overlapped;
 
         public Oplock(string path)
         {
             _handle = CreateFile(path, 0x80000000 | 0x10000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
             if (_handle.IsInvalid) throw new Win32Exception();
+            _overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
             Marshal.StructureToPtr(new NativeOverlapped { EventHandle = _broken.SafeWaitHandle.DangerousGetHandle() }, _overlapped, false);
             Granted = !DeviceIoControl(_handle, 0x90008, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, _overlapped) && Marshal.GetLastWin32Error() == 997;
         }
@@ -2022,7 +2023,6 @@ static class BugReportChecks
                     }
                     var held = busy && !between ? new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.None) : before && overdue ? new FileStream(earlier, FileMode.Open, FileAccess.Read, FileShare.None) : null;
                     Oplock? oplock = null;
-                    var since = Stopwatch.StartNew();
                     AppDomain.CurrentDomain.FirstChanceException += Pause;
                     try
                     {
@@ -2030,10 +2030,10 @@ static class BugReportChecks
                         if (pausing)
                         {
                             if (!paused.Wait(TimeSpan.FromSeconds(30))) return false;
+                            if (overdue) Thread.Sleep(TimeSpan.FromSeconds(3.5));
                             held?.Dispose();
                             if ((between || before && busy) && !Rotate()) return false;
                             if (busy) oplock = new Oplock(governor);
-                            if (overdue) Thread.Sleep(TimeSpan.FromSeconds(3.5) - since.Elapsed);
                             resume.Set();
                             if (oplock is not null && (!oplock.Broken() || !Ended(10))) return false;
                         }
@@ -2050,6 +2050,37 @@ static class BugReportChecks
                     return read == (busy ? ("", "", Busy + Changed) : absent ? (big, "", "governor.log.1 was not found.\n") : overdue ? (newest, "", Changed) : (newest, big, ""));
                 });
             }
+
+        Arm("A governor log that rolls over in the bug report's fallback, after its fresh governor.log read and before its last governor.log.1 check, is reported without saying governor.log.1 was not found, because that last check found it", big, null, () =>
+        {
+            var paused = new ManualResetEventSlim();
+            var resume = new ManualResetEventSlim();
+            var lockedReads = 4;
+            void Pause(object? sender, FirstChanceExceptionEventArgs args)
+            {
+                if (args.Exception is not AggregateException { InnerException: IOException { HResult: unchecked((int)0x80070021) } } || Interlocked.Decrement(ref lockedReads) != 0) return;
+                paused.Set();
+                resume.Wait();
+            }
+            var locked = new FileStream(governor, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            AppDomain.CurrentDomain.FirstChanceException += Pause;
+            try
+            {
+                locked.Lock(0, locked.Length);
+                Start(1_000_000);
+                if (!paused.Wait(TimeSpan.FromSeconds(30))) return false;
+                locked.Dispose();
+                GovernorLog.Write(rules, new GovernorAdoption(9999, true));
+                if (!File.Exists(earlier)) return false;
+            }
+            finally
+            {
+                resume.Set();
+                AppDomain.CurrentDomain.FirstChanceException -= Pause;
+                locked.Dispose();
+            }
+            return Finish() == ("", "", "governor.log could not be read.\n" + Changed);
+        });
 
         kept = live;
         if (!live)
