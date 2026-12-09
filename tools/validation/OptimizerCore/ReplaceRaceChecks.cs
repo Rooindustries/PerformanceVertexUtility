@@ -30,7 +30,7 @@ static class ReplaceRaceChecks
             using var open = new FileStream(Path.Combine(staging, ".complete"), FileMode.Create, FileAccess.Write, FileShare.Read);
             var denied = Move(() => Directory.Move(staging, folder));
             var closed = Task.Delay(300).ContinueWith(_ => open.Dispose());
-            var outcome = Move(() => OperationFiles.WhileDenied(() => Directory.Move(staging, folder)));
+            var outcome = Move(() => OperationFiles.WhileDenied(folder, () => Directory.Move(staging, folder)));
             closed.Wait();
             check(denied.Contains(" 0x80070005") && outcome == "moved" && File.Exists(Path.Combine(folder, ".complete")),
                 "A folder publish that Windows denies while a file inside it is open waits and lands once the file closes: " + denied + ", then " + outcome);
@@ -72,10 +72,10 @@ static class ReplaceRaceChecks
             check(outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
                 "A replace waits while another process maps the file it replaces as an image and lands once the image is unmapped: " + outcome);
             var clock = new Stopwatch();
-            using (Image(path, 5000)) { clock.Start(); outcome = Replace(); clock.Stop(); }
-            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(image),
-                "A replace that another process blocks past the wait with an image mapping fails with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
-            using (Image(path, 5000))
+            using (Image(path, 8000)) { clock.Start(); outcome = Replace(); clock.Stop(); }
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(image),
+                "A replace that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
+            using (Image(path, 8000))
             {
                 Hide(true);
                 outcome = Replace();
@@ -89,8 +89,8 @@ static class ReplaceRaceChecks
             clock.Restart();
             outcome = Replace();
             clock.Stop();
-            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(json),
-                "A replace the file system refuses for good fails with access denied after the wait and keeps the previous file whole: " + outcome);
+            check(outcome.StartsWith(Denied) && clock.Elapsed < TimeSpan.FromMilliseconds(100) && Kept(json),
+                "A replace of a read-only file fails at once with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
         }
         finally
         {
