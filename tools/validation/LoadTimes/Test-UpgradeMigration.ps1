@@ -249,7 +249,7 @@ function Find-PickItem($combo, [string]$like) {
 }
 function Pick([string]$id, [string]$like) {
     for ($attempt = 1; $attempt -le 4; $attempt++) {
-        $combo = WaitFor { $c = ById $id; if ($c -and $c.Current.IsEnabled) { $c } } 60 "$id enabled"
+        $combo = WaitEnabled $id 60 'Games > Processes'
         $pattern = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
         $pattern.Expand(); Start-Sleep -Milliseconds 700
         $item = WaitFor { Find-PickItem $combo $like } 20 "$id item $like"
@@ -279,7 +279,7 @@ function Set-Profile([string]$profileName = $Profile) {
 function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid) {
     Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
     Set-Profile $profileName
-    $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
+    $restore = WaitEnabled 'WindowsTweaksRestore' 60 'Windows tweaks'
     Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
     Apply-Reviewed "restore $profileName" $expect $forbid
 }
@@ -289,7 +289,7 @@ function Remove-AfterChanges {
     Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
     try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
     Pick 'ProcessRulesList' ($RuleName + '*')
-    Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule button')
+    Invoke-Element (WaitEnabled 'ProcessDeleteRule' 30 'Games > Processes')
     $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
     $released = $null; try { $released = WaitFor { if ((Probe-Priority $state.probeId) -eq 'Normal') { $true } } 60 'rule released' } catch {}
     Check ($deleted -match '^Rule deleted' -and [bool]$released) 'deleting the migrated rule gives the probe its normal priority back' ($deleted + ' priority=' + (Probe-Priority $state.probeId))
@@ -317,7 +317,7 @@ function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string
     Log ("$what review: " + ($texts -join ' | '))
     if ((($texts -join ' ') -notmatch $expect) -or @($texts | Where-Object { $_ -match $forbid }).Count) { throw "$what review is not exactly the $expect change; refusing to apply" }
     Set-Toggle (ById 'WindowsTweaksApproval') $true
-    Invoke-Element (WaitFor { $b = ById 'WindowsTweaksApply'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'apply button')
+    Invoke-Element (WaitEnabled 'WindowsTweaksApply' 30 'Windows tweaks')
     Start-Sleep 2
     Tweaks-Idle | Out-Null
 }
@@ -402,11 +402,11 @@ try {
         Pick 'ProcessPicker' '*RooIndustriesMigrationProbe*'
         Process-Status '^Controls for' 60 'probe controls' | Out-Null
         Pick 'cpuPriority' 'Below normal'
-        Invoke-Element (WaitFor { $b = ById 'ProcessPreview'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'review button')
+        Invoke-Element (WaitEnabled 'ProcessPreview' 30 'Games > Processes')
         Process-Status '^Review the requested controls' 60 'process review' | Out-Null
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($RuleName); Start-Sleep 1
-        Invoke-Element (WaitFor { $b = ById 'ProcessSaveRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'save rule button')
+        Invoke-Element (WaitEnabled 'ProcessSaveRule' 30 'Games > Processes')
         $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the earlier version saved the governor rule' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         $enforced = $null; try { $enforced = WaitFor { if ((Probe-Priority $probeId) -eq 'BelowNormal') { $true } } 240 'rule enforced' } catch {}
@@ -543,7 +543,7 @@ try {
         Shot 'undo'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile
-        $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
+        $restore = WaitEnabled 'WindowsTweaksRestore' 60 'Windows tweaks'
         Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
         Apply-Reviewed 'restore'
         $registryRestored = Transparency
