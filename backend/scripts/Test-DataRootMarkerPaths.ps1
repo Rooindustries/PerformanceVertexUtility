@@ -1,7 +1,9 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\RegistryRedirect.ps1')
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Data folder marker lookups need administrator rights to write their own marker value';return}
+$machineKeys=Get-RooIndustriesMachineKeySnapshot
 $markerKey='Software\RooIndustriesMarkerPathsFixture-'+[Guid]::NewGuid().ToString('N')
 $hklm=[Microsoft.Win32.Registry]::LocalMachine
 $long=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-marker-paths-'+[Guid]::NewGuid().ToString('N'))
@@ -64,3 +66,5 @@ Check (-not (Test-Path -LiteralPath $long)) 'Marker path validation removes its 
 $left=$hklm.OpenSubKey($markerKey)
 if($left){$left.Dispose()}
 Check (-not $left) 'Marker path validation removes its own marker key'
+$keyRows=@(Compare-RooIndustriesMachineKeySnapshot $machineKeys (Get-RooIndustriesMachineKeySnapshot))
+Check ($keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($keyRows.Count){': '+($keyRows -join '; ')}))

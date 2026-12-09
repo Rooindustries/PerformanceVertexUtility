@@ -31,3 +31,15 @@ function Get-RooIndustriesMachineKeySnapshot {
         finally {$key.Dispose()}
     }) -join "`n")
 }
+
+function Compare-RooIndustriesMachineKeySnapshot([string]$Before,[string]$After) {
+    $old=$Before -split "`n";$new=$After -split "`n"
+    for($i=0;$i -lt $old.Count;$i++){
+        if($new[$i] -cne $old[$i]){$path=$old[$i].Split(' ')[0];$path+' before "'+$old[$i].Substring($path.Length+1)+'", after "'+$new[$i].Substring($path.Length+1)+'"'}
+    }
+}
+
+function Assert-RooIndustriesDisposableMachine {
+    if(($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') -or (Get-CimInstance Win32_ComputerSystem).Manufacturer -eq 'QEMU'){return}
+    throw 'This suite writes the real Roo Industries machine keys, so it runs only on a GitHub-hosted runner or the disposable test VM.'
+}

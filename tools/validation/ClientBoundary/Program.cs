@@ -15,6 +15,7 @@ if (args is [var hostDll, var hostAction, "-"] && Path.GetFileName(hostDll) == "
 if (Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly()?.Location) == "Optimizer.Host.dll") { await HostFixture.Run(args); return; }
 if (args is [_, "--game-session-display"]) { GameSessionChecks.Display(); return; }
 if (args is [var presetRepo, "--launch-presets"]) { LaunchPresetChecks.Run(presetRepo); return; }
+if (args is [_, "--launch-preset-session" or "--game-sessions" or "--launch-profiles" or "--session-recovery" or "--cleanup-failure" or "--recovery-completion" or "--launch-profile-cleanup-fault" or "--launch-profile-setup-fault" or "--launch-profile-readiness-fault" or "--launch-profile-same-name"] && !RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey.Contains("Fixture-", StringComparison.Ordinal)) throw new InvalidOperationException("Run the game-session checks through Test-GameSessionClient.ps1, which gives them their own marker key.");
 if (args is [var presetSessionRepo, "--launch-preset-session"]) { await LaunchProfileChecks.Presets(presetSessionRepo); return; }
 if (args is [var gameRepo, "--game-sessions"]) { await GameSessionChecks.Run(gameRepo); return; }
 if (args is [var profileRepo, "--launch-profiles" or "--session-recovery"]) { await LaunchProfileChecks.Run(profileRepo, args[1] == "--session-recovery"); return; }

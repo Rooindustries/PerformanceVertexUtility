@@ -25,9 +25,7 @@ identity = w.inspect(HOST, MACHINE)
 if not identity['admin']:
     raise RuntimeError('The fixture requires an elevated token')
 script = r'''
-$cpu=(Get-CimInstance Win32_Processor).Name
-$gpu=@((Get-CimInstance Win32_VideoController).Name)
-if($cpu -notmatch '14600K' -or -not($gpu -match 'RX 9070 XT')){throw 'Unexpected hardware'}
+if((Get-CimInstance Win32_ComputerSystem).Manufacturer -ne 'QEMU'){throw 'This suite writes the real Roo Industries machine keys, so it runs only on the disposable test VM.'}
 $root=REMOTE
 if(Test-Path -LiteralPath $root){throw 'Fixture collision'}
 $acl=[Security.AccessControl.DirectorySecurity]::new()

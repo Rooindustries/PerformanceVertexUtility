@@ -3,6 +3,8 @@ $ErrorActionPreference='Stop'
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Protecting a folder needs administrator rights to write its own marker value';return}
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\RegistryRedirect.ps1')
+$machineKeys=Get-RooIndustriesMachineKeySnapshot
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -58,3 +60,5 @@ try {
 }
 $keyLeft=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey);if($keyLeft){$keyLeft.Dispose()}
 Check (-not $keyLeft -and -not(Test-Path -LiteralPath $data) -and -not(Test-Path -LiteralPath $hostDirectory)) 'The scenario removes its folders and its own marker key'
+$keyRows=@(Compare-RooIndustriesMachineKeySnapshot $machineKeys (Get-RooIndustriesMachineKeySnapshot))
+Check ($keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($keyRows.Count){': '+($keyRows -join '; ')}))
