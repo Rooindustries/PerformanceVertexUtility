@@ -143,7 +143,8 @@ public static class TimerControl
         Directory.CreateDirectory(roots.Control);
         if (system) OperationsFolder.RequireControlFolder(roots.Control);
         using var guard = OperationFiles.Lock(Path.Combine(roots.Control, "control"));
-        if (!Read(before.Address).Same(before)) throw new InvalidDataException("Timer ownership changed after review.");
+        var now = Read(before.Address);
+        if (!now.Same(before) || now.LostLease != before.LostLease) throw new InvalidDataException("Timer ownership changed after review.");
         if (desired.GetBoolean()) Start(roots); else Stop(roots);
     }
     private static void Start(Roots roots, bool autostart = false)

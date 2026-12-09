@@ -69,7 +69,6 @@ public static class DownloadBlocker
         var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path); var active = false;
         if (receipt is not null && receipt.Phase != "retained")
         {
-            if (receipt.Phase == "creating" && current.Policy is not null) throw new InvalidDataException("The folder exists without a confirmed creation receipt. Its contents and permissions were left intact.");
             if (receipt.Phase != "creating")
             {
                 if (receipt.Original is null || receipt.Applied is null) throw new InvalidDataException("Download-folder ownership is incomplete.");
@@ -92,10 +91,12 @@ public static class DownloadBlocker
 #endif
         Directory.CreateDirectory(Path.GetDirectoryName(target.Receipt)!);
         using var guard = OperationFiles.Lock(target.Receipt); using var privileges = PrivilegeScope.FilePolicy();
-        if (!Read(before.Address).Same(before)) throw new InvalidDataException("The download folder changed after review.");
+        var now = Read(before.Address);
+        if (!now.Same(before) || now.LostLease != before.LostLease) throw new InvalidDataException("The download folder changed after review.");
         var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
         if (desired.GetBoolean())
         {
+            if (receipt?.Phase == "creating" && current.Policy is not null) throw new InvalidDataException("The folder exists without a confirmed creation receipt. Its contents and permissions were left intact.");
             if (receipt is null || receipt.Phase == "retained")
             {
                 receipt = new(OperationOwner.Current(), target.Path, current.Policy is null ? "creating" : "created", current.Policy is null, current.Policy,
@@ -118,7 +119,7 @@ public static class DownloadBlocker
             OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return;
         }
         if (receipt is null || receipt.Phase == "retained") return;
-        if (receipt.Phase == "creating" && current.Policy is null) { File.Delete(target.Receipt); return; }
+        if (receipt.Phase == "creating") { File.Delete(target.Receipt); return; }
         if (receipt.Original is null || current.Policy?.Id != receipt.Original.Id) throw new InvalidDataException("The original folder identity is unavailable for restoration.");
         OperationFiles.Write(target.Receipt, receipt with { Phase = "restoring" });
         if (!ControlValues.Equal(current.Policy.Value, receipt.Original.Value)) FileAccessControl.Write(current.Policy, receipt.Original.Value);

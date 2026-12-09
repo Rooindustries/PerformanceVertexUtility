@@ -265,18 +265,27 @@ public static class TimerStartupControl
     }
     private static bool Current(TimerStartupReceipt? existing, TimerStartupReceipt planned) => existing is { Phase: "created", Script: { } script, Command: { } command, Verify: { } verify } &&
         string.Equals(script, planned.Script, StringComparison.OrdinalIgnoreCase) && existing.ScriptHash == planned.ScriptHash && command.SequenceEqual(planned.Command!) && verify.SequenceEqual(planned.Verify!);
+    private static FileStream Lock(ControlAddress address, string root)
+    {
+        if (address.Target == "system") OperationsFolder.Ensure(Path.GetDirectoryName(root)!);
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.Data(root);
+#endif
+        Directory.CreateDirectory(root);
+        if (address.Target == "system") OperationsFolder.RequireControlFolder(root);
+        return OperationFiles.Lock(Path.Combine(root, "startup"));
+    }
     public static void Write(TweakControlRead before, JsonElement desired)
     {
         var target = Target(before.Address);
         var planned = desired.GetBoolean() ? Planned(target.Name, target.Root) : null;
-        if (before.Address.Target == "system") OperationsFolder.Ensure(Path.GetDirectoryName(target.Root)!);
-#if GOVERNOR_TEST_HOOKS
-        TestStorage.Data(target.Root);
-#endif
-        Directory.CreateDirectory(target.Root);
-        if (before.Address.Target == "system") OperationsFolder.RequireControlFolder(target.Root);
-        using var guard = OperationFiles.Lock(Path.Combine(target.Root, "startup"));
-        if (!Read(before.Address).Same(before)) throw new InvalidDataException("Timer startup state changed after review.");
+        using var guard = Lock(before.Address, target.Root);
+        var now = Read(before.Address);
+        if (!now.Same(before) || now.LostLease != before.LostLease) throw new InvalidDataException("Timer startup state changed after review.");
+        Change(target, planned);
+    }
+    private static void Change((string Root, string Name) target, TimerStartupReceipt? planned)
+    {
         var existing = Receipt(target.Root, target.Name);
         var receiptPath = ReceiptPath(target.Root);
         var scheduler = ConnectScheduler(); dynamic service = scheduler; object? found = null;
@@ -309,7 +318,7 @@ public static class TimerStartupControl
                 DeleteReceipt(target.Root);
                 return;
             }
-            if (found is not null && string.Equals(proof!.Script, planned.Script, StringComparison.OrdinalIgnoreCase))
+            if (found is not null && proof!.Phase == "created" && string.Equals(proof.Script, planned.Script, StringComparison.OrdinalIgnoreCase))
             {
                 ((dynamic)found).Enabled = true;
                 if (!Current(existing, planned)) OperationFiles.Write(receiptPath, planned with { Phase = "created", DefinitionHash = Fingerprint(found) });
@@ -358,16 +367,19 @@ public static class TimerStartupControl
     {
         var target = Target(address);
         if (!File.Exists(ReceiptPath(target.Root))) return "timer startup is not set up";
+        using var guard = Lock(address, target.Root);
         var before = Read(address);
-        var receipt = Receipt(target.Root, target.Name)!;
+        var receipt = Receipt(target.Root, target.Name);
+        if (receipt is null) return "timer startup is not set up";
         if (receipt.Phase == "removing")
         {
-            using (var off = JsonDocument.Parse("false")) Write(before, off.RootElement);
+            Change(target, null);
             return "removed: timer startup " + target.Name;
         }
         if (receipt.Phase != "creating" && !before.Value.GetBoolean()) return "timer startup is off";
-        if (Current(receipt, Planned(target.Name, target.Root))) return "timer startup is current";
-        using (var on = JsonDocument.Parse("true")) Write(before, on.RootElement);
+        var planned = Planned(target.Name, target.Root);
+        if (Current(receipt, planned)) return "timer startup is current";
+        Change(target, planned);
         return "refreshed: timer startup " + target.Name;
     }
     public static void RequireOwned(string root)
