@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -1591,12 +1592,13 @@ static class BugReportChecks
     {
         private readonly SafeFileHandle _handle;
         private readonly ManualResetEvent _broken = new(false);
-        private readonly IntPtr _overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+        private readonly IntPtr _overlapped;
 
         public Oplock(string path)
         {
             _handle = CreateFile(path, 0x80000000 | 0x10000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
             if (_handle.IsInvalid) throw new Win32Exception();
+            _overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
             Marshal.StructureToPtr(new NativeOverlapped { EventHandle = _broken.SafeWaitHandle.DangerousGetHandle() }, _overlapped, false);
             Granted = !DeviceIoControl(_handle, 0x90008, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, _overlapped) && Marshal.GetLastWin32Error() == 997;
         }
@@ -1987,6 +1989,98 @@ static class BugReportChecks
                 Start(1_000_000);
                 return Finish() == (onEarlier ? ("", older, "governor.log was not found.\n") : (older, "", "governor.log.1 was not found.\n"));
             });
+
+        var big = string.Concat(Enumerable.Range(1, 3000).Select(record => GovernorLog.Line(new GovernorAdoption(record, false), stamp) + "\r\n"));
+        const string Busy = "governor.log was busy and skipped.\n";
+        foreach (var rollover in new[] { "before the governor.log.1 check", "between the governor.log.1 check and the governor.log recheck", "after the governor.log recheck" })
+            foreach (var recheck in new[] { "finishes in time", "starts after the 3 s phase ran out", "times out because governor.log is busy" })
+            {
+                var before = rollover.StartsWith("before", StringComparison.Ordinal);
+                var between = rollover.StartsWith("between", StringComparison.Ordinal);
+                var overdue = recheck.StartsWith("starts", StringComparison.Ordinal);
+                var busy = recheck.StartsWith("times", StringComparison.Ordinal);
+                var absent = !before && !between && !busy;
+                Arm("A governor log that rolls over " + rollover + " while that recheck " + recheck + " is reported "
+                    + (absent ? "with the note that governor.log.1 was not found, because it was absent at every check" : "without saying governor.log.1 was not found, because a check found it or did not run"), big, null, () =>
+                {
+                    var newest = "";
+                    bool Rotate()
+                    {
+                        GovernorLog.Write(rules, new GovernorAdoption(9999, true));
+                        newest = File.ReadAllText(governor);
+                        return File.Exists(earlier) && newest.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length == 1;
+                    }
+                    if (before && !busy && !Rotate()) return false;
+                    var paused = new ManualResetEventSlim();
+                    var resume = new ManualResetEventSlim();
+                    var pausing = busy || overdue || between;
+                    var armed = pausing ? 1 : 0;
+                    void Pause(object? sender, FirstChanceExceptionEventArgs args)
+                    {
+                        if (args.Exception is not AggregateException { InnerException: IOException inner } || !inner.Message.Contains(rules, StringComparison.OrdinalIgnoreCase) || Interlocked.Exchange(ref armed, 0) == 0) return;
+                        paused.Set();
+                        resume.Wait();
+                    }
+                    var held = busy && !between ? new FileStream(governor, FileMode.Open, FileAccess.Read, FileShare.None) : before && overdue ? new FileStream(earlier, FileMode.Open, FileAccess.Read, FileShare.None) : null;
+                    Oplock? oplock = null;
+                    AppDomain.CurrentDomain.FirstChanceException += Pause;
+                    try
+                    {
+                        Start(1_000_000);
+                        if (pausing)
+                        {
+                            if (!paused.Wait(TimeSpan.FromSeconds(30))) return false;
+                            if (overdue) Thread.Sleep(TimeSpan.FromSeconds(3.5));
+                            held?.Dispose();
+                            if ((between || before && busy) && !Rotate()) return false;
+                            if (busy) oplock = new Oplock(governor);
+                            resume.Set();
+                            if (oplock is not null && (!oplock.Broken() || !Ended(10))) return false;
+                        }
+                    }
+                    finally
+                    {
+                        resume.Set();
+                        AppDomain.CurrentDomain.FirstChanceException -= Pause;
+                        held?.Dispose();
+                        oplock?.Dispose();
+                    }
+                    var read = Finish();
+                    if (!before && !between && !Rotate()) return false;
+                    return read == (busy ? ("", "", Busy + Changed) : absent ? (big, "", "governor.log.1 was not found.\n") : overdue ? (newest, "", Changed) : (newest, big, ""));
+                });
+            }
+
+        Arm("A governor log that rolls over in the bug report's fallback, after its fresh governor.log read and before its last governor.log.1 check, is reported without saying governor.log.1 was not found, because that last check found it", big, null, () =>
+        {
+            var paused = new ManualResetEventSlim();
+            var resume = new ManualResetEventSlim();
+            var lockedReads = 4;
+            void Pause(object? sender, FirstChanceExceptionEventArgs args)
+            {
+                if (args.Exception is not AggregateException { InnerException: IOException { HResult: unchecked((int)0x80070021) } } || Interlocked.Decrement(ref lockedReads) != 0) return;
+                paused.Set();
+                resume.Wait();
+            }
+            var locked = new FileStream(governor, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+            AppDomain.CurrentDomain.FirstChanceException += Pause;
+            try
+            {
+                locked.Lock(0, locked.Length);
+                Start(1_000_000);
+                if (!paused.Wait(TimeSpan.FromSeconds(30))) return false;
+                locked.Dispose();
+                GovernorLog.Write(rules, new GovernorAdoption(9999, true));
+                if (!File.Exists(earlier)) return false;
+            }
+            finally
+            {
+                resume.Set();
+                AppDomain.CurrentDomain.FirstChanceException -= Pause;
+                locked.Dispose();
+            }
+            return Finish() == ("", "", "governor.log could not be read.\n" + Changed);
+        });
 
         kept = live;
         if (!live)
