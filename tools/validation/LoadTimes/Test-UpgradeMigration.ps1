@@ -103,7 +103,7 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
         [pscustomobject]@{task=$taskReceipt;process=$owned.Identity;sessionPath=$SessionPath;sessionSha256=(Get-FileHash -LiteralPath $SessionPath -Algorithm SHA256).Hash}
     } finally { $process.Dispose() }
 }
-function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue; if (-not $process) { return $false }; try { $owned = New-OwnedProcess $process; $null -ne $owned -and $owned.Identity.creationTimeFileTimeUtc -ceq [string]$Identity.creationTimeFileTimeUtc } finally { $process.Dispose() } }
+function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue; if (-not $process) { return $false }; try { $owned = $null; try { $owned = New-OwnedProcess $process } catch { $denied = $_.Exception.GetBaseException(); if ($denied -isnot [ComponentModel.Win32Exception] -or $denied.NativeErrorCode -ne 5) { throw } }; $null -ne $owned -and $owned.Identity.creationTimeFileTimeUtc -ceq [string]$Identity.creationTimeFileTimeUtc } finally { $process.Dispose() } }
 function Test-ShippedTimerAction([string]$Arguments, [string]$ControlRoot) {
     $values = '--headless', (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'), '-WindowStyle', 'Hidden', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1')
     $prefix = (@($values | ForEach-Object { if ($_.Contains(' ')) { '"' + $_ + '"' } else { $_ } }) -join ' ') + ' '
