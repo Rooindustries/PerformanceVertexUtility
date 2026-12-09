@@ -507,7 +507,7 @@ try {
         Check (($filesBefore -join '|') -ceq ($filesAfter -join '|')) 'the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does' ('before=' + ($filesBefore -join ',') + ' after=' + ($filesAfter -join ','))
     } else {
         $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
-        if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z') { throw 'The earlier timer script/receipt hashes are missing; retained.' }
+        if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z' -or [string]$state.timerWorker.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$') { throw 'The earlier timer script/receipt hashes or worker identity are missing; retained.' }
         Copy-Item -LiteralPath $StatePath -Destination (Join-Path $OutDir 'migration-state.json') -Force
         $ownership = Read-MigrationProbeOwnership $state
         $script:MigrationFile = Open-OwnedProbe $ownership.probeFileIdentity
@@ -593,6 +593,9 @@ try {
         $timerTaskReceipt = Timer-Registration (Get-ScheduledTask -TaskName $state.timerTask -TaskPath '\') $timerControl
         [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
+        $earlierAlive = Timer-WorkerLive $state.timerWorker
+        Check (-not $earlierAlive) 'the earlier timer worker that before ended is still gone after the upgrade' ('pid=' + $state.timerWorker.pid + ' creation=' + $state.timerWorker.creationTimeFileTimeUtc)
+        if ($earlierAlive) { throw 'The earlier timer worker is running again; refusing to start the sign-in task.' }
         Stop-PriorTimer $timerTasks[0] $timerControl $timerSession
         Assert-OwnedTaskUnchanged $timerTaskReceipt
         $taskStarted = [DateTime]::UtcNow
