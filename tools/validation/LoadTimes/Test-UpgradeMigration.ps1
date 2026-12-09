@@ -323,9 +323,10 @@ function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     Invoke-Element (ById 'WindowsTweaksPreview'); Start-Sleep 2; Tweaks-Idle | Out-Null
 }
 function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string]$forbid = 'timer|Hypervisor|SEHOP|IPv6|Firewall|Defender', [switch]$MayBeEmpty) {
-    if ($MayBeEmpty -and (Tweaks-Idle) -ceq 'Selected values already match') { Log "$what review has no Windows changes" } else {
+    $script:Reviewed = @()
+    if ($MayBeEmpty -and (Tweaks-Idle) -cin 'Selected values already match', 'Remove this saved profile') { Log "$what review has no Windows changes" } else {
         try {WaitFor { $r = ById 'WindowsTweaksReview'; if ($r -and @($r.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text))).Count) { $r } } 60 "$what review" | Out-Null} catch { Log ('the review did not appear; status: ' + (ById 'WindowsTweaksStatus').Current.Name + ' | detail: ' + (ById 'WindowsTweaksDetail').Current.Name + ' | texts: ' + ((Texts | Select-Object -First 40) -join ' | ')); throw }
-        $texts = @(Review-Texts)
+        $texts = @(Review-Texts); $script:Reviewed = $texts
         Log ("$what review: " + ($texts -join ' | '))
         if ((($texts -join ' ') -notmatch $expect) -or @($texts | Where-Object { $_ -match $forbid }).Count) { throw "$what review is not exactly the $expect change; refusing to apply" }
     }
@@ -576,6 +577,7 @@ try {
             $logFrom = if (Test-Path -LiteralPath $appLog) { (Get-Item -LiteralPath $appLog).Length } else { 0 }
             Apply-Reviewed 'timer on with the worker ended' 'timer' $forbid
             Log ('the review above lists the changes in the order the apply runs them; app log during the apply: ' + (@((Log-Since $appLog $logFrom) -split "`r?`n" | Where-Object { $_ -match 'timer' }) -join ' | '))
+            Check (@($script:Reviewed | Where-Object { $_ -like '* → Needs repair' }).Count -eq 1 -and -not ($script:Reviewed -match 'Re-take ownership')) 'with the timer worker ended and the script missing, the review shows the sign-in start as needing repair, not as re-taking ownership' ($script:Reviewed -join ' | ')
             $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
             $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
             $noWorker = $null; try { $noWorker = WaitFor { if (-not (Timer-Workers)) { $true } } 10 'no timer worker' } catch {}
@@ -591,7 +593,8 @@ try {
             Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
             Apply-Reviewed 'timer on while it needs repair' 'timer' $forbid
             $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
-            Check ($outcome -match 'not confirmed' -and $outcome.Contains('Install the app again to repair it.') -and -not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath)) 'with the script still missing, turning it on again is refused with the install-again message and no task or receipt appears' ($outcome + ' task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath))
+            $noWorker = $null; try { $noWorker = WaitFor { if (-not (Timer-Workers)) { $true } } 10 'no timer worker' } catch {}
+            Check ($outcome -match 'not confirmed' -and $outcome.Contains('Install the app again to repair it.') -and -not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath) -and [bool]$noWorker) 'with the script still missing, turning it on again is refused with the install-again message and no task, receipt or timer worker appears' ($outcome + ' task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath) + ' workers=' + @(Timer-Workers).Count)
             Shot 'timer-on-refused'
             Move-Item -LiteralPath $aside -Destination $shipped
             Check ((Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -ceq $shippedHash) 'the shipped sign-in script is back unchanged' $shippedHash
@@ -609,7 +612,8 @@ try {
             if ($applied) {
                 $cleared = $null
                 try {
-                    $held = $true; try { $held = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile).Count -gt 0 } catch {}
+                    $choices = Join-Path (Data-Root) 'settings\windows-choices.json'
+                    $held = $true; try { $held = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile).Count -gt 0 -or ((Test-Path -LiteralPath $choices) -and @((Get-Content -LiteralPath $choices -Raw | ConvertFrom-Json).profiles | Where-Object id -CEQ $TimerProfile).Count -gt 0) } catch {}
                     if ($held) {
                         if (-not $script:App -or $script:App.HasExited) { Open-App }
                         Restore-Profile $TimerProfile 'timer' $forbid -MayBeEmpty
