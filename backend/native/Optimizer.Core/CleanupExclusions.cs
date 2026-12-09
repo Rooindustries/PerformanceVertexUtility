@@ -84,7 +84,7 @@ public sealed class CleanupExclusionMatcher
             var parent = Path.GetDirectoryName(full)!;
             if (parent.Length > 3) return Resolve(parent) + full[parent.Length..];
             using var volume = NativeFiles.OpenDirectory(parent);
-            return NativeFiles.FinalPath(volume, 1)!.TrimEnd('\\') + full[2..];
+            return (NativeFiles.FinalPath(volume, 1) ?? throw new InvalidDataException(FileCleanupEngine.StoppedAt + path + ": " + new Win32Exception().Message)).TrimEnd('\\') + full[2..];
         }
         catch (Win32Exception error) { throw new InvalidDataException(FileCleanupEngine.StoppedAt + path + ": " + FileCleanupEngine.Plain(error), error); }
     }
