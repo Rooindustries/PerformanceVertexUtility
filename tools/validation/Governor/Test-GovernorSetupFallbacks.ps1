@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon')][string]$Scenario='All',[string]$ResponseCase='')
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\ConstrainedRun.Common.ps1')
 $ProgressPreference='SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
 $results=New-Object System.Collections.Generic.List[object]
@@ -105,7 +106,9 @@ function Invoke-Setup([string]$Name,[string]$Action,[string]$Prefix,[int]$SetupI
     $log=Join-Path $work ($Name+'.log')
     $given=if($LogArgument){$LogArgument}else{$log}
     $identity=if([IO.File]::ReadAllText($copy) -match 'SetupProcessId'){' -SetupProcessId '+$SetupId}else{''}
-    $command=$Prefix+$fixtureOnly+"try { & '"+$copy+"' -Action "+$Action+" -AppRoot '"+$appRoot+"' -StatePath '"+$state+"' -LogPath '"+$given+"'"+$identity+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
+    $arguments='-Action '+$Action+" -AppRoot '"+$appRoot+"' -StatePath '"+$state+"' -LogPath '"+$given+"'"+$identity
+    $invoke=if($Prefix.Contains($clm)){Get-ConstrainedRun $copy $arguments (Join-Path $work ($Name+'.body.txt'))}else{"& '"+$copy+"' "+$arguments}
+    $command=$Prefix+$fixtureOnly+'try { '+$invoke+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
     $process=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-OutputFormat','Text','-ExecutionPolicy','Bypass','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $work ($Name+'.out')) -RedirectStandardError (Join-Path $work ($Name+'.err'))
     $text=@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log})+@(Get-Content -LiteralPath (Join-Path $work ($Name+'.err')) -ErrorAction SilentlyContinue)
     Copy-Item -LiteralPath $log -Destination (Join-Path $OutDir ($Name+'.log')) -ErrorAction SilentlyContinue
