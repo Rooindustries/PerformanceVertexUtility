@@ -193,7 +193,7 @@ try {
     try {
      $move='$file.Publish()'
      if(-not$stateText.Contains($move)){throw 'The real replacement call was not found'}
-     $instrumented=$stateText.Replace($move,("if([IO.File]::Exists(`$full) -and -not`$global:rooReplaceFailed){`$global:rooReplaceFailed=`$true; throw [IO.IOException]::new('Fixture replacement failure')}; "+$move))
+     $instrumented=$stateText.Replace($move,("if([IO.File]::Exists(`$full) -and -not`$global:rooReplaceFailed -and [Text.Encoding]::UTF8.GetString(`$bytes) -match '`"outcome`":\s*`"applied`"'){`$global:rooReplaceFailed=`$true; throw [IO.IOException]::new('Fixture replacement failure')}; "+$move))
      [IO.File]::WriteAllText($statePath,$instrumented,$utf8)
      $apply=Service 'apply' $settings ($name+'-apply')
      $changed=(Changed $fixtures).Count;Save ($name+'-state') @{changed=$changed;recoveryPath=$apply.result.RecoveryPath}
