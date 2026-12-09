@@ -71,9 +71,16 @@ static class FileChecks
                 File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && File.ReadAllText(added) == "new data",
                 "Restore again into a folder that gained a new file puts the missing file back, keeps the new one and stops naming the folder");
             File.Delete(added);
+            var firstFile = Path.Combine(partialRoot, "first.txt");
+            File.WriteAllText(firstFile, "first changed");
+            var keptChild = engine.Restore(partialJournal);
+            check(keptChild.Status == "needsReconciliation" && keptChild.Entries.Single(entry => entry.Original.Directory).Error == FileCleanupEngine.StoppedAt + partialRoot + ": A directory still has unresolved child data; its metadata was left unchanged." &&
+                keptChild.Entries.Single(entry => entry.Original.Path == firstFile).Error == FileCleanupEngine.KeptAtRestore + firstFile + " was kept, and its backup stays for recovery." && File.ReadAllText(firstFile) == "first changed",
+                "Restore again into a folder whose restored file changed keeps that file and names it, and leaves the folder's metadata unchanged naming the folder");
+            File.Delete(firstFile);
             var resumed = engine.Restore(partialJournal);
             if (resumed.Status != "restored") Console.WriteLine(string.Join("\n", resumed.Entries.Select(entry => entry.Error)));
-            check(resumed.Status == "restored" && File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && resumed.Entries.Single(entry => entry.Original.Directory).DirectoryMetadataRestored,
+            check(resumed.Status == "restored" && File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && File.ReadAllText(firstFile) == "first original" && resumed.Entries.Single(entry => entry.Original.Directory).DirectoryMetadataRestored,
                 "Retry uses the recorded directory identity and finalizes metadata after all child data is restored");
 
             var checkpointRoot = Path.Combine(root, "Creation checkpoint");
