@@ -1,5 +1,5 @@
 ﻿param(
-    [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on', 'timer-repair')][string]$Phase,
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
 )
@@ -332,6 +332,15 @@ function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string
     Start-Sleep 2
     Tweaks-Idle | Out-Null
 }
+function Close-App { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } }
+function Timer-Row([string]$current, [string]$detail) {
+    $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
+    Set-Text $box 'Start timer at Windows sign-in'; Start-Sleep 1
+    $name = 'Start timer at Windows sign-in: current value '
+    $seen = WaitFor { $e = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $name + $current)); if ($e) { $e.Current.Name } } 30 ('timer startup row reading ' + $current)
+    if ($detail) { WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $detail)) } 10 'timer startup row detail' | Out-Null }
+    $seen
+}
 function Open-App {
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'An app is already open; refusing to stop an unowned process.' }
     $script:App = Start-Process $Exe -PassThru
@@ -495,6 +504,70 @@ try {
         Shot 'timer-on'
         $script:PersistentOutputTasks = @($timerOutput.task)
         $script:PersistentOutputProcesses = @($timerOutput.process)
+    } elseif ($Phase -eq 'timer-repair') {
+        $shipped = Join-Path $scripts 'Start-RooIndustriesTimer.ps1'
+        $aside = Join-Path $OutDir 'Start-RooIndustriesTimer.ps1.aside'
+        $shippedHash = (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash
+        $controlRoot = Join-Path (Data-Root) 'operations\windows-timer'
+        $receiptPath = Join-Path $controlRoot 'startup.json'
+        $repair = 'The timer''s sign-in files in the app''s install folder are missing or not protected. Install the app again to repair it.'
+        $forbid = 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech'
+        if (Timer-Task) { throw 'A sign-in timer task already exists on this PC; refusing to change it.' }
+        Open-App
+        if (@(Undo-Texts) -ccontains $TimerProfile) { throw "A $TimerProfile profile already exists on this PC; refusing to change it." }
+        $applied = $false
+        try {
+            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Set-Profile $TimerProfile
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            $applied = $true
+            Apply-Reviewed 'timer on' 'timer' $forbid
+            $task = WaitFor { Timer-Task } 90 'the sign-in timer task'
+            $taskReceipt = Timer-Registration $task $controlRoot
+            $receiptHash = (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash
+            Close-App
+            Move-Item -LiteralPath $shipped -Destination $aside
+            Log ('moved the shipped sign-in script aside: ' + $shipped)
+            Open-App
+            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Set-Profile $TimerProfile
+            $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
+            Check ($kept -and (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash) 'with the shipped script missing, the startup refresh leaves the sign-in task and its receipt unchanged' ($task.TaskName + ' receipt=' + $receiptHash)
+            $read = $null; try { $read = Timer-Row 'Needs repair' $repair } catch { Log ('timer startup row texts: ' + (@(Texts | Where-Object { $_ -like 'Start timer at Windows sign-in*' }) -join ' | ')) }
+            Check ($null -ne $read) 'with the shipped script missing, the timer startup row reads Needs repair and says to install the app again' ([string]$read)
+            Shot 'timer-repair'
+            if (-not $read) { throw 'The timer startup row does not show the repair; refusing to continue.' }
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Disabled'
+            Apply-Reviewed 'timer off' 'timer' $forbid
+            $gone = $null; try { $gone = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath)) { $true } } 90 'the sign-in task and receipt to be removed' } catch {}
+            Check ([bool]$gone) 'choosing Off with the script missing removes the sign-in task and its receipt' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath))
+            Check ($null -ne (Timer-Row 'Disabled' '')) 'the timer startup row reads Disabled after Off' 'Disabled'
+            Move-Item -LiteralPath $aside -Destination $shipped
+            Check ((Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -ceq $shippedHash) 'the shipped sign-in script is back unchanged' $shippedHash
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            Apply-Reviewed 'timer on again' 'timer' $forbid
+            $task = WaitFor { Timer-Task } 90 'the sign-in timer task'
+            Timer-Registration $task $controlRoot | Out-Null
+            Check ($null -ne (Timer-Row 'Enabled' '')) 'with the script back, turning it on registers the task again and the row reads Enabled' $task.TaskName
+            Shot 'timer-repaired'
+        } finally {
+            if ((Test-Path -LiteralPath $aside) -and -not (Test-Path -LiteralPath $shipped)) { Move-Item -LiteralPath $aside -Destination $shipped }
+            $restored = (Test-Path -LiteralPath $shipped) -and (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -ceq $shippedHash
+            if (-not $restored) { $script:Failures++; Log ('CLEANUP NEEDED: the shipped sign-in script was not restored: ' + $shipped + ' (copy at ' + $aside + ')') }
+            if ($applied) {
+                $cleared = $null
+                try {
+                    if (-not $script:App -or $script:App.HasExited) { Open-App }
+                    Restore-Profile $TimerProfile 'timer' $forbid
+                    $cleared = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath)) { $true } } 90 'the timer profile cleanup'
+                } catch { Log ('timer profile cleanup failed: ' + $_.Exception.Message) }
+                Check ([bool]$cleared) 'the timer profile cleanup leaves no sign-in task or receipt' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath))
+                if (-not $cleared) { Log ('CLEANUP NEEDED: restore the ' + $TimerProfile + ' profile in Windows tweaks') }
+            }
+        }
     } else {
         $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
         if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z' -or [string]$state.timerWorker.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$') { throw 'The earlier timer script/receipt hashes or worker identity are missing; retained.' }
