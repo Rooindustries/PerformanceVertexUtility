@@ -65,6 +65,11 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "child");
         ManyApps(check, 3, failAt: "copy");
         ManyApps(check, 1, failAt: "before");
+        ManyApps(check, 3, failAt: "final", excluded: true);
+        ManyApps(check, 3, failAt: "held", excluded: true);
+        ManyApps(check, 3, failAt: "pending", excluded: true);
+        ManyApps(check, 3, failAt: "busy", excluded: true);
+        ManyApps(check, 3, failAt: "acl", excluded: true);
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -382,8 +387,13 @@ static class RelevantOwnerChecks
                 row.Id + ": " + row.Text + " is " + row.Outcome + ", so the cleanup stops before any backup or deletion: " + string.Join("; ", result.Errors));
         }
     }
-    static void ManyApps(Action<bool, string> check, int count, bool lockFirst = false, string? failAt = null)
+    static void ManyApps(Action<bool, string> check, int count, bool lockFirst = false, string? failAt = null, bool excluded = false)
     {
+        if (excluded)
+        {
+            var inner = check;
+            check = (passed, text) => inner(passed, text + "; with an unrelated path exclusion saved");
+        }
         var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
         var maps = Path.Combine(root, "maps");
         var apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
@@ -412,7 +422,7 @@ static class RelevantOwnerChecks
                     ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
                 };
                 var context = new CleanupContext(Path.Combine(root, "queue.json"), authority, app, [], true) { Fingerprints = [UnrelatedKey] };
-                var engine = new ApplicationCleanup(() => context, [], [], registrationsFolder: maps);
+                var engine = new ApplicationCleanup(() => context, [], [], currentExclusions: excluded ? () => new() { Paths = [Path.Combine(root, "elsewhere")], Registry = [] } : null, registrationsFolder: maps);
                 engines[app.AppId] = engine;
                 var item = engine.Scan(CancellationToken.None).Candidates.Single(candidate => candidate.Target == folder);
                 var review = Path.Combine(root, "reviews", index + "-review.json");
