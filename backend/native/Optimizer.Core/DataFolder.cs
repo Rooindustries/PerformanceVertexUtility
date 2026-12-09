@@ -142,7 +142,9 @@ public static class DataFolder
     private static void Suspending(Action change)
     {
         using var gate = new Mutex(false, @"Global\RooIndustriesSuspendedForMove");
-        try { gate.WaitOne(); } catch (AbandonedMutexException) { }
+        bool held;
+        try { held = gate.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { held = true; }
+        if (!held) throw new IOException("Another app is moving a data folder. Try again in a moment.");
         try { change(); } finally { gate.ReleaseMutex(); }
     }
 
