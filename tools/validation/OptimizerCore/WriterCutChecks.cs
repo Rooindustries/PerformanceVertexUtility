@@ -193,7 +193,7 @@ static class WriterCutChecks
         {
             outcome = writer.StandardOutput.ReadLine();
             if (outcome?.StartsWith("ready ") == true)
-                using (ReplaceRaceChecks.Map(path, 300))
+                using (ReplaceRaceChecks.Image(path, 300))
                 {
                     writer.StandardInput.WriteLine();
                     outcome = writer.StandardOutput.ReadLine();
@@ -205,7 +205,7 @@ static class WriterCutChecks
             writer.StandardInput.Close();
             if (!writer.WaitForExit(10000)) writer.Kill();
         }
-        check(outcome == "done" && Outcome(path) == "new", $"NTFS: a governor writer waits while another process maps the file it replaces and lands once the mapping closes: {outcome}");
+        check(outcome == "done" && Outcome(path) == "new", $"NTFS: a governor writer waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}");
     }
 
     private static void Seed(string path, string text)

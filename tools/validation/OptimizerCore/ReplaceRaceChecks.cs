@@ -114,7 +114,7 @@ static class ReplaceRaceChecks
         var process = Process.Start(start)!;
         var line = process.StandardOutput.ReadLine();
         var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
-        if (fault is not null) { process.Kill(); throw new InvalidOperationException("The holding process did not map " + path + " as an image that refuses a replace: " + fault); }
+        if (fault is not null) { process.Kill(); process.WaitForExit(); process.Dispose(); throw new InvalidOperationException("The holding process did not map " + path + " as an image that refuses a replace: " + fault); }
         return new Holder(process);
     }
 
