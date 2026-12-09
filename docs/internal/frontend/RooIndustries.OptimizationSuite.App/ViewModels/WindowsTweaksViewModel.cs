@@ -166,6 +166,7 @@ public partial class WindowsTweakRow : ObservableObject
     };
     public bool CouldNotCheck => _observed is { Error: { } error } && error != TweakEngine.FeaturesPending && !PcLacks(error);
     public bool CanRetry => CouldNotCheck;
+    private bool NeedsRepair => _observed is { Error: null } status && status.Controls?.Any(control => control.NeedsRepair is not null) == true;
     public RelayCommand RetryCommand { get; }
     public string RetryAutomationId => Id + ".retry";
     public bool UnavailableHere => !CouldNotCheck && _observed is { } status && (status.Supported == false || status.Error is { } error && PcLacks(error) || _onlyDefaultHere);
@@ -196,7 +197,7 @@ public partial class WindowsTweakRow : ObservableObject
     private bool _showDetails = true;
     public bool ShowValuePicker => ShowDetails && HasValuePicker;
     public bool ShowValueText => ShowDetails && !HasValuePicker;
-    public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : HasPendingChange || _pendingOff ? StateLabel + " · " + Action.Name : IsApplied ? "On · " + Action.Name : "";
+    public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : HasPendingChange || _pendingOff ? StateLabel + " · " + Action.Name : NeedsRepair ? "Needs repair" : IsApplied ? "On · " + Action.Name : "";
     public string ToggleOnLabel => "On";
     public string ToggleOffLabel => "Off";
     public string ActionNote => Action.Name == "Use Windows default" ? "Clears this local override. Another Windows policy may still control the setting." : "";
@@ -285,7 +286,7 @@ public partial class WindowsTweakRow : ObservableObject
         if (Current == "Custom value" && status is { Error: null, Controls: [{ Address.Kind: "network-adapter", Value.ValueKind: System.Text.Json.JsonValueKind.Object } adapter] } && AdapterFields(adapter) is { } protocols) Current = protocols;
         if (Current == "Custom value" && status is { Error: null, Controls: null or [] } && status.Observations is [var first, ..] found
             && found.All(read => read.Value is not null && TweakRead.SameValue(read.Value, first.Value)) && RegistryText(first.Value!) is { } value) Current = "Custom value: " + value;
-        if (status is { Error: null } && status.Controls?.Any(control => control.NeedsRepair is not null) == true) Current = "Needs repair";
+        if (NeedsRepair) Current = "Needs repair";
         if (_onlyDefaultHere) Detail = "This Windows edition or version doesn't use this setting. You can keep a saved choice for a matching installation.";
         else if (Detail.Contains("Office installation", StringComparison.Ordinal)) Detail = "Office was not detected. You can save this choice before installing it.";
         else if (Detail.StartsWith("No choice applies", StringComparison.Ordinal)) Detail = "This Windows or app version does not use this setting. You can keep a saved choice for a matching installation.";

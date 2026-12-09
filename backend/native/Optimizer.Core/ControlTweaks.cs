@@ -186,7 +186,7 @@ public static class ControlPlanning
             if (observed.RestartPending) throw new InvalidDataException("Restart Windows before changing or restoring pending Windows features.");
             expected.Add(observed);
             left.AddRange(composed.LeftAsChanged ?? []);
-            if (!ControlValues.Equal(observed.Value, composed.Desired) || observed.LostLease && (observed.Address.Kind is "timer-startup" or "download-blocker" || observed.Address.Kind == "timer" && claims is null)) changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
+            if (observed.NeedsRepair is not null || !ControlValues.Equal(observed.Value, composed.Desired) || observed.LostLease && (observed.Address.Kind is "timer-startup" or "download-blocker" || observed.Address.Kind == "timer" && claims is null)) changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
             if (claims is not null) next.Add(Hold(new(original is null ? observed : original.Original with { Address = observed.Address }, composed.Applied ?? composed.Desired, composed.Restore), claims,
                 device => !observed.Value.TryGetProperty(device, out _) || moved.Contains(device)));
             else if (original is not null && changes.All(change => change.Before.Id != observed.Id))
