@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
 
 static class ReplaceRaceChecks
@@ -132,15 +134,26 @@ static class ReplaceRaceChecks
         var probe = path + ".probe";
         try
         {
-            File.WriteAllText(probe, "probe");
-            File.Move(probe, path, true);
-            return "a replace still went through";
+            using var file = CreateFile(probe, WriteAndDelete, 0, IntPtr.Zero, CreateNew, 0, IntPtr.Zero);
+            if (file.IsInvalid) return "the probe file could not be created: error " + Marshal.GetLastWin32Error();
+            var name = Encoding.Unicode.GetBytes(path);
+            var offset = IntPtr.Size == 8 ? 20 : 12;
+            var rename = new byte[offset + 4 + name.Length];
+            rename[0] = ReplacePosix;
+            BitConverter.TryWriteBytes(rename.AsSpan(offset - 4), name.Length);
+            name.CopyTo(rename, offset);
+            if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return "a replace still went through";
+            var error = Marshal.GetLastWin32Error();
+            return error == 5 ? null : "the replace failed with error " + error + ", not access denied";
         }
-        catch (UnauthorizedAccessException error) when (error.HResult == unchecked((int)0x80070005)) { return null; }
-        catch (Exception error) { return error.Message; }
         finally { File.Delete(probe); }
     }
 
+    private const uint WriteAndDelete = 0x40010000, CreateNew = 1;
+    private const int RenameInfoEx = 22;
+    private const byte ReplacePosix = 3;
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] data, int size);
     private const uint Unresolved = 1;
     [DllImport("kernel32.dll", EntryPoint = "LoadLibraryExW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
     [DllImport("kernel32.dll")] private static extern bool FreeLibrary(IntPtr module);
