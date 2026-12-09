@@ -188,7 +188,8 @@ static class WriterCutChecks
         string? Write(Func<IDisposable?> hold)
         {
             var start = Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
-                "$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))");
+                "try{$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))}"
+                + "catch{$e=$_.Exception.GetBaseException();[Console]::Out.WriteLine('failed 0x'+$e.HResult.ToString('X8')+' '+$e.Message)}");
             start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
             using var writer = Process.Start(start) ?? throw new InvalidOperationException("The governor writer did not start.");
             string? outcome;
@@ -203,6 +204,7 @@ static class WriterCutChecks
                         outcome = writer.StandardOutput.ReadLine();
                         clock.Stop();
                     }
+                writer.StandardInput.Close();
                 if (outcome != "done") outcome += " " + writer.StandardError.ReadToEnd();
             }
             finally

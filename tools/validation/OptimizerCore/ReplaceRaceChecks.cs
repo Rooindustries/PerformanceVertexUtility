@@ -78,11 +78,13 @@ static class ReplaceRaceChecks
             using (Image(path, 8000))
             {
                 Hide(true);
+                clock.Restart();
                 outcome = Replace();
+                clock.Stop();
                 Hide(false);
             }
-            check(outcome.StartsWith(Denied) && Kept(image),
-                "A replace blocked past the wait by an image mapping while the file it replaces can't be seen fails with access denied, keeps the previous file whole and removes its temporary file: " + outcome);
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(image),
+                "A replace blocked past the wait by an image mapping while the file it replaces can't be seen fails with access denied after 5 seconds, keeps the previous file whole and removes its temporary file: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
             OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 1 });
             var json = File.ReadAllBytes(path);
             File.SetAttributes(path, FileAttributes.ReadOnly);
