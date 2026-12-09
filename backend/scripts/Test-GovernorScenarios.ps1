@@ -55,7 +55,10 @@ $sourceHashes=[ordered]@{}
 foreach($file in @(Get-ChildItem -LiteralPath (Join-Path $scriptsRoot 'GovernorScenarios') -File)+@(Get-Item -LiteralPath $PSCommandPath,(Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1'),(Join-Path $hostDirectory 'Optimizer.Host.dll'),(Join-Path $hostDirectory 'Optimizer.Core.dll'))){$sourceHashes[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash}
 $evidence=[ordered]@{sourceHashes=$sourceHashes;startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;scenarios=[ordered]@{}}
 $failed=0
+$scenarioRedirect=$null
 try {
+    $scenarioRedirect=New-RooIndustriesRegistryRedirect 'Scenario'
+    foreach($folder in @($hostDirectory,(Join-Path $hostDirectory 'session'))){Add-RooIndustriesRegistryRedirectFile $scenarioRedirect $folder}
     foreach($name in $selected){
         $script:current=[ordered]@{passed=$true;error=$null;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{};startedAtUtc=[DateTime]::UtcNow.ToString('o')}
         $evidence.scenarios[$name]=$script:current
@@ -80,6 +83,7 @@ try {
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))}
     foreach($task in @(Get-ScheduledTask -TaskName 'Roo Industries Protected Session *' -ErrorAction SilentlyContinue|Where-Object {@($_.Actions|Where-Object {([string]$_.Execute).StartsWith($work,[StringComparison]::OrdinalIgnoreCase)}).Count -gt 0})){Unregister-ScheduledTask -TaskName $task.TaskName -Confirm:$false -ErrorAction SilentlyContinue}
+    try {Remove-RooIndustriesRegistryRedirect $scenarioRedirect} catch {$failed++;Write-Output ('FAIL registry redirect cleanup: '+$_.Exception.Message)}
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
     if(Test-Path -LiteralPath $work){Remove-ScenarioTree $work}
 }

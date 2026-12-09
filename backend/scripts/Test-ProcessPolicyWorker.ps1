@@ -4,8 +4,9 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
-. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\MachineKeyBaseline.ps1')
-$missingMachineKeys=Get-RooIndustriesMissingMachineKeys
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\RegistryRedirect.ps1')
+$machineKeys=Get-RooIndustriesMachineKeySnapshot
+$workerRedirect=$null
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -147,6 +148,8 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Policy host publish failed.'}
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o (Join-Path $hostDirectory 'session') | Out-Null
     if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}
+    $workerRedirect=New-RooIndustriesRegistryRedirect 'Worker'
+    foreach($folder in @($hostDirectory,(Join-Path $hostDirectory 'session'))){Add-RooIndustriesRegistryRedirectFile $workerRedirect $folder}
     [IO.Directory]::CreateDirectory($probeDirectory)|Out-Null
     Add-Type -TypeDefinition 'public static class RooIndustriesGovernorProbe { public static void Main(string[] args) { System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly (Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe') -OutputType ConsoleApplication
     Assert (@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count -eq 0) 'The desktop app is not running during governor validation'
@@ -660,11 +663,10 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         try {Stop-Fixture $probe} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
         $probe.Dispose()
     }
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-    if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    try {Remove-RooIndustriesEmptyMachineKeys $missingMachineKeys} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
+    try {Remove-RooIndustriesRegistryRedirect $workerRedirect} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))}
 }
 Assert ($cleanupProblems.Count -eq 0 -and -not(Test-Path -LiteralPath $root) -and ($null -eq $taskName -or -not(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue))) 'Governor validation removes its scheduled task, processes and temporary state'
+Assert ((Get-RooIndustriesMachineKeySnapshot) -ceq $machineKeys) 'The real GovernorRoots and SuspendedForMove keys are exactly as before the run'

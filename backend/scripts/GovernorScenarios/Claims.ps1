@@ -51,7 +51,7 @@ function Read-ClaimsOutput($Lines){return (@($Lines) -join "`n")|ConvertFrom-Jso
 
 function Remove-ClaimsProfile([string]$Folder){
     if(-not $script:claimsProfile -or -not (Test-SamePath $Folder $script:claimsProfile) -or -not (Split-Path $Folder -Leaf).StartsWith('roo-industries-claims-',[StringComparison]::OrdinalIgnoreCase)){throw 'Claims cleanup refused an unrecognized fixture root.'}
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    $markers=Get-Item -LiteralPath ('HKLM:\'+$scenarioRedirect.Key) -ErrorAction SilentlyContinue
     $prefix=[IO.Path]::GetFullPath($Folder).TrimEnd('\').ToUpperInvariant()+'\'
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $Folder);$attempt++){
@@ -90,14 +90,14 @@ function Start-ClaimsChild([string]$Body,[hashtable]$Values=@{}){
     $Values['scriptsRoot']=$scriptsRoot
     if($script:claimsProfile -and -not (Test-Path -LiteralPath (Join-Path $script:claimsProfile 'fixture.marker'))){throw 'Claims fixture marker is missing; no child feature was started.'}
     $redirect=[bool]$script:claimsProfile
-    if($redirect){$Values['fixtureLocal']=$script:claimsLocal;$Values['fixtureRoot']=$script:claimsData;$Values['fixtureHive']=Join-Path $script:claimsProfile ('hku-'+$id+'.dat')}
+    if($redirect){$Values['fixtureLocal']=$script:claimsLocal;$Values['fixtureRoot']=$script:claimsData;$Values['fixtureHive']=Join-Path $script:claimsProfile ('hku-'+$id+'.dat');$Values['fixtureMarkers']=$scenarioRedirect.Key}
     $Values['resultPath']=Join-Path $script:scenarioRoot ('child-'+$id+'.json')
     $text="`$ErrorActionPreference='Stop'`r`n`$ProgressPreference='SilentlyContinue'`r`n"
     foreach($key in $Values.Keys){$text+='$'+$key+"='"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$Values[$key])+"'`r`n"}
     $text+="function Wait-Signal([string]`$Path,[double]`$Seconds){`$clock=[Diagnostics.Stopwatch]::StartNew();while(-not (Test-Path -LiteralPath `$Path)){if(`$clock.Elapsed.TotalSeconds -gt `$Seconds){throw ('No signal '+`$Path)};Start-Sleep -Milliseconds 10}}`r`n"
     $setup=if($redirect){@'
 Add-Type -Path (Join-Path $scriptsRoot 'GovernorScenarios\Claims.Hive.cs')
-$overlay=[RooIndustriesClaimsHive]::new($fixtureHive,$fixtureLocal)
+$overlay=[RooIndustriesClaimsHive]::new($fixtureHive,$fixtureLocal,$fixtureMarkers)
 $machineDrive=(Get-PSDrive HKLM).Root
 if(-not [string]::Equals($machineDrive,'HKEY_LOCAL_MACHINE',[StringComparison]::Ordinal)){throw 'Claims isolation refused an unexpected machine drive.'}
 Remove-PSDrive HKLM -Force
@@ -1224,7 +1224,7 @@ function Test-ScenarioCleanupMarkerIsolation {
     $outside=Join-Path $work ('outside-'+[Guid]::NewGuid().ToString('N'))
     $sameLeaf=Join-Path $outside (Split-Path $script:scenarioRoot -Leaf)
     [IO.Directory]::CreateDirectory($sameLeaf)|Out-Null
-    $key='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+    $key='HKLM:\'+$scenarioRedirect.Key
     $name=(Join-Path $sameLeaf 'other-rules').ToUpperInvariant()
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     try {
@@ -1237,7 +1237,6 @@ function Test-ScenarioCleanupMarkerIsolation {
         Assert ((Test-Exact $markers.GetValue($name) $sid) -and $remaining.Count -eq 0) 'Cleanup removes its exact root markers while preserving another fixture with the same scenario leaf'
     } finally {
         Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
-        Remove-RooIndustriesEmptyMachineKeys $script:missingMachineKeys
         if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction Stop}
     }
 }

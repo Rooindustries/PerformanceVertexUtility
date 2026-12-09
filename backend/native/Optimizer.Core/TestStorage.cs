@@ -12,10 +12,25 @@ public static class TestStorage
 
     public static string? DataRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT") is { Length: > 0 } path ? Folder(path) : null;
 
+    public const string RegistryRootFile = "ROO_INDUSTRIES_TEST_REGISTRY_ROOT.txt";
+    private const string FixtureKey = @"Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}";
+    private static readonly Lazy<string?> FileRegistryRoot = new(ReadRegistryRootFile);
+
     public static string? RegistryRoot => Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is { Length: > 0 } key
-        ? Regex.IsMatch(key, @"^Software\\RooIndustries[A-Za-z]*Fixture-[0-9a-f]{32}$", RegexOptions.CultureInvariant)
+        ? Regex.IsMatch(key, "^" + FixtureKey + "$", RegexOptions.CultureInvariant)
             ? key : throw new InvalidDataException("Test registry data must stay inside the run's own fixture key.")
-        : null;
+        : FileRegistryRoot.Value;
+
+    private static string? ReadRegistryRootFile()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, RegistryRootFile);
+        if (!File.Exists(path)) return null;
+        var match = Regex.Match(File.ReadAllText(path), "^[0-9a-f]{32} (" + FixtureKey + ")\r?\n?$", RegexOptions.CultureInvariant);
+        using var key = match.Success ? Microsoft.Win32.Registry.LocalMachine.OpenSubKey(match.Groups[1].Value) : null;
+        return key is null
+            ? throw new InvalidDataException("The test registry file " + path + " does not name an existing run-owned fixture key, so this test build refuses to run.")
+            : match.Groups[1].Value;
+    }
 
     public static string? DataTree => DataRoot is { } root ? Tree(root) : null;
 

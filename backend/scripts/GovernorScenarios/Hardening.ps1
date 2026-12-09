@@ -571,3 +571,24 @@ function Test-ScenarioRestoreAfterExclusion {
     Note 'restoreAfterExclusion' ([ordered]@{status=$restored.status;memoryPriority=(Read-Field $probe 'memoryPriority');before=$before})
     Assert ($restored.status -eq 'restored' -and (Read-Field $probe 'memoryPriority') -eq $before) 'Undo still puts the original value back for an app that was put on the protection list after the change'
 }
+
+function Test-ScenarioRegistryRedirectRefusesStaleFile {
+    $copy=Join-Path $script:scenarioRoot 'stale-host'
+    Copy-Item -LiteralPath $hostDirectory -Destination $copy -Recurse
+    $file=Join-Path $copy 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT.txt'
+    $run=[Guid]::NewGuid().ToString('N')
+    foreach($stale in @(($run+' Software\RooIndustriesScenarioFixture-'+[Guid]::NewGuid().ToString('N')),($run+' SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'),'not a redirect')){
+        [IO.File]::WriteAllText($file,$stale)
+        $before=Get-RooIndustriesMachineKeySnapshot
+        $start=[Diagnostics.ProcessStartInfo]::new($DotNetPath,('"'+(Join-Path $copy 'Optimizer.Host.dll')+'" policy-status -'))
+        $start.UseShellExecute=$false;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+        $child=[Diagnostics.Process]::Start($start)
+        try {
+            $child.StandardInput.Write('{"schemaVersion":1,"repoRoot":"'+$repoRoot.Replace('\','\\')+'"}');$child.StandardInput.Close()
+            $errors=$child.StandardError.ReadToEndAsync();$text=$child.StandardOutput.ReadToEnd()+$errors.Result
+            if(-not $child.WaitForExit(30000)){$child.Kill();throw 'The test host did not end within 30 seconds.'}
+            $code=$child.ExitCode
+        } finally {$child.Dispose()}
+        Assert ($code -ne 0 -and $text.Contains('does not name an existing run-owned fixture key') -and (Get-RooIndustriesMachineKeySnapshot) -ceq $before) ('A test host refuses a stale registry redirect file and leaves the real keys alone: '+$stale)
+    }
+}
