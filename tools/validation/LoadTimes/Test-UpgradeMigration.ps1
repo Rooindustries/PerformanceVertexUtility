@@ -93,10 +93,9 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
     $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
     if ($launch.owner.machine -ine $env:COMPUTERNAME -or $launch.owner.userSid -cne $sid -or $launch.root -ine $ControlRoot -or $launch.assemblyPath -ine $assembly -or $launch.assemblyHash -ine (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash -or
         ($state.launch | ConvertTo-Json -Depth 8 -Compress) -cne ($launch | ConvertTo-Json -Depth 8 -Compress) -or $state.executable -ine $hostExe -or -not $state.acquired -or $state.released -or $null -ne $state.error) { throw 'Timer output does not match this installed helper and its startup/launch receipts; retained.' }
-    $expectedArgument = if ($LaunchKind -ceq 'autostart') { $ControlRoot } else { $launchPath }
     $row = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $state.processId) -ErrorAction Stop
     $arguments = if ($row) { [MigrationU32]::SplitCommandLine([string]$row.CommandLine) } else { @() }
-    if (-not $row -or $row.ExecutablePath -ine $hostExe -or $arguments.Count -ne 3 -or -not [string]::Equals($arguments[0], $hostExe, [StringComparison]::OrdinalIgnoreCase) -or $arguments[1] -cne ('--timer-' + $LaunchKind) -or -not [string]::Equals($arguments[2], $expectedArgument, [StringComparison]::OrdinalIgnoreCase)) { throw 'Timer worker command differs from its launch receipt; retained.' }
+    if (-not $row -or $row.ExecutablePath -ine $hostExe -or $arguments.Count -ne 3 -or -not [string]::Equals($arguments[0], $hostExe, [StringComparison]::OrdinalIgnoreCase) -or $arguments[1] -cne '--timer-worker' -or -not [string]::Equals($arguments[2], $launchPath, [StringComparison]::OrdinalIgnoreCase)) { throw 'Timer worker command differs from its launch receipt; retained.' }
     $process = Get-Process -Id $state.processId -ErrorAction Stop
     try {
         $owned = New-OwnedProcess $process
@@ -119,6 +118,12 @@ function Timer-StartupEvidence([string]$ControlRoot, $Task) {
     $scriptExists = Test-Path -LiteralPath $scriptPath -PathType Leaf; $receiptExists = Test-Path -LiteralPath $receiptPath -PathType Leaf
     $receipt = if ($receiptExists) { Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json } else { $null }
     [ordered]@{ root=$ControlRoot; taskPresent=($null -ne $Task); taskName=$(if ($Task) { $Task.TaskName } else { $null }); scriptExists=$scriptExists; receiptExists=$receiptExists; scriptSha256=$(if ($scriptExists) { (Get-FileHash -LiteralPath $scriptPath).Hash } else { $null }); scriptBytes=$(if ($scriptExists) { (Get-Item -LiteralPath $scriptPath).Length } else { $null }); receiptSha256=$(if ($receiptExists) { (Get-FileHash -LiteralPath $receiptPath).Hash } else { $null }); receiptTaskName=$receipt.taskName; receiptPhase=$receipt.phase; receiptOwnerSid=$receipt.owner.userSid; receiptOwnerMachine=$receipt.owner.machine; receiptScriptHash=$receipt.scriptHash }
+}
+function Saved-BeforeProtection([string]$file) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $markers = Get-Item -LiteralPath (Get-RooIndustriesMarkerKey '') -ErrorAction SilentlyContinue
+    for ($directory = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($file)); $directory; $directory = [IO.Path]::GetDirectoryName($directory)) { if ($markers -and $null -ne $markers.GetValue((Get-RooIndustriesDataRootMarkerName $directory))) { return -not (Test-RooIndustriesWrittenAfterProtection $file) } }
+    $false
 }
 function Installed-Helper-Hashes { @((Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'), $hostExe | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) }
 function Policy-Tasks { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like '*OptimizationSuite.ProcessRules.*' }) }
@@ -530,6 +535,10 @@ try {
         $undo = @(Undo-Texts)
         Check (Has-Profile $undo) 'the Undo page lists the profile applied by the earlier version' ($undo -join ' | ')
         Shot 'undo'
+        . (Join-Path $scripts 'BrandCompatibility.Common.ps1')
+        $operations = Join-Path (Data-Root) 'operations'
+        $olderBackups = @(@(Join-Path $operations 'ultimate-plan.json') + @(Get-ChildItem -LiteralPath (Join-Path $operations 'download-blockers') -Filter '*.json' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Where-Object { Saved-BeforeProtection $_ })
+        Log ('backups saved before the data folder was protected: ' + ($olderBackups -join ','))
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile
         $restore = WaitFor { ById 'WindowsTweaksRestore' } 60 'restore button'
@@ -539,7 +548,8 @@ try {
         Check ($registryRestored -eq [string]$state.registryBefore) 'the new version restores the tweak applied by the earlier version' ("before=" + $state.registryBefore + " applied=" + $state.registryApplied + " restored=" + $registryRestored)
         $undo = @(Undo-Texts)
         Check (-not (Has-Profile $undo)) 'the restored profile leaves the Undo page' ($undo -join ' | ')
-        Check ($script:OlderAsked -eq 1 -and $script:OlderText -match 'saved by an older version') 'the app asked once whether to use the backup saved by an older version, and the undo went on after Continue' ('asked=' + $script:OlderAsked + ' text=' + $script:OlderText)
+        $expectAsked = [int]($olderBackups.Count -gt 0)
+        Check ($script:OlderAsked -eq $expectAsked -and ($expectAsked -eq 0 -or $script:OlderText -match 'saved by an older version')) 'the app asks once about a backup saved by an older version only when it was saved before the data folder was protected, and the undo went on' ('asked=' + $script:OlderAsked + ' expected=' + $expectAsked + ' text=' + $script:OlderText)
         $timerTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'RooIndustries.Timer.*' })
         Check ($timerTasks.Count -eq 1 -and $timerTasks[0].TaskName -eq $state.timerTask) 'the sign-in timer of the earlier version is still registered after the upgrade' ('now=' + (($timerTasks | ForEach-Object { $_.TaskName + ' ' + $_.State }) -join ',') + ' before=' + $state.timerTask)
         $timerState = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer'
