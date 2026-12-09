@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,6 +22,25 @@ cases = {
     'not-run': ('2026-10-01T00:00:00Z PASS setup-fallbacks exit 0\n2026-10-01T00:00:01Z NOT RUN required probe\n', 1),
     'fatal-after-pass': ('2026-10-01T00:00:00Z PASS setup-fallbacks exit 0\n2026-10-01T00:00:01Z FATAL System.IO.IOException\n', 1),
 }
+core_skip = 'SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner'
+share_skip = 'SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)'
+needles = re.findall(r"'([^']+)'", re.search(r"^    'validators'=@\((.*)\)$", runner.read_text(encoding='utf-8-sig'), re.M).group(1))
+def validators_log(skip, extra=''):
+    rows = [f'2026-10-01T00:00:00Z PASS {needle} :: ok' for needle in needles if needle != 'optimizer-core exit 0']
+    return '\n'.join(rows) + f'\n2026-10-01T00:00:01Z SKIP optimizer-core exit 0 in 208 s; PASS lines 1134, FAIL lines 0, SKIP lines 1; last line: PASS x :: {skip}\n' + extra
+summary_cases = {
+    'known-skip': (validators_log(core_skip), 0),
+    'unknown-skip': (validators_log('SKIP Timer startup in ConstrainedLanguage: the app control policy that sets the mode needs an administrator session'), 1),
+    'known-skip-other-suite': (validators_log(share_skip), 1),
+    'known-skip-with-failure': (validators_log(core_skip, '2026-10-01T00:00:02Z FAIL protected-sessions exit 0 :: FAIL x\n'), 1),
+}
+suite_cases = {
+    'suite-known-skip': ('optimizer-core', f"'PASS a';'{core_skip}'", 'SKIP'),
+    'suite-unknown-skip': ('optimizer-core', "'PASS a';'SKIP an unnamed check'", 'FAIL'),
+    'suite-known-skip-with-failure': ('optimizer-core', f"'PASS a';'{core_skip}';'FAIL b'", 'FAIL'),
+    'suite-known-skip-nonzero-exit': ('optimizer-core', f"'PASS a';'{core_skip}';$global:LASTEXITCODE=1", 'FAIL'),
+    'suite-known-skip-other-suite': ('tweaks', f"'PASS a';'{share_skip}'", 'FAIL'),
+}
 failures = []
 with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch:
     env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'ProgramFiles')}
@@ -33,6 +53,30 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
         passed = result.returncode == expected
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} expected={expected}')
+        if not passed:
+            failures.append(name)
+    for name, (content, expected) in summary_cases.items():
+        evidence = Path(scratch) / name
+        evidence.mkdir()
+        (evidence / 'validators.log').write_text(content)
+        result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'summary', '-Evidence', str(evidence), '-Expect', 'validators'], env=env, text=True, capture_output=True)
+        (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
+        shown = f'SKIP phase validators ran the check: optimizer-core exit 0 :: optimizer-core exit 0 in 208 s' in result.stdout and core_skip in result.stdout
+        passed = result.returncode == expected and (shown or expected == 1) and 'PASS phase validators ran the check: optimizer-core exit 0' not in result.stdout
+        print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} expected={expected} skip shown={shown}')
+        if not passed:
+            failures.append(name)
+    loader = "$ast=[Management.Automation.Language.Parser]::ParseFile($env:RUNNER,[ref]$null,[ref]$null);foreach($n in 'Log','Check','Skip','Run'){. ([scriptblock]::Create(@($ast.FindAll({param($x)$x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -ceq $n},$true))[0].Extent.Text))};. ([scriptblock]::Create(@($ast.FindAll({param($x)$x -is [Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -ceq '$knownSkips'},$true))[0].Extent.Text));$Phase='validators';$Evidence=$env:EVIDENCE;$log=Join-Path $Evidence 'validators.log';$script:Failures=0;"
+    for name, (suite, body, expected) in suite_cases.items():
+        evidence = Path(scratch) / name
+        evidence.mkdir()
+        result = subprocess.run([args.pwsh, '-NoProfile', '-Command', loader + f"Run '{suite}' {{{body}}}|Out-Null;'failures='+$script:Failures"], env=env | {'RUNNER': str(runner), 'EVIDENCE': str(evidence)}, text=True, capture_output=True)
+        log = (evidence / 'validators.log').read_text(encoding='utf-8-sig') if (evidence / 'validators.log').exists() else ''
+        (args.out / (name + '.txt')).write_text(result.stdout + result.stderr + log)
+        lines = [line.split(' ', 1)[1] for line in log.splitlines() if ' ' in line]
+        outcome = 'SKIP' if lines and all(line.startswith(f'SKIP {suite} exit 0 ') for line in lines) and 'failures=0' in result.stdout else 'FAIL' if any(line.startswith(f'FAIL {suite} exit ') for line in lines) and 'failures=1' in result.stdout else 'other'
+        passed = result.returncode == 0 and outcome == expected and (expected != 'SKIP' or all(line.endswith(' :: ' + core_skip) for line in lines))
+        print(f'{"PASS" if passed else "FAIL"} {name}: outcome={outcome} expected={expected}')
         if not passed:
             failures.append(name)
     baseline = {'backupFormat': 2, 'appFolder': False, 'uninstallEntries': [], 'localSiblings': [], 'tasks': [], 'productKeys': [], 'enableTransparency': '<absent>', 'ifeoProbeKey': False, 'downloadBlockerFolder': False, 'userEnvironmentNames': [], 'tweakStateKey': '<absent>', 'rooHklmFingerprint': '<absent>', 'hypervisorlaunchtype': '', 'vbsStatus': '', 'vbsRunning': '', 'rebootPendingCbs': False, 'rebootRequiredUpdate': False, 'pendingFileRenames': ''}
@@ -51,10 +95,17 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         if not passed:
             failures.append(name)
     driver = runner.with_name('Run-FinalVerification.sh')
-    for name, command, expected, extra in [('transport-failure', ['phase', 'summary'], 1, {'PY': '/bin/false'}), ('unknown-start-phase', ['all'], 2, {'FROM': 'unknown'})]:
-        result = subprocess.run(['bash', str(driver), *command], env=env | extra | {'OUT': str(Path(scratch) / name)}, text=True, capture_output=True)
+    adapter = Path(scratch) / 'python-adapter'
+    adapter.write_text('#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec python3 "$@"\n')
+    adapter.chmod(0o700)
+    for name, command, expected, extra in [('transport-failure', ['phase', 'summary'], 1, {}), ('unknown-start-phase', ['all'], 2, {'FROM': 'unknown'})]:
+        out = Path(scratch) / name
+        out.mkdir()
+        (out / 'stage.json').write_text(json.dumps({'machine': 'FIXTURE-ONLY', 'stagingPath': 'C:\\fixture\\source', 'runRoot': 'C:\\fixture', 'manifestSha256': '0' * 64, 'frameId': '0' * 32}))
+        mark = out / 'transport-reached'
+        result = subprocess.run(['bash', str(driver), *command], env=env | extra | {'OUT': str(out), 'HOST': 'fixture-only', 'MACHINE': 'FIXTURE-ONLY', 'PY': str(adapter), 'TRANSPORT_MARK': str(mark)}, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
-        passed = result.returncode == expected
+        passed = result.returncode == expected and mark.exists() == (name == 'transport-failure')
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} expected={expected}')
         if not passed:
             failures.append(name)

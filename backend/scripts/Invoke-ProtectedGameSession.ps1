@@ -4,7 +4,8 @@ param(
     [int]$LauncherProcessId=0, [string]$GamePath='', [string]$ControlsPath='', [string]$AffinityMask='',
     [string]$HostDirectory='', [string]$DotNetPath='', [string]$AppPath='', [switch]$AcceptLauncherScope, [switch]$AcceptEarlierVersion, [switch]$ConfirmApply
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 $dotNetOverride=$DotNetPath
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))

@@ -218,6 +218,7 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> ApplyProcessProfileResultAsync(CancellationToken ct = default, string preset = "lower")
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         try
@@ -281,6 +282,7 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> RestoreProcessProfileResultAsync(ProcessProfileRecovery recovery, CancellationToken ct = default)
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         try { await EarlierVersionConsent.RequireAsync(recovery.Path).ConfigureAwait(false); }
         catch (RooIndustries.Optimizer.EarlierVersionException error) { return new(null, error.Message); }
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
@@ -370,8 +372,8 @@ public sealed partial class LiveDataService
         return result;
     }
 
-    public async Task<GameTuneSessionStatus?> GetGameTuneSessionStatusAsync(CancellationToken ct = default)
-        => DeserializeResult<GameTuneSessionStatus>(await GetGameTuneSessionStatusResultAsync(ct).ConfigureAwait(false)).Value;
+    public async Task<LiveDataResult<GameTuneSessionStatus>> GetGameTuneSessionStatusAsync(CancellationToken ct = default)
+        => DeserializeResult<GameTuneSessionStatus>(await GetGameTuneSessionStatusResultAsync(ct).ConfigureAwait(false));
 
     public Task<LiveDataResult<string>> RunProcessGovernorSessionResultAsync(bool confirmApply, int maxDurationSeconds, int pollIntervalSeconds, int sampleIntervalMilliseconds, CancellationToken ct = default)
     {
@@ -402,8 +404,8 @@ public sealed partial class LiveDataService
     public Task<LiveDataResult<string>> GetProcessGovernorSessionStatusResultAsync(CancellationToken ct = default)
         => RunBackendScriptResultAsync("Get-ProcessGovernorSessionStatus.ps1", ct);
 
-    public Task<ProcessGovernorSessionStatus?> GetProcessGovernorSessionStatusAsync(CancellationToken ct = default)
-        => RunAsync<ProcessGovernorSessionStatus>("Get-ProcessGovernorSessionStatus.ps1", ct);
+    public Task<LiveDataResult<ProcessGovernorSessionStatus>> GetProcessGovernorSessionStatusAsync(CancellationToken ct = default)
+        => RunResultAsync<ProcessGovernorSessionStatus>("Get-ProcessGovernorSessionStatus.ps1", ct);
 
     public async Task<DriverHardwareSummary?> GetDriverHardwareAsync(CancellationToken ct = default, bool fresh = false)
         => (await GetDriverHardwareResultAsync(ct, fresh)).Value;
@@ -424,6 +426,7 @@ public sealed partial class LiveDataService
         bool benchmarkEvidenceAttached,
         CancellationToken ct = default)
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         using var operation = TryOperationLease(NvidiaOperationPath, "NVIDIA profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         var realApplyApproved = exportReviewed && userApproved && benchmarkEvidenceAttached;
@@ -1263,6 +1266,7 @@ public sealed partial class LiveDataService
             LastError = error;
             return new(null, error);
         }
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         var dir = Path.Combine(await _operations.Value.EnsureStorageAsync().ConfigureAwait(false), "cleanup-inputs-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var officialPath = Path.Combine(dir, "official-preview.json");
@@ -1348,7 +1352,7 @@ public sealed partial class LiveDataService
             if (string.IsNullOrWhiteSpace(stderr)) AppLog.Write("backend", Path.GetFileName(scriptPath) + " reported: " + AppLog.ScriptIssues(stdout));
             var plain = AppLog.Explain("backend", stderr, "");
             var code = " (code " + process.ExitCode + ")";
-            return new(stdout, plain.Length == 0 ? "Something went wrong" + code + ". Details were saved to the app log (Settings, Open logs folder)." : plain + code);
+            return new(stdout, AppLog.Refusal(plain) ?? (plain.Length == 0 ? "Something went wrong" + code + ". Details were saved to the app log (Settings, Open logs folder)." : plain + code));
         }
         if (string.IsNullOrWhiteSpace(stdout) && !string.IsNullOrWhiteSpace(stderr))
         {

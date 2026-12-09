@@ -82,6 +82,7 @@ public static class RuntimeEnvironment
     {
         var shim = HelperScript("Invoke-RooIndustriesScript.ps1");
         RequireProtectedScript(shim);
+        RequireProtectedScript(HelperScript("FullLanguage.Common.ps1"));
         RequireProtectedScript(script);
         var values = new List<string> { script };
         var layout = new System.Text.StringBuilder();

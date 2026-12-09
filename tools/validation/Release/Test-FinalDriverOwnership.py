@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import uuid
@@ -22,9 +24,11 @@ def driver_checks(out, host, machine):
     env = dict(os.environ, HOST=host, MACHINE=machine, OUT=str(run.resolve()), PY=sys.executable)
     for key in ('OLD_INSTALLER','NEW_INSTALLER','FROM','SKIP'): env.pop(key,None)
     receipt = {'machine':machine,'stagingPath':r'C:\Windows\Temp\roo-industries-percent-folders\roo-industries-driver-private\source','runRoot':r'C:\Windows\Temp\roo-industries-percent-folders\roo-industries-driver-private','manifestSha256':'0'*64,'frameId':'0'*32}
+    released = [line.strip() for line in (root/'tools/release/released-versions.txt').read_text(encoding='utf-8-sig').splitlines() if line.strip() and not line.strip().startswith('#')][-1]
+    head = re.search(r'<Version>([^<]*)</Version>', (root/'docs/internal/frontend/RooIndustries.OptimizationSuite.App/RooIndustries.OptimizationSuite.App.csproj').read_text()).group(1)
     results = []
-    def refuses(name, command, expected, changes=None):
-        result=subprocess.run(['bash',str(shell),*command],env=dict(env,**(changes or {})),capture_output=True,text=True)
+    def refuses(name, command, expected, changes=None, script=shell):
+        result=subprocess.run(['bash',str(script),*command],env=dict(env,**(changes or {})),capture_output=True,text=True)
         (out/(name+'.log')).write_text(result.stdout+result.stderr)
         passed=result.returncode != 0 and expected in result.stdout+result.stderr
         results.append({'name':name,'passed':passed,'exit':result.returncode})
@@ -33,9 +37,16 @@ def driver_checks(out, host, machine):
     refuses('driver-other-machine-refuses',['all'],'Source receipt belongs to another machine')
     receipt_file.write_text(json.dumps(receipt))
     refuses('driver-missing-old-installer-refuses',['all'],'Set OLD_INSTALLER')
-    old=r'C:\retained\RooIndustries-OptimizationSuite-0.9.0-beta-setup.exe'
-    refuses('driver-wrong-old-version-refuses',['all'],'Explicit old/new installer versions do not match',{'OLD_INSTALLER':old.replace('0.9.0','0.8.0')})
-    refuses('driver-wrong-new-version-refuses',['lifecycle',old],'Expected 0.10.0-beta installer')
+    old='C:\\retained\\RooIndustries-OptimizationSuite-'+released+'-setup.exe'
+    new='C:\\retained\\RooIndustries-OptimizationSuite-'+head+'-setup.exe'
+    refuses('driver-wrong-old-version-refuses',['all'],'Explicit old/new installers are not '+released+' and '+head,{'OLD_INSTALLER':new})
+    refuses('driver-wrong-new-version-refuses',['lifecycle',old],'Expected the '+head+' installer')
+    for missing,expected in (('tools/release/released-versions.txt','Missing the last released version'),('docs/internal/frontend/RooIndustries.OptimizationSuite.App/RooIndustries.OptimizationSuite.App.csproj','Missing the head build version')):
+        tree=out/('tree-'+Path(missing).stem);copy=tree/'tools/validation/Release/Run-FinalVerification.sh'
+        for name in ('tools/release/released-versions.txt','docs/internal/frontend/RooIndustries.OptimizationSuite.App/RooIndustries.OptimizationSuite.App.csproj'):
+            if name!=missing: (tree/name).parent.mkdir(parents=True,exist_ok=True);shutil.copy(root/name,tree/name)
+        copy.parent.mkdir(parents=True,exist_ok=True);shutil.copy(shell,copy)
+        refuses('driver-missing-'+Path(missing).stem+'-refuses',['all'],expected,{'OLD_INSTALLER':old},copy)
     refuses('driver-required-scenarios-cannot-skip',['all'],'Required verification phases cannot be skipped',{'OLD_INSTALLER':old,'SKIP':'invalidation'})
     refuses('driver-unknown-start-refuses',['all'],'Unknown starting phase',{'OLD_INSTALLER':old,'FROM':'unknown'})
     (out/'checks.json').write_text(json.dumps(results,indent=2))

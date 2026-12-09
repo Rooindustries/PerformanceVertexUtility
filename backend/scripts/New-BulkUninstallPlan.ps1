@@ -8,7 +8,8 @@ param(
     [string]$FixtureUninstallKey='',
     [switch]$AllowFixtureExecution
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[pscustomobject]@{schemaVersion=1; actionId='apps.bulkUninstall.preview'; status='failed'; dryRun=$true; data=$null; errors=@()}
 $outputSafe=$false

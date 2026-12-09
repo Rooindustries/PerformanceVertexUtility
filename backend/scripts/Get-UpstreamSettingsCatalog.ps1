@@ -5,7 +5,8 @@ param(
     [ValidateRange(1,500)][int]$Limit=100,
     [string]$OutputPath=''
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 $catalog=(Read-RooIndustriesOperationJson (Join-Path $PSScriptRoot '..\catalogs\upstream-settings-inventory.json')).data
 $entries=@($catalog.$Collection)

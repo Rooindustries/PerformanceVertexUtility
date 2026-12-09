@@ -72,7 +72,8 @@ public static class TimerStartupControl
     }
     internal static string TaskArguments(string script) => string.Join(' ', new[] { "--headless", RuntimeEnvironment.PowerShellExecutable, "-WindowStyle", "Hidden" }
         .Concat(RuntimeEnvironment.PowerShellArguments(script)).Select(value => value.Contains(' ') ? "\"" + value + "\"" : value));
-    private static string TaskArguments(string script, string root) => TaskArguments(script) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(root));
+    internal static string RootArgument(string root) => Convert.ToHexString(Encoding.BigEndianUnicode.GetBytes(root));
+    private static string TaskArguments(string script, string root) => TaskArguments(script) + " " + RootArgument(root);
 
     private static string LegacyScript(string assembly, string launcher, bool bundled, string root, bool earlier, Func<string, string> digest)
     {
@@ -156,7 +157,7 @@ public static class TimerStartupControl
         {
             var prefix = TaskArguments(receipt.Script) + " ";
             string? named = null;
-            try { if (arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) named = new UTF8Encoding(false, true).GetString(Convert.FromHexString(arguments[prefix.Length..])); }
+            try { if (arguments.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) named = new UnicodeEncoding(true, false, true).GetString(Convert.FromHexString(arguments[prefix.Length..])); }
             catch (Exception error) when (error is FormatException or DecoderFallbackException) { }
             var shape = Shape(helper);
             if (!string.Equals(receipt.Script, ShippedScript(install), StringComparison.OrdinalIgnoreCase) || receipt.Command is not { } command || !command.SequenceEqual(shape.Command, StringComparer.OrdinalIgnoreCase) ||

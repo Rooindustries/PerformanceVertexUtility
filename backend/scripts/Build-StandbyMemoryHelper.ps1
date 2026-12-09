@@ -5,8 +5,9 @@ param(
     [int]$TimeoutSeconds = 30,
     [switch]$Build
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
 

@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'LanguageGuard.Common.ps1')
 $settings = @{
     IncludeRules = @('PSUseCompatibleSyntax')
     Rules = @{ PSUseCompatibleSyntax = @{ Enable = $true; TargetVersions = @('5.1') } }
@@ -71,6 +72,59 @@ function Test-PowerShellControls {
         }
     } finally {
         [IO.Directory]::Delete($temporary, $true)
+    }
+}
+
+function Test-LanguageGuardControls {
+    $temporary = Join-Path ([IO.Path]::GetTempPath()) ('language-guard-check-' + [Guid]::NewGuid().ToString('N'))
+    $guard = "`$ErrorActionPreference = 'Stop'`n. (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"
+    $cases = @(
+        @{ File = 'backend/scripts/Guarded.ps1'; Source = "param([string]`$OutputPath = '', [string]`$Path = `$env:TEMP, [string]`$Root = `$PSScriptRoot, [int[]]`$Ids = @(1, -2), [switch]`$Force)`n$guard"; Expected = $null },
+        @{ File = 'LeanClientOptimizer.ps1'; Source = "param([string]`$Action = 'ListModules')`n`$ErrorActionPreference = 'Stop'`n. (Join-Path `$PSScriptRoot 'backend\scripts\FullLanguage.Common.ps1')"; Expected = $null },
+        @{ File = 'LeanClientOptimizer.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'LeanClientOptimizer.ps1:1: LanguageGuard: *' },
+        @{ File = 'backend/scripts/Test-Anything.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = $null },
+        @{ File = 'backend/scripts/Bare.ps1'; Source = "`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/Bare.ps1:1: LanguageGuard: *' },
+        @{ File = 'backend/scripts/GuardFirst.ps1'; Source = "param([string]`$OutputPath)`n. (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')`n`$ErrorActionPreference = 'Stop'"; Expected = 'backend/scripts/GuardFirst.ps1:2: LanguageGuard: *' },
+        @{ File = 'backend/scripts/Late.ps1'; Source = "param([string]`$OutputPath)`n`$ErrorActionPreference = 'Stop'`n[Console]::OutputEncoding = [Text.UTF8Encoding]::new(`$false)`n. (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"; Expected = 'backend/scripts/Late.ps1:2: LanguageGuard: *' },
+        @{ File = 'backend/scripts/Dynamic.ps1'; Source = "[CmdletBinding()]param()`ndynamicparam { [void][IO.Directory]::CreateDirectory('x') }`nend {`n$guard`n}"; Expected = 'backend/scripts/Dynamic.ps1:2: LanguageGuard: dynamicparam *' },
+        @{ File = 'backend/scripts/Module.ps1'; Source = "using module .\Loaded.psm1`n$guard"; Expected = 'backend/scripts/Module.ps1:1: LanguageGuard: using module *' },
+        @{ File = 'backend/scripts/Requires.ps1'; Source = "#requires -Modules Loaded`n$guard"; Expected = 'backend/scripts/Requires.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Admin.ps1'; Source = "#requires -RunAsAdministrator`n$guard"; Expected = 'backend/scripts/Admin.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/SnapIn.ps1'; Source = "#requires -PSSnapin Loaded`n$guard"; Expected = 'backend/scripts/SnapIn.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Shell.ps1'; Source = "#requires -ShellId Loaded`n$guard"; Expected = 'backend/scripts/Shell.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Edition.ps1'; Source = "#requires -PSEdition Desktop`n$guard"; Expected = 'backend/scripts/Edition.ps1:1: LanguageGuard: #requires *' },
+        @{ File = 'backend/scripts/Version.ps1'; Source = "#requires -Version 5.1`n$guard"; Expected = $null },
+        @{ File = 'backend/scripts/Begin.ps1'; Source = "begin {`n$guard`n}`nprocess { `$_ }`nend { 'done' }"; Expected = $null },
+        @{ File = 'backend/scripts/Process.ps1'; Source = "process {`n$guard`n}"; Expected = 'backend/scripts/Process.ps1:1: LanguageGuard: the guard sits in a process block*' },
+        @{ File = 'backend/scripts/ProcessEnd.ps1'; Source = "process {`n$guard`n}`nend { 'done' }"; Expected = 'backend/scripts/ProcessEnd.ps1:1: LanguageGuard: the guard sits in a process block*' },
+        @{ File = 'backend/scripts/EmptyBegin.ps1'; Source = "begin { }`nprocess {`n$guard`n}"; Expected = 'backend/scripts/EmptyBegin.ps1:1: LanguageGuard: an entry script *' },
+        @{ File = 'backend/scripts/Class.ps1'; Source = "$guard`nclass Early { static [int] `$Value = 1 }"; Expected = 'backend/scripts/Class.ps1:3: LanguageGuard: a class *' },
+        @{ File = 'backend/scripts/Trap.ps1'; Source = "$guard`ntrap { continue }"; Expected = 'backend/scripts/Trap.ps1:3: LanguageGuard: a script-level trap *' },
+        @{ File = 'backend/scripts/Default.ps1'; Source = "param([string]`$Path = (Join-Path `$env:TEMP 'x'))`n$guard"; Expected = 'backend/scripts/Default.ps1:1: LanguageGuard: a parameter default *' },
+        @{ File = 'backend/scripts/Increment.ps1'; Source = "param([int]`$Count = (++`$env:PVU_PROBE))`n$guard"; Expected = 'backend/scripts/Increment.ps1:1: LanguageGuard: a parameter default *' },
+        @{ File = 'backend/scripts/Member.ps1'; Source = "param([string]`$Path = [IO.Path]::GetTempPath())`n$guard"; Expected = 'backend/scripts/Member.ps1:1: LanguageGuard: a parameter default *' },
+        @{ File = 'backend/scripts/Validate.ps1'; Source = "param([ValidateScript({ `$true })][string]`$Path)`n$guard"; Expected = 'backend/scripts/Validate.ps1:1: LanguageGuard: an attribute *' },
+        @{ File = 'backend/scripts/Shared.Common.ps1'; Source = 'function Get-Shared {}'; Expected = 'backend/scripts/Shared.Common.ps1:1: LanguageGuard: an entry script *' },
+        @{ File = 'backend/scripts/Loads.Common.ps1'; Exempt = 'Loads.Common.ps1'; Source = ". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')"; Expected = 'backend/scripts/Loads.Common.ps1:1: LanguageGuard: an exempt file *' },
+        @{ File = 'backend/scripts/Route.ps1'; Exempt = 'Route.ps1'; Source = "param([string]`$Action)`n`$full = `$true"; Expected = $null },
+        @{ File = 'backend/scripts/Route.ps1'; Exempt = 'Route.ps1', 'Gone.Common.ps1'; Source = "`$full = `$true"; Expected = 'tools/validation/language-guard-exempt.txt: LanguageGuard: Gone.Common.ps1 *' }
+    )
+    try {
+        foreach ($case in $cases) {
+            [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'backend/scripts'))
+            [void][IO.Directory]::CreateDirectory((Join-Path $temporary 'tools/validation'))
+            [IO.File]::WriteAllText((Join-Path $temporary $script:LanguageGuardExempt), ((@($case.Exempt) | Where-Object { $_ }) -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $temporary $case.File), $case.Source, [Text.UTF8Encoding]::new($false))
+            $observed = @(Get-LanguageGuardFailures -Root $temporary)
+            if ($null -eq $case.Expected) {
+                if ($observed.Count) { "Negative control failed: $($case.File) produced $($observed -join '; ')" }
+            } elseif (-not @($observed | Where-Object { $_ -like $case.Expected }).Count) {
+                "Negative control failed: $($case.File) did not produce $($case.Expected); got $($observed -join '; ')"
+            }
+            [IO.Directory]::Delete($temporary, $true)
+        }
+    } finally {
+        if ([IO.Directory]::Exists($temporary)) { [IO.Directory]::Delete($temporary, $true) }
     }
 }
 
@@ -610,6 +664,8 @@ try {
     Get-FinishStepFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-ProgramDataFailures -Root $root | ForEach-Object { $failures.Add($_) }
     Get-UserFolderFailures -Root $root | ForEach-Object { $failures.Add($_) }
+    Get-LanguageGuardFailures -Root $root | ForEach-Object { $failures.Add($_) }
+    Test-LanguageGuardControls | ForEach-Object { $failures.Add($_) }
 } catch {
     $failures.Add($_.Exception.Message)
 }

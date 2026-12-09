@@ -13,6 +13,7 @@ public sealed partial class ProcessControlsPanel : UserControl
     {
         InitializeComponent();
         _watch = new(work => DispatcherQueue.TryEnqueue(async () => await work()), CatchUpAsync);
+        ViewModel.RefreshThrough = _watch.RefreshAsync;
         _poll = new(ViewModel.ObserveAsync);
         ViewModel.PropertyChanged += (_, args) =>
         {

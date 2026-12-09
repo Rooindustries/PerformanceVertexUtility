@@ -18,6 +18,7 @@
     <None Include="WindowsControls.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ScewinFacts.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Invoke-RooIndustriesScript.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../scripts/FullLanguage.Common.ps1" Link="FullLanguage.Common.ps1" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../catalogs/adobe-hosts.txt" LogicalName="Optimizer.Core.AdobeHosts.txt" />
     <EmbeddedResource Include="../../../tools/release/update-keys.json" LogicalName="Optimizer.Core.UpdateKeys.json" />
     <Compile Include="../CpuSets/RooIndustriesCpuSets.cs" Link="Interop/CpuSets.cs" />

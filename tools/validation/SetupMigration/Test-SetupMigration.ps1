@@ -42,7 +42,7 @@ function ProcessIdentity($Process){
     if(-not $native -or -not $native.ExecutablePath){throw 'Process executable identity did not become available'}
     return @{processId=$Process.Id;created=$created;executable=[string]$native.ExecutablePath;commandLine=[string]$native.CommandLine;parentProcessId=$native.ParentProcessId}
 }
-function StopIdentity($Expected){[void](Stop-RooIndustriesProcess $Expected.processId $Expected.created 1 $Expected.executable 10000)}
+function StopIdentity($Expected){if((Stop-RooIndustriesProcess $Expected.processId $Expected.created 1 $Expected.executable 10000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}}
 function WaitFor([scriptblock]$Check,[int]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();do{if(& $Check){return $true};Start-Sleep -Milliseconds 100}while($clock.Elapsed.TotalSeconds -lt $Seconds);return $false}
 $markersPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $suspendPath='SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'

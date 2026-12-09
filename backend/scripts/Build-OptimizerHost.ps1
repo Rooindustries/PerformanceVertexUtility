@@ -1,5 +1,6 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$OutputPath='')
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if(-not $OutputPath){$OutputPath=Join-Path $root 'backend\bin\optimizer'}
