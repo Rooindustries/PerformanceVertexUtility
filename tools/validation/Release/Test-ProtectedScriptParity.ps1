@@ -138,10 +138,10 @@ catch (Exception error) when ((error is TargetInvocationException { InnerExcepti
     $kept=[IO.File]::ReadAllText($receiptPath)
     Open-Base
     try{
-        foreach($verb in 'on','refresh'){
-            $refused=Invoke-Host $install @($verb,$control)
-            Check ($refused.exit -eq 1 -and ($refused.output -join "`n") -ceq $refusal -and (Get-ProbeXml) -ceq $keptXml -and [IO.File]::ReadAllText($receiptPath) -ceq $kept) ('Once a folder above the registered install lets standard users change it, '+$verb+' from that install refuses and leaves the task and receipt as they were') ($refused.output -join ' | ')
-        }
+        $refused=Invoke-Host $install @('on',$control)
+        Check ($refused.exit -eq 1 -and ($refused.output -join "`n") -ceq $refusal -and (Get-ProbeXml) -ceq $keptXml -and [IO.File]::ReadAllText($receiptPath) -ceq $kept) 'Once a folder above the registered install lets standard users change it, on from that install refuses and leaves the task and receipt as they were' ($refused.output -join ' | ')
+        $repair=Invoke-Host $install @('refresh',$control)
+        Check ($repair.exit -eq 0 -and ($repair.output -join "`n") -ceq 'timer startup needs repair: The timer''s sign-in files in the app''s install folder are missing or not protected. Install the app again to repair it.' -and (Get-ProbeXml) -ceq $keptXml -and [IO.File]::ReadAllText($receiptPath) -ceq $kept) 'Once a folder above the registered install lets standard users change it, refresh from that install reports it needs repair and leaves the task and receipt as they were' ($repair.output -join ' | ')
     }finally{Close-Base}
     $off=Invoke-Host $install @('off',$control)
     Check ($off.exit -eq 0 -and -not (Test-Probe) -and -not (Test-Path -LiteralPath (Join-Path $control 'startup.json'))) 'Turning it off removes the task and receipt' ($off.output -join ' | ')
