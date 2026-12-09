@@ -84,56 +84,62 @@ public static class DownloadBlocker
     }
     public static void Write(TweakControlRead before, JsonElement desired)
     {
-        var target = Target(before.Address);
-        if (!before.Address.Target.StartsWith("fixture:", StringComparison.Ordinal)) OperationsFolder.Ensure(OperationsFolder.DefaultRoot);
+        var unwritten = true;
+        try
+        {
+            var target = Target(before.Address);
+            if (!before.Address.Target.StartsWith("fixture:", StringComparison.Ordinal)) OperationsFolder.Ensure(OperationsFolder.DefaultRoot);
 #if GOVERNOR_TEST_HOOKS
-        TestStorage.Data(target.Receipt);
+            TestStorage.Data(target.Receipt);
 #endif
-        Directory.CreateDirectory(Path.GetDirectoryName(target.Receipt)!);
-        using var guard = OperationFiles.Lock(target.Receipt); using var privileges = PrivilegeScope.FilePolicy();
-        var now = Read(before.Address);
-        if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
-        var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
-        if (desired.GetBoolean())
-        {
-            if (receipt?.Phase == "creating" && current.Policy is not null) throw new InvalidDataException("The folder exists without a confirmed creation receipt. Its contents and permissions were left intact.");
-            if (receipt is null || receipt.Phase == "retained")
+            Directory.CreateDirectory(Path.GetDirectoryName(target.Receipt)!);
+            using var guard = OperationFiles.Lock(target.Receipt); using var privileges = PrivilegeScope.FilePolicy();
+            var now = Read(before.Address);
+            if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
+            unwritten = false;
+            var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
+            if (desired.GetBoolean())
             {
-                receipt = new(OperationOwner.Current(), target.Path, current.Policy is null ? "creating" : "created", current.Policy is null, current.Policy,
-                    current.Policy?.Expand(ControlValues.From(new { denyMask = 0x116 })), current.Attributes);
-                OperationFiles.Write(target.Receipt, receipt);
-                if (current.Policy is null)
+                if (receipt?.Phase == "creating" && current.Policy is not null) throw ControlExecution.Refused(new InvalidDataException("The folder exists without a confirmed creation receipt. Its contents and permissions were left intact."));
+                if (receipt is null || receipt.Phase == "retained")
                 {
-                    using var created = FileLease.Create(target.Path, directory: true);
-                    current = (FileAccessControl.Snapshot(target.Policy, created), created.ReadPolicy().Attributes);
-                    var applied = current.Policy.Expand(ControlValues.From(new { denyMask = 0x116 }));
-                    receipt = receipt with { Phase = "created", Original = current.Policy, Applied = applied, Attributes = current.Attributes };
+                    receipt = new(OperationOwner.Current(), target.Path, current.Policy is null ? "creating" : "created", current.Policy is null, current.Policy,
+                        current.Policy?.Expand(ControlValues.From(new { denyMask = 0x116 })), current.Attributes);
                     OperationFiles.Write(target.Receipt, receipt);
-                    created.SetDacl(Convert.FromBase64String(applied.GetProperty("dacl").GetString()!));
-                    if (!ControlValues.Equal(FileAccessControl.Snapshot(target.Policy, created).Value, applied)) throw new IOException("Created folder permission readback differs.");
-                    OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return;
+                    if (current.Policy is null)
+                    {
+                        using var created = FileLease.Create(target.Path, directory: true);
+                        current = (FileAccessControl.Snapshot(target.Policy, created), created.ReadPolicy().Attributes);
+                        var applied = current.Policy.Expand(ControlValues.From(new { denyMask = 0x116 }));
+                        receipt = receipt with { Phase = "created", Original = current.Policy, Applied = applied, Attributes = current.Attributes };
+                        OperationFiles.Write(target.Receipt, receipt);
+                        created.SetDacl(Convert.FromBase64String(applied.GetProperty("dacl").GetString()!));
+                        if (!ControlValues.Equal(FileAccessControl.Snapshot(target.Policy, created).Value, applied)) throw new IOException("Created folder permission readback differs.");
+                        OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return;
+                    }
                 }
+                if (receipt.Original is null || receipt.Applied is null || current.Policy?.Id != receipt.Original.Id) throw ControlExecution.Refused(new InvalidDataException("The folder's original permissions are unavailable."));
+                if (!ControlValues.Equal(current.Policy.Value, receipt.Applied.Value)) FileAccessControl.Write(current.Policy, receipt.Applied.Value);
+                OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return;
             }
-            if (receipt.Original is null || receipt.Applied is null || current.Policy?.Id != receipt.Original.Id) throw new InvalidDataException("The folder's original permissions are unavailable.");
-            if (!ControlValues.Equal(current.Policy.Value, receipt.Applied.Value)) FileAccessControl.Write(current.Policy, receipt.Applied.Value);
-            OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return;
-        }
-        if (receipt is null || receipt.Phase == "retained") return;
-        if (receipt.Phase == "creating") { File.Delete(target.Receipt); return; }
-        if (receipt.Original is null || current.Policy?.Id != receipt.Original.Id) throw new InvalidDataException("The original folder identity is unavailable for restoration.");
-        OperationFiles.Write(target.Receipt, receipt with { Phase = "restoring" });
-        if (!ControlValues.Equal(current.Policy.Value, receipt.Original.Value)) FileAccessControl.Write(current.Policy, receipt.Original.Value);
-        if (receipt.CreatedDirectory)
-        {
-            using var folder = FileLease.OpenForRestore(target.Path);
-            if (!FileAccessControl.Snapshot(target.Policy, folder).Same(receipt.Original)) throw new InvalidDataException("The folder changed before cleanup.");
-            if (folder.ReadPolicy().Attributes != receipt.Attributes || folder.Children().Length != 0)
+            if (receipt is null || receipt.Phase == "retained") return;
+            if (receipt.Phase == "creating") { File.Delete(target.Receipt); return; }
+            if (receipt.Original is null || current.Policy?.Id != receipt.Original.Id) throw ControlExecution.Refused(new InvalidDataException("The original folder identity is unavailable for restoration."));
+            OperationFiles.Write(target.Receipt, receipt with { Phase = "restoring" });
+            if (!ControlValues.Equal(current.Policy.Value, receipt.Original.Value)) FileAccessControl.Write(current.Policy, receipt.Original.Value);
+            if (receipt.CreatedDirectory)
             {
-                OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return;
+                using var folder = FileLease.OpenForRestore(target.Path);
+                if (!FileAccessControl.Snapshot(target.Policy, folder).Same(receipt.Original)) throw new InvalidDataException("The folder changed before cleanup.");
+                if (folder.ReadPolicy().Attributes != receipt.Attributes || folder.Children().Length != 0)
+                {
+                    OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return;
+                }
+                try { folder.MarkDelete(); }
+                catch (Win32Exception error) when (error.NativeErrorCode == 145) { OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return; }
             }
-            try { folder.MarkDelete(); }
-            catch (Win32Exception error) when (error.NativeErrorCode == 145) { OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return; }
+            File.Delete(target.Receipt);
         }
-        File.Delete(target.Receipt);
+        catch (Exception error) when (unwritten) { error.Data[ControlExecution.Unwritten] = true; throw; }
     }
 }

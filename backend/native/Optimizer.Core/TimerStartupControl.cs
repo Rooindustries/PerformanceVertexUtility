@@ -277,12 +277,18 @@ public static class TimerStartupControl
     }
     public static void Write(TweakControlRead before, JsonElement desired)
     {
-        var target = Target(before.Address);
-        var planned = desired.GetBoolean() ? Planned(target.Name, target.Root) : null;
-        using var guard = Lock(before.Address, target.Root);
-        var now = Read(before.Address);
-        if (!now.Unchanged(before)) throw new InvalidDataException("Timer startup state changed after review.");
-        Change(target, planned);
+        var unwritten = true;
+        try
+        {
+            var target = Target(before.Address);
+            var planned = desired.GetBoolean() ? Planned(target.Name, target.Root) : null;
+            using var guard = Lock(before.Address, target.Root);
+            var now = Read(before.Address);
+            if (!now.Unchanged(before)) throw new InvalidDataException("Timer startup state changed after review.");
+            unwritten = false;
+            Change(target, planned);
+        }
+        catch (Exception error) when (unwritten) { error.Data[ControlExecution.Unwritten] = true; throw; }
     }
     private static void Change((string Root, string Name) target, TimerStartupReceipt? planned)
     {
@@ -300,7 +306,7 @@ public static class TimerStartupControl
             {
                 if (!File.Exists(scriptPath)) return false;
                 if (legacy is { Script: null } && OperationFiles.HashFile(scriptPath) == legacy.ScriptHash) return true;
-                throw new InvalidDataException("The startup script has outside changes and was retained.");
+                throw ControlExecution.Refused(new InvalidDataException("The startup script has outside changes and was retained."));
             }
             void Delete()
             {

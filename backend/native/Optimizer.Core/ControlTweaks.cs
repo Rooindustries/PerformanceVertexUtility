@@ -287,6 +287,7 @@ public static class ControlExecution
         ? change.After.EnumerateObject().Where(device => !change.Before.Value.TryGetProperty(device.Name, out var was) || !ControlValues.Equal(was, device.Value)).Select(device => device.Name).Order(StringComparer.Ordinal).ToArray()
         : null;
     public const string Unwritten = "RooIndustriesControlUnwritten";
+    public static T Refused<T>(T error) where T : Exception { error.Data[Unwritten] = true; return error; }
     public static ControlPlan Fullest(ControlPlan plan) => plan with { Changes = plan.Changes.Select(change => Devices(change) is { } devices ? change with { Fields = devices } : change).ToArray() };
     public static ControlPlan Intended(ControlPlan plan, int index, string[] devices) =>
         plan with { Changes = plan.Changes.Select((change, at) => at == index ? change with { Fields = devices } : change).ToArray() };
@@ -299,9 +300,9 @@ public static class ControlExecution
         for (var index = 0; index < plan.Changes.Length; index++)
         {
             var change = plan.Changes[index]; var devices = Devices(change);
-            if (devices is null) saveAttempt(index + 1);
             var current = store.Read(change.Before.Address);
             if (!current.Unchanged(change.Before)) throw new InvalidDataException("A Windows control changed before its write: " + current.Address.Target);
+            if (devices is null) saveAttempt(index + 1);
             var expected = current; var intent = new List<string>();
             foreach (var device in devices ?? [])
             {
@@ -316,7 +317,9 @@ public static class ControlExecution
                 }
                 expected = expected with { Value = ControlValues.From(expected.Value.EnumerateObject().ToDictionary(item => item.Name, item => item.Name == device ? change.After.GetProperty(device) : item.Value, StringComparer.Ordinal)) };
             }
-            if (devices is null) store.Write(current, change.After);
+            if (devices is null)
+                try { store.Write(current, change.After); }
+                catch (Exception error) when (error.Data[Unwritten] is true) { saveAttempt(index); throw; }
             var after = store.Read(current.Address);
             pending |= after.RestartPending;
             if (after.Id != current.Id || after.Binding != current.Binding || !ControlValues.Equal(after.Value, change.After))
@@ -353,7 +356,7 @@ public static class ControlExecution
                 try { current = store.Read(change.Before.Address); }
                 catch (TweakResourceChangedException) when (change.Fields is { Length: > 0 } && Devices(change) is not null) { unreachable.Add(change); continue; }
                 if (current.RestartPending) throw new InvalidDataException(WindowsFeatures.PendingRecovery(change, current));
-                if (current.Unchanged(change.Before) || current.Same(change.Before) && !current.LostLease) continue;
+                if (current.Same(change.Before) && !current.LostLease) continue;
                 if (change.Fields is { Length: > 0 } written && Devices(change) is not null)
                 {
                     if (current.Id != change.Before.Id || current.Value.ValueKind != JsonValueKind.Object) throw new InvalidDataException("The control has a newer value or identity.");
