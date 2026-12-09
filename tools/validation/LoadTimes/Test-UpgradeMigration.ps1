@@ -89,10 +89,9 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
     $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
     if ($launch.owner.machine -ine $env:COMPUTERNAME -or $launch.owner.userSid -cne $sid -or $launch.root -ine $ControlRoot -or $launch.assemblyPath -ine $assembly -or $launch.assemblyHash -ine (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash -or
         ($state.launch | ConvertTo-Json -Depth 8 -Compress) -cne ($launch | ConvertTo-Json -Depth 8 -Compress) -or $state.executable -ine $hostExe -or -not $state.acquired -or $state.released -or $null -ne $state.error) { throw 'Timer output does not match this installed helper and its startup/launch receipts; retained.' }
-    $expectedArgument = if ($LaunchKind -ceq 'autostart') { $ControlRoot } else { $launchPath }
     $row = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $state.processId) -ErrorAction Stop
     $arguments = if ($row) { [MigrationU32]::SplitCommandLine([string]$row.CommandLine) } else { @() }
-    if (-not $row -or $row.ExecutablePath -ine $hostExe -or $arguments.Count -ne 3 -or -not [string]::Equals($arguments[0], $hostExe, [StringComparison]::OrdinalIgnoreCase) -or $arguments[1] -cne ('--timer-' + $LaunchKind) -or -not [string]::Equals($arguments[2], $expectedArgument, [StringComparison]::OrdinalIgnoreCase)) { throw 'Timer worker command differs from its launch receipt; retained.' }
+    if (-not $row -or $row.ExecutablePath -ine $hostExe -or $arguments.Count -ne 3 -or -not [string]::Equals($arguments[0], $hostExe, [StringComparison]::OrdinalIgnoreCase) -or $arguments[1] -cne '--timer-worker' -or -not [string]::Equals($arguments[2], $launchPath, [StringComparison]::OrdinalIgnoreCase)) { throw 'Timer worker command differs from its launch receipt; retained.' }
     $process = Get-Process -Id $state.processId -ErrorAction Stop
     try {
         $owned = New-OwnedProcess $process
