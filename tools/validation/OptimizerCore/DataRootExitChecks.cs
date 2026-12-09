@@ -484,8 +484,7 @@ static partial class DataFolderChecks
         var suffix = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity.User!.Value + "|" + rules.Root.ToUpperInvariant())))[..20];
         var task = prefix + suffix;
         var xml = Path.Combine(Path.GetTempPath(), task + ".xml");
-        bool suspendKeyBefore;
-        using (var existing = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey)) suspendKeyBefore = existing is not null;
+        using (var existing = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey)) check(existing is null, "The paused move starts with no SuspendedForMove key");
         try
         {
             Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"));
@@ -504,7 +503,7 @@ static partial class DataFolderChecks
             check(Enabled(task), "The next start enables the task that the killed migration had disabled");
             check(LastRunYear(task) >= 2026, "The next start also starts that task again instead of waiting for its next trigger (last run year " + LastRunYear(task) + ")");
             using (var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey))
-                check(suspendKeyBefore ? suspended?.GetValue(PolicyRootSecurity.MarkerName(root)) is null : suspended is null, "Finishing the paused move leaves no SuspendedForMove key behind when there was none before");
+                check(suspended is null, "Finishing the paused move leaves no SuspendedForMove key behind");
             var second = H.Child(["--child-secure-data", root, "--resume"], new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX"] = prefix });
             check(second.Exit == 0 && Enabled(task), "Starting again does not change the task");
             H.Run("schtasks.exe", "/Change /TN \"" + task + "\" /DISABLE");

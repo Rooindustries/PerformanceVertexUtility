@@ -107,7 +107,6 @@ sealed class FixtureScope
                     key.DeleteValue(field.Key, false); key.Flush();
                     if (key.GetValueNames().Contains(field.Key, StringComparer.OrdinalIgnoreCase)) throw new IOException("Fixture marker deletion did not persist: " + field.Key);
                 }
-                MachineKeyBaseline.Prune();
                 if (Directory.Exists(Root)) Directory.Delete(Root, true);
                 Save("cleaned");
             }

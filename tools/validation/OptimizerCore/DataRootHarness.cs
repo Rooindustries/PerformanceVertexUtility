@@ -125,14 +125,13 @@ static class DataRootHarness
     public static void Forget(params string[] paths)
     {
         using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-        using var suspended = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove", true);
+        using var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey, true);
         foreach (var path in paths)
         {
             var name = PolicyRootSecurity.MarkerName(path);
             markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
             suspended?.DeleteValue(name, false);
         }
-        MachineKeyBaseline.Prune();
     }
 
     public static string Long(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + Path.GetFullPath(path);

@@ -4,7 +4,6 @@ using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
 
-MachineKeyBaseline.Capture();
 if(args is ["--fixture-cleanup-checks",var cleanupFrame]) { FixtureCleanupChecks.Run(cleanupFrame); return; }
 if(args is ["--runtime-root",var runtimeReceipt]) { File.WriteAllText(runtimeReceipt,System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()); return; }
 if(args is ["run",var cleanupHost]) { FixtureCleanupChecks.Sentinel(); return; }

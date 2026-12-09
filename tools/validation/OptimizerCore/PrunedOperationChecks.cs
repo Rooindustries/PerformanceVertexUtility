@@ -48,7 +48,6 @@ static class PrunedOperationChecks
             using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
-            MachineKeyBaseline.Prune();
         }
         foreach (var failure in failures) Console.WriteLine(failure);
         Console.WriteLine("Pruned operation orders: " + orders);
