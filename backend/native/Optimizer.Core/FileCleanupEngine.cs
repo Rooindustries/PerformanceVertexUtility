@@ -248,7 +248,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     }
 
     private static InvalidDataException Unreadable(string path, Exception error) => new(RecheckFailed + path + ": " + Plain(error), error);
-    private static string Plain(Exception error) => error is Win32Exception win32 ? new Win32Exception(win32.NativeErrorCode).Message : error.Message;
+    internal static string Plain(Exception error) => error is Win32Exception win32 ? new Win32Exception(win32.NativeErrorCode).Message : error.Message;
 
     private static string Named(FileBackupEntry entry, Exception error) =>
         new[] { ChangedAfterReview, RecheckFailed, KeptAtRestore, StoppedAt }.Any(prefix => error.Message.StartsWith(prefix, StringComparison.Ordinal)) ? error.Message : StoppedAt + entry.Original.Path + ": " + Plain(error);
