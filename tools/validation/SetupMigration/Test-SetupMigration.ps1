@@ -46,6 +46,10 @@ function StopIdentity($Expected){if((Stop-RooIndustriesProcess $Expected.process
 function WaitFor([scriptblock]$Check,[int]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();do{if(& $Check){return $true};Start-Sleep -Milliseconds 100}while($clock.Elapsed.TotalSeconds -lt $Seconds);return $false}
 $markersPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $suspendPath='SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'
+function MachineKeySnapshot {
+    @(foreach($path in @($markersPath,$suspendPath)){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path);try{if(-not $key){$path+' absent'}else{$path+' keys '+$key.SubKeyCount+' '+(@($key.GetValueNames()|Sort-Object|ForEach-Object {$_+'='+$key.GetValueKind($_)+':'+[string]$key.GetValue($_,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}) -join '|')}}finally{if($key){$key.Dispose()}}}) -join "`n"
+}
+$beforeMachineKeys=MachineKeySnapshot
 $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markersPath)
 try{$existing=@(if($key){$key.GetValueNames()|Where-Object {$_ -notmatch '\|' -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_) -ceq $sid}});if($existing.Count){throw 'Existing same-SID protected roots prevent an isolated branded root'}}finally{if($key){$key.Dispose()}}
 . (Join-Path $Work 'tools\validation\Shared\MachineKeyBaseline.ps1')
@@ -188,6 +192,7 @@ finally {
     Save 'after-registry' $afterRegistry;Save 'after-tasks' $afterTasks
     Save 'isolation' @{registryBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeRegistry -Depth 40 -Compress));registryAfterHash=(HashText (ConvertTo-Json -InputObject $afterRegistry -Depth 40 -Compress));taskBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeTasks -Depth 40 -Compress));taskAfterHash=(HashText (ConvertTo-Json -InputObject $afterTasks -Depth 40 -Compress));cleanupErrors=@($cleanupErrors.ToArray());retainedData=$data;work=$Work}
     Assert ($cleanupErrors.Count -eq 0) 'Exact owned cleanup completes without touching unrelated values'
+    Assert ((MachineKeySnapshot) -ceq $beforeMachineKeys) 'The real GovernorRoots and SuspendedForMove keys are exactly as before the run'
     Assert ((ConvertTo-Json -InputObject $beforeRegistry -Depth 40 -Compress) -ceq (ConvertTo-Json -InputObject $afterRegistry -Depth 40 -Compress)) 'Unrelated HKLM and real HKU folders/environment are unchanged'
     Assert ((ConvertTo-Json -InputObject $beforeTasks -Depth 40 -Compress) -ceq (ConvertTo-Json -InputObject $afterTasks -Depth 40 -Compress)) 'All original task XML and SDDL are unchanged'
     Save 'result' @{passed=$success;checks=@($checks.ToArray());work=$Work;retainedData=$data}
