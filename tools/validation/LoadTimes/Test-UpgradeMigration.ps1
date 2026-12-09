@@ -117,13 +117,13 @@ function Timer-StartupEvidence([string]$ControlRoot, $Task) {
 function Invoke-ConstrainedSetup([string]$Action) {
     $log = Join-Path $OutDir ('setup-clm-' + $Action.ToLowerInvariant() + '.log')
     $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-GovernorSetup.ps1')) + ' -Action ' + $Action + ' -AppRoot ' + (Quote-Literal $install) + ' -LogPath ' + (Quote-Literal $log) + '; exit $LASTEXITCODE'
-    $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)) -WindowStyle Hidden -Wait -PassThru
+    $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -Wait -PassThru
     $run, $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' })
 }
 function Invoke-ConstrainedGameCleanup {
     $out = Join-Path $OutDir 'uninstall-clm-game-cleanup.out.txt'; $err = Join-Path $OutDir 'uninstall-clm-game-cleanup.err.txt'
     $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; & ' + (Quote-Literal (Join-Path $scripts 'Invoke-ProtectedGameSession.ps1')) + ' -Action RemoveAll -ConfirmApply; exit $LASTEXITCODE'
-    $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)) -WorkingDirectory $install -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WorkingDirectory $install -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     $run, [IO.File]::ReadAllText($out), [IO.File]::ReadAllText($err)
 }
 function Stop-PriorTimer($Task, [string]$ControlRoot, [string]$SessionPath) {
