@@ -19,8 +19,9 @@ if($errors.Count){throw 'Measurement script does not parse'}
 foreach($name in 'Processes','Sample'){$function=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name},$true);if(-not$function){throw 'Real sampler function missing'};Invoke-Expression $function.Extent.Text}
 function Get-Process([int]$Id){
  if($Id -eq $script:helperId -and -not$script:stoppedForSample){$script:stoppedForSample=$true;Stop-HarnessProcess $helperReceipt}
- Microsoft.PowerShell.Management\Get-Process -Id $Id -ErrorAction Stop
+ Microsoft.PowerShell.Management\Get-Process -Id $Id @args
 }
+$failure=$null
 try{
  Start-Sleep 2
  Sample 1 'fixture-helper-exit' 0 'minimized'
@@ -29,5 +30,9 @@ try{
  Stop-HarnessProcess $script:receipt
  $refused=$false;try{Sample 1 'fixture-app-exit' 0 'minimized'}catch{if($_.Exception.Message -like '*Measured app exited before sampling*'){$refused=$true}else{throw}}
  if(-not$refused){throw 'Exited app was silently omitted'}
- Write-HarnessResult $OutRoot 'receipt.json' @{status='pass';checks=@(@{name='helper exits between enumeration and process read';passed=$true;race=$recorded[0];rows=@($script:rows)},@{name='exited app refuses sample';passed=$true})}|Out-Null
-}finally{Stop-HarnessProcess $helperReceipt;Stop-HarnessProcess $script:receipt}
+}catch{$failure=$_}
+Invoke-HarnessFinish $failure @(
+ {$script:stoppedForSample=$true;Stop-HarnessProcess $helperReceipt},
+ {Stop-HarnessProcess $script:receipt},
+ {param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null},
+ {param($f) if(-not$f){Write-HarnessResult $OutRoot 'receipt.json' @{status='pass';checks=@(@{name='helper exits between enumeration and process read';passed=$true;race=$recorded[0];rows=@($script:rows)},@{name='exited app refuses sample';passed=$true})}|Out-Null}})

@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
-$root = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-deadline-report-' + [Guid]::NewGuid().ToString('N'))
+$root = Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-deadline-report-' + [Guid]::NewGuid().ToString('N'))
 $common = Join-Path $PSScriptRoot 'Validation.Common.Process.ps1'
 $token = 'Local\RooIndustriesDeadlineReport-' + [Guid]::NewGuid().ToString('N')
 $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $token)
@@ -19,6 +19,7 @@ function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied
         $acl.AddAccessRule($deny)
         Set-Acl -LiteralPath $Folder -AclObject $acl
     }
+    Assert-RooIndustriesValidationScript (Join-Path $root 'fixture.ps1')
     $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
@@ -179,6 +180,7 @@ try {
         'Start-Sleep 300'
     ) -join [Environment]::NewLine
     [IO.File]::WriteAllText((Join-Path $root 'runner.ps1'), $runnerScript, [Text.UTF8Encoding]::new($true))
+    Assert-RooIndustriesValidationScript (Join-Path $root 'runner.ps1')
     $runnerStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
     $runnerStart.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'runner.ps1') + '"'
     $runnerStart.Arguments += ' "' + $common + '" "' + $pidFile + '"'
@@ -211,6 +213,7 @@ public static class RooIndustriesQueryOnlyJob {
     }
 }
 '@)
+    Assert-RooIndustriesValidationScript $queryOnly
     Add-Type -Path $queryOnly
     $stuckStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\PING.EXE'), '-n 300 127.0.0.1')
     $stuckStart.RedirectStandardOutput = $true
@@ -256,6 +259,7 @@ public static class RooIndustriesQueryOnlyJob {
         '}'
     ) -join [Environment]::NewLine
     [IO.File]::WriteAllText((Join-Path $root 'undying.ps1'), $stopScript, [Text.UTF8Encoding]::new($true))
+    Assert-RooIndustriesValidationScript (Join-Path $root 'undying.ps1')
     $stopStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
     $stopStart.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $root 'undying.ps1') + '"'
     $stopStart.Arguments += ' "' + $common + '" "' + $queryOnly + '"'

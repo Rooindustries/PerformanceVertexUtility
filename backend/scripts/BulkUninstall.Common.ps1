@@ -118,6 +118,15 @@ function Get-RooIndustriesBulkCommandLine {
     return Get-RooIndustriesUninstallCommandLine ([string]$Entry.executable) (Get-RooIndustriesBulkArguments $Entry)
 }
 
+function Get-RooIndustriesBulkScript {
+    param($Entry)
+    if($Entry.identity.kind -ne 'appx'){return $null}
+    $arguments=[string[]]@($Entry.arguments)
+    $index=[Array]::IndexOf($arguments,'-File')
+    if($index -lt 0 -or $index+1 -ge $arguments.Count -or -not [string](Get-RooIndustriesUninstallPropertyValue $Entry 'scriptSha256' '')){throw 'This removal list was reviewed by an earlier version of the app. Choose the apps again to review it with this version.'}
+    return $arguments[$index+1]
+}
+
 function Get-RooIndustriesBulkClaimPath {
     param($Entry,[string]$FixtureRoot='')
     $root=if($FixtureRoot){Join-Path $FixtureRoot '.removal-claims'}else{Join-Path (Get-RooIndustriesLocalDataRoot -Protected) 'uninstall-claims'}
@@ -286,7 +295,7 @@ function Test-RooIndustriesBulkRestartAfterInvocation {
 
 function Invoke-RooIndustriesBulkEntry {
     param($Entry,$JournalEntry,$Journal,[string]$JournalPath,[int]$TimeoutSeconds,[string]$FixtureRoot='',[string]$ClaimRoot=$FixtureRoot)
-    $process=$null; $executableLease=$null; $claimLease=$null; $capture=$null; $tree=$null
+    $process=$null; $executableLease=$null; $scriptLease=$null; $claimLease=$null; $capture=$null; $tree=$null; $saved=@{}
     try {
         Import-RooIndustriesBulkProcessTypes
         $claimPath=Get-RooIndustriesBulkClaimPath $Entry $ClaimRoot
@@ -309,6 +318,16 @@ function Invoke-RooIndustriesBulkEntry {
         try {$digest=([BitConverter]::ToString($sha.ComputeHash($executableLease))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
         if ($digest -cne $Entry.executableSha256) {throw 'Removal executable changed after review.'}
         if (Test-RooIndustriesCleanupReparsePath ([string]$Entry.executable)) {throw 'The removal executable is now reached through a link. Create a fresh plan.'}
+        if($script=Get-RooIndustriesBulkScript $Entry){
+            $scriptLease=[IO.File]::Open($script,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+            $sha=[Security.Cryptography.SHA256]::Create()
+            try {$digest=([BitConverter]::ToString($sha.ComputeHash($scriptLease))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()}
+            if ($digest -cne $Entry.scriptSha256 -or (Test-RooIndustriesCleanupReparsePath $script)) {throw 'The removal script changed after review. Create a fresh plan.'}
+            $helper=(Get-RooIndustriesPowerShellStart $script).environment
+            foreach($name in $helper.Keys){$saved[$name]=[Environment]::GetEnvironmentVariable($name);[Environment]::SetEnvironmentVariable($name,$helper[$name])}
+            $env:ROO_INDUSTRIES_APPX_USER_SID=[string]$Entry.identity.userSid
+            $env:ROO_INDUSTRIES_APPX_PACKAGE=[string]$Entry.identity.packageFullName
+        }
         $JournalEntry.state='dispatching'; $JournalEntry.attemptCount++; $JournalEntry.updatedAtUtc=Get-RooIndustriesUtcStamp
         Write-RooIndustriesOperationJson $Journal $JournalPath
         Write-RooIndustriesOperationJson ([pscustomobject]@{queueId=$Journal.plan.queueId;entryId=$Entry.entryId;journalPath=$JournalPath}) $claimPath
@@ -346,6 +365,9 @@ function Invoke-RooIndustriesBulkEntry {
         $JournalEntry.state=if($JournalEntry.state -in @('dispatching','running')){'needs-reconciliation'}else{'failed-before-start'}
     } finally {
         if($null -ne $executableLease){$executableLease.Dispose()}
+        if($null -ne $scriptLease){$scriptLease.Dispose()}
+        Remove-Item -LiteralPath Env:ROO_INDUSTRIES_APPX_USER_SID,Env:ROO_INDUSTRIES_APPX_PACKAGE -ErrorAction SilentlyContinue
+        foreach($name in $saved.Keys){[Environment]::SetEnvironmentVariable($name,$saved[$name])}
         if($null -ne $capture){
             $JournalEntry|Add-Member -NotePropertyName output -NotePropertyValue ([pscustomobject]@{stdout=$capture.Stdout;stderr=$capture.Stderr;truncated=$capture.Truncated}) -Force
             $capture.Dispose()

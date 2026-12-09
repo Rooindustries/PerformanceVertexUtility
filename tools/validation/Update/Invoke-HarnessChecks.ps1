@@ -1,15 +1,18 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[switch]$Hold,[switch]$TimeoutOnly,[switch]$CacheOnly,[switch]$TrackingOnly,[switch]$ToolsOnly,[switch]$PathsOnly,[switch]$JournalOnly)
 $ErrorActionPreference='Stop'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')
+if(@($Hold,$TimeoutOnly,$CacheOnly,$TrackingOnly,$ToolsOnly,$PathsOnly,$JournalOnly|Where-Object {$_}).Count -gt 1){throw 'Choose only one harness check mode.'}
 $nonce=Initialize-HarnessInvocation 'harness-checks' $OutRoot
 Ensure-HarnessOutputDirectory $OutRoot
 $directory=New-HarnessEvidenceDirectory $OutRoot 'checks'
-if(@($Hold,$TimeoutOnly,$CacheOnly,$TrackingOnly,$ToolsOnly,$PathsOnly,$JournalOnly|Where-Object {$_}).Count -gt 1){throw 'Choose only one harness check mode.'}
-if($Hold){Write-HarnessResult $directory 'holding.json' @{pid=$PID;nonce=$nonce}|Out-Null;Start-Sleep -Seconds 30;Complete-HarnessInvocation 'pass' -Cleanup|Out-Null;return}
-$rows=[Collections.Generic.List[object]]::new();$status='fail';$main=$script:Harness
+$rows=[Collections.Generic.List[object]]::new();$main=$script:Harness;$failure=$null
+$complete={param($f) Complete-HarnessInvocation $(if($f){'fail'}else{'pass'}) -Cleanup|Out-Null}
+$receipt={param($f) Write-HarnessResult $directory 'receipt.json' @{status=$(if($f){'fail'}else{'pass'});checks=@($rows);nonce=$nonce}|Out-Null}
+function AsForeign([scriptblock]$Action){$script:Harness=$foreign.scope;try{& $Action}finally{$script:Harness=$main}}
+if($Hold){try{Write-HarnessResult $directory 'holding.json' @{pid=$PID;nonce=$nonce}|Out-Null;Start-Sleep -Seconds 30}catch{$failure=$_};Invoke-HarnessFinish $failure @($complete);return}
 function Passed([string]$Name,$Value){$rows.Add(@{check=$Name;status='pass';observed=$Value})}
-function Rejected([string]$CaseName,[scriptblock]$Action,[scriptblock]$Unchanged){
- $message=$null;try{& $Action}catch{$message=$_.Exception.Message}
+function Rejected([string]$CaseName,[scriptblock]$Action,[scriptblock]$Unchanged,[string]$Refusal){
+ $message=$null;try{& $Action}catch{$message=$_.Exception.Message;if($Refusal -and $message -cne $Refusal){throw}}
  $retained=[bool](& $Unchanged)
  if(-not$message -or -not$retained){throw ($CaseName+' did not safely refuse: '+$message+'; unchanged='+$retained)}
  Passed $CaseName $message
@@ -28,8 +31,8 @@ function CacheLifecycle([string]$Clean,[string]$Version){
 }
 if($TrackingOnly){& (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Update\Invoke-TraceOwnershipChecks.ps1')) -Source (Get-HarnessToolPath $Source) -OutRoot (Get-HarnessToolPath $OutRoot);return}
 if($CacheOnly){
- try{$clean=Fixture 'cache-lifecycle';Initialize-HarnessCache $clean @('4.2.7-beta','4.2.8-beta');CacheLifecycle $clean '4.2.8-beta';$status='pass'}
- finally{$status=Complete-HarnessInvocation $status -Cleanup;Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}
+ try{$clean=Fixture 'cache-lifecycle';Initialize-HarnessCache $clean @('4.2.7-beta','4.2.8-beta');CacheLifecycle $clean '4.2.8-beta'}catch{$failure=$_}
+ Invoke-HarnessFinish $failure @($complete,$receipt)
  return
 }
 if($TimeoutOnly){
@@ -37,8 +40,9 @@ if($TimeoutOnly){
   $message="Couldn't check for updates. The request timed out."
   $values=@(foreach($seconds in 17.9,18,30,30.1){@{text=$message;seconds=$seconds;accepted=(Test-ShippedRequestTimeout $message $seconds)}})
   if($values[0].accepted -or -not$values[1].accepted -or -not$values[2].accepted -or $values[3].accepted -or (Test-ShippedRequestTimeout "Couldn't check for updates. Other failure." 20)){throw 'Hanging-network predicate accepts an incorrect status or deadline.'}
-  Passed 'F12 hanging check requires the exact request timeout at 18 through 30 seconds' $values;$status='pass'
- }finally{$status=Complete-HarnessInvocation $status -Cleanup;Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}
+  Passed 'F12 hanging check requires the exact request timeout at 18 through 30 seconds' $values
+ }catch{$failure=$_}
+ Invoke-HarnessFinish $failure @($complete,$receipt)
  return
 }
 function ForeignScope{
@@ -139,12 +143,9 @@ if($JournalOnly){
   Open-HarnessRun $frame.root $frame.root.Substring($frame.root.Length-32) $manifest $nonce
   Set-HarnessEntryState $state.id 'restored'
   $script:Harness=$main;CloseLongFrame $frame|Out-Null
-  $status='pass'
- }finally{
-  $script:Harness=$main
-  $status=Complete-HarnessInvocation $status -Cleanup
-  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null
- }
+ }catch{$failure=$_}
+ $script:Harness=$main
+ Invoke-HarnessFinish $failure @($complete,$receipt)
  return
 }
 function PathNormalizationChecks{
@@ -165,7 +166,7 @@ public static class RooIndustriesPathOracle {
  . (Get-HarnessToolPath (Join-Path $Source 'tools\scripts\Release.Checks.ps1'))
  $normalizers=[ordered]@{harness={param($path) Get-HarnessLongPath $path}}
  if(Get-Command ConvertTo-ReleaseExtendedPath -ErrorAction SilentlyContinue){$normalizers['release']={param($path) ConvertTo-ReleaseExtendedPath $path}}
- $base=Fixture 'os-paths';$cwd=[IO.Directory]::GetCurrentDirectory()
+ $base=Fixture 'os-paths';$cwd=[IO.Directory]::GetCurrentDirectory();$pathFailure=$null
  try{
   [IO.Directory]::SetCurrentDirectory((Get-HarnessToolPath $base))
   foreach($size in 'short','long'){
@@ -218,8 +219,7 @@ public static class RooIndustriesPathOracle {
      }
     }catch{
      $value.error=$_.Exception.ToString();$rows.Add(@{check=('Windows normalization '+$size+' '+$form.name);status='fail';observed=$value})
-     Write-HarnessResult $directory 'path-failure.json' $value|Out-Null
-     throw
+     Invoke-HarnessFinish $_ @({Write-HarnessResult $directory 'path-failure.json' $value|Out-Null})
     }
    }
    $stream=$file+':Zone.Identifier';$text="[ZoneTransfer]`r`nZoneId=3`r`n"
@@ -255,10 +255,12 @@ public static class RooIndustriesPathOracle {
     Passed 'long relative forms are not applicable under the tool working-directory bound' @{notApplicable=@('relative path','drive-relative path');reason='The tool boundary refuses a 260+ current directory; the long fixture uses canonical absolute paths.'}
    }
   }
- }finally{[IO.Directory]::SetCurrentDirectory((Get-HarnessToolPath $cwd))}
+ }catch{$pathFailure=$_}
+ Invoke-HarnessFinish $pathFailure @({[IO.Directory]::SetCurrentDirectory((Get-HarnessToolPath $cwd))})
 }
 if($PathsOnly){
- try{PathNormalizationChecks;$status='pass'}finally{$status=Complete-HarnessInvocation $status -Cleanup;Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null}
+ try{PathNormalizationChecks}catch{$failure=$_}
+ Invoke-HarnessFinish $failure @($complete,$receipt)
  return
 }
 function ToolBoundaryChecks{
@@ -291,7 +293,7 @@ public static class ToolFixture {
  Passed 'tool boundary Add-Type normal output' (Get-HarnessFileSha256 $assembly)
  $portProbe=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);$portProbe.Start();$port=$portProbe.LocalEndpoint.Port;$portProbe.Stop()
  $uri='http://127.0.0.1:'+ $port+'/'
- $listener=Start-OwnedProcess -FilePath $assembly -ArgumentList ('listener "'+$uri+'" '+$nonce) -Purpose local-listener
+ $listener=Start-OwnedProcess -FilePath $assembly -ArgumentList ('listener "'+$uri+'" '+$nonce) -Purpose local-listener;$check=$null
  try{
   $ready=$false;$deadline=[DateTime]::UtcNow.AddSeconds(10)
   do{$client=[Net.Sockets.TcpClient]::new();try{$client.Connect('127.0.0.1',$port);$ready=$true}catch{Start-Sleep -Milliseconds 50}finally{$client.Dispose()}}while(-not$ready -and [DateTime]::UtcNow -lt $deadline)
@@ -301,16 +303,20 @@ public static class ToolFixture {
   Register-HarnessFile $download 'tool-download'|Out-Null
   if([IO.File]::ReadAllText((Get-HarnessLongPath $download)) -cne $nonce){throw 'Owned loopback download bytes differ'}
   Passed 'tool boundary Invoke-WebRequest normal output' @{uri=$uri;sha256=(Get-HarnessFileSha256 $download)}
- }finally{Stop-HarnessProcess $listener}
+ }catch{$check=$_}
+ Invoke-HarnessFinish $check @({Stop-HarnessProcess $listener})
  $output=Join-Path $tools 'working-directory.txt'
  $owned=Start-OwnedProcess -FilePath $assembly -WorkingDirectory (Get-HarnessLongPath $tools) -ArgumentList ('record "'+(Get-HarnessLongPath $output)+'"') -Purpose tool-fixture
- try{if(-not$owned.process.WaitForExit(10000) -or $owned.process.ExitCode -ne 0){throw 'Tool fixture process failed'};Register-HarnessFile $output 'tool-result'|Out-Null;if([IO.File]::ReadAllText((Get-HarnessLongPath $output)) -ine $tools){throw 'Child working directory or argument path differs'};Passed 'tool boundary Start-Process normal working directory and argument' $tools}finally{Stop-HarnessProcess $owned}
+ try{if(-not$owned.process.WaitForExit(10000) -or $owned.process.ExitCode -ne 0){throw 'Tool fixture process failed'};Register-HarnessFile $output 'tool-result'|Out-Null;if([IO.File]::ReadAllText((Get-HarnessLongPath $output)) -ine $tools){throw 'Child working directory or argument path differs'};Passed 'tool boundary Start-Process normal working directory and argument' $tools}catch{$check=$_}
+ Invoke-HarnessFinish $check @({Stop-HarnessProcess $owned})
  $command=Start-OwnedProcess -FilePath powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command "exit 0"' -Purpose named-tool
- try{if(-not$command.process.WaitForExit(10000) -or $command.process.ExitCode -ne 0 -or $command.Identity.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical((Get-Command powershell.exe -CommandType Application).Source)){throw 'Named tool resolution differs'};Passed 'tool boundary resolves a command name before its path guard' $command.Identity.imagePath}finally{Stop-HarnessProcess $command}
+ try{if(-not$command.process.WaitForExit(10000) -or $command.process.ExitCode -ne 0 -or $command.Identity.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical((Get-Command powershell.exe -CommandType Application).Source)){throw 'Named tool resolution differs'};Passed 'tool boundary resolves a command name before its path guard' $command.Identity.imagePath}catch{$check=$_}
+ Invoke-HarnessFinish $check @({Stop-HarnessProcess $command})
  $signature=Get-AuthenticodeSignature -LiteralPath (Get-HarnessToolPath $assembly)
  Passed 'tool boundary Get-AuthenticodeSignature normal path' ([string]$signature.Status)
  $beforeLocation=Get-Location
- try{Set-Location -LiteralPath (Get-HarnessToolPath $tools);if($pwd.ProviderPath -ine $tools){throw 'Tool fixture location differs'};Passed 'tool boundary Set-Location normal path' $pwd.ProviderPath}finally{Set-Location -LiteralPath (Get-HarnessToolPath $beforeLocation.ProviderPath)}
+ try{Set-Location -LiteralPath (Get-HarnessToolPath $tools);if($pwd.ProviderPath -ine $tools){throw 'Tool fixture location differs'};Passed 'tool boundary Set-Location normal path' $pwd.ProviderPath}catch{$check=$_}
+ Invoke-HarnessFinish $check @({Set-Location -LiteralPath (Get-HarnessToolPath $beforeLocation.ProviderPath)})
  $acl=Get-Acl -LiteralPath (Get-HarnessToolPath $tools);Passed 'tool boundary Get-Acl normal path' $acl.Owner
  $archive=Join-Path $tools 'normal.zip';New-HarnessArchive $tools $archive {$true}|Out-Null
  $expanded=Join-Path $tools 'expanded';New-HarnessDirectory $expanded 'tool-archive'|Out-Null
@@ -344,12 +350,11 @@ public static class ToolFixture {
  if(Test-HarnessPath $copy){throw 'Tool Remove-Item left its owned file'};Passed 'tool boundary Remove-Item normal path' $copy
 }
 if($ToolsOnly){
- try{ToolBoundaryChecks;$status='pass'}finally{
-  Write-HarnessResult $directory 'boundary-types.json' @($rows|ForEach-Object {@{check=$_.check;type=if($null -ne $_.observed){$_.observed.GetType().FullName}else{'null'}}})|Out-Null
-  Write-HarnessResult $directory 'boundary-before-cleanup.json' @{status=$status;checks=@($rows)}|Out-Null
-  $status=Complete-HarnessInvocation $status -Cleanup
-  Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows)}|Out-Null
- }
+ try{ToolBoundaryChecks}catch{$failure=$_}
+ Invoke-HarnessFinish $failure @(
+  {Write-HarnessResult $directory 'boundary-types.json' @($rows|ForEach-Object {@{check=$_.check;type=if($null -ne $_.observed){$_.observed.GetType().FullName}else{'null'}}})|Out-Null},
+  {Write-HarnessResult $directory 'boundary-before-cleanup.json' @{checks=@($rows)}|Out-Null},
+  $complete,$receipt)
  return
 }
 try{
@@ -364,20 +369,22 @@ try{
  $name='RooTest-ShippedOffline-'+[Guid]::NewGuid().ToString('N');$foreignNonce='OtherOwner-'+[Guid]::NewGuid().ToString('N')
  New-ShippedFirewall $name $foreignNonce "$env:SystemRoot\System32\PING.EXE"
  $script:Harness=$main
- Rejected 'existing offline firewall rule retained' {try{New-ShippedFirewall $name 'different-owner' "$env:SystemRoot\System32\PING.EXE"}finally{Remove-ShippedFirewall $name 'different-owner' $false}} {(Get-NetFirewallRule -Name $name).Description -ceq $foreignNonce}
+ Rejected 'existing offline firewall rule retained' {$refusal=$null;try{New-ShippedFirewall $name 'different-owner' "$env:SystemRoot\System32\PING.EXE"}catch{$refusal=$_};Invoke-HarnessFinish $refusal @({Remove-ShippedFirewall $name 'different-owner' $false})} {(Get-NetFirewallRule -Name $name).Description -ceq $foreignNonce}
  $script:Harness=$foreign.scope;Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object kind -EQ 'firewall')[0]);$script:Harness=$main
  $script:Harness=$foreign.scope
- $image=Join-Path $foreign.scope.Root 'RooHarnessGame.exe';Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $image|Out-Null
- $older=Start-HarnessExplorerProcess $image '-t 127.0.0.1';$script:Harness=$main
+ $image=Join-Path $foreign.scope.Root 'RooHarnessGame.exe';Copy-HarnessFile "$env:SystemRoot\System32\PING.EXE" $image|Out-Null;Grant-HarnessExplorerRead $image
+ $older=Start-HarnessExplorerProcess $image '-t 127.0.0.1';$script:Harness=$main;$check=$null
  try{
   Rejected 'pre-running app instance retained' {Assert-NoForeignInstance $image} {-not$older.process.HasExited}
   $after=[DateTime]::UtcNow;$second=Start-OwnedProcess -FilePath $image -ArgumentList '-t 127.0.0.1' -Purpose fixture
-  try{Rejected 'second fixture with an earlier instance retained' {Get-ShippedFixture $image $after} {-not$older.process.HasExited -and -not$second.process.HasExited}}finally{Stop-HarnessProcess $second}
+  try{Rejected 'second fixture with an earlier instance retained' {Get-ShippedFixture $image $after} {-not$older.process.HasExited -and -not$second.process.HasExited}}catch{$check=$_}
+  Invoke-HarnessFinish $check @({Stop-HarnessProcess $second})
   Rejected 'earlier fixture instance retained' {Get-ShippedFixture $image $after} {-not$older.process.HasExited}
   Rejected 'Current refuses an app before its check launch window' {Assert-ShippedFreshApp $older.process $after} {-not$older.process.HasExited}
-  Rejected 'F2 foreign process cannot be adopted as a descendant' {if(-not(Test-OwnedDescendant $older.Identity.pid)){throw 'Foreign process chain refused'}} {-not$older.process.HasExited}
+  Rejected 'F2 foreign process cannot be adopted as a descendant' {if(-not(Test-OwnedDescendant $older.Identity.pid)){throw 'Foreign process chain refused'}} {-not$older.process.HasExited} 'Foreign process chain refused'
   Rejected 'F2 process trace refuses a foreign anchor receipt' {Start-ProcessTrace -Anchor $older} {-not$older.process.HasExited}
- }finally{$script:Harness=$foreign.scope;Stop-HarnessProcess $older;$script:Harness=$main}
+ }catch{$check=$_}
+ Invoke-HarnessFinish $check @({AsForeign {Stop-HarnessProcess $older}})
 
  $wizardSource=Join-Path $directory 'window-fixture.iss'
  $wizardText=@'
@@ -388,7 +395,7 @@ DefaultDirName={tmp}\roo-owned-wizard-fixture
 OutputBaseFilename=window-fixture
 Uninstallable=no
 CreateAppDir=no
-PrivilegesRequired=admin
+PrivilegesRequired=lowest
 [Code]
 procedure InitializeWizard;
 var InfoButton: TNewButton;
@@ -409,8 +416,8 @@ end;
  foreach($title in 'Setup Roo Industries recovery fixture','Windows protected your PC'){
   $script:Harness=$foreign.scope
   $foreignWindowExe=Join-Path $foreign.scope.Root ([IO.Path]::GetFileName($windowExe))
-  if(-not(Test-HarnessPath $foreignWindowExe)){Copy-HarnessFile $windowExe $foreignWindowExe|Out-Null}
-  $windowProcess=Start-HarnessExplorerProcess $foreignWindowExe ('/FixtureTitle="'+$title+'"') 'explorer-window'
+  if(-not(Test-HarnessPath $foreignWindowExe)){Copy-HarnessFile $windowExe $foreignWindowExe|Out-Null;Grant-HarnessExplorerRead $foreignWindowExe}
+  $windowProcess=Start-HarnessExplorerProcess $foreignWindowExe ('/FixtureTitle="'+$title+'"') 'explorer-window';$check=$null
   try{
    $until=[DateTime]::UtcNow.AddSeconds(30);$window=$null
    do{
@@ -422,13 +429,14 @@ end;
    if(-not$window){throw 'Owned foreign wizard fixture did not render'}
    $windowOwner=Test-OwnedDescendant ([int]$window.Current.ProcessId) -PassThru
    $script:Harness=$main
-   if($title -like 'Setup*'){Rejected 'F2 foreign copy-failure TWizardForm is refused' {Register-HarnessWindow $window} {-not$windowOwner.process.HasExited}}
+   if($title -like 'Setup*'){Rejected 'F2 foreign copy-failure TWizardForm is refused' {Register-HarnessWindow $window} {-not$windowOwner.process.HasExited} 'Window belongs to a non-owned process; retained.'}
    else{Rejected 'F4 SmartScreen evidence stops without clicking' {Assert-HarnessSmartScreen $window $directory} {-not$windowOwner.process.HasExited -and $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition).Count -ge 2}}
-  }finally{
-   $script:Harness=$foreign.scope
+  }catch{$check=$_}
+  $script:Harness=$main
+  Invoke-HarnessFinish $check @({AsForeign {
    $ownedChildren=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.state -eq 'active'});[array]::Reverse($ownedChildren)
-   foreach($entry in $ownedChildren){Remove-HarnessEntry $entry};$script:Harness=$main
-  }
+   $errors=@(foreach($entry in $ownedChildren){try{Remove-HarnessEntry $entry|Out-Null}catch{$_.Exception.Message}});if($errors){throw ($errors -join '; ')}
+  }})
  }
  $sequence=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $nonce -and $_.purpose -eq 'result'}).Count+1
  $stale=Join-Path $directory ('collision-'+$nonce+'-'+('{0:D4}'-f$sequence)+'.json');New-HarnessText $stale '{"nonce":"earlier","data":"stale"}' 'targeted-fixture'|Out-Null
@@ -437,8 +445,9 @@ end;
  Rejected 'F3 result reader refuses another nonce' {Read-HarnessResult $bound ('0'*32)} {Test-HarnessPath $bound}
  $frame='C:\RooBuild\roo-industries-roo29-shipped-'+[Guid]::NewGuid().ToString('N');New-HarnessDirectory $frame 'frame-guard-fixture'|Out-Null
  $stay=Join-Path $frame 'stay.ps1';New-HarnessText $stay 'Start-Sleep -Seconds 180' 'targeted-fixture'|Out-Null
- $owned=Start-OwnedProcess -FilePath powershell.exe -ArgumentList ('-NoProfile -File "'+$stay+'"') -Purpose fixture
- try{Rejected 'frame script in PowerShell command line retained' {Assert-HarnessFrameIdle $frame} {Test-HarnessPath $stay}}finally{Stop-HarnessProcess $owned}
+ $owned=Start-OwnedProcess -FilePath powershell.exe -ArgumentList ('-NoProfile -File "'+$stay+'"') -Purpose fixture;$check=$null
+ try{Rejected 'frame script in PowerShell command line retained' {Assert-HarnessFrameIdle $frame} {Test-HarnessPath $stay}}catch{$check=$_}
+ Invoke-HarnessFinish $check @({Stop-HarnessProcess $owned})
  $target=Fixture 'junction-target';$junction='C:\RooBuild\roo-industries-roo29-shipped-'+[Guid]::NewGuid().ToString('N')
  New-Item -ItemType Junction -Path (Get-HarnessToolPath $junction) -Target (Get-HarnessToolPath $target)|Out-Null
  $junctionItem=Get-HarnessItem $junction -Force;$junctionEntry=Add-HarnessEntry 'folder' @{path=$junction;creationTimeFileTimeUtc=$junctionItem.CreationTimeUtc.ToFileTimeUtc().ToString()} 'junction-fixture' 'invocation' @{reparseTarget=$target}
@@ -446,7 +455,8 @@ end;
   & (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Update\Clear-UpdateFrame.ps1')) -Frame $junction -ExpectedMachine $env:COMPUTERNAME
  } {
   [IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $target 'keep.txt'))) -ceq 'untouched'
- }}finally{Remove-HarnessEntry $junctionEntry}
+ }}catch{$check=$_}
+ Invoke-HarnessFinish $check @({Remove-HarnessEntry $junctionEntry})
  $danglingTarget=Fixture 'dangling-junction-target';$dangling='C:\RooBuild\roo-industries-junction-'+[Guid]::NewGuid().ToString('N')
  New-Item -ItemType Junction -Path (Get-HarnessToolPath $dangling) -Target (Get-HarnessToolPath $danglingTarget)|Out-Null
  $item=Get-HarnessItem $dangling;$entry=Add-HarnessEntry 'folder' @{path=$dangling;creationTimeFileTimeUtc=$item.CreationTimeUtc.ToFileTimeUtc().ToString()} 'dangling-junction-fixture' 'invocation' @{reparseTarget=$danglingTarget}
@@ -495,7 +505,7 @@ end;
  if((Get-ShippedFinalStatus 'pass' @('Governor pause timeout')) -cne 'fail'){throw 'Cleanup failure was reported as pass.'};Passed 'cleanup error changes a pass to fail' 'Governor pause timeout => fail'
  $script:Harness=$foreign.scope
  Invoke-HarnessLedger {param($ledger) $ledger.invocations=@([pscustomobject]@{nonce=$script:Harness.Nonce;scenario='failed-cleanup-fixture';scope=$script:Harness.Root;status='fail';cleanupErrors=@('Governor pause timeout')})}|Out-Null
- if((Complete-HarnessInvocation 'pass') -cne 'fail'){throw 'The wrapper overwrote a completed cleanup failure.'}
+ $thrown=$null;try{Complete-HarnessInvocation 'pass'|Out-Null}catch{$thrown=$_.Exception.Message};if($thrown -cne 'The harness invocation completed as fail.' -or (Invoke-HarnessLedger {param($ledger) (@($ledger.invocations|Where-Object nonce -CEQ $script:Harness.Nonce)[0]).status} -NoWrite) -cne 'fail'){throw 'The wrapper overwrote a completed cleanup failure.'}
  $script:Harness=$main;Passed 'shared ledger never turns an earlier cleanup failure into pass' 'fail remains fail when the wrapper finishes successfully'
  $nested=Join-Path $directory 'nested-output\builds';New-HarnessDirectory $nested 'nested-output' 'invocation'|Out-Null
  $parent=Split-Path $nested -Parent;Ensure-HarnessOutputDirectory $parent
@@ -538,11 +548,14 @@ end;
  try{
   $script:Harness=$foreign.scope
   Rejected 'R2 second frame install refused without touching first frame bytes/app' {Assert-HarnessInstallStart "$env:SystemRoot\System32\PING.EXE"} {[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $sentinel 'keep.txt'))) -ceq 'untouched' -and -not$app.process.HasExited}
- }finally{$script:Harness=$main;Stop-HarnessProcess $app}
+ }catch{$check=$_}
+ $script:Harness=$main
+ Invoke-HarnessFinish $check @({Stop-HarnessProcess $app})
  Remove-HarnessEntry $lease
  $missing='C:\RooBuild\roo-industries-missing-'+[Guid]::NewGuid().ToString('N')
  $stale=New-HarnessText 'C:\RooBuild\host-lease.json' (@{frameId=$missing.Substring($missing.Length-32);nonce=$nonce;runRoot=$missing;createdUtc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json -Compress) 'stale-lease-fixture'
- try{Rejected 'R2 missing owner frame stale lease is kept' {Enter-HarnessHostLease} {(Get-HarnessFileSha256 $stale.identity.path) -ceq $stale.identity.hash}}finally{Remove-HarnessEntry $stale}
+ try{Rejected 'R2 missing owner frame stale lease is kept' {Enter-HarnessHostLease} {(Get-HarnessFileSha256 $stale.identity.path) -ceq $stale.identity.hash}}catch{$check=$_}
+ Invoke-HarnessFinish $check @({Remove-HarnessEntry $stale})
  $hostOwner=LongFrame $false
  $ownerMain=$script:Harness
  $manifest=(Get-HarnessFileSha256 (Join-Path $hostOwner.root 'source\source-verification.json')).ToLowerInvariant()
@@ -559,7 +572,9 @@ end;
  $script:Harness=$main
  try{
   Rejected 'R2 manual-install foreign app refuses before setup starts' {Assert-HarnessInstallStart $foreignAppImage} {-not$foreignApp.process.HasExited}
- }finally{$script:Harness=$foreign.scope;Stop-HarnessProcess $foreignApp;$script:Harness=$main}
+ }catch{$check=$_}
+ $script:Harness=$main
+ Invoke-HarnessFinish $check @({AsForeign {Stop-HarnessProcess $foreignApp}})
  $root=Fixture 'encoded-runners'
  Add-Type @'
 using System;
@@ -576,11 +591,12 @@ public static class RooIndustriesSuspendedShell {
   $value=if($switch -eq '-e'){'%%%invalid%%%'}else{[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Start-Sleep 60 # '+$root))}
   $shell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $id=[RooIndustriesSuspendedShell]::Start($shell,($switch+' '+$value));$ownedShell=Register-HarnessStartedProcess (Get-Process -Id $id) 'encoded-shell-fixture'
-  try{Rejected ('R5 live suspended powershell '+$switch+' refuses frame clear') {Assert-HarnessFrameIdle $root} {Test-HarnessPath (Join-Path $root 'keep.txt')};if($rows[$rows.Count-1].observed -notlike 'Encoded PowerShell runner*'){throw 'The encoded fixture was refused by a different guard.'}}finally{Stop-HarnessProcess $ownedShell}
+  try{Rejected ('R5 live suspended powershell '+$switch+' refuses frame clear') {Assert-HarnessFrameIdle $root} {Test-HarnessPath (Join-Path $root 'keep.txt')};if($rows[$rows.Count-1].observed -notlike 'Encoded PowerShell runner*'){throw 'The encoded fixture was refused by a different guard.'}}catch{$check=$_}
+  Invoke-HarnessFinish $check @({Stop-HarnessProcess $ownedShell})
  }
  $payload=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($root))
  $pwsh=Get-Command pwsh.exe -ErrorAction SilentlyContinue
- if($pwsh){$id=[RooIndustriesSuspendedShell]::Start($pwsh.Source,('--encodedcommand '+$payload));$ownedShell=Register-HarnessStartedProcess (Get-Process -Id $id) 'encoded-pwsh-fixture';try{Rejected 'R5 live suspended pwsh encoded command refuses frame clear' {Assert-HarnessFrameIdle $root} {Test-HarnessPath (Join-Path $root 'keep.txt')}}finally{Stop-HarnessProcess $ownedShell}}
+ if($pwsh){$id=[RooIndustriesSuspendedShell]::Start($pwsh.Source,('--encodedcommand '+$payload));$ownedShell=Register-HarnessStartedProcess (Get-Process -Id $id) 'encoded-pwsh-fixture';try{Rejected 'R5 live suspended pwsh encoded command refuses frame clear' {Assert-HarnessFrameIdle $root} {Test-HarnessPath (Join-Path $root 'keep.txt')}}catch{$check=$_};Invoke-HarnessFinish $check @({Stop-HarnessProcess $ownedShell})}
  if(-not(Test-HarnessEncodedReference 'pwsh.exe' ('pwsh.exe --encodedcommand '+$payload) $root) -or -not(Test-HarnessEncodedReference 'PWSH.EXE' 'pwsh.exe /encodedarguments %%%' $root) -or -not(Test-HarnessEncodedReference 'pwsh.exe' 'pwsh.exe -e' $root)){throw 'pwsh or malformed encoded argument was missed'}
  Passed 'R5 pwsh decoder and malformed/missing values refuse' @{standIn=(-not[bool]$pwsh);image='pwsh.exe';switches=@('--encodedcommand','/encodedarguments','-e');refused=$true}
  $long=LongFrame $false
@@ -594,11 +610,9 @@ public static class RooIndustriesSuspendedShell {
  foreach($file in @($copy,$result)){$entry=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'file' -and $_.identity.path -ieq $file -and $_.state -eq 'active'})[0];Remove-HarnessEntry $entry}
  Set-HarnessEntryState $registered.id 'removed'
  CloseLongFrame $long|Out-Null
- $status='pass'
-}finally{
- $script:Harness=$main
- foreach($item in @($foreign.scope.Handles.Values)){if($item){$script:Harness=$foreign.scope;Stop-HarnessProcess $item;$script:Harness=$main}}
- $status=Complete-HarnessInvocation $status -Cleanup
- Write-HarnessResult $directory 'receipt.json' @{status=$status;checks=@($rows);nonce=$nonce}|Out-Null
-}
+}catch{$failure=$_}
+$script:Harness=$main
+Invoke-HarnessFinish $failure @(
+ {if($foreign){AsForeign {$processes=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'process' -and $_.state -in 'active','error'});[array]::Reverse($processes);$errors=@(foreach($entry in $processes){try{Remove-HarnessEntry $entry|Out-Null}catch{$_.Exception.Message}});$running=@(Get-CimInstance Win32_Process|ForEach-Object ExecutablePath);$created=@(Get-HarnessEntries|Where-Object {$_.kind -notin 'process','trace' -and $_.state -in 'active','error'});[array]::Reverse($created);$errors+=@(foreach($entry in $created){if($entry.kind -eq 'file' -and $entry.identity.path -in $running){'Fixture copy kept while its process runs: '+$entry.identity.path}else{try{Remove-HarnessEntry $entry|Out-Null}catch{$_.Exception.Message}}});if($errors){throw ($errors -join '; ')}}}},
+ $complete,$receipt)
 'PASS '+$rows.Count+' owned fixture checks'

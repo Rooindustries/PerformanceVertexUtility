@@ -55,7 +55,7 @@ public sealed class WindowsControlStore : IControlStore
     }
     public void Write(TweakControlRead before, JsonElement after)
     {
-        try { if (!Read(before.Address).Same(before)) throw new InvalidDataException("Windows control changed before execution: " + before.Address.Target); }
+        try { if (!Read(before.Address).Unchanged(before)) throw new InvalidDataException("Windows control changed before execution: " + before.Address.Target); }
         catch (Exception error) { error.Data[ControlExecution.Unwritten] = true; throw; }
         switch (before.Address.Kind)
         {

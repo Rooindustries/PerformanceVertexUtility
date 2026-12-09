@@ -148,7 +148,7 @@ public static class GovernorDisplay
     {
         var (summary, worker) = (snapshot.Summary, snapshot.Worker);
         var retry = CanRetry(snapshot, state) ? RetryHint : "";
-        return state switch
+        return AppLog.Refusal(worker.Error) ?? AppLog.Refusal(summary.RulesError) ?? state switch
         {
             "running" => (summary.EnabledRules == 1 ? "1 rule is on." : summary.EnabledRules + " rules are on.")
                 + (worker.State?.Errors.FirstOrDefault(error => summary.UnreadableRules?.Contains(error) != true) is { Length: > 0 } problem ? " " + problem.TrimEnd('.') + "." : "")
@@ -311,6 +311,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     private string? _journal;
     private string? _editingRuleId;
     private int _selectionVersion;
+    private int _outcomes;
     private ushort _affinityGroup;
     private Task _readTask = Task.CompletedTask;
     private bool _observing;
@@ -345,7 +346,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     partial void OnRetryAvailableChanged(bool value) => NotifyState();
     partial void OnSelectedDamagedRuleChanged(DamagedRuleChoice? value) => NotifyState();
 
-    partial void OnBusyChanged(bool value) => NotifyState();
+    partial void OnBusyChanged(bool value) { _outcomes++; NotifyState(); }
     partial void OnGovernorStateChanged(string value) => NotifyState();
     partial void OnRestoreAvailableChanged(bool value) => NotifyState();
     partial void OnCpuSetsAvailableChanged(bool value) => NotifyState();
@@ -381,9 +382,10 @@ public partial class ProcessControlsViewModel : ObservableObject
         NotifyState();
     }
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync() => RefreshThrough(() => TryRefreshAsync(true));
+
+    private async Task ReadSavedAsync()
     {
-        await RefreshAsync();
         try
         {
             HasLegacyCpuRecovery = App.Operations.FindLastJournal("cpu") is not null;
@@ -411,13 +413,18 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (RestoreAvailable) { Status = "A previous process change has recovery data."; Detail = "Restore it before making another direct change. Saved rules are managed separately."; }
     }
 
-    [RelayCommand]
-    private Task RefreshAsync() => TryRefreshAsync();
+    public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
 
-    public async Task<bool> TryRefreshAsync()
+    [RelayCommand]
+    private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
+
+    public Task<bool> TryRefreshAsync() => TryRefreshAsync(false);
+
+    private async Task<bool> TryRefreshAsync(bool saved)
     {
         if (!CanEdit) return false;
         Busy = true;
+        var refreshed = true;
         try
         {
             var inventory = await App.Live.GetProcessInventoryAsync();
@@ -426,10 +433,11 @@ public partial class ProcessControlsViewModel : ObservableObject
             Processes.Clear();
             foreach (var process in inventory.Processes.Where(item => item.Pid > 0 && item.Pid != Environment.ProcessId && item.Category != "windowsCore" && !item.Protected && !item.Blocked).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
                 Processes.Add(new(process.Pid, process.Name ?? "Process"));
-            return true;
         }
-        catch (Exception error) { Status = "Couldn't refresh applications."; Detail = error.Message; return false; }
+        catch (Exception error) { Status = "Couldn't refresh applications."; Detail = error.Message; refreshed = false; }
+        try { if (saved) await ReadSavedAsync(); }
         finally { Busy = false; }
+        return refreshed;
     }
 
     private async Task ReadProcessAsync(CpuProcessChoice? process, int version)
@@ -725,7 +733,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         ShowSignIn(false);
         GovernorState = "notResponding";
         GovernorHeadline = GovernorDisplay.NotResponding;
-        GovernorDetail = "The governor's status could not be read: " + error.Message.TrimEnd('.') + ".";
+        GovernorDetail = AppLog.Refusal(error.Message) ?? "The governor's status could not be read: " + error.Message.TrimEnd('.') + ".";
         RetryAvailable = false;
         GovernorRules.Clear();
     }
@@ -735,6 +743,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (Busy || _observing) return;
         _observing = true;
         var version = _selectionVersion;
+        var outcome = _outcomes;
         try
         {
             if (_finishing) ReadSavedChange();
@@ -742,12 +751,12 @@ public partial class ProcessControlsViewModel : ObservableObject
             Exception? unreadable = null;
             try { governor = await App.Operations.ReadGovernorAsync(); }
             catch (Exception error) { unreadable = error; }
-            if (Busy || version != _selectionVersion) return;
+            if (outcome != _outcomes || version != _selectionVersion) return;
             if (governor is not null) ShowGovernor(governor);
             else ShowGovernorError(unreadable!);
             if (_snapshot is null || cancel.IsCancellationRequested) return;
             var fresh = await App.Operations.ReadProcessControlsAsync(_snapshot.Identity.ProcessId);
-            if (Busy || version != _selectionVersion) return;
+            if (outcome != _outcomes || version != _selectionVersion) return;
             _snapshot.Identity.Verify(fresh.Identity);
             if (CpuSelection.Fingerprint(_snapshot.Topology) != CpuSelection.Fingerprint(fresh.Topology)) throw new InvalidOperationException("CPU topology changed. Refresh the application before reviewing another selection.");
             if (_review is not null && _review.Plan.Original.Any(pair => !fresh.Controls[pair.Key].Known || fresh.Controls[pair.Key].Error is not null ||
@@ -765,7 +774,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         }
         catch (Exception error)
         {
-            if (Busy || version != _selectionVersion) return;
+            if (outcome != _outcomes || version != _selectionVersion) return;
             _snapshot = null;
             Invalidate();
             Status = "Live controls need refreshing.";

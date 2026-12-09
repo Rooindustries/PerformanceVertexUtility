@@ -6,8 +6,9 @@ param(
     [string]$OutputPath = '',
     [switch]$ConfirmApply
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1')
 $script:GovernorAlreadyClosed = 'This app was already closed or restarted. Its limits ended with it, so nothing remains to restore.'
 

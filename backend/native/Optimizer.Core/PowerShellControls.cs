@@ -1,7 +1,6 @@
 #nullable enable
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 
@@ -20,6 +19,7 @@ static class PowerShellControls
         }
     };
     private const string ResultPrefix = "ROO_INDUSTRIES_CONTROL ";
+    private const string LanguageRefusal = "FULL_LANGUAGE_REQUIRED";
     internal static Func<object, Process> Launcher { get; set; } = Start;
     public static TweakControlRead Read(ControlAddress address) => Parse(Invoke(new { action = "read", address }));
     public static void Write(TweakControlRead before, JsonElement after) => Invoke(new { action = "write", address = before.Address, before, after });
@@ -111,6 +111,13 @@ static class PowerShellControls
                 return done;
             }
             try { reader.Wait(); } catch (AggregateException) { }
+            var said = errors.GetAwaiter().GetResult();
+            if (process.ExitCode != 0 && said.Contains(LanguageRefusal, StringComparison.Ordinal))
+            {
+                var refused = new IOException("Windows control helper exited " + process.ExitCode + ": " + said.Trim() + " " + stray.ToString().Trim());
+                foreach (var address in batch.Skip(done)) results[address] = (null, refused);
+                return batch.Count;
+            }
             results[batch[done]] = ReadSingle(batch[done]);
             return done + 1;
         }
@@ -158,17 +165,8 @@ static class PowerShellControls
     private static string Encoded(object request) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(request, OperationFiles.Json));
     private static Process Start(object request)
     {
-        var assembly = typeof(PowerShellControls).Assembly;
-        using var resource = assembly.GetManifestResourceStream("Optimizer.Core.WindowsControls.ps1") ?? throw new FileNotFoundException("The Windows control helper is missing.");
-        using var packed = new MemoryStream();
-        using (var gzip = new GZipStream(packed, CompressionLevel.Optimal, leaveOpen: true)) resource.CopyTo(gzip);
-        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
-        };
-        RuntimeEnvironment.Apply(start);
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(RuntimeEnvironment.PowerShellPrelude + "$packed=New-Object IO.MemoryStream(,[Convert]::FromBase64String($env:ROO_INDUSTRIES_CONTROL_HELPER)); $source=(New-Object IO.StreamReader((New-Object IO.Compression.GZipStream($packed,[IO.Compression.CompressionMode]::Decompress)),[Text.Encoding]::UTF8)).ReadToEnd(); & ([ScriptBlock]::Create($source))")) }) start.ArgumentList.Add(argument);
-        start.Environment["ROO_INDUSTRIES_CONTROL_HELPER"] = Convert.ToBase64String(packed.ToArray());
+        var start = RuntimeEnvironment.PowerShell(RuntimeEnvironment.HelperScript("WindowsControls.ps1"), []);
+        start.RedirectStandardInput = true;
         start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Encoded(request);
         Process process;
         lock (PrivilegeScope.Gate) process = Process.Start(start) ?? throw new IOException("Could not start the Windows control helper.");

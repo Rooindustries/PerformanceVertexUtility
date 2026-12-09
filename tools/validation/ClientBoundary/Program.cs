@@ -26,7 +26,7 @@ if (args is [var readinessRepo, "--launch-profile-readiness-fault"]) { await Lau
 if (args is [var sameNameRepo, "--launch-profile-same-name"]) { await LaunchProfileChecks.Run(sameNameRepo, false, sameName: true); return; }
 if (args is [_, "--background-priority"]) { PriorityChecks.Run(); return; }
 if (args is [var boundsRepo, "--bounds", .. var boundsFilter]) { await BoundChecks.Run(boundsRepo, boundsFilter.FirstOrDefault()); return; }
-if (args is [_, "--child-environment", var childScenario, var childMode]) { await ChildEnvironmentChecks.Run(childScenario, childMode); return; }
+if (args is [_, "--child-environment", var childScenario, var childMode, var childWork]) { await ChildEnvironmentChecks.Run(childScenario, childMode, childWork); return; }
 
 var repo = Path.GetFullPath(args[0]);
 var fixture = Path.GetFullPath(args[1]);
@@ -59,7 +59,7 @@ try
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "samples"));
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
     File.Copy(Path.Combine(repo, "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
-    foreach (var name in new[] { "Invoke-UninstallCleanupApplyPackage.ps1", "Restore-UninstallCleanupExecution.ps1", "UninstallCleanup.Common.ps1", "BrandCompatibility.Common.ps1", "UninstallOutcome.Common.ps1", "BulkUninstall.Common.ps1", "OperationState.Common.ps1", "AppxInventory.Common.ps1", "ProcessProfile.Common.ps1", "GovernorOwnership.Common.ps1", "Restore-StutterOptimization.ps1", "StutterOptimization.Common.ps1" })
+    foreach (var name in new[] { "Invoke-UninstallCleanupApplyPackage.ps1", "Restore-UninstallCleanupExecution.ps1", "UninstallCleanup.Common.ps1", "BrandCompatibility.Common.ps1", "UninstallOutcome.Common.ps1", "BulkUninstall.Common.ps1", "OperationState.Common.ps1", "AppxInventory.Common.ps1", "ProcessProfile.Common.ps1", "GovernorOwnership.Common.ps1", "Restore-StutterOptimization.ps1", "StutterOptimization.Common.ps1", "FullLanguage.Common.ps1" })
         File.Copy(Path.Combine(repo, "backend", "scripts", name), Path.Combine(scripts, name));
     File.WriteAllText(Path.Combine(scripts, "Invoke-CleanupExclusions.ps1"), "param([string]$Action,[string[]]$FileTarget)\n'{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"allowed\":true}}'\n");
     File.WriteAllText(Path.Combine(scripts, "Preview-OfficialUninstall.ps1"), "param([string]$AppId)\nGet-Content -LiteralPath (Join-Path $PSScriptRoot 'official.json') -Raw -Encoding UTF8\n");
@@ -220,7 +220,21 @@ try
         },
         entries = new[] { new { appId = removedApp, state = "removed", registrationAbsent = true } },
     }));
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", repo);
+    var removalBackend = Path.Combine(fixture, "removal-backend");
+    var repoBackend = Path.Combine(repo, "backend");
+    var copies = Directory.EnumerateFiles(repoBackend, "*", SearchOption.AllDirectories)
+        .Where(file => Path.GetRelativePath(repoBackend, Path.GetDirectoryName(file)!).Split('\\') is var folders
+            && !folders[0].Equals("state", StringComparison.OrdinalIgnoreCase)
+            && !folders.Any(folder => folder.Equals("bin", StringComparison.OrdinalIgnoreCase) || folder.Equals("obj", StringComparison.OrdinalIgnoreCase)))
+        .Select(file => (From: repo, File: file))
+        .Concat(Directory.EnumerateFiles(Path.Combine(fixture, @"backend\bin\optimizer"), "*", SearchOption.AllDirectories).Select(file => (From: fixture, File: file)));
+    foreach (var (from, file) in copies)
+    {
+        var target = Path.Combine(removalBackend, Path.GetRelativePath(from, file));
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Copy(file, target);
+    }
+    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", removalBackend);
     var removal = new OptimizerService(new BackendLocator(), fixtureOperations!);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", fixture);
     try
@@ -245,6 +259,11 @@ try
     var stranded = new List<string>();
     await CpuPanelChecks.Run(stranded, repo, fixture);
     await ProfilePointerChecks.Run(stranded, fixture, repo);
+    using (var realMarkers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots"))
+    {
+        var leaked = (realMarkers?.GetValueNames() ?? []).Where(name => name.StartsWith(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(fixture), StringComparison.OrdinalIgnoreCase)).ToArray();
+        Check(leaked.Length == 0, "No folder of this run is marked in the real protection key" + string.Concat(leaked.Select(name => "\n    " + name)));
+    }
     Check(stranded.Count == 0, "Every record left under a temporary name keeps Restore" + string.Concat(stranded.Select(item => "\n    " + item)));
 }
 finally

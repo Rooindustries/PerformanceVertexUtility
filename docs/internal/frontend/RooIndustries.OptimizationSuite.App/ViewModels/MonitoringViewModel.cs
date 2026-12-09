@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using RooIndustries.OptimizationSuite.Helpers;
 using RooIndustries.OptimizationSuite.Models;
+using RooIndustries.OptimizationSuite.Services;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
 
@@ -51,14 +52,14 @@ public partial class MonitoringViewModel : PageViewModelBase
 
     protected override async Task LoadCoreAsync()
     {
-        var inventoryRead = App.Live.GetProcessInventoryAsync();
+        var inventoryRead = App.Live.GetProcessInventoryResultAsync();
         var hardwareRead = App.Live.GetDriverHardwareAsync();
-        var inventory = await inventoryRead;
+        var inventoryResult = await inventoryRead;
         var hardware = await hardwareRead;
-        var summary = inventory?.Summary;
+        var summary = inventoryResult.Value?.Summary;
         if (summary is null)
         {
-            ErrorMessage = "We couldn't read this PC yet. Close and reopen to try again.";
+            ErrorMessage = AppLog.Refusal(inventoryResult.Error) ?? "We couldn't read this PC yet. Close and reopen to try again.";
             return;
         }
 

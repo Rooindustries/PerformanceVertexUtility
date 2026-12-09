@@ -145,7 +145,7 @@ function Stop-App{
     if(-not $script:app -or $script:app.HasExited){return}
     $script:app.CloseMainWindow()|Out-Null
     if($script:app.WaitForExit(20000)){return}
-    $problem=Stop-RooIndustriesProcess $script:app
+    $problem=Stop-RooIndustriesTestProcess $script:app
     if($problem){throw $problem}
 }
 function Get-MarkerName([string]$Root){

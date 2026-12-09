@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory=$true)][ValidateSet('preflight','validators','release-build','install-old','upgrade','install-other','static-checks','scenario','setup-fallbacks','uninstall','summary','cleanup')][string]$Phase,
-    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
+    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','migration-clm-remove','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
     [string]$Source=(Join-Path $env:TEMP 'roo-industries-integration-src'),
     [string]$Evidence=(Join-Path $env:TEMP 'roo-industries-integration-evidence'),
     [string]$OldInstaller='',
@@ -9,7 +9,7 @@
     [string]$Label='other',
     [int]$Minutes=45,
     [string[]]$Only=@(),
-    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
+    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-migration-clm-remove','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
     [switch]$TestHooks,
     [switch]$ReplaceExisting,
     [string]$BuildOutput='',
@@ -33,6 +33,10 @@ $userEnvironment='HKCU:\Environment'
 $plantedName='DOTNET_STARTUP_HOOKS'
 $plantedValue='C:\RooIndustriesNoSuchFolder\hook.dll'
 $rooHklm='HKLM\SOFTWARE\RooIndustries'
+$knownSkips=@{
+    'optimizer-core'=@('SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner')
+    'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
+}
 $requiredChecks=@{
     'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
     'setup-fallbacks'=@('setup-fallbacks exit 0')
@@ -46,7 +50,8 @@ $requiredChecks=@{
     'scenario-migration-before'=@('the earlier version applied the tweak profile','the earlier version saved the governor rule','the earlier version enforces the rule on the probe','the earlier version has a governor task and a running governor worker to replace','the earlier version registered the sign-in timer','the earlier version applied the download folder blocker and saved its receipt')
     'scenario-migration-undo-blocker'=@('the new version undoes the download folder blocker applied by the earlier version')
     'scenario-migration-timer-on'=@('the new version starts the timer and creates its state folder outside the data folder','the timer worker runs from the installed helper')
-    'scenario-migration-after'=@('the probe from before the upgrade is still running','after the upgrade the governor still enforces the earlier rule','the upgraded install has a governor task','upgraded governor task * registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','the governor worker running after the upgrade is the installed new one','upgraded governor worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','a process started after the upgrade gets the migrated rule from the new governor','the Undo page lists the profile applied by the earlier version','the app asked once whether to use the backup saved by an older version','the sign-in timer of the earlier version is still registered after the upgrade','the new version restores the tweak applied by the earlier version','deleting the migrated rule gives the probe its normal priority back')
+    'scenario-migration-clm-remove'=@('an uninstall setup in Constrained Language removes the sign-in timer task this install owns','the Constrained Language uninstall removes exactly that task and no other','the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does')
+    'scenario-migration-after'=@('the probe from before the upgrade is still running','after the upgrade the governor still enforces the earlier rule','the upgraded install has a governor task','upgraded governor task * registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','the governor worker running after the upgrade is the installed new one','upgraded governor worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','a process started after the upgrade gets the migrated rule from the new governor','the Undo page lists the profile applied by the earlier version','the app asks once about a backup saved by an older version only when it was saved before the data folder was protected','the sign-in timer of the earlier version is still registered after the upgrade','the new version restores the tweak applied by the earlier version','deleting the migrated rule gives the probe its normal priority back')
 }
 $noSuch='C:\RooIndustriesNoSuchFolder'
 $dotnet=@((Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
@@ -57,6 +62,7 @@ if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'
 function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add-Content -LiteralPath $log -Value $line -Encoding UTF8;$line}
 $script:Failures=0
 function Check([bool]$Ok,[string]$Name,[string]$Detail=''){if(-not $Ok){$script:Failures++};Log ($(if($Ok){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail)}
+function Skip([string]$Name,[string]$Detail){Log ('SKIP '+$Name+' :: '+$Detail)}
 function Invoke-Native([string]$File,[string[]]$Arguments,[string[]]$Stdin=@()){
     $previous=$ErrorActionPreference;$ErrorActionPreference='Continue'
     try {
@@ -120,7 +126,10 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
         }
         Check $same ($Name+' left the real data folders and the protection markers as it found them') $guardDetail
     }
-    Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) ($Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))) (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')
+    $summary=$Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))
+    $unknownSkips=@($skips|Where-Object {$knownSkips[$Name] -cnotcontains $_})
+    if($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -and -not$unknownSkips.Count){foreach($skip in $skips){Skip $summary $skip}}
+    else{Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) $summary (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')}
 }
 function Uninstall-App {
     $uninstaller=Get-ChildItem -LiteralPath $app -Filter 'unins*.exe' -ErrorAction SilentlyContinue|Select-Object -First 1
@@ -144,7 +153,7 @@ function Get-VerificationInvocationTask {
     $variable=Get-Variable RooIndustriesVerificationInvocationContext -Scope Global -ErrorAction SilentlyContinue
     if(-not$variable){return $null}
     $context=$variable.Value
-    if(-not$context -or $context.protocol -cne 'roo-industries-verification-invocation/v1' -or -not$context.run -or -not$context.taskName -or -not$context.task -or -not$context.wrapper){throw 'Missing verification invocation context'}
+    if(-not$context -or $context.protocol -cne 'roo-industries-verification-invocation/v1' -or -not$context.run -or -not$context.taskName -or -not$context.task -or -not$context.wrapper -or -not$context.wrapperSha256){throw 'Missing verification invocation context'}
     Assert-SealedRecovery $context.run
     $task=$context.task;$wrapper=$context.wrapper
     if($task.name -cne $context.taskName -or $task.path -cne '\' -or -not$task.xml -or -not$task.sddl -or -not$wrapper.pid -or -not$wrapper.creationTimeFileTimeUtc -or -not$wrapper.imagePath){throw 'Verification invocation receipt scope differs'}
@@ -166,11 +175,13 @@ function Get-VerificationInvocationTask {
         if($actions.Count -ne 1 -or @($xml.SelectNodes('/t:Task/t:Actions/*',$ns)).Count -ne 1){throw 'Verification invocation task actions differ'}
         $action=$actions[0]
         if($action.WorkingDirectory -cne $context.run -or [RooIndustriesValidationOwnership.Native]::Canonical([string]$action.Command) -cne [RooIndustriesValidationOwnership.Native]::Canonical((Join-Path $system 'conhost.exe'))){throw 'Verification invocation task frame differs'}
-        $pattern='^--headless "'+[regex]::Escape((Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'))+'" (-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+)$'
-        if([string]$action.Arguments -cnotmatch $pattern){throw 'Verification invocation task command differs'}
-        $suffix=$Matches[1]
+        $wrapperFile=Join-Path $context.run 'wrapper.ps1';$powershell=Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
+        $expected='--headless "'+$powershell+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$wrapperFile+'"'
+        if([string]$action.Arguments -cne $expected){throw ('Verification invocation task command differs: actual '+$action.Arguments+'; expected '+$expected)}
+        $expected=@($powershell,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$wrapperFile|ForEach-Object {if($_ -match '\s'){'"'+$_+'"'}else{$_}}) -join ' '
         $parentRow=Get-CimInstance Win32_Process -Filter ('ProcessId='+$wrapper.pid) -ErrorAction Stop
-        if(-not$parentRow -or -not([string]$parentRow.CommandLine).EndsWith(' '+$suffix,[StringComparison]::Ordinal)){throw 'Verification task does not launch the current wrapper'}
+        if(-not$parentRow -or [string]$parentRow.CommandLine -cne $expected){throw ('Verification task does not launch the current wrapper: actual '+$(if($parentRow){$parentRow.CommandLine}else{'<no process>'})+'; expected '+$expected)}
+        if((Get-FileHash -LiteralPath $wrapperFile -Algorithm SHA256).Hash -cne $context.wrapperSha256){throw 'Verification wrapper file differs from the one this run wrote'}
         Assert-OwnedTaskUnchanged $task
         if($parent.HasExited){throw 'Verification wrapper exited during capture'}
         return $task.path+$task.name
@@ -867,6 +878,23 @@ function Test-RecoveryOwnedProcess($Row,$Scope) {
 function Get-RecoveryTaskSuffix([string]$Text,[int]$Length) {
     $sha=[Security.Cryptography.SHA256]::Create();try{return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))).Replace('-','').Substring(0,$Length)}finally{$sha.Dispose()}
 }
+function Test-RecoveryTimerTask($Task,$action,[string]$Sid,[string]$Local,[string]$Xml,[string]$Sddl) {
+    foreach($n in Get-RecoveryNames){$control=Join-Path (Join-Path $Local $n) 'operations\windows-timer';$script=Join-Path $control 'startup.ps1';$receipt=Join-Path $control 'startup.json';$shippedScript=Join-Path $app 'backend\scripts\Start-RooIndustriesTimer.ps1'
+        $shipped=([string]$action.Arguments).Contains($shippedScript) -and ([string]$action.Arguments).EndsWith(' '+[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($control)).Replace('-',''),[StringComparison]::Ordinal)
+        if(-not(Test-Path -LiteralPath $receipt) -or (-not $shipped -and (-not(Test-Path -LiteralPath $script) -or -not([string]$action.Arguments).Contains('"'+$script+'"')))){continue}
+        try{Assert-SealedRecovery $receipt;if(-not $shipped){Assert-SealedRecovery $script}}catch{continue}
+        $r=Read-RecoveryJson $receipt;$scriptHash=if($shipped){(Get-FileHash -LiteralPath $shippedScript).Hash}else{(Get-FileHash -LiteralPath $script).Hash};$receiptScriptHash=[string]$r.scriptHash
+        if($r.owner.userSid -cne $Sid -or $r.owner.machine -cne $env:COMPUTERNAME -or $r.taskName -cne $Task.TaskName -or $r.phase -cne 'created' -or $scriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptScriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($scriptHash,$receiptScriptHash,[StringComparison]::OrdinalIgnoreCase)){continue}
+        Add-Type -AssemblyName System.Xml.Linq
+        $x=[System.Xml.Linq.XDocument]::Parse($Xml);$ns=$x.Root.Name.Namespace;$enabled=$x.Root.Element($ns+'Settings').Element($ns+'Enabled');if($enabled){$enabled.Remove()}
+        $bytes=[Text.Encoding]::UTF8.GetBytes($x.ToString([System.Xml.Linq.SaveOptions]::DisableFormatting)+"`n"+$Sddl);$sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+        $receiptDefinitionHash=[string]$r.definitionHash
+        if($hash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptDefinitionHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($hash,$receiptDefinitionHash,[StringComparison]::OrdinalIgnoreCase)){continue}
+        if($shipped){if([string]$r.script -ieq $shippedScript){return $true};continue}
+        $text=[IO.File]::ReadAllText($script);if($text.Contains('& '''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($app+'\'))){return $true}
+    }
+    return $false
+}
 function Test-RecoveryTaskOwnership($Task,$Scope,[string]$Xml,[string]$Sddl) {
     if(@($baseline.tasks) -contains ($Task.TaskPath+$Task.TaskName)){return $false}
     $account=[string]$Task.Principal.UserId
@@ -891,18 +919,7 @@ function Test-RecoveryTaskOwnership($Task,$Scope,[string]$Xml,[string]$Sddl) {
             }
             if([string]::Equals([string]$action.Execute,$exe,[StringComparison]::OrdinalIgnoreCase) -and [string]::Equals([string]$action.Arguments,($mode+' "'+$request+'"'),[StringComparison]::OrdinalIgnoreCase) -and ([string]$action.Arguments).StartsWith($mode+' ',[StringComparison]::Ordinal)){return $true}
         }
-        foreach($n in Get-RecoveryNames){$control=Join-Path (Join-Path $local $n) 'operations\windows-timer';$script=Join-Path $control 'startup.ps1';$receipt=Join-Path $control 'startup.json';if(-not(Test-Path -LiteralPath $receipt) -or -not(Test-Path -LiteralPath $script)){continue}
-            if(-not([string]$action.Arguments).Contains('"'+$script+'"')){continue}
-            try{Assert-SealedRecovery $receipt;Assert-SealedRecovery $script}catch{continue}
-            $r=Read-RecoveryJson $receipt;$scriptHash=(Get-FileHash -LiteralPath $script).Hash;$receiptScriptHash=[string]$r.scriptHash
-            if($r.owner.userSid -cne $Scope.sid -or $r.owner.machine -cne $env:COMPUTERNAME -or $r.taskName -cne $Task.TaskName -or $r.phase -cne 'created' -or $scriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptScriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($scriptHash,$receiptScriptHash,[StringComparison]::OrdinalIgnoreCase)){continue}
-            Add-Type -AssemblyName System.Xml.Linq
-            $x=[System.Xml.Linq.XDocument]::Parse($Xml);$ns=$x.Root.Name.Namespace;$enabled=$x.Root.Element($ns+'Settings').Element($ns+'Enabled');if($enabled){$enabled.Remove()}
-            $bytes=[Text.Encoding]::UTF8.GetBytes($x.ToString([System.Xml.Linq.SaveOptions]::DisableFormatting)+"`n"+$Sddl);$sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
-            $receiptDefinitionHash=[string]$r.definitionHash
-            if($hash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptDefinitionHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($hash,$receiptDefinitionHash,[StringComparison]::OrdinalIgnoreCase)){continue}
-            $text=[IO.File]::ReadAllText($script);if($text.Contains('& '''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($app+'\'))){return $true}
-        }
+        if(Test-RecoveryTimerTask $Task $action $Scope.sid $local $Xml $Sddl){return $true}
     }
     return $false
 }
@@ -923,10 +940,20 @@ function Test-RecoveryPotentialTaskWriter($Task) {
     }
     return $false
 }
+function Test-RecoveryAccountTimerTask($Task,$Scope) {
+    if($Task.TaskPath -cne '\' -or @($Task.Actions).Count -ne 1 -or [string]$Task.Principal.LogonType -cne 'Interactive'){return $false}
+    $account=[string]$Task.Principal.UserId
+    try{$sid=if($account -match '^S-'){$account}else{([Security.Principal.NTAccount]::new($account)).Translate([Security.Principal.SecurityIdentifier]).Value}}catch{return $false}
+    if($sid -cnotmatch '\AS-1-5-21(-[0-9]+)+\z' -or $sid -ceq $Scope.sid){return $false}
+    $userProfile=@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'") -ErrorAction Stop)
+    if($userProfile.Count -ne 1 -or [string]$userProfile[0].LocalPath -notmatch '^[A-Za-z]:\\'){return $false}
+    $scheduler=New-Object -ComObject 'Schedule.Service';$scheduler.Connect()
+    try{$registered=$scheduler.GetFolder('\').GetTask($Task.TaskName);try{return Test-RecoveryTimerTask $Task @($Task.Actions)[0] $sid (Join-Path $userProfile[0].LocalPath 'AppData\Local') ([string]$registered.Xml) ([string]$registered.GetSecurityDescriptor(7))}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($registered)}}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($scheduler)}
+}
 function Assert-RecoveryIdle {
     $s=Read-RecoveryScope
     foreach($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)){if($row.Name -in 'RooIndustries.OptimizationSuite.App.exe','RooOptimizationSuite.App.exe' -or (Test-RecoveryInstalledPath $row.ExecutablePath) -or (Test-RecoveryOwnedProcess $row $s)){throw ('Installed or probe writer is still running; retained pid '+$row.ProcessId)}}
-    foreach($task in @(Get-ScheduledTask -ErrorAction Stop)){if([string]$task.State -ne 'Disabled' -and (Test-RecoveryPotentialTaskWriter $task)){throw ('Potential installed writer task remains enabled or running; retained '+$task.TaskPath+$task.TaskName)}}
+    foreach($task in @(Get-ScheduledTask -ErrorAction Stop)){if([string]$task.State -ne 'Disabled' -and (Test-RecoveryPotentialTaskWriter $task) -and -not([string]$task.State -eq 'Ready' -and (Test-RecoveryAccountTimerTask $task $s))){throw ('Potential installed writer task remains enabled or running; retained '+$task.TaskPath+$task.TaskName)}}
     foreach($row in @(Get-RecoveryTasks $s)){if($row.enabled -or [string]$row.task.State -eq 'Running'){throw ('Run-owned task is still able to write '+$row.task.TaskName)}}
 }
 function Suspend-RecoveryWriters {
@@ -1288,10 +1315,15 @@ switch($Phase){
             $passLines=@($lines|Where-Object {$_ -cmatch '^\S+ PASS '}|ForEach-Object {($_ -creplace '^\S+ PASS ','')})
             $failed=@($lines|Where-Object {$_ -cmatch '^\S+ (FAIL|FATAL|ERROR) '}).Count
             $skipped=@($lines|Where-Object {$_ -cmatch '^\S+ (SKIPPED|NOT RUN) '}).Count
-            Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            $skipLines=@($lines|Where-Object {$_ -cmatch '^\S+ SKIP '}|ForEach-Object {($_ -creplace '^\S+ SKIP ','')})
+            $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
+            Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            foreach($line in $known){Skip ('phase '+$name) $line}
             foreach($needle in @($requiredChecks[$name]|Where-Object {$_})){
                 $found=@($passLines|Where-Object {$_ -like ('*'+$needle+'*')}).Count
-                Check ($found -ge 1) ('phase '+$name+' ran the check: '+$needle) ('passed '+$found+' time(s)')
+                $skippedFor=@($known|Where-Object {$_ -like ('*'+$needle+'*')})
+                if(-not$found -and $skippedFor.Count){Skip ('phase '+$name+' ran the check: '+$needle) $skippedFor[0]}
+                else{Check ($found -ge 1) ('phase '+$name+' ran the check: '+$needle) ('passed '+$found+' time(s)')}
             }
         }
     }

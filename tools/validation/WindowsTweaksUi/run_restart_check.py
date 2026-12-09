@@ -71,7 +71,7 @@ def main():
     parser.add_argument('--expected-machine', required=True)
     parser.add_argument('--label', required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
-    parser.add_argument('--parent', required=True, help='Existing admin-protected staging parent')
+    parser.add_argument('--parent', required=True, choices=[r'C:\RooBuild'], help=r'Staging parent; frames are staged only under C:\RooBuild')
     parser.add_argument('--lease-minutes', type=float, default=40)
     parser.add_argument('--checks', default='default,--feature-checks,--feature-restart-fixture,--registry-fixture,--controls-fixture',
                         help='Comma-separated Tweaks suite modes; empty skips them')
@@ -84,6 +84,7 @@ def main():
     (args.out_dir / 'frame.json').write_text(json.dumps(receipt, indent=2))
     status = 'fail'
     phase = 'lease'
+    dead = False
     try:
         lease(args, receipt)
         modes = [mode for mode in args.checks.split(',') if mode]
@@ -106,10 +107,11 @@ def main():
                                   timeout=windows.TRANSFER_TIMEOUT, capture_output=True)
         status = 'pass'
     except subprocess.CalledProcessError as error:
+        dead = isinstance(error, (windows.HostUnreachable, windows.RemoteTimeout))
         (args.out_dir / (phase + '.log')).write_text((error.stdout or '') + (error.stderr or ''))
         raise
     finally:
-        if status != 'pass' and phase in ('capture', 'encode', 'download'):
+        if status != 'pass' and (dead or phase in ('capture', 'encode', 'download')):
             print('Retained source frame and capture evidence: ' + receipt['runRoot'], flush=True)
         else:
             clear = '& ' + windows.ps_literal(receipt['stagingPath'] + r'\tools\validation\Update\Clear-UpdateFrame.ps1') + ' -Frame ' + windows.ps_literal(receipt['runRoot']) + ' -ExpectedMachine ' + windows.ps_literal(args.expected_machine)

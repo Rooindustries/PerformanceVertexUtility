@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon')][string]$Scenario='All',[string]$ResponseCase='')
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\ConstrainedRun.Common.ps1')
 $ProgressPreference='SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
 $results=New-Object System.Collections.Generic.List[object]
@@ -26,7 +27,7 @@ $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershel
 $hostDirectory=Join-Path $appRoot 'backend\bin\optimizer'
 $hostExe=Join-Path $hostDirectory 'Optimizer.Host.exe'
 $hostDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
-$dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
+$dotnet=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';if(-not (Test-Path -LiteralPath $dotnet) -and (Get-Command dotnet.exe -ErrorAction SilentlyContinue)){$dotnet=(Get-Command dotnet.exe).Source}
 $conhost=Join-Path $env:SystemRoot 'System32\conhost.exe'
 $ping=Join-Path $env:SystemRoot 'System32\PING.EXE'
 $request=Join-Path $policyRoot 'worker-request.json'
@@ -100,11 +101,14 @@ function Get-RecoveryEnables {
     $recovery=Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue
     return @(if($recovery){@($recovery.Actions)|Where-Object {[string]$_.Arguments -match '/Change .*/ENABLE'}}).Count
 }
-function Invoke-Setup([string]$Name,[string]$Action,[string]$Prefix,[int]$SetupId){
+function Invoke-Setup([string]$Name,[string]$Action,[string]$Prefix,[int]$SetupId,[string]$LogArgument=''){
     $state=Join-Path $work 'state.json'
     $log=Join-Path $work ($Name+'.log')
+    $given=if($LogArgument){$LogArgument}else{$log}
     $identity=if([IO.File]::ReadAllText($copy) -match 'SetupProcessId'){' -SetupProcessId '+$SetupId}else{''}
-    $command=$Prefix+$fixtureOnly+"try { & '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($copy)+"' -Action "+$Action+" -AppRoot '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($appRoot)+"' -StatePath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state)+"' -LogPath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($log)+"'"+$identity+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
+    $arguments='-Action '+$Action+" -AppRoot '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($appRoot)+"' -StatePath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state)+"' -LogPath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($given)+"'"+$identity
+    $invoke=if($Prefix.Contains($clm)){Get-ConstrainedRun $copy $arguments (Join-Path $work ($Name+'.body.txt'))}else{"& '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($copy)+"' "+$arguments}
+    $command=$Prefix+$fixtureOnly+'try { '+$invoke+'; exit $LASTEXITCODE } catch { $_ | Out-String | Write-Error; exit 99 }'
     $process=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-OutputFormat','Text','-ExecutionPolicy','Bypass','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $work ($Name+'.out')) -RedirectStandardError (Join-Path $work ($Name+'.err'))
     $text=@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log})+@(Get-Content -LiteralPath (Join-Path $work ($Name+'.err')) -ErrorAction SilentlyContinue)
     Copy-Item -LiteralPath $log -Destination (Join-Path $OutDir ($Name+'.log')) -ErrorAction SilentlyContinue
@@ -248,6 +252,8 @@ end;
     if($Scenario -eq 'All'){
     $run=Invoke-Setup 'clm-none' 'Suspend' $clm $setup.Id
     Check ($run.exit -eq 0 -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'Constrained Language Mode with no governor: setup continues' ("exit="+$run.exit+" "+$run.log)
+    $run=Invoke-Setup 'clm-relative' 'Suspend' ("Set-Location -LiteralPath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($work)+"'; "+$clm) $setup.Id 'clm-relative.log'
+    Check ($run.exit -eq 0 -and (Test-Path -LiteralPath (Join-Path $work 'clm-relative.log')) -and $run.log -match 'ConstrainedLanguage') 'Constrained Language Mode reads a relative log path from PowerShell''s folder' ("exit="+$run.exit+" "+$run.log)
 
     Register-FakeGovernor
     $running=[string](Get-ScheduledTask -TaskName $taskName).State
@@ -522,7 +528,7 @@ public static class RooIndustriesSetupResponseHelper {
         @{label='the earlier conhost Host launch';name=(New-TaskName);description=$goodDescription;action=$direct},
         @{label='the earlier legacy name and description';name=(('RooIndustriesOptimizationSuite' -replace 'Industries','')+'.ProcessRules.'+[Guid]::NewGuid().ToString('N').Substring(0,20).ToUpperInvariant());description=(('Roo Industries process rules' -replace ' Industries','')+' | '+$me+' | '+$policyRoot)}
     )
-    if(-not (Test-Path -LiteralPath $dotnet)){throw 'The retained development action check needs the existing Windows SDK'}
+    if(-not (Test-Path -LiteralPath $dotnet)){throw ('The retained development action check needs the .NET SDK at '+$dotnet)}
     $earlier+=@(
         @{label='direct Host';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $hostExe -Argument ('policy-run "'+$request+'"'))},
         @{label='direct dotnet';name=(New-TaskName);description=$goodDescription;action=(New-ScheduledTaskAction -Execute $dotnet -Argument ('"'+$hostDll+'" policy-run "'+$request+'"'))},

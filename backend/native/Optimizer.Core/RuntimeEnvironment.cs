@@ -62,20 +62,9 @@ public static class RuntimeEnvironment
     private static readonly string[] MachineNames = ["OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION"];
     private static readonly string[] DeveloperPrefixes = [BrandCompatibility.LegacyEnvironmentPrefix];
     private static readonly string[] DeveloperNames = ["DOTNET_ROOT", "DOTNET_ROOT_X64", "DOTNET_ROOT_X86", "DOTNET_ROOT_ARM64", "DOTNET_ROOT(x86)"];
-    private static string? _protectedTemp;
 
     private static string ModulePath => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules") + ";" +
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsPowerShell", "Modules");
-
-    // Windows PowerShell writes progress (such as "Preparing modules for first use") to a redirected error stream as a
-    // CLIXML block. Nothing here shows progress, so it stays out of the stream the app reads errors from.
-    public static string PowerShellPrelude => "$ProgressPreference='SilentlyContinue'; $env:PSModulePath=" + PowerShellLiteral(ModulePath) + "; "
-#if ROO_INDUSTRIES_TEST_HOOKS
-        + (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULES") is { Length: > 0 } modules
-            ? "Import-Module " + string.Join(",", modules.Split(';').Select(PowerShellLiteral)) + "; $global:PSModuleAutoLoadingPreference='None'; $env:PSModulePath=" +
-                PowerShellLiteral(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULE_PATH") ?? Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"))) + "; " : "")
-#endif
-        ;
 
     private static readonly Regex SingleQuotes = new("['\u2018\u2019\u201A\u201B]", RegexOptions.CultureInvariant);
     private static readonly Regex ParameterName = new(@"^-[A-Za-z][A-Za-z0-9]*\z", RegexOptions.CultureInvariant);
@@ -83,47 +72,65 @@ public static class RuntimeEnvironment
 
     public static string PowerShellLiteral(string value) => "'" + SingleQuotes.Replace(value, "$0$0") + "'";
 
-    public static string PowerShellValues(ProcessStartInfo start, IReadOnlyList<string> values, string body)
-    {
-        for (var index = 0; index < values.Count; index++)
-            if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
-                throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
-        for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
-        start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return "$rooIndustriesValues=@(for($rooIndustriesIndex=0;$rooIndustriesIndex -lt [int]$env:" + ValuePrefix + "COUNT;$rooIndustriesIndex++){" +
-            "[string][Environment]::GetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex); [Environment]::SetEnvironmentVariable('" + ValuePrefix + "'+$rooIndustriesIndex,[NullString]::Value)}); " +
-            "$env:" + ValuePrefix + "COUNT=$null; " + body;
-    }
+    public static string HelperScript(string name) => Path.Combine(AppContext.BaseDirectory, name);
 
-    public static string PowerShellScript(ProcessStartInfo start, string script, IEnumerable<(string Name, object Value)> parameters)
+    public static string PowerShellExecutable => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+
+    public static string[] PowerShellArguments(string script) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
+
+    public static ProcessStartInfo PowerShell(string script, IEnumerable<(string Name, object Value)> parameters)
     {
+        var shim = HelperScript("Invoke-RooIndustriesScript.ps1");
+        RequireProtectedScript(shim);
+        RequireProtectedScript(HelperScript("FullLanguage.Common.ps1"));
+        RequireProtectedScript(script);
         var values = new List<string> { script };
-        string Value(string value) { values.Add(value); return "$rooIndustriesValues[" + (values.Count - 1) + "]"; }
-        string Range(string[] items)
-        {
-            if (items.Length == 0) return "";
-            var first = values.Count;
-            values.AddRange(items);
-            return "$rooIndustriesValues[" + first + ".." + (values.Count - 1) + "]";
-        }
-        var call = "& $rooIndustriesValues[0]";
+        var layout = new System.Text.StringBuilder();
         foreach (var (name, value) in parameters)
         {
             if (!ParameterName.IsMatch(name)) throw new InvalidDataException("Invalid PowerShell parameter name.");
-            call += " " + name + value switch
+            switch (value)
             {
-                true => "",
-                string text => " " + Value(text),
-                string[] items => " @(" + Range(items) + ")",
-                _ => throw new InvalidDataException("Unsupported PowerShell parameter value."),
-            };
+                case true: layout.Append("s ").Append(name[1..]).Append('\n'); break;
+                case string text: values.Add(text); layout.Append("v ").Append(name[1..]).Append('\n'); break;
+                case string[] items: values.AddRange(items); layout.Append("a ").Append(name[1..]).Append(' ').Append(items.Length).Append('\n'); break;
+                default: throw new InvalidDataException("Unsupported PowerShell parameter value.");
+            }
         }
-        return PowerShellValues(start, values, call);
+        for (var index = 0; index < values.Count; index++)
+            if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
+                throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
+        var start = new ProcessStartInfo(PowerShellExecutable)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = new System.Text.UTF8Encoding(false), StandardErrorEncoding = new System.Text.UTF8Encoding(false),
+        };
+        Apply(start);
+        for (var index = 0; index < values.Count; index++) start.Environment[ValuePrefix + index] = values[index];
+        start.Environment[ValuePrefix + "COUNT"] = values.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        start.Environment["ROO_INDUSTRIES_PARAMETERS"] = layout.ToString();
+#if ROO_INDUSTRIES_TEST_HOOKS
+        if (start.Environment.ContainsKey("ROO_INDUSTRIES_TEST_MODULES") && !start.Environment.ContainsKey("ROO_INDUSTRIES_TEST_MODULE_PATH"))
+            start.Environment["ROO_INDUSTRIES_TEST_MODULE_PATH"] = Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"));
+#endif
+        foreach (var argument in PowerShellArguments(shim)) start.ArgumentList.Add(argument);
+        return start;
     }
 
-    // Runs a script so that its terminating error reaches the caller as the plain message on the error stream. Windows
-    // PowerShell would write it as a CLIXML block, wrapped at the console width, and the app could only say something went wrong.
-    public static string PowerShellCall(string invocation) => "try{" + invocation + "}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}";
+    internal static void RequireProtectedScript(string script)
+    {
+        if (!Release) return;
+        var entry = Path.GetFullPath(script);
+        for (var directory = false; ; entry = Path.GetDirectoryName(entry)!, directory = true)
+        {
+            var root = Path.GetDirectoryName(entry) is null;
+            bool trusted;
+            try { trusted = root ? PolicyRootSecurity.ProtectedRoot(entry) : PolicyRootSecurity.AdministratorOnlyEntry(entry, directory); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { trusted = false; }
+            if (!trusted) throw new UnauthorizedAccessException("The app's PowerShell helper " + script + " is not in an administrator-only folder, so it was not run. Install the app again.");
+            if (root) return;
+        }
+    }
 
     private static readonly Lazy<string> TokenProfile = new(() =>
     {
@@ -182,7 +189,7 @@ public static class RuntimeEnvironment
         return path;
     }
 
-    private static string InstallFolder()
+    internal static string InstallFolder()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         var optimizer = directory.Name.Equals("session", StringComparison.OrdinalIgnoreCase) ? directory.Parent : directory;
@@ -218,8 +225,8 @@ public static class RuntimeEnvironment
         var commonFiles = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
         var profileDrive = Path.GetPathRoot(profile)!.TrimEnd('\\');
         var systemDrive = Path.GetPathRoot(windows)!.TrimEnd('\\');
-        var programData = ProfileListFolder("ProgramData", systemDrive) ?? Path.Combine(systemDrive + "\\", "ProgramData");
-        var temp = userTemp ?? ProtectedTemp(windows);
+        var programData = ProgramData(systemDrive);
+        var temp = userTemp ?? ProtectedTemp();
         var child = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["SystemRoot"] = windows, ["windir"] = windows, ["SystemDrive"] = systemDrive, ["ComSpec"] = Path.Combine(system, "cmd.exe"),
@@ -317,23 +324,24 @@ public static class RuntimeEnvironment
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();
 
-    private static string ProtectedTemp(string windows)
+    private static string ProtectedTemp()
     {
-        var cached = _protectedTemp;
-        if (cached is not null && Directory.Exists(cached)) return cached;
-        try
-        {
-            var root = DataFolder.Root;
-            var folder = Path.Combine(root, "temp");
-            if (Directory.Exists(folder) && !new DirectoryInfo(folder).Attributes.HasFlag(FileAttributes.ReparsePoint) && DataFolder.Secured(root)) return _protectedTemp = folder;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception or System.Security.SecurityException) { }
         // A standard user can create files in Windows\Temp but not read them back, so its scripts (Add-Type compiles there) use the user's own temp,
         // made again if the user moved TEMP elsewhere and removed it.
-        if (PolicyRootSecurity.Elevated()) return Path.Combine(windows, "Temp");
-        Directory.CreateDirectory(UserTemp);
-        return UserTemp;
+        if (!PolicyRootSecurity.Elevated())
+        {
+            Directory.CreateDirectory(UserTemp);
+            return UserTemp;
+        }
+        var folder = SharedTempFolder;
+        if (!PolicyRootSecurity.SharedFolder(folder))
+            throw new UnauthorizedAccessException("Another account created or can change " + folder + ", so the app did not use it for its helpers' temporary files. Delete that folder, then try again.");
+        return folder;
     }
+
+    public static string SharedTempFolder => Path.Combine(ProgramData(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows))!.TrimEnd('\\')), "RooIndustriesOptimizationSuite", "temp");
+
+    private static string ProgramData(string systemDrive) => ProfileListFolder("ProgramData", systemDrive) ?? Path.Combine(systemDrive + "\\", "ProgramData");
 
     private static string UserDomain()
     {

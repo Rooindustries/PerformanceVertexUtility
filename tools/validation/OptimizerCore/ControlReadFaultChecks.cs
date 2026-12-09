@@ -31,14 +31,13 @@ if($request.action -eq 'read-batch'){
 [Console]::Out.Write((Result $request.address ''))
 """;
 
+    static string helperPath = "";
+
     static Process Launch(object request)
     {
-        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
-        };
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes("& ([ScriptBlock]::Create($env:ROO_INDUSTRIES_FAKE_HELPER))")) }) start.ArgumentList.Add(argument);
-        start.Environment["ROO_INDUSTRIES_FAKE_HELPER"] = Helper;
+        TestFixtures.RequireScript(helperPath);
+        var start = RuntimeEnvironment.PowerShell(helperPath, []);
+        start.RedirectStandardInput = true;
         start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(request, OperationFiles.Json));
         return Process.Start(start) ?? throw new IOException("Could not start the fake control helper.");
     }
@@ -49,9 +48,12 @@ if($request.action -eq 'read-batch'){
     public static void Run(Action<bool, string> check)
     {
         var original = PowerShellControls.Launcher;
+        var folder = TestFixtures.ScriptFolder("roo-industries-fake-helper-");
+        helperPath = Path.Combine(folder.FullName, "helper.ps1");
         PowerShellControls.Launcher = Launch;
         try
         {
+            File.WriteAllText(helperPath, Helper, new UTF8Encoding(true));
             string[] names = ["ok-1", "noisy-1", "ok-2", "inband-1", "stray-1", "ok-3", "stray-lf-1", "ok-4", "noisy-2", "crash-1", "ok-5", "crash-out-1", "ok-6", "truncated-1", "ok-7", "silent-1", "ok-8"];
             var addresses = names.Select(name => new ControlAddress("fixture", name, "value")).ToArray();
             var batched = PowerShellControls.ReadMany(addresses);
@@ -70,6 +72,6 @@ if($request.action -eq 'read-batch'){
             var good = names.Where(name => name.StartsWith("ok-", StringComparison.Ordinal)).All(name => batched[addresses.Single(address => address.Target == name)].Read?.Value.GetString() == name);
             check(good, "Addresses read before and after a failing address keep their own values");
         }
-        finally { PowerShellControls.Launcher = original; }
+        finally { PowerShellControls.Launcher = original; folder.Delete(true); }
     }
 }

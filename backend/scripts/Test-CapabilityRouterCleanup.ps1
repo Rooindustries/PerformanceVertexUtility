@@ -1,6 +1,9 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$helperTemp = Get-RooIndustriesHelperTemp
+if ($helperTemp) { $env:TEMP = $helperTemp; $env:TMP = $helperTemp }
 $previousFixtureRoot = $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT
 $script:FixtureBase = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-capability-router-cleanup-' + [guid]::NewGuid().ToString('N'))
 $env:ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT = $script:FixtureBase

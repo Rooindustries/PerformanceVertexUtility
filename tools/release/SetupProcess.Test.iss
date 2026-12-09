@@ -13,9 +13,6 @@ DisableProgramGroupPage=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=SetupProcessCheck
 
-[Files]
-Source: "..\..\backend\native\ProcessOutput\RooIndustriesProcessStop.cs"; Flags: dontcopy
-
 [Code]
 #include "SetupProcess.iss"
 
@@ -76,6 +73,19 @@ begin
     Result := False;
     exit;
   end;
+  if ExpandConstant('{param:warm}') <> '' then
+  begin
+    Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+    Started := GetTickCount;
+    Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "Set-Content -LiteralPath ''' + PsQuoted(Work) + '\warm.txt'' x; Start-Sleep -Seconds ' + ExpandConstant('{param:warm}') + '"', Work + '\setup-temp', 120000, Code);
+    Note('hold ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
+    Started := GetTickCount;
+    Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "Set-Content -LiteralPath ''' + PsQuoted(Work) + '\quick.txt'' x"', Work + '\setup-temp', 120000, Code);
+    Note('quick ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
+    SaveStringsToFile(Work + '\warm-report.txt', Report, False);
+    Result := False;
+    exit;
+  end;
   FixturePath := ExpandConstant('{param:folderfixture}');
   if FixturePath <> '' then
   begin
@@ -130,7 +140,8 @@ begin
   Note('A ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
 
   Started := GetTickCount;
-  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "$p=Start-Process -FilePath ''' + ExpandConstant('{sys}') + '\PING.EXE'' -ArgumentList ''-n'',''60'',''127.0.0.1'' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\child.txt'' $p.Id; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\started.txt'' x; Start-Sleep -Seconds 60; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\finished.txt'' x"', Work + '\setup-temp', 3000, Code);
+  Ran := RunBounded(Shell, '-NoProfile -NonInteractive -Command "Set-Content -LiteralPath ''' + PsQuoted(Work) + '\started.txt'' ([Environment]::TickCount); $p=Start-Process -FilePath ''' + ExpandConstant('{sys}') + '\PING.EXE'' -ArgumentList ''-n'',''60'',''127.0.0.1'' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\child.txt'' $p.Id; Start-Sleep -Seconds 60; Set-Content -LiteralPath ''' + PsQuoted(Work) + '\finished.txt'' x"', Work + '\setup-temp', 3000, Code);
+  Note('B start=' + IntToStr(Started));
   Note('B ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' ms=' + IntToStr(GetTickCount - Started));
   Sleep(2000);
   Note('B finished=' + IntToStr(Ord(FileExists(Work + '\finished.txt'))));

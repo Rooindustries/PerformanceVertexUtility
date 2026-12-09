@@ -19,13 +19,17 @@ trap {
  break
 }
 function Run-Helper([string]$body,[int]$timeout=15000){
- $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
- $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
- $start.Arguments='-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$body=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:ROO_INDUSTRIES_OUTPUT_TEST)); & ([ScriptBlock]::Create($body))'))
- $start.EnvironmentVariables['ROO_INDUSTRIES_OUTPUT_TEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($providers+[Environment]::NewLine+$body))
- $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
- $process=[RooIndustriesJobChild]::Start($start)
- try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw ($process.Error+$process.Output)};return $process.Output}finally{$process.Dispose()}
+ $file=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-output-'+[guid]::NewGuid().ToString('N')+'.ps1')
+ try{
+  [IO.File]::WriteAllText($file,$providers+[Environment]::NewLine+$body,[Text.UTF8Encoding]::new($true))
+  Assert-RooIndustriesValidationScript $file
+  $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'))
+  $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+  $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& '''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($file)+'''"'
+  $start.EnvironmentVariables['ROO_INDUSTRIES_CONTROL_REQUEST']=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($request|ConvertTo-Json -Depth 10 -Compress)))
+  $process=[RooIndustriesJobChild]::Start($start)
+  try{$process.Finish($timeout,'Helper fixture');if($process.ExitCode -ne 0){throw ($process.Error+$process.Output)};return $process.Output}finally{$process.Dispose()}
+ }finally{[IO.File]::Delete($file)}
 }
 $fixed=Run-Helper $source
 $parsed=$fixed|ConvertFrom-Json
@@ -54,7 +58,7 @@ if($stray.Count -lt 1){throw ('The fixture output line did not reach standard ou
 if(@($stray | Where-Object { [array]::IndexOf($lines,$_) -lt $firstIndex -or [array]::IndexOf($lines,$_) -gt $secondIndex }).Count){throw ('Output from one batch read leaked next to another address: '+($lines -join ' | '))}
 Write-Host ('PASS batched reads keep request order and keep each read''s stray output before its own result ('+$stray.Count+' stray lines before the second result)')
 function Modules([string]$path){'Import-Module Microsoft.PowerShell.Utility,CimCmdlets; $global:PSModuleAutoLoadingPreference=''None''; $env:PSModulePath='''+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($path)+''''}
-$hidden=Modules (Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-no-modules-'+[guid]::NewGuid().ToString('N')))
+$hidden=Modules (Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-no-modules-'+[guid]::NewGuid().ToString('N')))
 $guarded=[ordered]@{
  'Windows Firewall'=[ordered]@{kind='firewall-profile';target='Public';property='enabled'}
  'Exploit protection'=[ordered]@{kind='mitigations';target='system';property='policy'}
@@ -89,7 +93,7 @@ $stopped='Microsoft Defender Antivirus is not available with its service stopped
 $service=Get-Service -Name WinDefend -ErrorAction SilentlyContinue
 $real=if($null -eq $service){$notInstalled}elseif($service.Status -eq 'Stopped'){$stopped}else{[string][int](Get-MpPreference).SubmitSamplesConsent}
 function DefenderRead([int]$timeout=60000){$read=(Run-Helper $source $timeout)|ConvertFrom-Json;if($null -ne $read.error){[string]$read.error}else{[string]$read.value}}
-$fixture=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-broken-module-'+[guid]::NewGuid().ToString('N')))).FullName
+$fixture=[IO.Directory]::CreateDirectory((Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-broken-module-'+[guid]::NewGuid().ToString('N')))).FullName
 $state=Join-Path $fixture 'defender.json'
 try{
  $module=[IO.Directory]::CreateDirectory((Join-Path $fixture 'BrokenDefender')).FullName
@@ -98,6 +102,7 @@ try{
  $broken=Modules $fixture
  $request=@{action='read';address=$defender}
  $providers=$hidden;$withoutCommands=DefenderRead
+ Assert-RooIndustriesValidationScript (Join-Path $module 'BrokenDefender.psm1')
  $providers=$broken;$withBrokenModule=DefenderRead
  if($withoutCommands -cne $real -or $withBrokenModule -cne $real){throw ('The Defender row must read this PC''s real state ('+$real+') through Windows'' Defender provider when Defender''s PowerShell commands are missing or fail to load: '+$withoutCommands+' | '+$withBrokenModule)}
  Write-Host ('PASS the Defender row reads this PC''s real state ('+$real+') through Windows'' Defender provider when Defender''s PowerShell commands are missing and when their module fails to load')

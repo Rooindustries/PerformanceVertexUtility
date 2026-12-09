@@ -34,7 +34,7 @@ function Shot($Window,[string]$Path){
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail'
+$app=$null;$status='fail';$failure=$null
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
@@ -72,19 +72,9 @@ try{
   if($evidence.checkBoxes.Count){throw ('Undo changes shows a confirmation checkbox: '+($evidence.checkBoxes -join ' | '))}
  }
  $status='pass'
-}catch{
- $evidence.error=$_.Exception.Message
- throw
-}finally{
- try{
-  if($app){Stop-HarnessProcess $app}
- }catch{
-  $status='fail';$evidence.cleanupError=$_.Exception.Message
-  throw
- }finally{
-  $evidence.status=$status
-  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
-  Write-Output ('ROO_INDUSTRIES_UNDO_CAPTURE '+$status+' '+$directory)
- }
-}
-if($status -ne 'pass'){exit 1}
+}catch{$failure=$_;$evidence.error=$_.Exception.Message}
+try{
+ Invoke-HarnessFinish $failure @(
+  {try{if($app){Stop-HarnessProcess $app}}catch{$evidence.cleanupError=$_.Exception.Message;throw}},
+  {param($f) $script:status=$(if($f){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_UNDO_CAPTURE '+$status+' '+$directory)}

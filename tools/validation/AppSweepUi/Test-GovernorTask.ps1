@@ -68,6 +68,7 @@ function Remove-Task([string]$Name) {
     if (Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $Name -Confirm:$false }
 }
 
+$failure = $null
 try {
     Read-Task $currentName False False False
     Register-As $currentName $currentDescription
@@ -121,11 +122,12 @@ try {
     Read-Task $currentName False False False
     Remove-Task $strayName
     Read-Task $currentName False False False
-    'Governor task checks passed for ' + $currentName
 }
-finally {
-    Remove-Task $currentName
-    Remove-Task $legacyName
-    Remove-Task $strayName
-    if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
+catch { $failure = $_ }
+$late = @()
+foreach ($cleanup in { Remove-Task $currentName }, { Remove-Task $legacyName }, { Remove-Task $strayName }, { if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force } }) {
+    try { & $cleanup } catch { if ($failure) { $late += $_.Exception.Message } else { $failure = $_ } }
 }
+if ($late) { throw ($failure.Exception.Message + ' Later errors: ' + ($late -join '; ')) }
+if ($failure) { throw $failure }
+'Governor task checks passed for ' + $currentName

@@ -17,6 +17,7 @@ public sealed partial class BulkRemovalPanel : UserControl
     {
         InitializeComponent();
         _watch = new(work => DispatcherQueue.TryEnqueue(async () => await work()), CatchUpAsync);
+        ViewModel.RefreshThrough = _watch.RefreshAsync;
         ViewModel.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(ViewModel.Busy)) { if (ViewModel.Busy) _watch.OperationStarted(); else _watch.OperationEnded(); } };
         Unloaded += (_, _) => _watch.Stop();
         Loaded += async (_, _) =>

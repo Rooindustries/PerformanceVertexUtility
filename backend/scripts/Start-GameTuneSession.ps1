@@ -11,8 +11,9 @@ param(
     [string]$ControllerStartTimeUtc = '',
     [switch]$ConfirmApply
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
 
 function Write-SessionState {

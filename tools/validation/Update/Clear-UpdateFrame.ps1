@@ -1,6 +1,12 @@
 param([Parameter(Mandatory)][string]$Frame,[string]$ExpectedMachine=$env:ROO_TEST_COMPUTER)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Harness.Common.ps1')
+function Restore-FrameFile([string]$Folder,[string]$Created,[string]$Path,[byte[]]$Bytes){
+ if([IO.Directory]::Exists((Get-HarnessLongPath $Folder)) -and (Get-HarnessFolderIdentity $Folder).creationTimeFileTimeUtc -ceq $Created -and -not(Test-HarnessPath $Path)){
+  $stream=[IO.FileStream]::new((Get-HarnessLongPath $Path),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try{$stream.Write($Bytes,0,$Bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+ }
+}
 if(-not$ExpectedMachine -or $env:COMPUTERNAME -cne $ExpectedMachine){throw 'ExpectedMachine is required and must match.'}
 $root=(Get-HarnessPlainPath $Frame).TrimEnd('\')
 if($root -cnotmatch '^C:\\RooBuild\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$'){throw 'Update frame scope differs'}
@@ -19,8 +25,11 @@ if(@($entries|Where-Object {$_.lifetime -eq 'retained' -or $_.kind -eq 'rehearsa
 $rootEntry=@($entries|Where-Object {$_.kind -eq 'folder' -and $_.identity.path -ieq $root})
 if($rootEntry.Count -ne 1){throw 'Frame root has no unique creation identity; retained.'}
 $source=Join-Path $root 'source'
+$sourceEntry=@($entries|Where-Object {$_.kind -eq 'folder' -and $_.identity.path -ieq $source})
+$sourceRetry=@($entries|Where-Object {$_.state -eq 'error' -and $_.identity.path -and ($_.identity.path -ieq $source -or $_.identity.path.StartsWith($source+'\',[StringComparison]::OrdinalIgnoreCase))}).Count
 foreach($expected in $receipt.files.PSObject.Properties){
  $path=Join-Path $source $expected.Name
+ if($sourceRetry -and -not[IO.File]::Exists((Get-HarnessLongPath $path))){continue}
  if(-not[IO.File]::Exists((Get-HarnessLongPath $path)) -or (Get-HarnessFileSha256 $path) -ine $expected.Value){throw ('Source file changed; retained: '+$expected.Name)}
 }
 foreach($item in @(Get-HarnessTree $root)){
@@ -40,12 +49,13 @@ foreach($item in @(Get-HarnessTree $root)){
  if(-not$manifestFile -and -not$tracked -and -not$container -and -not$journalFile){throw ('Unrecorded frame file retained: '+$path)}
 }
 [array]::Reverse($entries)
-$lease=@($entries|Where-Object purpose -EQ 'host-lease')
-foreach($entry in $entries){
- if($entry.purpose -eq 'host-lease' -or $entry.id -ceq $rootEntry[0].id -or $entry.lifetime -eq 'retained'){continue}
- Remove-HarnessEntry $entry
-}
+$manifestPath=Join-Path $source 'source-verification.json';$manifestBytes=[IO.File]::ReadAllBytes((Get-HarnessLongPath $manifestPath))
+$lease=@($entries|Where-Object {$_.purpose -eq 'host-lease' -or $_.identity.path -ieq 'C:\RooBuild\host-lease.json'})
+$held=@($entries|Where-Object {$_.id -cne $rootEntry[0].id -and $_.id -cnotin $lease.id -and ($_.purpose -eq 'source-frame' -or ($_.identity.path -and ($_.identity.path -ieq $source -or $_.identity.path.StartsWith($source+'\',[StringComparison]::OrdinalIgnoreCase))))})
+$queue=[Collections.Generic.Queue[object]]::new(@($entries|Where-Object {$_.id -cne $rootEntry[0].id -and $_.id -cnotin $lease.id -and $_.id -cnotin $held.id -and $_.lifetime -ne 'retained'}))
+Invoke-HarnessFinish $null @($queue|ForEach-Object {{Remove-HarnessEntry $queue.Dequeue()}})
 foreach($entry in $lease){Remove-HarnessEntry $entry}
+try{foreach($entry in $held){Remove-HarnessEntry $entry}}catch{Invoke-HarnessFinish $_ @({Restore-FrameFile $source $sourceEntry[0].identity.creationTimeFileTimeUtc $manifestPath $manifestBytes})}
 $actual=Get-HarnessFolderIdentity $root
 if($actual.creationTimeFileTimeUtc -cne $rootEntry[0].identity.creationTimeFileTimeUtc){throw 'Frame identity changed; retained.'}
 $saved=[IO.File]::ReadAllBytes((Get-HarnessLongPath (Get-HarnessLedgerGeneration)))
@@ -59,12 +69,6 @@ if(Test-HarnessPath ($script:Harness.LedgerPath+'.previous')){Read-HarnessLedger
 [IO.File]::Delete((Get-HarnessLongPath $script:Harness.LedgerPath))
 return @{saved=$saved;final=$final;rootCreated=$rootEntry[0].identity.creationTimeFileTimeUtc}
 } -NoWrite
-$saved=$teardown.saved;$final=$teardown.final
-try{[IO.Directory]::Delete((Get-HarnessLongPath $root),$false)}catch{
- if([IO.Directory]::Exists((Get-HarnessLongPath $root)) -and (Get-HarnessFolderIdentity $root).creationTimeFileTimeUtc -ceq $teardown.rootCreated -and -not(Test-HarnessPath $script:Harness.LedgerPath)){
-  $stream=[IO.FileStream]::new((Get-HarnessLongPath $script:Harness.LedgerPath),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-  try{$stream.Write($saved,0,$saved.Length);$stream.Flush($true)}finally{$stream.Dispose()}
- }
- throw
-}
+$saved=$teardown.saved;$final=$teardown.final;$script:Harness.ReadOnly=$true
+try{[IO.Directory]::Delete((Get-HarnessLongPath $root),$false)}catch{Invoke-HarnessFinish $_ @({Restore-FrameFile $root $teardown.rootCreated $script:Harness.LedgerPath $saved})}
 $final|ConvertTo-Json -Depth 60 -Compress

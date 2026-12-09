@@ -62,6 +62,27 @@ def run_transport(host: str, program: str, arguments, timeout: float = COMMAND_T
         raise
 
 
+def finish(failure: BaseException | None, steps):
+    dead = isinstance(failure, (HostUnreachable, RemoteTimeout))
+    for step, remote in steps:
+        if remote and dead:
+            continue
+        try:
+            step(failure)
+        except BaseException as error:
+            dead = dead or isinstance(error, (HostUnreachable, RemoteTimeout))
+            if failure is None:
+                failure = error
+            else:
+                failure.add_note('Later error: ' + type(error).__name__ + ': ' + str(error))
+    if failure is not None:
+        raise failure
+
+
+def kept_frame(root: str):
+    return RuntimeError(f'The evidence was not copied, so the Windows frame {root} was kept with it. Copy the evidence, then remove the frame with Clear-UpdateFrame.ps1.')
+
+
 def ps_literal(value: str) -> str:
     return "'" + re.sub("['\u2018-\u201b]", r'\g<0>\g<0>', value) + "'"
 
@@ -255,8 +276,8 @@ def upload_frame(host: str, machine: str, directory: str, include_frontend: bool
            parent: str | None = None):
     if not re.fullmatch(r'roo-industries-[a-z0-9-]{1,70}', directory):
         raise ValueError('Use a roo-industries- prefixed source frame name.')
-    if not parent:
-        raise ValueError('Specify an existing verified admin-protected staging parent.')
+    if not parent or parent.rstrip('\\/') != r'C:\RooBuild':
+        raise ValueError(r'Harness frames are staged directly under C:\RooBuild.')
     contents = snapshot_files(include_frontend)
     root = Path(__file__).resolve().parents[2]
     identity = inspect(host, machine)
@@ -379,30 +400,30 @@ def interactive_frame(host: str, machine: str, receipt: dict, script: str, argum
         f"$run={ps_literal(run)};$deadline=[DateTime]::UtcNow.AddSeconds(15)",
         "while(-not(Test-OwnedDescendant $PID)){if([DateTime]::UtcNow -gt $deadline){throw 'Wrapper is not a descendant of the owned scheduled action'};Start-Sleep -Milliseconds 50}",
         "$self=Get-HarnessProcess $PID;Invoke-HarnessLedger {param($ledger) $entry=@($ledger.entries|Where-Object id -CEQ $self.LedgerId)[0];$entry.lifetime='runner';$entry.purpose='interactive-wrapper'}|Out-Null",
-        "$p=$null;$r=$null;$exit=1;$status='failed'",
+        "$p=$null;$r=$null;$exit=1;$status='failed';$failure=$null",
         "try{",
         f"$p=Start-Process -FilePath (Get-HarnessToolPath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe')) -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {child_encoded}' -WindowStyle Hidden -RedirectStandardOutput (Get-HarnessToolPath (Join-Path $run 'child.log')) -RedirectStandardError (Get-HarnessToolPath (Join-Path $run 'child-error.log')) -PassThru",
         "$r=Register-HarnessStartedProcess $p 'interactive-child' 'runner'",
         f"if(-not$p.WaitForExit({int(minutes * 60000)})){{Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0]);throw 'Child timeout'}}",
         "$p.Refresh();$exit=$p.ExitCode;if($exit -eq 0){$status='completed'}",
-        "}catch{Write-HarnessResult $run 'wrapper-error.json' @{error=$_.Exception.ToString()}|Out-Null}finally{",
-        "if($r -and -not$p.HasExited){Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0])}",
-        "$final=if($exit -eq 0){'pass'}else{'fail'};try{$final=Complete-HarnessInvocation $final -Cleanup;if($final -ne 'pass'){$status='failed';$exit=1}}catch{$status='failed';$exit=1;Write-HarnessResult $run 'cleanup-error.json' @{error=$_.Exception.Message}|Out-Null}",
-        f"Write-HarnessResult $run 'done.json' @{{nonce='{nonce}';status=$status;childExit=$exit;childIdentity=$(if($r){{$r.Identity}}else{{$null}})}}|Out-Null",
-        "}", "exit $exit",
+        "}catch{$failure=$_}",
+        "Invoke-HarnessFinish $failure @({if($r -and -not$p.HasExited){Remove-HarnessEntry (@(Get-HarnessEntries|Where-Object id -CEQ $r.LedgerId)[0])}},{param($f) if($f){Write-HarnessResult $run 'wrapper-error.json' @{error=$f.Exception.ToString()}|Out-Null}},{param($f) Complete-HarnessInvocation $(if($f -or $exit -ne 0){'fail'}else{'pass'}) -Cleanup|Out-Null},",
+        f"{{param($f) if($f){{$script:status='failed';$script:exit=1}};Write-HarnessResult $run 'done.json' @{{nonce='{nonce}';status=$script:status;childExit=$script:exit;childIdentity=$(if($r){{$r.Identity}}else{{$null}})}}|Out-Null}})",
+        "exit $exit",
     ])
     wrapper_path = run + '\\wrapper-' + nonce + '.ps1'
     args = '--headless "SYSTEM_POWERSHELL" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + wrapper_path + '"'
     setup = REMOTE_GUARDS + f"\n$m=Assert-FrameSourceSnapshot {ps_literal(receipt['stagingPath'])} {ps_literal(receipt['manifestSha256'])};if($m.frameId -cne {ps_literal(receipt['frameId'])} -or $m.sid -cne {ps_literal(receipt['sid'])}){{throw 'Source run receipt scope differs'}};. {common};{scope};New-HarnessDirectory {ps_literal(run)} 'interactive-output'|Out-Null;"
     setup += f"New-HarnessText (Get-HarnessToolPath {ps_literal(wrapper_path)}) {ps_literal(wrapper)} 'interactive-wrapper-script' 'runner'|Out-Null;\n"
-    setup += f"$name={ps_literal(task_name)};$run={ps_literal(run)};$taskReceipt=$null;$completed=$null;$action=$null\n"
+    setup += f"$name={ps_literal(task_name)};$run={ps_literal(run)};$taskReceipt=$null;$completed=$null;$action=$null;$failure=$null\n"
     setup += "$user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$system=[Environment]::SystemDirectory\n"
     setup += f"$arguments={ps_literal(args)}.Replace('SYSTEM_POWERSHELL',(Join-Path $system 'WindowsPowerShell\\v1.0\\powershell.exe'))\n"
     setup += "try{\n"
     setup += f"$taskReceipt=Register-OwnedProbeTask $name (Join-Path $system 'conhost.exe') $arguments $run $(if({logon_type} -eq 5){{'S-1-5-18'}}else{{$user}}) {max(1,int(minutes)+2)} {logon_type};$taskEntry=Add-HarnessEntry 'task' $taskReceipt 'interactive-task' 'runner';Write-HarnessResult $run 'task.json' $taskReceipt|Out-Null;Assert-OwnedTaskUnchanged $taskReceipt\n"
     setup += "$trigger=[DateTime]::UtcNow;$running=(Get-OwnedTaskFolder '\\').GetTask($name).Run($null);$deadline=[DateTime]::UtcNow.AddSeconds(15);do{$matches=@(Get-CimInstance Win32_Process -Filter \"Name='conhost.exe'\"|Where-Object {$_.CreationDate.ToUniversalTime() -ge $trigger -and $_.CommandLine -and $_.CommandLine.IndexOf($arguments,[StringComparison]::Ordinal) -ge 0});if($matches.Count -gt 1){throw 'Scheduled action identity is ambiguous'};if($matches.Count -eq 1){$actionId=[int]$matches[0].ProcessId;break};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $deadline);if(-not$actionId){throw 'Exact scheduled action PID unavailable'};Assert-OwnedTaskUnchanged $taskReceipt;$action=Register-HarnessStartedProcess (Get-Process -Id $actionId) 'interactive-action' 'runner'\n"
     setup += f"$deadline=[DateTime]::UtcNow.AddMinutes({minutes+1});while([DateTime]::UtcNow -lt $deadline){{try{{$completed=Read-HarnessLatestResult 'done.json' -Nonce '{nonce}'}}catch{{$completed=$null}};if($completed){{break}};Start-Sleep -Milliseconds 250}}\n"
-    setup += "}finally{if($taskReceipt){Assert-OwnedTaskUnchanged $taskReceipt;$items=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'runner' -and $_.state -eq 'active'});[array]::Reverse($items);foreach($item in $items){Remove-HarnessEntry $item}}}\n"
+    setup += "}catch{$failure=$_}\n"
+    setup += "Invoke-HarnessFinish $failure @({if($taskReceipt){Assert-OwnedTaskUnchanged $taskReceipt;$items=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'runner' -and $_.state -eq 'active'});[array]::Reverse($items);$first=$null;foreach($item in $items){try{Remove-HarnessEntry $item}catch{if(-not$first){$first=$_}}};if($first){throw $first}}})\n"
     setup += "foreach($f in 'child.log','child-error.log'){$p=Join-Path $run $f;if(Test-HarnessPath $p){[IO.File]::ReadAllLines((Get-HarnessLongPath $p),[Text.Encoding]::UTF8)}}\n"
     setup += f"$errors=@(Get-HarnessEntries|Where-Object {{$_.nonce -ceq '{nonce}' -and $_.state -eq 'error'}});$ok=$completed -and $completed.nonce -ceq '{nonce}' -and $completed.status -ceq 'completed' -and $completed.childExit -eq 0 -and -not$errors.Count;@{{run=$run;nonce='{nonce}';frameId={ps_literal(receipt['frameId'])};task=$name;completion=$completed;passed=[bool]$ok}}|ConvertTo-Json -Depth 15 -Compress\nif(-not$ok){{exit 1}}"
     return invoke(host, machine, setup, timeout=(minutes + 2) * 60)
@@ -472,7 +493,6 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
     functions = harness_tree_helpers()
     helpers += functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
     native = functions[:functions.index('function Get-HarnessLongPath(')] + '. ' + ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1') + ';'
-    child = f"{native}{helpers}$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$run={ps_literal(run)};$global:RooIndustriesVerificationInvocationContext=[pscustomobject]@{{protocol='roo-industries-verification-invocation/v1';run=$run;taskName={ps_literal(task_name)};task=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'task.json')))|ConvertFrom-Json);wrapper=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')))|ConvertFrom-Json)}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
     child_path = run + '\\child.ps1'
     wrapper = "\n".join([
         "$ErrorActionPreference='Stop'",
@@ -495,6 +515,8 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
         "exit $exit",
     ])
     wrapper_path = run + '\\wrapper.ps1'
+    wrapper_sha256 = hashlib.sha256(wrapper.encode('utf-8-sig')).hexdigest().upper()
+    child = f"{native}{helpers}$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$run={ps_literal(run)};$global:RooIndustriesVerificationInvocationContext=[pscustomobject]@{{protocol='roo-industries-verification-invocation/v1';run=$run;taskName={ps_literal(task_name)};task=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'task.json')))|ConvertFrom-Json);wrapper=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')))|ConvertFrom-Json);wrapperSha256='{wrapper_sha256}'}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
     args = '--headless "SYSTEM_POWERSHELL" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + wrapper_path + '"'
     setup = REMOTE_GUARDS + f"\n$m=Assert-SourceSnapshot {ps_literal(receipt['stagingPath'])} {ps_literal(receipt['manifestSha256'])};if($m.frameId -cne {ps_literal(receipt['frameId'])} -or $m.sid -cne {ps_literal(receipt['sid'])}){{throw 'Source run receipt scope differs'}};New-ProtectedFrame {ps_literal(run)};"
     for path, text in ((wrapper_path, wrapper), (child_path, child)):
@@ -530,7 +552,7 @@ def main():
     run.add_argument('--timeout', type=float, default=COMMAND_TIMEOUT)
     frame_stage = commands.add_parser('upload-frame')
     frame_stage.add_argument('--directory', default='roo-industries-backend-validation')
-    frame_stage.add_argument('--parent', required=True)
+    frame_stage.add_argument('--parent', required=True, choices=[r'C:\RooBuild'], help=r'Staging parent; frames are staged only under C:\RooBuild')
     frame_stage.add_argument('--include-frontend', action='store_true')
     frame_task = commands.add_parser('interactive-frame')
     frame_task.add_argument('--receipt', type=Path, required=True)

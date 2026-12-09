@@ -448,8 +448,8 @@ function Test-ScenarioLauncherOwnEnvironment {
         @{label='empty';USERPROFILE='';LOCALAPPDATA=''},
         @{label='absent';USERPROFILE=$null;LOCALAPPDATA=$null}
     )
-    $windows=[Environment]::GetFolderPath('Windows');$system=[Environment]::GetFolderPath('System')
-    $expected=[ordered]@{windir=$windows;SystemRoot=$windows;ComSpec=(Join-Path $system 'cmd.exe');PATH=($system+';'+$windows+';'+(Join-Path $system 'Wbem')+';'+(Join-Path $system 'WindowsPowerShell\v1.0'));PATHEXT='.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC';USERPROFILE=$profile;LOCALAPPDATA=$local;APPDATA=(Join-Path $profile 'AppData\Roaming');TEMP=(Join-Path $windows 'Temp');TMP=(Join-Path $windows 'Temp')}
+    $windows=[Environment]::GetFolderPath('Windows');$system=[Environment]::GetFolderPath('System');$helperTemp=Get-RooIndustriesHelperTemp
+    $expected=[ordered]@{windir=$windows;SystemRoot=$windows;ComSpec=(Join-Path $system 'cmd.exe');PATH=($system+';'+$windows+';'+(Join-Path $system 'Wbem')+';'+(Join-Path $system 'WindowsPowerShell\v1.0'));PATHEXT='.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC';USERPROFILE=$profile;LOCALAPPDATA=$local;APPDATA=(Join-Path $profile 'AppData\Roaming');TEMP=$helperTemp;TMP=$helperTemp}
     foreach($poison in $cases){
         if($poison.label -ne 'empty'){
             if($poison.label -eq 'bad-nonempty'){[IO.Directory]::CreateDirectory($poison.USERPROFILE)|Out-Null}
@@ -479,7 +479,7 @@ function Test-ScenarioLauncherOwnEnvironment {
         Note ('wrong-own-values-'+$poison.label) $wrong
         Assert ($wrong.Count -eq 0) ('The real control helper rebuilds every Windows, user folder and temp value for '+$poison.label+' input')
         Assert (@($values.PSObject.Properties|Where-Object {($_.Name.StartsWith('DOTNET_',[StringComparison]::OrdinalIgnoreCase) -or $_.Name.StartsWith('COMPlus_',[StringComparison]::OrdinalIgnoreCase)) -and -not (Test-SameText $_.Name 'DOTNET_ROOT') -and -not (Test-Listed $script:RooIndustriesPinnedVariables $_.Name)}).Count -eq 0) 'Only the existing development runtime path and disabled diagnostics pins remain among .NET-prefixed names'
-        Assert ($result.exitCode -eq 0 -and (Test-SamePath $values.USERPROFILE $profile) -and (Test-SamePath $values.LOCALAPPDATA $local) -and ($result.output|ConvertFrom-Json).address.kind -eq 'filesystem' -and (Test-SamePath $values.TEMP (Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp'))) ('The product launcher rebuilds folders before PowerShell starts for '+$poison.label+' input')
+        Assert ($result.exitCode -eq 0 -and (Test-SamePath $values.USERPROFILE $profile) -and (Test-SamePath $values.LOCALAPPDATA $local) -and ($result.output|ConvertFrom-Json).address.kind -eq 'filesystem' -and (Test-SamePath $values.TEMP $helperTemp)) ('The product launcher rebuilds folders before PowerShell starts for '+$poison.label+' input')
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $marker 'product-missing-profile'))) 'The real product launch never creates the missing planted profile'
 }
@@ -520,14 +520,15 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     $system=[Environment]::GetFolderPath('System')
     $profile=[Environment]::GetFolderPath('UserProfile')
     $expected=[ordered]@{windir=$windows;SystemRoot=$windows;ComSpec=(Join-Path $system 'cmd.exe');PATH=($system+';'+$windows+';'+(Join-Path $system 'Wbem')+';'+(Join-Path $system 'WindowsPowerShell\v1.0'));PATHEXT='.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC';USERPROFILE=$profile;LOCALAPPDATA=(Get-RooIndustriesLocalAppData);APPDATA=(Get-RooIndustriesRoamingAppData)}
-    $dataTemp=Join-Path (Get-RooIndustriesLocalDataRoot) 'temp'
+    $helperTemp=Get-RooIndustriesHelperTemp
     function Assert-OwnEnvironment([string]$Who,$Process){
         $values=@{};foreach($entry in @([RooIndustriesGovernorEnvOracle]::Entries($Process.Handle))){$split=$entry.IndexOf('=',1);$values[$entry.Substring(0,$split)]=$entry.Substring($split+1)}
         $wrong=@($expected.Keys|Where-Object {-not $values.ContainsKey($_) -or -not (Test-SameText $values[$_] $expected[$_])})
         Note ($Who+'WrongOwnValues') $wrong
+        Note ($Who+'Temp') @{TEMP=$values['TEMP'];TMP=$values['TMP']}
         Assert ($wrong.Count -eq 0) ('The '+$Who+' process reports the Windows API values for '+(($expected.Keys) -join ', ')+', not the values the user set')
-        $tempOk=@('TEMP','TMP')|Where-Object {$values.ContainsKey($_) -and ((Test-SamePath $values[$_] (Join-Path $windows 'Temp')) -or (Test-SamePath $values[$_] $dataTemp))}
-        Assert (@($tempOk).Count -eq 2) ('The '+$Who+' process uses the Windows temp folder or the protected data folder temp, not the TEMP and TMP the user set')
+        $tempOk=@('TEMP','TMP')|Where-Object {$values.ContainsKey($_) -and (Test-SamePath $values[$_] $helperTemp)}
+        Assert (@($tempOk).Count -eq 2) ('The '+$Who+' process uses the shared helper temp folder, not the TEMP and TMP the user set')
         $markers=@($values.Keys|Where-Object {Test-HasText $values[$_] $marker})
         Assert ($markers.Count -eq 0) ('No marker value is left anywhere in the '+$Who+' process environment')
         Assert (@($values.Keys|Where-Object {Test-ClearedName $_ }).Count -eq 0) ('The '+$Who+' process has no .NET-prefixed variable')

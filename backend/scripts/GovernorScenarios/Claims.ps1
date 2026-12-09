@@ -107,8 +107,10 @@ $actual=Get-RooIndustriesLocalDataRoot
 if(-not [string]::Equals([IO.Path]::GetFullPath($actual).TrimEnd('\'),[IO.Path]::GetFullPath($fixtureRoot).TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){throw ('Claims isolation refused: expected '+$fixtureRoot+', resolver returned '+$actual)}
 '@}else{''}
     $text+="try {`r`n"+$setup+"`r`n"+$Body+"`r`n} catch { `$failure=`$_;if(`$machineDrive){Remove-PSDrive HKLM -Force;New-PSDrive -Name HKLM -PSProvider Registry -Root `$machineDrive -Scope Global|Out-Null;`$machineDrive=`$null};if(`$overlay){`$overlay.Dispose();`$overlay=`$null};[IO.File]::WriteAllText(`$resultPath,(@{error=`$failure.Exception.Message+' '+`$failure.ScriptStackTrace}|ConvertTo-Json -Compress)) } finally {if(`$machineDrive){Remove-PSDrive HKLM -Force;New-PSDrive -Name HKLM -PSProvider Registry -Root `$machineDrive -Scope Global|Out-Null};if(`$overlay){`$overlay.Dispose()}}`r`n"
-    $file=Join-Path $script:scenarioRoot ('child-'+$id+'.ps1')
+    $file=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-claims-child-'+[Guid]::NewGuid().ToString('N')+'.ps1')
+    $script:cleanups.Add({[IO.File]::Delete($file)}.GetNewClosure())
     [IO.File]::WriteAllText($file,$text,[Text.UTF8Encoding]::new($true))
+    Assert-RooIndustriesValidationScript $file
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$file+'"'))
     $job=[RooIndustriesJobChild]::Start($info)
     $script:probes.Add($job)
