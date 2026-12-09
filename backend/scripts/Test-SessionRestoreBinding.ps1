@@ -308,8 +308,10 @@ try {
             if ($at -eq 0) { $reads = $global:RooIndustriesSwap.Seen }
             $paired = [string]$json.errors[0].message -clike '*belongs to another session*'
             $untouched = $at -gt 0 -and (Get-Bytes $kept.SessionPath) -ceq $decoyBytes
-            $own = [string](Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json).sessionId -ceq 'order-session' -and ($at -eq 0 -or $global:RooIndustriesSwap.InWrite)
-            $orders += [pscustomobject]@{ At = $at; Refused = (Test-Mismatch $json) -and -not $paired -and $untouched; Kept = (Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath) -and ($own -or $untouched); Decoy = $paired -or (Test-SamePath ([string]$json.backupManifestPath) $decoyBackup) -or -not ($own -or $untouched) }
+            $saved = Get-Content -LiteralPath $kept.SessionPath -Raw | ConvertFrom-Json
+            $own = [string]$saved.sessionId -ceq 'order-session' -and ($at -eq 0 -or $global:RooIndustriesSwap.InWrite)
+            $restored = $at -gt 0 -or -not $route[4] -or ([string]$json.result.status -ceq 'rolledBack' -and $json.dryRun -eq $false -and $saved.restorable -eq $false)
+            $orders += [pscustomobject]@{ At = $at; Refused = (Test-Mismatch $json) -and -not $paired -and $untouched; Kept = (Test-SamePath ([string]$json.backupManifestPath) $kept.BackupPath) -and ($own -or $untouched) -and $restored; Decoy = $paired -or (Test-SamePath ([string]$json.backupManifestPath) $decoyBackup) -or -not ($own -or $untouched) }
         }
         $checked = $reads -gt 0 -and $orders[0].Kept -and @($orders | Where-Object { -not ($_.Refused -or $_.Kept) }).Count -eq 0
         $decoyOrders = @($orders | Where-Object { $_.Decoy } | ForEach-Object { $_.At })
@@ -352,8 +354,8 @@ try {
     $null = Invoke-InProcess 'Get-GameTuneSessionStatus.ps1' @{ StateRoot = (Join-Path $tempRoot 'recover-stop-fails'); RecoverInterrupted = $true }
     $saved = Get-Content -LiteralPath $stopFails.SessionPath -Raw | ConvertFrom-Json
     $loggedRestored = @($saved.logs | Where-Object { [string]$_.message -clike 'Restored the interrupted game session*' }).Count -gt 0
-    $attention = @($saved.errors | Where-Object { [string]$_.code -ceq 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION' }).Count -eq 1
-    Add-RouteCheck 'Game Tune recovery whose restore fails keeps the session marked as needing attention and never logs it as restored' ($attention -and [string]$saved.sessionStatus -ceq 'failed' -and (Get-Bytes $stopFails.BackupPath) -ceq $stopFailsBackup) $loggedRestored "logged the failed restore as restored; status=$($saved.sessionStatus) attention=$attention"
+    $attention = @($saved.errors | Where-Object { [string]$_.code -ceq 'GAME_TUNE_RECOVERY_NEEDS_ATTENTION' -and [string]$_.message -clike 'The interrupted session could not be fully restored*' }).Count -eq 1
+    Add-RouteCheck 'Game Tune recovery whose restore fails keeps the session restorable and marked as needing attention and never logs it as restored' ($attention -and [string]$saved.sessionStatus -ceq 'failed' -and $saved.restorable -eq $true -and (Get-Bytes $stopFails.BackupPath) -ceq $stopFailsBackup) $loggedRestored "logged the failed restore as restored; status=$($saved.sessionStatus) attention=$attention"
     foreach ($start in @(@('Start-GameTuneSession.ps1', 'game-session', 'game-tune-sessions', 'game-tune-', 'The Game Tune session id'), @('Start-ProcessGovernorSession.ps1', 'probalance-governor', 'process-governor-sessions', 'process-governor-', 'The governor session id'), @('Start-ProcessPolicySession.ps1', 'persistent-policy', 'process-policy-sessions', 'process-policy-', 'The process policy session id'))) {
         $startState = Join-Path $tempRoot ('start-' + $start[1])
         $joinParent = [IO.Path]::GetFullPath((Join-Path $startState $start[2])) + '\'
@@ -442,7 +444,7 @@ try {
     $longBackups = Join-Path $tempRoot 'apply-state\process-profile-backups'
     $longMade = [IO.Directory]::Exists($longBackups) -and @([IO.Directory]::GetFileSystemEntries($longBackups)).Count -gt 0
     Add-RouteCheck 'profile apply refuses a profile id that makes its backup path too long before changing the process' ($longId.Refused -and $longId.Priority -eq 'Normal') ($longId.Message -like '*too long*' -or $longId.Priority -ne 'Normal' -or $longMade) "went on to the file system: $($longId.Message) priority $($longId.Priority) backup folder made=$longMade"
-    $generation = [guid]::NewGuid().ToString('N')
+    $generation = '5d0c9e2a7f4b4e1a8c3f6b9d2e0a7c41'
     $journal = Join-Path $tempRoot 'apply-journal\process-apply.json'
     $spacedBackup = Join-Path $tempRoot "apply-journal\process-profile-backups\ $generation\backup.json"
     Write-Json $journal ([pscustomobject]@{ generation = " $generation"; path = $spacedBackup })
@@ -498,7 +500,7 @@ try {
         return [pscustomobject]@{ Message = $message; Request = $request }
     }
     $protectedPreview = Join-Path $tempRoot 'protected-preview.json'
-    $operation = [guid]::NewGuid()
+    $operation = [guid]'9b4e1c7a-3f2d-4a8e-b6c0-5d1f8e2a7c93'
     $canonical = $operation.ToString('N')
     foreach ($form in @(@('canonical', $canonical), @('upper case', $canonical.ToUpperInvariant()), @('leading space', " $canonical"), @('trailing newline', "$canonical`n"), @('braced', $operation.ToString('B')), @('dashed', $operation.ToString('D')), @('parent folder', "..\$canonical"))) {
         Write-Json $protectedPreview ([pscustomobject]@{ operationId = $form[1] })

@@ -12,7 +12,7 @@ if(-not$BackendSource){$BackendSource=$Source}
 & $dotnet publish (Join-Path $BackendSource 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false --artifacts-path (Join-Path $directory 'build') -o (Join-Path $directory 'probe') *> (Join-Path $directory 'probe-build.log')
 if($LASTEXITCODE){throw 'Client probe build failed'}
 $probe=Join-Path $directory 'probe\ClientBoundary.dll'
-$root=Join-Path $directory 'repo';[IO.Directory]::CreateDirectory($root)|Out-Null;Copy-Item (Join-Path $BackendSource 'backend') (Join-Path $root 'backend') -Recurse
+$root=Join-Path $directory ('repo-'+$tag);[IO.Directory]::CreateDirectory($root)|Out-Null;Copy-Item (Join-Path $BackendSource 'backend') (Join-Path $root 'backend') -Recurse
 $finishing='The last apply is still finishing. Try again in a moment.'
 
 function Save($name,$value){[IO.File]::WriteAllText((Join-Path $directory ($name+'.json')),($value|ConvertTo-Json -Depth 45),$utf8)}
@@ -40,7 +40,7 @@ function Read($p){$p.Refresh();[ordered]@{pid=$p.Id;priorityClass=[string]$p.Pri
 function Before($fixtures){$map=@{};foreach($p in $fixtures){$map[$p.Id]=Read $p};$map}
 function Same($a,$b){foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){if([string]$a.$field -cne [string]$b.$field){return $false}};$true}
 function Changed($fixtures){@($fixtures|Where-Object {-not$_.HasExited -and $(try{$_.Refresh();[string]$_.PriorityClass -ne 'Normal'}catch{$false})})}
-function Settings($case){$path=Join-Path (Join-Path $directory $case) 'settings';foreach($file in 'process-profile-apply.json','process-profile-recovery.json'){$file=Join-Path $path $file;if(Test-Path -LiteralPath $file){throw ('An earlier run left a process restore in this fixture; use a new OutRoot: '+$file)}};[IO.Directory]::CreateDirectory($path)|Out-Null;$path}
+function Settings($case){$path=Join-Path (Join-Path $directory $case) $tag;foreach($file in 'process-profile-apply.json','process-profile-recovery.json'){$file=Join-Path $path $file;if(Test-Path -LiteralPath $file){throw ('An earlier run left a process restore in this fixture; use a new OutRoot: '+$file)}};[IO.Directory]::CreateDirectory($path)|Out-Null;$path}
 function State($settings){[ordered]@{journal=(Test-Path (Join-Path $settings 'process-profile-apply.json'));pointer=(Test-Path (Join-Path $settings 'process-profile-recovery.json'));archived=@(Get-ChildItem $settings -Filter 'process-profile-apply.json.invalid-*' -ErrorAction SilentlyContinue|ForEach-Object Name)}}
 function Service($action,$settings,$name){$output=Join-Path $directory ($name+'.json');& $dotnet $probe --recovery-slot $action $output $root $settings *> (Join-Path $directory ($name+'.log'));if($LASTEXITCODE){throw ('Recovery service '+$name+' failed')};Get-Content -Raw $output|ConvertFrom-Json}
 function Cut($fixtures,$settings,$name){$pids=Join-Path $directory ($name+'-pids.txt');[IO.File]::WriteAllLines($pids,[string[]]@($fixtures|ForEach-Object {$_.Id}));$output=Join-Path $directory ($name+'.json');& $dotnet $probe --recovery-cut $output $root $settings $pids *> (Join-Path $directory ($name+'.log'));if($LASTEXITCODE){throw ('Cut apply '+$name+' failed')};Get-Content -Raw $output|ConvertFrom-Json}
@@ -196,7 +196,9 @@ try {
      $instrumented=$stateText.Replace($move,("if([IO.File]::Exists(`$full) -and -not`$global:rooReplaceFailed -and [Text.Encoding]::UTF8.GetString(`$bytes) -match '`"outcome`":\s*`"applied`"'){`$global:rooReplaceFailed=`$true; throw [IO.IOException]::new('Fixture replacement failure')}; "+$move))
      [IO.File]::WriteAllText($statePath,$instrumented,$utf8)
      $apply=Service 'apply' $settings ($name+'-apply')
-     $changed=(Changed $fixtures).Count;Save ($name+'-state') @{changed=$changed;recoveryPath=$apply.result.RecoveryPath}
+     $applied=if($apply.result.Value){$apply.result.Value|ConvertFrom-Json};$faulted=@($applied.result.skippedItems|Where-Object {[string]$_.reason -clike '*Fixture replacement failure*'}).Count
+     $changed=(Changed $fixtures).Count;Save ($name+'-state') @{changed=$changed;faulted=$faulted;recoveryPath=$apply.result.RecoveryPath}
+     if($faulted -ne 1){throw ('The replacement failure did not fire: '+$mode)}
      if($changed -ne 1){throw ('The replacement failure did not follow a real process change: '+$mode)}
      if(-not$apply.result.RecoveryPath){throw ('Replacement failure lost the restore point: '+$mode)}
      [IO.File]::WriteAllText($statePath,$stateText,$utf8)
