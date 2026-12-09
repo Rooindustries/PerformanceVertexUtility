@@ -119,7 +119,7 @@ static class ReplaceRaceChecks
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
         var process = Process.Start(start)!;
         var line = process.StandardOutput.ReadLine();
-        var fault = line == "mapped" ? Truncates(path) : line;
+        var fault = line == "mapped" ? Truncates(path) : line ?? "it printed nothing";
         if (fault is not null) { process.Kill(); throw new InvalidOperationException("The mapping process did not map " + path + ": " + fault); }
         return new Holder(process);
     }
