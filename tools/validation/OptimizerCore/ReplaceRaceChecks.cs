@@ -111,10 +111,10 @@ static class ReplaceRaceChecks
 
     internal static Holder Map(string path, int milliseconds)
     {
-        var script = "$s=[IO.File]::Open(" + RooIndustriesPowerShellText.Literal(path) + ",'Open','Read','ReadWrite, Delete');" +
-            "$m=[IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($s,$null,0,'Read',$null,'None',$true);$s.Dispose();" +
+        var script = "$ErrorActionPreference='Stop';try{$s=[IO.File]::Open(" + RooIndustriesPowerShellText.Literal(path) + ",'Open','Read','ReadWrite, Delete');" +
+            "$m=[IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($s,[NullString]::Value,0,'Read',$null,'None',$true);$s.Dispose();" +
             "$v=$m.CreateViewAccessor(0,0,'Read');[Console]::Out.WriteLine('mapped');[Console]::Out.Flush();" +
-            "Start-Sleep -Milliseconds " + milliseconds + ";$v.Dispose();$m.Dispose()";
+            "Start-Sleep -Milliseconds " + milliseconds + ";$v.Dispose();$m.Dispose()}catch{[Console]::Out.WriteLine($_.Exception.Message);exit 1}";
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { RedirectStandardOutput = true, UseShellExecute = false };
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
         var process = Process.Start(start)!;
