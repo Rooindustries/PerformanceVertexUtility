@@ -557,9 +557,9 @@ static class RelevantOwnerChecks
             var recreated = failed && failAt is "recreated" or "final" ? Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName : null;
             if (failed && failAt == "held") holder = CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
             var intent = failAt == "released" && FileEntries().Any(entry => entry.Original.Directory && entry.Status == "deleteIntent");
+            var held = holder is { IsInvalid: false };
             if (failAt == "released") holder?.Dispose();
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
-            var held = holder is { IsInvalid: false };
             var heldUndo = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             var heldAgain = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             holder?.Dispose();
@@ -698,9 +698,9 @@ static class RelevantOwnerChecks
             }
             if (failAt == "released")
             {
-                check(failed && intent && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                check(failed && held && intent && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
                     "R-released: a batch whose last delete was never recorded, resumed after the program holding its folder lets go, finds that folder already gone, finishes, and Undo puts everything back: failed " +
-                    failed + ", folder saved as a delete intent " + intent + ", resumed " + resumed.Status + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
+                    failed + ", held " + held + ", folder saved as a delete intent " + intent + ", resumed " + resumed.Status + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
                 return;
             }
             if (failAt is "held" or "pending")
