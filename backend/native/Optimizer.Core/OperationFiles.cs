@@ -274,13 +274,13 @@ public static class OperationFiles
 
     public static void WhileDenied(string target, Action move)
     {
-        var deadline = Environment.TickCount64 + 5000;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         for (var wait = 25; ; wait = Math.Min(wait * 2, 250))
         {
             try { move(); return; }
-            catch (Exception error) when (error.HResult == unchecked((int)0x80070005) && Environment.TickCount64 < deadline && new FileInfo(target) is not { Exists: true, IsReadOnly: true })
+            catch (Exception error) when (error.HResult == unchecked((int)0x80070005) && timer.ElapsedMilliseconds < 5000 && new FileInfo(target) is not { Exists: true, IsReadOnly: true })
             {
-                Thread.Sleep((int)Math.Clamp(deadline - Environment.TickCount64, 0, wait));
+                Thread.Sleep((int)Math.Clamp(5000 - timer.ElapsedMilliseconds, 0, wait));
             }
         }
     }
