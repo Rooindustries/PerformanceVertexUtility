@@ -49,6 +49,9 @@ internal static class NativeFiles
 
     public enum Presence { Present, Missing, DeletePending }
 
+    public static bool Gone(Win32Exception error) => error.NativeErrorCode is 2 or 3 || Pending(error);
+    public static bool Pending(Exception error) => error is Win32Exception && error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
+
     public static Presence Probe(string path)
     {
         using var handle = CreateFile(Extended(path), ReadAttributes, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
@@ -291,7 +294,7 @@ internal static class NativeFiles
             {
                 SafeFileHandle? child;
                 try { child = directory ? FileLease.OpenDirectoryChild(current, part) : FileLease.OpenMetadataChild(current, part); }
-                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { return (PathWalk.Absent, null); }
+                catch (Win32Exception error) when (Gone(error)) { return (PathWalk.Absent, null); }
                 try
                 {
                     if (Info(child).IsLink)

@@ -194,7 +194,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Error = null;
                 Commit();
             }
-            catch (Exception error) when (!saving) { entry.Error = Named(entry, Pending(error) ? new InvalidDataException(StillHeld, error) : error); conflicts = true; Save(journalPath, journal); }
+            catch (Exception error) when (!saving) { entry.Error = Named(entry, NativeFiles.Pending(error) ? new InvalidDataException(StillHeld, error) : error); conflicts = true; Save(journalPath, journal); }
         }
         foreach (var entry in journal.Entries.Where(entry => createdDirectories.ContainsKey(entry.Original.Path)).OrderByDescending(entry => Depth(entry.Original.Path)))
         {
@@ -227,7 +227,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 FileLease source;
                 try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
-                catch (Win32Exception error) when (Gone(error)) { entry.Status = "deleted"; continue; }
+                catch (Win32Exception error) when (NativeFiles.Gone(error)) { entry.Status = "deleted"; continue; }
                 held.Add(entry.Original.Path, source);
                 var current = source.Capture();
                 var same = current.Identity == entry.Original.Identity;
@@ -267,13 +267,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal.Entries.All(entry => entry.Status == "pending");
     }
 
-    private static bool Gone(Win32Exception error) => error.NativeErrorCode is 2 or 3 || Pending(error);
-    private static bool Pending(Exception error) => error is Win32Exception && error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
-
     private static bool StillPending(string path)
     {
         try { FileLease.Open(path).Dispose(); return false; }
-        catch (Win32Exception error) when (Gone(error)) { return Pending(error); }
+        catch (Win32Exception error) when (NativeFiles.Gone(error)) { return NativeFiles.Pending(error); }
     }
 
     private static void Settle(FileCleanupJournal journal)
@@ -287,7 +284,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 using var present = FileLease.Open(entry.Original.Path);
                 entry.Error = StoppedAt + entry.Original.Path + ": Data exists again. It will not be removed again.";
             }
-            catch (Win32Exception error) when (Gone(error)) { }
+            catch (Win32Exception error) when (NativeFiles.Gone(error)) { }
             catch (Exception error) { entry.Error = Named(entry, error); }
             if (entry.Error is not null) journal.Status = "needsReconciliation";
         }
