@@ -284,6 +284,20 @@ function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid)
     Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
     Apply-Reviewed "restore $profileName" $expect $forbid
 }
+function Clear-Picks {
+    Invoke-Element (WaitFor { $b = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))); if ($b -and $b.Current.IsEnabled) { $b } } 20 'Undo picks button')
+    WaitFor { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -eq 'Nothing selected' } 20 'previous selections cleared' | Out-Null
+}
+function Assert-TimerProfileOnly([string]$when) {
+    $saved = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile)
+    $controls = @($saved.controls | Where-Object { $null -ne $_ })
+    $startup = @($controls | Where-Object { $_.target.address.kind -eq 'timer-startup' }).Count
+    $request = @($controls | Where-Object { $_.target.address.kind -eq 'timer' -and $_.target.address.property -eq 'half-millisecond' }).Count
+    $other = @(@($saved.claims) + $controls | Where-Object { $null -ne $_ -and $_.settingId -cne $TimerSetting }).Count
+    $only = $saved.Count -eq 1 -and @($saved.selections).Count -eq 1 -and $saved[0].selections[0].settingId -ceq $TimerSetting -and $startup -ge 1 -and $request -ge 1 -and $startup + $request -eq $controls.Count -and $other -eq 0
+    Check $only "the $when timer profile claims only the half-millisecond request and timer startup" ('profiles=' + $saved.Count + ' selections=' + @($saved.selections).Count + ' controls=' + $controls.Count + ' startup=' + $startup + ' request=' + $request + ' other=' + $other)
+    if (-not $only) { throw 'Timer fixture shares another setting; refusing to continue.' }
+}
 function Remove-AfterChanges {
     if ($script:TimerUndo -eq 'refused') { Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile stays applied because another profile shares its timer-startup') }
     elseif ($script:TimerUndo -eq 'due') { try { Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech' } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile may still be applied: ' + $_.Exception.Message) } }
@@ -415,9 +429,11 @@ try {
         Shot 'saved'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile $TimerProfile
+        Clear-Picks
         Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
         $timerApplyStarted = [DateTime]::UtcNow
         Apply-Reviewed 'timer apply' 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender'
+        Assert-TimerProfileOnly 'earlier'
         $timerTask = $null; try { $timerTask = WaitFor { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'RooIndustries.Timer.*' })[0] } 90 'the sign-in timer task' } catch {}
         Check ($null -ne $timerTask) 'the earlier version registered the sign-in timer' ($(if ($timerTask) { $timerTask.TaskName + ' state=' + $timerTask.State } else { 'no RooIndustries.Timer task' }))
         $timerControl = Join-Path (Data-Root) 'operations\windows-timer'
@@ -426,9 +442,7 @@ try {
         Shot 'timer'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile $BlockerProfile
-        $clear = WaitFor { $b = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))); if ($b -and $b.Current.IsEnabled) { $b } } 20 'clear previous timer selections'
-        Invoke-Element $clear
-        WaitFor { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -eq 'Nothing selected' } 20 'previous selections cleared' | Out-Null
+        Clear-Picks
         Choose-Setting $BlockerSetting 'Logitech download folder writes' 'Enabled'
         Apply-Reviewed 'download folder blocker apply' 'Logitech' 'Transparency|timer|Hypervisor|SEHOP|IPv6|Firewall|Defender'
         $blockerState = Read-MigrationTweakState
