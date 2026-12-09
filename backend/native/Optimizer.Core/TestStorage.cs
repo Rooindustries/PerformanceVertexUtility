@@ -25,11 +25,11 @@ public static class TestStorage
     {
         var path = Path.Combine(AppContext.BaseDirectory, RegistryRootFile);
         if (!File.Exists(path)) return null;
-        var match = Regex.Match(File.ReadAllText(path), "^[0-9a-f]{32} (" + FixtureKey + ")\r?\n?$", RegexOptions.CultureInvariant);
-        using var key = match.Success ? Microsoft.Win32.Registry.LocalMachine.OpenSubKey(match.Groups[1].Value) : null;
+        var match = Regex.Match(File.ReadAllText(path), @"^([0-9a-f]{32}) (Software\\RooIndustries[A-Za-z]*Fixture-\1)\r?\n?$", RegexOptions.CultureInvariant);
+        using var key = match.Success ? Microsoft.Win32.Registry.LocalMachine.OpenSubKey(match.Groups[2].Value) : null;
         return key is null
             ? throw new InvalidDataException("The test registry file " + path + " does not name an existing run-owned fixture key, so this test build refuses to run.")
-            : match.Groups[1].Value;
+            : match.Groups[2].Value;
     }
 
     public static string? DataTree => DataRoot is { } root ? Tree(root) : null;

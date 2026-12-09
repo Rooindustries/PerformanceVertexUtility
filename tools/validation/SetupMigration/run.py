@@ -25,7 +25,6 @@ identity = w.inspect(HOST, MACHINE)
 if not identity['admin']:
     raise RuntimeError('The fixture requires an elevated token')
 script = r'''
-if((Get-CimInstance Win32_ComputerSystem).Manufacturer -ne 'QEMU'){throw 'This suite writes the real Roo Industries machine keys, so it runs only on the disposable test VM.'}
 $root=REMOTE
 if(Test-Path -LiteralPath $root){throw 'Fixture collision'}
 $acl=[Security.AccessControl.DirectorySecurity]::new()

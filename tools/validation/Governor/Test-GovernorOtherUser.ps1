@@ -146,7 +146,11 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         Start-Sleep -Seconds 3
         if($sid){
             $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-            if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $sid})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+            $owned=@(if($markers){$markers.GetValueNames()|Where-Object {$markers.GetValue($_) -ceq $sid}})
+            if($null -ne $keysBefore){
+                try {foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $keysBefore $app {param($path,$name,$value) $path -ceq 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -and ($name -cin $owned -or $name -cin @($owned|ForEach-Object {$_+'|protected-at'}))})){Check $true $row}}
+                catch {Check $false $_.Exception.Message}
+            }
             for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
         }
         if($currentUser.Count){& net.exe user $account /delete 2>&1|Out-Null}
@@ -162,3 +166,4 @@ if($Phase -eq 'cleanup'){
     Check ($null -ne $keysBefore -and $keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before setup'+$(if($null -eq $keysBefore){': setup left no record of them'}elseif($keyRows.Count){': '+($keyRows -join '; ')}))
 }
 $out|ConvertTo-Json -Depth 8
+if($Phase -eq 'cleanup' -and ($null -eq $keysBefore -or $keyRows.Count)){exit 1}

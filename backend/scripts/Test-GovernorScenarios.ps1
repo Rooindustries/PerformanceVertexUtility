@@ -49,6 +49,7 @@ if(-not $HostDirectory){
     if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}
 }
 $hostDirectory=$HostDirectory
+Assert-RooIndustriesHostReadsRedirect $hostDirectory $DotNetPath
 $probeDirectory=Join-Path $work 'probe'
 Initialize-ScenarioFixtures
 $sourceHashes=[ordered]@{}

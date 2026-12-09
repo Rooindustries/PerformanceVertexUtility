@@ -174,21 +174,20 @@ finally {
         if($data){
             $hostPath=Join-Path $Work 'backend\bin\optimizer\Optimizer.Host.exe'
             foreach($p in @(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue)){try{if($p.Path -ieq $hostPath){$owned=ProcessIdentity $p;StopIdentity $owned}}finally{$p.Dispose()}}
-            foreach($path in @($data,$rules)){
-                $marker=$path.ToUpperInvariant();$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markersPath,$true)
-                try{if($key -and $null -ne $key.GetValue($marker)){if($key.GetValue($marker) -cne $sid){throw 'Marker owner changed; retained'};$key.DeleteValue($marker,$false);$key.DeleteValue($marker+'|protected-at',$false)}}finally{if($key){$key.Dispose()}}
-            }
-            $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($suspendPath,$true)
-            try{if($key -and $null -ne $key.GetValue($data.ToUpperInvariant())){$record=$key.GetValue($data.ToUpperInvariant())|ConvertFrom-Json;if(@($record.tasks).Count -ne 1 -or $record.tasks[0] -cne ('\'+$taskName)){throw 'Suspended record ownership changed; retained'};$key.DeleteValue($data.ToUpperInvariant(),$false)}}finally{if($key){$key.Dispose()}}
+            $markers=@($data,$rules|ForEach-Object {$_.ToUpperInvariant()})
+            foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $beforeMachineKeys $Work {param($path,$name,$value)
+                ($path -ceq $markersPath -and (($name -cin $markers -and $value -ceq $sid) -or $name -cin @($markers|ForEach-Object {$_+'|protected-at'}))) -or
+                ($path -ceq $suspendPath -and $name -ceq $markers[0] -and (@(($value|ConvertFrom-Json).tasks) -join "`n") -ceq ('\'+$taskName))
+            })){Assert $true $row}
         }
         if($createdTask){$t=Get-ScheduledTask -TaskName $taskName;if($t.Description -cne ('Roo Industries process rules | '+$sid+' | '+$rules) -or @($t.Actions).Count -ne 1 -or $t.Actions[0].Execute -ine $action.Execute -or $t.Actions[0].Arguments -cne $action.Arguments){throw 'Task ownership changed; retained'};Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
     }catch{$cleanupErrors.Add($_.Exception.Message)}
     $afterRegistry=RegistrySnapshot;$afterTasks=TaskSnapshot
     Save 'after-registry' $afterRegistry;Save 'after-tasks' $afterTasks
     Save 'isolation' @{registryBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeRegistry -Depth 40 -Compress));registryAfterHash=(HashText (ConvertTo-Json -InputObject $afterRegistry -Depth 40 -Compress));taskBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeTasks -Depth 40 -Compress));taskAfterHash=(HashText (ConvertTo-Json -InputObject $afterTasks -Depth 40 -Compress));cleanupErrors=@($cleanupErrors.ToArray());retainedData=$data;work=$Work}
-    Assert ($cleanupErrors.Count -eq 0) 'Exact owned cleanup completes without touching unrelated values'
     $machineKeyRows=@(Compare-RooIndustriesMachineKeySnapshot $beforeMachineKeys (Get-RooIndustriesMachineKeySnapshot))
     Assert ($machineKeyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($machineKeyRows.Count){': '+($machineKeyRows -join '; ')}))
+    Assert ($cleanupErrors.Count -eq 0) 'Exact owned cleanup completes without touching unrelated values'
     Assert ((ConvertTo-Json -InputObject $beforeRegistry -Depth 40 -Compress) -ceq (ConvertTo-Json -InputObject $afterRegistry -Depth 40 -Compress)) 'Unrelated HKLM and real HKU folders/environment are unchanged'
     Assert ((ConvertTo-Json -InputObject $beforeTasks -Depth 40 -Compress) -ceq (ConvertTo-Json -InputObject $afterTasks -Depth 40 -Compress)) 'All original task XML and SDDL are unchanged'
     Save 'result' @{passed=$success;checks=@($checks.ToArray());work=$Work;retainedData=$data}

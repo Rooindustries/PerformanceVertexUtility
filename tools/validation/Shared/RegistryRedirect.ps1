@@ -23,23 +23,72 @@ function Remove-RooIndustriesRegistryRedirect($Redirect) {
     if($problems.Count){throw ($problems -join '; ')}
 }
 
-function Get-RooIndustriesMachineKeySnapshot {
-    return (@(foreach($path in @('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots','SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove')){
+function Get-RooIndustriesMachineKeySnapshot([string[]]$Paths=@('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots','SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove')) {
+    return (@(foreach($path in $Paths){
         $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path)
-        if(-not $key){$path+' absent';continue}
-        try {$path+' keys '+$key.SubKeyCount+' '+(@($key.GetValueNames()|Sort-Object|ForEach-Object {$_+'='+$key.GetValueKind($_)+':'+[string]$key.GetValue($_,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}) -join '|')}
+        if(-not $key){$path+"`t`tabsent";continue}
+        try {
+            $path+"`t`tkeys "+$key.SubKeyCount
+            foreach($name in @($key.GetValueNames()|Sort-Object)){$path+"`t"+$name+"`t"+$key.GetValueKind($name)+':'+[string]$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}
+        }
         finally {$key.Dispose()}
     }) -join "`n")
 }
 
+function ConvertFrom-RooIndustriesMachineKeySnapshot([string]$Snapshot) {
+    $names=[ordered]@{}
+    foreach($line in $Snapshot -split "`n"){$field=$line.Split("`t",3);$names[$field[0]+"`t"+$field[1]]=$field[2]}
+    return $names
+}
+
 function Compare-RooIndustriesMachineKeySnapshot([string]$Before,[string]$After) {
-    $old=$Before -split "`n";$new=$After -split "`n"
-    for($i=0;$i -lt $old.Count;$i++){
-        if($new[$i] -cne $old[$i]){$path=$old[$i].Split(' ')[0];$path+' before "'+$old[$i].Substring($path.Length+1)+'", after "'+$new[$i].Substring($path.Length+1)+'"'}
+    $old=ConvertFrom-RooIndustriesMachineKeySnapshot $Before;$new=ConvertFrom-RooIndustriesMachineKeySnapshot $After
+    foreach($name in @($old.Keys)+@($new.Keys|Where-Object {-not $old.Contains($_)})){
+        if($new[$name] -cne $old[$name]){$name.Replace("`t",' ').TrimEnd()+' before "'+$(if($old.Contains($name)){$old[$name]}else{'absent'})+'", after "'+$(if($new.Contains($name)){$new[$name]}else{'absent'})+'"'}
+    }
+}
+
+function Remove-RooIndustriesRecordedAbsentNames([string]$Before,[string]$ProductFolder,[scriptblock]$Created) {
+    $folder=$ProductFolder.TrimEnd('\')+'\'
+    $processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase)})
+    $tasks=@(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.|^Roo Protected Session |^Roo Industries Protected Session |^RooIndustries\.Timer\.' -and $_.State -in 'Running','Queued'})
+    if($processes.Count -or $tasks.Count){throw ('A product process or task from '+$folder+' is still running, so the machine keys it could write to were kept.')}
+    $old=ConvertFrom-RooIndustriesMachineKeySnapshot $Before
+    foreach($path in @($old.Keys|Where-Object {$_.EndsWith("`t")}|ForEach-Object {$_.TrimEnd("`t")})){
+        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path,$true)
+        if(-not $key){continue}
+        try {
+            foreach($name in @($key.GetValueNames())){
+                if(-not $old.Contains($path+"`t"+$name) -and (& $Created $path $name ([string]$key.GetValue($name)))){$key.DeleteValue($name);'Removed '+$path+' value '+$name+', which the snapshot recorded as absent'}
+            }
+            $empty=$key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0
+        } finally {$key.Dispose()}
+        if($empty -and $old[$path+"`t"] -ceq 'absent'){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKey($path);'Removed '+$path+', which the snapshot recorded as absent'}
     }
 }
 
 function Assert-RooIndustriesDisposableMachine {
-    if(($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') -or (Get-CimInstance Win32_ComputerSystem).Manufacturer -eq 'QEMU'){return}
-    throw 'This suite writes the real Roo Industries machine keys, so it runs only on a GitHub-hosted runner or the disposable test VM.'
+    if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){return}
+    $marker=Join-Path $env:ProgramData 'RooIndustries-disposable-test-vm.txt'
+    $file=Get-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+    if($file -and [IO.File]::ReadAllText($marker).Trim() -ceq 'disposable test VM session' -and $file.LastWriteTimeUtc -gt (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime() -and (Get-Acl -LiteralPath $marker).GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544','S-1-5-18'){return}
+    throw ('This suite writes the real Roo Industries machine keys, so it runs only on a GitHub-hosted runner or a test VM session whose booking wrote '+$marker+' after boot.')
+}
+
+function Assert-RooIndustriesHostReadsRedirect([string]$HostDirectory,[string]$DotNetPath) {
+    foreach($command in @(,@($DotNetPath,(Join-Path $HostDirectory 'Optimizer.Host.dll')))+@(Get-Item -LiteralPath (Join-Path $HostDirectory 'session\RooIndustries.SessionHost.exe') -ErrorAction SilentlyContinue|ForEach-Object {,@($_.FullName)})){
+        $folder=Split-Path $command[-1] -Parent
+        $probe=[pscustomobject]@{Run=[Guid]::NewGuid().ToString('N');Key='';Files=New-Object System.Collections.Generic.List[string]}
+        $probe.Key='Software\RooIndustriesProbeFixture-'+$probe.Run
+        $text=''
+        try {
+            Add-RooIndustriesRegistryRedirectFile $probe $folder
+            $start=[Diagnostics.ProcessStartInfo]::new($command[0],$(if($command.Count -gt 1){'"'+$command[1]+'"'}else{''}))
+            $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+            $start.EnvironmentVariables.Remove('ROO_INDUSTRIES_TEST_REGISTRY_ROOT')
+            $child=[Diagnostics.Process]::Start($start)
+            try {$errors=$child.StandardError.ReadToEndAsync();$text=$child.StandardOutput.ReadToEnd()+$errors.Result;if(-not $child.WaitForExit(30000)){$child.Kill();$text=''}} finally {$child.Dispose()}
+        } finally {foreach($path in $probe.Files){Remove-Item -LiteralPath $path -Force}}
+        if(-not $text.Contains('does not name an existing run-owned fixture key')){throw ('The host in '+$folder+' does not read the test registry file, so it would write the real Roo Industries machine keys. Pass a host published with GovernorTestHooks=true.')}
+    }
 }

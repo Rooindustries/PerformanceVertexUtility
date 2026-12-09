@@ -4,7 +4,7 @@ Run the single retained F12 case from the repository root:
 python3 tools/validation/SetupMigration/run.py --host '<test-pc>' --expected-machine '<COMPUTERNAME>'
 ```
 
-The driver is restricted to `<test-pc>`, verifies `<COMPUTERNAME>`, elevation and that it runs on the disposable test VM, and refuses existing same-user protected data-root markers. It creates an admin-only owned folder under Windows Temp and a unique user-data fixture below the token LocalAppData folder. It sends no production requests. Original product folders, CS2 tasks and recovery archives are never used as fixtures.
+The driver is restricted to `<test-pc>`, verifies `<COMPUTERNAME>`, elevation and that it runs in a test VM session whose booking wrote `%ProgramData%\RooIndustries-disposable-test-vm.txt` after boot, and refuses existing same-user protected data-root markers. It creates an admin-only owned folder under Windows Temp and a unique user-data fixture below the token LocalAppData folder. It sends no production requests. Original product folders, CS2 tasks and recovery archives are never used as fixtures.
 
 The Debug Host project links the actual Host Program.cs and Core project with its existing migration pause compiled in. Its module initializer installs a private HKU overlay independently in every Host process, verifies the actual BrandCompatibility root and DataFolder.Holds, and sets the existing copied-pause knob inside that test binary. The PowerShell wrapper independently overlays HKU and invokes the unchanged Invoke-GovernorSetup Resume script. HKLM stays native; cleanup addresses only exact owned root marker values and the exact owned hash-named task.
 
