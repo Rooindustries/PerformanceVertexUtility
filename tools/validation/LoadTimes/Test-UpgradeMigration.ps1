@@ -299,7 +299,7 @@ function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     } else {
         Log ("$search offers a single change, so its switch alone selects it")
     }
-    Invoke-Element (ById 'WindowsTweaksPreview'); Start-Sleep 2; Tweaks-Idle | Out-Null
+    Invoke-Element (WaitFor { $b = ById 'WindowsTweaksPreview'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'tweaks review button'); Start-Sleep 2; Tweaks-Idle | Out-Null
 }
 function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string]$forbid = 'timer|Hypervisor|SEHOP|IPv6|Firewall|Defender') {
     try {WaitFor { $r = ById 'WindowsTweaksReview'; if ($r -and @($r.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text))).Count) { $r } } 60 "$what review" | Out-Null} catch { Log ('the review did not appear; status: ' + (ById 'WindowsTweaksStatus').Current.Name + ' | detail: ' + (ById 'WindowsTweaksDetail').Current.Name + ' | texts: ' + ((Texts | Select-Object -First 40) -join ' | ')); throw }
@@ -372,7 +372,7 @@ try {
         $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 800
         $choice = WaitFor { $combo.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $target)) } 10 "choice $target"
         $choice.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
-        Invoke-Element (ById 'WindowsTweaksPreview'); Start-Sleep 2; Tweaks-Idle | Out-Null
+        Invoke-Element (WaitFor { $b = ById 'WindowsTweaksPreview'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'tweaks review button'); Start-Sleep 2; Tweaks-Idle | Out-Null
         Apply-Reviewed 'apply'
         WaitFor { if ((Transparency) -ne $registryBefore) { $true } } 60 'registry change' | Out-Null
         $registryApplied = Transparency
@@ -388,7 +388,7 @@ try {
         Check ((Probe-Priority $probeId) -eq 'Normal') 'the probe starts at normal priority (a process started by a scheduled task inherits below normal, so it is set explicitly)' ('priority=' + (Probe-Priority $probeId))
         Start-Sleep 3
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        Invoke-Element (WaitFor { ById 'ProcessRefresh' } 20 'process refresh'); Start-Sleep 2
+        Invoke-Element (WaitFor { $b = ById 'ProcessRefresh'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'process refresh button'); Start-Sleep 2
         Pick 'ProcessPicker' '*RooIndustriesMigrationProbe*'
         Process-Status '^Controls for' 60 'probe controls' | Out-Null
         Pick 'cpuPriority' 'Below normal'
