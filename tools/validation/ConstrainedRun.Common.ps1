@@ -1,6 +1,6 @@
 function Get-ConstrainedRun([string]$Script, [string]$Arguments, [string]$Body) {
     $root = Split-Path $Script -Parent
-    $text = [regex]::Replace([IO.File]::ReadAllText($Script), '(?m)^\. \(Join-Path \$PSScriptRoot ''([^'']+)''\)', { param($m) [IO.File]::ReadAllText((Join-Path $root $m.Groups[1].Value)) })
+    $text = [regex]::Replace([IO.File]::ReadAllText($Script), '(?m)^\. \(Join-Path \$PSScriptRoot ''([^'']+)''\)', { param($m) $file = Join-Path $root $m.Groups[1].Value; if ([IO.File]::Exists($file)) { [IO.File]::ReadAllText($file) } else { $m.Value } })
     $text = $text.Replace('$PSScriptRoot', "'" + $root.Replace("'", "''") + "'").Replace('$PSCommandPath', "'" + $Script.Replace("'", "''") + "'")
     [IO.File]::WriteAllText($Body, $text, [Text.UTF8Encoding]::new($true))
     Remove-Item -LiteralPath ($Body + '.mode') -ErrorAction SilentlyContinue
