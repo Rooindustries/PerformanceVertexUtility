@@ -3,6 +3,7 @@ function Get-ConstrainedRun([string]$Script, [string]$Arguments, [string]$Body) 
     $text = [regex]::Replace([IO.File]::ReadAllText($Script), '(?m)^\. \(Join-Path \$PSScriptRoot ''([^'']+)''\)', { param($m) [IO.File]::ReadAllText((Join-Path $root $m.Groups[1].Value)) })
     $text = $text.Replace('$PSScriptRoot', "'" + $root.Replace("'", "''") + "'").Replace('$PSCommandPath', "'" + $Script.Replace("'", "''") + "'")
     [IO.File]::WriteAllText($Body, $text, [Text.UTF8Encoding]::new($true))
+    Remove-Item -LiteralPath ($Body + '.mode') -ErrorAction SilentlyContinue
     'Set-Content -LiteralPath ''' + ($Body + '.mode').Replace("'", "''") + ''' -Value $ExecutionContext.SessionState.LanguageMode; if ($ExecutionContext.SessionState.LanguageMode -cne ''ConstrainedLanguage'') { exit 90 }; Invoke-Expression (''& {'' + (Get-Content -LiteralPath ''' + $Body.Replace("'", "''") + ''' -Encoding UTF8 -Raw) + "`n} " + ''' + $Arguments.Replace("'", "''") + ''')'
 }
 function Get-ConstrainedMode([string]$Body) { if (Test-Path -LiteralPath ($Body + '.mode')) { (Get-Content -LiteralPath ($Body + '.mode') -Raw).Trim() } else { '<not written>' } }
