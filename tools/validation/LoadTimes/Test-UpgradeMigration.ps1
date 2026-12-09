@@ -111,11 +111,9 @@ function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid 
 function Test-ShippedTimerAction([string]$Arguments, [string]$ControlRoot) {
     $values = '--headless', (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'), '-WindowStyle', 'Hidden', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1')
     $prefix = (@($values | ForEach-Object { if ($_.Contains(' ')) { '"' + $_ + '"' } else { $_ } }) -join ' ') + ' '
-    if (-not $Arguments.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or $Arguments.Substring($prefix.Length) -cnotmatch '\A(?:[0-9A-F]{2})+\z') { return $false }
+    if (-not $Arguments.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or $Arguments.Substring($prefix.Length) -cnotmatch '\A(?:[0-9A-F]{4})+\z') { return $false }
     $hex = $Arguments.Substring($prefix.Length)
-    $bytes = [byte[]]::new($hex.Length / 2)
-    for ($index = 0; $index -lt $bytes.Length; $index++) { $bytes[$index] = [Convert]::ToByte($hex.Substring(2 * $index, 2), 16) }
-    [Text.Encoding]::UTF8.GetString($bytes) -ieq $ControlRoot -and -not (Test-Path -LiteralPath (Join-Path $ControlRoot 'startup.ps1'))
+    (-join @(for ($index = 0; $index -lt $hex.Length; $index += 4) { [char][int]('0x' + $hex.Substring($index, 4)) })) -ieq $ControlRoot -and -not (Test-Path -LiteralPath (Join-Path $ControlRoot 'startup.ps1'))
 }
 function Timer-StartupEvidence([string]$ControlRoot, $Task) {
     $scriptPath = Join-Path $ControlRoot 'startup.ps1'; $receiptPath = Join-Path $ControlRoot 'startup.json'

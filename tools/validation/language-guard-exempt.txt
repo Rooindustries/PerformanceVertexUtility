@@ -17,6 +17,7 @@ ProcessPolicy.Common.ps1
 ProcessPolicyRules.Common.ps1
 ProcessProfile.Common.ps1
 ResidentSessionHost.Common.ps1
+Start-RooIndustriesTimer.ps1
 StutterOptimization.Common.ps1
 UninstallCleanup.Common.ps1
 UninstallOutcome.Common.ps1

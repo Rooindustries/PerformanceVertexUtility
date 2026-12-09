@@ -108,7 +108,7 @@ static class PrivilegeChecks
         DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + file + "\"");
 
     static (int Exit, string Output) StartTimer(string script, string control) =>
-        DataRootHarness.Run(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellExecutable, string.Join(' ', RooIndustries.Optimizer.RuntimeEnvironment.PowerShellArguments(script).Select(value => value.Contains(' ') ? "\"" + value + "\"" : value)) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(control)));
+        DataRootHarness.Run(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellExecutable, string.Join(' ', RooIndustries.Optimizer.RuntimeEnvironment.PowerShellArguments(script).Select(value => value.Contains(' ') ? "\"" + value + "\"" : value)) + " " + TimerStartupControl.RootArgument(control));
 
     static (int Exit, string Output) PowerShell(string command) =>
         DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
