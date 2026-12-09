@@ -135,7 +135,9 @@ function Set-Content {
     param([string]$LiteralPath,[Parameter(ValueFromPipeline=$true)]$Value,[string]$Encoding)
     process {
         if($LiteralPath -like '*governor-recovery.xml'){$Value='<Task'}
-        Microsoft.PowerShell.Management\Set-Content -LiteralPath $LiteralPath -Value $Value -Encoding $Encoding
+        $parameters=@{LiteralPath=$LiteralPath;Value=$Value}
+        if($Encoding){$parameters.Encoding=$Encoding}
+        Microsoft.PowerShell.Management\Set-Content @parameters
     }
 }
 

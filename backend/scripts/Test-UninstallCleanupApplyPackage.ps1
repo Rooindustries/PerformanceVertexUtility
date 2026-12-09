@@ -638,7 +638,7 @@ function global:Start-Sleep {
 Import-Module Microsoft.PowerShell.Utility
 function global:Get-FileHash {
     [CmdletBinding()] param([string]$LiteralPath, [string]$Algorithm)
-    $value = Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+    $value = Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
     if ($LiteralPath -like '*Roo Industries Swapped Remover.exe') { [IO.File]::AppendAllText($LiteralPath, 'swapped after the gate') }
     return $value
 }
@@ -671,7 +671,7 @@ Add-Type -TypeDefinition 'namespace RooIndustries.Optimization.ProcessOutput { p
 Import-Module Microsoft.PowerShell.Utility
 function global:Get-FileHash {
     [CmdletBinding()] param([string]$LiteralPath, [string]$Algorithm)
-    $value = Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+    $value = Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
     if ($LiteralPath -like '*\linked-inside-lease\bin\remover.exe' -and -not $global:RooIndustriesLinked) {
         $global:RooIndustriesLinked = $true
         $bin = Split-Path $LiteralPath -Parent
