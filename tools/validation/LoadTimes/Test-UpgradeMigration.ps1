@@ -348,6 +348,14 @@ function Timer-Row([string]$current, [string]$detail) {
     if ($detail) { WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $detail)) } 10 'timer startup row detail' | Out-Null }
     $seen
 }
+function Simple-TimerRow([string]$repair) {
+    Show-Advanced $false
+    Set-Text (WaitFor { ById 'WindowsTweaksSearch' } 30 'search box') 'Start timer at Windows sign-in'; Start-Sleep 1
+    $simple = $null; try { $simple = WaitFor { $t = @(Texts); if (($t -ccontains 'Needs repair') -and ($t -ccontains $repair)) { $t } } 30 'the simple timer startup row to read Needs repair' } catch {}
+    $shown = @(Texts | Where-Object { $_ -ceq 'Needs repair' -or $_ -ceq $repair -or $_ -like 'On · *' })
+    [pscustomobject]@{ ok = $null -ne $simple -and -not ($shown -like 'On · *'); shown = $shown -join ' | ' }
+}
+function Timer-Workers { @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -ieq $hostExe -and [string]$_.CommandLine -match '--timer-worker' }) }
 function Open-App {
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'An app is already open; refusing to stop an unowned process.' }
     $script:App = Start-Process $Exe -PassThru
@@ -521,6 +529,7 @@ try {
         $forbid = 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech'
         $appLog = Join-Path (Data-Root) 'logs\app.log'
         if (Timer-Task) { throw 'A sign-in timer task already exists on this PC; refusing to change it.' }
+        if (Timer-Workers) { throw 'A timer worker is already running on this PC; refusing to change it.' }
         Open-App
         if (@(Undo-Texts) -ccontains $TimerProfile) { throw "A $TimerProfile profile already exists on this PC; refusing to change it." }
         $applied = $false
@@ -530,9 +539,11 @@ try {
             Clear-Picks
             Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
             $applied = $true
+            $timerOnStarted = [DateTime]::UtcNow
             Apply-Reviewed 'timer on' 'timer' $forbid
             $task = WaitFor { Timer-Task } 90 'the sign-in timer task'
-            $taskReceipt = Timer-Registration $task $controlRoot
+            $worker = Timer-Ownership $task $controlRoot (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json') $timerOnStarted
+            $taskReceipt = $worker.task
             $receiptHash = (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash
             Close-App
             Move-Item -LiteralPath $shipped -Destination $aside
@@ -542,11 +553,8 @@ try {
             $refresh = $null; try { $refresh = WaitFor { $text = Log-Since $appLog $logFrom; if ($text -match '\[timer\] Sign-in start') { $text } } 90 'the startup refresh in the app log' } catch {}
             Check (([string]$refresh).Contains('[timer] Sign-in start: timer startup needs repair: ' + $repair) -and -not ([string]$refresh).Contains('Sign-in start refresh failed')) 'with the shipped script missing, the app log records the startup refresh as needing repair, not as failed' (@(([string]$refresh) -split "`r?`n" | Where-Object { $_ -match 'Sign-in start' }) -join ' | ')
             Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
-            Show-Advanced $false
-            Set-Text (WaitFor { ById 'WindowsTweaksSearch' } 30 'search box') 'Start timer at Windows sign-in'; Start-Sleep 1
-            $simple = $null; try { $simple = WaitFor { $t = @(Texts); if (($t -ccontains 'Needs repair') -and ($t -ccontains $repair)) { $t } } 30 'the simple timer startup row to read Needs repair' } catch {}
-            $shown = @(Texts | Where-Object { $_ -ceq 'Needs repair' -or $_ -ceq $repair -or $_ -like 'On · *' })
-            Check ($null -ne $simple -and -not ($shown -like 'On · *')) 'with the shipped script missing, the default simple view reads Needs repair with the repair message, not On' ($shown -join ' | ')
+            $simple = Simple-TimerRow $repair
+            Check $simple.ok 'with the shipped script missing, the default simple view reads Needs repair with the repair message, not On' $simple.shown
             Shot 'timer-repair-simple'
             Set-Profile $TimerProfile
             $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
@@ -555,6 +563,24 @@ try {
             Check ($null -ne $read) 'with the shipped script missing, the timer startup row reads Needs repair and says to install the app again' ([string]$read)
             Shot 'timer-repair'
             if (-not $read) { throw 'The timer startup row does not show the repair; refusing to continue.' }
+            Stop-OwnedProcessIdentity $worker.process
+            Check (-not (Timer-WorkerLive $worker.process)) 'the timer worker has ended while sign-in start stays on, as after a sign-in with the script missing' ('pid=' + $worker.process.pid + ' creation=' + $worker.process.creationTimeFileTimeUtc)
+            Invoke-Element (ById 'WindowsTweaksRefresh'); Start-Sleep 2; Tweaks-Idle | Out-Null
+            $simple = Simple-TimerRow $repair
+            Set-Profile $TimerProfile
+            $read = $null; try { $read = Timer-Row 'Needs repair' $repair } catch {}
+            Check ($simple.ok -and $null -ne $read) 'with the timer worker ended and the script missing, both views read Needs repair with the repair message' ('simple=' + $simple.shown + ' advanced=' + $read)
+            Shot 'timer-repair-stopped'
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            $logFrom = if (Test-Path -LiteralPath $appLog) { (Get-Item -LiteralPath $appLog).Length } else { 0 }
+            Apply-Reviewed 'timer on with the worker ended' 'timer' $forbid
+            Log ('the review above lists the changes in the order the apply runs them; app log during the apply: ' + (@((Log-Since $appLog $logFrom) -split "`r?`n" | Where-Object { $_ -match 'timer' }) -join ' | '))
+            $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
+            $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
+            $noWorker = $null; try { $noWorker = WaitFor { if (-not (Timer-Workers)) { $true } } 10 'no timer worker' } catch {}
+            Check ($outcome -match 'not confirmed' -and $outcome.Contains('Install the app again to repair it.') -and $kept -and (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash -and [bool]$noWorker) 'with the timer worker ended and the script missing, turning it on is refused with the install-again message, the task and receipt stay as they were and no timer worker runs' ($outcome + ' taskKept=' + $kept + ' workers=' + @(Timer-Workers).Count)
+            Shot 'timer-on-stopped-refused'
             Clear-Picks
             Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Disabled'
             Apply-Reviewed 'timer off' 'timer' $forbid
@@ -588,9 +614,11 @@ try {
                         if (-not $script:App -or $script:App.HasExited) { Open-App }
                         Restore-Profile $TimerProfile 'timer' $forbid -MayBeEmpty
                     }
-                    $cleared = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath)) { $true } } 90 'the timer profile cleanup'
+                    $cleared = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath) -and -not (Timer-Workers)) { $true } } 90 'the timer profile cleanup'
                 } catch { Log ('timer profile cleanup failed: ' + $_.Exception.Message) }
-                Check ([bool]$cleared) 'the timer profile cleanup leaves no sign-in task or receipt' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath))
+                $stray = @(Timer-Workers)
+                foreach ($row in $stray) { try { Stop-OwnedRow $row; Log ('stopped a timer worker left after the cleanup: pid=' + $row.ProcessId) } catch { Log ('CLEANUP NEEDED: timer worker pid=' + $row.ProcessId + ' retained: ' + $_.Exception.Message) } }
+                Check ([bool]$cleared) 'the timer profile cleanup leaves no sign-in task, receipt or timer worker' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath) + ' workers=' + $stray.Count)
                 if (-not $cleared) { Log ('CLEANUP NEEDED: restore the ' + $TimerProfile + ' profile in Windows tweaks') }
             }
         }
