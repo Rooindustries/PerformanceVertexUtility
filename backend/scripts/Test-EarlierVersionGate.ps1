@@ -3,6 +3,8 @@ $ErrorActionPreference='Stop'
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Protecting a folder needs administrator rights to write its own marker value';return}
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\MachineKeyBaseline.ps1')
+$missingMachineKeys=Get-RooIndustriesMissingMachineKeys
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -54,6 +56,7 @@ try {
         foreach($path in @($data,$operations)){$name=Get-RooIndustriesDataRootMarkerName $path;$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}
         $key.Dispose()
     }
+    Remove-RooIndustriesEmptyMachineKeys $missingMachineKeys
     foreach($path in @($data,$hostDirectory)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
     foreach($leftover in @(Get-ChildItem -LiteralPath $local -Directory -Filter ('RooIndustriesDataFix-gate-'+$id+'*') -ErrorAction SilentlyContinue)){Remove-Item -LiteralPath $leftover.FullName -Recurse -Force}
 }

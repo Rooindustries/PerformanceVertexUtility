@@ -146,6 +146,7 @@ static class TemporaryRecordChecks
             var marker = PolicyRootSecurity.MarkerName(store.Root);
             markers?.DeleteValue(marker, false);
             markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+            MachineKeyBaseline.Prune();
         }
         check(!Directory.Exists(parent), "Temporary record validation removes its process, rules and records");
     }

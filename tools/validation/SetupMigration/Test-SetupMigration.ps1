@@ -48,6 +48,8 @@ $markersPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $suspendPath='SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'
 $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markersPath)
 try{$existing=@(if($key){$key.GetValueNames()|Where-Object {$_ -notmatch '\|' -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_) -ceq $sid}});if($existing.Count){throw 'Existing same-SID protected roots prevent an isolated branded root'}}finally{if($key){$key.Dispose()}}
+. (Join-Path $Work 'tools\validation\Shared\MachineKeyBaseline.ps1')
+$missingMachineKeys=Get-RooIndustriesMissingMachineKeys
 $beforeRegistry=RegistrySnapshot;$beforeTasks=TaskSnapshot
 Save 'before-registry' $beforeRegistry;Save 'before-tasks' $beforeTasks
 $repo=$Work
@@ -181,6 +183,7 @@ finally {
         }
         if($createdTask){$t=Get-ScheduledTask -TaskName $taskName;if($t.Description -cne ('Roo Industries process rules | '+$sid+' | '+$rules) -or @($t.Actions).Count -ne 1 -or $t.Actions[0].Execute -ine $action.Execute -or $t.Actions[0].Arguments -cne $action.Arguments){throw 'Task ownership changed; retained'};Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
     }catch{$cleanupErrors.Add($_.Exception.Message)}
+    try{Remove-RooIndustriesEmptyMachineKeys $missingMachineKeys}catch{$cleanupErrors.Add($_.Exception.Message)}
     $afterRegistry=RegistrySnapshot;$afterTasks=TaskSnapshot
     Save 'after-registry' $afterRegistry;Save 'after-tasks' $afterTasks
     Save 'isolation' @{registryBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeRegistry -Depth 40 -Compress));registryAfterHash=(HashText (ConvertTo-Json -InputObject $afterRegistry -Depth 40 -Compress));taskBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeTasks -Depth 40 -Compress));taskAfterHash=(HashText (ConvertTo-Json -InputObject $afterTasks -Depth 40 -Compress));cleanupErrors=@($cleanupErrors.ToArray());retainedData=$data;work=$Work}

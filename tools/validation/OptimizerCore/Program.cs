@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
+MachineKeyBaseline.Capture();
 try
 {
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
@@ -49,7 +50,7 @@ if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRace
 #endif
 if (args is ["--branding"]) { BrandCompatibilityChecks.Run(Check); return; }
 if (args is ["--marked-root-start", var markedParent, var markedHive, .. var markedOptions]) { DataFolderChecks.MarkedRootChild(markedParent, markedHive, markedOptions.Contains("acknowledge")); return; }
-if (args is ["--data-folder", .. var scenarios]) { DataFolderChecks.Run(Check, scenarios); return; }
+if (args is ["--data-folder", .. var scenarios]) { DataFolderChecks.Run(Check, scenarios); Check(MachineKeyBaseline.Prune(), "The data folder checks leave the marker keys as they found them"); return; }
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }
 if (args is ["--files"]) { FileChecks.Run(Check); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
 if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.Run(Check); RegistryRefusalChecks.Run(Check); return; }
@@ -70,6 +71,7 @@ if (!processOnly)
 {
 BrandCompatibilityChecks.Run(Check);
 DataFolderChecks.Run(Check, []);
+Check(MachineKeyBaseline.Prune(), "The data folder checks leave the marker keys as they found them");
 using (var self = Process.GetCurrentProcess())
 {
     for (var index = 0; index < 64; index++) OperationOwner.Current();

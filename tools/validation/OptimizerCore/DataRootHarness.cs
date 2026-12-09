@@ -132,6 +132,7 @@ static class DataRootHarness
             markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
             suspended?.DeleteValue(name, false);
         }
+        MachineKeyBaseline.Prune();
     }
 
     public static string Long(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + Path.GetFullPath(path);

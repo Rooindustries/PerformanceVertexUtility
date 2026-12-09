@@ -531,6 +531,7 @@ static class ChildEnvironmentChecks
             if (launcher is not null) { if (!launcher.HasExited) launcher.Kill(true); launcher.Dispose(); }
             runner?.Dispose();
             if (Directory.Exists(root)) Directory.Delete(root, true);
+            H.Forget(operations);
         }
         check(!Directory.Exists(root), "The " + kind + " watcher scenario leaves no session files behind");
     }

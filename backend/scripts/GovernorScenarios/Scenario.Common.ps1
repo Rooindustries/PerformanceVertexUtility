@@ -1,4 +1,5 @@
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
+. (Join-Path $PSScriptRoot '..\..\..\tools\validation\Shared\MachineKeyBaseline.ps1')
 
 function Assert([bool]$Condition,[string]$Message){
     $script:current.checks.Add([pscustomobject]@{passed=$Condition;check=$Message;atUtc=[DateTime]::UtcNow.ToString('o')})
@@ -192,6 +193,7 @@ function Remove-ScenarioTree([string]$Path){
 
 function Enter-Scenario([string]$Name){
     $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
+    $script:missingMachineKeys=Get-RooIndustriesMissingMachineKeys
     $script:scenarioRoot=Join-Path $work ($Name+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
     $script:policyParent=Join-Path $script:scenarioRoot 'data'
     $script:policyRoot=Join-Path $script:policyParent 'process-rules'
@@ -232,6 +234,7 @@ function Exit-Scenario {
     Start-Sleep -Milliseconds 500
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    try {Remove-RooIndustriesEmptyMachineKeys $script:missingMachineKeys} catch {$problems.Add('Empty marker key cleanup: '+$_.Exception.Message)}
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
         try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}
     }

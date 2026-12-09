@@ -1237,6 +1237,7 @@ function Test-ScenarioCleanupMarkerIsolation {
         Assert ((Test-Exact $markers.GetValue($name) $sid) -and $remaining.Count -eq 0) 'Cleanup removes its exact root markers while preserving another fixture with the same scenario leaf'
     } finally {
         Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
+        Remove-RooIndustriesEmptyMachineKeys $script:missingMachineKeys
         if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction Stop}
     }
 }
