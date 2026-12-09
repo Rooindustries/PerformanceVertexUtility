@@ -1,5 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId,[switch]$AllowFixtureExecution)
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 $result=[ordered]@{appId=$AppId;providerIdentityHash='';owner=(Get-RooIndustriesOperationOwner);providerQueryComplete=$false;

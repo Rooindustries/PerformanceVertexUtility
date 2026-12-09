@@ -9,8 +9,9 @@ param(
     [string]$FixtureDataRoot = '',
     [switch]$AllowFixtureExecution
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 
 function Get-ScanResult {

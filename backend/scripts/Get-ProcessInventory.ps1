@@ -1,8 +1,9 @@
 param(
     [switch]$IncludeCommandLine
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
 function Convert-ToUInt64 {

@@ -34,7 +34,7 @@ function Remove-FixtureTask{
     $service=New-Object -ComObject Schedule.Service;$service.Connect()
     try{$arguments=try{[string]$service.GetFolder('\').GetTask($taskName).Definition.Actions.Item(1).Arguments}catch{''}}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}
     $named=''
-    if($arguments -cmatch ' ([0-9A-F]+)$' -and $Matches[1].Length % 2 -eq 0){$hex=$Matches[1];$named=[Text.Encoding]::UTF8.GetString([byte[]]@(for($i=0;$i -lt $hex.Length;$i+=2){[Convert]::ToByte($hex.Substring($i,2),16)}))}
+    if($arguments -cmatch ' ([0-9A-F]+)$' -and $Matches[1].Length % 4 -eq 0){$hex=$Matches[1];$named=-join @(for($i=0;$i -lt $hex.Length;$i+=4){[char][int]('0x'+$hex.Substring($i,4))})}
     $current=$fixtureRoot -and $named -eq $fixtureRoot -and $arguments.IndexOf('"'+$shipped+'"',[StringComparison]::OrdinalIgnoreCase) -ge 0
     $earlier=$fixtureRoot -and $arguments.EndsWith('-File "'+(Join-Path $fixtureRoot 'startup.ps1')+'"',[StringComparison]::OrdinalIgnoreCase)
     if(-not ($current -or $earlier)){throw 'A sign-in timer task the check did not make exists; it was kept.'}

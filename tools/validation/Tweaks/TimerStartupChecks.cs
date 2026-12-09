@@ -93,7 +93,7 @@ static class TimerStartupChecks
             check((int)definition.Principal.RunLevel == 0 && (int)definition.Principal.LogonType == 3 && (int)definition.Triggers.Item(1).Type == 9, "Startup uses the current interactive user at sign-in without a highest-privilege principal");
             var shipped = TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder());
             check((int)definition.Actions.Count == 1 && (string)definition.Actions.Item(1).Path == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe") &&
-                (string)definition.Actions.Item(1).Arguments == TimerStartupControl.TaskArguments(shipped) + " " + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(control)) &&
+                (string)definition.Actions.Item(1).Arguments == TimerStartupControl.TaskArguments(shipped) + " " + TimerStartupControl.RootArgument(control) &&
                 !File.Exists(Path.Combine(control, "startup.ps1")), "The task runs the shipped startup script through the shared PowerShell arguments, with the data folder as data, and nothing is generated");
             Run(task);
             var deadline = Stopwatch.StartNew();
@@ -279,7 +279,7 @@ static class TimerStartupChecks
             try { arguments = (string)((dynamic)task).Definition.Actions.Item(1).Arguments; }
             finally { Marshal.FinalReleaseComObject(task); }
             var replaced = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
-            check(arguments == TimerStartupControl.TaskArguments(shipped) + " " + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(control)) && !File.Exists(scriptPath) &&
+            check(arguments == TimerStartupControl.TaskArguments(shipped) + " " + TimerStartupControl.RootArgument(control) && !File.Exists(scriptPath) &&
                 replaced is { Phase: "created", Replaces: null } && replaced.Script == shipped && store.Read(startup).Value.GetBoolean(),
                 (toggle ? "Turning the setting on again" : "Opening the app") + " replaces the " + shape + " with the shipped action and no generated script");
         }
@@ -397,7 +397,7 @@ static class TimerStartupChecks
         var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         var start = new ProcessStartInfo(powershell) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment["ROO_INDUSTRIES_FIXTURE_ROOT"] = root;
-        start.Environment["ROO_INDUSTRIES_FIXTURE_HEX"] = Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(root));
+        start.Environment["ROO_INDUSTRIES_FIXTURE_HEX"] = TimerStartupControl.RootArgument(root);
         var command = "$ErrorActionPreference='Stop'; $root=$env:ROO_INDUSTRIES_FIXTURE_ROOT; $hex=$env:ROO_INDUSTRIES_FIXTURE_HEX; $all=@(Get-CimInstance Win32_Process -ErrorAction Stop); " +
             "$owned=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine.IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or $_.CommandLine.IndexOf($hex,[StringComparison]::OrdinalIgnoreCase) -ge 0) }); " +
             "do { $ids=@($owned.ProcessId); $children=@($all | Where-Object { $_.ProcessId -ne $PID -and $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids }); $owned+= $children } while($children.Count); " +

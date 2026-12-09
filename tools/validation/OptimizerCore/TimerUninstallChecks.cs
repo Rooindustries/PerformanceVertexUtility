@@ -79,7 +79,7 @@ static partial class DataFolderChecks
                     SetTaskProperty(action, "Path", Path.Combine(system, "conhost.exe"));
                     var selected = scenario is "different-root" or "older-version" ? Path.Combine(parent, scenario, "startup.ps1") : scriptPath;
                     var shippedAction = new[] { "--headless", Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe"), "-WindowStyle", "Hidden", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", shipped };
-                    SetTaskProperty(action, "Arguments", scenario == "shipped" ? string.Join(' ', shippedAction.Select(value => value.Contains(' ') ? "\"" + value + "\"" : value)) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(timer))
+                    SetTaskProperty(action, "Arguments", scenario == "shipped" ? string.Join(' ', shippedAction.Select(value => value.Contains(' ') ? "\"" + value + "\"" : value)) + " " + TimerStartupControl.RootArgument(timer)
                         : "--headless \"" + Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + selected + "\"");
                     task = CallTaskMember(folder, "RegisterTaskDefinition", name, definition, 2, owner.UserSid, null, 3, null)!;
                     registered = true;

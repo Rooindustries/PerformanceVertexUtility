@@ -29,13 +29,14 @@ internal sealed class ChangeWatch
         DataGeneration.Settled -= OnSettled;
     }
 
-    public async Task RefreshAsync(Func<Task<bool>> refresh)
+    public async Task<bool> RefreshAsync(Func<Task<bool>> refresh)
     {
         var started = _seen.BeginRead();
         var succeeded = false;
         try { succeeded = await refresh(); }
         finally { _seen.EndRead(started, succeeded); }
         if (succeeded && Changed && !DataGeneration.Changing) Run(revisit: false);
+        return succeeded;
     }
 
     public void OperationStarted() => _seen.BeginOwn();

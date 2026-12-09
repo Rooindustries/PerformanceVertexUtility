@@ -24,7 +24,7 @@ public sealed partial class OptimizerService
 {
     public async Task<GameSessionReview> PreviewGameSessionAsync(int launcherId, string gamePath, Dictionary<string, JsonElement> controls, bool acceptLauncherScope)
     {
-        var directory = await NewOperationDirectoryAsync("game-session");
+        var directory = await NewScriptOperationDirectoryAsync("game-session");
         var path = Path.Combine(directory, "preview.json");
         try
         {

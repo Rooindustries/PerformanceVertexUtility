@@ -248,8 +248,14 @@ public static class GovernorLog
         }
         clock.Restart();
         var fresh = Open(path, clock);
-        var earlierNote = earlierChecked && earlierMissing ? name + ".1 was not found.\n" : (earlierBusy ? name + ".1 was busy and skipped.\n" : "") + EarlierChanged + "\n";
-        using (fresh.Stream) return (false, [(name + ".1", [], earlierNote), Part(Tail(path, fresh, room, clock))]);
+        using (fresh.Stream)
+        {
+            var newer = Part(Tail(path, fresh, room, clock));
+            var last = Open(path + ".1", clock);
+            last.Stream?.Dispose();
+            var earlierNote = earlierChecked && earlierMissing && Missing(last.Error) ? name + ".1 was not found.\n" : (earlierBusy ? name + ".1 was busy and skipped.\n" : "") + EarlierChanged + "\n";
+            return (false, [(name + ".1", [], earlierNote), newer]);
+        }
     }
 
     private static (string, byte[], string) Part((string Name, byte[] Tail, Exception? Error) log) => (log.Name, log.Tail, log.Error switch

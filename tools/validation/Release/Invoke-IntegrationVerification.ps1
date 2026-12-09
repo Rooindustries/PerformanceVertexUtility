@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory=$true)][ValidateSet('preflight','validators','release-build','install-old','upgrade','install-other','static-checks','scenario','setup-fallbacks','uninstall','summary','cleanup')][string]$Phase,
-    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
+    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','migration-clm-remove','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
     [string]$Source=(Join-Path $env:TEMP 'roo-industries-integration-src'),
     [string]$Evidence=(Join-Path $env:TEMP 'roo-industries-integration-evidence'),
     [string]$OldInstaller='',
@@ -9,7 +9,7 @@
     [string]$Label='other',
     [int]$Minutes=45,
     [string[]]$Only=@(),
-    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
+    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-migration-clm-remove','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
     [switch]$TestHooks,
     [switch]$ReplaceExisting,
     [string]$BuildOutput='',
@@ -33,6 +33,10 @@ $userEnvironment='HKCU:\Environment'
 $plantedName='DOTNET_STARTUP_HOOKS'
 $plantedValue='C:\RooIndustriesNoSuchFolder\hook.dll'
 $rooHklm='HKLM\SOFTWARE\RooIndustries'
+$knownSkips=@{
+    'optimizer-core'=@('SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner')
+    'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
+}
 $requiredChecks=@{
     'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
     'setup-fallbacks'=@('setup-fallbacks exit 0')
@@ -46,6 +50,7 @@ $requiredChecks=@{
     'scenario-migration-before'=@('the earlier version applied the tweak profile','the earlier version saved the governor rule','the earlier version enforces the rule on the probe','the earlier version has a governor task and a running governor worker to replace','the earlier version registered the sign-in timer','the earlier version applied the download folder blocker and saved its receipt')
     'scenario-migration-undo-blocker'=@('the new version undoes the download folder blocker applied by the earlier version')
     'scenario-migration-timer-on'=@('the new version starts the timer and creates its state folder outside the data folder','the timer worker runs from the installed helper')
+    'scenario-migration-clm-remove'=@('an uninstall setup in Constrained Language removes the sign-in timer task this install owns','the Constrained Language uninstall removes exactly that task and no other','the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does')
     'scenario-migration-after'=@('the probe from before the upgrade is still running','after the upgrade the governor still enforces the earlier rule','the upgraded install has a governor task','upgraded governor task * registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','the governor worker running after the upgrade is the installed new one','upgraded governor worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','a process started after the upgrade gets the migrated rule from the new governor','the Undo page lists the profile applied by the earlier version','the app asks once about a backup saved by an older version only when it was saved before the data folder was protected','the sign-in timer of the earlier version is still registered after the upgrade','the new version restores the tweak applied by the earlier version','deleting the migrated rule gives the probe its normal priority back')
 }
 $noSuch='C:\RooIndustriesNoSuchFolder'
@@ -57,6 +62,7 @@ if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'
 function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add-Content -LiteralPath $log -Value $line -Encoding UTF8;$line}
 $script:Failures=0
 function Check([bool]$Ok,[string]$Name,[string]$Detail=''){if(-not $Ok){$script:Failures++};Log ($(if($Ok){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail)}
+function Skip([string]$Name,[string]$Detail){Log ('SKIP '+$Name+' :: '+$Detail)}
 function Invoke-Native([string]$File,[string[]]$Arguments,[string[]]$Stdin=@()){
     $previous=$ErrorActionPreference;$ErrorActionPreference='Continue'
     try {
@@ -120,7 +126,10 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
         }
         Check $same ($Name+' left the real data folders and the protection markers as it found them') $guardDetail
     }
-    Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) ($Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))) (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')
+    $summary=$Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))
+    $unknownSkips=@($skips|Where-Object {$knownSkips[$Name] -cnotcontains $_})
+    if($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -and -not$unknownSkips.Count){foreach($skip in $skips){Skip $summary $skip}}
+    else{Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) $summary (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')}
 }
 function Uninstall-App {
     $uninstaller=Get-ChildItem -LiteralPath $app -Filter 'unins*.exe' -ErrorAction SilentlyContinue|Select-Object -First 1
@@ -144,7 +153,7 @@ function Get-VerificationInvocationTask {
     $variable=Get-Variable RooIndustriesVerificationInvocationContext -Scope Global -ErrorAction SilentlyContinue
     if(-not$variable){return $null}
     $context=$variable.Value
-    if(-not$context -or $context.protocol -cne 'roo-industries-verification-invocation/v1' -or -not$context.run -or -not$context.taskName -or -not$context.task -or -not$context.wrapper){throw 'Missing verification invocation context'}
+    if(-not$context -or $context.protocol -cne 'roo-industries-verification-invocation/v1' -or -not$context.run -or -not$context.taskName -or -not$context.task -or -not$context.wrapper -or -not$context.wrapperSha256){throw 'Missing verification invocation context'}
     Assert-SealedRecovery $context.run
     $task=$context.task;$wrapper=$context.wrapper
     if($task.name -cne $context.taskName -or $task.path -cne '\' -or -not$task.xml -or -not$task.sddl -or -not$wrapper.pid -or -not$wrapper.creationTimeFileTimeUtc -or -not$wrapper.imagePath){throw 'Verification invocation receipt scope differs'}
@@ -166,11 +175,13 @@ function Get-VerificationInvocationTask {
         if($actions.Count -ne 1 -or @($xml.SelectNodes('/t:Task/t:Actions/*',$ns)).Count -ne 1){throw 'Verification invocation task actions differ'}
         $action=$actions[0]
         if($action.WorkingDirectory -cne $context.run -or [RooIndustriesValidationOwnership.Native]::Canonical([string]$action.Command) -cne [RooIndustriesValidationOwnership.Native]::Canonical((Join-Path $system 'conhost.exe'))){throw 'Verification invocation task frame differs'}
-        $pattern='^--headless "'+[regex]::Escape((Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'))+'" (-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+)$'
-        if([string]$action.Arguments -cnotmatch $pattern){throw 'Verification invocation task command differs'}
-        $suffix=$Matches[1]
+        $wrapperFile=Join-Path $context.run 'wrapper.ps1';$powershell=Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
+        $expected='--headless "'+$powershell+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$wrapperFile+'"'
+        if([string]$action.Arguments -cne $expected){throw ('Verification invocation task command differs: actual '+$action.Arguments+'; expected '+$expected)}
+        $expected=@($powershell,'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$wrapperFile|ForEach-Object {if($_ -match '\s'){'"'+$_+'"'}else{$_}}) -join ' '
         $parentRow=Get-CimInstance Win32_Process -Filter ('ProcessId='+$wrapper.pid) -ErrorAction Stop
-        if(-not$parentRow -or -not([string]$parentRow.CommandLine).EndsWith(' '+$suffix,[StringComparison]::Ordinal)){throw 'Verification task does not launch the current wrapper'}
+        if(-not$parentRow -or [string]$parentRow.CommandLine -cne $expected){throw ('Verification task does not launch the current wrapper: actual '+$(if($parentRow){$parentRow.CommandLine}else{'<no process>'})+'; expected '+$expected)}
+        if((Get-FileHash -LiteralPath $wrapperFile -Algorithm SHA256).Hash -cne $context.wrapperSha256){throw 'Verification wrapper file differs from the one this run wrote'}
         Assert-OwnedTaskUnchanged $task
         if($parent.HasExited){throw 'Verification wrapper exited during capture'}
         return $task.path+$task.name
@@ -1304,10 +1315,15 @@ switch($Phase){
             $passLines=@($lines|Where-Object {$_ -cmatch '^\S+ PASS '}|ForEach-Object {($_ -creplace '^\S+ PASS ','')})
             $failed=@($lines|Where-Object {$_ -cmatch '^\S+ (FAIL|FATAL|ERROR) '}).Count
             $skipped=@($lines|Where-Object {$_ -cmatch '^\S+ (SKIPPED|NOT RUN) '}).Count
-            Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            $skipLines=@($lines|Where-Object {$_ -cmatch '^\S+ SKIP '}|ForEach-Object {($_ -creplace '^\S+ SKIP ','')})
+            $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
+            Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            foreach($line in $known){Skip ('phase '+$name) $line}
             foreach($needle in @($requiredChecks[$name]|Where-Object {$_})){
                 $found=@($passLines|Where-Object {$_ -like ('*'+$needle+'*')}).Count
-                Check ($found -ge 1) ('phase '+$name+' ran the check: '+$needle) ('passed '+$found+' time(s)')
+                $skippedFor=@($known|Where-Object {$_ -like ('*'+$needle+'*')})
+                if(-not$found -and $skippedFor.Count){Skip ('phase '+$name+' ran the check: '+$needle) $skippedFor[0]}
+                else{Check ($found -ge 1) ('phase '+$name+' ran the check: '+$needle) ('passed '+$found+' time(s)')}
             }
         }
     }

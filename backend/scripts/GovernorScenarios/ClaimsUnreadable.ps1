@@ -253,6 +253,19 @@ function New-ClaimsScriptFixture([string]$Repo,[bool]$TestHooks){
     return Join-Path $backend 'scripts'
 }
 
+function Get-ClaimsTimeoutDetail([int]$ProcessId,[string]$Folder){
+    $all=@(Get-CimInstance Win32_Process)
+    $ids=New-Object System.Collections.Generic.List[int];$ids.Add($ProcessId)
+    $lines=@('Process tree (id, parent, started, command line):')
+    for($index=0;$index -lt $ids.Count;$index++){
+        foreach($process in @($all|Where-Object {$_.ProcessId -eq $ids[$index]})){$lines+=''+$process.ProcessId+' '+$process.ParentProcessId+' '+$process.CreationDate.ToString('o')+' '+$process.CommandLine}
+        foreach($descendant in @($all|Where-Object {$_.ParentProcessId -eq $ids[$index] -and -not $ids.Contains([int]$_.ProcessId)})){$ids.Add([int]$descendant.ProcessId)}
+    }
+    $lines+='Session folder (last write UTC, bytes, path):'
+    $lines+=@(Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.LastWriteTimeUtc.ToString('o')+' '+$(if($_.PSIsContainer){'dir'}else{$_.Length})+' '+$_.FullName})
+    return "`n"+($lines -join "`n")
+}
+
 function Test-ScenarioClaimsProductionPause {
     $name='ClaimsProductionPause.exe'
     $probe=Start-Probe (Copy-Probe $name)
@@ -265,7 +278,7 @@ function Test-ScenarioClaimsProductionPause {
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $child=Start-ClaimsChild '$scriptsRoot=$fixtureScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;fixtureScripts=$fixtureScripts}
     $finished=$child.process.WaitForExit(15000)
-    Assert $finished ('A script without the hooks marker ignores the 60-second pause file'+$(if(-not $finished){': '+$child.job.Output+$child.job.Error}))
+    Assert $finished ('A script without the hooks marker ignores the 60-second pause file'+$(if(-not $finished){': '+$child.job.Output+$child.job.Error+(Get-ClaimsTimeoutDetail $child.process.Id $sessions)}))
     $result=Wait-ClaimsChild $child 1
     Note 'productionSession' @{seconds=$clock.Elapsed.TotalSeconds;status=$result.status}
     Assert ($result.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'The production session applies its real probe within the normal bound'

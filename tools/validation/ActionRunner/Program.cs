@@ -13,9 +13,13 @@ var previousNvidiaSabotage = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_
 var previousNoChange = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_PROCESS_NO_CHANGE");
 var previousNvidiaMode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE");
 var checks = 0;
-void Check(bool condition, string message)
+void Check(bool condition, string message, params object?[] read)
 {
-    if (!condition) throw new InvalidOperationException(message);
+    if (!condition)
+    {
+        var counts = Directory.EnumerateFiles(root, "*-count.txt").Select(path => Path.GetFileName(path) + "=" + File.ReadAllText(path).Trim());
+        throw new InvalidOperationException(message + " | read: " + string.Join(" | ", read.Select(value => value ?? "null").Append(string.Join(", ", counts))));
+    }
     checks++;
     Console.WriteLine("PASS " + message);
 }
@@ -49,22 +53,24 @@ try
     var reopened = new LiveDataService(new BackendLocator(), recoveryDirectory);
 
     var generic = Path.Combine(scripts, "fixture.ps1");
-    await File.WriteAllTextAsync(generic, "Write-Output '{\"status\":\"success\"}'; exit 7");
+    const int failedExit = 7;
+    await File.WriteAllTextAsync(generic, $$"""Write-Output ('{"status":"success","languageMode":"' + $ExecutionContext.SessionState.LanguageMode + '"}'); exit {{failedExit}}""");
     var failed = await service.RunBackendScriptResultAsync("fixture.ps1");
-    Check(failed.Value?.Contains("success") == true && failed.Error?.Contains("code 1") == true && service.LastError == failed.Error,
-        "A failed command preserves its JSON output and exact nonzero exit error");
-    Check(await service.RunBackendScriptTextAsync("fixture.ps1") is null,
-        "Text-only callers cannot receive failed output as successful data");
+    Check(failed.Value?.Contains("success") == true && failed.Error?.Contains($"(code {failedExit})") == true && service.LastError == failed.Error,
+        "A failed command preserves its JSON output and exact nonzero exit error", failed, service.LastError);
+    var failedText = await service.RunBackendScriptTextAsync("fixture.ps1");
+    Check(failedText is null,
+        "Text-only callers cannot receive failed output as successful data", failedText, service.LastError);
     await File.WriteAllTextAsync(generic, "Write-Output '{\"status\":\"success\"}'; exit 0");
     var success = await service.RunBackendScriptResultAsync("fixture.ps1");
     Check(success.Value?.Contains("success") == true && success.Error is null && service.LastError is null,
-        "A successful command clears the prior operation error");
+        "A successful command clears the prior operation error", success, service.LastError);
 
     var firstApply = service.ApplyProcessProfileResultAsync();
     await WaitFor(Path.Combine(root, "process-apply-started"));
     var rejectedApply = await reopened.ApplyProcessProfileResultAsync();
     Check(rejectedApply.Value is null && rejectedApply.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true && Counter("process-apply-count.txt") == 1,
-        "A second process apply loses the cross-instance lease without starting its script");
+        "A second process apply loses the cross-instance lease without starting its script", rejectedApply);
     File.WriteAllText(Path.Combine(root, "process-apply-release"), "release");
     var firstApplyResult = await firstApply;
     var firstProcess = service.ProcessProfileRecovery;
@@ -72,12 +78,12 @@ try
             && reopened.ProcessProfileRecovery == firstProcess
             && firstProcess.Path == Path.Combine(recoveryDirectory, "process-profile-backups", firstProcess.Generation!, "backup.json")
             && !File.Exists(Path.Combine(recoveryDirectory, "process-profile-apply.json")),
-        "Process apply persists its verified recovery before releasing the operation lease");
+        "Process apply persists its verified recovery before releasing the operation lease", firstApplyResult, firstProcess, reopened.ProcessProfileRecovery);
 
     var laterApply = await reopened.ApplyProcessProfileResultAsync();
     Check(laterApply.Value is null && laterApply.Error == "Restore the last change first"
             && Counter("process-apply-count.txt") == 1 && service.ProcessProfileRecovery == firstProcess,
-        "A later process apply waits until the pending recovery is restored and keeps its pointer");
+        "A later process apply waits until the pending recovery is restored and keeps its pointer", laterApply, service.ProcessProfileRecovery);
 
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_PROCESS_RESTORE", "1");
     var restore = reopened.RestoreProcessProfileResultAsync(firstProcess!);
@@ -86,33 +92,34 @@ try
     Check(applyDuringRestore.Value is null
             && applyDuringRestore.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true
             && Counter("process-apply-count.txt") == 1,
-        "Process apply cannot start while another instance is restoring");
+        "Process apply cannot start while another instance is restoring", applyDuringRestore);
     File.WriteAllText(Path.Combine(root, "process-restore-release"), "release");
     var restoreResult = await restore;
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_PROCESS_RESTORE", null);
     Check(restoreResult.Error is null && restoreResult.RecoveryPath is null && service.ProcessProfileRecovery is null,
-        "Confirmed process restore clears its exact pointer before releasing the lease");
+        "Confirmed process restore clears its exact pointer before releasing the lease", restoreResult, service.ProcessProfileRecovery);
 
     var processGeneration = Path.Combine(recoveryDirectory, "process-profile-operation-generation.json");
     var generationBeforeNoChange = File.Exists(processGeneration) ? File.ReadAllText(processGeneration) : null;
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_PROCESS_NO_CHANGE", "1");
     var noChange = await service.ApplyProcessProfileResultAsync();
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_PROCESS_NO_CHANGE", null);
+    var noChangeRecovery = new LiveDataService(new BackendLocator(), recoveryDirectory).ProcessProfileRecovery;
     Check(noChange.Error is null && noChange.RecoveryPath is null && Counter("process-apply-count.txt") == 2
-            && new LiveDataService(new BackendLocator(), recoveryDirectory).ProcessProfileRecovery is null
+            && noChangeRecovery is null
             && !service.ProcessProfileRestorePending
             && (File.Exists(processGeneration) ? File.ReadAllText(processGeneration) : null) == generationBeforeNoChange,
-        "A confirmed no-change process apply leaves no recovery and restores the prior operation generation");
+        "A confirmed no-change process apply leaves no recovery and restores the prior operation generation", noChange, noChangeRecovery, service.ProcessProfileRestorePending);
 
     var secondApplyResult = await service.ApplyProcessProfileResultAsync();
     var secondProcess = new LiveDataService(new BackendLocator(), recoveryDirectory).ProcessProfileRecovery;
     Check(secondProcess is not null && secondProcess.Valid() && secondProcess != firstProcess
             && secondApplyResult.RecoveryPath == secondProcess.Path,
-        "A new service instance observes the process pointer from the later completed operation");
+        "A new service instance observes the process pointer from the later completed operation", secondApplyResult, secondProcess);
     var staleRestore = await service.RestoreProcessProfileResultAsync(firstProcess!);
     Check(staleRestore.Value is null && staleRestore.Error?.Contains("no longer current", StringComparison.OrdinalIgnoreCase) == true
             && Counter("process-restore-count.txt") == 1 && reopened.ProcessProfileRecovery == secondProcess,
-        "An older process recovery cannot run or clear a newer pointer");
+        "An older process recovery cannot run or clear a newer pointer", staleRestore, reopened.ProcessProfileRecovery);
 
     var lockFailureDirectory = Path.Combine(root, "lock-open-failure");
     Directory.CreateDirectory(Path.Combine(lockFailureDirectory, "process-profile-operation.lock"));
@@ -126,7 +133,7 @@ try
             && nvidiaLockFailure.Error?.Contains("lock could not be opened", StringComparison.OrdinalIgnoreCase) == true
             && Counter("process-apply-count.txt") == processCountBeforeLockFailure
             && Counter("nvidia-apply-count.txt") == nvidiaCountBeforeLockFailure,
-        "Lock path failures are reported distinctly from contention and dispatch no helper");
+        "Lock path failures are reported distinctly from contention and dispatch no helper", processLockFailure, nvidiaLockFailure);
 
     var generationFailureDirectory = Path.Combine(root, "generation-write-failure");
     string[] readOnlyGenerations =
@@ -149,7 +156,7 @@ try
             && nvidiaGenerationFailure.Error?.Contains("generation could not be recorded", StringComparison.OrdinalIgnoreCase) == true
             && Counter("process-apply-count.txt") == processCountBeforeLockFailure
             && Counter("nvidia-apply-count.txt") == nvidiaCountBeforeLockFailure,
-        "Generation persistence failures reject both actions before helper dispatch");
+        "Generation persistence failures reject both actions before helper dispatch", processGenerationFailure, nvidiaGenerationFailure);
 
     var failedRecoveryDirectory = Path.Combine(root, "recovery-write-failure");
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", failedRecoveryDirectory);
@@ -158,22 +165,24 @@ try
     var failedPersistence = await failedPersistenceService.ApplyProcessProfileResultAsync();
     var failedProcessHandle = ProcessProfileRecovery.FromApply(failedPersistence.Value, failedPersistence.RecoveryGeneration);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_PROCESS_POINTER", null);
+    var failedPersistenceRecovery = new LiveDataService(new BackendLocator(), failedRecoveryDirectory).ProcessProfileRecovery;
     Check(failedPersistence.Value is not null && failedPersistence.Error?.Contains("could not be saved", StringComparison.OrdinalIgnoreCase) == true
             && failedPersistence.RecoveryPath is not null && failedProcessHandle?.Path == failedPersistence.RecoveryPath
-            && new LiveDataService(new BackendLocator(), failedRecoveryDirectory).ProcessProfileRecovery == failedProcessHandle,
-        "Process persistence failure preserves the operation JSON, error, and verified in-window recovery path");
+            && failedPersistenceRecovery == failedProcessHandle,
+        "Process persistence failure preserves the operation JSON, error, and verified in-window recovery path", failedPersistence, failedProcessHandle, failedPersistenceRecovery);
     Directory.Delete(Path.Combine(failedRecoveryDirectory, "process-profile-recovery.json"));
     var applyCountBeforeFailedPointer = Counter("process-apply-count.txt");
     var blockedByFailedPointer = await new LiveDataService(new BackendLocator(), failedRecoveryDirectory)
         .ApplyProcessProfileResultAsync();
     var processRestoreCount = Counter("process-restore-count.txt");
     var restoredFailedHandle = await failedPersistenceService.RestoreProcessProfileResultAsync(failedProcessHandle!);
+    var restoredFailedRecovery = new LiveDataService(new BackendLocator(), failedRecoveryDirectory).ProcessProfileRecovery;
     Check(blockedByFailedPointer.Error == "Restore the last change first"
             && Counter("process-apply-count.txt") == applyCountBeforeFailedPointer
             && restoredFailedHandle.Error is null && Counter("process-restore-count.txt") == processRestoreCount + 1
-            && new LiveDataService(new BackendLocator(), failedRecoveryDirectory).ProcessProfileRecovery is null
+            && restoredFailedRecovery is null
             && !File.Exists(Path.Combine(failedRecoveryDirectory, "process-profile-apply.json")),
-        "A process recovery whose pointer could not be saved blocks a later apply and restores through its handle");
+        "A process recovery whose pointer could not be saved blocks a later apply and restores through its handle", blockedByFailedPointer, restoredFailedHandle, restoredFailedRecovery);
     var unreadDirectory = Path.Combine(root, "recovery-unreadable-new-instance");
     var unreadGeneration = Guid.NewGuid().ToString("N");
     var unreadBackup = Path.Combine(unreadDirectory, "process-profile-backups", unreadGeneration, "backup.json");
@@ -194,45 +203,47 @@ try
             && unreadApply.Error?.StartsWith("The last process recovery could not be checked", StringComparison.Ordinal)
                 == true
             && Counter("process-apply-count.txt") == applyCountBeforeUnread,
-        "A new app instance offers no recovery from an unreadable reference and refuses apply before its script");
+        "A new app instance offers no recovery from an unreadable reference and refuses apply before its script", unreadRecovery, unreadApply);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", recoveryDirectory);
 
     var firstNvidiaApply = service.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     await WaitFor(Path.Combine(root, "nvidia-apply-started"));
     var rejectedNvidiaApply = await reopened.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     Check(rejectedNvidiaApply.Value is null && rejectedNvidiaApply.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true && Counter("nvidia-apply-count.txt") == 1,
-        "A second NVIDIA apply loses the cross-instance lease without starting its script");
+        "A second NVIDIA apply loses the cross-instance lease without starting its script", rejectedNvidiaApply);
     File.WriteAllText(Path.Combine(root, "nvidia-apply-release"), "release");
     await firstNvidiaApply;
     var firstNvidia = await reopened.ReadNvidiaProfileRecoveryAsync("base-profile");
     Check(firstNvidia is not null && firstNvidia.RollbackManifestPath.StartsWith(recoveryDirectory, StringComparison.OrdinalIgnoreCase)
             && firstNvidia.ExportPath.StartsWith(recoveryDirectory, StringComparison.OrdinalIgnoreCase),
-        "Injected recovery storage contains the NVIDIA artifacts and pointer from the completed apply");
+        "Injected recovery storage contains the NVIDIA artifacts and pointer from the completed apply", firstNvidia);
 
     await reopened.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     var secondNvidia = await service.ReadNvidiaProfileRecoveryAsync("base-profile");
     Check(secondNvidia is not null && secondNvidia != firstNvidia,
-        "A later NVIDIA apply replaces the pointer with its exact artifacts");
+        "A later NVIDIA apply replaces the pointer with its exact artifacts", firstNvidia, secondNvidia);
     var staleNvidiaRestore = await service.RestoreNvidiaProfileResultAsync(firstNvidia!, true);
+    var staleNvidiaPointer = await reopened.ReadNvidiaProfileRecoveryAsync("base-profile");
     Check(staleNvidiaRestore.Value is null && staleNvidiaRestore.Error?.Contains("no longer current", StringComparison.OrdinalIgnoreCase) == true && Counter("nvidia-restore-count.txt") == 0
-            && await reopened.ReadNvidiaProfileRecoveryAsync("base-profile") == secondNvidia,
-        "An older NVIDIA recovery cannot run or clear a newer pointer");
+            && staleNvidiaPointer == secondNvidia,
+        "An older NVIDIA recovery cannot run or clear a newer pointer", staleNvidiaRestore, staleNvidiaPointer);
 
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_NVIDIA_RESTORE", "1");
     var nvidiaRestore = reopened.RestoreNvidiaProfileResultAsync(secondNvidia!, true);
     await WaitFor(Path.Combine(root, "nvidia-restore-started"));
     var nvidiaApplyDuringRestore = await service.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     Check(nvidiaApplyDuringRestore.Value is null && nvidiaApplyDuringRestore.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true && Counter("nvidia-apply-count.txt") == 2,
-        "NVIDIA apply cannot start while another instance is restoring");
+        "NVIDIA apply cannot start while another instance is restoring", nvidiaApplyDuringRestore);
     File.WriteAllText(Path.Combine(root, "nvidia-restore-release"), "release");
     var nvidiaRestoreResult = await nvidiaRestore;
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_NVIDIA_RESTORE", null);
-    Check(nvidiaRestoreResult.Error is null && nvidiaRestoreResult.RecoveryPath is null && await service.ReadNvidiaProfileRecoveryAsync("base-profile") is null,
-        "Confirmed NVIDIA restore clears its exact pointer before releasing the lease");
+    var restoredNvidia = await service.ReadNvidiaProfileRecoveryAsync("base-profile");
+    Check(nvidiaRestoreResult.Error is null && nvidiaRestoreResult.RecoveryPath is null && restoredNvidia is null,
+        "Confirmed NVIDIA restore clears its exact pointer before releasing the lease", nvidiaRestoreResult, restoredNvidia);
     await service.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     var thirdNvidia = await new LiveDataService(new BackendLocator(), recoveryDirectory).ReadNvidiaProfileRecoveryAsync("base-profile");
     Check(thirdNvidia is not null && thirdNvidia != secondNvidia,
-        "A new service instance observes the NVIDIA pointer from the later completed operation");
+        "A new service instance observes the NVIDIA pointer from the later completed operation", secondNvidia, thirdNvidia);
 
     var failedNvidiaDirectory = Path.Combine(root, "nvidia-recovery-write-failure");
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", failedNvidiaDirectory);
@@ -243,7 +254,7 @@ try
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_NVIDIA_POINTER", null);
     Check(failedNvidiaPersistence.Value is not null && failedNvidiaPersistence.Error?.Contains("could not be saved", StringComparison.OrdinalIgnoreCase) == true
             && failedNvidiaPersistence.RecoveryPath == failedNvidiaHandle?.RollbackManifestPath,
-        "NVIDIA pointer persistence failure preserves the exact validated artifact across page service instances");
+        "NVIDIA pointer persistence failure preserves the exact validated artifact across page service instances", failedNvidiaPersistence, failedNvidiaHandle);
     Directory.Delete(Path.Combine(failedNvidiaDirectory, "nvidia-profile-recovery.json"));
     var newerFailedNvidiaService = new LiveDataService(new BackendLocator(), failedNvidiaDirectory);
     await newerFailedNvidiaService.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
@@ -253,7 +264,7 @@ try
     Check(newerFailedNvidia is not null && newerFailedNvidia != failedNvidiaHandle
             && rejectedFailedNvidia.Error?.Contains("no longer current", StringComparison.OrdinalIgnoreCase) == true
             && Counter("nvidia-restore-count.txt") == nvidiaRestoreCount,
-        "A newer NVIDIA operation invalidates an in-memory handle created after pointer persistence failed");
+        "A newer NVIDIA operation invalidates an in-memory handle created after pointer persistence failed", newerFailedNvidia, failedNvidiaHandle, rejectedFailedNvidia);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", recoveryDirectory);
 
     var noImportDirectory = Path.Combine(root, "nvidia-no-import");
@@ -264,8 +275,9 @@ try
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE", "NoImport");
     await noImportService.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE", null);
-    Check(beforeNoImport is not null && await noImportService.ReadNvidiaProfileRecoveryAsync("base-profile") == beforeNoImport,
-        "Identity-bound explicit no-import evidence preserves the prior NVIDIA generation and recovery");
+    var afterNoImport = await noImportService.ReadNvidiaProfileRecoveryAsync("base-profile");
+    Check(beforeNoImport is not null && afterNoImport == beforeNoImport,
+        "Identity-bound explicit no-import evidence preserves the prior NVIDIA generation and recovery", beforeNoImport, afterNoImport);
 
     var missingProofDirectory = Path.Combine(root, "nvidia-missing-no-import-proof");
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", missingProofDirectory);
@@ -274,8 +286,9 @@ try
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE", "MissingProof");
     await missingProofService.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE", null);
-    Check(await missingProofService.ReadNvidiaProfileRecoveryAsync("base-profile") is null,
-        "Missing no-import evidence leaves the newer NVIDIA generation unknown instead of reviving the prior pointer");
+    var missingProofRecovery = await missingProofService.ReadNvidiaProfileRecoveryAsync("base-profile");
+    Check(missingProofRecovery is null,
+        "Missing no-import evidence leaves the newer NVIDIA generation unknown instead of reviving the prior pointer", missingProofRecovery);
 
     var contradictoryProofDirectory = Path.Combine(root, "nvidia-contradictory-no-import-proof");
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", contradictoryProofDirectory);
@@ -284,8 +297,9 @@ try
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE", "ContradictoryProof");
     await contradictoryProofService.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE", null);
-    Check(await contradictoryProofService.ReadNvidiaProfileRecoveryAsync("base-profile") is null,
-        "Contradictory manifest evidence leaves the newer NVIDIA generation unknown instead of reviving the prior pointer");
+    var contradictoryProofRecovery = await contradictoryProofService.ReadNvidiaProfileRecoveryAsync("base-profile");
+    Check(contradictoryProofRecovery is null,
+        "Contradictory manifest evidence leaves the newer NVIDIA generation unknown instead of reviving the prior pointer", contradictoryProofRecovery);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", recoveryDirectory);
 
     var independentDirectory = Path.Combine(root, "independent-generation");
@@ -304,7 +318,7 @@ try
     Check(independentService.ProcessProfileRecovery == externalProcess && independentProcessReader.ProcessProfileRecovery == externalProcess
             && independentStaleProcess.Error?.Contains("no longer current", StringComparison.OrdinalIgnoreCase) == true
             && Counter("process-restore-count.txt") == independentRestoreCount,
-        "A newer durable process generation outranks stale in-process caches across service instances");
+        "A newer durable process generation outranks stale in-process caches across service instances", independentService.ProcessProfileRecovery, independentProcessReader.ProcessProfileRecovery, independentStaleProcess);
 
     await independentService.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     var cachedNvidia = (await independentService.ReadNvidiaProfileRecoveryAsync("base-profile"))!;
@@ -320,11 +334,13 @@ try
     var independentNvidiaReader = new LiveDataService(new BackendLocator(), independentDirectory);
     var independentNvidiaRestoreCount = Counter("nvidia-restore-count.txt");
     var independentStaleNvidia = await independentService.RestoreNvidiaProfileResultAsync(cachedNvidia, true);
-    Check(await independentService.ReadNvidiaProfileRecoveryAsync("base-profile") == externalNvidia
-            && await independentNvidiaReader.ReadNvidiaProfileRecoveryAsync("base-profile") == externalNvidia
+    var independentNvidia = await independentService.ReadNvidiaProfileRecoveryAsync("base-profile");
+    var independentReaderNvidia = await independentNvidiaReader.ReadNvidiaProfileRecoveryAsync("base-profile");
+    Check(independentNvidia == externalNvidia
+            && independentReaderNvidia == externalNvidia
             && independentStaleNvidia.Error?.Contains("no longer current", StringComparison.OrdinalIgnoreCase) == true
             && Counter("nvidia-restore-count.txt") == independentNvidiaRestoreCount,
-        "A newer durable NVIDIA generation outranks stale in-process caches across service instances");
+        "A newer durable NVIDIA generation outranks stale in-process caches across service instances", independentNvidia, independentReaderNvidia, independentStaleNvidia);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", recoveryDirectory);
 
     var formerId = "legacy-fixture";
@@ -356,20 +372,22 @@ try
     var formerPending = await formerService.ReadNvidiaProfileRecoveryAsync("base-profile");
     var formerRestoreCount = Counter("nvidia-restore-count.txt");
     var formerRestore = formerPending is null ? null : await formerService.RestoreNvidiaProfileResultAsync(formerPending, true);
+    var formerAfterRestore = await formerService.ReadNvidiaProfileRecoveryAsync("base-profile");
     Check(formerPending == formerSaved && formerRestore is { Error: null } && Counter("nvidia-restore-count.txt") == formerRestoreCount + 1
-            && await formerService.ReadNvidiaProfileRecoveryAsync("base-profile") is null
+            && formerAfterRestore is null
             && File.Exists(formerSaved.RollbackManifestPath) && File.Exists(formerSaved.ExportPath),
-        "A recovery saved under the profile's former ID is pending for the current profile and restores through it, keeping its files");
+        "A recovery saved under the profile's former ID is pending for the current profile and restores through it, keeping its files", formerPending, formerSaved, formerRestore, formerAfterRestore);
 
     var unknownDirectory = Path.Combine(root, "nvidia-unknown-id");
     var unknownSaved = await SaveNvidia(unknownDirectory, "unknown-fixture");
     var unknownService = new LiveDataService(new BackendLocator(), unknownDirectory);
     var unknownRestoreCount = Counter("nvidia-restore-count.txt");
     var unknownRestore = await unknownService.RestoreNvidiaProfileResultAsync(unknownSaved, true);
-    Check(await unknownService.ReadNvidiaProfileRecoveryAsync("base-profile") is null
+    var unknownPending = await unknownService.ReadNvidiaProfileRecoveryAsync("base-profile");
+    Check(unknownPending is null
             && unknownRestore.Error?.Contains("no longer current", StringComparison.OrdinalIgnoreCase) == true
             && Counter("nvidia-restore-count.txt") == unknownRestoreCount,
-        "A recovery saved under an ID the profile never had is not offered and cannot restore");
+        "A recovery saved under an ID the profile never had is not offered and cannot restore", unknownPending, unknownRestore);
 
     var racedDirectory = Path.Combine(root, "nvidia-former-id-race");
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", racedDirectory);
@@ -381,11 +399,12 @@ try
     var racedNewer = await racedOther.ReadNvidiaProfileRecoveryAsync("base-profile");
     var racedRestoreCount = Counter("nvidia-restore-count.txt");
     var racedRestore = await racedPage.RestoreNvidiaProfileResultAsync(racedSelected!, true);
+    var racedAfter = await racedPage.ReadNvidiaProfileRecoveryAsync("base-profile");
     Check(racedSelected?.ProfileId == formerId && racedNewer?.ProfileId == "base-profile"
             && racedRestore.Error?.Contains("no longer current", StringComparison.OrdinalIgnoreCase) == true
             && Counter("nvidia-restore-count.txt") == racedRestoreCount
-            && await racedPage.ReadNvidiaProfileRecoveryAsync("base-profile") == racedNewer,
-        "A former-ID selection cannot restore or clear a newer apply saved under the current ID");
+            && racedAfter == racedNewer,
+        "A former-ID selection cannot restore or clear a newer apply saved under the current ID", racedSelected, racedNewer, racedRestore, racedAfter);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", recoveryDirectory);
 
     Console.WriteLine($"Passed {checks} native action runner checks.");

@@ -1,3 +1,5 @@
+if($env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE){$ExecutionContext.SessionState.LanguageMode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE}
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 $env:PSModulePath=(Join-Path $PSHOME 'Modules')+';'+(Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsPowerShell\Modules')
 $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)

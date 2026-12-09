@@ -112,16 +112,17 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         catch (Exception error)
         {
             AppLog.Write(nameof(DriversProfilesViewModel), error.ToString());
-            ErrorMessage = ReadFailed;
+            ErrorMessage = AppLog.Refusal(error.Message) ?? ReadFailed;
         }
     }
 
     private async Task LoadHardwareAsync()
     {
-        var hardware = await App.Live.GetDriverHardwareAsync(fresh: Fresh && !Quiet);
+        var hardwareResult = await App.Live.GetDriverHardwareResultAsync(fresh: Fresh && !Quiet);
+        var hardware = hardwareResult.Value;
         if (hardware?.Machine is null)
         {
-            ErrorMessage = ReadFailed;
+            ErrorMessage = AppLog.Refusal(hardwareResult.Error) ?? ReadFailed;
             return;
         }
 

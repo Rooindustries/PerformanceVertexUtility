@@ -3,8 +3,9 @@ param(
     [string]$OutputPath = ''
 )
 
-Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+Set-StrictMode -Version Latest
 
 function Get-RooIndustriesUtcStamp {
     return (Get-Date).ToUniversalTime().ToString('o')

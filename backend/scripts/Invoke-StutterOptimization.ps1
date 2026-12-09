@@ -14,8 +14,9 @@ param(
     [switch]$AllowRealSystemExecution,
     [switch]$UserApproved
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
 $backupRecords = New-Object System.Collections.Generic.List[object]
 $deletedRecords = New-Object System.Collections.Generic.List[object]

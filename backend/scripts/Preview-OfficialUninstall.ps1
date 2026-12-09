@@ -6,8 +6,9 @@ param(
     [string]$PolicyPath = '',
     [string]$OutputPath = ''
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
 

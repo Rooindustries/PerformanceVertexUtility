@@ -1,9 +1,7 @@
-param([Parameter(Mandatory = $true)][ValidatePattern('^(?:[0-9A-F]{2})+$')][string]$Root)
+param([Parameter(Mandatory = $true)][ValidatePattern('^(?:[0-9A-F]{4})+$')][string]$Root)
 $ErrorActionPreference = 'Stop'
-$bytes = [byte[]]::new($Root.Length / 2)
-for ($index = 0; $index -lt $bytes.Length; $index++) { $bytes[$index] = [Convert]::ToByte($Root.Substring(2 * $index, 2), 16) }
-$folder = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
-$receipt = [IO.File]::ReadAllText([IO.Path]::Combine($folder, 'startup.json')) | ConvertFrom-Json
+$folder = -join @(for ($index = 0; $index -lt $Root.Length; $index += 4) { [char][int]('0x' + $Root.Substring($index, 4)) })
+$receipt = Get-Content -LiteralPath (Join-Path $folder 'startup.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($receipt.script -ine $PSCommandPath) { throw 'The timer startup registration names another script; turn the setting on again.' }
 if (@($receipt.verify).Count -eq 0) { throw 'The timer startup registration lists no helper files to check; turn the setting on again.' }
 foreach ($file in @($receipt.verify)) {
