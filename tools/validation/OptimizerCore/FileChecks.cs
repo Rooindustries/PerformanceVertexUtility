@@ -44,7 +44,8 @@ static class FileChecks
             check((File.GetAttributes(text) & FileAttributes.ReadOnly) != 0 && File.ReadAllText(sentinel) == "unrelated", "Read-only metadata and unrelated sibling data survive file recovery");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
-            check(engine.Restore(journalPath).Status == "needsReconciliation" && File.ReadAllText(text) == "new user data", "Repeated file restore preserves newer destination data");
+            var keptNewer = engine.Restore(journalPath);
+            check(keptNewer.Status == "needsReconciliation" && keptNewer.Entries.Any(entry => (entry.Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + text + " was kept")) && File.ReadAllText(text) == "new user data", "Repeated file restore preserves newer destination data");
 
             var partialRoot = Path.Combine(root, "Partial recovery");
             Directory.CreateDirectory(partialRoot);

@@ -702,7 +702,7 @@ static class RelevantOwnerChecks
             {
                 var reason = resumed.Entries[0].Error ?? "";
                 var kept = opened is not null && Directory.Exists(opened);
-                check(failed && resumed.Status == "needsReconciliation" && opened is not null && reason.Contains(opened) && kept && restored.Status == "restored" && back,
+                check(failed && resumed.Status == "needsReconciliation" && opened is not null && reason.Split(Environment.NewLine).Contains(FileCleanupEngine.ChangedAfterReview + opened) && kept && restored.Status == "restored" && back,
                     "R-acl: a batch stopped after its first delete, whose folder's permissions then change, keeps that folder when resumed, stops naming it, and Undo puts the deleted file back: failed " +
                     failed + ", resumed " + resumed.Status + ", folder kept " + kept + ", undo " + restored.Status + ", reason " + reason);
                 return;
