@@ -100,6 +100,7 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
         [pscustomobject]@{task=$taskReceipt;process=$owned.Identity;sessionPath=$SessionPath;sessionSha256=(Get-FileHash -LiteralPath $SessionPath -Algorithm SHA256).Hash}
     } finally { $process.Dispose() }
 }
+function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue; if (-not $process) { return $false }; try { $owned = New-OwnedProcess $process; $null -ne $owned -and $owned.Identity.creationTimeFileTimeUtc -ceq [string]$Identity.creationTimeFileTimeUtc } finally { $process.Dispose() } }
 function Expected-TimerStartup([string]$ControlRoot) {
     $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
     $text = "`$ErrorActionPreference='Stop'`n"
@@ -445,9 +446,13 @@ try {
         $oldWorkers = @(Any-Policy-Workers | Where-Object {$_.CommandLine.IndexOf($oldRequest,[StringComparison]::OrdinalIgnoreCase) -ge 0} | ForEach-Object { [ordered]@{ pid = $_.ProcessId; created = $_.CreationDate.ToUniversalTime().ToString('o'); name = $_.Name } })
         $oldTasks = @(Policy-Tasks | ForEach-Object { $_.TaskName })
         Check ($oldWorkers.Count -ge 1 -and $oldTasks.Count -ge 1) 'the earlier version has a governor task and a running governor worker to replace' ('workers=' + $oldWorkers.Count + ' tasks=' + $oldTasks.Count)
+        Stop-OwnedProcessIdentity $timerOutput.process
+        $timerGone = -not (Timer-WorkerLive $timerOutput.process)
+        $timerKept = @(Get-ScheduledTask -TaskName $timerTask.TaskName -TaskPath '\' -ErrorAction SilentlyContinue).Count -eq 1
+        Check ($timerGone -and $timerKept) 'the exact earlier timer worker has ended, as after a crash, and the earlier sign-in task is still registered' ('pid=' + $timerOutput.process.pid + ' creation=' + $timerOutput.process.creationTimeFileTimeUtc + ' gone=' + $timerGone + ' task=' + $timerTask.TaskName + ' registered=' + $timerKept)
         $script:PersistentOutputTasks = @(Policy-Tasks | ForEach-Object { Get-OwnedTaskReceipt $_.TaskName $_.TaskPath }) + @($timerOutput.task)
-        $script:PersistentOutputProcesses = @(Any-Policy-Workers | Where-Object { $_.CommandLine.IndexOf($oldRequest,[StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { (New-OwnedProcess (Get-Process -Id $_.ProcessId)).Identity }) + @($timerOutput.process)
-        [ordered]@{ registryBefore = $registryBefore; registryApplied = $registryApplied; probeId = $probe.Id; probeStart = $probe.StartTime.ToUniversalTime().ToString('o'); probeIdentity = $MigrationProbeIdentity; probeFileIdentity = $MigrationFileIdentity; oldWorkers = $oldWorkers; oldTasks = $oldTasks; timerTask = $(if ($timerTask) { $timerTask.TaskName } else { '' }); timerScriptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.ps1')).Hash; timerReceiptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash } | ConvertTo-Json -Depth 5 | ForEach-Object { $bytes = [Text.Encoding]::UTF8.GetBytes($_); $file = [IO.File]::Open($StatePath, 'CreateNew', 'Write', 'Read'); try { $file.Write($bytes, 0, $bytes.Length) } finally { $file.Dispose() } }
+        $script:PersistentOutputProcesses = @(Any-Policy-Workers | Where-Object { $_.CommandLine.IndexOf($oldRequest,[StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { (New-OwnedProcess (Get-Process -Id $_.ProcessId)).Identity })
+        [ordered]@{ registryBefore = $registryBefore; registryApplied = $registryApplied; probeId = $probe.Id; probeStart = $probe.StartTime.ToUniversalTime().ToString('o'); probeIdentity = $MigrationProbeIdentity; probeFileIdentity = $MigrationFileIdentity; oldWorkers = $oldWorkers; oldTasks = $oldTasks; timerTask = $(if ($timerTask) { $timerTask.TaskName } else { '' }); timerWorker = $timerOutput.process; timerScriptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.ps1')).Hash; timerReceiptHash = (Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash } | ConvertTo-Json -Depth 5 | ForEach-Object { $bytes = [Text.Encoding]::UTF8.GetBytes($_); $file = [IO.File]::Open($StatePath, 'CreateNew', 'Write', 'Read'); try { $file.Write($bytes, 0, $bytes.Length) } finally { $file.Dispose() } }
     } elseif ($Phase -eq 'undo-blocker') {
         Open-App
         Restore-Profile $BlockerProfile 'Logitech' 'Transparency|timer|Hypervisor|SEHOP|IPv6|Firewall|Defender'
