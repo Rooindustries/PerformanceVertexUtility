@@ -388,6 +388,7 @@ try {
         $registryBefore = Transparency
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile
+        Clear-Picks
         $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
         $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Transparency Effects'); Start-Sleep 1
         $row = WaitFor { ById ($Setting + '.select') } 30 'Transparency Effects row'
@@ -485,8 +486,10 @@ try {
         Open-App
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile $TimerProfile
+        Clear-Picks
         Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
         Apply-Reviewed 'timer on' 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech'
+        Assert-TimerProfileOnly 'new'
         $stateMade = $null; try { $stateMade = WaitFor { if ((Test-Path -LiteralPath $stateFile) -and (Get-Item -LiteralPath $stateFile).LastWriteTimeUtc -gt $stampBefore) { $true } } 90 'the timer state to be written' } catch {}
         Check ([bool]$stateMade) 'the new version starts the timer and creates its state folder outside the data folder' ($timerState + ' written=' + [bool]$stateMade)
         $timerTask = Timer-Task
