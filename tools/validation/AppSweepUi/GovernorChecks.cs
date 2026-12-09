@@ -671,6 +671,9 @@ static partial class GovernorChecks
         Expect(check, await Seen(TaskXml(conhost, Launch(Install, hostExe, "policy-run", request), host, instances: null)), "A task without a multiple-instances element has the schema default IgnoreNew and still promises the restart", promise);
         Expect(check, await Seen(bundled, want: new GovernorTaskExpectation(Sid.ToLowerInvariant(), System32.ToUpperInvariant(), Install.ToUpperInvariant(), Data.ToUpperInvariant())),
             "Paths and the owner id are compared without regard to letter case", promise);
+        check(GovernorProbe.Describes(bundled, "Roo Industries process rules | " + Sid + " | " + Data.ToLowerInvariant()), "A task registered from the rules folder in other letter case is still this user's governor");
+        foreach (var other in new[] { "Roo Industries process rules | " + Sid.ToLowerInvariant() + " | " + Data, "Roo Industries Process Rules | " + Sid + " | " + Data, "Roo Industries process rules | " + Sid + " | " + OtherData, "Roo Industries process rules | " + Sid + " | " + Data.Insert(3, "­") })
+            check(!GovernorProbe.Describes(bundled, other), "Only the rules folder's letter case may differ from the registered description: " + other);
 
         var notepad = Under(System32, "notepad.exe");
         foreach (var (xml, label) in new[]

@@ -5,6 +5,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-CleanupToolUtcStamp {
     return (Get-Date).ToUniversalTime().ToString('o')
@@ -13,38 +15,12 @@ function Get-CleanupToolUtcStamp {
 function Resolve-CleanupToolUtilitiesRoot {
     param([string]$Root)
     if (-not [string]::IsNullOrWhiteSpace($Root)) {
-        return [System.IO.Path]::GetFullPath($Root)
+        return Resolve-RooIndustriesPath $Root
     }
     if (-not [string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) {
-        return [System.IO.Path]::GetFullPath($env:ROO_INDUSTRIES_UTILITIES_ROOT)
+        return Resolve-RooIndustriesPath $env:ROO_INDUSTRIES_UTILITIES_ROOT
     }
     return [System.IO.Path]::GetFullPath((Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Utilities'))
-}
-
-function Resolve-CleanupToolOutputPath {
-    param([string]$Path)
-    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
-    if ([System.IO.Path]::IsPathRooted($Path)) {
-        return [System.IO.Path]::GetFullPath($Path)
-    }
-    return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
-}
-
-function Write-CleanupToolJsonOutput {
-    param(
-        [object]$Value,
-        [string]$Path
-    )
-    $json = $Value | ConvertTo-Json -Depth 16
-    if (-not [string]::IsNullOrWhiteSpace($Path)) {
-        $resolved = Resolve-CleanupToolOutputPath $Path
-        $parent = Split-Path $resolved -Parent
-        if (-not [string]::IsNullOrWhiteSpace($parent) -and -not (Test-Path -LiteralPath $parent)) {
-            New-Item -ItemType Directory -Path $parent -Force | Out-Null
-        }
-        $json | Set-Content -LiteralPath $resolved -Encoding UTF8
-    }
-    return $json
 }
 
 function Get-CleanupToolFileFact {
@@ -119,7 +95,7 @@ try {
             }
         )
     }
-    Write-CleanupToolJsonOutput $result $OutputPath
+    $output = $result
 } catch {
     $errorResult = [pscustomobject]@{
         actionId = 'apps.cleanupToolFacts'
@@ -160,6 +136,7 @@ try {
             }
         )
     }
-    Write-CleanupToolJsonOutput $errorResult $OutputPath
-    exit 1
+    $output = $errorResult
 }
+Write-RooIndustriesReport $output $OutputPath 16
+if ($output.status -eq 'failed') { exit 1 }

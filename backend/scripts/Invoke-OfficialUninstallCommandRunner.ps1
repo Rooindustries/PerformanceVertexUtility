@@ -14,6 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-OfficialRunnerArguments {
     param([object]$Command)

@@ -11,9 +11,9 @@ $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 try {
+Resolve-RooIndustriesCallerPaths @('PolicyRoot','DotNetPath','HostDirectory')
 if($Action -ne 'Status' -and -not $ConfirmApply){throw 'Confirm the governor operation before changing it.'}
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$PolicyRoot=[IO.Path]::GetFullPath($PolicyRoot)
 $owner=Get-RooIndustriesOperationOwner
 $hash=[Security.Cryptography.SHA256]::Create()
 try {$suffix=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($owner.userSid+'|'+$PolicyRoot.ToUpperInvariant())))).Replace('-','').Substring(0,20)}

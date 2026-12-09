@@ -79,8 +79,9 @@ Inspect the topology and a target before selecting IDs:
 Create a preview using IDs from the current topology. The example paths are caller-owned operation storage, not temporary deletion targets:
 
 ```powershell
-$preview = 'C:\RooIndustriesOperations\game-cpu-preview.json'
-$journal = 'C:\RooIndustriesOperations\game-cpu-journal.json'
+$operation = Join-Path 'C:\RooIndustriesOperations' ('game-cpu-' + [guid]::NewGuid().ToString('N'))
+$preview = Join-Path $operation 'preview.json'
+$journal = Join-Path $operation 'journal.json'
 .\backend\scripts\Invoke-ProcessCpuSets.ps1 -Action Preview `
     -TargetProcessId $targetId -CpuSetId $selectedIds -OutputPath $preview
 ```
@@ -109,8 +110,9 @@ The existing native and PowerShell governors now also limit restoration to recor
 
 ```powershell
 .\backend\scripts\Get-InstalledAppInventory.ps1
-.\backend\scripts\New-BulkUninstallPlan.ps1 -AppId $selectedAppIds `
-    -OutputPath 'C:\RooIndustriesOperations\bulk-preview.json'
+$operation = Join-Path 'C:\RooIndustriesOperations' ('bulk-' + [guid]::NewGuid().ToString('N'))
+$plan = Join-Path $operation 'preview.json'
+.\backend\scripts\New-BulkUninstallPlan.ps1 -AppId $selectedAppIds -OutputPath $plan
 ```
 
 `-Quiet` uses a published quiet command for registry applications. It does not invent silent switches. A saved inventory may be used for preview, but presence and registration bindings are checked against the actual Windows registry or Appx inventory before execution. Winget text rows without an exact installed identity have no removal adapter in this queue.
@@ -118,8 +120,7 @@ The existing native and PowerShell governors now also limit restoration to recor
 After review, execute the exact plan and retain its journal:
 
 ```powershell
-$plan = 'C:\RooIndustriesOperations\bulk-preview.json'
-$journal = 'C:\RooIndustriesOperations\bulk-journal.json'
+$journal = Join-Path $operation 'journal.json'
 $reviewHash = (Get-FileHash -LiteralPath $plan -Algorithm SHA256).Hash
 .\backend\scripts\Invoke-BulkUninstall.ps1 -Action Apply -InputPath $plan `
     -ReviewSha256 $reviewHash -JournalPath $journal -ConfirmApply
@@ -160,7 +161,7 @@ The queue ends with `cleanup-review-required` and never deletes leftovers. Run a
 ```powershell
 .\backend\scripts\Invoke-RemovalLeftovers.ps1 -Action Scan `
     -QueueJournalPath $journal -AppId $appId
-$cleanupPreview = 'C:\RooIndustriesOperations\leftover-review.json'
+$cleanupPreview = Join-Path 'C:\RooIndustriesOperations' ('leftovers-' + [guid]::NewGuid().ToString('N') + '\review.json')
 .\backend\scripts\Invoke-RemovalLeftovers.ps1 -Action Preview `
     -QueueJournalPath $journal -AppId $appId -ItemId $selectedLeftoverIds -OutputPath $cleanupPreview
 $cleanupHash = (Get-FileHash -LiteralPath $cleanupPreview -Algorithm SHA256).Hash

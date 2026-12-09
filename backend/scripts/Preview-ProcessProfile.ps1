@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackgroundPlacement.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-ProfileSafeRuleById {
     param(
@@ -337,6 +338,7 @@ function New-ProcessPreviewEntry {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ProfilePath')
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\game-session.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
     $profile = Read-RooIndustriesJsonFile $resolvedProfilePath

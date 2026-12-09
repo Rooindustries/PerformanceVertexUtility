@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 $script:GovernorAlreadyClosed = 'This app was already closed or restarted. Its limits ended with it, so nothing remains to restore.'
 
 function New-GovernorAlreadyClosedItem {
@@ -147,6 +148,7 @@ function New-GovernorRestorePreview {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('SessionPath','BackupPath','StateRoot')
     $session = $null
     $resolvedSessionPath = $null
     if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {

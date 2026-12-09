@@ -174,6 +174,60 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0'
         $hooks=@(Get-HostHooks $releaseHost)
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
+        $occupied=Join-Path $caseRoot 'occupied-report.json'
+        [IO.File]::WriteAllText($occupied,'earlier report')
+        $owned=Join-Path $caseRoot 'owned-file.txt'
+        [IO.File]::WriteAllText($owned,'fixture')
+        $leftover=[IO.Directory]::CreateDirectory((Join-Path $caseRoot 'removed-app')).FullName
+        [IO.File]::WriteAllText((Join-Path $leftover 'left.txt'),'left behind')
+        $owner=Get-RooIndustriesOperationOwner
+        $leftKey='RooIndustriesReportProbe'+[Guid]::NewGuid().ToString('N')
+        $leftAppId='registry:'+$leftKey
+        $leftEntry=@{entryId='removed';appId=$leftAppId;displayName='Roo Industries removed report app';protected=$false
+            identity=@{kind='registry';hive='CurrentUser';view='Registry64';keyPath=('Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$leftKey);userSid=$owner.userSid}
+            appSnapshot=@{appId=$leftAppId;displayName='Roo Industries removed report app';installLocation=$leftover}}
+        $removedQueue=Join-Path $caseRoot 'removed-queue.json'
+        Write-RooIndustriesOperationJson @{schemaVersion=1;kind='bulk-uninstall-journal';plan=@{owner=$owner;entries=@($leftEntry)}
+            entries=@(@{entryId='removed';appId=$leftAppId;state='already-absent';registrationAbsent=$true;attemptCount=0;invocation=$null})} $removedQueue
+        $scanned=Invoke-HostRaw $dll 'cleanup-scan' '-' (@{schemaVersion=1;repoRoot=$repoRoot;queueJournalPath=$removedQueue;appId=$leftAppId}|ConvertTo-Json -Compress -Depth 8)
+        $leftItem=@(($scanned.text|ConvertFrom-Json).data.candidates|Where-Object {$_.target -eq $leftover})
+        Assert ($scanned.exit -eq 0 -and $leftItem.Count -eq 1) ('A release helper scans the leftovers of an app its queue found already absent '+$scanned.message)
+        $cleanupOperation=@{previewPath=(Join-Path $caseRoot 'fresh-cleanup-preview.json');reviewHash=('0'*64);journalPath=(Join-Path $caseRoot 'cleanup-journal.json')}
+        $target=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru
+        try {
+            foreach($route in @(
+                @{name='process-preview';fields=@{processId=$target.Id;controls=@{memoryPriority=5}}},
+                @{name='protected-session-preview';fields=@{processId=$target.Id;gamePath=(Join-Path $env:SystemRoot 'System32\whoami.exe');controls=@{cpuPriority='Normal'};acceptLauncherScope=$true}},
+                @{name='restore-point-preview';fields=@{}},
+                @{name='tweak-ownership-preview';fields=@{selectedFilePath=$owned}},
+                @{name='tweak-preview';fields=@{profileId='report-destination';selections=@()}},
+                @{name='cleanup-preview';fields=@{queueJournalPath=$removedQueue;appId=$leftAppId;itemIds=@($leftItem[0].itemId);ownershipReviewed=$true;acceptKeyRecreation=$true}},
+                @{name='cleanup-batch-preview'})){
+                if($route.name -eq 'cleanup-batch-preview'){$route.fields=@{cleanupOperations=@($cleanupOperation)}}
+                $request=@{schemaVersion=1;repoRoot=$repoRoot;outputPath=$occupied}+$route.fields
+                $reply=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
+                Assert ($reply.exit -ne 0 -and $reply.message -like '*already saved at the output path*' -and [IO.File]::ReadAllText($occupied) -ceq 'earlier report') ('A release helper refuses '+$route.name+' onto an existing file and keeps it byte for byte')
+                if($route.name -like 'cleanup*'){continue}
+                $request.outputPath=Join-Path $caseRoot ('fresh-'+$route.name+'.json')
+                $fresh=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
+                if($route.name -eq 'restore-point-preview' -and $null -eq (Get-CimClass -Namespace root/default -ClassName SystemRestore -ErrorAction SilentlyContinue)){
+                    Assert ($fresh.exit -ne 0 -and $fresh.status -eq 'failed' -and $fresh.message -ceq "Restore points aren't available on this edition of Windows." -and -not(Test-Path -LiteralPath $request.outputPath)) ('A release helper says restore points are not available on a Windows edition without System Restore '+$fresh.message)
+                    continue
+                }
+                $written=$null
+                if(Test-Path -LiteralPath $request.outputPath){$written=[IO.File]::ReadAllText($request.outputPath)|ConvertFrom-Json}
+                Assert ($fresh.exit -eq 0 -and $fresh.status -eq 'completed' -and $null -ne $written) ('A release helper writes a complete '+$route.name+' report to a fresh path '+$fresh.message)
+                $denied=[IO.Directory]::CreateDirectory((Join-Path $caseRoot ('denied-'+$route.name))).FullName
+                $acl=Get-Acl -LiteralPath $denied
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'CreateFiles','Deny'))
+                Set-Acl -LiteralPath $denied -AclObject $acl
+                $request.outputPath=Join-Path $denied 'report.json'
+                $lost=Invoke-HostRaw $dll $route.name '-' ($request|ConvertTo-Json -Compress -Depth 5)
+                Assert ($lost.exit -ne 0 -and $lost.status -eq 'failed' -and $null -ne ($lost.text|ConvertFrom-Json).data -and -not(Test-Path -LiteralPath $request.outputPath)) ('A release helper keeps its computed '+$route.name+' on stdout when the publication fails '+$lost.message)
+            }
+        } finally {
+            Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue
+        }
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
         if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
@@ -192,6 +246,11 @@ function Core([string]$CoreAction,[object]$Fields){
     $result=$text|ConvertFrom-Json
     if($exitCode -ne 0 -or $result.status -ne 'completed'){throw ($CoreAction+' failed (exit '+$exitCode+'): '+$result.error.message)}
     return $result.data
+}
+function New-TakenReport([string]$Name){$path=Join-Path $root $Name;[IO.File]::WriteAllText($path,'earlier '+$Name);return $path}
+function Assert-TakenReport([string]$CoreAction,[hashtable]$Fields){
+    $refusal=try {$null=Core $CoreAction $Fields;'written'}catch{$_.Exception.Message}
+    Assert ($refusal -like '*already saved at the output path*' -and [IO.File]::ReadAllText($Fields.outputPath) -ceq ('earlier '+(Split-Path $Fields.outputPath -Leaf))) ('The helper refuses a complete '+$CoreAction+' request onto an existing file and keeps it byte for byte')
 }
 function Get-HelperEnvironment {
     $null=Core 'cleanup-authority' @{repoRoot=$probeRepo;queueJournalPath=$queue;appId=$apps[0].appId}
@@ -311,6 +370,35 @@ public class RooIndustriesHostRemover {
         $folderScan=Core 'cleanup-scan' @{queueJournalPath=$folderQueue;appId='fixture:folder-app'}
         $folderItem=@($folderScan.candidates|Where-Object {$_.target -eq $folderApp})
         Assert ($folderItem.Count -eq 1 -and @($folderItem[0].sharedOwners).Count -eq 0) 'The helper scan of a fixture folder removal names no installed app as a sharer'
+        $leftover=[IO.Directory]::CreateDirectory((Join-Path $root 'removed-app')).FullName
+        [IO.File]::WriteAllText((Join-Path $leftover 'left.txt'),'left behind')
+        $leftAppId='registry:RooIndustriesReportProbe'+$caseId
+        $leftEntry=@{entryId='removed';appId=$leftAppId;displayName='Roo Industries removed report app';protected=$false
+            identity=@{kind='registry';hive='CurrentUser';view='Registry64';keyPath=('Software\Microsoft\Windows\CurrentVersion\Uninstall\RooIndustriesReportProbe'+$caseId);userSid=(Get-RooIndustriesOperationOwner).userSid}
+            appSnapshot=@{appId=$leftAppId;displayName='Roo Industries removed report app';installLocation=$leftover}}
+        $removedQueue=Join-Path $root 'removed-queue.json'
+        Write-RooIndustriesOperationJson @{schemaVersion=1;kind='bulk-uninstall-journal';plan=@{owner=Get-RooIndustriesOperationOwner;entries=@($leftEntry)}
+            entries=@(@{entryId='removed';appId=$leftAppId;state='already-absent';registrationAbsent=$true;attemptCount=0;invocation=$null})} $removedQueue
+        $realReviews=@(foreach($leaf in $script:RooIndustriesLegacyIdentity.dataFolder,'RooIndustriesOptimizationSuite'){Join-Path (Get-RooIndustriesLocalAppData) ($leaf+'\cleanup-reviews')})
+        $realBefore=@(Get-ChildItem -LiteralPath $realReviews -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName+'|'+$_.Length+'|'+$_.LastWriteTimeUtc.Ticks}) -join "`n"
+        $leftItem=@((Core 'cleanup-scan' @{queueJournalPath=$removedQueue;appId=$leftAppId}).candidates|Where-Object {$_.target -eq $leftover})
+        Assert ($leftItem.Count -eq 1) 'The helper scans the leftovers of an app its queue found already absent, with no fixture inventory'
+        $leftOperation=$null
+        foreach($route in 'cleanup-preview','cleanup-batch-preview'){
+            $fields=if($route -eq 'cleanup-preview'){@{queueJournalPath=$removedQueue;appId=$leftAppId;itemIds=@($leftItem[0].itemId);ownershipReviewed=$true;acceptKeyRecreation=$true}}else{@{cleanupOperations=@($leftOperation)}}
+            $fields.outputPath=Join-Path $root ('fresh-'+$route+'.json')
+            $reply=@(((@{schemaVersion=1;repoRoot=$repoRoot}+$fields)|ConvertTo-Json -Compress -Depth 8)|& $DotNetPath $hostDll $route '-') -join "`n"
+            $exit=$LASTEXITCODE
+            $result=$reply|ConvertFrom-Json
+            $written=if(Test-Path -LiteralPath $fields.outputPath){[IO.File]::ReadAllText($fields.outputPath)|ConvertFrom-Json}
+            Assert ($exit -eq 0 -and $result.status -eq 'completed' -and $null -ne $written) ('The test helper writes a complete '+$route+' report to a fresh path from standard input '+$result.error.message)
+            if($route -eq 'cleanup-preview'){
+                $leftOperation=@{previewPath=$fields.outputPath;reviewHash=(Get-FileHash -LiteralPath $fields.outputPath -Algorithm SHA256).Hash;journalPath=(Join-Path $root 'removed-cleanup-journal.json')}
+                Assert (Test-Path -LiteralPath (Join-Path $reviewMaps ($leftOperation.reviewHash.ToLowerInvariant()+'.registrations.json'))) 'The fresh cleanup review fingerprints are saved in the test data folder'
+            }
+        }
+        $realAfter=@(Get-ChildItem -LiteralPath $realReviews -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName+'|'+$_.Length+'|'+$_.LastWriteTimeUtc.Ticks}) -join "`n"
+        Assert ($realAfter -ceq $realBefore) 'The cleanup previews leave the review files in this Windows user''s own data folder as they were'
     }
     if($SharedQueuePaths){
         $fresh=(& (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') @fixtureApps)|ConvertFrom-Json
@@ -364,7 +452,10 @@ public class RooIndustriesHostRemover {
             $selected=@($scan.candidates|Where-Object {($_.target -eq $app.install) -or ($_.registry.keyPath -eq $app.dataPath -and $_.registry.kind -eq 'key') -or ($_.registry.keyPath -eq ($dataRoot+'\SharedReferences') -and $_.registry.valueName -eq $app.label)})
             Assert ($selected.Count -eq 3 -and @($selected|Where-Object {$_.protected -or -not $_.ownershipComplete -or @($_.sharedOwners).Count -gt 0}).Count -eq 0) 'Broad discovery finds the owned folder, whole key and shared-container value'
             $reviewPath=Join-Path $root ($app.label+'-cleanup-review.json')
-            $preview=Core 'cleanup-preview' @{queueJournalPath=$queue;appId=$app.appId;itemIds=@($selected|ForEach-Object {$_.itemId});outputPath=$reviewPath;ownershipReviewed=$true;acceptKeyRecreation=$true}
+            $reviewRequest=@{queueJournalPath=$queue;appId=$app.appId;itemIds=@($selected|ForEach-Object {$_.itemId});outputPath=(New-TakenReport ($app.label+'-taken-review.json'));ownershipReviewed=$true;acceptKeyRecreation=$true}
+            Assert-TakenReport 'cleanup-preview' $reviewRequest
+            $reviewRequest.outputPath=$reviewPath
+            $preview=Core 'cleanup-preview' $reviewRequest
             $reviews+=@{preview=$preview;operation=@{previewPath=$reviewPath;reviewHash=(Get-FileHash -LiteralPath $reviewPath -Algorithm SHA256).Hash;journalPath=(Join-Path $root ($app.label+'-cleanup-journal.json'))}}
             $map=Join-Path $reviewMaps ($reviews[-1].operation.reviewHash.ToLowerInvariant()+'.registrations.json')
             Assert (Test-Path -LiteralPath $map) ('The '+$app.label+' cleanup review fingerprints are saved in the test data folder')
@@ -449,6 +540,7 @@ public class RooIndustriesHostRemover {
         [IO.Directory]::Delete($outsideLogs)
         [IO.File]::Delete($outsideMap)
         $batchPath=Join-Path $root 'batch-review.json'
+        Assert-TakenReport 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=(New-TakenReport 'taken-batch-review.json')}
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
         $batchJournal=Join-Path $operations 'batch-journal.json'
         $originalExclusions=Core 'cleanup-exclusions-status' @{}

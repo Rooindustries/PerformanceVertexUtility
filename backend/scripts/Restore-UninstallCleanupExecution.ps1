@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Test-CleanupRestorePathInsideRoot {
     param(
@@ -54,6 +55,7 @@ $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
 try {
+    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath')
     if ($FixtureMarkerKey -and -not $AllowDisposableFixtureApply) {
         throw 'A fixture marker key requires AllowDisposableFixtureApply.'
     }

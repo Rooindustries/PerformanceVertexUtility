@@ -7,6 +7,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 try {
+    Resolve-RooIndustriesCallerPaths @('RequestPath')
     if(-not $RequestPath) {
         if($Action -ne 'Preview'){throw 'RequestPath is required for this action.'}
         if($Feature -eq 'CpuSets'){& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Status -TargetProcessId $TargetProcessId}
@@ -16,6 +17,8 @@ try {
         return
     }
     $request=(Read-RooIndustriesOperationJson $RequestPath).data
+    foreach($name in @('inputPath','journalPath','inventoryPath','fixtureRoot')){if($request.$name -is [string] -and $request.$name){$request.$name=Resolve-RooIndustriesPath $request.$name}}
+    Open-RooIndustriesReport ([string]$request.outputPath) -Protected $(if($Feature -eq 'BulkUninstall' -and $Action -ne 'Preview'){Get-RooIndustriesQueueControls ([string]$request.journalPath)})
     if($request.schemaVersion -ne 1){throw 'Optimizer request schemaVersion must be 1.'}
     foreach($name in @('resetDefault','quiet','manualReviewApproved','allowFixtureExecution')) {
         $property=$request.PSObject.Properties[$name]
@@ -52,12 +55,13 @@ try {
         }
     }
     foreach($property in $request.PSObject.Properties){if($allowed -notcontains $property.Name){throw "Unknown optimizer request field: $($property.Name)"}}
-    Assert-RooIndustriesDistinctOperationPaths @($RequestPath,[string]$request.outputPath)
+    Assert-RooIndustriesDistinctOperationPaths @($RequestPath,$RooIndustriesReport.full)
     Assert-RooIndustriesFixtureSource $RequestPath @($request.fixtureRoot,$request.allowFixtureExecution)
     $fixtureFields=$request.fixtureRoot -or $request.allowFixtureExecution
     if($fixtureFields -and -not $AllowFixtureExecution){throw 'Fixture storage requires AllowFixtureExecution.'}
-    if($request.outputPath){$args.OutputPath=[string]$request.outputPath}
+    if($request.outputPath){$args.OutputPath=$RooIndustriesReport.full}
     & (Join-Path $PSScriptRoot $scriptName) @args
+    if(-not $?){exit $LASTEXITCODE}
 } catch {
     [pscustomobject]@{schemaVersion=1;actionId='optimizer.request';status='failed';dryRun=$true;errors=@(@{code='INVALID_OPTIMIZER_REQUEST';message=$_.Exception.Message})}|ConvertTo-Json -Depth 8
     exit 1

@@ -14,6 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Write-SessionState {
     param(
@@ -60,6 +61,7 @@ function New-RefusedEnvelope {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ProfilePath','StateRoot','ReviewPath')
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
 

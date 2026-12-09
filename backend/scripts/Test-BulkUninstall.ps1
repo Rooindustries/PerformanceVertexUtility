@@ -66,6 +66,11 @@ function New-Case([string]$Name,[string]$FirstMode='remove',[int]$FirstExit=0,[s
     $planPath=Join-Path $directory 'plan.json'
     $preview=Read-Result (& $planScript -AppId @($apps.appId) -InventoryPath $inventory -FixtureRoot $directory -OutputPath $planPath -AllowFixtureExecution)
     if($preview.status -ne 'preview'){throw ($preview|ConvertTo-Json -Depth 12)}
+    $planHash=(Get-FileHash $planPath).Hash
+    $again=Read-Result (& $planScript -AppId @($apps.appId) -InventoryPath $inventory -FixtureRoot $directory -OutputPath $planPath -AllowFixtureExecution)
+    Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $planPath).Hash -eq $planHash) 'A bulk plan given the approved plan as its destination refuses and keeps it byte for byte'
+    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') bulkUninstallOperation $planPath
+    Assert ($LASTEXITCODE -eq 0) 'The bulk plan matches its published schema'
     return @{directory=$directory;markers=$markers;counter=$counter;plan=$preview.data;planPath=$planPath;exe=$exe;
         args=@{Action='Apply';InputPath=$planPath;ReviewSha256=(Get-FileHash $planPath).Hash;JournalPath=$journalPath;AllowFixtureExecution=$true;ConfirmApply=$true;ManualReviewApproved=$true}}
 }
@@ -228,15 +233,50 @@ public class RooIndustriesBulkFixture {
     Assert ($sharedInstall.Count -eq 1) 'The post-removal scan of a fixture removal sees only the other apps in its fixture uninstall key'
     $case=New-Case 'success';$a=$case.args
     Assert ((Test-Path $case.markers[0]) -and -not(Test-Path $case.counter) -and -not(Test-Path $a.JournalPath)) 'Bulk preview executes nothing and creates no journal'
+    $relativePlanPath=Join-Path $case.directory 'relative-root-plan.json';$dotNetBefore=[Environment]::CurrentDirectory
+    Push-Location -LiteralPath $root
+    try {
+        [Environment]::CurrentDirectory=[IO.Path]::GetTempPath()
+        $relativePlan=Read-Result (& $planScript -AppId @($case.plan.entries.appId) -InventoryPath (Join-Path $case.directory 'inventory.json') -FixtureRoot (Split-Path $case.directory -Leaf) -OutputPath $relativePlanPath -AllowFixtureExecution)
+    } finally {[Environment]::CurrentDirectory=$dotNetBefore;Pop-Location}
+    Assert ($relativePlan.status -eq 'preview' -and $relativePlan.data.fixtureRoot -eq $case.directory) 'A bulk plan given a relative fixture root checks and saves the folder PowerShell names'
     $withoutApproval=@{};foreach($key in $a.Keys){$withoutApproval[$key]=$a[$key]};$withoutApproval.ConfirmApply=$false
     $preview=Read-Result (& $runScript @withoutApproval)
     Assert ($preview.status -eq 'preview' -and -not(Test-Path $a.JournalPath)) 'Apply without confirmation remains a preview'
     $overwrite=Read-Result (& $runScript @a -OutputPath $case.planPath)
     Assert ($overwrite.status -eq 'failed' -and (Get-FileHash $case.planPath).Hash -eq $a.ReviewSha256 -and -not(Test-Path $case.counter)) 'An output collision cannot destroy the reviewed bulk plan or launch a command'
-    foreach($control in '.cancel','.lock'){
-        $controlOutput=Read-Result (& $runScript @a -OutputPath ($a.JournalPath+$control))
-        Assert ($controlOutput.status -eq 'failed' -and $controlOutput.errors[0].message -eq 'OutputPath cannot replace queue control files.' -and -not(Test-Path ($a.JournalPath+$control)) -and -not(Test-Path $case.counter)) "An output path cannot replace the queue $control file"
-    }
+    $controlRequest=Join-Path $case.directory 'control-request.json'
+    New-PSDrive -Name BulkControl -PSProvider FileSystem -Root (Split-Path $a.JournalPath)|Out-Null
+    $controlLink=Join-Path $root 'control-link';New-Item -ItemType Junction -Path $controlLink -Target (Split-Path $a.JournalPath)|Out-Null
+    try {foreach($occupied in $false,$true){foreach($control in '.cancel','.lock'){
+        $controlPath=$a.JournalPath+$control
+        $alias='BulkControl:\'+(Split-Path $controlPath -Leaf);$linked=Join-Path $controlLink (Split-Path $controlPath -Leaf)
+        if($occupied){[IO.File]::WriteAllText($controlPath,'queue control')}
+        try {
+            foreach($route in @(
+                @{name='direct Apply';output=$controlPath;run={& $runScript @a -OutputPath $route.output}},
+                @{name='direct Status through a drive alias';output=$alias;run={& $runScript -Action Status -JournalPath $a.JournalPath -OutputPath $route.output}},
+                @{name='direct Status through a directory junction';output=$linked;run={& $runScript -Action Status -JournalPath $a.JournalPath -OutputPath $route.output}},
+                @{name='dispatched Apply';output=$controlPath},
+                @{name='dispatched Apply through a directory junction';output=$linked},
+                @{name='dispatched Apply through a drive alias';output=$alias})){
+                if(-not $route.run){
+                    Write-RooIndustriesOperationJson @{schemaVersion=1;inputPath=$a.InputPath;reviewSha256=$a.ReviewSha256;journalPath=$a.JournalPath;outputPath=$route.output} $controlRequest
+                    $route.run={& (Join-Path $PSScriptRoot 'Invoke-OptimizerRequest.ps1') -Feature BulkUninstall -Action Apply -RequestPath $controlRequest}
+                }
+                $controlOutput=Read-Result (& $route.run)
+                $kept=if($occupied){[IO.File]::ReadAllText($controlPath) -ceq 'queue control'}else{-not(Test-Path $controlPath)}
+                Assert ($controlOutput.status -eq 'failed' -and $controlOutput.errors[0].code -eq 'BULK_OPERATION_REJECTED' -and $controlOutput.errors[0].message -eq 'OutputPath cannot replace queue control files.' -and $kept -and -not(Test-Path $case.counter)) "An output path cannot replace the queue $control file through $($route.name), occupied: $occupied"
+            }
+        } finally {if($occupied){Remove-Item -LiteralPath $controlPath -Force}}
+    }}} finally {Remove-PSDrive BulkControl;[IO.Directory]::Delete($controlLink)}
+    $leftoverPhysical=Join-Path $root 'leftover-physical';$leftoverLink=Join-Path $root 'leftover-link'
+    [IO.Directory]::CreateDirectory($leftoverPhysical)|Out-Null;New-Item -ItemType Junction -Path $leftoverLink -Target $leftoverPhysical|Out-Null
+    try {
+        $leftoverJournal=Join-Path $leftoverPhysical 'journal.json'
+        $linkedLeftovers=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $leftoverJournal -AppId example -OutputPath (Join-Path $leftoverLink 'journal.json'))
+        Assert ($linkedLeftovers.status -eq 'failed' -and $linkedLeftovers.errors[0].message -eq 'Reviewed inputs, output files and journals must use separate paths.' -and -not(Test-Path $leftoverJournal)) 'A leftover scan whose output names its journal through a directory junction refuses and creates nothing at the journal'
+    } finally {[IO.Directory]::Delete($leftoverLink)}
     $lease=Lock-RooIndustriesOperation $a.JournalPath
     try{$busy=Read-Result (& $runScript @a)}finally{$lease.Dispose()}
     Assert ($busy.status -eq 'failed' -and -not(Test-Path $case.counter)) 'Concurrent queue invocation cannot dispatch through an occupied journal lease'
@@ -546,6 +586,25 @@ function global:Get-FileHash {
     $reviewPath=Join-Path $case.directory 'leftover-review.json'
     $review=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath @fixtureStorage)
     $hash=(Get-FileHash $reviewPath).Hash
+    $again=Read-Result (& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $reviewPath @fixtureStorage)
+    Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $reviewPath).Hash -eq $hash) 'A leftover preview given the approved review as its destination refuses and keeps it byte for byte'
+    $guide=@(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\docs\optimization-controls.md')|Where-Object {$_ -like "*Join-Path 'C:\RooIndustriesOperations'*"})
+    $guideCase=New-Case 'guide'
+    $guideRuns=@(
+        {param($Path)& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Preview -TargetProcessId $PID -ResetDefault -OutputPath $Path},
+        {param($Path)& $planScript -AppId @($guideCase.plan.entries.appId) -InventoryPath (Join-Path $guideCase.directory 'inventory.json') -FixtureRoot $guideCase.directory -AllowFixtureExecution -OutputPath $Path},
+        {param($Path)& $leftoverScript -Action Preview -QueueJournalPath $a.JournalPath -AppId $appId -ItemId $item[0].itemId -OutputPath $Path @fixtureStorage})
+    Assert ($guide.Count -eq 3) 'The guide builds three operation folders: CPU Set preview, bulk plan and leftover preview'
+    foreach($index in 0..2){
+        $paths=foreach($round in 1,2){
+            $value=& ([scriptblock]::Create(($guide[$index] -split '=',2)[1].Replace('C:\RooIndustriesOperations',$case.directory)))
+            $report=$(if($value -like '*.json'){$value}else{Join-Path $value 'preview.json'})
+            $ran=Read-Result (& $guideRuns[$index] $report)
+            Assert ($ran.status -ne 'failed' -and (Test-Path -LiteralPath $report)) ('The guide''s command writes its report to a fresh path on run '+$round+': '+$guide[$index].Trim())
+            $report
+        }
+        Assert ($paths[0] -ne $paths[1]) ('Each run of the guide gets its own path: '+$guide[$index].Trim())
+    }
     $previewOnly=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 $hash @fixtureStorage)
     Assert ($previewOnly.status -eq 'preview' -and $previewOnly.dryRun -and (Test-Path $target) -and -not(Test-Path $review.data.rollbackPath)) 'Unconfirmed leftover cleanup creates no deletion or recovery files'
     $changedReview=Read-Result (& $leftoverScript -Action Apply -QueueJournalPath $a.JournalPath -AppId $appId -ReviewPath $reviewPath -ReviewSha256 ('0'*64) -ConfirmApply -ManualReviewApproved @fixtureStorage)

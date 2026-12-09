@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-LiveProcessIdentity {
     param([object]$PreviewEntry)
@@ -124,8 +125,10 @@ function New-BackupMetadata {
 
 $journalLock = $null
 try {
+    Resolve-RooIndustriesCallerPaths @('ProfilePath','StateRoot')
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
+        $RecoveryJournal = Resolve-RooIndustriesPath $RecoveryJournal
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
         if (-not [IO.File]::Exists($RecoveryJournal)) { throw 'The app already closed this apply. Nothing was changed.' }
         $journal = (Read-RooIndustriesOperationJson $RecoveryJournal).data
@@ -134,7 +137,7 @@ try {
             throw 'This process apply is no longer current. Nothing was changed.'
         }
         $journalBackupPath = [string](Get-RooIndustriesPropertyValue $journal 'path' '')
-        $expectedBackupPath = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($RecoveryJournal))) (Join-Path 'process-profile-backups' (Join-Path $RecoveryGeneration 'backup.json'))
+        $expectedBackupPath = Join-Path ([IO.Path]::GetDirectoryName($RecoveryJournal)) (Join-Path 'process-profile-backups' (Join-Path $RecoveryGeneration 'backup.json'))
         if ([string]::IsNullOrWhiteSpace($journalBackupPath) -or -not [IO.Path]::IsPathRooted($journalBackupPath) -or -not [string]::Equals([IO.Path]::GetFullPath($journalBackupPath), $expectedBackupPath, [StringComparison]::OrdinalIgnoreCase) -or [IO.File]::Exists($journalBackupPath)) {
             throw 'The apply journal does not name a new backup. Nothing was changed.'
         }

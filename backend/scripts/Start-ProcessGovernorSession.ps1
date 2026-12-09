@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Write-GovernorSessionState {
     param(
@@ -244,6 +245,7 @@ function Invoke-GovernorActiveRestore {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ProfilePath','StateRoot')
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath

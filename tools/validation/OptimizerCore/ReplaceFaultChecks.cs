@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
@@ -32,6 +33,30 @@ static class ReplaceFaultChecks
             check(lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(stranger).SequenceEqual(strangerBytes),
                 "A file that only shares the temporary-name prefix is never taken as the missing file and stays where it is: " + lost?.Message);
             File.Delete(stranger);
+#if GOVERNOR_TEST_HOOKS
+            var reportBytes = JsonSerializer.SerializeToUtf8Bytes(new Snapshot(7, "report"), OperationFiles.Json);
+            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("No writer executable.")) { UseShellExecute = false, RedirectStandardError = true };
+            start.ArgumentList.Add("--interrupted-report-child");
+            start.ArgumentList.Add(path);
+            start.Environment["ROO_INDUSTRIES_TEST_REPORT_PAUSE_MS"] = "30000";
+            var paused = false;
+            using (var child = Process.Start(start) ?? throw new InvalidOperationException("No writer started."))
+            {
+                try
+                {
+                    var signal = child.StandardError.ReadLineAsync();
+                    paused = signal.Wait(TimeSpan.FromSeconds(60)) && signal.Result == "report paused after flush" && !child.HasExited;
+                }
+                finally { if (!child.HasExited) child.Kill(); child.WaitForExit(); }
+            }
+            var left = Directory.GetFiles(root, OperationFiles.TemporaryPrefix(path) + "*");
+            foreach (var file in left) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(-30));
+            lost = null;
+            try { recovered = OperationFiles.Read<Snapshot>(path); } catch (Exception error) { lost = error; }
+            check(paused && left.Length == 1 && lost is FileNotFoundException && !File.Exists(path) && File.ReadAllBytes(left[0]).SequenceEqual(reportBytes),
+                "A report whose writer was killed after its flush and before its rename is never taken as the missing operation file: " + lost?.Message);
+            foreach (var file in left) File.Delete(file);
+#endif
             var genuine = OperationFiles.TemporaryPath(path);
             Aged(genuine, JsonSerializer.Serialize(new Snapshot(6, "orphan"), OperationFiles.Json), 60);
             var unrelated = OperationFiles.TemporaryPath(path);
@@ -50,6 +75,10 @@ static class ReplaceFaultChecks
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The replace fault fixture removes its directory");
     }
+
+#if GOVERNOR_TEST_HOOKS
+    public static void ReportChild(string path) => OperationFiles.WriteReport(path, new Snapshot(7, "report"));
+#endif
 
     private static byte[] Aged(string path, string text, int seconds)
     {

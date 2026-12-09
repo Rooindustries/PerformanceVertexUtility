@@ -131,6 +131,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
 
     public ApplicationCleanupPreview Preview(string outputPath, string[] itemIds, bool ownershipReviewed, bool acceptKeyRecreation)
     {
+        OperationFiles.RequireNew(outputPath);
         if (!ownershipReviewed) throw new InvalidDataException("Review app ownership and any personal data before preparing cleanup.");
         if (itemIds.Length == 0 || itemIds.Distinct(StringComparer.Ordinal).Count() != itemIds.Length) throw new InvalidDataException("Select distinct leftover items.");
         var context = currentContext();
@@ -179,7 +180,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         };
         var review = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(result, OperationFiles.Json);
         if (registrationsFolder is not null) ApplicationCleanupRegistrations.Save(registrationsFolder, OperationFiles.Hash(review), registrations);
-        OperationFiles.WriteBytes(outputPath, review);
+        OperationFiles.WriteReport(outputPath, review, result);
         return result;
 
         CleanupPart SavePart<T>(string name, T preview)

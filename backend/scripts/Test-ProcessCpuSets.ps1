@@ -113,6 +113,19 @@ public static class CpuSetOracle {
     $preview=Read-Result (& $scriptPath -Action Preview -TargetProcessId $probe.Id -CpuSetId $selected -OutputPath $previewPath)
     Assert ($preview.status -eq 'preview' -and -not (Test-Path $journalPath) -and (Test-RooIndustriesCpuSetIdsEqual ([CpuSetOracle]::Read($probe.Id)) $original)) 'Preview reads live controls without creating recovery or changing the process'
     $a=@{Action='Apply'; InputPath=$previewPath; ReviewSha256=(Get-FileHash $previewPath -Algorithm SHA256).Hash; JournalPath=$journalPath}
+    & python (Join-Path $PSScriptRoot '..\..\tools\validation\check_report.py') cpuSetOperation $previewPath
+    Assert ($LASTEXITCODE -eq 0) 'The CPU Set preview matches its published schema'
+    $again=Read-Result (& $scriptPath -Action Preview -TargetProcessId $probe.Id -CpuSetId $selected -OutputPath $previewPath)
+    Assert (@($again.errors)[0].code -eq 'REPORT_NOT_WRITTEN' -and (Get-FileHash $previewPath -Algorithm SHA256).Hash -eq $a.ReviewSha256) 'A preview given the reviewed preview as its destination refuses and keeps it byte for byte'
+    $nativeRoot=Join-Path $root 'native'; $providerRoot=Join-Path $root 'provider'
+    [IO.Directory]::CreateDirectory($nativeRoot) | Out-Null; [IO.Directory]::CreateDirectory($providerRoot) | Out-Null
+    $nativeDirectory=[Environment]::CurrentDirectory; Push-Location -LiteralPath $providerRoot; [Environment]::CurrentDirectory=$nativeRoot
+    try {
+        $sameFile=Read-Result (& $scriptPath -Action Apply -InputPath $previewPath -ReviewSha256 $a.ReviewSha256 -JournalPath 'journal.json' -OutputPath (Join-Path $providerRoot 'journal.json'))
+        Assert ($sameFile.status -eq 'failed' -and @($sameFile.errors)[0].message -eq 'Reviewed inputs, output files and journals must use separate paths.' -and @(Get-ChildItem -LiteralPath $nativeRoot,$providerRoot).Count -eq 0) 'A relative journal naming the report destination refuses and creates nothing, while .NET and PowerShell sit in different folders'
+        $otherFile=Read-Result (& $scriptPath -Action Apply -InputPath $previewPath -ReviewSha256 $a.ReviewSha256 -JournalPath 'journal.json' -OutputPath (Join-Path $nativeRoot 'journal.json'))
+        Assert ($otherFile.journalPath -eq (Join-Path $providerRoot 'journal.json') -and -not (Test-Path -LiteralPath $otherFile.journalPath)) 'A relative journal is used where the separate-path check resolved it, so the report never lands at the journal the run names'
+    } finally { [Environment]::CurrentDirectory=$nativeDirectory; Pop-Location }
     $noApproval=Read-Result (& $scriptPath @a)
     Assert ($noApproval.status -eq 'preview' -and -not (Test-Path $journalPath)) 'Unconfirmed apply leaves no journal or mutation'
     $bad=@{}; foreach($key in $a.Keys){$bad[$key]=$a[$key]}; $bad.ReviewSha256=('0'*64)

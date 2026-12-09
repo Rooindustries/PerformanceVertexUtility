@@ -5,8 +5,10 @@ param(
     [string]$HostDirectory='', [string]$DotNetPath='', [string]$AppPath='', [switch]$AcceptLauncherScope, [switch]$AcceptEarlierVersion, [switch]$ConfirmApply
 )
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+if($Action -eq 'Preview'){Open-RooIndustriesReport $PreviewPath}
+Resolve-RooIndustriesCallerPaths @('SessionRoot','PreviewPath','OperationsRoot','GamePath','ControlsPath','HostDirectory','DotNetPath','AppPath')
 $dotNetOverride=$DotNetPath
-. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $HostDirectory){$HostDirectory=Join-Path $repoRoot 'backend\bin\optimizer'}
 $hostDll=Join-Path $HostDirectory 'Optimizer.Host.dll'
@@ -14,7 +16,7 @@ if(-not(Test-Path -LiteralPath $hostDll)){throw 'Build-OptimizerHost.ps1 must bu
 $hostArgs=@($hostDll)
 if(-not $DotNetPath -and (Test-Path -LiteralPath (Join-Path $HostDirectory 'hostpolicy.dll'))){$DotNetPath=Join-Path $HostDirectory 'Optimizer.Host.exe';$hostArgs=@()}
 if(-not $DotNetPath){$DotNetPath=Get-RooIndustriesDevelopmentDotNet $HostDirectory}
-$DotNetPath=[IO.Path]::GetFullPath($DotNetPath)
+$DotNetPath=(Resolve-RooIndustriesPath $DotNetPath)
 if($Action -notin @('Preview','Status') -and -not $ConfirmApply){throw 'Review the protected-session operation before using -ConfirmApply.'}
 function Test-Restored($Worker){return $Worker -and $Worker.restored -eq $true}
 # A worker removes its own task after a start that ended, so a task that is already gone counts as removed.
@@ -35,6 +37,7 @@ function Invoke-Core([string]$Operation,[hashtable]$Fields=@{}) {
     $OutputEncoding=[Text.UTF8Encoding]::new($false)
     $text=@(($request|ConvertTo-Json -Depth 20)|& $DotNetPath @hostArgs $Operation '-') -join "`n";$exit=$LASTEXITCODE;$result=$text|ConvertFrom-Json
     # The helper's message is written for the person using the app; the operation name only stands in when there is none.
+    if($result.error.type -eq 'ReportNotWrittenException'){Exit-RooIndustriesReport ([string]$result.error.message) $result.data}
     if($exit -ne 0 -or $result.status -ne 'completed'){if($result.error.message){throw [string]$result.error.message};throw ($Operation+' failed (exit '+$exit+').')}
     return $result.data
 }
@@ -50,13 +53,13 @@ function Complete-PendingStart{
 }
 if($Action -eq 'Preview'){
     if(-not $PreviewPath -or -not $ControlsPath -or -not $GamePath -or $LauncherProcessId -le 0){throw 'Provide the launcher PID, game executable, controls JSON and preview output path.'}
-    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=[IO.Path]::GetFullPath($GamePath);controlsPath=[IO.Path]::GetFullPath($ControlsPath);outputPath=[IO.Path]::GetFullPath($PreviewPath);acceptLauncherScope=[bool]$AcceptLauncherScope}
-    @{schemaVersion=1;status='completed';data=@{preview=$plan;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=(Get-FileHash -LiteralPath $PreviewPath).Hash}}|ConvertTo-Json -Depth 30
+    $plan=Invoke-Core 'protected-session-preview' @{processId=$LauncherProcessId;gamePath=(Resolve-RooIndustriesPath $GamePath);controlsPath=(Resolve-RooIndustriesPath $ControlsPath);outputPath=$RooIndustriesReport.full;acceptLauncherScope=[bool]$AcceptLauncherScope}
+    @{schemaVersion=1;status='completed';data=@{preview=$plan;previewPath=$RooIndustriesReport.full;reviewHash=(Get-FileHash -LiteralPath $RooIndustriesReport.full).Hash}}|ConvertTo-Json -Depth 30
     return
 }
 if($Action -eq 'Start'){
     if(-not $PreviewPath -or -not $ReviewHash){throw 'Provide the reviewed preview file and its hash.'}
-    $plan=Invoke-Core 'protected-session-check' @{previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash}
+    $plan=Invoke-Core 'protected-session-check' @{previewPath=(Resolve-RooIndustriesPath $PreviewPath);reviewHash=$ReviewHash}
     if(-not $SessionRoot){
         $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
         Invoke-Core 'operations-secure' @{operationsRoot=$operations;confirm=$true}|Out-Null
@@ -93,11 +96,11 @@ function Get-TaskUserSid([string]$User){
 }
 if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
     if(-not $OperationsRoot){$OperationsRoot=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'}
-    $start=Get-SavedSettingsStart ([IO.Path]::GetFullPath($OperationsRoot).TrimEnd('\','/'))
+    $start=Get-SavedSettingsStart ((Resolve-RooIndustriesPath $OperationsRoot).TrimEnd('\','/'))
     $existing=Get-ScheduledTask -TaskName $start.taskName -ErrorAction SilentlyContinue
     if($Action -eq 'WatchAtSignIn'){
         if(-not $AppPath){throw 'Provide the app program that starts at sign-in.'}
-        $AppPath=[IO.Path]::GetFullPath($AppPath)
+        $AppPath=(Resolve-RooIndustriesPath $AppPath)
         if(-not(Test-Path -LiteralPath $AppPath -PathType Leaf) -or [IO.Path]::GetExtension($AppPath) -ne '.exe'){throw 'App files are missing or damaged. Install the app again.'}
         if($null -ne ($problem=Get-AdminOnlyProblem $AppPath)){throw ('Saved launch settings can''t start this copy of the app at sign-in, because other programs could change it ('+$problem+'). Install the app, then save them from the installed copy.')}
         $execute=New-RooIndustriesElevatedTaskAction $AppPath @('--saved-settings') (Split-Path $AppPath -Parent)
@@ -117,7 +120,7 @@ if($Action -in @('WatchAtSignIn','StopWatchAtSignIn')){
 }
 if($Action -eq 'RemoveAll'){
     if(-not $OperationsRoot){$OperationsRoot=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'}
-    $OperationsRoot=[IO.Path]::GetFullPath($OperationsRoot).TrimEnd('\','/')
+    $OperationsRoot=(Resolve-RooIndustriesPath $OperationsRoot).TrimEnd('\','/')
     $results=@();$failed=$false;$kept=@()
     # The app goes first, so nothing turns saved launch settings on again while their sessions are put back.
     $start=Get-SavedSettingsStart $OperationsRoot
@@ -182,7 +185,7 @@ if($Action -eq 'RemoveAll'){
     return
 }
 if(-not $SessionRoot){throw 'Provide the session directory returned by Start.'}
-$SessionRoot=[IO.Path]::GetFullPath($SessionRoot)
+$SessionRoot=(Resolve-RooIndustriesPath $SessionRoot)
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $sha=[Security.Cryptography.SHA256]::Create()
 try{$suffix=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($SessionRoot.ToLowerInvariant())))).Replace('-','').Substring(0,16)}finally{$sha.Dispose()}
@@ -205,7 +208,7 @@ if($Action -eq 'Start'){
     try{
         # The sign-in task exists before the request does: session status reads a request whose task is gone as a start that ended.
         Register-ScheduledTask -TaskName $taskName -Description $description -Action $execute -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $owner) -Force|Out-Null
-        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=[IO.Path]::GetFullPath($PreviewPath);reviewHash=$ReviewHash;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($requestPath,(@{schemaVersion=1;repoRoot=$repoRoot;sessionRoot=$SessionRoot;previewPath=(Resolve-RooIndustriesPath $PreviewPath);reviewHash=$ReviewHash;confirm=$true}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         Start-ScheduledTask -TaskName $taskName
     }catch{
         $reason=$_.Exception.Message

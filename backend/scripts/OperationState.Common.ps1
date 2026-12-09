@@ -1,19 +1,54 @@
 # Durable operation files shared by the CPU Set and uninstall queue executors.
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+$script:RooIndustriesReport = $null
 function Assert-RooIndustriesDistinctOperationPaths {
     param([string[]]$Paths)
     $seen=@{}
     foreach($path in $Paths){
         if([string]::IsNullOrWhiteSpace($path)){continue}
-        $full=[IO.Path]::GetFullPath($path)
+        $full=Get-RooIndustriesPathKey $path
         if($seen.ContainsKey($full)){throw 'Reviewed inputs, output files and journals must use separate paths.'}
         $seen[$full]=$true
     }
 }
 
+function Resolve-RooIndustriesPath([string]$Path, [string]$DefaultPath = '') {
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = $DefaultPath }
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw 'A file path is required.' }
+    $provider = $null; $drive = $null
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref]$provider, [ref]$drive)
+    if ($provider.Name -ne 'FileSystem') { throw ('The path must be a file system path: ' + $Path) }
+    return [IO.Path]::GetFullPath($full)
+}
+
+function Resolve-RooIndustriesCallerPaths([string[]]$Names) {
+    foreach ($name in $Names) {
+        $variable = Get-Variable -Name $name -Scope 1
+        if ($variable.Value -is [array]) { $variable.Value = [string[]]@($variable.Value | ForEach-Object { Resolve-RooIndustriesPath $_ }) }
+        elseif (-not [string]::IsNullOrWhiteSpace($variable.Value)) { $variable.Value = Resolve-RooIndustriesPath $variable.Value }
+    }
+}
+
+function Get-RooIndustriesPathKey([string]$Path) {
+    $full = Resolve-RooIndustriesPath $Path
+    Add-RooIndustriesTemporaryFileType
+    $tail = ''
+    for ($at = $full; $at; $at = [IO.Path]::GetDirectoryName($at)) {
+        $identity = [RooIndustriesTemporaryFile]::Identity($at)
+        if ($identity) { return $identity + $tail.ToUpperInvariant() }
+        $tail = '\' + [IO.Path]::GetFileName($at) + $tail
+    }
+    return $full.ToUpperInvariant()
+}
+
+function Get-RooIndustriesQueueControls([string]$JournalPath) {
+    if (-not $JournalPath) { return $null }
+    return [pscustomobject]@{ code = 'BULK_OPERATION_REJECTED'; message = 'OutputPath cannot replace queue control files.'; paths = @(($JournalPath + '.cancel'), ($JournalPath + '.lock')) }
+}
+
 function Write-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)]$Value, [Parameter(Mandatory=$true)][string]$Path)
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($Value | ConvertTo-Json -Depth 32))
     $file = New-RooIndustriesTemporaryFile $full
@@ -21,6 +56,43 @@ function Write-RooIndustriesOperationJson {
         $file.Stream.Write($bytes,0,$bytes.Length); $file.Stream.Flush($true)
         $file.Publish()
     } finally { $file.Dispose() }
+}
+
+function Exit-RooIndustriesReport([string]$Message, [object]$Report = $null, [string]$Code = 'REPORT_NOT_WRITTEN') {
+    $failure = [ordered]@{ schemaVersion = 1; status = 'failed'; errors = @([pscustomobject]@{ code = $Code; message = $Message }) }
+    if ($null -ne $Report) { $failure.report = $Report }
+    [pscustomobject]$failure | ConvertTo-Json -Depth 34
+    exit 1
+}
+
+function Open-RooIndustriesReport([string]$Path, [switch]$Later, [object]$Protected = $null) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { $script:RooIndustriesReport = $null; return }
+    $report = $script:RooIndustriesReport
+    if ($null -eq $report -or $report.path -cne $Path) {
+        $report = [pscustomobject]@{ path = $Path; full = ''; refusal = ''; code = 'REPORT_NOT_WRITTEN' }
+        try {
+            $report.full = Resolve-RooIndustriesPath $Path
+            if ($Protected -and (Get-RooIndustriesPathKey $Path) -in @($Protected.paths | ForEach-Object { Get-RooIndustriesPathKey $_ })) { $report.code = $Protected.code; $report.refusal = $Protected.message }
+            elseif (Test-Path -LiteralPath $report.full) { $report.refusal = 'Something is already saved at the report path, so this run stopped before changing anything: ' + $report.full }
+        } catch { $report.refusal = 'The report path could not be used: ' + $_.Exception.Message }
+        $script:RooIndustriesReport = $report
+    }
+    if ($report.refusal -and -not $Later) { Exit-RooIndustriesReport $report.refusal $null $report.code }
+}
+
+function Write-RooIndustriesReport([object]$Value, [string]$Path, [int]$Depth = 32) {
+    $json = $Value | ConvertTo-Json -Depth $Depth
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $json }
+    try {
+        $report = $script:RooIndustriesReport
+        if ($null -eq $report -or $report.path -cne $Path) { throw 'This run did not take the report path when it started.' }
+        if ($report.refusal) { throw $report.refusal }
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($report.full)) | Out-Null
+        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+        $file = New-RooIndustriesTemporaryFile $report.full '.report.tmp'
+        try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish($false) } finally { $file.Dispose() }
+    } catch { Exit-RooIndustriesReport ('Nothing was written to the report path ' + $Path + ': ' + $_.Exception.Message) $Value }
+    return $json
 }
 
 function Get-RooIndustriesOperationTemporaries([string]$Full) {
@@ -52,7 +124,7 @@ function Test-RooIndustriesOperationComplete([string]$Path, [string]$ExpectedSha
 }
 
 function Test-RooIndustriesOperationWriteStarted([string]$Path) {
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     if ([IO.File]::Exists($full)) { return $true }
     $started = Get-RooIndustriesOperationTemporaries $full
     if (@($started | Where-Object { Test-RooIndustriesOperationComplete $_.FullName }).Count -gt 0) { return $true }
@@ -76,7 +148,7 @@ function Restore-RooIndustriesOperationTemporary([string]$Full, [string]$Expecte
 
 function Read-RooIndustriesOperationJson {
     param([Parameter(Mandatory=$true)][string]$Path, [string]$ExpectedSha256 = '')
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     $bytes = $null
     for ($attempt = 0; $null -eq $bytes; $attempt++) {
         try {
@@ -117,7 +189,7 @@ function Read-RooIndustriesOperationJson {
 
 function Lock-RooIndustriesOperation {
     param([Parameter(Mandatory=$true)][string]$Path)
-    $full = [IO.Path]::GetFullPath($Path)
+    $full = Resolve-RooIndustriesPath $Path
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
     for ($attempt = 0; ; $attempt++) {
         try {

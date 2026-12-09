@@ -13,8 +13,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
+    Resolve-RooIndustriesCallerPaths @('RollbackManifestPath','CatalogPath','HardwareInventoryPath','NvpiExecutablePath','ExportPath')
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
     $profileName = [string](Get-RooIndustriesPropertyValue $profile 'profileNameInNip' (Get-RooIndustriesPropertyValue $profile 'name' $ProfileId))
@@ -33,7 +35,7 @@ try {
             -not [string]::IsNullOrWhiteSpace($manifestExportPath) -and
             ([string]::IsNullOrWhiteSpace($ExportPath) -or (Resolve-RooIndustriesPath $ExportPath $ExportPath) -ceq (Resolve-RooIndustriesPath $manifestExportPath $manifestExportPath))
         )
-        if ([string]::IsNullOrWhiteSpace($ExportPath)) { $ExportPath = $manifestExportPath }
+        if ([string]::IsNullOrWhiteSpace($ExportPath) -and $manifestExportPath) { $ExportPath = Resolve-RooIndustriesPath $manifestExportPath }
     }
     if ([string]::IsNullOrWhiteSpace($NvpiExecutablePath)) {
         $NvpiExecutablePath = [string](Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $catalog 'toolAsset' $null) 'archivePath' 'Utilities\Other\NVPI\nvidiaProfileInspector.exe')

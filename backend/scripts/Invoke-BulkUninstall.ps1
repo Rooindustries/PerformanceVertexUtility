@@ -8,6 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
+Open-RooIndustriesReport $OutputPath -Protected (Get-RooIndustriesQueueControls $JournalPath)
 function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     $root=[string]$Plan.fixtureRoot
     $key=[string]$Plan.fixtureUninstallKey
@@ -30,10 +31,9 @@ $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
 try {
-    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
-    if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -in @(([IO.Path]::GetFullPath($JournalPath)+'.cancel'),([IO.Path]::GetFullPath($JournalPath)+'.lock'))){throw 'OutputPath cannot replace queue control files.'}
+    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath','FixtureClaimRoot')
+    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
-    $JournalPath=[IO.Path]::GetFullPath($JournalPath)
     $cancelPath=$JournalPath+'.cancel'
     if($Action -eq 'Apply') {
         if(-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Apply requires the reviewed plan path and SHA-256.'}
@@ -155,6 +155,5 @@ try {
 } catch {$result.errors=@([pscustomobject]@{code='BULK_OPERATION_REJECTED';message=$_.Exception.Message});$result.data=$journal}
 finally {if($null -ne $lease){$lease.Dispose()}}
 if($null -ne $attemptsBefore -and $null -ne $journal){$result.changed=(($journal.entries|Measure-Object -Property attemptCount -Sum).Sum -gt $attemptsBefore)}
-if($OutputPath -and $outputSafe){Write-RooIndustriesOperationJson $result $OutputPath}
-$result|ConvertTo-Json -Depth 32
+Write-RooIndustriesReport $result $(if($outputSafe){$OutputPath})
 if($result.status -eq 'failed'){exit 1}

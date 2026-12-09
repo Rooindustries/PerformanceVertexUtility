@@ -37,6 +37,7 @@
     "Test-InstalledAppIdentity.ps1": 15,
     "Test-JsonSchemaContracts.ps1": 5,
     "Test-LeftoverSharedOwnership.ps1": 12,
+    "Test-ReportDestinations.ps1": 30,
     "Test-LegacyModuleRollback.ps1": 161,
     "Test-LegacySmokeTest.ps1": 1,
     "Test-NativeGovernorRecovery.ps1": 3,

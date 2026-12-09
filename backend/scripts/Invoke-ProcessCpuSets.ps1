@@ -11,6 +11,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'CpuSets.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 $result=[pscustomobject]@{
     schemaVersion=1; actionId='performance.cpuSets.'+$Action.ToLowerInvariant(); status='failed'; dryRun=$true
     capturedAtUtc=Get-RooIndustriesUtcStamp; data=$null; journalPath=$null; changed=$false; restoreAvailable=$false; errors=@()
@@ -18,7 +19,8 @@ $result=[pscustomobject]@{
 $target=$null; $lease=$null; $gate=$null; $processLease=$null; $processLocked=$false; $journal=$null
 $outputSafe=$false
 try {
-    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$OutputPath)
+    Resolve-RooIndustriesCallerPaths @('InputPath','JournalPath')
+    Assert-RooIndustriesDistinctOperationPaths @($InputPath,$JournalPath,$RooIndustriesReport.full)
     $outputSafe=$true
     Initialize-RooIndustriesCpuSets
     if ($Action -eq 'Status') {
@@ -35,7 +37,7 @@ try {
         $result.status='preview'
     } else {
         if ([string]::IsNullOrWhiteSpace($JournalPath)) { throw 'JournalPath is required for apply and restore.' }
-        $JournalPath=[IO.Path]::GetFullPath($JournalPath)
+        $JournalPath=Resolve-RooIndustriesPath $JournalPath
         $result.journalPath=$JournalPath
         if ($Action -eq 'Apply') {
             if (-not $InputPath -or $ReviewSha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Apply requires a reviewed preview and its SHA-256.' }
@@ -119,6 +121,5 @@ try {
     if ($null -ne $lease) { $lease.Dispose() }
 }
 $result.restoreAvailable=($null -ne $journal -and $journal.status -in @('applied','apply-intent','restore-intent','needs-reconciliation'))
-if ($OutputPath -and $outputSafe) { Write-RooIndustriesOperationJson $result $OutputPath }
-$result | ConvertTo-Json -Depth 32
+Write-RooIndustriesReport $result $(if ($outputSafe) { $OutputPath })
 if ($result.status -eq 'failed') { exit 1 }

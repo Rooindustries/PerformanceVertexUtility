@@ -26,20 +26,6 @@ function Get-RooIndustriesFileStamp {
     return (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
 }
 
-function Resolve-RooIndustriesPath {
-    param(
-        [string]$Path,
-        [string]$DefaultPath
-    )
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        return [System.IO.Path]::GetFullPath($DefaultPath)
-    }
-    if ([System.IO.Path]::IsPathRooted($Path)) {
-        return [System.IO.Path]::GetFullPath($Path)
-    }
-    return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
-}
-
 function Read-RooIndustriesJsonFile {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -63,13 +49,7 @@ function Write-RooIndustriesJsonOutput {
         [object]$Value,
         [string]$OutputPath
     )
-    $json = $Value | ConvertTo-Json -Depth 24
-    if (-not [string]::IsNullOrWhiteSpace($OutputPath)) {
-        $resolved = Resolve-RooIndustriesPath $OutputPath (Join-Path (Get-Location) $OutputPath)
-        Ensure-RooIndustriesDirectory (Split-Path $resolved -Parent)
-        $json | Set-Content -LiteralPath $resolved -Encoding UTF8
-    }
-    return $json
+    return Write-RooIndustriesReport $Value $OutputPath 24
 }
 
 function Get-RooIndustriesArray {

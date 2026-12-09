@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Get-ScanResult {
     param(
@@ -62,6 +63,7 @@ function New-BackupRequirement {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ScanPath','InventoryPath','PolicyPath','FixtureDataRoot')
     if ($FixtureDataRoot -and -not $AllowFixtureExecution) { throw 'Fixture storage requires AllowFixtureExecution.' }
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $scan = Get-ScanResult $ScanPath $AppId $InventoryPath

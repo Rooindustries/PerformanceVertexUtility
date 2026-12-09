@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function New-QueueWarning {
     param([object]$Classification)

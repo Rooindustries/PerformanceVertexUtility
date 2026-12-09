@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function New-StandbyMemoryContract {
     $memory = Get-RooIndustriesStutterMemorySnapshot $MemorySnapshotPath
@@ -110,7 +111,7 @@ function New-ShaderCacheContract {
         backendStatus = 'real-planner-and-fixture-ready'
         dryRun = $true
         evidence = [pscustomobject]@{
-            shaderCacheRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { [System.IO.Path]::GetFullPath($ShaderCacheRoot) }
+            shaderCacheRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { (Resolve-RooIndustriesPath $ShaderCacheRoot) }
             itemCount = $items.Count
             totalBytes = $bytes
             items = @($items)
@@ -162,6 +163,7 @@ function New-ServicePauseContract {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('MemorySnapshotPath','TimerSnapshotPath','PowerPlanSnapshotPath','ShaderCacheRoot','ServiceInventoryPath')
     $ids = if ($OptimizationId -eq 'all') { @($script:RooIndustriesStutterOptimizationIds) } else { @($OptimizationId) }
     $contracts = New-Object System.Collections.Generic.List[object]
     foreach ($id in $ids) {

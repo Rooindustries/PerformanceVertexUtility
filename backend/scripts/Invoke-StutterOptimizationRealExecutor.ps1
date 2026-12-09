@@ -18,6 +18,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function Invoke-PowerCfg {
     param([string[]]$Arguments)
@@ -96,6 +97,7 @@ function Get-StandbyHelperBuildPlan {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ShaderCacheRoot','BackupRoot','ServiceShimPath')
     $realRequested = [bool]$AllowRealSystemExecution
     $requiresRealFlag = ($OptimizationId -in @('timer-resolution','power-plan') -or (-not [string]::IsNullOrWhiteSpace($ServiceShimPath)) -or ($OptimizationId -eq 'shader-cache-cleanup' -and [bool]$ConfirmApply))
     $gates = @(
@@ -202,7 +204,7 @@ try {
             $nextStep = "Build and sign the native helper source at $helperSourcePath, then run the executable elevated behind approval and before/after counter capture."
         }
         'shader-cache-cleanup' {
-            $root = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { Join-Path $env:LOCALAPPDATA 'NVIDIA' } else { [System.IO.Path]::GetFullPath($ShaderCacheRoot) }
+            $root = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { Join-Path $env:LOCALAPPDATA 'NVIDIA' } else { (Resolve-RooIndustriesPath $ShaderCacheRoot) }
             $fixtureRun = $AllowDisposableFixtureApply -and (Test-RooIndustriesStutterPathInsideTemp $root)
             if ($canRunReal -and $ConfirmApply -and $AllowRealSystemExecution -and $fixtureRun) {
                 $applyParams = @{

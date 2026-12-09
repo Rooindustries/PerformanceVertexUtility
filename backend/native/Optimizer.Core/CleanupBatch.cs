@@ -44,6 +44,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
 {
     public static CleanupBatchPreview Preview(string outputPath, CleanupPart[] operations)
     {
+        OperationFiles.RequireNew(outputPath);
         var preview = new CleanupBatchPreview
         {
             SchemaVersion = 1, BatchId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(),
@@ -51,7 +52,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         };
         Validate(preview);
         ValidateStorage(preview, outputPath);
-        OperationFiles.Write(outputPath, preview);
+        OperationFiles.WriteReport(outputPath, preview);
         return preview;
     }
 

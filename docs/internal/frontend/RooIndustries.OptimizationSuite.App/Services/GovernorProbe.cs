@@ -239,7 +239,14 @@ public static class GovernorProbe
         var xml = (string)Get(task, "Xml")!;
         var enabled = (bool)Get(task, "Enabled")!;
         var lastResult = (int)Get(task, "LastTaskResult")!;
-        return Description(xml) == description ? new GovernorTaskFacts(name, xml, enabled, lastResult) : null;
+        return Describes(xml, description) ? new GovernorTaskFacts(name, xml, enabled, lastResult) : null;
+    }
+
+    public static bool Describes(string xml, string description)
+    {
+        var actual = Description(xml);
+        var at = description.LastIndexOf(" | ", StringComparison.Ordinal) + 3;
+        return actual is not null && actual.StartsWith(description[..at], StringComparison.Ordinal) && string.Equals(actual[at..], description[at..], StringComparison.OrdinalIgnoreCase);
     }
 
     public static GovernorTaskState? State(GovernorTaskFacts task, GovernorTaskExpectation? expected, DateTime now, bool workerRunning = false)

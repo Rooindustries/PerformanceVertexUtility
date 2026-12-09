@@ -8,6 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicyRules.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     $rows = @(Read-RooIndustriesProcessPolicyAuditRows $StateRoot)

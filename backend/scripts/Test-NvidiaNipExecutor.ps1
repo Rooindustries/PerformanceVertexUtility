@@ -217,6 +217,31 @@ try {
         Add-Pass 'An explicit replacement export cannot let refusal output overwrite the original manifest export'
     } else { Add-Failure 'An explicit replacement export must not let refusal output overwrite the original manifest export' }
 
+    $absentExportPath = Join-Path $tempRoot 'absent-export.nip'
+    $absentManifestPath = Join-Path $tempRoot 'absent-export-rollback.json'
+    $absentManifest = [IO.File]::ReadAllText($rollbackPath) | ConvertFrom-Json
+    $absentManifest.exportPath = $absentExportPath
+    [IO.File]::WriteAllText($absentManifestPath, ($absentManifest | ConvertTo-Json -Depth 16))
+    $exportHome = Join-Path $tempRoot 'export-home'; $exportLink = Join-Path $tempRoot 'export-link'
+    [IO.Directory]::CreateDirectory($exportHome) | Out-Null
+    $linkedExportPath = Join-Path $exportHome 'linked-absent.nip'; $linkedManifestPath = Join-Path $tempRoot 'linked-export-rollback.json'
+    $absentManifest.exportPath = Join-Path $exportLink 'linked-absent.nip'
+    [IO.File]::WriteAllText($linkedManifestPath, ($absentManifest | ConvertTo-Json -Depth 16))
+    New-PSDrive -Name ReviewNvidia -PSProvider FileSystem -Root $tempRoot | Out-Null
+    New-Item -ItemType Junction -Path $exportLink -Target $exportHome | Out-Null
+    try {
+        foreach ($aliasCase in @(@{ name = 'present'; manifest = $rollbackPath; export = $exportPath }, @{ name = 'absent'; manifest = $absentManifestPath; export = $absentExportPath }, @{ name = 'absent, rollback manifest through the drive'; manifest = ('ReviewNvidia:\' + (Split-Path $absentManifestPath -Leaf)); export = $absentExportPath; output = $absentExportPath }, @{ name = 'absent, named through a junction in the rollback manifest'; manifest = $linkedManifestPath; export = $linkedExportPath; output = $linkedExportPath })) {
+            $aliasOutput = if ($aliasCase.output) { $aliasCase.output } else { 'ReviewNvidia:\' + (Split-Path $aliasCase.export -Leaf) }
+            $aliasCollision = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -HardwareInventoryPath $nvidiaHardware -RollbackManifestPath $aliasCase.manifest -OutputPath $aliasOutput)
+            $exportKept = if ($aliasCase.name -eq 'present') { (Get-FileHash -LiteralPath $exportPath -Algorithm SHA256).Hash -eq $exportHashBeforeCollision } else { -not (Test-Path -LiteralPath $aliasCase.export) }
+            $evidence.cases['output-inherited-export-drive-alias-' + $aliasCase.name] = $aliasCollision
+            if ($aliasCollision.status -eq 'failed' -and @($aliasCollision.errors).Count -eq 1 -and
+                $aliasCollision.errors[0].message -eq 'The export, rollback manifest and output paths must be three different files. Nothing was changed.' -and $exportKept) {
+                Add-Pass ('An output path naming the inherited export through a drive alias is refused like its full path, export ' + $aliasCase.name)
+            } else { Add-Failure ('An output path naming the inherited export through a drive alias must be refused like its full path, export ' + $aliasCase.name) }
+        }
+    } finally { Remove-PSDrive ReviewNvidia; [IO.Directory]::Delete($exportLink) }
+
     $hardLinkOutputPath = Join-Path $tempRoot 'manifest-output-hardlink.json'
     $manifestHashBeforeHardLink = (Get-FileHash -LiteralPath $rollbackPath -Algorithm SHA256).Hash
     $hardLinkCreated = $false
@@ -396,6 +421,62 @@ try {
         Add-Failure 'NVIDIA NIP restore executor did not run the exact manifest-bound rollback import'
     }
 
+    $relativeRoot = Join-Path $tempRoot 'relative'
+    $dotNetFolder = Join-Path $tempRoot 'dotnet-folder'
+    [IO.Directory]::CreateDirectory($relativeRoot) | Out-Null
+    [IO.Directory]::CreateDirectory($dotNetFolder) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $relativeRoot 'candidate.nip'), 'candidate profile fixture')
+    $checkingLog = Join-Path $tempRoot 'nvpi-checking.log'
+    $checkingShim = Join-Path $tempRoot 'nvpi-checking.ps1'
+    Set-Content -LiteralPath $checkingShim -Encoding UTF8 -Value @"
+param([Parameter(ValueFromRemainingArguments = `$true)][string[]]`$Rest)
+`$file = `$Rest[-1]
+Add-Content -LiteralPath '$($checkingLog.Replace("'", "''"))' -Value `$file
+if (`$Rest[0] -eq '-exportProfile') {
+    if (-not [IO.Path]::IsPathRooted(`$file) -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName(`$file))) { exit 23 }
+    [IO.File]::WriteAllText(`$file, 'checked export')
+    exit 0
+}
+if (-not [IO.Path]::IsPathRooted(`$file) -or -not [IO.File]::Exists(`$file)) { exit 23 }
+exit 0
+"@
+    $relativeExport = Join-Path $relativeRoot 'relative-export.nip'
+    $relativeManifest = Join-Path $relativeRoot 'relative-rollback.json'
+    $dotNetBefore = [Environment]::CurrentDirectory
+    Push-Location -LiteralPath $relativeRoot
+    New-PSDrive -Name RelativeNvidia -PSProvider FileSystem -Root $relativeRoot | Out-Null
+    try {
+        [Environment]::CurrentDirectory = $dotNetFolder
+        $relativeApply = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -ExecutorMode Mock -MockNvpiShimPath $checkingShim -HardwareInventoryPath $nvidiaHardware -NipSourcePath 'candidate.nip' -ExportPath 'relative-export.nip' -RollbackManifestPath 'relative-rollback.json' -ConfirmApply -UserApproved -BenchmarkEvidenceAttached)
+        $relativeApplyManifest = if (Test-Path -LiteralPath $relativeManifest) { [IO.File]::ReadAllText($relativeManifest) | ConvertFrom-Json } else { $null }
+        $evidence.cases['relative-paths-apply'] = $relativeApply
+        if ($relativeApply.status -eq 'success' -and $relativeApply.summary.exportCompleted -eq $true -and $relativeApply.summary.importCompleted -eq $true -and
+            [IO.File]::ReadAllText($relativeExport) -eq 'checked export' -and $relativeApplyManifest.exportPath -eq $relativeExport -and
+            @(Get-ChildItem -LiteralPath $dotNetFolder -Force).Count -eq 0) {
+            Add-Pass 'Apply with relative export, manifest and source paths hands the tool full paths in the PowerShell folder'
+        } else { Add-Failure 'Apply with relative export, manifest and source paths must hand the tool full paths in the PowerShell folder' }
+
+        foreach ($spelling in @(@{ name = 'relative'; export = 'relative-export.nip'; manifest = 'relative-rollback.json' }, @{ name = 'FileSystem drive'; export = 'RelativeNvidia:\relative-export.nip'; manifest = 'RelativeNvidia:\relative-rollback.json' })) {
+            $logCountBefore = @(Get-Content -LiteralPath $checkingLog).Count
+            [Environment]::CurrentDirectory = $dotNetFolder
+            $spellingRestore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Operation Restore -ExecutorMode Mock -MockNvpiShimPath $checkingShim -HardwareInventoryPath $nvidiaHardware -ExportPath $spelling.export -RollbackManifestPath $spelling.manifest -ConfirmApply -UserApproved)
+            $toolSaw = @([IO.File]::ReadAllLines($checkingLog) | Select-Object -Skip $logCountBefore)
+            $evidence.cases['restore-export-' + $spelling.name] = [pscustomobject]@{ result = $spellingRestore; toolSaw = $toolSaw }
+            if ($spellingRestore.status -eq 'success' -and @($spellingRestore.executionSequence)[0].completed -eq $true -and $toolSaw.Count -eq 1 -and $toolSaw[0] -eq $relativeExport) {
+                Add-Pass ('Restore with a ' + $spelling.name + ' export spelling imports the full path it checked')
+            } else { Add-Failure ('Restore with a ' + $spelling.name + ' export spelling must import the full path it checked') }
+
+            $directPreview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1') -HardwareInventoryPath $nvidiaHardware -ExportPath $spelling.export -RollbackManifestPath $spelling.manifest)
+            if ($directPreview.summary.restoreSupported -eq $true -and @($directPreview.command.arguments)[-1] -eq $relativeExport) {
+                Add-Pass ('The direct restore preview with a ' + $spelling.name + ' export spelling names the full path in its command')
+            } else { Add-Failure ('The direct restore preview with a ' + $spelling.name + ' export spelling must name the full path in its command') }
+        }
+    } finally {
+        [Environment]::CurrentDirectory = $dotNetBefore
+        Remove-PSDrive RelativeNvidia
+        Pop-Location
+    }
+
     $utilitiesRoot = Join-Path $tempRoot 'Utilities'
     New-Item -ItemType Directory -Path (Join-Path $utilitiesRoot 'Other') -Force | Out-Null
     $profileFile = Join-Path $utilitiesRoot 'Other\base-profile.nip'
@@ -443,6 +524,36 @@ try {
     $mock = @{ ExecutorMode = 'Mock'; MockNvpiShimPath = $successShim }
     $logBeforeIds = @(Read-MockLog $successLog).Count
     $legacyMetadata = ConvertFrom-ScriptJson (& $restoreScript @selected -RollbackManifestPath $legacyManifestPath)
+    $stickyPath = Join-Path $tempRoot 'sticky-output.json'
+    $movedPath = Join-Path $tempRoot 'sticky-moved.json'
+    $unreadableManifestPath = Join-Path $tempRoot 'unreadable-rollback.json'
+    [IO.File]::WriteAllText($unreadableManifestPath, 'not JSON')
+    $laterWork = @{ commands = @() }
+    foreach ($manifest in $legacyManifestPath, $unreadableManifestPath) {
+        foreach ($run in @(@{ Script = $restoreScript; Extra = @{}; AtEntry = $true }, @{ Script = $executorScript; AtEntry = $false; Extra = $mock + @{ Operation = 'Restore'; ConfirmApply = $true; UserApproved = $true } })) {
+            [IO.File]::WriteAllText($stickyPath, 'earlier report')
+            Remove-Item -LiteralPath $movedPath -Force -ErrorAction SilentlyContinue
+            $extra = $run.Extra; $laterWork.commands = @()
+            $moving = Set-PSBreakpoint -Command Assert-NvidiaPathsWithoutReparsePoint -Action { if (Test-Path -LiteralPath $stickyPath) { Move-Item -LiteralPath $stickyPath -Destination $movedPath } }
+            $later = Set-PSBreakpoint -Command Read-RooIndustriesNvidiaNipCatalog, Get-RooIndustriesNvidiaNipProfile, Invoke-NvidiaExecutorCommand, Write-NvidiaRollbackManifest -Action { $laterWork.commands += $_.Command }
+            $caught = ''; $out = @(); $global:LASTEXITCODE = 0
+            try { $out = @(& $run.Script @selected @extra -RollbackManifestPath $manifest -OutputPath $stickyPath 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint -Breakpoint (@($moving) + @($later)) }
+            $refusal = $null
+            try { $refusal = (@($out | Where-Object { $_ -is [string] }) -join "`n") | ConvertFrom-Json } catch {}
+            $refused = $caught -eq '' -and $LASTEXITCODE -eq 1 -and $null -ne $refusal -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN' -and $laterWork.commands.Count -eq 0
+            $label = (Split-Path $run.Script -Leaf) + ' refused at the start runs nothing more, writes nothing and keeps the earlier file, manifest: ' + (Split-Path $manifest -Leaf)
+            $kept = if ($run.AtEntry) { -not (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($stickyPath) -ceq 'earlier report' } else { -not (Test-Path -LiteralPath $stickyPath) -and (Test-Path -LiteralPath $movedPath) -and [IO.File]::ReadAllText($movedPath) -ceq 'earlier report' }
+            if ($refused -and $kept) { Add-Pass $label } else { Add-Failure ($label + ' (later commands: ' + ($laterWork.commands -join ', ') + ')') }
+        }
+    }
+    $laterWork.commands = @()
+    $later = Set-PSBreakpoint -Command Read-RooIndustriesNvidiaNipCatalog, Get-RooIndustriesNvidiaNipProfile, Invoke-NvidiaExecutorCommand, Write-NvidiaRollbackManifest -Action { $laterWork.commands += $_.Command }
+    $caught = ''; $out = @(); $global:LASTEXITCODE = 0
+    try { $out = @(& $executorScript @selected @mock -Operation Restore -ConfirmApply -UserApproved -RollbackManifestPath $legacyManifestPath -OutputPath 'Env:\nvidia-report.json' 2>&1) } catch { $caught = $_.Exception.Message } finally { Remove-PSBreakpoint -Breakpoint $later }
+    $refusal = $null
+    try { $refusal = (@($out | Where-Object { $_ -is [string] }) -join "`n") | ConvertFrom-Json } catch {}
+    $label = 'Invoke-NvidiaNipExecutor.ps1 answers an output path outside the file system as a report it cannot write, before any work'
+    if ($caught -eq '' -and $LASTEXITCODE -eq 1 -and @($refusal).Count -eq 1 -and $refusal.errors[0].code -eq 'REPORT_NOT_WRITTEN' -and $refusal.errors[0].message -like '*must be a file system path*' -and $laterWork.commands.Count -eq 0) { Add-Pass $label } else { Add-Failure ($label + ': ' + $caught + ' ' + ($out -join ' ')) }
     $legacyRestore = ConvertFrom-ScriptJson (& $executorScript @selected @mock -Operation Restore `
         -RollbackManifestPath $legacyManifestPath -ConfirmApply -UserApproved)
     $unknownMetadata = ConvertFrom-ScriptJson (& $restoreScript @selected -RollbackManifestPath $unknownManifestPath)

@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 function ConvertFrom-RooIndustriesJsonOutput {
     param([object[]]$Output)
@@ -99,6 +100,7 @@ function Test-ControlledUninstallRunnerImplemented {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('OfficialPreviewPath','CleanupManifestPath','InventoryPath','ScanPath','PolicyPath')
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
     $cleanupManifest = Get-CleanupManifestForPlan $CleanupManifestPath $ScanPath $AppId $InventoryPath

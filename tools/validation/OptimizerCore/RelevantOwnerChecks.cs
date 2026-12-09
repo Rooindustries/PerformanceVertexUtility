@@ -46,6 +46,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 51);
         ManyApps(check, 120);
         ManyApps(check, 3, lockFirst: true);
+        ReportDestination(check);
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
@@ -251,7 +252,7 @@ static class RelevantOwnerChecks
                 File.SetLastWriteTimeUtc(meeting, DateTime.UtcNow.AddDays(-100));
             }
             if (row.Folder == "junction") Link(maps, Fill(outside, 51, 8));
-            if (row.SecondReview) previews.Add(engine.Preview(reviewPath, selection.Select(item => item.ItemId).ToArray(), true, true));
+            if (row.SecondReview) previews.Add(engine.Preview(Path.Combine(dir, "earlier-review.json"), selection.Select(item => item.ItemId).ToArray(), true, true));
             if (row.Unreadable == "review") context = context with { LocationsComplete = false };
             calls = 0;
             try { plan = (row.OldReview ? unmapped : engine).Preview(reviewPath, selection.Select(item => item.ItemId).ToArray(), true, true); }
@@ -426,6 +427,42 @@ static class RelevantOwnerChecks
             check(applied.Status == "applied" && gone && mapsLeft == 0 && resumed.Status == "applied" && restored.Status == "restored" && back,
                 "B" + count + ": a batch of " + count + " apps prepared and applied in full removes each review's fingerprint file once applied, stays applied when resumed, and Undo puts everything back: " +
                 applied.Status + ", fingerprint files left " + mapsLeft + ", resumed " + resumed.Status + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    static void ReportDestination(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("report-destination");
+        var folder = Directory.CreateDirectory(Path.Combine(root, "apps", "Roo Industries Report")).FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture");
+            var app = new CleanupApplication { AppId = "fixture:report", DisplayName = "Roo Industries Report", Publisher = "Fixture", InstallLocation = folder, PackageFamilyName = null };
+            var authority = new CleanupAuthority
+            {
+                AppId = app.AppId, ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
+                ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+            };
+            var context = new CleanupContext(Path.Combine(root, "queue.json"), authority, app, [], true) { Fingerprints = [UnrelatedKey] };
+            var asked = false;
+            string? intruder = null;
+            var engine = new ApplicationCleanup(() => { asked = true; if (intruder is not null) File.WriteAllText(intruder, "intruder"); return context; }, [], [], registrationsFolder: Path.Combine(root, "maps"));
+            var itemId = engine.Scan(CancellationToken.None).Candidates.Single(candidate => candidate.Target == folder).ItemId;
+            static ReportNotWrittenException? Refusal(Action run) { try { run(); } catch (ReportNotWrittenException error) { return error; } return null; }
+            var taken = Path.Combine(root, "taken.json");
+            File.WriteAllText(taken, "earlier");
+            asked = false;
+            var reviewRefused = Refusal(() => engine.Preview(taken, [itemId], true, true));
+            check(reviewRefused is { Result: null } && !asked && File.ReadAllText(taken) == "earlier",
+                "A cleanup review refuses an existing output path before it asks for the app's state, and keeps the file");
+            var batchRefused = Refusal(() => CleanupBatch.Preview(taken, [new(Path.Combine(root, "missing-review.json"), new string('0', 64), Path.Combine(root, "journal.json"))]));
+            check(batchRefused is { Result: null } && File.ReadAllText(taken) == "earlier",
+                "A batch review refuses an existing output path before it reads any review, and keeps the file: " + batchRefused?.Message);
+            intruder = Path.Combine(root, "raced.json");
+            var raced = Refusal(() => engine.Preview(intruder, [itemId], true, true));
+            check(raced?.Result is ApplicationCleanupPreview && File.ReadAllText(intruder) == "intruder",
+                "A cleanup review whose output path is taken while it works keeps that file and still hands back the review it prepared: " + raced?.Message);
         }
         finally { Directory.Delete(root, true); }
     }

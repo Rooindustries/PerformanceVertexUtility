@@ -361,7 +361,8 @@ try {
         exit 0
     }
     if($request.action -eq 'restore-points'){
-        $points=@(Get-CimInstance -Namespace root/default -ClassName SystemRestore -ErrorAction Stop|ForEach-Object {
+        $found=try{@(Get-CimInstance -Namespace root/default -ClassName SystemRestore -ErrorAction Stop)}catch{if($_.Exception.NativeErrorCode -eq 'InvalidClass'){throw "Restore points aren't available on this edition of Windows."};throw}
+        $points=@($found|ForEach-Object {
             [ordered]@{sequence=[uint32]$_.SequenceNumber;description=[string]$_.Description;createdAtUtc=[Management.ManagementDateTimeConverter]::ToDateTime([string]$_.CreationTime).ToUniversalTime().ToString('o')}
         })
         [Console]::Out.Write((ConvertTo-Json -InputObject $points -Compress -Depth 5));exit 0

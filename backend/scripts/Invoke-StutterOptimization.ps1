@@ -17,12 +17,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'StutterOptimization.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 $backupRecords = New-Object System.Collections.Generic.List[object]
 $deletedRecords = New-Object System.Collections.Generic.List[object]
 $rollbackManifestPath = $null
 $resolvedBackupRoot = $null
 
 try {
+    Resolve-RooIndustriesCallerPaths @('ShaderCacheRoot','BackupRoot','ServiceShimPath')
     if ($OptimizationId -ne 'shader-cache-cleanup' -or [bool]$AllowRealSystemExecution) {
         $realParams = @{
             OptimizationId = $OptimizationId
@@ -30,7 +32,7 @@ try {
             TimerDurationMilliseconds = $TimerDurationMilliseconds
             TimeoutSeconds = $TimeoutSeconds
         }
-        if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $realParams['OutputPath'] = $OutputPath }
+        if (-not [string]::IsNullOrWhiteSpace($OutputPath)) { $realParams['OutputPath'] = $RooIndustriesReport.full }
         if (-not [string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $realParams['ShaderCacheRoot'] = $ShaderCacheRoot }
         if (-not [string]::IsNullOrWhiteSpace($BackupRoot)) { $realParams['BackupRoot'] = $BackupRoot }
         if (@(Get-RooIndustriesArray $ServiceName).Count -gt 0) { $realParams['ServiceName'] = @(Get-RooIndustriesArray $ServiceName) }
@@ -40,17 +42,18 @@ try {
         if ($UserApproved) { $realParams['UserApproved'] = $true }
         if ($AllowDisposableFixtureApply) { $realParams['AllowDisposableFixtureApply'] = $true }
         & (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') @realParams
+        if (-not $?) { exit $LASTEXITCODE }
         return
     }
 
-    $resolvedRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { [System.IO.Path]::GetFullPath($ShaderCacheRoot) }
+    $resolvedRoot = if ([string]::IsNullOrWhiteSpace($ShaderCacheRoot)) { $null } else { (Resolve-RooIndustriesPath $ShaderCacheRoot) }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
         if ([string]::IsNullOrWhiteSpace($resolvedRoot)) { $null } else {
             $cacheFolder = $resolvedRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
             Join-Path (Split-Path $cacheFolder -Parent) ((Split-Path $cacheFolder -Leaf) + '.shader-cache-backup-' + [guid]::NewGuid().ToString('N'))
         }
     } else {
-        [System.IO.Path]::GetFullPath($BackupRoot)
+        (Resolve-RooIndustriesPath $BackupRoot)
     }
     $rootEvidence = [pscustomobject]@{ shaderCacheRoot = $resolvedRoot }
     if ($AllowDisposableFixtureApply) {

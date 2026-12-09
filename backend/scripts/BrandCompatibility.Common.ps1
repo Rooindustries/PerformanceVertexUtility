@@ -14,7 +14,9 @@ function Find-RooIndustriesCompatibleTask {
     if($found.Count -eq 0){return $null}
     $task=$found[0]
     $expected=if($task.TaskName -ceq $Name){$Description}else{$LegacyDescription}
-    if($task.Description -cne $expected){throw 'The worker task belongs to another user or state folder.'}
+    $actual=[string]$task.Description
+    $at=$expected.LastIndexOf(' | ')+3
+    if(-not ($actual.StartsWith($expected.Substring(0,$at),[StringComparison]::Ordinal) -and [string]::Equals($actual.Substring($at),$expected.Substring($at),[StringComparison]::OrdinalIgnoreCase))){throw 'The worker task belongs to another user or state folder.'}
     return $task
 }
 
@@ -323,12 +325,12 @@ function Get-RooIndustriesTemporaryPrefix([string]$Path) {
     try { return [BitConverter]::ToString($sha.ComputeHash($name)).Replace('-', '').Substring(0, 16) + '.' } finally { $sha.Dispose() }
 }
 
-function New-RooIndustriesTemporaryPath([string]$Path) {
-    $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
+function New-RooIndustriesTemporaryPath([string]$Path, [string]$Suffix = '.tmp') {
+    $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + $Suffix
     return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
 }
 
-function New-RooIndustriesTemporaryFile([string]$Path) {
+function Add-RooIndustriesTemporaryFileType {
     if (-not ('RooIndustriesTemporaryFile' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -349,11 +351,13 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     static extern int fstat(int file, byte[] status);
     [DllImport("libc", SetLastError = true)]
     static extern int lstat(string name, byte[] status);
+    [DllImport("libc", SetLastError = true)]
+    static extern int stat(string name, byte[] status);
     public readonly string Name;
     public readonly FileStream Stream;
     readonly string target;
     string identity;
-    bool held = true, finished, published;
+    bool held = true, finished, published, replacing;
     RooIndustriesTemporaryFile(string name, string path, FileStream stream) { Name = name; target = path; Stream = stream; }
     public static RooIndustriesTemporaryFile Create(string name, string path) {
         if (!Windows) {
@@ -365,23 +369,27 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         if (Marshal.GetLastWin32Error() != 80) Fail();
         return null;
     }
-    public void Publish() {
+    public void Publish() { Publish(true); }
+    public void Publish(bool replace) {
         Stream.Flush(true);
         finished = true;
+        replacing = replace;
         if (Windows) {
             FileInfo current = new FileInfo(target);
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
-            if (Renamed(22, 3)) { published = true; return; }
+            if (Renamed(22, (byte)(replace ? 3 : 2))) { published = true; return; }
             int refused = Marshal.GetLastWin32Error();
             if (refused != 1 && refused != 50 && refused != 87) Fail();
-            if (Renamed(3, 1)) { published = true; return; }
+            if (Renamed(3, (byte)(replace ? 1 : 0))) { published = true; return; }
+            if (!replace) Fail();
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
         }
         if (!Ours()) throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
+        if (!replace) { File.Move(Name, target); published = true; return; }
         try {
             if (File.Exists(target)) File.Replace(Name, target, null);
             else File.Move(Name, target);
@@ -394,7 +402,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     public void Dispose() {
         try {
-            if (published || finished && !File.Exists(target)) return;
+            if (published || finished && replacing && !File.Exists(target)) return;
             if (held && Windows) SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1);
             else if (Ours()) File.Delete(Name);
         } finally { Stream.Dispose(); }
@@ -417,6 +425,12 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         using (SafeFileHandle file = CreateFileW(Name, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x200000, IntPtr.Zero))
             return !file.IsInvalid && Identity(file) == identity;
     }
+    public static string Identity(string path) {
+        byte[] status = new byte[256];
+        if (!Windows) return stat(path, status) == 0 ? BitConverter.ToString(status, 0, 16) : null;
+        using (SafeFileHandle file = CreateFileW(path, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x02000000, IntPtr.Zero))
+            return file.IsInvalid ? null : Identity(file);
+    }
     static string Identity(SafeFileHandle file) {
         byte[] status = new byte[256];
         if (!Windows) {
@@ -430,9 +444,13 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
 }
 '@
     }
+}
+
+function New-RooIndustriesTemporaryFile([string]$Path, [string]$Suffix = '.tmp') {
+    Add-RooIndustriesTemporaryFileType
     $full = [IO.Path]::GetFullPath($Path)
     for ($attempt = 0; $attempt -lt 16; $attempt++) {
-        $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full)), $full)
+        $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full $Suffix)), $full)
         if ($file) { return $file }
     }
     throw ('Every temporary name next to ' + $full + ' is taken.')

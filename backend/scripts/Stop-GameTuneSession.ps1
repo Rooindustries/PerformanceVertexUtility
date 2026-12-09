@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 $script:GameTuneAlreadyClosed = 'This app was already closed or restarted. Its settings ended with it, so nothing remains to restore.'
 
 function New-GameTuneAlreadyClosedItem {
@@ -158,6 +159,7 @@ function New-GameTuneRestorePreview {
 }
 
 try {
+    Resolve-RooIndustriesCallerPaths @('SessionPath','BackupPath','StateRoot')
     $script:RooIndustriesProcessOperationPreview = $null
     $session = $null
     $resolvedSessionPath = $null

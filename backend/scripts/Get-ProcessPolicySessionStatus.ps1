@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
+Open-RooIndustriesReport $OutputPath
 
 try {
     $resolvedStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
