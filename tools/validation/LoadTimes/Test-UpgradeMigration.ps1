@@ -134,6 +134,12 @@ function Stop-PriorTimer($Task, [string]$ControlRoot, [string]$SessionPath) {
     Stop-OwnedProcessIdentity $priorTimer.process
     Check $true 'the existing exact owned timer worker was stopped' ('pid=' + $priorTimer.process.pid + ' creation=' + $priorTimer.process.creationTimeFileTimeUtc)
 }
+function Saved-BeforeProtection([string]$file) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+    $markers = Get-Item -LiteralPath (Get-RooIndustriesMarkerKey '') -ErrorAction SilentlyContinue
+    for ($directory = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($file)); $directory; $directory = [IO.Path]::GetDirectoryName($directory)) { if ($markers -and $null -ne $markers.GetValue((Get-RooIndustriesDataRootMarkerName $directory))) { return -not (Test-RooIndustriesWrittenAfterProtection $file) } }
+    $false
+}
 function Timer-Files([string]$ControlRoot) { @('startup.ps1', 'startup.json' | ForEach-Object { $f = Join-Path $ControlRoot $_; $_ + '=' + $(if (Test-Path -LiteralPath $f) { (Get-FileHash -LiteralPath $f).Hash } else { '<absent>' }) }) }
 function Installed-Helper-Hashes { @((Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'), $hostExe | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) }
 function Policy-Tasks { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like '*OptimizationSuite.ProcessRules.*' }) }
@@ -563,6 +569,10 @@ try {
         $undo = @(Undo-Texts)
         Check (Has-Profile $undo) 'the Undo page lists the profile applied by the earlier version' ($undo -join ' | ')
         Shot 'undo'
+        . (Join-Path $scripts 'BrandCompatibility.Common.ps1')
+        $operations = Join-Path (Data-Root) 'operations'
+        $olderBackups = @(@(Join-Path $operations 'ultimate-plan.json') + @(Get-ChildItem -LiteralPath (Join-Path $operations 'download-blockers') -Filter '*.json' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Where-Object { Saved-BeforeProtection $_ })
+        Log ('backups saved before the data folder was protected: ' + ($olderBackups -join ','))
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
         Set-Profile
         $restore = WaitEnabled 'WindowsTweaksRestore' 60 'Windows tweaks'
@@ -572,7 +582,8 @@ try {
         Check ($registryRestored -eq [string]$state.registryBefore) 'the new version restores the tweak applied by the earlier version' ("before=" + $state.registryBefore + " applied=" + $state.registryApplied + " restored=" + $registryRestored)
         $undo = @(Undo-Texts)
         Check (-not (Has-Profile $undo)) 'the restored profile leaves the Undo page' ($undo -join ' | ')
-        Check ($script:OlderAsked -eq 1 -and $script:OlderText -match 'saved by an older version') 'the app asked once whether to use the backup saved by an older version, and the undo went on after Continue' ('asked=' + $script:OlderAsked + ' text=' + $script:OlderText)
+        $expectAsked = [int]($olderBackups.Count -gt 0)
+        Check ($script:OlderAsked -eq $expectAsked -and ($expectAsked -eq 0 -or $script:OlderText -match 'saved by an older version')) 'the app asks once about a backup saved by an older version only when it was saved before the data folder was protected, and the undo went on' ('asked=' + $script:OlderAsked + ' expected=' + $expectAsked + ' text=' + $script:OlderText)
         $timerTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'RooIndustries.Timer.*' })
         Check ($timerTasks.Count -eq 1 -and $timerTasks[0].TaskName -eq $state.timerTask) 'the sign-in timer of the earlier version is still registered after the upgrade' ('now=' + (($timerTasks | ForEach-Object { $_.TaskName + ' ' + $_.State }) -join ',') + ' before=' + $state.timerTask)
         $timerState = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer'
