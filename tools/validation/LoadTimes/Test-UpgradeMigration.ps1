@@ -100,7 +100,7 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
         [pscustomobject]@{task=$taskReceipt;process=$owned.Identity;sessionPath=$SessionPath;sessionSha256=(Get-FileHash -LiteralPath $SessionPath -Algorithm SHA256).Hash}
     } finally { $process.Dispose() }
 }
-function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue; if (-not $process) { return $false }; try { $owned = New-OwnedProcess $process; $null -ne $owned -and $owned.Identity.creationTimeFileTimeUtc -ceq [string]$Identity.creationTimeFileTimeUtc } finally { $process.Dispose() } }
+function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue; if (-not $process) { return $false }; try { $owned = $null; try { $owned = New-OwnedProcess $process } catch { $denied = $_.Exception.GetBaseException(); if ($denied -isnot [ComponentModel.Win32Exception] -or $denied.NativeErrorCode -ne 5) { throw } }; $null -ne $owned -and $owned.Identity.creationTimeFileTimeUtc -ceq [string]$Identity.creationTimeFileTimeUtc } finally { $process.Dispose() } }
 function Expected-TimerStartup([string]$ControlRoot) {
     $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
     $text = "`$ErrorActionPreference='Stop'`n"
