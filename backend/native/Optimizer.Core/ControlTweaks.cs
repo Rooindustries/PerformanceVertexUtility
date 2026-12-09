@@ -37,6 +37,7 @@ public sealed record TweakControlRead([property: JsonRequired] ControlAddress Ad
         (AllowedValues is null || AllowedValues.Any(allowed => ControlValues.Equal(allowed, value)));
     [JsonIgnore] public string Id => OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(Identity.ToUpperInvariant()));
     public bool Same(TweakControlRead other) => Id == other.Id && Binding == other.Binding && ControlValues.Equal(Value, other.Value) && EvidenceHash == other.EvidenceHash;
+    public bool Unchanged(TweakControlRead other) => Same(other) && LostLease == other.LostLease;
     public void Validate()
     {
         Address.Validate();
@@ -293,14 +294,14 @@ public static class ControlExecution
     {
         var pending = false;
         foreach (var expected in plan.Owned)
-            if (!store.Read(expected.Address).Same(expected)) throw new InvalidDataException("A Windows control changed after review: " + expected.Address.Target);
+            if (!store.Read(expected.Address).Unchanged(expected)) throw new InvalidDataException("A Windows control changed after review: " + expected.Address.Target);
         plan.CheckReleased(store.Read);
         for (var index = 0; index < plan.Changes.Length; index++)
         {
             var change = plan.Changes[index]; var devices = Devices(change);
             if (devices is null) saveAttempt(index + 1);
             var current = store.Read(change.Before.Address);
-            if (!current.Same(change.Before)) throw new InvalidDataException("A Windows control changed before its write: " + current.Address.Target);
+            if (!current.Unchanged(change.Before)) throw new InvalidDataException("A Windows control changed before its write: " + current.Address.Target);
             var expected = current; var intent = new List<string>();
             foreach (var device in devices ?? [])
             {
@@ -352,7 +353,7 @@ public static class ControlExecution
                 try { current = store.Read(change.Before.Address); }
                 catch (TweakResourceChangedException) when (change.Fields is { Length: > 0 } && Devices(change) is not null) { unreachable.Add(change); continue; }
                 if (current.RestartPending) throw new InvalidDataException(WindowsFeatures.PendingRecovery(change, current));
-                if (current.Same(change.Before) && !current.LostLease) continue;
+                if (current.Unchanged(change.Before) || current.Same(change.Before) && !current.LostLease) continue;
                 if (change.Fields is { Length: > 0 } written && Devices(change) is not null)
                 {
                     if (current.Id != change.Before.Id || current.Value.ValueKind != JsonValueKind.Object) throw new InvalidDataException("The control has a newer value or identity.");

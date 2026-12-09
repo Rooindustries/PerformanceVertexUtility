@@ -281,7 +281,7 @@ public static class TimerStartupControl
         var planned = desired.GetBoolean() ? Planned(target.Name, target.Root) : null;
         using var guard = Lock(before.Address, target.Root);
         var now = Read(before.Address);
-        if (!now.Same(before) || now.LostLease != before.LostLease) throw new InvalidDataException("Timer startup state changed after review.");
+        if (!now.Unchanged(before)) throw new InvalidDataException("Timer startup state changed after review.");
         Change(target, planned);
     }
     private static void Change((string Root, string Name) target, TimerStartupReceipt? planned)

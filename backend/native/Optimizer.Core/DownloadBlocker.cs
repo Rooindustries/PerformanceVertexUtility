@@ -92,7 +92,7 @@ public static class DownloadBlocker
         Directory.CreateDirectory(Path.GetDirectoryName(target.Receipt)!);
         using var guard = OperationFiles.Lock(target.Receipt); using var privileges = PrivilegeScope.FilePolicy();
         var now = Read(before.Address);
-        if (!now.Same(before) || now.LostLease != before.LostLease) throw new InvalidDataException("The download folder changed after review.");
+        if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
         var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
         if (desired.GetBoolean())
         {
