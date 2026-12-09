@@ -49,12 +49,13 @@ static class GovernorRestoreChecks
     ];
 
 #if GOVERNOR_TEST_HOOKS
-    private sealed record Held(string Name, string Status, string? ErrorKind = null, bool Recorded = true);
+    private sealed record Held(string Name, string Status, string? ErrorKind = null, bool Recorded = true, bool Young = false);
 
     private static readonly Held[] Open =
     [
         new("applying, before its record exists", "applying", Recorded: false),
         new("applying, after its final save", "applying"),
+        new("applying, its record still being written", "applying", Young: true),
         new("active", "active"),
         new("in conflict", "conflict", "error"),
         new("in conflict after the app kept changing it", "conflict", "keepsChanging"),
@@ -76,6 +77,9 @@ static class GovernorRestoreChecks
             foreach (var listed in new[] { true, false })
                 foreach (var held in Open)
                     Closing(check, store, held, listed);
+            Watched(check, store);
+            foreach (var removal in new[] { false, true })
+                Exiting(check, store, removal);
 #endif
         }
         finally
@@ -213,7 +217,14 @@ static class GovernorRestoreChecks
             if (instance.Status != "active") throw new InvalidOperationException("the rule was not applied");
             instance.Status = held.Status;
             instance.ErrorKind = held.ErrorKind;
-            if (!held.Recorded) File.Delete(instance.JournalPath);
+            if (held.Young)
+            {
+                var temporary = OperationFiles.TemporaryPath(instance.JournalPath);
+                var applied = Stage(OperationFiles.Read<ProcessControlJournal>(instance.JournalPath), "applied");
+                File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(applied, OperationFiles.Json));
+                File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddMinutes(10));
+            }
+            if (!held.Recorded || held.Young) File.Delete(instance.JournalPath);
             OperationFiles.Write(store.StatePath, state);
             var entry = ProcessSnapshot.Take()[probe.Id];
             probe.Kill();
@@ -234,6 +245,74 @@ static class GovernorRestoreChecks
         finally
         {
             ProcessSnapshot.Taken = null;
+            Clean(store, probe, rule);
+        }
+    }
+
+    private static void Watched(Action<bool, string> check, ProcessPolicyStore store)
+    {
+        var rule = Rule();
+        rule.Controls["memoryPriority"] = JsonSerializer.SerializeToElement(3);
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = "A watched process found ended expires every record it has, the one the app kept changing too";
+        try
+        {
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            var host = Host(store);
+            var mine = host.Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
+            if (mine.Length != 2 || mine.Any(item => item.Status != "active")) throw new InvalidOperationException("the rule was not applied");
+            mine[1].Status = "conflict";
+            mine[1].ErrorKind = "keepsChanging";
+            var entry = ProcessSnapshot.Take()[probe.Id];
+            Thread.Sleep(2500);
+            probe.Kill();
+            probe.WaitForExit();
+            ProcessSnapshot.Taken = found => found[entry.ProcessId] = entry;
+            var left = host.Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
+            var ended = left.Length == 2 && left.All(item => item.Status == "expired");
+            check(ended, name + (ended ? "" : " (got " + string.Join(", ", left.Select(item => item.Status + " " + item.ErrorKind)) + ")"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            ProcessSnapshot.Taken = null;
+            Clean(store, probe, rule);
+        }
+    }
+
+    private static void Exiting(Action<bool, string> check, ProcessPolicyStore store, bool removal)
+    {
+        var rule = Rule();
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = (removal ? "Rule removal" : "Stopping the governor") + ", the process exits while its restore reads it: the record expires, not a conflict";
+        try
+        {
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            var host = Host(store);
+            if (host.Tick().Instances.Single(item => item.Process.ProcessId == probe.Id).Status != "active") throw new InvalidOperationException("the rule was not applied");
+            ProcessControlEngine.Restoring = () => { probe.Kill(); probe.WaitForExit(); };
+            if (removal) store.Delete(rule.RuleId);
+            var state = removal ? host.Tick() : host.Stop();
+            var left = state.Instances.Single(item => item.Process.ProcessId == probe.Id);
+            var expired = left.Status == "expired" && state.Status != "stoppedWithConflicts";
+            check(expired, name + (expired ? "" : " (got " + state.Status + ": " + left.Status + " " + left.ErrorKind + ")"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            ProcessControlEngine.Restoring = null;
             Clean(store, probe, rule);
         }
     }

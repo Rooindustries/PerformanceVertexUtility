@@ -256,6 +256,9 @@ public sealed class ProcessControlEngine
         Restore(journalPath, false, false, false, new Ownership(dataRoot, repoRoot, journalPath));
 
     internal ProcessControlJournal RestoreGovernor(string journalPath, bool relinquished) => Restore(journalPath, false, true, relinquished, null);
+#if GOVERNOR_TEST_HOOKS
+    internal static Action? Restoring { get; set; }
+#endif
 
     private sealed record Ownership(string DataRoot, string? RepoRoot, string JournalPath)
     {
@@ -296,6 +299,9 @@ public sealed class ProcessControlEngine
             }
             journal.Preview.Identity.Verify(identity);
             target.RequireUnprotected();
+#if GOVERNOR_TEST_HOOKS
+            Restoring?.Invoke();
+#endif
             var conflicts = false;
             JsonElement Release(string name, string[] holders)
             {
