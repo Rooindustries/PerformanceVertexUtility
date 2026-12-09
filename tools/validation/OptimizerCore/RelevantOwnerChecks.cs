@@ -59,6 +59,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "final");
         ManyApps(check, 3, failAt: "held");
         ManyApps(check, 3, failAt: "pending");
+        ManyApps(check, 3, failAt: "released");
         ManyApps(check, 3, failAt: "undo");
         ManyApps(check, 3, failAt: "busy");
         ManyApps(check, 3, failAt: "child");
@@ -385,6 +386,7 @@ static class RelevantOwnerChecks
         var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
         var maps = Path.Combine(root, "maps");
         var apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
+        Microsoft.Win32.SafeHandles.SafeFileHandle? holder = null, busy = null;
         try
         {
             var engines = new Dictionary<string, ApplicationCleanup>();
@@ -423,10 +425,10 @@ static class RelevantOwnerChecks
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
             CleanupBatchJournal applied;
             var failed = false;
-            var refusals = failAt == "pending" ? 2 : 1;
-            var holder = failAt switch
+            var refusals = failAt is "pending" or "released" ? 2 : 1;
+            holder = failAt switch
             {
-                "pending" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
+                "pending" or "released" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
                 "busy" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 1, 1, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
                 "child" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt"), 0x80, 7, IntPtr.Zero, 3, 0, IntPtr.Zero),
                 _ => null,
@@ -438,7 +440,7 @@ static class RelevantOwnerChecks
                 var status = (string?)saved["status"];
                 if (failAt == "recreated" ? status == "applied" && saved["fileStatus"] is not null : saved["entries"]?[0]?["backupPath"] is not null && saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray() is var states &&
                     (failAt == "final" ? status == "applied" : failAt == "backup" ? status == "preparing" && states.Contains("backedUp") :
-                    failAt == "pending" ? status is "deleting" or "needsReconciliation" && states.All(state => state == "deleted") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
+                    failAt is "pending" or "released" ? status is "deleting" or "needsReconciliation" && states.All(state => state == "deleted") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
                 {
                     failed = true;
                     refusals--;
@@ -521,6 +523,9 @@ static class RelevantOwnerChecks
             if (tampered is not null) File.AppendAllText(tampered.BackupPath, " changed");
             var recreated = failed && failAt is "recreated" or "final" ? Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName : null;
             if (failed && failAt == "held") holder = CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            var intent = failAt == "released" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
+                .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Original.Directory && entry.Status == "deleteIntent");
+            if (failAt == "released") holder?.Dispose();
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var held = holder is { IsInvalid: false };
             var heldUndo = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
@@ -534,7 +539,7 @@ static class RelevantOwnerChecks
                 gone = Directory.GetDirectories(apps).Length == 0;
                 mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             }
-            var busy = failAt == "busy" ? CreateFileW(Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
+            busy = failAt == "busy" ? CreateFileW(Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
             var busyUndo = busy is null ? null : batch.Restore(journal, ["fixture:batch-0"]);
             var busyHeld = busy is { IsInvalid: false };
             busy?.Dispose();
@@ -641,6 +646,13 @@ static class RelevantOwnerChecks
                     ", never reporting done: failed " + failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", reason " + resumed.Entries[0].Error + " / " + again?.Entries[0].Error);
                 return;
             }
+            if (failAt == "released")
+            {
+                check(failed && intent && resumed.Status == "applied" && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                    "R-released: a batch whose last delete was never recorded, resumed after the program holding its folder lets go, finds that folder already gone, finishes, and Undo puts everything back: failed " +
+                    failed + ", folder saved as a delete intent " + intent + ", resumed " + resumed.Status + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
+                return;
+            }
             if (failAt is "held" or "pending")
             {
                 var heldLines = (heldUndo?.Entries[0].Error ?? "").Split(Environment.NewLine);
@@ -711,7 +723,12 @@ static class RelevantOwnerChecks
                 "B" + count + ": a batch of " + count + " apps prepared and applied in full removes each review's fingerprint file once applied, stays applied when resumed, and Undo puts everything back: " +
                 applied.Status + ", fingerprint files left " + mapsLeft + ", resumed " + resumed.Status + (first is null ? "" : ", first stop " + first.Status + ": " + first.Error));
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            holder?.Dispose();
+            busy?.Dispose();
+            Directory.Delete(root, true);
+        }
     }
 
     static void GoldenInventoryHash(Action<bool, string> check)
