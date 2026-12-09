@@ -197,7 +197,7 @@ public partial class WindowsTweakRow : ObservableObject
     private bool _showDetails = true;
     public bool ShowValuePicker => ShowDetails && HasValuePicker;
     public bool ShowValueText => ShowDetails && !HasValuePicker;
-    public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : HasPendingChange || _pendingOff ? StateLabel + " · " + Action.Name : NeedsRepair ? "Needs repair" : IsApplied ? "On · " + Action.Name : "";
+    public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : _pendingOff ? StateLabel + " · " + Action.Name : NeedsRepair ? "Needs repair" : HasPendingChange ? StateLabel + " · " + Action.Name : IsApplied ? "On · " + Action.Name : "";
     public string ToggleOnLabel => "On";
     public string ToggleOffLabel => "Off";
     public string ActionNote => Action.Name == "Use Windows default" ? "Clears this local override. Another Windows policy may still control the setting." : "";
@@ -806,7 +806,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         {
             var owner = rows.FirstOrDefault(row => row.Definition.Options.All(option => (option.Controls ?? []).All(control => control.Address == read.Address))) ?? rows.FirstOrDefault();
             var current = owner is null ? null : ControlChoice(owner, read, read.Value, claims.Where(claim => claim.SettingId == owner.Id).Select(claim => claim.OptionId).ToArray(), claimed);
-            Changes.Add(new(owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), OwnershipRefresh, owner?.Scope ?? "Entire PC"));
+            Changes.Add(new(owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), read.NeedsRepair is null ? OwnershipRefresh : "Needs repair", owner?.Scope ?? "Entire PC"));
             return;
         }
         var shown = false;
