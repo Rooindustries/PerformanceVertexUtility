@@ -62,6 +62,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "undo");
         ManyApps(check, 3, failAt: "busy");
         ManyApps(check, 3, failAt: "child");
+        ManyApps(check, 3, failAt: "copy");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -431,7 +432,7 @@ static class RelevantOwnerChecks
                 _ => null,
             };
 #if GOVERNOR_TEST_HOOKS
-            if (failAt is not (null or "undo" or "busy" or "child")) OperationFiles.Writing = (_, bytes) =>
+            if (failAt is not (null or "undo" or "busy" or "child" or "copy")) OperationFiles.Writing = (_, bytes) =>
             {
                 if (refusals == 0 || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
                 var status = (string?)saved["status"];
@@ -445,6 +446,34 @@ static class RelevantOwnerChecks
                 }
             };
 #endif
+            string? denied = null;
+            void DenyCopy(string folder, bool on)
+            {
+                var info = new DirectoryInfo(folder);
+                var acl = info.GetAccessControl();
+                var rule = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+                    System.Security.AccessControl.FileSystemRights.CreateFiles, System.Security.AccessControl.AccessControlType.Deny);
+                if (on) acl.AddAccessRule(rule); else acl.RemoveAccessRule(rule);
+                info.SetAccessControl(acl);
+            }
+#if GOVERNOR_TEST_HOOKS
+            if (failAt == "copy")
+            {
+                FileCleanupEngine.BackingUp = path =>
+                {
+                    if (failed) return;
+                    failed = true;
+                    denied = Path.GetDirectoryName(path)!;
+                    DenyCopy(denied, true);
+                };
+                OperationFiles.Writing = (_, _) =>
+                {
+                    if (denied is null) return;
+                    DenyCopy(denied, false);
+                    denied = null;
+                };
+            }
+#endif
             try
             {
                 using (lockFirst ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
@@ -454,8 +483,11 @@ static class RelevantOwnerChecks
             {
 #if GOVERNOR_TEST_HOOKS
                 OperationFiles.Writing = null;
+                FileCleanupEngine.BackingUp = null;
 #endif
+                if (denied is not null) DenyCopy(denied, false);
             }
+            var copyKept = File.Exists(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt"));
             var gone = Directory.GetDirectories(apps).Length == 0;
             var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             var changed = failed && failAt == "changed" ? Directory.GetFiles(Path.Combine(apps, "Roo Industries Batch 0")).Single() : null;
@@ -496,7 +528,7 @@ static class RelevantOwnerChecks
             var again = changed is null && failAt is not ("recreated" or "busy" or "child") ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
-            var stale = failAt is "backup" or "delete" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories).SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Error is not null);
+            var stale = failAt is "backup" or "delete" or "copy" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories).SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Error is not null);
             if (failAt is not null)
             {
                 gone = Directory.GetDirectories(apps).Length == 0;
@@ -661,9 +693,13 @@ static class RelevantOwnerChecks
             }
             if (failAt is not null)
             {
-                check(failed && applied.Status == "needsReconciliation" && first?.Error == "Access is denied." && resumed.Status == "applied" && !stale && gone && mapsLeft == 0 && restored.Status == "restored" && back,
-                    "R-" + failAt + ": a batch whose file journal save fails once " + (failAt == "backup" ? "during backup" : "after the first delete") +
-                    " stops on the save without naming a reviewed file, finishes when resumed with that stop cleared, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
+                var bare = failAt == "copy"
+                    ? first?.Error is { Length: > 0 } copyError && copyKept && !copyError.Split(Environment.NewLine).Any(line => line.Contains(apps, StringComparison.OrdinalIgnoreCase) ||
+                        new[] { FileCleanupEngine.StoppedAt, FileCleanupEngine.RecheckFailed, FileCleanupEngine.ChangedAfterReview }.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal)))
+                    : first?.Error == "Access is denied.";
+                check(failed && applied.Status == "needsReconciliation" && bare && resumed.Status == "applied" && !stale && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                    "R-" + failAt + ": a batch whose " + (failAt == "copy" ? "backup copy can't be written" : "file journal save fails once " + (failAt == "backup" ? "during backup" : "after the first delete")) +
+                    " stops on the save without naming a reviewed file" + (failAt == "copy" ? " and deletes nothing" : "") + ", finishes when resumed with that stop cleared, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
                     ", resumed " + resumed.Status + ", stale stop " + stale + ", fingerprint files left " + mapsLeft + ", undo " + restored.Status + (first is null ? "" : ", first stop " + first.Error));
                 return;
             }

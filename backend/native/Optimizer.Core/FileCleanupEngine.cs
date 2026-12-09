@@ -11,6 +11,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     public const string KeptAtRestore = "New or changed data at ";
     public const string StoppedAt = "Stopped at ";
     public const string StillHeld = "Another program still has it open, so it can't be put back yet. Close that program, then Restore this cleanup again.";
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? BackingUp { get; set; }
+#endif
     public FileCleanupPreview Preview(string appId, string providerIdentityHash, string[] roots, bool ownershipReviewed)
     {
         currentAuthority().Verify(appId, providerIdentityHash);
@@ -78,9 +81,15 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 at = entry;
                 var source = held[entry.Original.Path];
-                source.Backup(entry.BackupPath);
+#if GOVERNOR_TEST_HOOKS
+                BackingUp?.Invoke(entry.BackupPath);
+#endif
+                try { source.Backup(entry.BackupPath); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { at = null; throw; }
+                at = null;
                 entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
                 VerifyBackup(entry, directory);
+                at = entry;
                 if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
                 entry.Status = "backedUp";
                 Commit();
