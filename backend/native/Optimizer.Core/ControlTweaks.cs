@@ -19,7 +19,8 @@ public sealed record ControlAddress([property: JsonRequired] string Kind, [prope
     [JsonIgnore] public bool PerDevice => Kind is "network-adapter" or "device-power";
 }
 public sealed record ControlAssignment([property: JsonRequired] ControlAddress Address, [property: JsonRequired] JsonElement Value, bool Patch = false);
-public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null)
+public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NeedsRepair = null)
 {
     public JsonElement Expand(JsonElement value, bool allowPending = false)
     {

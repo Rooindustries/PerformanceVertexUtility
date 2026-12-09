@@ -19,6 +19,7 @@ public sealed record TimerStartupReceipt([property: JsonRequired] OperationOwner
 public static class TimerStartupControl
 {
     private const string TaskDescription = "Roo Industries timer request at Windows sign-in";
+    private const string RepairMessage = "The timer's sign-in files in the app's install folder are missing or not protected. Install the app again to repair it.";
     private static string SystemFolder => Environment.GetFolderPath(Environment.SpecialFolder.System);
     private static string LegacyPrefix => "--headless \"" + Path.Combine(SystemFolder, @"WindowsPowerShell\v1.0\powershell.exe") + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"";
 
@@ -63,6 +64,12 @@ public static class TimerStartupControl
     }
 
     internal static string ShippedScript(string install) => Path.Combine(install, "backend", "scripts", "Start-RooIndustriesTimer.ps1");
+    private static string? NeedsRepair(string script, IEnumerable<string> helpers)
+    {
+        if (!File.Exists(script) || !helpers.All(File.Exists)) return RepairMessage;
+        try { RuntimeEnvironment.RequireProtectedScript(script); return null; }
+        catch (UnauthorizedAccessException) { return RepairMessage; }
+    }
     internal static string TaskArguments(string script) => string.Join(' ', new[] { "--headless", RuntimeEnvironment.PowerShellExecutable, "-WindowStyle", "Hidden" }
         .Concat(RuntimeEnvironment.PowerShellArguments(script)).Select(value => value.Contains(' ') ? "\"" + value + "\"" : value));
     private static string TaskArguments(string script, string root) => TaskArguments(script) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(root));
@@ -235,7 +242,7 @@ public static class TimerStartupControl
     public static TweakControlRead Read(ControlAddress address)
     {
         var target = Target(address); var receipt = Receipt(target.Root, target.Name);
-        var scheduler = ConnectScheduler(); object? found = null; var incomplete = false;
+        var scheduler = ConnectScheduler(); object? found = null; var incomplete = false; TimerStartupReceipt? proof = null;
         try
         {
             found = Find(scheduler, target.Name); dynamic task = found!;
@@ -243,21 +250,24 @@ public static class TimerStartupControl
             {
                 if (receipt is null) throw new InvalidDataException("The timer startup task exists without confirmed ownership and was left intact.");
                 incomplete = receipt.Phase != "created";
-                try { CheckOwnership(found, receipt, target.Root, OperationOwner.Current().UserSid, RuntimeEnvironment.InstallFolder(), null); }
+                try { proof = CheckOwnership(found, receipt, target.Root, OperationOwner.Current().UserSid, RuntimeEnvironment.InstallFolder(), null); }
                 catch (Exception error) when (error is InvalidDataException or FileNotFoundException or DirectoryNotFoundException or IdentityNotMappedException)
                 {
                     if (incomplete) throw new InvalidDataException("The timer startup task exists without confirmed ownership and was left intact.");
                     throw new TweakResourceChangedException("The timer startup task or its script changed and was left intact.");
                 }
             }
-            return new(address, "timer-startup:" + target.Name, OperationOwner.Current().UserSid, ControlValues.From(found is not null && !incomplete && (bool)task.Enabled),
-                "Start the timer request at Windows sign-in", LostLease: (found is null && receipt is not null) || incomplete);
+            var on = found is not null && !incomplete && (bool)task.Enabled;
+            return new(address, "timer-startup:" + target.Name, OperationOwner.Current().UserSid, ControlValues.From(on),
+                "Start the timer request at Windows sign-in", LostLease: (found is null && receipt is not null) || incomplete,
+                NeedsRepair: on && proof is { Script: { } script, Verify: { } verify } ? NeedsRepair(script, verify.Select(file => file.Location)) : null);
         }
         finally { if (found is not null) Marshal.FinalReleaseComObject(found); Marshal.FinalReleaseComObject(scheduler); }
     }
     private static TimerStartupReceipt Planned(string name, string root)
     {
         var script = ShippedScript(RuntimeEnvironment.InstallFolder());
+        if (!File.Exists(script)) throw new InvalidDataException(RepairMessage);
         RuntimeEnvironment.RequireProtectedScript(script);
         if (TaskArguments(script).Count(character => character == '%') > 1) throw new InvalidDataException("The app's install folder " + Path.GetDirectoryName(script) + " has more than one % sign, which Windows reads as a variable when the sign-in task starts. Install the app again into a folder without them.");
         var shape = Shape(StartupLauncher());
@@ -383,6 +393,7 @@ public static class TimerStartupControl
             return "removed: timer startup " + target.Name;
         }
         if (receipt.Phase != "creating" && !before.Value.GetBoolean()) return "timer startup is off";
+        if ((before.NeedsRepair ?? NeedsRepair(ShippedScript(RuntimeEnvironment.InstallFolder()), [])) is { } repair) return "timer startup needs repair: " + repair;
         var planned = Planned(target.Name, target.Root);
         if (Current(receipt, planned)) return "timer startup is current";
         Change(target, planned);
