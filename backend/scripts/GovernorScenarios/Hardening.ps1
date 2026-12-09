@@ -575,7 +575,7 @@ function Test-ScenarioRestoreAfterExclusion {
 function Test-ScenarioRegistryRedirectRefusesStaleFile {
     $copy=Join-Path $script:scenarioRoot 'stale-host'
     [IO.Directory]::CreateDirectory($copy)|Out-Null
-    Get-ChildItem -LiteralPath $hostDirectory -File|Copy-Item -Destination $copy
+    Get-ChildItem -LiteralPath $hostDirectory|Where-Object {$_.Name -ne 'session'}|Copy-Item -Destination $copy -Recurse
     $file=Join-Path $copy 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT.txt'
     $run=[Guid]::NewGuid().ToString('N')
     foreach($stale in @(($run+' Software\RooIndustriesScenarioFixture-'+[Guid]::NewGuid().ToString('N')),($run+' SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'),'not a redirect')){
