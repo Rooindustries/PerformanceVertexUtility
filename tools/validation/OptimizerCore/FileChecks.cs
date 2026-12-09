@@ -63,6 +63,13 @@ static class FileChecks
             check(interrupted.Status == "needsReconciliation" && File.ReadAllText(Path.Combine(partialRoot, "first.txt")) == "first original" && !File.Exists(Path.Combine(partialRoot, "second.txt")),
                 "A corrupt later backup preserves completed restoration and reports the incomplete directory");
             File.WriteAllBytes(broken.BackupPath, saved);
+            var added = Path.Combine(partialRoot, "new.txt");
+            File.WriteAllText(added, "new data");
+            var gained = engine.Restore(partialJournal);
+            check(gained.Status == "needsReconciliation" && gained.Entries.Single(entry => entry.Original.Directory).Error == FileCleanupEngine.StoppedAt + partialRoot + ": Directory contents changed during restoration; metadata was left unchanged." &&
+                File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && File.ReadAllText(added) == "new data",
+                "Restore again into a folder that gained a new file puts the missing file back, keeps the new one and stops naming the folder");
+            File.Delete(added);
             var resumed = engine.Restore(partialJournal);
             if (resumed.Status != "restored") Console.WriteLine(string.Join("\n", resumed.Entries.Select(entry => entry.Error)));
             check(resumed.Status == "restored" && File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && resumed.Entries.Single(entry => entry.Original.Directory).DirectoryMetadataRestored,

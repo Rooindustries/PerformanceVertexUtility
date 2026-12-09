@@ -676,10 +676,14 @@ static class RelevantOwnerChecks
                 var files = Enumerable.Range(0, count).All(index => File.ReadAllText(Path.Combine(apps, "Roo Industries Batch " + index, "settings.txt")) == "fixture " + index);
                 var retried = batch.Restore(journal);
                 var whole = Directory.GetDirectories(apps).Length == count;
+                var removedAgain = Path.Combine(apps, "Roo Industries Batch 0", "settings.txt");
+                File.Delete(removedAgain);
+                var twice = batch.Restore(journal);
+                var settled = twice.Status == "restored" && twice.Entries.All(entry => entry.Error is null) && !File.Exists(removedAgain);
                 check(failed && resumed.Status == "applied" && restored.Status == "needsReconciliation" && lines.Contains("Access is denied.") && !lines.Any(line => line.StartsWith(FileCleanupEngine.StoppedAt, StringComparison.Ordinal)) &&
-                    files && retried.Status == "restored" && whole,
-                    "R-undo: Undo whose file journal save fails once stops on the save without naming a reviewed file or its folder, with every file put back, and Undo again finishes: failed " + failed +
-                    ", undo " + restored.Status + ", files back " + files + ", again " + retried.Status + ", folders back " + whole + ", reasons " + string.Join(" / ", lines.Where(line => line.Length != 0)));
+                    files && retried.Status == "restored" && whole && settled,
+                    "R-undo: Undo whose file journal save fails once stops on the save without naming a reviewed file or its folder, with every file put back, Undo again finishes, and Restore of the restored batch after a file is deleted again does nothing: failed " + failed +
+                    ", undo " + restored.Status + ", files back " + files + ", again " + retried.Status + ", folders back " + whole + ", restore again " + twice.Status + " " + settled + ", reasons " + string.Join(" / ", lines.Where(line => line.Length != 0)));
                 return;
             }
             if (failAt == "acl")
