@@ -2140,7 +2140,8 @@ public sealed class RooIndustriesProcessGovernor
 
     private static void WhileDenied(Action move)
     {
-        for (int attempt = 0; ; attempt++)
+        Stopwatch timer = Stopwatch.StartNew();
+        for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
         {
             try
             {
@@ -2149,9 +2150,9 @@ public sealed class RooIndustriesProcessGovernor
             }
             catch (UnauthorizedAccessException)
             {
-                if (attempt >= 40) throw;
+                if (timer.ElapsedMilliseconds >= 5000) throw;
             }
-            Thread.Sleep(25);
+            Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
         }
     }
 
