@@ -222,8 +222,9 @@ static class WriterCutChecks
             $"NTFS: a governor writer that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: {outcome} after {clock.ElapsedMilliseconds} ms");
         try
         {
-            outcome = Write(() => { File.SetAttributes(path, FileAttributes.ReadOnly); return null; });
-            check(outcome?.Contains("0x80070005") == true && clock.Elapsed < TimeSpan.FromSeconds(1) && Outcome(path) == "old" && Kept(File.ReadAllBytes(path)),
+            var before = Array.Empty<byte>();
+            outcome = Write(() => { before = File.ReadAllBytes(path); File.SetAttributes(path, FileAttributes.ReadOnly); return null; });
+            check(outcome?.Contains("0x80070005") == true && clock.Elapsed < TimeSpan.FromSeconds(1) && Outcome(path) == "old" && Kept(before),
                 $"NTFS: a governor writer refuses a read-only file at once with access denied and keeps it whole: {outcome} after {clock.ElapsedMilliseconds} ms");
         }
         finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
