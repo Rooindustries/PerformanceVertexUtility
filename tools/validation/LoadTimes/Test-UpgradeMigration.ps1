@@ -420,7 +420,7 @@ try {
         $timerTask = $null; try { $timerTask = WaitFor { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'RooIndustries.Timer.*' })[0] } 90 'the sign-in timer task' } catch {}
         Check ($null -ne $timerTask) 'the earlier version registered the sign-in timer' ($(if ($timerTask) { $timerTask.TaskName + ' state=' + $timerTask.State } else { 'no RooIndustries.Timer task' }))
         $timerControl = Join-Path (Data-Root) 'operations\windows-timer'
-        $timerOutput = Timer-Ownership $timerTask $timerControl (Join-Path $timerControl 'session.json') $timerApplyStarted
+        $timerOutput = Timer-Ownership $timerTask $timerControl (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json') $timerApplyStarted
         Check ($null -ne $timerOutput.process) 'the earlier timer worker has an exact native identity and matching launch receipt' ('pid=' + $timerOutput.process.pid + ' session=' + $timerOutput.sessionPath + ' sha256=' + $timerOutput.sessionSha256)
         Shot 'timer'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
