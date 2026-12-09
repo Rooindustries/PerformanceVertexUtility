@@ -306,7 +306,7 @@ function Assert-TimerProfileOnly([string]$when) {
     Check $only "the $when timer profile claims only the half-millisecond request and timer startup" ('profiles=' + $saved.Count + ' selections=' + @($saved.selections).Count + ' controls=' + $controls.Count + ' startup=' + $startup + ' request=' + $request + ' other=' + $other)
     if (-not $only) { throw 'Timer fixture shares another setting; refusing to continue.' }
 }
-function Show-Advanced([bool]$on = $true) { Set-Toggle (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options') $on; Start-Sleep 1 }
+function Show-Advanced([bool]$on) { Set-Toggle (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options') $on; Start-Sleep 1 }
 function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
     Set-Text $box $search; Start-Sleep 1
