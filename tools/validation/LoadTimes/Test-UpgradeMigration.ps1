@@ -235,6 +235,7 @@ function Read-MigrationTweakState {
     Log ('tweak State bytes=' + $bytes.Length + ' sha256=' + [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', ''))
     return $saved
 }
+function Has-SavedChoices([string]$id) { $choices = Join-Path (Data-Root) 'settings\windows-choices.json'; (Test-Path -LiteralPath $choices) -and @((Get-Content -LiteralPath $choices -Raw | ConvertFrom-Json).profiles | Where-Object id -CEQ $id).Count -gt 0 }
 function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $Profile -and $texts[$i + 1] -match 'settings? · undo (it|them) in Windows tweaks$') { return $true } }; return $false }
 function Undo-Texts { Nav 'Undo changes'; WaitFor { $t = @(Texts); if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t } } 60 'Undo page' }
 function Select-Tab([string]$id) { Invoke-Element (WaitFor { ById $id } 20 $id); Start-Sleep 1 }
@@ -532,7 +533,7 @@ try {
         if (Timer-Task) { throw 'A sign-in timer task already exists on this PC; refusing to change it.' }
         if (Timer-Workers) { throw 'A timer worker is already running on this PC; refusing to change it.' }
         Open-App
-        if (@(Undo-Texts) -ccontains $TimerProfile) { throw "A $TimerProfile profile already exists on this PC; refusing to change it." }
+        if ((@(Undo-Texts) -ccontains $TimerProfile) -or (Has-SavedChoices $TimerProfile)) { throw "A $TimerProfile profile already exists on this PC; refusing to change it." }
         $applied = $false
         try {
             Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
@@ -612,8 +613,7 @@ try {
             if ($applied) {
                 $cleared = $null
                 try {
-                    $choices = Join-Path (Data-Root) 'settings\windows-choices.json'
-                    $held = $true; try { $held = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile).Count -gt 0 -or ((Test-Path -LiteralPath $choices) -and @((Get-Content -LiteralPath $choices -Raw | ConvertFrom-Json).profiles | Where-Object id -CEQ $TimerProfile).Count -gt 0) } catch {}
+                    $held = $true; try { $held = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile).Count -gt 0 -or (Has-SavedChoices $TimerProfile) } catch {}
                     if ($held) {
                         if (-not $script:App -or $script:App.HasExited) { Open-App }
                         Restore-Profile $TimerProfile 'timer' $forbid -MayBeEmpty
