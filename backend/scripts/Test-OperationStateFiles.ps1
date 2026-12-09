@@ -19,11 +19,12 @@ try {
     $constrained=Join-Path $root 'constrained-reader.ps1'
     $catch='catch{$failures++;$failure=$_.Exception.Message}'
     $loop='while($failures -eq 0 -and ($reads -le 50 -or $last-$first -le 50) -and -not(Test-Path -LiteralPath $args[1])){try{$value=(Read-SetupJson $args[0]).value'
-    $loop+=';if($null -eq $value){throw ''The read returned no counter''};$last=[int]$value;if($reads -eq 0){$first=$last};$reads++}'+$catch+'}'
+    $loop+=';if($null -eq $value){throw ''The read returned no counter''};$last=[int]$value;if($reads -eq 0){$first=$last};$reads++'
+    $loop+=';if($reads % 50 -eq 0){''reads=''+$reads+'' first=''+$first+'' last=''+$last+'' failures=''+$failures}}'+$catch+'}'
     $lines=@("`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'")
     $lines+=@($setup.FindAll($named,$true)|ForEach-Object {$_.Extent.Text})
     $lines+='$reads=0;$first=0;$last=0;$failures=0;$failure=''''',$loop
-    $lines+='[string]$ExecutionContext.SessionState.LanguageMode,$reads,$first,$last,$failures,$failure -join ''|'''
+    $lines+='[string]$ExecutionContext.SessionState.LanguageMode,$reads,$first,$last,$failures,($failure -replace ''\s+'','' '') -join ''|'''
     [IO.File]::WriteAllLines($constrained,$lines)
     $shell="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
     foreach($reader in $readers){
@@ -49,22 +50,13 @@ try {
         $reads=0;$first=0;$last=0;$failures=0;$failure=''
         $clock.Restart()
         if($reader -eq 'Read-SetupJson'){
-            $halt=Join-Path $root ($reader+'.halt')
-            $setupStart=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -File `"$constrained`" `"$path`" `"$halt`"")
+            $setupStart=[Diagnostics.ProcessStartInfo]::new($shell,"-NoProfile -NonInteractive -File `"$constrained`" `"$path`" `"$stop`"")
             $setupStart.RedirectStandardOutput=$true
             $setupStart.RedirectStandardError=$true
             $setupStart.EnvironmentVariables['TEMP']=$root
             $setupStart.EnvironmentVariables['TMP']=$root
             $setupReader=[RooIndustriesJobChild]::Start($setupStart)
             while(-not $setupReader.TryFinish(50) -and $writer.Running -and $clock.Elapsed.TotalMinutes -lt 5){}
-            [IO.File]::WriteAllText($halt,'stop')
-            $published=try{[string](Read-RooIndustriesJsonFile $path).value}catch{'unknown'}
-            $setupReader.Finish(60000,"The Constrained Language setup reader for $reader, told to stop when the writer stood at writes=$published,")
-            $language,$reads,$first,$last,$failures,$failure=$setupReader.Output.Trim() -split '\|',6
-            $setupReader.Dispose()
-            $setupReader=$null
-            Assert ($language -eq 'ConstrainedLanguage') 'The setup reader runs in Constrained Language Mode'
-            $reads=[int]$reads;$first=[int]$first;$last=[int]$last;$failures=[int]$failures
         }
         while($reader -ne 'Read-SetupJson' -and $writer.Running -and $failures -eq 0 -and ($reads -le 50 -or $last-$first -le 50) -and $clock.Elapsed.TotalMinutes -lt 5){
             try{
@@ -74,8 +66,16 @@ try {
                 $last=[int]$read.value;if($reads -eq 0){$first=$last};$reads++
             }catch{$failures++;$failure=$_.Exception.Message}
         }
-        $advanced=$last-$first
         [IO.File]::WriteAllText($stop,'stop')
+        if($reader -eq 'Read-SetupJson'){
+            $setupReader.Finish(60000,"The Constrained Language setup reader for $reader, told to stop with the writer,")
+            $language,$reads,$first,$last,$failures,$failure=@($setupReader.Output.Trim() -split '\r?\n')[-1] -split '\|',6
+            $setupReader.Dispose()
+            $setupReader=$null
+            Assert ($language -eq 'ConstrainedLanguage') 'The setup reader runs in Constrained Language Mode'
+            $reads=[int]$reads;$first=[int]$first;$last=[int]$last;$failures=[int]$failures
+        }
+        $advanced=$last-$first
         $writer.Finish(60000,"The concurrent writer for $reader, told to stop after reads=$reads advanced=$advanced failures=$failures last value=$last,")
         if($writer.ExitCode -ne 0){throw ("The concurrent writer for $reader failed: "+$writer.Output+$writer.Error)}
         $writes,$refused,$why=$writer.Output.Trim() -split '\|',3
@@ -83,9 +83,7 @@ try {
         $writer=$null
         $counts='writes='+$writes+' refused='+$refused+' reads='+$reads+' advanced='+$advanced+' failures='+$failures
         Write-Output ("Operation-state race, ${reader}: $counts $failure $why")
-        $wrote=[int]$writes-$first
-        $stalled=@(if($reads -le 50){'reader'};if($wrote -le 50){'writer'})
-        $side=if($stalled){($stalled -join ' and ')+" for $reader stalled"}else{"reader for $reader saw only $advanced of the $wrote replaces made while it read"}
+        $side=if($reads -le 50){"reader for $reader stalled"}else{"writer for $reader published only $advanced replaces while the reader read"}
         if([int]$refused -eq 0 -and $failures -eq 0 -and ($reads -le 50 -or $advanced -le 50)){throw "The concurrent $side in 5 minutes: $counts"}
         $steady=[int]$writes -gt 50 -and [int]$refused -eq 0 -and $reads -gt 50 -and $advanced -gt 50 -and $failures -eq 0
         Assert $steady "$reader never fails or blocks a writer atomically replacing the same file"
@@ -111,8 +109,9 @@ try {
             $taken=0;$seen=$before;$clock=[Diagnostics.Stopwatch]::StartNew()
             while($taken -lt $target -or $seen -le $before){
                 if($clock.Elapsed.TotalMinutes -ge 5){
-                    $side=if($taken -lt $target){"sampling reached only $taken of $target samples"}else{"the killed writer published nothing past generation $before"}
-                    $child.Stop("The killed writer, $sofar, stalled for 5 minutes: $side")
+                    $side=if($taken -lt $target){'sampling stalled'}else{"the killed writer published nothing past generation $before"}
+                    $now="samples=$($samples+$taken) absent=$absent kills=$kills unreadable=$unreadable, this attempt $taken of $target samples"
+                    $child.Stop("The killed writer, attempt $attempt, stalled for 5 minutes: ${side}: $now")
                 }
                 $taken++;if(-not [IO.File]::Exists($killed)){$absent++}
                 if($taken -ge $target){$seen=Read-Generation}
