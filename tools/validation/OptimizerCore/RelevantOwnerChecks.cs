@@ -433,6 +433,7 @@ static class RelevantOwnerChecks
             CleanupBatch.Preview(batchPath, parts.ToArray());
             var batch = new CleanupBatch((_, appId) => engines[appId]);
             var journal = Path.Combine(root, "batch-journal.json");
+            IEnumerable<FileBackupEntry> FileEntries() => Directory.GetFiles(Path.Combine(root, "reviews"), "*-files-journal.json").SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries);
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
             if (failAt == "before")
             {
@@ -534,8 +535,7 @@ static class RelevantOwnerChecks
                 File.Delete(replaced);
                 File.WriteAllText(replaced, "new data");
             }
-            var swapped = failed && failAt == "swapped" ? Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
-                .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => entry.Status == "backedUp" && !entry.Original.Directory).Original.Path : null;
+            var swapped = failed && failAt == "swapped" ? FileEntries().Single(entry => entry.Status == "backedUp" && !entry.Original.Directory).Original.Path : null;
             if (swapped is not null)
             {
                 File.WriteAllText(swapped + ".new", "new data");
@@ -552,13 +552,11 @@ static class RelevantOwnerChecks
             }
             var gained = failed && failAt == "gained" ? Path.Combine(apps, "Roo Industries Batch 0", "data") : null;
             if (gained is not null) File.WriteAllText(Path.Combine(gained, "new.txt"), "new data");
-            var tampered = failed && failAt == "tampered" ? Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
-                .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => entry.Status == "deleted") : null;
+            var tampered = failed && failAt == "tampered" ? FileEntries().Single(entry => entry.Status == "deleted") : null;
             if (tampered is not null) File.AppendAllText(tampered.BackupPath, " changed");
             var recreated = failed && failAt is "recreated" or "final" ? Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName : null;
             if (failed && failAt == "held") holder = CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
-            var intent = failAt == "released" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
-                .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Original.Directory && entry.Status == "deleteIntent");
+            var intent = failAt == "released" && FileEntries().Any(entry => entry.Original.Directory && entry.Status == "deleteIntent");
             if (failAt == "released") holder?.Dispose();
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var held = holder is { IsInvalid: false };
@@ -571,7 +569,7 @@ static class RelevantOwnerChecks
                 using (CreateFileW(recreated!, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) heldSettle = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
-            var stale = failAt is "backup" or "delete" or "copy" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories).SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Error is not null);
+            var stale = failAt is "backup" or "delete" or "copy" && FileEntries().Any(entry => entry.Error is not null);
             if (failAt is not null)
             {
                 gone = Directory.GetDirectories(apps).Length == 0;
@@ -644,8 +642,7 @@ static class RelevantOwnerChecks
             }
             if (failAt == "replaced")
             {
-                var stored = replaced is null ? null : Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
-                    .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => string.Equals(entry.Original.Path, replaced, StringComparison.OrdinalIgnoreCase));
+                var stored = replaced is null ? null : FileEntries().Single(entry => string.Equals(entry.Original.Path, replaced, StringComparison.OrdinalIgnoreCase));
                 var backup = stored?.BackupHash is not null && File.Exists(stored.BackupPath) && OperationFiles.HashFile(stored.BackupPath) == stored.BackupHash;
                 var kept = replaced is not null && File.ReadAllText(replaced) == "new data";
                 var undo = restored.Entries[0].Error ?? "";
@@ -657,8 +654,7 @@ static class RelevantOwnerChecks
             }
             if (failAt == "swapped")
             {
-                var stored = swapped is null ? null : Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories)
-                    .SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Single(entry => string.Equals(entry.Original.Path, swapped, StringComparison.OrdinalIgnoreCase));
+                var stored = swapped is null ? null : FileEntries().Single(entry => string.Equals(entry.Original.Path, swapped, StringComparison.OrdinalIgnoreCase));
                 var kept = swapped is not null && File.ReadAllText(swapped) == "new data";
                 var whole = swapped is not null && Directory.GetFiles(Path.GetDirectoryName(swapped)!).Length == 3;
                 check(failed && resumed.Status == "needsReconciliation" && swapped is not null && (resumed.Entries[0].Error ?? "").Contains(swapped) &&
