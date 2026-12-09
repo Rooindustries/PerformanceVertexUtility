@@ -64,6 +64,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "busy");
         ManyApps(check, 3, failAt: "child");
         ManyApps(check, 3, failAt: "copy");
+        ManyApps(check, 1, failAt: "before");
 #endif
         var root = TestFixtures.InheritingRoot("relevant-owner");
         var registryRoot = "Software\\RooIndustriesRelevantOwnerTests\\" + Guid.NewGuid().ToString("N");
@@ -423,9 +424,29 @@ static class RelevantOwnerChecks
             var batch = new CleanupBatch((_, appId) => engines[appId]);
             var journal = Path.Combine(root, "batch-journal.json");
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
+            if (failAt == "before")
+            {
+                var folder = Path.Combine(apps, "Roo Industries Batch 0");
+                var settings = Path.Combine(folder, "settings.txt");
+                string[] Stop() => (batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal).Entries[0].Error ?? "").Split(Environment.NewLine);
+                string[] heldStop, pendingStop;
+                using (CreateFileW(settings, 1, 0, IntPtr.Zero, 3, 0, IntPtr.Zero)) heldStop = Stop();
+                holder = CreateFileW(settings, 0x80, 7, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                CreateFileW(settings, 0x10000, 7, IntPtr.Zero, 3, 0x04000000, IntPtr.Zero).Dispose();
+                pendingStop = Stop();
+                holder.Dispose();
+                var goneStop = Stop();
+                var kept = Directory.Exists(folder);
+                check(heldStop.Contains(FileCleanupEngine.RecheckFailed + settings + ": " + new System.ComponentModel.Win32Exception(32).Message) &&
+                    pendingStop.Contains(FileCleanupEngine.RecheckFailed + settings + ": " + new System.ComponentModel.Win32Exception(5).Message) &&
+                    goneStop.Contains(FileCleanupEngine.ChangedAfterReview + folder) && kept,
+                    "R-before: a reviewed file another program holds open, then deletes while still holding it, then lets go of, before the cleanup applies stops it each time with nothing removed, naming that file in plain words while it is held or its delete is pending and its folder as changed once it is gone: " +
+                    string.Join(" / ", heldStop.Concat(pendingStop).Concat(goneStop).Where(line => line.Length != 0)) + ", folder kept " + kept);
+                return;
+            }
             CleanupBatchJournal applied;
             var failed = false;
-            var refusals = failAt is "pending" or "released" ? 2 : 1;
+            var refusals = failAt is "pending" or "released" or "undo" ? 2 : 1;
             holder = failAt switch
             {
                 "pending" or "released" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
@@ -493,6 +514,9 @@ static class RelevantOwnerChecks
             var gone = Directory.GetDirectories(apps).Length == 0;
             var mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             var changed = failed && failAt == "changed" ? Directory.GetFiles(Path.Combine(apps, "Roo Industries Batch 0")).Single() : null;
+            CleanupBatchJournal? heldResume = null;
+            if (changed is not null)
+                using (CreateFileW(changed, 1, 0, IntPtr.Zero, 3, 0, IntPtr.Zero)) heldResume = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             if (changed is not null) File.AppendAllText(changed, " changed");
             var replaced = failed && failAt == "replaced" ? Directory.GetFiles(Path.Combine(apps, "Roo Industries Batch 0")).Single() : null;
             if (replaced is not null)
@@ -529,8 +553,12 @@ static class RelevantOwnerChecks
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var held = holder is { IsInvalid: false };
             var heldUndo = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
+            var heldAgain = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             holder?.Dispose();
             var again = changed is null && failAt is not ("recreated" or "busy" or "child") ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            CleanupBatchJournal? heldSettle = null;
+            if (failed && failAt == "final")
+                using (CreateFileW(recreated!, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) heldSettle = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
             var stale = failAt is "backup" or "delete" or "copy" && Directory.GetFiles(root, "*-files-journal.json", SearchOption.AllDirectories).SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries).Any(entry => entry.Error is not null);
@@ -541,20 +569,29 @@ static class RelevantOwnerChecks
             }
             busy = failAt == "busy" ? CreateFileW(Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
             var busyUndo = busy is null ? null : batch.Restore(journal, ["fixture:batch-0"]);
+            var busyAgain = busy is null ? null : batch.Restore(journal, ["fixture:batch-0"]);
             var busyHeld = busy is { IsInvalid: false };
             busy?.Dispose();
             if (busy is not null) Directory.Delete(Path.Combine(apps, "Roo Industries Batch 0"));
 #if GOVERNOR_TEST_HOOKS
-            if (failAt == "undo") OperationFiles.Writing = (_, bytes) =>
+            string? refusedAt = null;
+            if (failAt == "undo") OperationFiles.Writing = (path, bytes) =>
             {
-                if (failed || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null ||
+                if (refusals == 0 || refusedAt is not null && refusedAt != path || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved || saved["entries"]?[0]?["backupPath"] is null ||
                     saved["entries"]!.AsArray().Any(entry => (string?)entry!["status"] != "restored")) return;
+                refusedAt = path;
                 failed = true;
+                refusals--;
                 throw new UnauthorizedAccessException("Access is denied.");
             };
 #endif
             CleanupBatchJournal restored;
-            try { restored = batch.Restore(journal); }
+            CleanupBatchJournal? undoAgain = null;
+            try
+            {
+                restored = batch.Restore(journal);
+                if (failAt == "undo") undoAgain = batch.Restore(journal);
+            }
             finally
             {
 #if GOVERNOR_TEST_HOOKS
@@ -586,10 +623,13 @@ static class RelevantOwnerChecks
             {
                 var reason = resumed.Entries[0].Error ?? "";
                 var whole = changed is not null && Directory.GetFiles(Path.GetDirectoryName(changed)!).Length == 2 && File.ReadAllText(changed).EndsWith(" changed");
-                check(failed && applied.Status == "needsReconciliation" && resumed.Status == "needsReconciliation" && changed is not null && reason.Contains(changed) &&
+                var heldReason = heldResume?.Entries[0].Error ?? "";
+                var heldStop = changed is not null && heldResume?.Status == "needsReconciliation" &&
+                    heldReason.Split(Environment.NewLine).Contains(FileCleanupEngine.RecheckFailed + changed + ": " + new System.ComponentModel.Win32Exception(32).Message);
+                check(failed && applied.Status == "needsReconciliation" && heldStop && resumed.Status == "needsReconciliation" && changed is not null && reason.Contains(changed) &&
                     again?.Status == "needsReconciliation" && again.Entries[0].Error == reason && keptChanged && folders == count && restored.Status == "restored" && back && whole,
-                    "R-changed: a batch resumed after a failed save keeps a file that changed in between, stops naming it, stops the same way when resumed again, and Undo puts everything back with that file as changed: failed " +
-                    failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", kept " + keptChanged + ", folders " + folders + ", undo " + restored.Status + ", restored whole " + whole + ", reason " + reason);
+                    "R-changed: a batch resumed after a failed save while another program holds its remaining file open stops naming that file in plain words, then keeps that file once it changed in between, stops naming it, stops the same way when resumed again, and Undo puts everything back with that file as changed: failed " +
+                    failed + ", resumed while held " + heldResume?.Status + " " + heldReason + ", resumed " + resumed.Status + ", again " + again?.Status + ", kept " + keptChanged + ", folders " + folders + ", undo " + restored.Status + ", restored whole " + whole + ", reason " + reason);
                 return;
             }
             if (failAt == "replaced")
@@ -640,10 +680,14 @@ static class RelevantOwnerChecks
             {
                 var stop = FileCleanupEngine.StoppedAt + recreated + ": Data exists again. It will not be removed again.";
                 bool Stops(CleanupBatchJournal? state) => state is null || state.Status == "needsReconciliation" && (state.Entries[0].Error ?? "").Split(Environment.NewLine).Contains(stop);
-                check(failed && recreated is not null && Stops(resumed) && Stops(again) && (again is not null) == (failAt == "recreated"),
+                var firstLines = (first?.Error ?? "").Split(Environment.NewLine);
+                var bare = firstLines.Contains("Access is denied.") && !firstLines.Any(line => new[] { FileCleanupEngine.StoppedAt, FileCleanupEngine.RecheckFailed, FileCleanupEngine.ChangedAfterReview }.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal)));
+                var heldStop = heldSettle is null || heldSettle.Status == "needsReconciliation" &&
+                    (heldSettle.Entries[0].Error ?? "").Split(Environment.NewLine).Contains(FileCleanupEngine.StoppedAt + recreated + ": " + new System.ComponentModel.Win32Exception(32).Message);
+                check(failed && recreated is not null && bare && Stops(resumed) && Stops(again) && (again is not null) == (failAt == "recreated") && (heldSettle is not null) == (failAt == "final") && heldStop,
                     "R-" + failAt + ": a batch " + (failAt == "recreated" ? "whose file cleanup applied but whose app journal save failed" : "whose final file journal save failed after every delete") +
-                    ", and whose reviewed folder is then recreated, stops naming that folder when resumed" + (failAt == "recreated" ? " and again when resumed a second time" : "") +
-                    ", never reporting done: failed " + failed + ", resumed " + resumed.Status + ", again " + again?.Status + ", reason " + resumed.Entries[0].Error + " / " + again?.Entries[0].Error);
+                    " stops on the save without naming a reviewed file, and once its reviewed folder is recreated stops naming that folder when resumed" + (failAt == "recreated" ? " and again when resumed a second time" : " and, while another program holds it open, in plain words") +
+                    ", never reporting done: failed " + failed + ", first stop " + first?.Error + ", resumed " + resumed.Status + ", again " + again?.Status + ", reason " + resumed.Entries[0].Error + " / " + again?.Entries[0].Error + " / " + heldSettle?.Entries[0].Error);
                 return;
             }
             if (failAt == "released")
@@ -655,12 +699,13 @@ static class RelevantOwnerChecks
             }
             if (failAt is "held" or "pending")
             {
-                var heldLines = (heldUndo?.Entries[0].Error ?? "").Split(Environment.NewLine);
-                var plain = heldUndo is null || heldUndo.Status == "needsReconciliation" && heldLines.Contains(FileCleanupEngine.StoppedAt + Path.Combine(apps, "Roo Industries Batch 0") + ": " + FileCleanupEngine.StillHeld) &&
-                    !heldLines.Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal));
+                var heldLines = (heldUndo?.Entries[0].Error ?? "").Split(Environment.NewLine).Concat((heldAgain?.Entries[0].Error ?? "").Split(Environment.NewLine)).ToArray();
+                bool StillHeld(CleanupBatchJournal? state) => state is null || state.Status == "needsReconciliation" && (state.Entries[0].Error ?? "").Split(Environment.NewLine) is var lines &&
+                    lines.Contains(FileCleanupEngine.StoppedAt + Path.Combine(apps, "Roo Industries Batch 0") + ": " + FileCleanupEngine.StillHeld) && !lines.Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal));
+                var plain = StillHeld(heldUndo) && StillHeld(heldAgain);
                 check(failed && held && resumed.Status == "applied" && plain && gone && mapsLeft == 0 && restored.Status == "restored" && back,
                     "R-" + failAt + ": a batch " + (failAt == "held" ? "stopped after its first delete and resumed" : "whose last delete was never recorded, resumed") +
-                    " while another program holds its folder open, finishes" + (failAt == "held" ? ", Undo while it is still held stops naming that folder in plain words" : "") +
+                    " while another program holds its folder open, finishes" + (failAt == "held" ? ", Undo and Restore again while it is still held each stop naming that folder in plain words" : "") +
                     ", the folder is gone once that program lets go, and Undo puts everything back: failed " +
                     failed + ", held " + held + ", resumed " + resumed.Status + ", undo while held " + heldUndo?.Status + " " + string.Join(" / ", heldLines) + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
                 return;
@@ -673,18 +718,21 @@ static class RelevantOwnerChecks
                 string[] Lines(CleanupBatchJournal? state) => (state?.Entries[0].Error ?? "").Split(Environment.NewLine);
                 bool Plain(CleanupBatchJournal? state) => !Lines(state).Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal) || line.StartsWith(FileCleanupEngine.ChangedAfterReview, StringComparison.Ordinal));
                 bool Stops(CleanupBatchJournal state) => state.Status == "needsReconciliation" && Lines(state).Contains(stop) && Plain(state);
-                var undoHeld = failAt == "child" || busyHeld && busyUndo?.Status == "needsReconciliation" && Lines(busyUndo).Contains(FileCleanupEngine.StoppedAt + folder + ": " + open) && Plain(busyUndo);
+                bool UndoStops(CleanupBatchJournal? state) => state?.Status == "needsReconciliation" && Lines(state).Contains(FileCleanupEngine.StoppedAt + folder + ": " + open) && Plain(state);
+                var undoHeld = failAt == "child" || busyHeld && UndoStops(busyUndo) && UndoStops(busyAgain);
                 check(held && Stops(applied) && Stops(resumed) && again?.Status == "applied" && gone && mapsLeft == 0 && undoHeld && restored.Status == "restored" && back,
                     "R-" + failAt + ": a batch whose " + (failAt == "busy" ? "folder another program holds open without letting it be deleted" : "deleted file another program still holds open") +
                     " stops naming " + (failAt == "busy" ? "that folder" : "that file, not its folder,") + " in plain words, stops the same way when resumed while it is held, finishes once that program lets go" +
-                    (failAt == "busy" ? ", Undo while a new folder at that path is held open stops naming it in plain words" : "") + ", and Undo puts everything back: applied " + applied.Status +
-                    ", resumed " + resumed.Status + ", again " + again?.Status + ", undo while held " + busyUndo?.Status + ", folders gone " + gone + ", undo " + restored.Status +
+                    (failAt == "busy" ? ", Undo and Restore again while a new folder at that path is held open each stop naming it in plain words" : "") + ", and Undo puts everything back: applied " + applied.Status +
+                    ", resumed " + resumed.Status + ", again " + again?.Status + ", undo while held " + busyUndo?.Status + ", restore again while held " + busyAgain?.Status + ", folders gone " + gone + ", undo " + restored.Status +
                     ", reasons " + string.Join(" / ", Lines(applied).Concat(Lines(resumed)).Concat(Lines(busyUndo)).Where(line => line.Length != 0)));
                 return;
             }
             if (failAt == "undo")
             {
-                var lines = restored.Entries.SelectMany(entry => (entry.Error ?? "").Split(Environment.NewLine)).ToArray();
+                string[] Bare(CleanupBatchJournal? state) => state is { Status: "needsReconciliation" } && state.Entries.SelectMany(entry => (entry.Error ?? "").Split(Environment.NewLine)).ToArray() is var stops &&
+                    stops.Contains("Access is denied.") && !stops.Any(line => line.StartsWith(FileCleanupEngine.StoppedAt, StringComparison.Ordinal)) ? stops : [];
+                var lines = Bare(restored).Concat(Bare(undoAgain)).ToArray();
                 var files = Enumerable.Range(0, count).All(index => File.ReadAllText(Path.Combine(apps, "Roo Industries Batch " + index, "settings.txt")) == "fixture " + index);
                 var retried = batch.Restore(journal);
                 var whole = Directory.GetDirectories(apps).Length == count;
@@ -692,10 +740,10 @@ static class RelevantOwnerChecks
                 File.Delete(removedAgain);
                 var twice = batch.Restore(journal);
                 var settled = twice.Status == "restored" && twice.Entries.All(entry => entry.Error is null) && !File.Exists(removedAgain);
-                check(failed && resumed.Status == "applied" && restored.Status == "needsReconciliation" && lines.Contains("Access is denied.") && !lines.Any(line => line.StartsWith(FileCleanupEngine.StoppedAt, StringComparison.Ordinal)) &&
+                check(failed && refusals == 0 && resumed.Status == "applied" && Bare(restored).Length != 0 && Bare(undoAgain).Length != 0 &&
                     files && retried.Status == "restored" && whole && settled,
-                    "R-undo: Undo whose file journal save fails once stops on the save without naming a reviewed file or its folder, with every file put back, Undo again finishes, and Restore of the restored batch after a file is deleted again does nothing: failed " + failed +
-                    ", undo " + restored.Status + ", files back " + files + ", again " + retried.Status + ", folders back " + whole + ", restore again " + twice.Status + " " + settled + ", reasons " + string.Join(" / ", lines.Where(line => line.Length != 0)));
+                    "R-undo: Undo whose file journal save fails stops on the save without naming a reviewed file or its folder, with every file put back, Restore again whose save fails stops the same way, Restore once the save works finishes, and Restore of the restored batch after a file is deleted again does nothing: failed " + failed +
+                    ", undo " + restored.Status + ", restore again with the save failing " + undoAgain?.Status + ", files back " + files + ", again " + retried.Status + ", folders back " + whole + ", restore again " + twice.Status + " " + settled + ", reasons " + string.Join(" / ", lines.Where(line => line.Length != 0)));
                 return;
             }
             if (failAt == "acl")
