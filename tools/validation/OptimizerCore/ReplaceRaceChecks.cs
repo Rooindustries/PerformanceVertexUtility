@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Text;
+using System.Runtime.InteropServices;
 using RooIndustries.Optimizer;
 
 static class ReplaceRaceChecks
@@ -40,13 +40,13 @@ static class ReplaceRaceChecks
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-mapped-replace-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "state.json");
-        void Reset() => OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 1 });
+        var image = File.ReadAllBytes(Environment.ProcessPath!);
         string Replace()
         {
             try { OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 2 }); return "written"; }
             catch (Exception error) { return error.GetType().Name + " 0x" + error.HResult.ToString("X8") + ": " + error.Message; }
         }
-        bool Kept() => OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 1 && !Directory.GetFiles(root, "*.tmp").Any();
+        bool Kept(byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous) && !Directory.GetFiles(root, "*.tmp").Any();
         const string Denied = "UnauthorizedAccessException 0x80070005";
         var hidden = false;
         void Hide(bool on)
@@ -66,30 +66,28 @@ static class ReplaceRaceChecks
         {
             Directory.CreateDirectory(root);
             string outcome;
-            Reset();
-            using (Map(path, 300)) outcome = Replace();
+            using (Image(path, 300)) outcome = Replace();
             check(outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
-                "A replace waits while another process maps the file it replaces and lands once the mapping closes: " + outcome);
+                "A replace waits while another process maps the file it replaces as an image and lands once the image is unmapped: " + outcome);
             var clock = new Stopwatch();
-            Reset();
-            using (Map(path, 5000)) { clock.Start(); outcome = Replace(); clock.Stop(); }
-            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(),
-                "A replace that another process blocks past the wait fails with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
-            Reset();
-            using (Map(path, 5000))
+            using (Image(path, 5000)) { clock.Start(); outcome = Replace(); clock.Stop(); }
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(image),
+                "A replace that another process blocks past the wait with an image mapping fails with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
+            using (Image(path, 5000))
             {
                 Hide(true);
                 outcome = Replace();
                 Hide(false);
             }
-            check(outcome.StartsWith(Denied) && Kept(),
-                "A replace blocked past the wait while the file it replaces can't be seen fails with access denied, keeps the previous file whole and removes its temporary file: " + outcome);
-            Reset();
+            check(outcome.StartsWith(Denied) && Kept(image),
+                "A replace blocked past the wait by an image mapping while the file it replaces can't be seen fails with access denied, keeps the previous file whole and removes its temporary file: " + outcome);
+            OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 1 });
+            var json = File.ReadAllBytes(path);
             File.SetAttributes(path, FileAttributes.ReadOnly);
             clock.Restart();
             outcome = Replace();
             clock.Stop();
-            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(),
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(1) && Kept(json),
                 "A replace the file system refuses for good fails with access denied after the wait and keeps the previous file whole: " + outcome);
         }
         finally
@@ -109,32 +107,43 @@ static class ReplaceRaceChecks
         }
     }
 
-    internal static Holder Map(string path, int milliseconds)
+    internal static Holder Image(string path, int milliseconds)
     {
-        var script = "$ErrorActionPreference='Stop';try{$s=[IO.File]::Open(" + RooIndustriesPowerShellText.Literal(path) + ",'Open','Read','ReadWrite, Delete');" +
-            "$m=[IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($s,[NullString]::Value,0,'Read',$null,'None',$true);$s.Dispose();" +
-            "$v=$m.CreateViewAccessor(0,0,'Read');[Console]::Out.WriteLine('mapped');[Console]::Out.Flush();" +
-            "Start-Sleep -Milliseconds " + milliseconds + ";$v.Dispose();$m.Dispose()}catch{[Console]::Out.WriteLine($_.Exception.Message);exit 1}";
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { RedirectStandardOutput = true, UseShellExecute = false };
-        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
+        File.Copy(Environment.ProcessPath!, path, true);
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { RedirectStandardOutput = true, UseShellExecute = false, ArgumentList = { "--image-holder", path, milliseconds.ToString() } };
         var process = Process.Start(start)!;
         var line = process.StandardOutput.ReadLine();
-        var fault = line == "mapped" ? Truncates(path) : line ?? "it printed nothing";
-        if (fault is not null) { process.Kill(); throw new InvalidOperationException("The mapping process did not map " + path + ": " + fault); }
+        var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
+        if (fault is not null) { process.Kill(); throw new InvalidOperationException("The holding process did not map " + path + " as an image that refuses a replace: " + fault); }
         return new Holder(process);
     }
 
-    private static string? Truncates(string path)
+    public static void HoldImage(string path, int milliseconds)
     {
+        var image = LoadLibraryEx(path, IntPtr.Zero, Unresolved);
+        if (image == IntPtr.Zero) { Console.WriteLine("LoadLibraryExW failed with " + Marshal.GetLastWin32Error()); return; }
+        Console.WriteLine("mapped");
+        Thread.Sleep(milliseconds);
+        FreeLibrary(image);
+    }
+
+    private static string? Replaces(string path)
+    {
+        var probe = path + ".probe";
         try
         {
-            using var probe = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            probe.SetLength(probe.Length - 1);
-            return "the file could still be truncated";
+            File.WriteAllText(probe, "probe");
+            File.Move(probe, path, true);
+            return "a replace still went through";
         }
-        catch (IOException error) when (error.HResult == unchecked((int)0x800704C8)) { return null; }
+        catch (UnauthorizedAccessException error) when (error.HResult == unchecked((int)0x80070005)) { return null; }
         catch (Exception error) { return error.Message; }
+        finally { File.Delete(probe); }
     }
+
+    private const uint Unresolved = 1;
+    [DllImport("kernel32.dll", EntryPoint = "LoadLibraryExW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
+    [DllImport("kernel32.dll")] private static extern bool FreeLibrary(IntPtr module);
 
     private static void Race(Action<bool, string> check, string name, Action<string> read)
     {
