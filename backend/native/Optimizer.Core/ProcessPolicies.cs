@@ -864,8 +864,7 @@ public sealed partial class ProcessPolicyHost
             Progress();
             if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
             {
-                if (instance.Status == "applying") Discard(instance);
-                else Finish(instance, "expired");
+                Ended(instance);
                 continue;
             }
             var owner = enabled.FirstOrDefault(pair => pair.Rule.RuleId == instance.RuleId && pair.Hash == instance.RuleHash).Rule;
@@ -884,7 +883,11 @@ public sealed partial class ProcessPolicyHost
     private void Enforce(List<PolicyInstance> instances, SnapshotProcess running)
     {
         var gate = GetGate(running);
-        if (gate.Kind == "ended") return;
+        if (gate.Kind == "ended")
+        {
+            Ended(running);
+            return;
+        }
         if (gate.Kind is "otherAccount" or "excluded" or "protected")
         {
             foreach (var instance in instances) { instance.Status = "conflict"; instance.ErrorKind = "error"; instance.Error = gate.Kind == "otherAccount" ? ForeignRecord : gate.Message; }
@@ -1023,7 +1026,11 @@ public sealed partial class ProcessPolicyHost
             {
                 Progress();
                 var gate = GetGate(running);
-                if (gate.Kind == "ended") continue;
+                if (gate.Kind == "ended")
+                {
+                    Ended(running);
+                    continue;
+                }
                 var path = gate.Identity?.ExecutablePath ?? ImagePath(running);
                 if (rule.MatchMode == "path")
                 {
@@ -1290,6 +1297,18 @@ public sealed partial class ProcessPolicyHost
         _watched.Remove(instance.JournalPath);
         _retries.Remove("restore|" + instance.JournalPath);
         _retries.Remove("reconcile|" + instance.JournalPath);
+    }
+
+    private void Ended(SnapshotProcess running)
+    {
+        foreach (var instance in _state.Instances.Where(instance => !Terminal(instance) && Key(instance.Process) == Key(running)).ToList())
+            Ended(instance);
+    }
+
+    private void Ended(PolicyInstance instance)
+    {
+        if (instance.Status == "applying") Discard(instance);
+        else Finish(instance, "expired");
     }
 
     private void Discard(PolicyInstance instance)

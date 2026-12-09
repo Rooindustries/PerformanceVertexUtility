@@ -21,6 +21,8 @@ static class GovernorRestoreChecks
         "Restore that cannot read the record yet leaves the setting changed, says so and keeps Restore available";
     private const string Undone =
         "Restore puts back exactly what was changed, keeps another program's later value and reports restored";
+    private const string Gone =
+        "A process found ended in a check is finished in that check: a record never saved is dropped, any other expires";
 
     private static readonly string[] Ways = ["Restore", "Rule removal", Recovery, Closed];
 
@@ -46,6 +48,19 @@ static class GovernorRestoreChecks
 #endif
     ];
 
+#if GOVERNOR_TEST_HOOKS
+    private sealed record Held(string Name, string Status, string? ErrorKind = null, bool Recorded = true);
+
+    private static readonly Held[] Open =
+    [
+        new("applying, before its record exists", "applying", Recorded: false),
+        new("applying, after its final save", "applying"),
+        new("active", "active"),
+        new("in conflict", "conflict", "error"),
+        new("in conflict after the app kept changing it", "conflict", "keepsChanging"),
+    ];
+#endif
+
     public static void Run(Action<bool, string> check)
     {
         var label = "roo-industries-governor-restore-" + Guid.NewGuid().ToString("N");
@@ -57,6 +72,11 @@ static class GovernorRestoreChecks
                 foreach (var point in Points)
                     foreach (var (passed, message) in Scenario(store, way, point))
                         check(passed, way + ", governor stopped " + point.Name + ": " + message);
+#if GOVERNOR_TEST_HOOKS
+            foreach (var listed in new[] { true, false })
+                foreach (var held in Open)
+                    Closing(check, store, held, listed);
+#endif
         }
         finally
         {
@@ -72,18 +92,10 @@ static class GovernorRestoreChecks
     private static List<(bool, string)> Scenario(ProcessPolicyStore store, string way, Point point)
     {
         var results = new List<(bool, string)>();
-        var program = Path.GetFileName(Environment.ProcessPath);
-        var rule = new SavedProcessRule
-        {
-            SchemaVersion = 1, RuleId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(),
-            Name = "Disposable restore rule", Enabled = true, MatchMode = "path", ExecutableHash = null,
-            ExecutablePath = Environment.ProcessPath!, CpuSelection = null,
-            Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") },
-        };
+        var rule = Rule();
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
-        ProcessPolicyHost Governor() => new(store, process =>
-            !string.Equals(Path.GetFileName(process.ExecutablePath), program, StringComparison.OrdinalIgnoreCase));
+        ProcessPolicyHost Governor() => Host(store);
         PolicyHostState Restore() => Governor().Run(CancellationToken.None, TimeSpan.Zero);
         ProcessPriorityClass Priority()
         {
@@ -179,14 +191,73 @@ static class GovernorRestoreChecks
 #if GOVERNOR_TEST_HOOKS
             OperationFiles.Listing = null;
 #endif
-            if (!probe.HasExited) probe.Kill();
-            probe.WaitForExit();
-            File.Delete(store.StatePath);
-            var operations = Path.Combine(store.Root, "operations");
-            if (Directory.Exists(operations)) Directory.Delete(operations, true);
-            store.Delete(rule.RuleId);
+            Clean(store, probe, rule);
         }
         return results;
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    private static void Closing(Action<bool, string> check, ProcessPolicyStore store, Held held, bool listed)
+    {
+        var rule = Rule();
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = Closed + (listed ? ", still listed" : ", already gone") + ", its record " + held.Name + ": " + Gone;
+        try
+        {
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            var state = Host(store).Tick();
+            var instance = state.Instances.Single(item => item.Process.ProcessId == probe.Id);
+            if (instance.Status != "active") throw new InvalidOperationException("the rule was not applied");
+            instance.Status = held.Status;
+            instance.ErrorKind = held.ErrorKind;
+            if (!held.Recorded) File.Delete(instance.JournalPath);
+            OperationFiles.Write(store.StatePath, state);
+            var entry = ProcessSnapshot.Take()[probe.Id];
+            probe.Kill();
+            probe.WaitForExit();
+            ProcessSnapshot.Taken = found =>
+            {
+                if (listed) found[entry.ProcessId] = entry;
+                else found.Remove(entry.ProcessId);
+            };
+            var left = Host(store).Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
+            var finished = held.Recorded ? left.Length == 1 && left[0].Status == "expired" : left.Length == 0;
+            check(finished, name + (finished ? "" : " (got " + string.Join(", ", left.Select(item => item.Status + " " + item.ErrorKind)) + ")"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            ProcessSnapshot.Taken = null;
+            Clean(store, probe, rule);
+        }
+    }
+#endif
+
+    private static SavedProcessRule Rule() => new()
+    {
+        SchemaVersion = 1, RuleId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(),
+        Name = "Disposable restore rule", Enabled = true, MatchMode = "path", ExecutableHash = null,
+        ExecutablePath = Environment.ProcessPath!, CpuSelection = null,
+        Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") },
+    };
+
+    private static ProcessPolicyHost Host(ProcessPolicyStore store) => new(store, process =>
+        !string.Equals(Path.GetFileName(process.ExecutablePath), Path.GetFileName(Environment.ProcessPath), StringComparison.OrdinalIgnoreCase));
+
+    private static void Clean(ProcessPolicyStore store, Process probe, SavedProcessRule rule)
+    {
+        if (!probe.HasExited) probe.Kill();
+        probe.WaitForExit();
+        File.Delete(store.StatePath);
+        var operations = Path.Combine(store.Root, "operations");
+        if (Directory.Exists(operations)) Directory.Delete(operations, true);
+        store.Delete(rule.RuleId);
     }
 
     private static ProcessControlJournal Stage(ProcessControlJournal applied, string stage)
