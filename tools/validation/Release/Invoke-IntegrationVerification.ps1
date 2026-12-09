@@ -880,7 +880,7 @@ function Get-RecoveryTaskSuffix([string]$Text,[int]$Length) {
 }
 function Test-RecoveryTimerTask($Task,$action,[string]$Sid,[string]$Local,[string]$Xml,[string]$Sddl) {
     foreach($n in Get-RecoveryNames){$control=Join-Path (Join-Path $Local $n) 'operations\windows-timer';$script=Join-Path $control 'startup.ps1';$receipt=Join-Path $control 'startup.json';$shippedScript=Join-Path $app 'backend\scripts\Start-RooIndustriesTimer.ps1'
-        $shipped=([string]$action.Arguments).Contains($shippedScript) -and ([string]$action.Arguments).EndsWith(' '+[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($control)).Replace('-',''),[StringComparison]::Ordinal)
+        $shipped=([string]$action.Arguments).Contains($shippedScript) -and ([string]$action.Arguments).EndsWith(' '+[BitConverter]::ToString([Text.Encoding]::BigEndianUnicode.GetBytes($control)).Replace('-',''),[StringComparison]::Ordinal)
         if(-not(Test-Path -LiteralPath $receipt) -or (-not $shipped -and (-not(Test-Path -LiteralPath $script) -or -not([string]$action.Arguments).Contains('"'+$script+'"')))){continue}
         try{Assert-SealedRecovery $receipt;if(-not $shipped){Assert-SealedRecovery $script}}catch{continue}
         $r=Read-RecoveryJson $receipt;$scriptHash=if($shipped){(Get-FileHash -LiteralPath $shippedScript).Hash}else{(Get-FileHash -LiteralPath $script).Hash};$receiptScriptHash=[string]$r.scriptHash
