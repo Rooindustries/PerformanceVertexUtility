@@ -878,6 +878,23 @@ function Test-RecoveryOwnedProcess($Row,$Scope) {
 function Get-RecoveryTaskSuffix([string]$Text,[int]$Length) {
     $sha=[Security.Cryptography.SHA256]::Create();try{return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))).Replace('-','').Substring(0,$Length)}finally{$sha.Dispose()}
 }
+function Test-RecoveryTimerTask($Task,$action,[string]$Sid,[string]$Local,[string]$Xml,[string]$Sddl) {
+    foreach($n in Get-RecoveryNames){$control=Join-Path (Join-Path $Local $n) 'operations\windows-timer';$script=Join-Path $control 'startup.ps1';$receipt=Join-Path $control 'startup.json';$shippedScript=Join-Path $app 'backend\scripts\Start-RooIndustriesTimer.ps1'
+        $shipped=([string]$action.Arguments).Contains($shippedScript) -and ([string]$action.Arguments).EndsWith(' '+[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($control)).Replace('-',''),[StringComparison]::Ordinal)
+        if(-not(Test-Path -LiteralPath $receipt) -or (-not $shipped -and (-not(Test-Path -LiteralPath $script) -or -not([string]$action.Arguments).Contains('"'+$script+'"')))){continue}
+        try{Assert-SealedRecovery $receipt;if(-not $shipped){Assert-SealedRecovery $script}}catch{continue}
+        $r=Read-RecoveryJson $receipt;$scriptHash=if($shipped){(Get-FileHash -LiteralPath $shippedScript).Hash}else{(Get-FileHash -LiteralPath $script).Hash};$receiptScriptHash=[string]$r.scriptHash
+        if($r.owner.userSid -cne $Sid -or $r.owner.machine -cne $env:COMPUTERNAME -or $r.taskName -cne $Task.TaskName -or $r.phase -cne 'created' -or $scriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptScriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($scriptHash,$receiptScriptHash,[StringComparison]::OrdinalIgnoreCase)){continue}
+        Add-Type -AssemblyName System.Xml.Linq
+        $x=[System.Xml.Linq.XDocument]::Parse($Xml);$ns=$x.Root.Name.Namespace;$enabled=$x.Root.Element($ns+'Settings').Element($ns+'Enabled');if($enabled){$enabled.Remove()}
+        $bytes=[Text.Encoding]::UTF8.GetBytes($x.ToString([System.Xml.Linq.SaveOptions]::DisableFormatting)+"`n"+$Sddl);$sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+        $receiptDefinitionHash=[string]$r.definitionHash
+        if($hash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptDefinitionHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($hash,$receiptDefinitionHash,[StringComparison]::OrdinalIgnoreCase)){continue}
+        if($shipped){if([string]$r.script -ieq $shippedScript){return $true};continue}
+        $text=[IO.File]::ReadAllText($script);if($text.Contains("& '"+$app+'\')){return $true}
+    }
+    return $false
+}
 function Test-RecoveryTaskOwnership($Task,$Scope,[string]$Xml,[string]$Sddl) {
     if(@($baseline.tasks) -contains ($Task.TaskPath+$Task.TaskName)){return $false}
     $account=[string]$Task.Principal.UserId
@@ -902,18 +919,7 @@ function Test-RecoveryTaskOwnership($Task,$Scope,[string]$Xml,[string]$Sddl) {
             }
             if([string]::Equals([string]$action.Execute,$exe,[StringComparison]::OrdinalIgnoreCase) -and [string]::Equals([string]$action.Arguments,($mode+' "'+$request+'"'),[StringComparison]::OrdinalIgnoreCase) -and ([string]$action.Arguments).StartsWith($mode+' ',[StringComparison]::Ordinal)){return $true}
         }
-        foreach($n in Get-RecoveryNames){$control=Join-Path (Join-Path $local $n) 'operations\windows-timer';$script=Join-Path $control 'startup.ps1';$receipt=Join-Path $control 'startup.json';if(-not(Test-Path -LiteralPath $receipt) -or -not(Test-Path -LiteralPath $script)){continue}
-            if(-not([string]$action.Arguments).Contains('"'+$script+'"')){continue}
-            try{Assert-SealedRecovery $receipt;Assert-SealedRecovery $script}catch{continue}
-            $r=Read-RecoveryJson $receipt;$scriptHash=(Get-FileHash -LiteralPath $script).Hash;$receiptScriptHash=[string]$r.scriptHash
-            if($r.owner.userSid -cne $Scope.sid -or $r.owner.machine -cne $env:COMPUTERNAME -or $r.taskName -cne $Task.TaskName -or $r.phase -cne 'created' -or $scriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptScriptHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($scriptHash,$receiptScriptHash,[StringComparison]::OrdinalIgnoreCase)){continue}
-            Add-Type -AssemblyName System.Xml.Linq
-            $x=[System.Xml.Linq.XDocument]::Parse($Xml);$ns=$x.Root.Name.Namespace;$enabled=$x.Root.Element($ns+'Settings').Element($ns+'Enabled');if($enabled){$enabled.Remove()}
-            $bytes=[Text.Encoding]::UTF8.GetBytes($x.ToString([System.Xml.Linq.SaveOptions]::DisableFormatting)+"`n"+$Sddl);$sha=[Security.Cryptography.SHA256]::Create();try{$hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
-            $receiptDefinitionHash=[string]$r.definitionHash
-            if($hash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or $receiptDefinitionHash -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or -not [string]::Equals($hash,$receiptDefinitionHash,[StringComparison]::OrdinalIgnoreCase)){continue}
-            $text=[IO.File]::ReadAllText($script);if($text.Contains("& '"+$app+'\')){return $true}
-        }
+        if(Test-RecoveryTimerTask $Task $action $Scope.sid $local $Xml $Sddl){return $true}
     }
     return $false
 }
@@ -934,10 +940,20 @@ function Test-RecoveryPotentialTaskWriter($Task) {
     }
     return $false
 }
+function Test-RecoveryAccountTimerTask($Task,$Scope) {
+    if($Task.TaskPath -cne '\' -or @($Task.Actions).Count -ne 1 -or [string]$Task.Principal.LogonType -cne 'Interactive'){return $false}
+    $account=[string]$Task.Principal.UserId
+    try{$sid=if($account -match '^S-'){$account}else{([Security.Principal.NTAccount]::new($account)).Translate([Security.Principal.SecurityIdentifier]).Value}}catch{return $false}
+    if($sid -cnotmatch '\AS-1-5-21(-[0-9]+)+\z' -or $sid -ceq $Scope.sid){return $false}
+    $userProfile=@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'") -ErrorAction Stop)
+    if($userProfile.Count -ne 1 -or [string]$userProfile[0].LocalPath -notmatch '^[A-Za-z]:\\'){return $false}
+    $scheduler=New-Object -ComObject 'Schedule.Service';$scheduler.Connect()
+    try{$registered=$scheduler.GetFolder('\').GetTask($Task.TaskName);try{return Test-RecoveryTimerTask $Task @($Task.Actions)[0] $sid (Join-Path $userProfile[0].LocalPath 'AppData\Local') ([string]$registered.Xml) ([string]$registered.GetSecurityDescriptor(7))}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($registered)}}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($scheduler)}
+}
 function Assert-RecoveryIdle {
     $s=Read-RecoveryScope
     foreach($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)){if($row.Name -in 'RooIndustries.OptimizationSuite.App.exe','RooOptimizationSuite.App.exe' -or (Test-RecoveryInstalledPath $row.ExecutablePath) -or (Test-RecoveryOwnedProcess $row $s)){throw ('Installed or probe writer is still running; retained pid '+$row.ProcessId)}}
-    foreach($task in @(Get-ScheduledTask -ErrorAction Stop)){if([string]$task.State -ne 'Disabled' -and (Test-RecoveryPotentialTaskWriter $task)){throw ('Potential installed writer task remains enabled or running; retained '+$task.TaskPath+$task.TaskName)}}
+    foreach($task in @(Get-ScheduledTask -ErrorAction Stop)){if([string]$task.State -ne 'Disabled' -and (Test-RecoveryPotentialTaskWriter $task) -and -not([string]$task.State -eq 'Ready' -and (Test-RecoveryAccountTimerTask $task $s))){throw ('Potential installed writer task remains enabled or running; retained '+$task.TaskPath+$task.TaskName)}}
     foreach($row in @(Get-RecoveryTasks $s)){if($row.enabled -or [string]$row.task.State -eq 'Running'){throw ('Run-owned task is still able to write '+$row.task.TaskName)}}
 }
 function Suspend-RecoveryWriters {

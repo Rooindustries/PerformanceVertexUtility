@@ -2,12 +2,15 @@ param(
     [Parameter(Mandatory)][string]$OutDir,
     [Parameter(Mandatory)][string]$BackupRoot,
     [Parameter(Mandatory)][string]$OldInstaller,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$OldInstallerSha256,
     [Parameter(Mandatory)][string]$CurrentInstaller,
+    [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$CurrentInstallerSha256,
     [Parameter(Mandatory)][string]$NewInstaller,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$NewInstallerSha256,
     [string]$Source,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
-    [Parameter(Mandatory)][string]$ExpectedMachine
+    [Parameter(Mandatory)][string]$ExpectedMachine,
+    [switch]$UninstallBeforeSecondUser
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -18,14 +21,15 @@ $FailureModes = @(
     'Account creation or Administrators membership fails: record FAIL, retain the created SID and remove only that account.',
     'LOGON_WITH_PROFILE fails or loads the wrong profile: record FAIL before any timer request and retain the native error and token identity.',
     'The secondary token is filtered or desktop/UIA access fails: record FAIL; never substitute the main account or claim the dashboard loaded.',
-    'Released 0.9 refuses the timer preview/apply: retain request, response, exit and owned identities; stop the scenario and clean the secondary account.',
+    'With EnableLUA=1, the batch logon for B is refused, or an elevated B launch with that token lacks enabled Administrators, elevation type 1 or the Administrators default owner: record FAIL naming the values; never use another token.',
+    'The earlier release refuses the timer preview/apply: retain request, response, exit and owned identities; stop the scenario and clean the secondary account.',
     'An interactive-token task cannot run without a signed-in secondary account: retain LogonType and trigger SID; use the specified credentialed startup script launch.',
-    'An installer has the wrong hash, fails, or rewrites the secondary script: retain stage-specific runner evidence and fail the exact stale-script assertion.',
+    'An installer has the wrong hash, installs a version out of earlier < current < fixed order, fails, or its main-account upgrade rewrites the secondary script: retain stage-specific runner evidence and fail the exact script assertion.',
     'The app fails to refresh, its log rotates, or a second launch changes the task/receipt: retain both log generations, script bytes and native task fingerprints and fail.',
     'The startup hash checks fail or the helper/session identity disagrees: retain the script, session, launch receipt and native process identity; stop only proven owned processes.',
     'Uninstall retains the secondary task or omits its removal log: record FAIL before fixture cleanup, keeping the native uninstall evidence.',
     'Cleanup leaves a loaded profile, account, data, registry State or markers, or finds changed ownership: retain evidence and record FAIL; never delete another account or foreign process.',
-    'Runner recovery or the independent audit differs from the exact 9070 baseline: retain per-field differences and FAIL, including State bytes/hash, 349 rows and six CS2 tasks.'
+    'Runner recovery or the independent audit differs from the as-found audit taken before any install: retain per-field differences and FAIL, including main-account State presence, bytes and hash, data rows and CS2 tasks.'
 )
 if (Test-Path -LiteralPath $OutDir) { throw 'Use a fresh protected evidence directory; previous evidence is retained.' }
 [IO.Directory]::CreateDirectory($OutDir) | Out-Null
@@ -132,11 +136,14 @@ public static class SecondAccountNative {
  public struct Launch { public IntPtr process,thread; public int pid,tid; }
  public sealed class DesktopGrant { public IntPtr handle; public byte[] before,applied; }
  [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ static extern bool LogonUserW(string user,string domain,IntPtr password,int logon,int provider,out IntPtr token);
+ [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
  static extern bool CreateProcessWithLogonW(string user,string domain,IntPtr password,int logon,string exe,StringBuilder command,int flags,IntPtr env,string cwd,ref Startup startup,out Launch launch);
  [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
  static extern bool CreateProcessWithTokenW(IntPtr token,int logon,string exe,StringBuilder command,int flags,IntPtr env,string cwd,ref Startup startup,out Launch launch);
  [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
  [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int kind,IntPtr value,int length,out int returned);
+ [DllImport("advapi32.dll",SetLastError=true)] static extern bool SetTokenInformation(IntPtr token,int kind,IntPtr value,int length);
  [DllImport("userenv.dll",SetLastError=true)] static extern bool CreateEnvironmentBlock(out IntPtr block,IntPtr token,bool inherit);
  [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr block);
  [DllImport("kernel32.dll",SetLastError=true)] public static extern bool CloseHandle(IntPtr handle);
@@ -164,22 +171,63 @@ public static class SecondAccountNative {
   try { Launch launch; var info=Info(); Check(CreateProcessWithTokenW(token,1,exe,new StringBuilder(command),0x08000424,env,cwd,ref info,out launch)); return launch; }
   finally { DestroyEnvironmentBlock(env); }
  }
+ public static IntPtr BatchToken(string user,SecureString password) {
+  IntPtr secret=Marshal.SecureStringToGlobalAllocUnicode(password),token;
+  try {
+   if(!LogonUserW(user,".",secret,4,0,out token)) {
+    int error=Marshal.GetLastWin32Error();
+    if(error==1385) throw new InvalidOperationException("LogonUserW(LOGON32_LOGON_BATCH) failed with ERROR_LOGON_TYPE_NOT_GRANTED (1385): B lacks the batch logon right.");
+    throw new Win32Exception(error,"LogonUserW(LOGON32_LOGON_BATCH) failed with Win32 "+error+".");
+   }
+  } finally { Marshal.ZeroFreeGlobalAllocUnicode(secret); }
+  try {
+   var admins=new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null);
+   var sid=new byte[admins.BinaryLength]; admins.GetBinaryForm(sid,0);
+   IntPtr owner=Marshal.AllocHGlobal(IntPtr.Size+sid.Length);
+   try {
+    Marshal.Copy(sid,0,IntPtr.Add(owner,IntPtr.Size),sid.Length); Marshal.WriteIntPtr(owner,IntPtr.Add(owner,IntPtr.Size));
+    if(!SetTokenInformation(token,4,owner,IntPtr.Size+sid.Length)) {
+     int error=Marshal.GetLastWin32Error();
+     throw new Win32Exception(error,"SetTokenInformation(TokenOwner, Administrators S-1-5-32-544) on the batch token failed with Win32 "+error+".");
+    }
+   } finally { Marshal.FreeHGlobal(owner); }
+   IntPtr result=token; token=IntPtr.Zero; return result;
+  } finally { if(token!=IntPtr.Zero) CloseHandle(token); }
+ }
+ public static Dictionary<string,object> TokenFacts(IntPtr process) {
+  IntPtr token;
+  if(!OpenProcessToken(process,8,out token)) { int error=Marshal.GetLastWin32Error(); throw new Win32Exception(error,"OpenProcessToken(TOKEN_QUERY) failed with Win32 "+error+"."); }
+  try {
+   var facts=new Dictionary<string,object>();
+   facts["elevationType"]=TokenInt(token,18); facts["elevated"]=TokenInt(token,20)==1;
+   IntPtr groups=TokenBuffer(token,2);
+   try {
+    bool enabled=false; int count=Marshal.ReadInt32(groups);
+    for(int i=0;i<count;i++) {
+     IntPtr entry=IntPtr.Add(groups,IntPtr.Size+i*2*IntPtr.Size); int attributes=Marshal.ReadInt32(entry,IntPtr.Size);
+     if(new SecurityIdentifier(Marshal.ReadIntPtr(entry)).Value=="S-1-5-32-544" && (attributes&0x4)!=0 && (attributes&0x10)==0) enabled=true;
+    }
+    facts["administratorsEnabled"]=enabled;
+   } finally { Marshal.FreeHGlobal(groups); }
+   IntPtr owner=TokenBuffer(token,4);
+   try { facts["owner"]=new SecurityIdentifier(Marshal.ReadIntPtr(owner)).Value; } finally { Marshal.FreeHGlobal(owner); }
+   IntPtr label=TokenBuffer(token,25);
+   try { facts["integrity"]=new SecurityIdentifier(Marshal.ReadIntPtr(label)).Value; } finally { Marshal.FreeHGlobal(label); }
+   return facts;
+  } finally { CloseHandle(token); }
+ }
+ static IntPtr TokenBuffer(IntPtr token,int kind) {
+  int size; GetTokenInformation(token,kind,IntPtr.Zero,0,out size);
+  if(size==0) { int error=Marshal.GetLastWin32Error(); throw new Win32Exception(error,"GetTokenInformation("+kind+") failed with Win32 "+error+"."); }
+  IntPtr value=Marshal.AllocHGlobal(size); int returned;
+  if(GetTokenInformation(token,kind,value,size,out returned)) return value;
+  int failure=Marshal.GetLastWin32Error(); Marshal.FreeHGlobal(value);
+  throw new Win32Exception(failure,"GetTokenInformation("+kind+") failed with Win32 "+failure+".");
+ }
  static int TokenInt(IntPtr token,int kind) {
   IntPtr value=Marshal.AllocHGlobal(4);
   try { int returned; Check(GetTokenInformation(token,kind,value,4,out returned)); return Marshal.ReadInt32(value); }
   finally { Marshal.FreeHGlobal(value); }
- }
- public static IntPtr FullToken(IntPtr process,string sid) {
-  IntPtr token; Check(OpenProcessToken(process,0xB,out token));
-  try {
-   if(TokenInt(token,20)==0) {
-    IntPtr value=Marshal.AllocHGlobal(IntPtr.Size);
-    try { int returned; Check(GetTokenInformation(token,19,value,IntPtr.Size,out returned)); IntPtr linked=Marshal.ReadIntPtr(value); CloseHandle(token); token=linked; }
-    finally { Marshal.FreeHGlobal(value); }
-   }
-   using(var identity=new WindowsIdentity(token)) { if(identity.User.Value!=sid || TokenInt(token,20)!=1) throw new InvalidOperationException("The secondary token is not its own elevated administrator token."); }
-   IntPtr result=token; token=IntPtr.Zero; return result;
-  } finally { if(token!=IntPtr.Zero) CloseHandle(token); }
  }
  public static string ProcessSid(IntPtr process) {
   IntPtr token; Check(OpenProcessToken(process,8,out token));
@@ -226,11 +274,11 @@ public static class SecondAccountNative {
 '@
     function Start-Secondary([string]$Name, [string]$File, [string[]]$ArgumentList, [switch]$Logon) {
         $command = ((@($File) + $ArgumentList | ForEach-Object { Command-Argument $_ }) -join ' ')
-        $credentialed = $Logon -or $script:EnableLUA -eq 0
-        $launch = if ($credentialed) {
-            [SecondAccountNative]::Logon($accountName, $script:Password, $File, $command, (Split-Path $File -Parent))
-        } else {
+        $full = -not $Logon -and $script:EnableLUA -eq 1
+        $launch = if ($full) {
             [SecondAccountNative]::Elevated($script:FullToken, $File, $command, (Split-Path $File -Parent))
+        } else {
+            [SecondAccountNative]::Logon($accountName, $script:Password, $File, $command, (Split-Path $File -Parent))
         }
         $process = [Diagnostics.Process]::GetProcessById($launch.pid)
         [void]$process.Handle
@@ -242,13 +290,18 @@ public static class SecondAccountNative {
             }
         }
         $script:Processes.Add($receipt)
+        $token = [SecondAccountNative]::TokenFacts($launch.process)
         Save-Json ($Name + '-process.json') ([ordered]@{
             identity = $receipt.Identity; commandLine = $command
             sid = [SecondAccountNative]::ProcessSid($launch.process)
-            elevated = [SecondAccountNative]::IsElevated($launch.process); logonWithProfile = $true
-            transport = $(if ($credentialed) { 'CreateProcessWithLogonW' } else { 'CreateProcessWithTokenW: secondary linked administrator token' })
+            elevated = [SecondAccountNative]::IsElevated($launch.process); logonWithProfile = $true; token = $token
+            transport = $(if ($full) { 'CreateProcessWithTokenW: LogonUserW batch token' } else { 'CreateProcessWithLogonW' })
         })
         Require ([SecondAccountNative]::ProcessSid($launch.process) -ceq $script:AccountSid) ($Name + ' runs as B') $script:AccountSid
+        if ($full) {
+            Require ($token['administratorsEnabled'] -and $token['elevationType'] -eq 1) ($Name + ' batch token holds enabled Administrators with elevation type 1; otherwise this route does not hold on this Windows build') ('administratorsEnabled=' + $token['administratorsEnabled'] + ' elevationType=' + $token['elevationType'])
+            Require ($token['owner'] -ceq 'S-1-5-32-544') ($Name + ' batch token gives new files the Administrators owner an elevated app gives them') ('owner=' + $token['owner'])
+        }
         if (-not $Logon) { Require ([SecondAccountNative]::IsElevated($launch.process)) ($Name + ' runs elevated as B') }
         Require ([SecondAccountNative]::ResumeThread($launch.thread) -ne [uint32]::MaxValue) ($Name + ' starts with a retained native identity')
         $receipt
@@ -303,22 +356,25 @@ public static class SecondAccountNative {
         [IO.File]::WriteAllText(($stem + '.request.json'), ($request | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
         $body = '$ErrorActionPreference = ''Stop''; . ' + (Literal (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')) + [char]10 +
             '$start = [Diagnostics.ProcessStartInfo]::new(); $start.FileName = ' + (Literal $hostExe) +
-            '; $start.Arguments = ' + (Literal ($Action + ' "' + $stem + '.request.json"')) +
-            '; $start.UseShellExecute = $false; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.CreateNoWindow = $true' + [char]10 +
+            '; $start.Arguments = ' + (Literal ($Action + ' -')) + '; $start.WorkingDirectory = ' + (Literal $install) +
+            '; $start.UseShellExecute = $false; $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.CreateNoWindow = $true' + [char]10 +
+            'foreach ($name in @($start.EnvironmentVariables.Keys)) { if ($name -match ''^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'') { $start.EnvironmentVariables.Remove($name) } }' + [char]10 +
             '$process = [Diagnostics.Process]::Start($start); $owned = New-OwnedProcess $process; if (-not $owned) { throw ''Old Host exited before its identity was retained'' }; $owned.Identity | ConvertTo-Json | Set-Content -LiteralPath ' + (Literal ($stem + '.host-process.json')) + ' -Encoding UTF8' + [char]10 +
+            '$request = [IO.File]::ReadAllBytes(' + (Literal ($stem + '.request.json')) + '); try { $process.StandardInput.BaseStream.Write($request, 0, $request.Length); $process.StandardInput.Close() } catch [IO.IOException] { }' + [char]10 +
             '$out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); if (-not $process.WaitForExit(180000)) { Stop-OwnedProcess $owned; throw ''Old Host timed out'' }; $out.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.out')) + ' -Encoding UTF8; $err.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.err')) + ' -Encoding UTF8; $process.ExitCode | Set-Content -LiteralPath ' + (Literal ($stem + '.exit')) + '; exit $process.ExitCode'
         [IO.File]::WriteAllText(($stem + '.ps1'), $body, [Text.UTF8Encoding]::new($true))
         $child = Start-Secondary ('old-' + $Action) $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ($stem + '.ps1'))
         if (-not $child.process.WaitForExit(210000)) { Stop-Receipt $child; throw ('Old Host wrapper timed out: ' + $Action) }
         $code = if (Test-Path -LiteralPath ($stem + '.exit')) { [int](Get-Content -LiteralPath ($stem + '.exit') -Raw) } else { -1 }
-        Require ($child.process.ExitCode -eq 0 -and $code -eq 0) ('0.9 B ' + $Action + ' completed') ('wrapper=' + $child.process.ExitCode + ' host=' + $code + ' evidence=' + $stem)
+        Require ($child.process.ExitCode -eq 0 -and $code -eq 0) ('earlier-release B ' + $Action + ' completed') ('wrapper=' + $child.process.ExitCode + ' host=' + $code + ' evidence=' + $stem)
         $reply = Get-Content -LiteralPath ($stem + '.out') -Raw | ConvertFrom-Json
-        Require ($reply.status -ceq 'completed' -and $null -ne $reply.data) ('0.9 B ' + $Action + ' returned completed data') ($stem + '.out')
+        Require ($reply.status -ceq 'completed' -and $null -ne $reply.data) ('earlier-release B ' + $Action + ' returned completed data') ($stem + '.out')
         $reply.data
     }
     function Timer-Evidence([string]$Name) {
         $scriptPath = Join-Path $script:ControlRoot 'startup.ps1'
         $receiptPath = Join-Path $script:ControlRoot 'startup.json'
+        $scriptExists = Test-Path -LiteralPath $scriptPath -PathType Leaf
         $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
         $task = Get-OwnedTaskReceipt $script:TimerTaskName '\'
         $service = New-Object -ComObject Schedule.Service
@@ -339,22 +395,24 @@ public static class SecondAccountNative {
                 runLevel = [int]$principal.RunLevel; triggerType = [int]$trigger.Type; triggers = [int]$triggers.Count
                 actions = [int]$actions.Count; actionType = [int]$action.Type; execute = [string]$action.Path
                 arguments = [string]$action.Arguments; workingDirectory = [string]$action.WorkingDirectory
-                scriptSha256 = (Get-FileHash -LiteralPath $scriptPath).Hash; scriptBytes = (Get-Item -LiteralPath $scriptPath).Length
+                scriptSha256 = $(if ($scriptExists) { (Get-FileHash -LiteralPath $scriptPath).Hash }); scriptBytes = $(if ($scriptExists) { (Get-Item -LiteralPath $scriptPath).Length })
                 receiptSha256 = (Get-FileHash -LiteralPath $receiptPath).Hash; receipt = $receipt
-                expectedSha256 = (Hash-Bytes (Expected-TimerStartup $script:ControlRoot))
+                shipped = (Test-ShippedTimerAction ([string]$action.Arguments) $script:ControlRoot)
             }
             Save-Json ($Name + '-timer.json') $evidence
-            Copy-Item -LiteralPath $scriptPath -Destination (Join-Path $OutDir ($Name + '-startup.ps1'))
+            if ($scriptExists) { Copy-Item -LiteralPath $scriptPath -Destination (Join-Path $OutDir ($Name + '-startup.ps1')) }
             Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $OutDir ($Name + '-startup.json'))
             $script:TaskReceipts.Add($task)
             $expectedArguments = '--headless "' + $powershell + '" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $scriptPath + '"'
+            $shippedScript = Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
+            $scriptMatches = if ($evidence.shipped) { $receipt.script -ieq $shippedScript -and $receipt.scriptHash -ieq (Get-FileHash -LiteralPath $shippedScript).Hash } else { $receipt.scriptHash -ieq $evidence.scriptSha256 }
             Require ($receipt.owner.userSid -ceq $script:AccountSid -and $receipt.owner.machine -ieq $env:COMPUTERNAME -and
                 $receipt.taskName -ceq $script:TimerTaskName -and $receipt.phase -ceq 'created' -and
-                $receipt.scriptHash -ieq $evidence.scriptSha256 -and $receipt.definitionHash -ieq $fingerprint) ($Name + ' has a created B receipt matching script and native task') ($Name + '-timer.json')
+                $scriptMatches -and $receipt.definitionHash -ieq $fingerprint) ($Name + ' has a created B receipt matching script and native task') ($Name + '-timer.json')
             Require ($evidence.principalSid -ceq $script:AccountSid -and $evidence.triggerSid -ceq $script:AccountSid -and
                 $evidence.logonType -eq 3 -and $evidence.runLevel -eq 0 -and $evidence.triggerType -eq 9 -and $evidence.triggers -eq 1 -and
                 $evidence.actions -eq 1 -and $evidence.actionType -eq 0 -and $evidence.execute -ieq (Join-Path $system 'conhost.exe') -and
-                $evidence.arguments -ceq $expectedArguments -and -not $evidence.workingDirectory -and $nativeTask.Enabled) ($Name + ' has the exact B interactive sign-in task and startup action') ($Name + '-timer.json')
+                ($evidence.arguments -ceq $expectedArguments -or $evidence.shipped) -and -not $evidence.workingDirectory -and $nativeTask.Enabled) ($Name + ' has the exact B interactive sign-in task and startup action') ($Name + '-timer.json')
             $evidence
         } finally {
             foreach ($com in $action, $trigger, $actions, $triggers, $principal, $definition, $nativeTask, $folder, $service) {
@@ -363,7 +421,7 @@ public static class SecondAccountNative {
         }
     }
     function Capture-TimerWorker([string]$Name, [DateTime]$StartedAfter, [string]$LaunchKind) {
-        $sessionPath = if ($LaunchKind -ceq 'worker') { Join-Path $script:ControlRoot 'session.json' } else { Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json' }
+        $sessionPath = Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json'
         $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
         if (-not $session.acquired -or $session.released -or $null -ne $session.error -or
             $null -eq $session.acquireStatus -or $session.acquireStatus -lt 0 -or
@@ -494,11 +552,31 @@ public static class SecondAccountNative {
         })
         Hash-Bytes ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Depth 20 -Compress)))
     }
+    function Uninstall-Entries {
+        foreach ($parent in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+            Get-ChildItem -LiteralPath $parent | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
+                Where-Object { $_.PSChildName -like '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*' -or $_.DisplayName -like '*Optimization Suite*' } | Sort-Object PSPath |
+                ForEach-Object { [ordered]@{name=$_.DisplayName;path=$_.PSPath;version=$_.DisplayVersion} }
+        }
+    }
+    function Installed-Version([string]$Role) {
+        $entries = @(Uninstall-Entries)
+        Save-Json ('installed-' + $Role + '.json') $entries
+        $version = $null
+        Require ($entries.Count -eq 1 -and $entries[0].path -like '*{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*' -and
+            [Version]::TryParse(([string]$entries[0].version -replace '-.*$', ''), [ref]$version)) ('the ' + $Role + ' stage installed one AppId entry with a version') ($entries | ConvertTo-Json -Compress)
+        [pscustomobject]@{ text = [string]$entries[0].version; number = $version }
+    }
     function Independent-Audit {
         $mainSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\' + $mainSid)
-        $bytes = $key.GetValue('State', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        if ($bytes -isnot [byte[]]) { throw 'Main account State is not binary; independent audit refuses.' }
+        $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\RooIndustriesOptimizationSuite\Tweaks\' + $mainSid) -ErrorAction SilentlyContinue
+        $state = '<absent>'
+        if ($key -and $key.GetValueNames() -contains 'State') {
+            $bytes = $key.GetValue('State', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $kind = [string]$key.GetValueKind('State')
+            if ($bytes -isnot [byte[]] -or $kind -cne 'Binary') { throw 'Main account State is not binary; independent audit refuses.' }
+            $state = [ordered]@{kind=$kind;length=$bytes.Length;sha256=(Hash-Bytes $bytes)}
+        }
         $local = [Environment]::GetFolderPath('LocalApplicationData')
         $siblings = @(Get-ChildItem -LiteralPath $local -Directory -Force | Where-Object Name -like 'Roo*OptimizationSuite*' | Sort-Object Name | ForEach-Object Name)
         $rows = @(foreach ($name in $siblings) {
@@ -518,14 +596,10 @@ public static class SecondAccountNative {
             }
         })
         $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object TaskName -like 'RooIndustriesCS2_*' | Sort-Object TaskPath,TaskName | ForEach-Object { Get-OwnedTaskReceipt $_.TaskName $_.TaskPath })
-        $uninstall = @(foreach ($parent in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
-            Get-ChildItem -LiteralPath $parent | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
-                Where-Object DisplayName -like '*Optimization Suite*' | Sort-Object PSPath |
-                ForEach-Object { [ordered]@{name=$_.DisplayName;path=$_.PSPath;version=$_.DisplayVersion} }
-        })
+        $uninstall = @(Uninstall-Entries)
         [ordered]@{
             machine=$env:COMPUTERNAME; sid=$mainSid
-            state=[ordered]@{kind=[string]$key.GetValueKind('State');length=$bytes.Length;sha256=(Hash-Bytes $bytes)}
+            state=$state
             tasks=$tasks; siblings=$siblings; dataRows=$rows; appFolder=(Test-Path -LiteralPath $install); uninstall=$uninstall
             productTasks=@(Get-ScheduledTask | Where-Object {
                 $_.TaskName -like '*OptimizationSuite.ProcessRules.*' -or $_.TaskName -like 'Roo Industries Protected Session*' -or
@@ -602,11 +676,11 @@ public static class SecondAccountNative {
 
     Save-Result
     $migrationSource = Join-Path $PSScriptRoot 'Test-UpgradeMigration.ps1'
-    foreach ($name in 'Quote-Literal', 'Expected-TimerStartup') {
-        $helperSource = if ($name -ceq 'Quote-Literal') { Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1' } else { $migrationSource }
+    foreach ($name in @('Test-ShippedTimerAction')) {
+        $helperSource = $migrationSource
         $tokens = $null; $parseErrors = $null
         $helperAst = [Management.Automation.Language.Parser]::ParseFile($helperSource, [ref]$tokens, [ref]$parseErrors)
-        Require ($parseErrors.Count -eq 0) 'the migration expected-bytes helper source parses' $helperSource
+        Require ($parseErrors.Count -eq 0) 'the migration startup-action helper source parses' $helperSource
         $definition = @($helperAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | Where-Object Name -ceq $name)
         Require ($definition.Count -eq 1) ('the exact migration ' + $name + ' helper is available')
         . ([scriptblock]::Create($definition[0].Extent.Text))
@@ -614,22 +688,19 @@ public static class SecondAccountNative {
     }
     Require ([Diagnostics.Process]::GetCurrentProcess().SessionId -gt 0) 'the runner has an interactive main-account desktop'
     Require ($install -ieq 'C:\Program Files\Roo Industries\Optimization Suite') 'the scenario uses the normal installed Program Files path' $install
-    foreach ($entry in @(
-        @{name='released 0.9';path=$OldInstaller;hash='94C63DE7F717B385EE51D279E08FAAF5CA13F4EA1332EA58F4299C3E31D1FE4B'},
-        @{name='ce2305c reproduction';path=$CurrentInstaller;hash='C956F4ECA74DEE873A56B35874069AA4B4B4967BB629C8944F1512980112552E'},
+    $installers = @(
+        @{name='earlier release';path=$OldInstaller;hash=$OldInstallerSha256.ToUpperInvariant()},
+        @{name='current release';path=$CurrentInstaller;hash=$CurrentInstallerSha256.ToUpperInvariant()},
         @{name='fixed build';path=$NewInstaller;hash=$NewInstallerSha256.ToUpperInvariant()}
-    )) {
+    )
+    foreach ($entry in $installers) {
         Require ((Get-FileHash -LiteralPath $entry.path).Hash -ceq $entry.hash) ($entry.name + ' installer has its exact expected SHA256') ($entry.path + ' SHA256=' + $entry.hash)
     }
-    Require ($NewInstallerSha256 -ine 'C956F4ECA74DEE873A56B35874069AA4B4B4967BB629C8944F1512980112552E' -and
-        $NewInstallerSha256 -ine '94C63DE7F717B385EE51D279E08FAAF5CA13F4EA1332EA58F4299C3E31D1FE4B') 'the fixed installer differs from both earlier installers'
+    Require (@($installers | ForEach-Object { $_.hash } | Sort-Object -Unique).Count -eq 3) 'the earlier, current and fixed installers all differ' (($installers | ForEach-Object { $_.name + '=' + $_.hash }) -join ' ')
     $script:BeforeAudit = Independent-Audit
     Save-Json 'as-found-before.json' $script:BeforeAudit
-    Require ($script:BeforeAudit.state.kind -ceq 'Binary' -and $script:BeforeAudit.state.length -eq 7529986 -and
-        $script:BeforeAudit.state.sha256 -ceq '3E83144CD3269C9000E8F36F935CE9FBEE4CABDC0E1F929E347DEA12E5ED924F' -and
-        $script:BeforeAudit.dataRows.Count -eq 349 -and $script:BeforeAudit.tasks.Count -eq 6 -and
-        -not $script:BeforeAudit.appFolder -and $script:BeforeAudit.uninstall.Count -eq 0 -and
-        $script:BeforeAudit.productTasks.Count -eq 0 -and $script:BeforeAudit.productProcesses.Count -eq 0) 'the exact 9070 as-found baseline is present before any install' 'State=7529986/3E83144C; rows=349; CS2 tasks=6; no app/tasks/processes'
+    Require (-not $script:BeforeAudit.appFolder -and $script:BeforeAudit.uninstall.Count -eq 0 -and
+        $script:BeforeAudit.productTasks.Count -eq 0 -and $script:BeforeAudit.productProcesses.Count -eq 0) 'nothing of the app is installed or running before any install' 'no app folder, uninstall entries, product tasks or processes'
     Run-Runner 'preflight' 'preflight' | Out-Null
     $script:RecoveryOpened = $true
     $script:CurrentStage = 'create-B'
@@ -654,7 +725,7 @@ public static class SecondAccountNative {
     }
     $holderCommand = '[Threading.Thread]::Sleep(7200000)'
     $holder = Start-Secondary 'B-profile-holder' $powershell @('-NoProfile', '-NonInteractive', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($holderCommand)))) -Logon
-    $script:FullToken = [SecondAccountNative]::FullToken($holder.handle, $script:AccountSid)
+    $script:FullToken = [SecondAccountNative]::BatchToken($accountName, $script:Password)
     $environment = [SecondAccountNative]::EnvironmentFor($script:FullToken)
     $profile = Get-CimInstance Win32_UserProfile -Filter ("SID='" + $script:AccountSid + "'")
     $script:ProfilePath = [string]$environment['USERPROFILE']
@@ -664,66 +735,73 @@ public static class SecondAccountNative {
         (Test-Path -LiteralPath ('Registry::HKEY_USERS\' + $script:AccountSid))) 'LOGON_WITH_PROFILE loaded the exact B profile and hive' ($script:ProfilePath + ' :: ' + $script:LocalPath)
     Save-Json 'B-profile.json' ([ordered]@{sid=$script:AccountSid;profile=$script:ProfilePath;localAppData=$script:LocalPath;loaded=$profile.Loaded})
 
-    $script:CurrentStage = '0.9-B-timer-on'
+    $script:CurrentStage = 'earlier-release-B-timer-on'
     Run-Runner 'install-old' 'install-old' @{OldInstaller=$OldInstaller} | Out-Null
-    $previewPath = Join-Path $OutDir 'B-0.9-preview.json'
+    $earlierVersion = Installed-Version 'earlier-release'
+    $previewPath = Join-Path $OutDir 'B-earlier-release-preview.json'
     $preview = Run-OldHost 'tweak-preview' @{
         profileId='roo-industries-migration-timer'
         selections=@(@{settingId='windows.e9d78835a38cf818';optionId='choice-88665aca77848447'})
         outputPath=$previewPath
     }
     Require ($preview.context.owner.userSid -ceq $script:AccountSid -and
-        $preview.selections.Count -eq 1 -and $preview.selections[0].settingId -ceq 'windows.e9d78835a38cf818') '0.9 preview belongs to B and selects only the migration sign-in timer'
+        $preview.selections.Count -eq 1 -and $preview.selections[0].settingId -ceq 'windows.e9d78835a38cf818') 'earlier-release preview belongs to B and selects only the migration sign-in timer'
     $oldApplyStarted = [DateTime]::UtcNow
     Run-OldHost 'tweak-apply' @{previewPath=$previewPath;reviewHash=(Get-FileHash -LiteralPath $previewPath).Hash;confirm=$true} | Out-Null
     $roots = @('RooOptimizationSuite', 'RooIndustriesOptimizationSuite' | ForEach-Object { Join-Path $script:LocalPath ($_ + '\operations\windows-timer') } |
         Where-Object { Test-Path -LiteralPath (Join-Path $_ 'startup.json') })
-    Require ($roots.Count -eq 1) '0.9 created exactly one B timer startup receipt' ($roots -join ',')
+    Require ($roots.Count -eq 1) 'the earlier release created exactly one B timer startup receipt' ($roots -join ',')
     $script:ControlRoot = $roots[0]
-    $old = Timer-Evidence 'old-0.9'
-    $oldWorker = Capture-TimerWorker 'old-0.9' $oldApplyStarted 'worker'
+    $old = Timer-Evidence 'earlier-release'
+    $oldWorker = Capture-TimerWorker 'earlier-release' $oldApplyStarted 'worker'
     Stop-Receipt $oldWorker
-    Check $true 'the exact 0.9 B timer worker was stopped before upgrade' ($oldWorker.Identity | ConvertTo-Json -Compress)
+    Check $true 'the exact earlier-release B timer worker was stopped before upgrade' ($oldWorker.Identity | ConvertTo-Json -Compress)
 
-    $script:CurrentStage = 'reproduce-C956'
+    $script:CurrentStage = 'reproduce-current-release'
     Run-Runner 'upgrade' 'current-upgrade' @{NewInstaller=$CurrentInstaller} | Out-Null
+    $currentVersion = Installed-Version 'current-release'
+    Require ($earlierVersion.number -lt $currentVersion.number) 'the current release installs a later version than the earlier release' ('earlier=' + $earlierVersion.text + ' current=' + $currentVersion.text)
     $currentBefore = Timer-Evidence 'current-before-app'
-    Require ($currentBefore.scriptSha256 -ceq $old.scriptSha256 -and $currentBefore.scriptSha256 -cne $currentBefore.expectedSha256) 'C956 main-account upgrade leaves B script old and stale' ('old=' + $old.scriptSha256 + ' expected=' + $currentBefore.expectedSha256)
-    Launch-App 'current-B-app' | Out-Null
+    Require ($currentBefore.scriptSha256 -ceq $old.scriptSha256 -and -not $currentBefore.shipped) 'current-release main-account upgrade leaves B script old and stale' ('old=' + $old.scriptSha256 + ' arguments=' + $currentBefore.arguments)
+    $currentLog = @(Launch-App 'current-B-app')
     $currentAfter = Timer-Evidence 'current-after-app'
-    Require ($currentAfter.scriptSha256 -ceq $old.scriptSha256) 'RC-F2 reproduced: C956 B app leaves the old script after dashboard plus 60 seconds' $currentAfter.scriptSha256
+    Require (@($currentLog | Where-Object { $_ -match ('\[timer\] Sign-in start: refreshed: timer startup ' + [regex]::Escape($script:TimerTaskName) + '$') }).Count -ge 1) 'current-release B app.log confirms its exact sign-in startup refresh' 'current-B-app-new-log-lines.json'
+    Require (-not $currentAfter.shipped -and $currentAfter.scriptSha256 -and $currentAfter.scriptSha256 -cne $old.scriptSha256) 'current-release B app rewrites its per-account startup script and the task still does not run the shipped script' ('old=' + $old.scriptSha256 + ' current=' + $currentAfter.scriptSha256 + ' arguments=' + $currentAfter.arguments)
 
     $script:CurrentStage = 'fixed-B-refresh'
     Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller} | Out-Null
+    $fixedVersion = Installed-Version 'fixed-build'
+    Require ($currentVersion.number -lt $fixedVersion.number) 'the fixed build installs a later version than the current release' ('current=' + $currentVersion.text + ' fixed=' + $fixedVersion.text)
     $fixedBefore = Timer-Evidence 'fixed-before-app'
-    Require ($fixedBefore.scriptSha256 -ceq $old.scriptSha256) 'fixed main-account upgrade still leaves B script old before B app' $fixedBefore.scriptSha256
-    $refreshLog = @(Launch-App 'fixed-B-app-first')
-    $fixedAfter = Timer-Evidence 'fixed-after-first-app'
-    Require (@($refreshLog | Where-Object { $_ -match ('\[timer\] Sign-in start: refreshed: timer startup ' + [regex]::Escape($script:TimerTaskName) + '$') }).Count -ge 1) 'B app.log confirms its exact sign-in startup refresh' 'fixed-B-app-first-new-log-lines.json'
-    Require ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $script:ControlRoot 'startup.ps1'))) -ceq
-        [Convert]::ToBase64String((Expected-TimerStartup $script:ControlRoot))) 'fixed B startup script equals expected installed bytes' $fixedAfter.scriptSha256
-    $secondLog = @(Launch-App 'fixed-B-app-second')
-    $second = Timer-Evidence 'fixed-after-second-app'
-    Require (@($secondLog | Where-Object { $_ -match '\[timer\] Sign-in start: timer startup is current$' }).Count -ge 1) 'second B app launch confirms timer startup is current' 'fixed-B-app-second-new-log-lines.json'
-    Require ($second.definitionHash -ceq $fixedAfter.definitionHash -and $second.receiptSha256 -ceq $fixedAfter.receiptSha256 -and
-        $second.task.xml -ceq $fixedAfter.task.xml -and $second.task.sddl -ceq $fixedAfter.task.sddl -and
-        $second.scriptSha256 -ceq $fixedAfter.scriptSha256) 'second B app launch preserves exact task fingerprint, receipt and script'
+    Require ($fixedBefore.scriptSha256 -ceq $currentAfter.scriptSha256 -and -not $fixedBefore.shipped) 'fixed main-account upgrade leaves the B script the current-release app wrote before B app' ('current=' + $currentAfter.scriptSha256 + ' fixed=' + $fixedBefore.scriptSha256)
+    if (-not $UninstallBeforeSecondUser) {
+        $refreshLog = @(Launch-App 'fixed-B-app-first')
+        $fixedAfter = Timer-Evidence 'fixed-after-first-app'
+        Require (@($refreshLog | Where-Object { $_ -match ('\[timer\] Sign-in start: refreshed: timer startup ' + [regex]::Escape($script:TimerTaskName) + '$') }).Count -ge 1) 'B app.log confirms its exact sign-in startup refresh' 'fixed-B-app-first-new-log-lines.json'
+        Require ($fixedAfter.shipped -and -not $fixedAfter.scriptSha256) 'fixed B task runs the installed startup script and its generated script is gone' $fixedAfter.arguments
+        $secondLog = @(Launch-App 'fixed-B-app-second')
+        $second = Timer-Evidence 'fixed-after-second-app'
+        Require (@($secondLog | Where-Object { $_ -match '\[timer\] Sign-in start: timer startup is current$' }).Count -ge 1) 'second B app launch confirms timer startup is current' 'fixed-B-app-second-new-log-lines.json'
+        Require ($second.definitionHash -ceq $fixedAfter.definitionHash -and $second.receiptSha256 -ceq $fixedAfter.receiptSha256 -and
+            $second.task.xml -ceq $fixedAfter.task.xml -and $second.task.sddl -ceq $fixedAfter.task.sddl -and
+            $second.scriptSha256 -ceq $fixedAfter.scriptSha256) 'second B app launch preserves exact task fingerprint, receipt and script'
 
-    $script:CurrentStage = 'B-autostart'
-    $autostartTime = [DateTime]::UtcNow
-    $startup = Start-Secondary 'B-startup-script' $powershell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $script:ControlRoot 'startup.ps1')) -Logon
-    $startupElevated = [SecondAccountNative]::IsElevated($startup.handle)
-    Require ($startupElevated -eq $script:ExpectedStartupElevated) 'B startup script elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $startupElevated)
-    $worker = WaitFor { Capture-TimerWorker 'fixed-autostart' $autostartTime 'autostart' } 60 'the installed B detached timer helper to acquire the timer'
-    $workerRow = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $worker.Identity.pid)
-    $helperElevated = [SecondAccountNative]::IsElevated($worker.handle)
-    Require ($helperElevated -eq $script:ExpectedStartupElevated) 'B detached helper elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $helperElevated + ' parent=' + $workerRow.ParentProcessId)
-    Require ($startup.process.WaitForExit(20000) -and [SecondAccountNative]::Exit($startup.handle) -eq 0 -and -not $worker.process.HasExited) 'B startup script exits successfully while the exact installed timer helper stays acquired'
-    Check $true 'B startup hash checks pass and start the exact installed detached timer helper' ($worker.Identity | ConvertTo-Json -Compress)
-    Stop-Receipt $worker
-    Require ($worker.process.WaitForExit(5000)) 'only the exact owned B autostart helper was stopped'
-    if (-not $startup.process.WaitForExit(10000)) { Stop-Receipt $startup }
-    Save-Json 'B-startup-script-exit.json' ([ordered]@{identity=$startup.Identity;exit=[SecondAccountNative]::Exit($startup.handle);helper=$worker.Identity})
+        $script:CurrentStage = 'B-autostart'
+        $autostartTime = [DateTime]::UtcNow
+        $startup = Start-Secondary 'B-startup-script' $powershell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'), $fixedAfter.arguments.Substring($fixedAfter.arguments.LastIndexOf(' ') + 1)) -Logon
+        $startupElevated = [SecondAccountNative]::IsElevated($startup.handle)
+        Require ($startupElevated -eq $script:ExpectedStartupElevated) 'B startup script elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $startupElevated)
+        $worker = WaitFor { Capture-TimerWorker 'fixed-autostart' $autostartTime 'autostart' } 60 'the installed B detached timer helper to acquire the timer'
+        $workerRow = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $worker.Identity.pid)
+        $helperElevated = [SecondAccountNative]::IsElevated($worker.handle)
+        Require ($helperElevated -eq $script:ExpectedStartupElevated) 'B detached helper elevation matches the recorded EnableLUA' ('EnableLUA=' + $script:EnableLUA + ' expected=' + $script:ExpectedStartupElevated + ' actual=' + $helperElevated + ' parent=' + $workerRow.ParentProcessId)
+        Require ($startup.process.WaitForExit(20000) -and [SecondAccountNative]::Exit($startup.handle) -eq 0 -and -not $worker.process.HasExited) 'B startup script exits successfully while the exact installed timer helper stays acquired'
+        Check $true 'B startup hash checks pass and start the exact installed detached timer helper' ($worker.Identity | ConvertTo-Json -Compress)
+        Stop-Receipt $worker
+        Require ($worker.process.WaitForExit(5000)) 'only the exact owned B autostart helper was stopped'
+        if (-not $startup.process.WaitForExit(10000)) { Stop-Receipt $startup }
+        Save-Json 'B-startup-script-exit.json' ([ordered]@{identity=$startup.Identity;exit=[SecondAccountNative]::Exit($startup.handle);helper=$worker.Identity})
+    }
 
     $script:CurrentStage = 'uninstall'
     $uninstallEvidence = Run-Runner 'uninstall' 'uninstall'
@@ -746,11 +824,11 @@ public static class SecondAccountNative {
                 if (-not $script:ControlRoot) {
                     $partialRoots = @('RooOptimizationSuite', 'RooIndustriesOptimizationSuite' | ForEach-Object {
                         Join-Path $script:LocalPath ($_ + '\operations\windows-timer')
-                    } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'session.json') })
+                    } | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'launch.json') })
                     if ($partialRoots.Count -eq 1) { $script:ControlRoot = $partialRoots[0] }
                 }
                 if ($script:ControlRoot) {
-                    foreach ($sessionPath in @((Join-Path $script:ControlRoot 'session.json'), (Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json'))) {
+                    foreach ($sessionPath in @(Join-Path $script:LocalPath 'RooIndustriesOptimizationSuite.Timer\session.json')) {
                         if (-not (Test-Path -LiteralPath $sessionPath)) { continue }
                         $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
                         $known = @($script:Processes | Where-Object {
@@ -758,7 +836,8 @@ public static class SecondAccountNative {
                         })
                         if ($known.Count -or -not $session.acquired -or $session.released -or
                             -not (Get-Process -Id $session.processId -ErrorAction SilentlyContinue)) { continue }
-                        $kind = if ($sessionPath -ieq (Join-Path $script:ControlRoot 'session.json')) { 'worker' } else { 'autostart' }
+                        $workerLaunch = Join-Path $script:ControlRoot 'launch.json'
+                        $kind = if ((Test-Path -LiteralPath $workerLaunch) -and (Get-Content -LiteralPath $workerLaunch -Raw | ConvertFrom-Json).sessionId -ceq $session.launch.sessionId) { 'worker' } else { 'autostart' }
                         Capture-TimerWorker ('cleanup-' + $kind) $script:StartedUtc $kind | Out-Null
                     }
                 }

@@ -443,6 +443,8 @@ static partial class DataFolderChecks
         var timer = new ControlAddress("timer", "system", "half-millisecond");
         var startup = new ControlAddress("timer-startup", "system", "enabled");
         var enabled = false;
+        var script = TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder());
+        var shipped = File.ReadAllBytes(script);
         try
         {
             try { store.Read(timer); }
@@ -450,8 +452,8 @@ static partial class DataFolderChecks
             OperationsFolder.Ensure(operations);
             var before = store.Read(startup);
             store.Write(before, ControlValues.From(true)); enabled = true;
-            check(store.Read(startup).Value.GetBoolean() && File.Exists(Path.Combine(control, "startup.ps1")) && File.Exists(Path.Combine(control, "startup.json")), "The sign-in timer task is registered and its script and receipt are written in the administrators-only control folder");
-            check(PolicyRootSecurity.WriterOf(control) is null, "A standard user cannot change the sign-in script or receipt");
+            check(store.Read(startup).Value.GetBoolean() && !File.Exists(Path.Combine(control, "startup.ps1")) && File.Exists(Path.Combine(control, "startup.json")), "The sign-in timer task is registered and its receipt is written in the administrators-only control folder, with no generated script");
+            check(PolicyRootSecurity.WriterOf(control) is null, "A standard user cannot change the sign-in receipt");
             var env = new Dictionary<string, string>
             {
                 ["ROO_INDUSTRIES_TEST_TIMER_CONTROL"] = control, ["ROO_INDUSTRIES_TEST_TIMER_STATE"] = state, ["ROO_INDUSTRIES_TEST_SPLIT_TOKEN"] = "0",
@@ -463,13 +465,10 @@ static partial class DataFolderChecks
                     label + " start inside a job that ends its processes, with no breakaway and no desktop shell, " +
                     "refuses instead of starting a worker that job will end: " + refused.Output);
             }
-            var script = Path.Combine(control, "startup.ps1");
-            var receipt = Path.Combine(control, "startup.json");
             var fixture = "$env:ROO_INDUSTRIES_TEST_TIMER_CONTROL=" + RooIndustriesPowerShellText.Literal(control) + "\n" +
                 "$env:ROO_INDUSTRIES_TEST_TIMER_STATE=" + RooIndustriesPowerShellText.Literal(state) + "\n";
-            File.WriteAllText(script, fixture + File.ReadAllText(script), new System.Text.UTF8Encoding(false));
-            var receiptBefore = OperationFiles.Read<TimerStartupReceipt>(receipt);
-            OperationFiles.Write(receipt, receiptBefore with { ScriptHash = OperationFiles.HashFile(script) });
+            var lines = File.ReadAllText(script).Split('\n', 2);
+            File.WriteAllText(script, lines[0] + "\n" + fixture + lines[1], new System.Text.UTF8Encoding(false));
             var run = H.Run("schtasks.exe", "/Run /TN \"" + task + "\"");
             var clock = System.Diagnostics.Stopwatch.StartNew(); var active = false;
             while (!active && clock.Elapsed < TimeSpan.FromSeconds(40)) { try { active = store.Read(timer).Value.GetBoolean(); } catch (Exception error) when (error is IOException or InvalidDataException) { } if (!active) Thread.Sleep(500); }
@@ -493,7 +492,7 @@ static partial class DataFolderChecks
             for (var index = 0; index < 50 && !gone; index++) { try { using var process = System.Diagnostics.Process.GetProcessById(worker); gone = process.HasExited; } catch (ArgumentException) { gone = true; } if (!gone) Thread.Sleep(100); }
             check(gone, "The sign-in worker has ended");
             store.Write(store.Read(startup), ControlValues.From(false)); enabled = false;
-            check(H.Run("schtasks.exe", "/Query /TN \"" + task + "\"").Exit != 0 && !File.Exists(Path.Combine(control, "startup.ps1")), "Turning the sign-in timer off removes its task, script and receipt");
+            check(H.Run("schtasks.exe", "/Query /TN \"" + task + "\"").Exit != 0 && !File.Exists(Path.Combine(control, "startup.json")), "Turning the sign-in timer off removes its task and receipt");
         }
         finally
         {
@@ -501,6 +500,7 @@ static partial class DataFolderChecks
             var stray = WorkerId(state);
             if (stray > 0) { try { using var process = System.Diagnostics.Process.GetProcessById(stray); process.Kill(true); } catch (Exception error) when (error is ArgumentException or InvalidOperationException) { } }
             if (enabled) H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
+            File.WriteAllBytes(script, shipped);
             Thread.Sleep(300);
             H.Forget(root, operations); H.Delete(root, state); H.Sweep(id);
         }

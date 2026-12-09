@@ -1,5 +1,5 @@
 ﻿param(
-    [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on', 'clm-remove')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on', 'clm-remove', 'timer-repair')][string]$Phase,
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
 )
@@ -34,6 +34,7 @@ $script:OlderText = ''
 $script:SawPreparing = $false
 $Profile = 'roo-industries-migration-check'
 $TimerProfile = 'roo-industries-migration-timer'
+$SharedTimerProfile = 'roo-industries-migration-timer-shared'
 $BlockerProfile = 'roo-industries-migration-blocker'
 $RuleName = 'roo-industries-migration-rule'
 $Personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -65,7 +66,7 @@ function Timer-Pins($task) {
     $script = [regex]::Match([string]$task.Actions[0].Arguments, '-File "([^"]+startup\.ps1)"').Groups[1].Value
     if ($script -and (Test-Path -LiteralPath $script)) { @([regex]::Matches((Get-Content -LiteralPath $script -Raw), '-cne ''([0-9A-F]{64})''') | ForEach-Object { $_.Groups[1].Value }) } else { @() }
 }
-function Timer-Registration($Task, [string]$ControlRoot) {
+function Timer-Registration($Task, [string]$ControlRoot, [switch]$Earlier) {
     $startup = Get-Content -LiteralPath (Join-Path $ControlRoot 'startup.json') -Raw | ConvertFrom-Json
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if (-not $Task -or $Task.TaskPath -cne '\' -or $startup.phase -cne 'created' -or $startup.taskName -cne $Task.TaskName -or $startup.owner.machine -ine $env:COMPUTERNAME -or $startup.owner.userSid -cne $sid) { throw 'Timer registration does not match its ownership receipt; retained.' }
@@ -76,13 +77,19 @@ function Timer-Registration($Task, [string]$ControlRoot) {
     if ($enabled) { $enabled.Remove() }
     $fingerprint = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($definition.ToString([Xml.Linq.SaveOptions]::DisableFormatting) + "`n" + $taskReceipt.sddl))).Replace('-', '')
     if ($fingerprint -ine $startup.definitionHash) { throw 'Timer task native XML/security fingerprint differs from its startup receipt; retained.' }
-    $scriptPath = Join-Path $ControlRoot 'startup.ps1'
-    $expectedArguments = '--headless "' + (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') + '" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $scriptPath + '"'
-    if ($startup.scriptHash -ine (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash -or @($Task.Actions).Count -ne 1 -or [string]$Task.Actions[0].Execute -ine (Join-Path $system 'conhost.exe') -or [string]$Task.Actions[0].Arguments -ine $expectedArguments) { throw 'Timer task action differs from its startup receipt; retained.' }
+    if (@($Task.Actions).Count -ne 1 -or [string]$Task.Actions[0].Execute -ine (Join-Path $system 'conhost.exe')) { throw 'Timer task action differs from its startup receipt; retained.' }
+    if ($Earlier) {
+        $earlierScript = Join-Path $ControlRoot 'startup.ps1'
+        $earlierAction = '--headless "' + (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') + '" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $earlierScript + '"'
+        if ($null -ne $startup.script -or [string]$Task.Actions[0].Arguments -ine $earlierAction -or $startup.scriptHash -ine (Get-FileHash -LiteralPath $earlierScript -Algorithm SHA256).Hash) { throw 'Earlier timer task action differs from its startup receipt; retained.' }
+        return $taskReceipt
+    }
+    $shipped = Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
+    if ($startup.script -ine $shipped -or $startup.scriptHash -ine (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -or -not (Test-ShippedTimerAction ([string]$Task.Actions[0].Arguments) $ControlRoot)) { throw 'Timer task action differs from its startup receipt; retained.' }
     $taskReceipt
 }
-function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [DateTime]$StartedAfter, [ValidateSet('worker','autostart')][string]$LaunchKind = 'worker') {
-    $taskReceipt = Timer-Registration $Task $ControlRoot
+function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [DateTime]$StartedAfter, [ValidateSet('worker','autostart')][string]$LaunchKind = 'worker', [switch]$Earlier) {
+    $taskReceipt = Timer-Registration $Task $ControlRoot -Earlier:$Earlier
     $state = Get-Content -LiteralPath $SessionPath -Raw | ConvertFrom-Json
     $launchPath = Join-Path $(if ($LaunchKind -ceq 'autostart') { Split-Path $SessionPath -Parent } else { $ControlRoot }) 'launch.json'
     $launch = Get-Content -LiteralPath $launchPath -Raw | ConvertFrom-Json
@@ -101,12 +108,14 @@ function Timer-Ownership($Task, [string]$ControlRoot, [string]$SessionPath, [Dat
     } finally { $process.Dispose() }
 }
 function Timer-WorkerLive($Identity) { $process = Get-Process -Id $Identity.pid -ErrorAction SilentlyContinue; if (-not $process) { return $false }; try { $owned = $null; try { $owned = New-OwnedProcess $process } catch { $denied = $_.Exception.GetBaseException(); if ($denied -isnot [ComponentModel.Win32Exception] -or $denied.NativeErrorCode -ne 5) { throw } }; $null -ne $owned -and $owned.Identity.creationTimeFileTimeUtc -ceq [string]$Identity.creationTimeFileTimeUtc } finally { $process.Dispose() } }
-function Expected-TimerStartup([string]$ControlRoot) {
-    $assembly = Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'
-    $text = "`$ErrorActionPreference='Stop'`n"
-    foreach ($file in $assembly, $hostExe) { $text += 'if((Get-FileHash -LiteralPath ' + (Quote-Literal $file) + ' -Algorithm SHA256).Hash -cne ' + (Quote-Literal (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) + "){throw 'The timer helper changed; review its startup registration again.'}`n" }
-    $text += '& ' + (Quote-Literal $hostExe) + " '--timer-autostart' " + (Quote-Literal $ControlRoot) + "`nexit `$LASTEXITCODE`n"
-    ,([Text.Encoding]::UTF8.GetBytes($text))
+function Test-ShippedTimerAction([string]$Arguments, [string]$ControlRoot) {
+    $values = '--headless', (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'), '-WindowStyle', 'Hidden', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1')
+    $prefix = (@($values | ForEach-Object { if ($_.Contains(' ')) { '"' + $_ + '"' } else { $_ } }) -join ' ') + ' '
+    if (-not $Arguments.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or $Arguments.Substring($prefix.Length) -cnotmatch '\A(?:[0-9A-F]{2})+\z') { return $false }
+    $hex = $Arguments.Substring($prefix.Length)
+    $bytes = [byte[]]::new($hex.Length / 2)
+    for ($index = 0; $index -lt $bytes.Length; $index++) { $bytes[$index] = [Convert]::ToByte($hex.Substring(2 * $index, 2), 16) }
+    [Text.Encoding]::UTF8.GetString($bytes) -ieq $ControlRoot -and -not (Test-Path -LiteralPath (Join-Path $ControlRoot 'startup.ps1'))
 }
 function Timer-StartupEvidence([string]$ControlRoot, $Task) {
     $scriptPath = Join-Path $ControlRoot 'startup.ps1'; $receiptPath = Join-Path $ControlRoot 'startup.json'
@@ -173,17 +182,44 @@ function WaitEnabled([string]$id, [double]$seconds, [string]$page) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
+function Control-State($e) { "'" + $e.GetCurrentPropertyValue($A::NameProperty) + "' (id '" + $e.GetCurrentPropertyValue($A::AutomationIdProperty) + "', enabled " + $e.GetCurrentPropertyValue($A::IsEnabledProperty) + ')' }
+function Use-Control($e, [scriptblock]$act) {
+    if (-not $e) { throw 'The control to use was not found.' }
+    $seen = $null
+    try {
+        $seen = Control-State $e
+        $deadline = (Get-Date).AddSeconds(60)
+        while (-not $e.GetCurrentPropertyValue($A::IsEnabledProperty)) { if ((Get-Date) -ge $deadline) { throw 'it stayed disabled for 60 seconds' }; Start-Sleep -Milliseconds 100 }
+        & $act
+    } catch {
+        $failure = $_.Exception
+        try { $seen = Control-State $e } catch { $seen = if ($seen) { 'the control last seen as ' + $seen + ', now gone' } else { 'a control that is no longer available' } }
+        throw [InvalidOperationException]::new('Could not use ' + $seen + ': ' + $failure.Message, $failure)
+    }
+}
 function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch { $first = $_.Exception.Message }
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle(); return } catch {}
-    $name = $e.Current.AutomationId; if (-not $name) { $name = $e.Current.Name }
-    throw "Could not click '$name' (enabled=$($e.Current.IsEnabled)): $first"
+    Use-Control $e {
+        $p = $null
+        if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
+        elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() }
+        elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
+        else { throw 'it offers no Invoke, SelectionItem or Toggle pattern' }
+    }
 }
 function Set-Toggle($e, [bool]$on) {
-    $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-    if (([string]$pattern.Current.ToggleState -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
+    Use-Control $e {
+        $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if (([string]$e.GetCurrentPropertyValue([Windows.Automation.TogglePattern]::ToggleStateProperty) -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
+    }
 }
+function Set-Expanded($e, [bool]$open) {
+    Use-Control $e {
+        $pattern = $e.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        if (([string]$e.GetCurrentPropertyValue([Windows.Automation.ExpandCollapsePattern]::ExpandCollapseStateProperty) -eq 'Expanded') -ne $open) { if ($open) { $pattern.Expand() } else { $pattern.Collapse() } }
+    }
+}
+function Select-Item($e) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } }
+function Set-Text($e, [string]$text) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text) } }
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item; Log "nav $name"
@@ -234,6 +270,7 @@ function Read-MigrationTweakState {
     Log ('tweak State bytes=' + $bytes.Length + ' sha256=' + [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', ''))
     return $saved
 }
+function Has-SavedChoices([string]$id) { $choices = Join-Path (Data-Root) 'settings\windows-choices.json'; (Test-Path -LiteralPath $choices) -and @((Get-Content -LiteralPath $choices -Raw | ConvertFrom-Json).profiles | Where-Object id -CEQ $id).Count -gt 0 }
 function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $Profile -and $texts[$i + 1] -match 'settings? · undo (it|them) in Windows tweaks$') { return $true } }; return $false }
 function Undo-Texts { Nav 'Undo changes'; $seen = @{ last = $null }; WaitFor { $t = @(Texts); $prev = $seen.last; $seen.last = if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t -join "`n" } else { $null }; if ($null -ne $seen.last -and $seen.last -ceq $prev) { $t } } 60 'Undo page' }
 function Select-Tab([string]$id) { Invoke-Element (WaitFor { ById $id } 20 $id); Start-Sleep 1 }
@@ -259,19 +296,18 @@ function Find-PickItem($combo, [string]$like) {
 function Pick([string]$id, [string]$like) {
     for ($attempt = 1; $attempt -le 4; $attempt++) {
         $combo = WaitEnabled $id 60 'Games > Processes'
-        $pattern = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-        $pattern.Expand(); Start-Sleep -Milliseconds 700
+        Set-Expanded $combo $true; Start-Sleep -Milliseconds 700
         $item = WaitFor { Find-PickItem $combo $like } 20 "$id item $like"
-        try { $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+        try { Select-Item $item }
         catch {
-            if ($_.FullyQualifiedErrorId -ne 'ElementNotEnabledException' -or $attempt -eq 4) { throw }
+            $cause = $_.Exception; while ($cause -and $cause -isnot [Windows.Automation.ElementNotEnabledException] -and $cause -isnot [Windows.Automation.ElementNotAvailableException]) { $cause = $cause.InnerException }
+            if (-not $cause -or $attempt -eq 4) { throw }
             Log "the $id list was refreshed while choosing $like; trying again"
-            try { $pattern.Collapse() } catch {}
             Start-Sleep -Seconds 2
             continue
         }
         Start-Sleep -Milliseconds 500
-        try { $pattern.Collapse() } catch {}
+        Set-Expanded $combo $false
         return
     }
 }
@@ -281,19 +317,19 @@ function Set-Profile([string]$profileName = $Profile) {
     $advanced = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options'
     Set-Toggle $advanced $true; Start-Sleep 1
     $expander = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profiles & tools')) } 20 'Profiles & tools'
-    try { $expander.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
+    Set-Expanded $expander $true; Start-Sleep 1
     $name = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profile name'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Edit))) } 20 'Profile name box'
-    $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($profileName); Start-Sleep 1
+    Set-Text $name $profileName; Start-Sleep 1
 }
-function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid) {
+function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid, [switch]$MayBeEmpty) {
     Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
     Set-Profile $profileName
     $restore = WaitEnabled 'WindowsTweaksRestore' 60 'Windows tweaks'
     Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
-    Apply-Reviewed "restore $profileName" $expect $forbid
+    Apply-Reviewed "restore $profileName" $expect $forbid -MayBeEmpty:$MayBeEmpty
 }
 function Clear-Picks {
-    Invoke-Element (WaitFor { $b = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))); if ($b -and $b.Current.IsEnabled) { $b } } 20 'Undo picks button')
+    Invoke-Element (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))) } 20 'Undo picks button')
     WaitFor { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -eq 'Nothing selected' } 20 'previous selections cleared' | Out-Null
 }
 function Assert-TimerProfileOnly([string]$when) {
@@ -310,7 +346,7 @@ function Remove-AfterChanges {
     if ($script:TimerUndo -eq 'refused') { Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile stays applied because another profile shares its timer-startup') }
     elseif ($script:TimerUndo -eq 'due') { try { Restore-Profile $TimerProfile 'timer' 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech' } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $TimerProfile + ' profile may still be applied: ' + $_.Exception.Message) } }
     Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-    try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
+    Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
     Pick 'ProcessRulesList' ($RuleName + '*')
     Invoke-Element (WaitEnabled 'ProcessDeleteRule' 30 'Games > Processes')
     $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
@@ -318,32 +354,57 @@ function Remove-AfterChanges {
     Check ($deleted -match '^Rule deleted' -and [bool]$released) 'deleting the migrated rule gives the probe its normal priority back' ($deleted + ' priority=' + (Probe-Priority $state.probeId))
     Shot 'done'
 }
-function Show-Advanced { Set-Toggle (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options') $true; Start-Sleep 1 }
+function Show-Advanced([bool]$on) { Set-Toggle (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options') $on; Start-Sleep 1 }
 function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
-    $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($search); Start-Sleep 1
+    Set-Text $box $search; Start-Sleep 1
     $selector = WaitFor { ById ($settingId + '.select') } 30 ($search + ' row')
     Set-Toggle $selector $false; Set-Toggle $selector $true
     $combo = $null; try { $combo = WaitFor { ById ($settingId + '.value') } 5 'value combo' } catch {}
     if ($combo) {
-        $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 800
+        Set-Expanded $combo $true; Start-Sleep -Milliseconds 800
         $item = WaitFor { $combo.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $choice)) } 10 "choice $choice"
-        $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
+        Select-Item $item; Start-Sleep -Milliseconds 500
     } else {
         Log ("$search offers a single change, so its switch alone selects it")
     }
     Invoke-Element (WaitEnabled 'WindowsTweaksPreview' 30 'Windows tweaks'); Start-Sleep 2; Tweaks-Idle | Out-Null
 }
-function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string]$forbid = 'timer|Hypervisor|SEHOP|IPv6|Firewall|Defender') {
-    try {WaitFor { $r = ById 'WindowsTweaksReview'; if ($r -and @($r.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text))).Count) { $r } } 60 "$what review" | Out-Null} catch { Log ('the review did not appear; status: ' + (ById 'WindowsTweaksStatus').Current.Name + ' | detail: ' + (ById 'WindowsTweaksDetail').Current.Name + ' | texts: ' + ((Texts | Select-Object -First 40) -join ' | ')); throw }
-    $texts = @(Review-Texts)
-    Log ("$what review: " + ($texts -join ' | '))
-    if ((($texts -join ' ') -notmatch $expect) -or @($texts | Where-Object { $_ -match $forbid }).Count) { throw "$what review is not exactly the $expect change; refusing to apply" }
+function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string]$forbid = 'timer|Hypervisor|SEHOP|IPv6|Firewall|Defender', [switch]$MayBeEmpty) {
+    $script:Reviewed = @()
+    if ($MayBeEmpty -and (Tweaks-Idle) -cin 'Selected values already match', 'Remove this saved profile') { Log "$what review has no Windows changes" } else {
+        try {WaitFor { $r = ById 'WindowsTweaksReview'; if ($r -and @($r.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text))).Count) { $r } } 60 "$what review" | Out-Null} catch { Log ('the review did not appear; status: ' + (ById 'WindowsTweaksStatus').Current.Name + ' | detail: ' + (ById 'WindowsTweaksDetail').Current.Name + ' | texts: ' + ((Texts | Select-Object -First 40) -join ' | ')); throw }
+        $texts = @(Review-Texts); $script:Reviewed = $texts
+        Log ("$what review: " + ($texts -join ' | '))
+        if ((($texts -join ' ') -notmatch $expect) -or @($texts | Where-Object { $_ -match $forbid }).Count) { throw "$what review is not exactly the $expect change; refusing to apply" }
+    }
     Set-Toggle (ById 'WindowsTweaksApproval') $true
     Invoke-Element (WaitEnabled 'WindowsTweaksApply' 30 'Windows tweaks')
     Start-Sleep 2
     Tweaks-Idle | Out-Null
 }
+function Log-Since([string]$path, [long]$from) {
+    if (-not (Test-Path -LiteralPath $path)) { return '' }
+    $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+    try { if ($stream.Length -lt $from) { $from = 0 }; $stream.Position = $from; (New-Object IO.StreamReader($stream)).ReadToEnd() } finally { $stream.Dispose() }
+}
+function Close-App { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } }
+function Timer-Row([string]$current, [string]$detail) {
+    $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
+    Set-Text $box 'Start timer at Windows sign-in'; Start-Sleep 1
+    $name = 'Start timer at Windows sign-in: current value '
+    $seen = WaitFor { $e = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $name + $current)); if ($e) { $e.Current.Name } } 30 ('timer startup row reading ' + $current)
+    if ($detail) { WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $detail)) } 10 'timer startup row detail' | Out-Null }
+    $seen
+}
+function Simple-TimerRow([string]$repair) {
+    Show-Advanced $false
+    Set-Text (WaitFor { ById 'WindowsTweaksSearch' } 30 'search box') 'Start timer at Windows sign-in'; Start-Sleep 1
+    $simple = $null; try { $simple = WaitFor { $t = @(Texts); if (($t -ccontains 'Needs repair') -and ($t -ccontains $repair)) { $t } } 30 'the simple timer startup row to read Needs repair' } catch {}
+    $shown = @(Texts | Where-Object { $_ -ceq 'Needs repair' -or $_ -ceq $repair -or $_ -like 'On · *' })
+    [pscustomobject]@{ ok = $null -ne $simple -and -not ($shown -like 'On · *'); shown = $shown -join ' | ' }
+}
+function Timer-Workers { @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -ieq $hostExe -and [string]$_.CommandLine -match '--timer-worker' }) }
 function Open-App {
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'An app is already open; refusing to stop an unowned process.' }
     $script:App = Start-Process $Exe -PassThru
@@ -398,14 +459,14 @@ try {
         Set-Profile
         Clear-Picks
         $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
-        $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Transparency Effects'); Start-Sleep 1
+        Set-Text $search 'Transparency Effects'; Start-Sleep 1
         $row = WaitFor { ById ($Setting + '.select') } 30 'Transparency Effects row'
         $target = if ($registryBefore -eq '0') { 'On (1)' } else { 'Off (0)' }
         Set-Toggle $row $true
         $combo = WaitFor { ById ($Setting + '.value') } 20 'value combo'
-        $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 800
+        Set-Expanded $combo $true; Start-Sleep -Milliseconds 800
         $choice = WaitFor { $combo.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $target)) } 10 "choice $target"
-        $choice.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
+        Select-Item $choice; Start-Sleep -Milliseconds 500
         Invoke-Element (WaitEnabled 'WindowsTweaksPreview' 30 'Windows tweaks'); Start-Sleep 2; Tweaks-Idle | Out-Null
         Apply-Reviewed 'apply'
         WaitFor { if ((Transparency) -ne $registryBefore) { $true } } 60 'registry change' | Out-Null
@@ -428,8 +489,8 @@ try {
         Pick 'cpuPriority' 'Below normal'
         Invoke-Element (WaitEnabled 'ProcessPreview' 30 'Games > Processes')
         Process-Status '^Review the requested controls' 60 'process review' | Out-Null
-        try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
-        (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($RuleName); Start-Sleep 1
+        Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
+        Set-Text (WaitFor { ById 'ProcessRuleName' } 10 'rule name') $RuleName; Start-Sleep 1
         Invoke-Element (WaitEnabled 'ProcessSaveRule' 30 'Games > Processes')
         $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the earlier version saved the governor rule' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
@@ -446,7 +507,7 @@ try {
         $timerTask = $null; try { $timerTask = WaitFor { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'RooIndustries.Timer.*' })[0] } 90 'the sign-in timer task' } catch {}
         Check ($null -ne $timerTask) 'the earlier version registered the sign-in timer' ($(if ($timerTask) { $timerTask.TaskName + ' state=' + $timerTask.State } else { 'no RooIndustries.Timer task' }))
         $timerControl = Join-Path (Data-Root) 'operations\windows-timer'
-        $timerOutput = Timer-Ownership $timerTask $timerControl (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json') $timerApplyStarted
+        $timerOutput = Timer-Ownership $timerTask $timerControl (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json') $timerApplyStarted -Earlier
         Check ($null -ne $timerOutput.process) 'the earlier timer worker has an exact native identity and matching launch receipt' ('pid=' + $timerOutput.process.pid + ' session=' + $timerOutput.sessionPath + ' sha256=' + $timerOutput.sessionSha256)
         Shot 'timer'
         Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
@@ -503,10 +564,7 @@ try {
         $timerTask = Timer-Task
         $timerOutput = Timer-Ownership $timerTask $controlRoot $stateFile ([DateTime]::MinValue)
         Check ($null -ne $timerOutput.process) 'the timer worker runs from the installed helper' ('pid=' + $timerOutput.process.pid + ' image=' + $timerOutput.process.imagePath + ' session=' + $timerOutput.sessionPath + ' sha256=' + $timerOutput.sessionSha256)
-        $scriptBytes = [IO.File]::ReadAllBytes((Join-Path $controlRoot 'startup.ps1'))
-        $expectedBytes = Expected-TimerStartup $controlRoot
-        $bytesMatch = [Convert]::ToBase64String($scriptBytes) -ceq [Convert]::ToBase64String($expectedBytes)
-        Check $bytesMatch 'the sign-in startup script bytes match the current installed helper' ('bytes=' + $scriptBytes.Length + ' sha256=' + (Get-FileHash -LiteralPath (Join-Path $controlRoot 'startup.ps1')).Hash)
+        Check (Test-ShippedTimerAction ([string]$timerTask.Actions[0].Arguments) $controlRoot) 'turning the setting on replaces the earlier task with the installed startup script and removes its generated script' ([string]$timerTask.Actions[0].Arguments)
         [ordered]@{ before=$startupBefore; after=(Timer-StartupEvidence $controlRoot $timerTask); task=$timerOutput.task; process=$timerOutput.process; hostDllSha256=(Get-FileHash -LiteralPath (Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll')).Hash; hostExeSha256=(Get-FileHash -LiteralPath $hostExe).Hash } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-applied.json') -Encoding UTF8
         Shot 'timer-on'
         $script:PersistentOutputTasks = @($timerOutput.task)
@@ -530,6 +588,131 @@ try {
         Check ($clmMode -ceq 'ConstrainedLanguage' -and $clmRun.ExitCode -eq 0 -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: removed: timer task ' + [regex]::Escape($timerTaskReceipt.name) + '\s*$')) 'an uninstall setup in Constrained Language removes the sign-in timer task this install owns' ('mode=' + $clmMode + ' exit=' + $clmRun.ExitCode + ' :: ' + $clmText)
         Check ($removed.Count -eq 1 -and $removed[0] -ceq ($timerTaskReceipt.path + $timerTaskReceipt.name) -and $added.Count -eq 0) 'the Constrained Language uninstall removes exactly that task and no other' ('removed=' + ($removed -join ',') + ' added=' + ($added -join ','))
         Check (($filesBefore -join '|') -ceq ($filesAfter -join '|')) 'the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does' ('before=' + ($filesBefore -join ',') + ' after=' + ($filesAfter -join ','))
+    } elseif ($Phase -eq 'timer-repair') {
+        $shipped = Join-Path $scripts 'Start-RooIndustriesTimer.ps1'
+        $aside = Join-Path $OutDir 'Start-RooIndustriesTimer.ps1.aside'
+        $shippedHash = (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash
+        $controlRoot = Join-Path (Data-Root) 'operations\windows-timer'
+        $receiptPath = Join-Path $controlRoot 'startup.json'
+        $repair = 'The timer''s sign-in files in the app''s install folder are missing or not protected. Install the app again to repair it.'
+        $forbid = 'Transparency|Hypervisor|SEHOP|IPv6|Firewall|Defender|Logitech'
+        $appLog = Join-Path (Data-Root) 'logs\app.log'
+        if (Timer-Task) { throw 'A sign-in timer task already exists on this PC; refusing to change it.' }
+        if (Timer-Workers) { throw 'A timer worker is already running on this PC; refusing to change it.' }
+        Open-App
+        $undo = @(Undo-Texts)
+        foreach ($name in $TimerProfile, $SharedTimerProfile) { if (($undo -ccontains $name) -or (Has-SavedChoices $name)) { throw "A $name profile already exists on this PC; refusing to change it." } }
+        $applied = $false; $sharedApplied = $false
+        try {
+            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Set-Profile $TimerProfile
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            $applied = $true
+            $timerOnStarted = [DateTime]::UtcNow
+            Apply-Reviewed 'timer on' 'timer' $forbid
+            $task = WaitFor { Timer-Task } 90 'the sign-in timer task'
+            $worker = Timer-Ownership $task $controlRoot (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json') $timerOnStarted
+            $taskReceipt = $worker.task
+            $receiptHash = (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash
+            Set-Profile $SharedTimerProfile
+            Invoke-Element (ById 'WindowsTweaksPreview'); Start-Sleep 2; Tweaks-Idle | Out-Null
+            $sharedApplied = $true
+            Apply-Reviewed 'a second profile with sign-in start on' 'timer' $forbid -MayBeEmpty
+            Close-App
+            Move-Item -LiteralPath $shipped -Destination $aside
+            Log ('moved the shipped sign-in script aside: ' + $shipped)
+            $logFrom = if (Test-Path -LiteralPath $appLog) { (Get-Item -LiteralPath $appLog).Length } else { 0 }
+            Open-App
+            $refresh = $null; try { $refresh = WaitFor { $text = Log-Since $appLog $logFrom; if ($text -match '\[timer\] Sign-in start') { $text } } 90 'the startup refresh in the app log' } catch {}
+            Check (([string]$refresh).Contains('[timer] Sign-in start: timer startup needs repair: ' + $repair) -and -not ([string]$refresh).Contains('Sign-in start refresh failed')) 'with the shipped script missing, the app log records the startup refresh as needing repair, not as failed' (@(([string]$refresh) -split "`r?`n" | Where-Object { $_ -match 'Sign-in start' }) -join ' | ')
+            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            $simple = Simple-TimerRow $repair
+            Check $simple.ok 'with the shipped script missing, the default simple view reads Needs repair with the repair message, not On' $simple.shown
+            Shot 'timer-repair-simple'
+            Set-Profile $TimerProfile
+            $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
+            Check ($kept -and (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash) 'with the shipped script missing, the startup refresh leaves the sign-in task and its receipt unchanged' ($task.TaskName + ' receipt=' + $receiptHash)
+            $read = $null; try { $read = Timer-Row 'Needs repair' $repair } catch { Log ('timer startup row texts: ' + (@(Texts | Where-Object { $_ -like 'Start timer at Windows sign-in*' }) -join ' | ')) }
+            Check ($null -ne $read) 'with the shipped script missing, the timer startup row reads Needs repair and says to install the app again' ([string]$read)
+            Shot 'timer-repair'
+            if (-not $read) { throw 'The timer startup row does not show the repair; refusing to continue.' }
+            $undo = @(Undo-Texts)
+            $listed = ($undo -ccontains $TimerProfile) -and ($undo -ccontains $SharedTimerProfile)
+            Restore-Profile $SharedTimerProfile 'timer' $forbid -MayBeEmpty
+            $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
+            $undo = @(Undo-Texts)
+            $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
+            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Set-Profile $TimerProfile
+            $read = $null; try { $read = Timer-Row 'Needs repair' $repair } catch {}
+            Check ($listed -and ($undo -ccontains $TimerProfile) -and -not ($undo -ccontains $SharedTimerProfile) -and $kept -and (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash -and $null -ne $read) 'with the script missing and two profiles holding sign-in start on, undoing one leaves the other profile, the task and its receipt, and the row still reads Needs repair' ('listed=' + $listed + ' outcome=' + $outcome + ' undo=' + ($undo -join ' | ') + ' taskKept=' + $kept + ' row=' + $read)
+            Shot 'timer-repair-shared-undo'
+            if ($undo -ccontains $SharedTimerProfile) { throw 'The second timer profile was not undone; refusing to continue.' }
+            Stop-OwnedProcessIdentity $worker.process
+            Check (-not (Timer-WorkerLive $worker.process)) 'the timer worker has ended while sign-in start stays on, as after a sign-in with the script missing' ('pid=' + $worker.process.pid + ' creation=' + $worker.process.creationTimeFileTimeUtc)
+            Invoke-Element (ById 'WindowsTweaksRefresh'); Start-Sleep 2; Tweaks-Idle | Out-Null
+            $simple = Simple-TimerRow $repair
+            Set-Profile $TimerProfile
+            $read = $null; try { $read = Timer-Row 'Needs repair' $repair } catch {}
+            Check ($simple.ok -and $null -ne $read) 'with the timer worker ended and the script missing, both views read Needs repair with the repair message' ('simple=' + $simple.shown + ' advanced=' + $read)
+            Shot 'timer-repair-stopped'
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            $logFrom = if (Test-Path -LiteralPath $appLog) { (Get-Item -LiteralPath $appLog).Length } else { 0 }
+            Apply-Reviewed 'timer on with the worker ended' 'timer' $forbid
+            Log ('the review above lists the changes in the order the apply runs them; app log during the apply: ' + (@((Log-Since $appLog $logFrom) -split "`r?`n" | Where-Object { $_ -match 'timer' }) -join ' | '))
+            Check (@($script:Reviewed | Where-Object { $_ -like '* → Needs repair' }).Count -eq 1 -and -not ($script:Reviewed -match 'Re-take ownership')) 'with the timer worker ended and the script missing, the review shows the sign-in start as needing repair, not as re-taking ownership' ($script:Reviewed -join ' | ')
+            $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
+            $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
+            $noWorker = $null; try { $noWorker = WaitFor { if (-not (Timer-Workers)) { $true } } 10 'no timer worker' } catch {}
+            Check ($outcome -match 'not confirmed' -and $outcome.Contains('Install the app again to repair it.') -and $kept -and (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash -and [bool]$noWorker) 'with the timer worker ended and the script missing, turning it on is refused with the install-again message, the task and receipt stay as they were and no timer worker runs' ($outcome + ' taskKept=' + $kept + ' workers=' + @(Timer-Workers).Count)
+            Shot 'timer-on-stopped-refused'
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Disabled'
+            Apply-Reviewed 'timer off' 'timer' $forbid
+            $gone = $null; try { $gone = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath)) { $true } } 90 'the sign-in task and receipt to be removed' } catch {}
+            Check ([bool]$gone) 'choosing Off with the script missing removes the sign-in task and its receipt' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath))
+            Check ($null -ne (Timer-Row 'Disabled' '')) 'the timer startup row reads Disabled after Off' 'Disabled'
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            Apply-Reviewed 'timer on while it needs repair' 'timer' $forbid
+            $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
+            $noWorker = $null; try { $noWorker = WaitFor { if (-not (Timer-Workers)) { $true } } 10 'no timer worker' } catch {}
+            Check ($outcome -match 'not confirmed' -and $outcome.Contains('Install the app again to repair it.') -and -not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath) -and [bool]$noWorker) 'with the script still missing, turning it on again is refused with the install-again message and no task, receipt or timer worker appears' ($outcome + ' task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath) + ' workers=' + @(Timer-Workers).Count)
+            Shot 'timer-on-refused'
+            Move-Item -LiteralPath $aside -Destination $shipped
+            Check ((Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -ceq $shippedHash) 'the shipped sign-in script is back unchanged' $shippedHash
+            Clear-Picks
+            Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
+            Apply-Reviewed 'timer on again' 'timer' $forbid
+            $task = WaitFor { Timer-Task } 90 'the sign-in timer task'
+            Timer-Registration $task $controlRoot | Out-Null
+            Check ($null -ne (Timer-Row 'Enabled' '')) 'with the script back, turning it on registers the task again and the row reads Enabled' $task.TaskName
+            Shot 'timer-repaired'
+        } finally {
+            if ((Test-Path -LiteralPath $aside) -and -not (Test-Path -LiteralPath $shipped)) { Move-Item -LiteralPath $aside -Destination $shipped }
+            $restored = (Test-Path -LiteralPath $shipped) -and (Get-FileHash -LiteralPath $shipped -Algorithm SHA256).Hash -ceq $shippedHash
+            if (-not $restored) { $script:Failures++; Log ('CLEANUP NEEDED: the shipped sign-in script was not restored: ' + $shipped + ' (copy at ' + $aside + ')') }
+            if ($applied) {
+                $cleared = $null
+                $owned = @(if ($sharedApplied) { $SharedTimerProfile }) + $TimerProfile
+                try {
+                    foreach ($name in $owned) {
+                        $held = $true; try { $held = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $name).Count -gt 0 -or (Has-SavedChoices $name) } catch {}
+                        if ($held) {
+                            if (-not $script:App -or $script:App.HasExited) { Open-App }
+                            Restore-Profile $name 'timer' $forbid -MayBeEmpty
+                        }
+                    }
+                    $cleared = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath) -and -not (Timer-Workers)) { $true } } 90 'the timer profile cleanup'
+                } catch { Log ('timer profile cleanup failed: ' + $_.Exception.Message) }
+                $stray = @(Timer-Workers)
+                foreach ($row in $stray) { try { Stop-OwnedRow $row; Log ('stopped a timer worker left after the cleanup: pid=' + $row.ProcessId) } catch { Log ('CLEANUP NEEDED: timer worker pid=' + $row.ProcessId + ' retained: ' + $_.Exception.Message) } }
+                Check ([bool]$cleared) 'the timer profile cleanup leaves no sign-in task, receipt or timer worker' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath) + ' workers=' + $stray.Count)
+                if (-not $cleared) { Log ('CLEANUP NEEDED: restore the ' + ($owned -join ' and ') + ' profiles in Windows tweaks') }
+            }
+        }
     } else {
         $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
         if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z' -or [string]$state.timerWorker.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$') { throw 'The earlier timer script/receipt hashes or worker identity are missing; retained.' }
@@ -598,35 +781,30 @@ try {
         $refreshLines = @([IO.File]::ReadAllLines($setupLog) | Where-Object { $_ -match ('Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$') })
         Check ($refreshLines.Count -ge 1) 'the upgrade setup log confirms that the sign-in timer script was refreshed' ($setupLog + ' :: ' + ($refreshLines -join ' | '))
         if (-not $refreshLines.Count) { throw 'No timer refresh was confirmed by setup; refusing to start it.' }
-        $startupPath = Join-Path $timerControl 'startup.ps1'
-        $startupBytes = [IO.File]::ReadAllBytes($startupPath)
-        $expectedBytes = Expected-TimerStartup $timerControl
+        $startupPath = Join-Path $install 'backend\scripts\Start-RooIndustriesTimer.ps1'
         $startupHash = (Get-FileHash -LiteralPath $startupPath).Hash
-        $bytesMatch = [Convert]::ToBase64String($startupBytes) -ceq [Convert]::ToBase64String($expectedBytes)
-        Check ($bytesMatch -and $startupHash -cne $state.timerScriptHash) 'the upgraded sign-in timer script equals the installed helper script byte for byte and differs from the old script' ('before=' + $state.timerScriptHash + ' after=' + $startupHash + ' bytes=' + $startupBytes.Length)
-        if (-not $bytesMatch -or $startupHash -ceq $state.timerScriptHash) { throw 'The upgraded startup bytes do not match this install; refusing to start the task.' }
         $startupReceipt = Get-Content -LiteralPath (Join-Path $timerControl 'startup.json') -Raw | ConvertFrom-Json
-        Check ($startupReceipt.scriptHash -ceq $startupHash) 'the refreshed sign-in timer script SHA256 matches its created ownership receipt' ('script=' + $startupHash + ' receipt=' + $startupReceipt.scriptHash)
+        $pinned = @($startupReceipt.verify | ForEach-Object { $_.location + '|' + $_.hash }) -join ','
+        $installed = @((Join-Path (Split-Path $hostExe -Parent) 'Optimizer.Host.dll'), $hostExe | ForEach-Object { $_ + '|' + (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join ','
+        Check ($pinned -ieq $installed -and $startupReceipt.scriptHash -ceq $startupHash) 'the upgrade replaces the earlier generated script with the installed startup script, and the receipt pins the installed helper files' ('pinned=' + $pinned + ' installed=' + $installed)
+        if ($pinned -ine $installed) { throw 'The upgraded startup receipt does not pin this install; refusing to start the task.' }
         $receiptPath = Join-Path $timerControl 'startup.json'
         $receiptBytes = [IO.File]::ReadAllBytes($receiptPath)
         try {
-            [IO.File]::WriteAllBytes($startupPath, $startupBytes + [Text.Encoding]::ASCII.GetBytes("`r`n"))
-            [IO.File]::WriteAllText($receiptPath, [IO.File]::ReadAllText($receiptPath).Replace($startupHash, (Get-FileHash -LiteralPath $startupPath).Hash))
+            [IO.File]::WriteAllText($receiptPath, [IO.File]::ReadAllText($receiptPath).Replace([string]$startupReceipt.verify[0].hash, '0' * 64))
             $clmRun, $clmText, $clmMode = Invoke-ConstrainedSetup 'Resume'
-            $clmRefreshed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($startupPath)) -ceq [Convert]::ToBase64String($startupBytes)
+            $clmPinned = @((Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json).verify | ForEach-Object { $_.location + '|' + $_.hash }) -join ','
         } finally {
-            [IO.File]::WriteAllBytes($startupPath, $startupBytes)
             [IO.File]::WriteAllBytes($receiptPath, $receiptBytes)
         }
-        Check ($clmMode -ceq 'ConstrainedLanguage' -and $clmRun.ExitCode -eq 0 -and $clmRefreshed -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$')) 'an upgrade setup in Constrained Language refreshes the existing sign-in timer script from its receipt' ('mode=' + $clmMode + ' exit=' + $clmRun.ExitCode + ' refreshed=' + $clmRefreshed + ' :: ' + $clmText)
-        if (-not $clmRefreshed) { throw 'Constrained Language setup left the sign-in timer script stale; refusing to start the task.' }
+        Check ($clmMode -ceq 'ConstrainedLanguage' -and $clmRun.ExitCode -eq 0 -and $clmPinned -ieq $installed -and $clmText -match 'ConstrainedLanguage, so setup uses Task Scheduler only' -and $clmText -match ('(?m)Timer startup: refreshed: timer startup ' + [regex]::Escape($state.timerTask) + '\s*$')) 'an upgrade setup in Constrained Language refreshes a sign-in timer receipt that no longer pins the installed helper files' ('mode=' + $clmMode + ' exit=' + $clmRun.ExitCode + ' pinned=' + $clmPinned + ' :: ' + $clmText)
+        if ($clmPinned -ine $installed) { throw 'Constrained Language setup left the sign-in timer receipt stale; refusing to start the task.' }
         $timerTaskReceipt = Timer-Registration (Get-ScheduledTask -TaskName $state.timerTask -TaskPath '\') $timerControl
-        [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;scriptBytes=$startupBytes.Length;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
+        [ordered]@{task=$timerTaskReceipt;scriptPath=$startupPath;scriptSha256=$startupHash;pinned=$pinned;oldScriptSha256=$state.timerScriptHash;receiptSha256=(Get-FileHash -LiteralPath (Join-Path $timerControl 'startup.json')).Hash;oldReceiptSha256=$state.timerReceiptHash;setupLog=$setupLog;setupLogSha256=(Get-FileHash -LiteralPath $setupLog).Hash;refreshLines=$refreshLines} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir 'timer-startup-upgraded.json') -Encoding UTF8
         $timerSession = Join-Path $timerState 'session.json'
         $earlierAlive = Timer-WorkerLive $state.timerWorker
         Check (-not $earlierAlive) 'the earlier timer worker that before ended is still gone after the upgrade' ('pid=' + $state.timerWorker.pid + ' creation=' + $state.timerWorker.creationTimeFileTimeUtc)
         if ($earlierAlive) { throw 'The earlier timer worker is running again; refusing to start the sign-in task.' }
-        Stop-PriorTimer $timerTasks[0] $timerControl $timerSession
         Assert-OwnedTaskUnchanged $timerTaskReceipt
         $taskStarted = [DateTime]::UtcNow
         Start-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path

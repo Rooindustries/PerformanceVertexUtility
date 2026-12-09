@@ -134,27 +134,34 @@ public static class TimerControl
     }
     public static void Write(TweakControlRead before, JsonElement desired)
     {
-        var roots = RootsFor(before.Address);
-        var system = before.Address.Target == "system";
-        if (system) OperationsFolder.Ensure(Path.GetDirectoryName(roots.Control)!);
+        var unwritten = true;
+        try
+        {
+            var roots = RootsFor(before.Address);
+            var system = before.Address.Target == "system";
+            if (system) OperationsFolder.Ensure(Path.GetDirectoryName(roots.Control)!);
 #if GOVERNOR_TEST_HOOKS
-        TestStorage.Data(roots.Control);
+            TestStorage.Data(roots.Control);
 #endif
-        Directory.CreateDirectory(roots.Control);
-        if (system) OperationsFolder.RequireControlFolder(roots.Control);
-        using var guard = OperationFiles.Lock(Path.Combine(roots.Control, "control"));
-        if (!Read(before.Address).Same(before)) throw new InvalidDataException("Timer ownership changed after review.");
-        if (desired.GetBoolean()) Start(roots); else Stop(roots);
+            Directory.CreateDirectory(roots.Control);
+            if (system) OperationsFolder.RequireControlFolder(roots.Control);
+            using var guard = OperationFiles.Lock(Path.Combine(roots.Control, "control"));
+            var now = Read(before.Address);
+            if (!now.Unchanged(before)) throw new InvalidDataException("Timer ownership changed after review.");
+            unwritten = false;
+            if (desired.GetBoolean()) Start(roots); else Stop(roots);
+        }
+        catch (Exception error) when (unwritten) { error.Data[ControlExecution.Unwritten] = true; throw; }
     }
     private static void Start(Roots roots, bool autostart = false)
     {
         var existing = State(roots);
         using var prior = existing is null ? null : Running(existing);
-        if (prior is not null) throw new InvalidOperationException("An existing timer worker has not stopped.");
-        var assembly = Assembly.GetEntryAssembly()?.Location ?? throw new InvalidDataException("Timer worker packaging is unavailable.");
+        if (prior is not null) throw ControlExecution.Refused(new InvalidOperationException("An existing timer worker has not stopped."));
+        var assembly = Assembly.GetEntryAssembly()?.Location ?? throw ControlExecution.Refused(new InvalidDataException("Timer worker packaging is unavailable."));
         var launch = new TimerLaunch(OperationOwner.Current(), Guid.NewGuid().ToString("N"), roots.Control, assembly, OperationFiles.HashFile(assembly));
         var path = Path.Combine(autostart ? roots.State : roots.Control, "launch.json");
-        var executable = Environment.ProcessPath ?? throw new InvalidDataException("Timer host executable is unavailable.");
+        var executable = Environment.ProcessPath ?? throw ControlExecution.Refused(new InvalidDataException("Timer host executable is unavailable."));
         var command = new StringBuilder().Append('"').Append(executable).Append('"');
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) command.Append(" \"").Append(assembly).Append('"');
         command.Append(" --timer-worker \"").Append(path).Append('"');
@@ -219,8 +226,8 @@ public static class TimerControl
             StateReadForTest?.Invoke(state.ProcessId);
 #endif
             var found = ProcessStop.Open(state.ProcessId, state.CreationTime, 1, state.Executable, out var worker, out var error);
-            if (found == ProcessStopResult.Error) throw new Win32Exception(error);
-            if (found == ProcessStopResult.Unverified) throw new IOException("The timer worker did not confirm release.");
+            if (found == ProcessStopResult.Error) throw ControlExecution.Refused(new Win32Exception(error));
+            if (found == ProcessStopResult.Unverified) throw ControlExecution.Refused(new IOException("The timer worker did not confirm release."));
             var running = found == ProcessStopResult.Running;
             if (running)
             {

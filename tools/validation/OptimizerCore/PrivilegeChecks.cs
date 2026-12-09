@@ -58,29 +58,29 @@ static class PrivilegeChecks
 
     static void StartupScript(Action<bool, string> check)
     {
+        var script = Path.Combine(Path.GetTempPath(), "Data 100% caf\u00e9", "backend", "scripts", "Start-RooIndustriesTimer.ps1");
+        var task = TimerStartupControl.TaskArguments(script);
+        var shared = string.Join(' ', RooIndustries.Optimizer.RuntimeEnvironment.PowerShellArguments(script).Select(value => value.Contains(' ') ? "\"" + value + "\"" : value));
+        check(task.StartsWith("--headless ", StringComparison.Ordinal) && task.EndsWith(" -WindowStyle Hidden " + shared, StringComparison.Ordinal), "The sign-in task runs PowerShell with the shared launcher arguments plus only the windowless additions");
+        check(RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(script, []).ArgumentList.SequenceEqual(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellArguments(RooIndustries.Optimizer.RuntimeEnvironment.HelperScript("Invoke-RooIndustriesScript.ps1"))), "The helper launcher uses the same PowerShell argument builder");
+        check(!task.Contains("-Command", StringComparison.OrdinalIgnoreCase) && task.Contains("-File \"" + script + "\"", StringComparison.Ordinal), "The sign-in task runs the shipped script by full path with -File");
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-startup-script-" + Guid.NewGuid().ToString("N"));
         try
         {
-            Directory.CreateDirectory(root);
-            var assembly = Path.Combine(root, "Optimizer.Host.dll");
-            var launcher = Path.Combine(root, "Optimizer.Host.exe");
-            File.WriteAllText(assembly, "assembly");
-            File.WriteAllText(launcher, "launcher");
-            var bundled = TimerStartupControl.StartupScript(assembly, launcher, true, root);
-            var framework = TimerStartupControl.StartupScript(assembly, launcher, false, root);
-            check(bundled.Contains("Get-FileHash -LiteralPath '" + launcher + "'", StringComparison.Ordinal) && bundled.Contains(OperationFiles.HashFile(launcher), StringComparison.Ordinal), "Installed timer startup verifies the executable it launches");
-            check(bundled.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal) && framework.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal), "Timer startup verifies the helper assembly in both layouts");
             var named = Path.Combine(root, "caf\u00e9 \u2019");
-            Directory.CreateDirectory(named);
+            var shipped = TimerStartupControl.ShippedScript(named);
+            var control = Path.Combine(named, "timer");
+            Directory.CreateDirectory(Path.GetDirectoryName(shipped)!);
+            Directory.CreateDirectory(control);
+            File.Copy(TimerStartupControl.ShippedScript(RooIndustries.Optimizer.RuntimeEnvironment.InstallFolder()), shipped);
             var helper = Path.Combine(named, "Optimizer.Host.dll");
             var command = Path.Combine(named, "Optimizer.Host.cmd");
-            var script = Path.Combine(named, "startup.ps1");
             File.WriteAllText(helper, "assembly");
             File.WriteAllText(command, "@exit /b 7");
-            File.WriteAllBytes(script, new UTF8Encoding(false).GetBytes(TimerStartupControl.StartupScript(helper, command, true, named)));
+            File.WriteAllText(Path.Combine(control, "startup.json"), System.Text.Json.JsonSerializer.Serialize(new { script = shipped, command = new[] { command }, verify = new[] { helper, command }.Select(file => new { location = file, hash = OperationFiles.HashFile(file) }) }));
             var probe = Path.Combine(named, "language.ps1");
             File.WriteAllText(probe, "$ExecutionContext.SessionState.LanguageMode");
-            var run = StartScript(script);
+            var run = StartTimer(shipped, control);
             check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in FullLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
             if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner"); return; }
             if (!PolicyRootSecurity.Elevated()) { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the app control policy that sets the mode needs an administrator session"); return; }
@@ -91,7 +91,7 @@ static class PrivilegeChecks
                 var mode = "";
                 for (var deadline = DateTime.UtcNow.AddSeconds(60); mode != "ConstrainedLanguage" && DateTime.UtcNow < deadline; Thread.Sleep(500)) mode = StartScript(probe).Output.Trim();
                 check(before == "FullLanguage" && mode == "ConstrainedLanguage", "Windows' DefaultWindows app control policy, which trusts Windows code and folders only administrators can write, turns the timer's install folder from FullLanguage to ConstrainedLanguage: " + before + " then " + mode);
-                run = StartScript(script);
+                run = StartTimer(shipped, control);
                 check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in ConstrainedLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
             }
             finally
@@ -106,6 +106,9 @@ static class PrivilegeChecks
 
     static (int Exit, string Output) StartScript(string file) =>
         DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + file + "\"");
+
+    static (int Exit, string Output) StartTimer(string script, string control) =>
+        DataRootHarness.Run(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellExecutable, string.Join(' ', RooIndustries.Optimizer.RuntimeEnvironment.PowerShellArguments(script).Select(value => value.Contains(' ') ? "\"" + value + "\"" : value)) + " " + Convert.ToHexString(Encoding.UTF8.GetBytes(control)));
 
     static (int Exit, string Output) PowerShell(string command) =>
         DataRootHarness.Run(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));

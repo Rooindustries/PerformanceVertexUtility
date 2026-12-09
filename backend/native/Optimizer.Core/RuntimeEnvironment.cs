@@ -74,6 +74,10 @@ public static class RuntimeEnvironment
 
     public static string HelperScript(string name) => Path.Combine(AppContext.BaseDirectory, name);
 
+    public static string PowerShellExecutable => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+
+    public static string[] PowerShellArguments(string script) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
+
     public static ProcessStartInfo PowerShell(string script, IEnumerable<(string Name, object Value)> parameters)
     {
         var shim = HelperScript("Invoke-RooIndustriesScript.ps1");
@@ -96,7 +100,7 @@ public static class RuntimeEnvironment
         for (var index = 0; index < values.Count; index++)
             if (values[index].Contains('\0') || (ValuePrefix + index).Length + values[index].Length + 2 > 32767)
                 throw new InvalidDataException("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.");
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+        var start = new ProcessStartInfo(PowerShellExecutable)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = new System.Text.UTF8Encoding(false), StandardErrorEncoding = new System.Text.UTF8Encoding(false),
@@ -109,7 +113,7 @@ public static class RuntimeEnvironment
         if (start.Environment.ContainsKey("ROO_INDUSTRIES_TEST_MODULES") && !start.Environment.ContainsKey("ROO_INDUSTRIES_TEST_MODULE_PATH"))
             start.Environment["ROO_INDUSTRIES_TEST_MODULE_PATH"] = Path.Combine(Path.GetTempPath(), "roo-industries-no-modules-" + Guid.NewGuid().ToString("N"));
 #endif
-        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", shim }) start.ArgumentList.Add(argument);
+        foreach (var argument in PowerShellArguments(shim)) start.ArgumentList.Add(argument);
         return start;
     }
 
@@ -185,7 +189,7 @@ public static class RuntimeEnvironment
         return path;
     }
 
-    private static string InstallFolder()
+    internal static string InstallFolder()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         var optimizer = directory.Name.Equals("session", StringComparison.OrdinalIgnoreCase) ? directory.Parent : directory;
