@@ -57,20 +57,12 @@ static class PrivilegeChecks
 
     static void StartupScript(Action<bool, string> check)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-startup-script-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            Directory.CreateDirectory(root);
-            var assembly = Path.Combine(root, "Optimizer.Host.dll");
-            var launcher = Path.Combine(root, "Optimizer.Host.exe");
-            File.WriteAllText(assembly, "assembly");
-            File.WriteAllText(launcher, "launcher");
-            var bundled = TimerStartupControl.StartupScript(assembly, launcher, true, root);
-            var framework = TimerStartupControl.StartupScript(assembly, launcher, false, root);
-            check(bundled.Contains("Get-FileHash -LiteralPath '" + launcher + "'", StringComparison.Ordinal) && bundled.Contains(OperationFiles.HashFile(launcher), StringComparison.Ordinal), "Installed timer startup verifies the executable it launches");
-            check(bundled.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal) && framework.Contains("Get-FileHash -LiteralPath '" + assembly + "'", StringComparison.Ordinal), "Timer startup verifies the helper assembly in both layouts");
-        }
-        finally { Directory.Delete(root, true); }
+        var script = Path.Combine(Path.GetTempPath(), "Data 100% caf\u00e9", "backend", "scripts", "Start-RooIndustriesTimer.ps1");
+        var task = TimerStartupControl.TaskArguments(script);
+        var shared = string.Join(' ', RooIndustries.Optimizer.RuntimeEnvironment.PowerShellArguments(script).Select(value => value.Contains(' ') ? "\"" + value + "\"" : value));
+        check(task.StartsWith("--headless ", StringComparison.Ordinal) && task.EndsWith(" -WindowStyle Hidden " + shared, StringComparison.Ordinal), "The sign-in task runs PowerShell with the shared launcher arguments plus only the windowless additions");
+        check(RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(script, []).ArgumentList.SequenceEqual(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellArguments(RooIndustries.Optimizer.RuntimeEnvironment.HelperScript("Invoke-RooIndustriesScript.ps1"))), "The helper launcher uses the same PowerShell argument builder");
+        check(!task.Contains("-Command", StringComparison.OrdinalIgnoreCase) && task.Contains("-File \"" + script + "\"", StringComparison.Ordinal), "The sign-in task runs the shipped script by full path with -File");
     }
 
     static bool PrivilegeEnabled(string name)

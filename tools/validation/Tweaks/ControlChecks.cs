@@ -394,6 +394,16 @@ static class ControlChecks
         check(attempted == 2 && native.WriteOrder.SequenceEqual(new[] { running.Key, startup.Key }), "The journal records intent before each ordered native write");
         ControlExecution.Rollback(plan, attempted, native);
         check(native.WriteOrder.TakeLast(2).SequenceEqual(new[] { startup.Key, running.Key }), "Recovery restores startup before restarting a stopped service");
+        var unfinished = beforeStartup with { LostLease = true };
+        var resumed = new ControlPlan([unfinished], [new(unfinished, ControlValues.From(4))], []);
+        native = new(unfinished) { FailAfterWrite = 1 }; attempted = 0;
+        reject(() => ControlExecution.Apply(resumed, native, count => attempted = count), "A write that changes what its read can't show and then fails interrupts the apply");
+        ControlExecution.Rollback(resumed, attempted, native);
+        check(attempted == 1 && native.Written[startup.Key].GetInt32() == 2, "Recovery restores an unfinished control whose failed write changed what its read can't show, though it still reads as reviewed");
+        native = new(unfinished) { RefuseWrite = true }; attempted = 1;
+        reject(() => ControlExecution.Apply(resumed, native, count => attempted = count), "A write refused before any change interrupts the apply");
+        ControlExecution.Rollback(resumed, attempted, native);
+        check(attempted == 0 && native.Written.Count == 0 && native.Read(startup).LostLease, "A write refused before any change is not counted as attempted, so recovery leaves its unfinished control as reviewed");
         native = new(beforeRunning, beforeStartup) { CorruptWrite = true }; attempted = 0;
         var detected = false;
         try { ControlExecution.Apply(plan, native, count => attempted = count); } catch (InvalidOperationException) { detected = true; }
@@ -438,12 +448,18 @@ static class ControlChecks
         public Dictionary<string, TweakControlRead> Values { get; } = initial.ToDictionary(item => item.Address.Key);
         public List<string> WriteOrder { get; } = [];
         public int FailWrite { get; set; }
+        public int FailAfterWrite { get; set; }
+        public bool RefuseWrite { get; set; }
         public bool CorruptWrite { get; set; }
+        public Dictionary<string, JsonElement> Written { get; } = [];
         private int _attempts;
         public TweakControlRead Read(ControlAddress address) => Values[address.Key];
         public void Write(TweakControlRead before, JsonElement after)
         {
+            if (RefuseWrite) { var refused = new IOException("Controlled refusal before any change"); refused.Data[ControlExecution.Unwritten] = true; throw refused; }
             if (++_attempts == FailWrite) throw new IOException("Controlled native failure");
+            Written[before.Address.Key] = after;
+            if (_attempts == FailAfterWrite) throw new IOException("Controlled failure after a change the read can't show");
             WriteOrder.Add(before.Address.Key);
             Values[before.Address.Key] = before with { Value = CorruptWrite ? before.Value : after };
         }

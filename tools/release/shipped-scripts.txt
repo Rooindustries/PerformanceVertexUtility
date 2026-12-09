@@ -59,6 +59,7 @@ Start-GameTuneSession.ps1
 Start-ProcessGovernorSession.ps1
 Start-RooIndustriesHelper.cmd
 Start-RooIndustriesResidentSessionHost.ps1
+Start-RooIndustriesTimer.ps1
 Stop-GameTuneSession.ps1
 Stop-ProcessGovernorSession.ps1
 StutterOptimization.Common.ps1

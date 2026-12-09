@@ -227,6 +227,7 @@ $script:RooIndustriesClearedPrefixes=@('DOTNET_','COMPlus_','CORECLR_','COR_','C
 $script:RooIndustriesPinnedVariables=@('DOTNET_EnableDiagnostics','COMPlus_EnableDiagnostics','DOTNET_EnableDiagnostics_IPC','COMPlus_EnableDiagnostics_IPC','DOTNET_EnableDiagnostics_Debugger','COMPlus_EnableDiagnostics_Debugger','DOTNET_EnableDiagnostics_Profiler','COMPlus_EnableDiagnostics_Profiler')
 
 $script:RooIndustriesScriptsRoot=$PSScriptRoot
+$script:RooIndustriesRelease = $false
 
 function Get-RooIndustriesLaunchProblem([string]$Text,[switch]$Bare) {
     if([string]::IsNullOrEmpty($Text)){return 'is empty'}
@@ -502,9 +503,37 @@ function Get-RooIndustriesHelperTemp {
     return $folder
 }
 
+function Test-RooIndustriesProtectedScript([string]$Path) {
+    if (-not $script:RooIndustriesRelease) { return $true }
+    $trusted = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    try {
+        $entry = [IO.Path]::GetFullPath($Path)
+        if ($entry.StartsWith('\\') -or [IO.DriveInfo]::new([IO.Path]::GetPathRoot($entry)).DriveType -eq 'Network') { return $false }
+        $directory = $false
+        while ($true) {
+            $root = $null -eq [IO.Path]::GetDirectoryName($entry)
+            $item = Get-Item -LiteralPath $entry -Force -ErrorAction Stop
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+            if (-not $root -and $item.PSIsContainer -ne $directory) { return $false }
+            $security = $item.GetAccessControl()
+            if ($trusted -notcontains $security.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+            foreach ($rule in $security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                $inheritOnly = $rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly
+                if ($rule.AccessControlType -ne 'Allow' -or $trusted -contains $rule.IdentityReference.Value) { continue }
+                if ($root) { if (-not $inheritOnly -and ([int64]$rule.FileSystemRights -band 0x100D0040)) { return $false } }
+                elseif (-not ($inheritOnly -and $rule.IdentityReference.Value -eq 'S-1-3-0') -and ([int64]$rule.FileSystemRights -band 0x500D0156)) { return $false }
+            }
+            if ($root) { return $true }
+            $entry = [IO.Path]::GetDirectoryName($entry)
+            $directory = $true
+        }
+    } catch { return $false }
+}
+
 function Get-RooIndustriesPowerShellStart {
     param([Parameter(Mandatory = $true)][string]$Script, [string[]]$Arguments = @())
     if (-not (Split-Path -Path $Script -IsAbsolute)) { throw 'PowerShell helpers run by full path.' }
+    if (-not (Test-RooIndustriesProtectedScript $Script)) { throw ("The app's PowerShell helper " + $Script + ' is not in an administrator-only folder, so it was not run. Install the app again.') }
     $all = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + @($Arguments)
     $temp = Get-RooIndustriesHelperTemp
     return @{
