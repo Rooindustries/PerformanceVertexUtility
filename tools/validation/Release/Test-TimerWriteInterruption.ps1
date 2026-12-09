@@ -6,7 +6,7 @@ $ProgressPreference='SilentlyContinue'
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Run the check as an administrator.'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $taskName='RooIndustries.Timer.'+(-join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($sid))|ForEach-Object {$_.ToString('X2')})).Substring(0,16)
-function Test-Task{$service=New-Object -ComObject Schedule.Service;$service.Connect();try{$service.GetFolder('\').GetTask($taskName)|Out-Null;$true}catch{$false}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}}
+function Test-Task{$service=New-Object -ComObject Schedule.Service;$service.Connect();try{$service.GetFolder('\').GetTask($taskName)|Out-Null;$true}catch{if($_.Exception.HResult -eq -2147024894 -or $_.Exception.InnerException.HResult -eq -2147024894){$false}else{throw}}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}}
 $receipts=@($script:RooIndustriesLegacyIdentity.dataFolder,'RooIndustriesOptimizationSuite'|ForEach-Object {Join-Path (Get-RooIndustriesLocalAppData) ($_+'\operations\windows-timer\startup.json')})
 if((Test-Task) -or @($receipts|Where-Object {Test-Path -LiteralPath $_}).Count){throw 'This user''s sign-in timer task or its receipt already exists; the check does not touch it.'}
 $id=[Guid]::NewGuid().ToString('N')
@@ -98,6 +98,7 @@ try{
                 $detail='want '+$want+' | cut '+($run.cut|ConvertTo-Json -Compress)+' | '+$run.output+' | '+(@($recovery|ForEach-Object {$_.output}) -join ' | ')+' | '+($state|ConvertTo-Json -Compress)
                 if($want -eq 'on'){
                     $right=-not $state.error -and $state.on -and -not $state.lost -and $state.phase -eq 'created' -and $state.task -and $state.enabled -and (-not (Test-Path -LiteralPath $shipped) -or ($state.arguments.Contains('Start-RooIndustriesTimer.ps1') -and -not $state.script))
+                    if($scenario.grow){$helper=@(([IO.File]::ReadAllText((Join-Path $state.root 'startup.json'))|ConvertFrom-Json).verify|Where-Object {$_.location -eq $hostExe});$right=$right -and $helper.Count -eq 1 -and $helper[0].hash -eq (Get-FileHash -LiteralPath $hostExe -Algorithm SHA256).Hash}
                     $off=Invoke-Host @('off');$after=Get-State
                     $right=$right -and $off.exit -eq 0 -and -not $after.task -and -not $after.phase
                     $detail+=' | off: '+$off.output+' '+($after|ConvertTo-Json -Compress)
@@ -108,7 +109,7 @@ try{
                 $null=Get-State
                 $again=Invoke-Host @('refresh')
                 $last=Get-State
-                $right=$right -and $aged.exit -eq 0 -and $again.exit -eq 0 -and -not $last.error -and -not $last.on -and -not $last.task -and -not $last.phase
+                $right=$right -and -not @($recovery|Where-Object {$_.exit -ne 0}).Count -and $aged.exit -eq 0 -and $again.exit -eq 0 -and -not $last.error -and -not $last.on -and -not $last.task -and -not $last.phase -and $last.pending -eq 0
                 $detail+=' | '+$aged.output+' | '+$again.output+' '+($last|ConvertTo-Json -Compress)
                 Add-Row $name $point $run.killed $right $detail
             }catch{
@@ -126,7 +127,8 @@ try{
 }finally{
     try{Reset-Timer}catch{Add-Row 'cleanup' 0 $false $false ('The check could not reset its timer: '+$_.Exception.Message)}
     try{if(Test-Path -LiteralPath $base){Remove-Item -LiteralPath $base -Recurse -Force}}catch{Add-Row 'cleanup' 0 $false $false ('The check could not remove its fixture folder: '+$_.Exception.Message)}
-    $left=@($(if(Test-Path -LiteralPath $base){'fixture folder'}),$(if(Test-Task){'timer task'}))|Where-Object {$_}
+    $taskLeft=$false;try{$taskLeft=Test-Task}catch{Add-Row 'cleanup' 0 $false $false ('The check could not ask Task Scheduler for its timer task: '+$_.Exception.Message)}
+    $left=@($(if(Test-Path -LiteralPath $base){'fixture folder'}),$(if($taskLeft){'timer task'}))|Where-Object {$_}
     if($left.Count){Add-Row 'cleanup' 0 $false $false ('Left behind: '+($left -join ', '))}
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 }

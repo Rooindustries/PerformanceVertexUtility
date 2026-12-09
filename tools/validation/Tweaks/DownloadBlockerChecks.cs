@@ -55,6 +55,19 @@ static class DownloadBlockerChecks
             ControlExecution.Apply(ControlPlanning.Plan(null, [off], off.Id, store.Read, out _), store, _ => { });
             var later = store.Read(address);
             check(unfinished.LostLease && !File.Exists(path + ".blocker.json") && !later.Value.GetBoolean() && !later.LostLease, "Choosing off after an interrupted creation ends it instead of leaving its receipt behind");
+            Directory.CreateDirectory(path); var made = store.Read(policy);
+            OperationFiles.Write(path + ".blocker.json", new DownloadBlockerReceipt(OperationOwner.Current(), path, "creating", true, null, null, 0));
+            var (cancelled, refusal) = (false, "");
+            try
+            {
+                var pending = store.Read(address);
+                var cancel = new TweakProfile("download-blocker-off", "", [], [], [new ControlClaim("download-blocker", "off", pending, ControlValues.From(false))]);
+                ControlExecution.Apply(ControlPlanning.Plan(null, [cancel], cancel.Id, store.Read, out _), store, _ => { });
+                cancelled = pending.LostLease && !File.Exists(path + ".blocker.json") && !store.Read(address).LostLease;
+            }
+            catch (InvalidDataException error) { refusal = ": " + error.Message; }
+            check(cancelled && Directory.Exists(path) && store.Read(policy).Same(made), "Choosing off after an interruption that already made the folder ends the change and leaves the folder and its permissions as they were" + refusal);
+            File.Delete(path + ".blocker.json"); Directory.Delete(path);
         }
         finally
         {

@@ -44,11 +44,13 @@ static class Interrupter
         var context = (IntPtr)(((long)buffer + 15) & ~15L);
         var (armed, marked, killed, hits) = (false, false, false, 0);
         int? exit = null;
+        var deadline = Environment.TickCount64 + 120000;
         try
         {
             while (exit is null)
             {
-                if (!WaitForDebugEvent(debugEvent, 120000)) { TerminateProcess(child.Process, 1); throw new TimeoutException("The run did not finish within 120 seconds."); }
+                var remaining = deadline - Environment.TickCount64;
+                if (remaining <= 0 || !WaitForDebugEvent(debugEvent, (int)remaining)) { TerminateProcess(child.Process, 1); throw new TimeoutException("The run did not finish within 120 seconds."); }
                 int code = Marshal.ReadInt32(debugEvent), thread = Marshal.ReadInt32(debugEvent, 8), status = 0x00010002;
                 switch (code)
                 {

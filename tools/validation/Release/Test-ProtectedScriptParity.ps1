@@ -30,7 +30,7 @@ function Invoke-Host([string]$Folder,[string[]]$Arguments){
     [pscustomobject]@{exit=$LASTEXITCODE;output=@($output)}
 }
 function Get-ProbeXml{$service=New-Object -ComObject Schedule.Service;$service.Connect();try{$service.GetFolder('\').GetTask($taskName).Xml}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}}
-function Test-Probe{$service=New-Object -ComObject Schedule.Service;$service.Connect();try{$service.GetFolder('\').GetTask($taskName)|Out-Null;$true}catch{$false}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}}
+function Test-Probe{$service=New-Object -ComObject Schedule.Service;$service.Connect();try{$service.GetFolder('\').GetTask($taskName)|Out-Null;$true}catch{if($_.Exception.HResult -eq -2147024894 -or $_.Exception.InnerException.HResult -eq -2147024894){$false}else{throw}}finally{[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($service)}}
 function Invoke-Preview([string]$Scripts,[string]$AppId,[string]$Name){
     $out=Join-Path $OutDir ($Name+'.json')
     $null=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Scripts 'New-BulkUninstallPlan.ps1') -AppId $AppId -OutputPath $out 2>&1
@@ -152,8 +152,10 @@ catch (Exception error) when ((error is TargetInvocationException { InnerExcepti
     try{if(Test-Probe){$null=Invoke-Host $install @('off',$control)}}catch{Check $false 'The check removed its timer task' $_.Exception.Message}
     foreach($link in $links){try{if(Test-Path -LiteralPath $link){[IO.Directory]::Delete($link)}}catch{Check $false 'The check removed its junction' $_.Exception.Message}}
     try{if(Test-Path -LiteralPath $tempScript){Remove-Item -LiteralPath $tempScript -Force}}catch{Check $false 'The check removed its temp script' $_.Exception.Message}
-    foreach($folder in $base,(Split-Path $control)){try{if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}catch{Check $false ('The check removed '+$folder) $_.Exception.Message}}
-    $left=@($(if(Test-Path -LiteralPath $base){'fixture folder'}),$(if(Test-Path -LiteralPath (Split-Path $control)){'timer folder'}),$(if(Test-Probe){'timer task'}))|Where-Object {$_}
+    $taskLeft=$true;try{$taskLeft=Test-Probe}catch{Check $false 'The check asked Task Scheduler for its timer task' $_.Exception.Message}
+    if($taskLeft){Check $false 'The check kept its receipt and fixture install because its timer task may remain' ((Split-Path $control)+' | '+$base)}
+    else{foreach($folder in $base,(Split-Path $control)){try{if(Test-Path -LiteralPath $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}catch{Check $false ('The check removed '+$folder) $_.Exception.Message}}}
+    $left=@($(if(Test-Path -LiteralPath $base){'fixture folder'}),$(if(Test-Path -LiteralPath (Split-Path $control)){'timer folder'}),$(if($taskLeft){'timer task'}))|Where-Object {$_}
     Check (-not $left.Count) 'The check removed its folders and timer task' ($left -join ', ')
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 }

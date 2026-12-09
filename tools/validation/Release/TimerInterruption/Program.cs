@@ -60,7 +60,7 @@ object State()
         catch (Exception failure) { phase = "unreadable: " + failure.Message; }
     object? task = null;
     try { task = Com(Com(Scheduler(), "GetFolder", BindingFlags.InvokeMethod, @"\"), "GetTask", BindingFlags.InvokeMethod, name); }
-    catch (Exception failure) when (failure is FileNotFoundException or COMException) { }
+    catch (Exception failure) when (failure is FileNotFoundException || failure is COMException { HResult: unchecked((int)0x80070002) }) { }
     var arguments = task is null ? "" : (string)Com(Com(Com(Com(task, "Definition"), "Actions"), "Item", BindingFlags.GetProperty, 1), "Arguments");
     return new { error, on, lost, phase, receipt, pending = OperationFiles.Temporaries(receiptPath).Count(), root, name, task = task is not null, enabled = task is not null && (bool)Com(task, "Enabled"), arguments, script = File.Exists(scriptPath) };
 }

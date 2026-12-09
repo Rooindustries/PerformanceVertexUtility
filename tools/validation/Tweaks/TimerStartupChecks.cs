@@ -81,6 +81,7 @@ static class TimerStartupChecks
             finally { Marshal.FinalReleaseComObject(tasks); }
             return named;
         }
+        var shippedBytes = File.ReadAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()));
         try
         {
             ControlExecution.Apply(plan, store, _ => { });
@@ -142,11 +143,8 @@ static class TimerStartupChecks
                 for (var index = 0; index < receipt.Verify!.Length; index++)
                 {
                     var file = Path.GetFileName(receipt.Verify[index].Location);
-                    var probeFile = Path.Combine(control, "verify-" + index + ".fixture");
-                    File.WriteAllText(probeFile, "reviewed bytes");
-                    var verify = receipt.Verify.ToArray(); verify[index] = new(probeFile, OperationFiles.HashFile(probeFile));
+                    var verify = receipt.Verify.ToArray(); verify[index] = verify[index] with { Hash = OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes("changed after registration")) };
                     OperationFiles.Write(receiptPath, receipt with { Verify = verify });
-                    File.WriteAllText(probeFile, "changed after registration");
                     Run(task);
                     var completed = Finished(task, 20);
                     var processes = Residents(control);
@@ -154,7 +152,6 @@ static class TimerStartupChecks
                     OperationFiles.Write(Path.Combine(evidence, file + "-hash.json"), new { completed, lastTaskResult = (int)task.LastTaskResult, scriptExit, residents = processes });
                     check(completed && scriptExit == "1" && processes.Length == 0 && !store.Read(timer).Value.GetBoolean(),
                         "The pre-launch " + file + " hash check refuses changed bytes without starting a host");
-                    File.Delete(probeFile);
                 }
                 var otherFile = Path.Combine(control, "verify-other.fixture");
                 File.WriteAllText(otherFile, "reviewed bytes");
@@ -179,12 +176,26 @@ static class TimerStartupChecks
             }
             finally { OperationFiles.Write(receiptPath, receipt); }
             OperationFiles.Write(receiptPath, receipt with { Phase = "creating", DefinitionHash = "" });
+            dynamic untriggered = task.Definition; untriggered.Triggers.Item(1).Enabled = false;
+            Marshal.FinalReleaseComObject(scheduler.GetFolder(@"\").RegisterTaskDefinition(TaskName, untriggered, 6, OperationOwner.Current().UserSid, null, 3, null));
             var interrupted = store.Read(startup);
             check(!interrupted.Value.GetBoolean() && interrupted.LostLease, "A registration interrupted after Task Scheduler committed reads as unfinished, not as on");
             store.Write(interrupted, ControlValues.From(true));
             var retried = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
-            check(store.Read(startup).Value.GetBoolean() && Named() == 1 && retried is { Phase: "created", DefinitionHash.Length: 64 },
-                "Turning the setting on again after that interruption leaves one owned task with a complete receipt");
+            object recreated = scheduler.GetFolder(@"\").GetTask(TaskName);
+            bool signInTrigger;
+            try { signInTrigger = (bool)((dynamic)recreated).Definition.Triggers.Item(1).Enabled; }
+            finally { Marshal.FinalReleaseComObject(recreated); }
+            check(store.Read(startup).Value.GetBoolean() && Named() == 1 && signInTrigger && retried is { Phase: "created", DefinitionHash.Length: 64 },
+                "Turning the setting on again after that interruption puts back the planned task with its sign-in trigger and leaves one owned task with a complete receipt");
+            OperationFiles.Write(receiptPath, retried with { Phase = "creating", DefinitionHash = "" });
+            var stale = store.Read(startup);
+            store.Write(stale, ControlValues.From(false));
+            var refused = false;
+            try { store.Write(stale, ControlValues.From(true)); }
+            catch (InvalidDataException) { refused = true; }
+            check(stale.LostLease && refused && Named() == 0 && !File.Exists(receiptPath),
+                "A write reviewed while registration was unfinished is refused after off ended it, so the task stays removed");
             Marshal.FinalReleaseComObject(registered); registered = null;
             EarlierRegistrations(control, receipt, shipped, store, startup, (object)scheduler, check);
             ControlExecution.Rollback(plan, 1, store);
@@ -212,6 +223,7 @@ static class TimerStartupChecks
         finally
         {
             StopProbe();
+            File.WriteAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()), shippedBytes);
             var runtime = store.Read(timer); if (runtime.Value.GetBoolean() || runtime.LostLease) store.Write(runtime, ControlValues.From(false));
             if (registered is not null)
             {
