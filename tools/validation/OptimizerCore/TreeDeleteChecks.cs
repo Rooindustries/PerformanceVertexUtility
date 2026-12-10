@@ -72,10 +72,11 @@ static class TreeDeleteChecks
             var writing = Tree(root, "writing");
             var writingListed = FileLease.Entries(writing);
             List<string>? writingLeft = null;
+            var writingError = "";
             using (new FileStream(Path.Combine(writing, "c.txt"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
-                try { writingLeft = FileLease.DeleteMatching(writing, writingListed); } catch (System.ComponentModel.Win32Exception) { }
+                try { writingLeft = FileLease.DeleteMatching(writing, writingListed); } catch (System.ComponentModel.Win32Exception error) { writingError = ": " + error.Message; }
             check(writingLeft is { Count: 2 } && writingLeft.Contains("") && writingLeft.Contains("c.txt") && File.Exists(Path.Combine(writing, "c.txt")) && !Directory.Exists(Path.Combine(writing, "a")) && !Directory.Exists(Path.Combine(writing, "b")),
-                "A file another program holds open for writing is named as kept while the rest of the tree is removed");
+                "A file another program holds open for writing is named as kept while the rest of the tree is removed" + writingError);
 
             var refusing = Tree(root, "refusing");
             var refusingListed = FileLease.Entries(refusing);
@@ -91,8 +92,9 @@ static class TreeDeleteChecks
             folderSecurity.AddAccessRule(noChildDelete);
             refusingFolder.SetAccessControl(folderSecurity);
             List<string>? refusingLeft = null;
+            var refusingError = "";
             try { refusingLeft = FileLease.DeleteMatching(refusing, refusingListed); }
-            catch (System.ComponentModel.Win32Exception) { }
+            catch (System.ComponentModel.Win32Exception error) { refusingError = ": " + error.Message; }
             finally
             {
                 fileSecurity.RemoveAccessRuleSpecific(noDelete);
@@ -101,7 +103,7 @@ static class TreeDeleteChecks
                 refusingFolder.SetAccessControl(folderSecurity);
             }
             check(refusingLeft is { Count: 2 } && refusingLeft.Contains("") && refusingLeft.Contains("c.txt") && File.Exists(refusingFile.FullName) && !Directory.Exists(Path.Combine(refusing, "a")) && !Directory.Exists(Path.Combine(refusing, "b")),
-                "A file the deleter is refused access to is named as kept while the rest of the tree is removed");
+                "A file the deleter is refused access to is named as kept while the rest of the tree is removed" + refusingError);
 
             var unreadable = Tree(root, "unreadable");
             AliasOwnershipChecks.Junction(Path.Combine(unreadable, "a", "link"), canary);
