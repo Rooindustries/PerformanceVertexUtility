@@ -960,6 +960,11 @@ static class RelevantOwnerChecks
                 System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
             new DirectoryInfo(app).SetAccessControl(security);
             File.WriteAllText(file, "modify only");
+            var own = new System.Security.AccessControl.FileSecurity();
+            own.SetAccessRuleProtection(true, false);
+            own.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null),
+                System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+            new FileInfo(file).SetAccessControl(own);
             File.SetAttributes(file, attributes);
             var acl = Acl(file);
             var review = Path.Combine(root, "review.json");
@@ -973,7 +978,7 @@ static class RelevantOwnerChecks
             var left = Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
                 .Where(path => Path.GetFileName(path).StartsWith(".roo-industries-restore-", StringComparison.Ordinal) || path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileName).ToArray();
             check(applied.Status == "applied" && gone && restored.Status == "restored" && back && left.Length == 0,
-                "A reviewed cleanup of a read-only hidden file in a folder whose inherited permissions give administrators only Modify finishes, and Undo puts it back with its attributes and permissions, leaving no restore file or operation lock behind: applied " +
+                "A reviewed cleanup of a read-only hidden file with its own permissions in a folder whose inherited permissions give administrators only Modify finishes, and Undo puts it back with its attributes and permissions, leaving no restore file or operation lock behind: applied " +
                 applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", attributes after undo " + found + ", left " + string.Join(", ", left) +
                 ", reason " + string.Join("; ", applied.Entries.Select(entry => entry.Error).Where(error => error is not null)) + ", undo reason " + string.Join(" | ", restored.Entries.Select(entry => entry.Error).OfType<string>()));
         }
