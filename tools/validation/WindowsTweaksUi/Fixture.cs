@@ -103,6 +103,7 @@ namespace RooIndustries.OptimizationSuite.Services
             using (DataGeneration.BeginChange()) { var result = Engine.Apply(review.Path, review.Hash, accepted); AfterApply?.Invoke(); return Task.FromResult(result); }
         }
         public Task<JsonElement> RecoverWindowsTweaksAsync(string hash) => throw new InvalidOperationException("Unexpected recovery call");
+        public Task<bool> WindowsTweaksScriptedAsync(WindowsTweakReview review) => Task.FromResult(review.Plan.Scripted);
         public Task<WindowsTweakReview> PreviewOwnershipAsync(string path)
         {
             OwnershipPreviews++;

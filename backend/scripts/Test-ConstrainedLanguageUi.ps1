@@ -307,9 +307,7 @@ function Test-HelperReview{
     if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
     if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
 }
-function Select-LastAccess{
-    $setting='windows.d0b3259eb0b79e83'
-    $names=@('Update timestamps','Do not update timestamps')
+function Select-Setting([string]$Setting='windows.d0b3259eb0b79e83',[string]$Find='NTFS last-access',[string[]]$Names=@('Update timestamps','Do not update timestamps')){
     Open-App 'windows'
     $script:step=0
     Wait-Until {
@@ -318,16 +316,16 @@ function Select-LastAccess{
             $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
             $refresh=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksRefresh'))
             if(-not $search -or -not $refresh -or -not $refresh.Current.IsEnabled -or -not (Show-Advanced $window)){return $false}
-            $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('NTFS last-access')
+            $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Find)
             $script:step=1
         }
         if($script:step -eq 1){
-            $picker=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.value')))
-            $select=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.select')))
+            $picker=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($Setting+'.value')))
+            $select=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($Setting+'.select')))
             if(-not $picker -or -not $select -or -not $picker.Current.IsEnabled -or -not $select.Current.IsEnabled){return $false}
             $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             $item=@($picker.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|Where-Object {
-                ($_.Current.Name -cin $names -or @(Get-Names $_ $CT::Text|Where-Object {$_ -cin $names}).Count) -and
+                ($_.Current.Name -cin $Names -or @(Get-Names $_ $CT::Text|Where-Object {$_ -cin $Names}).Count) -and
                 -not $_.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
             })
             if(-not $item.Count){return $false}
@@ -342,7 +340,7 @@ function Select-LastAccess{
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
-$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE')
+$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -472,7 +470,7 @@ try {
             New-Item -ItemType Directory -Force -Path $freshData|Out-Null
             $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
             Set-LanguageMode 'FullLanguage'
-            Select-LastAccess
+            Select-Setting
             Switch-Constrained 'Windows tweaks' {
                 $preview=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
                 $preview -and $preview.Current.IsEnabled
@@ -714,7 +712,7 @@ try {
         $start=Get-Tree $operations
         try{
             Set-LanguageMode 'FullLanguage'
-            Select-LastAccess
+            Select-Setting
             $script:clicked=$false
             Wait-Until {
                 if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
@@ -746,6 +744,59 @@ try {
         } finally {
             try{Close-App}finally{
                 Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
+                Remove-Made $operations $start
+            }
+        }
+    }
+    Test-Arm 'A Windows setting that turns scripted after its review is refused at Apply and saves nothing' {
+        $fixture=Join-Path $work 'windows-fixture.json'
+        $scripted=Join-Path $work 'scripted-preview.json'
+        $start=Get-Tree $operations
+        try{
+            Invoke-Host 'tweak-fixture-create' @{fixturePath=$fixture}
+            $document=Get-Content -LiteralPath $fixture -Raw -Encoding UTF8|ConvertFrom-Json
+            $address=[ordered]@{kind='dns-over-https';target='1.1.1.1';property='configuration'}
+            $read=[ordered]@{address=$address;identity='dns-over-https:1.1.1.1:configuration';binding='dns-over-https:1.1.1.1';value=[ordered]@{template='https://cloudflare-dns.com/dns-query';allowFallback=$false;autoUpgrade=$false}}
+            $document.controls|Add-Member -NotePropertyName 'DNS-OVER-HTTPS|1.1.1.1|CONFIGURATION' -NotePropertyValue $read
+            [IO.File]::WriteAllText($fixture,($document|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
+            $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
+            Set-LanguageMode 'FullLanguage'
+            Select-Setting 'explorer.file-extensions' 'File extensions' @('Show','Hide')
+            $script:clicked=$false
+            Wait-Until {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $script:clicked -and $approval -and $approval.Current.IsEnabled
+            } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
+            Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='my-settings';selections=@(@{settingId='windows.2c463a1ebb8644e1';optionId='choice-696e67767182f287'});outputPath=$scripted}
+            Invoke-Host 'tweak-apply' @{fixturePath=$fixture;previewPath=$scripted;reviewHash=(Get-Sha $scripted)}
+            Switch-Constrained 'Windows tweaks' {
+                $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $approval -and $approval.Current.IsEnabled
+            }
+            $logs=Join-Path $data 'logs'
+            $files={@(Get-Tree $data|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
+            $before=& $files
+            $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+            $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            $script:clicked=$false
+            $script:status=''
+            $earlier=Get-Name 'WindowsTweaksStatus'
+            $waited=Wait-Result {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                $script:status=Get-Name 'WindowsTweaksStatus'
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+            } {'Clicked: '+$script:clicked+' || status: '+$script:status}
+            $detail=Get-Name 'WindowsTweaksDetail'
+            Close-App
+            $after=& $files
+            if($waited){Assert-Unchanged 'The data folder' $before $after $waited}
+            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            Assert-Unchanged 'The data folder' $before $after
+        } finally {
+            try{Close-App}finally{
+                Remove-Item Env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $languageFile,$fixture,$scripted -Force -ErrorAction SilentlyContinue
                 Remove-Made $operations $start
             }
         }

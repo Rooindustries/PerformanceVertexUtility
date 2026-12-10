@@ -9,7 +9,7 @@ using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.Services;
 
-public sealed record WindowsTweakReview(TweakPlan Plan, string Path, string Hash);
+public sealed record WindowsTweakReview(TweakPlan Plan, string Path, string Hash, TweakSelection[]? Requested = null);
 public sealed record WindowsRestorePointReview(RestorePointPreview Plan, string Path, string Hash, string JournalPath);
 
 public sealed partial class OptimizerService
@@ -90,8 +90,11 @@ public sealed partial class OptimizerService
         if (plan.ProfileId != profileId) throw new InvalidDataException("The review did not match your choices. Review them again.");
         var path = Path.Combine(await EnsureStorageAsync(), "windows-settings-" + Guid.NewGuid().ToString("N"), "preview.json");
         OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(reviewed.GetRawText()), replace: false);
-        return new(plan, path, Hash(path));
+        return new(plan, path, Hash(path), selections);
     }
+    public async Task<bool> WindowsTweaksScriptedAsync(WindowsTweakReview review)
+        => review.Plan.Scripted || review.Requested is { } requested
+            && (await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = review.Plan.ProfileId, ["selections"] = requested }, timeout: TweakPreviewTimeout).ConfigureAwait(false)).GetProperty("scripted").GetBoolean();
     public TimeSpan TweakPreviewTimeout { get; set; } = TimeSpan.FromMinutes(3);
     public TimeSpan TweakApplyTimeout { get; set; } = TimeSpan.FromMinutes(10);
     private static bool RecoverableByJournal(TweakPlan plan) => plan.Controls is null || plan.Controls.Changes.All(change => change.Before.Address.Kind is "service" or "scheduled-task");
