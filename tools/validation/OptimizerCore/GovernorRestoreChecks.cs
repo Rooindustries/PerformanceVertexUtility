@@ -87,6 +87,8 @@ static class GovernorRestoreChecks
             foreach (var recheck in new[] { false, true })
                 Checking(check, store, recheck);
             Siblings(check, store);
+            foreach (var missing in new[] { false, true })
+                Unreadable(check, store, missing);
 #endif
         }
         finally
@@ -417,6 +419,46 @@ static class GovernorRestoreChecks
         }
         finally
         {
+            ProcessSnapshot.Taken = null;
+            ProcessPolicyStore.ReusedPid = null;
+            Clean(store, probe, rule);
+        }
+    }
+
+    private static void Unreadable(Action<bool, string> check, ProcessPolicyStore store, bool missing)
+    {
+        var rule = Rule();
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = "Stopping the governor on a fresh worker, the app's record " + (missing ? "missing" : "held unreadable")
+            + ", the app closed and the snapshot listing its PID with another start time, a process the governor cannot open: the record expires, not a conflict";
+        FileStream? hold = null;
+        try
+        {
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            var instance = Host(store).Tick().Instances.Single(item => item.Process.ProcessId == probe.Id);
+            if (instance.Status != "active") throw new InvalidOperationException("the rule was not applied");
+            var entry = ProcessSnapshot.Take()[probe.Id];
+            probe.Kill();
+            probe.WaitForExit();
+            ProcessPolicyStore.ReusedPid = probe.Id;
+            ProcessSnapshot.Taken = found => found[entry.ProcessId] = entry with { CreationTimeFileTimeUtc = "1" };
+            if (missing) File.Delete(instance.JournalPath);
+            else hold = new FileStream(instance.JournalPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            var state = Host(store).Stop();
+            var left = state.Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
+            var expired = left.Length == 1 && left[0].Status == "expired" && state.Status == "stopped";
+            check(expired, name + (expired ? "" : " (got " + state.Status + ": " + string.Join(", ", left.Select(item => item.Status + " " + item.ErrorKind)) + ")"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            hold?.Dispose();
             ProcessSnapshot.Taken = null;
             ProcessPolicyStore.ReusedPid = null;
             Clean(store, probe, rule);
