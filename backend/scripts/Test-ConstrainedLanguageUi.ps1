@@ -110,24 +110,42 @@ function New-ActiveSession($Saved,$Worker){
     $folder
 }
 function Get-Contents([string[]]$Folders){
-    @(Get-ChildItem -LiteralPath $Folders -Recurse -File|Sort-Object FullName|ForEach-Object {$_.FullName+'='+(Get-Sha $_.FullName)})
+    @(Get-ChildItem -LiteralPath $Folders -Recurse -File -ErrorAction SilentlyContinue|Sort-Object FullName|ForEach-Object {$_.FullName+'='+(Get-Sha $_.FullName)})
 }
+function Get-Path([string]$Line){$Line.Substring(0,$Line.LastIndexOf('='))}
+function Get-Change($Before,$After){
+    $old=@{};foreach($line in @($Before|Where-Object {$_})){$old[(Get-Path $line)]=$line}
+    $new=@{};foreach($line in @($After|Where-Object {$_})){$new[(Get-Path $line)]=$line}
+    @($old.Keys|Where-Object {-not $new.ContainsKey($_)}|Sort-Object|ForEach-Object {'deleted '+$_})+
+    @($new.Keys|Where-Object {-not $old.ContainsKey($_)}|Sort-Object|ForEach-Object {'made '+$_})+
+    @($old.Keys|Where-Object {$new.ContainsKey($_) -and $new[$_] -cne $old[$_]}|Sort-Object|ForEach-Object {'changed '+$_})
+}
+function Assert-Unchanged([string]$What,$Before,$After,[string]$Waited){
+    $change=@(Get-Change $Before $After)
+    if($change.Count){throw ($What+' changed: '+($change -join ' | ')+$(if($Waited){' || '+$Waited}))}
+    if($Waited){throw $Waited}
+}
+function Remove-Made([string]$Folder,$Before){
+    $kept=@{};foreach($line in @($Before|Where-Object {$_})){$kept[(Get-Path $line)]=$true}
+    Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName}|Where-Object {-not $kept.ContainsKey($_)}|Sort-Object Length -Descending|ForEach-Object {Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction SilentlyContinue}
+}
+function Wait-Result{try{Wait-Until @args}catch{$_.Exception.Message}}
 function Test-SavedSettingsOff([switch]$WithSession){
     Close-App
+    $start=Get-Tree $operations
     $saved=New-SavedSettings
-    $folders=@($saved.Folder)
     $worker=$null
     try{
         if($WithSession){
             $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 900' -WindowStyle Hidden -PassThru
-            $folders+=New-ActiveSession $saved $worker
+            New-ActiveSession $saved $worker|Out-Null
         }
-        $before=Get-Contents $folders
+        $before=Get-Contents $operations
         Open-App 'profiles'
         $script:clicked=$false
         $script:status=''
         $script:detail=''
-        Wait-Until {
+        $waited=Wait-Result {
             if(-not $script:clicked){
                 $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
                 $off.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -138,15 +156,16 @@ function Test-SavedSettingsOff([switch]$WithSession){
             $script:status -clike 'Couldn''t turn off*' -or $script:status -clike 'Saved settings turned off*'
         } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || detail: '+$script:detail}
         Close-App
+        $after=Get-Contents $operations
+        if($waited){Assert-Unchanged 'The operations folder' $before $after $waited}
         $seen='Status: '+$script:status+' || detail: '+$script:detail
         if($script:status -cne 'Couldn''t turn off the saved settings.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen+(Get-AppLog 40))}
-        $after=Get-Contents $folders
-        if(Compare-Object $before $after -CaseSensitive){throw ('The saved settings or the session changed: '+($after -join ' | '))}
+        Assert-Unchanged 'The operations folder' $before $after
         if($worker -and $worker.HasExited){throw 'The planted session host ended.'}
     } finally {
         try{Close-App}finally{
             try{if($problem=Stop-RooIndustriesTestProcess $worker){throw $problem}}
-            finally{foreach($folder in $folders){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}}
+            finally{Remove-Made $operations $start}
         }
     }
 }
@@ -190,7 +209,7 @@ function Test-RuleClick([string]$Button){
         $script:step=0
         $script:status=''
         $script:detail=''
-        Wait-Until {
+        $waited=Wait-Result {
             if($script:step -eq 0 -and (Invoke-Element 'ProcessesTab')){$script:step=1}
             if($script:step -eq 1){
                 $rules=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules'))
@@ -204,10 +223,11 @@ function Test-RuleClick([string]$Button){
             $script:step -eq 3 -and $script:status -cin 'Couldn''t update the rule.','Rule updated.','Rule deleted.'
         } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
         Close-App
+        $after=Get-Contents @(Join-Path $policy 'rules')
+        if($waited){Assert-Unchanged 'The rules folder' $before $after $waited}
         $seen='Status: '+$script:status+' || detail: '+$script:detail
         if($script:status -cne 'Couldn''t update the rule.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
-        $after=Get-Contents @(Join-Path $policy 'rules')
-        if(Compare-Object $before $after -CaseSensitive){throw ('The rule changed: '+($after -join ' | '))}
+        Assert-Unchanged 'The rules folder' $before $after
     } finally {
         try{Close-App}finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
     }
@@ -251,6 +271,41 @@ function Show-Advanced($Window){
     $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
     $true
+}
+function Test-HelperReview{
+    Open-App 'windows'
+    $script:step=0
+    $script:status=''
+    $script:shown=@()
+    $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
+    Wait-Until {
+        $window=Get-Window
+        if($script:step -eq 0){
+            $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+            if(-not $search -or -not (Show-Advanced $window)){return $false}
+            $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('AI-generated themes in Edge')
+            $script:step=1
+        }
+        if($script:step -eq 1){
+            $row=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'windows.447cb476fb1e7015.select'))
+            if(-not $row){return $false}
+            $toggle=$row.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+            $script:step=2
+        }
+        if($script:step -eq 2){
+            $check=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
+            if(-not $check.Current.IsEnabled){return $false}
+            $check.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $script:step=3
+        }
+        $script:status=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksStatus')).Current.Name
+        $script:shown=Get-Texts
+        $script:step -eq 3 -and ($script:status -in @('1 change ready to review','Selected values already match') -or @($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count)
+    } {'Step: '+$script:step+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
+    $seen='Status: '+$script:status+' || shown: '+($script:shown -join ' | ')
+    if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
+    if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
 }
 function Select-LastAccess{
     $setting='windows.d0b3259eb0b79e83'
@@ -426,82 +481,66 @@ try {
             $script:clicked=$false
             $script:status=''
             $before=Get-Name 'WindowsTweaksStatus'
-            Wait-Until {
+            $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:clicked -and $script:status -cne $before -and ($script:status -clike '*attention' -or $script:status -clike '*review' -or $script:status -ceq 'Selected values already match' -or $script:status -ceq "Couldn't prepare these changes.")
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
+            if(Test-Path -LiteralPath (Join-Path $freshData 'operations')){throw ('The refused review made the operations folder'+$(if($waited){' || '+$waited}))}
+            if($waited){throw $waited}
             $detail=[string](Get-Name 'WindowsTweaksDetail')
             if($script:status -cne 'Save choices; Windows review needs attention' -or -not $detail.Contains($sentence)){throw ('The review was not refused. Status: '+$script:status+' || detail: '+$detail)}
-            if(Test-Path -LiteralPath (Join-Path $freshData 'operations')){throw 'The refused review made the operations folder'}
-            Open-App 'windows'
-            $script:step=0
-            $script:status=''
-            $script:shown=@()
-            $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
-            Wait-Until {
-                $window=Get-Window
-                if($script:step -eq 0){
-                    $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
-                    $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('AI-generated themes in Edge')
-                    $script:step=1
-                }
-                if($script:step -eq 1){
-                    $row=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'windows.447cb476fb1e7015.select'))
-                    if(-not $row){return $false}
-                    $toggle=$row.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                    if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                    $script:step=2
-                }
-                if($script:step -eq 2){
-                    $check=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
-                    if(-not $check.Current.IsEnabled){return $false}
-                    $check.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                    $script:step=3
-                }
-                $script:status=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksStatus')).Current.Name
-                $script:shown=Get-Texts
-                $script:step -eq 3 -and ($script:status -in @('1 change ready to review','Selected values already match') -or @($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count)
-            } {'Step: '+$script:step+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
-            $seen='Status: '+$script:status+' || shown: '+($script:shown -join ' | ')
-            if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
-            if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
+            Test-HelperReview
         } finally {
             try{Close-App}finally{
                 $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
                 Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $freshData -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
     }
     Test-Arm 'The Windows settings review folder has the owner and access rules of a folder the app makes itself' {
-        $sections=[Security.AccessControl.AccessControlSections]'Owner, Access'
-        $made=[IO.Directory]::CreateDirectory((Join-Path $freshData ('operations\windows-settings-'+[guid]::NewGuid().ToString('N'))))
-        try{$expected=(Get-Acl -LiteralPath $made.FullName).GetSecurityDescriptorSddlForm($sections)}finally{$made.Delete()}
-        $reviews=@(Get-ChildItem -LiteralPath (Join-Path $freshData 'operations') -Directory -Filter 'windows-settings-*')
-        if(-not $reviews.Count){throw 'The review left no folder to compare'}
-        foreach($review in $reviews){
-            $actual=(Get-Acl -LiteralPath $review.FullName).GetSecurityDescriptorSddlForm($sections)
-            if($actual -cne $expected){throw ('Review folder: '+$actual+' || app folder: '+$expected)}
+        $root=Join-Path $work 'review-data'
+        New-Item -ItemType Directory -Force -Path $root|Out-Null
+        $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$root
+        try{
+            Test-HelperReview
+            Close-App
+            $sections=[Security.AccessControl.AccessControlSections]'Owner, Access'
+            $made=[IO.Directory]::CreateDirectory((Join-Path $root ('operations\windows-settings-'+[guid]::NewGuid().ToString('N'))))
+            try{$expected=(Get-Acl -LiteralPath $made.FullName).GetSecurityDescriptorSddlForm($sections)}finally{$made.Delete()}
+            $reviews=@(Get-ChildItem -LiteralPath (Join-Path $root 'operations') -Directory -Filter 'windows-settings-*')
+            if(-not $reviews.Count){throw 'The review left no folder to compare'}
+            foreach($review in $reviews){
+                $actual=(Get-Acl -LiteralPath $review.FullName).GetSecurityDescriptorSddlForm($sections)
+                if($actual -cne $expected){throw ('Review folder: '+$actual+' || app folder: '+$expected)}
+            }
+        } finally {
+            try{Close-App}finally{
+                $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
+                Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
     Test-Arm 'The last saved settings stay on and say why when turning them off is refused' {Test-SavedSettingsOff}
     Test-Arm 'Saved settings with a running session stay on, the session keeps running, and the refusal is shown' {Test-SavedSettingsOff -WithSession}
     Test-Arm 'Keeping saved settings at sign-in is refused before the saved settings lock is made' {
         Close-App
+        $start=Get-Tree $operations
         $saved=New-SavedSettings
         $lock=Join-Path $operations 'launch-profiles.lock'
         try{
-            if(Test-Path -LiteralPath $lock){throw 'An earlier row left the saved settings lock'}
             $like='*sign-in start for saved launch settings couldn''t be updated*'
             $seen=(Get-LogLines $like).Count
             Open-App 'profiles'
             $script:lines=@()
-            Wait-Until {$script:lines=Get-LogLines $like;$script:lines.Count -gt $seen} {'Log lines: '+($script:lines -join ' | ')}
+            $waited=Wait-Result {$script:lines=Get-LogLines $like;$script:lines.Count -gt $seen} {'Log lines: '+($script:lines -join ' | ')}
             Close-App
+            if(Test-Path -LiteralPath $lock){throw ('The saved settings lock was made'+$(if($waited){' || '+$waited}))}
+            if($waited){throw $waited}
             if($script:lines[-1] -cnotlike ('*'+$sentence)){throw ('The refusal was not logged: '+$script:lines[-1])}
-            if(Test-Path -LiteralPath $lock){throw 'The saved settings lock was made'}
         } finally {
-            try{Close-App}finally{Remove-Item -LiteralPath $saved.Folder -Recurse -Force -ErrorAction SilentlyContinue}
+            try{Close-App}finally{Remove-Made $operations $start}
         }
     }
     Test-Arm 'Turning a saved process rule on is refused before the rule file changes' {Test-RuleClick 'ProcessToggleRule'}
@@ -528,13 +567,15 @@ try {
             $ready={$save=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSaveRule'));$save -and $save.Current.IsEnabled}
             Wait-Until $ready {'Status: '+(Get-Name 'ProcessStatus')}
             Switch-Constrained 'Games' $ready
+            $before=Get-Contents @($policy)
             Wait-Until {Invoke-Element 'ProcessSaveRule'} {'Status: '+(Get-Name 'ProcessStatus')}
-            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Saved rules*' -or $script:status -clike 'Rule saved*'} {'Status: '+$script:status}
+            $waited=Wait-Result {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Saved rules*' -or $script:status -clike 'Rule saved*'} {'Status: '+$script:status}
             $detail=Get-Name 'ProcessDetail'
             Close-App
+            $after=Get-Contents @($policy)
+            if($waited){Assert-Unchanged 'The rules folder' $before $after $waited}
             if($script:status -cne 'Saved rules need attention.' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
-            $made=@(Get-ChildItem -LiteralPath $policy -Recurse -File -ErrorAction SilentlyContinue)
-            if($made.Count){throw ('A rule file was made: '+($made.FullName -join ' | '))}
+            Assert-Unchanged 'The rules folder' $before $after
         } finally {
             try{Close-App}finally{
                 try{if($problem=Stop-RooIndustriesTestProcess $process){throw $problem}}
@@ -543,6 +584,7 @@ try {
         }
     }
     Test-Arm 'Restoring a saved app cleanup is refused before its journal changes' {
+        $start=Get-Tree $operations
         $folder=Join-Path $operations ('cleanup-batch-'+[guid]::NewGuid().ToString('N'))
         $removal=Join-Path $operations ('removal-'+[guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path $folder,$removal|Out-Null
@@ -584,57 +626,71 @@ try {
             $script:clicked=$false
             $script:status=''
             $script:shown=@()
-            Wait-Until {
+            $waited=Wait-Result {
                 if(-not $script:clicked -and (Invoke-Element 'RemovedFilesRestore')){$script:clicked=$true}
                 $script:status=Get-Name 'RemovedFilesStatus'
                 $script:shown=Get-Texts
                 $script:clicked -and $script:status -clike 'Couldn''t restore*'
             } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
             Close-App
-            if($script:status -cne 'Couldn''t restore this cleanup.' -or -not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown. Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
             $after=Get-Contents @($folder,$removal)
-            if(Compare-Object $before $after -CaseSensitive){throw ('The cleanup journal changed: '+($after -join ' | '))}
+            if($waited){Assert-Unchanged 'The cleanup journal' $before $after $waited}
+            if($script:status -cne 'Couldn''t restore this cleanup.' -or -not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown. Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
+            Assert-Unchanged 'The cleanup journal' $before $after
         } finally {
-            try{Close-App}finally{Remove-Item -LiteralPath $folder,$removal,$languageFile -Recurse -Force -ErrorAction SilentlyContinue}
+            try{Close-App}finally{
+                Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
+                Remove-Made $operations $start
+            }
         }
     }
     Test-Arm 'Creating a restore point is refused before a restore point folder is made' {
-        Open-App 'windows'
-        $script:step=0
-        $script:status=''
-        $script:detail=''
-        Wait-Until {
-            $window=Get-Window
-            if($script:step -eq 0 -and (Show-Advanced $window)){
-                $tools=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksProfileTools'))
-                if($tools){$tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand();$script:step=1}
-            }
-            if($script:step -eq 1 -and (Invoke-Element 'WindowsRestorePoints')){$script:step=2}
-            if($script:step -eq 2){
-                $create=$window.FindFirst($TS::Descendants,(Has $A::NameProperty ('Create restore point'+[char]0x2026)))
-                if(-not $create){return $false}
-                $create.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                $script:step=3
-            }
-            if($script:step -eq 3 -and (Invoke-Element 'PrimaryButton')){$script:step=4}
-            $script:status=Get-Name 'WindowsTweaksStatus'
-            $script:detail=Get-Name 'WindowsTweaksDetail'
-            $script:step -eq 4 -and $script:status -cnotlike 'Creating*' -and $script:status -clike '*restore point*'
-        } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
-        Close-App
-        $seen='Status: '+$script:status+' || detail: '+$script:detail
-        if($script:status -cne 'Couldn''t confirm the restore point.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
-        $made=@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'restore-point-*' -ErrorAction SilentlyContinue)
-        if($made.Count){throw ('A restore point folder was made: '+($made.Name -join ' | '))}
+        $start=Get-Tree $operations
+        $points={@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'restore-point-*' -ErrorAction SilentlyContinue|Sort-Object FullName|ForEach-Object {$_.FullName+'='})}
+        $before=& $points
+        try{
+            Open-App 'windows'
+            $script:step=0
+            $script:status=''
+            $script:detail=''
+            $waited=Wait-Result {
+                $window=Get-Window
+                if($script:step -eq 0 -and (Show-Advanced $window)){
+                    $tools=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksProfileTools'))
+                    if($tools){$tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand();$script:step=1}
+                }
+                if($script:step -eq 1 -and (Invoke-Element 'WindowsRestorePoints')){$script:step=2}
+                if($script:step -eq 2){
+                    $create=$window.FindFirst($TS::Descendants,(Has $A::NameProperty ('Create restore point'+[char]0x2026)))
+                    if(-not $create){return $false}
+                    $create.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $script:step=3
+                }
+                if($script:step -eq 3 -and (Invoke-Element 'PrimaryButton')){$script:step=4}
+                $script:status=Get-Name 'WindowsTweaksStatus'
+                $script:detail=Get-Name 'WindowsTweaksDetail'
+                $script:step -eq 4 -and $script:status -cnotlike 'Creating*' -and $script:status -clike '*restore point*'
+            } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
+            Close-App
+            $after=& $points
+            if($waited){Assert-Unchanged 'The restore point folders' $before $after $waited}
+            $seen='Status: '+$script:status+' || detail: '+$script:detail
+            if($script:status -cne 'Couldn''t confirm the restore point.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
+            Assert-Unchanged 'The restore point folders' $before $after
+        } finally {
+            try{Close-App}finally{Remove-Made $operations $start}
+        }
     }
     Test-Arm 'The first BIOS setup is refused before anything is downloaded or saved' {
         $packages=Join-Path $data 'firmware\packages'
+        $firmware=Join-Path $data 'firmware'
+        $start=Get-Tree $firmware
         Open-App 'tools'
         $script:step=0
         $script:seen=0
         $script:message=''
         try{
-            Wait-Until {
+            $waited=Wait-Result {
                 if($script:step -eq 0 -and (Invoke-Element 'OpenFirmware')){$script:step=1}
                 $script:message=Get-Name 'FirmwareMessage'
                 if($script:step -eq 1 -and $script:message -ceq $sentence){
@@ -644,14 +700,18 @@ try {
                 $loadable=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'LoadFirmwareSettings'))
                 $script:step -eq 2 -and ((Test-Path -LiteralPath $packages) -or ($loadable -and $loadable.Current.IsEnabled -and (Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count -gt $script:seen))
             } {'Step: '+$script:step+' || message: '+$script:message}
-            if(Test-Path -LiteralPath $packages){throw ('The setup saved files: '+(@(Get-ChildItem -LiteralPath $packages -Recurse -Force).FullName -join ' | '))}
+            if(Test-Path -LiteralPath $packages){throw ('The setup saved files: '+(@(Get-ChildItem -LiteralPath $packages -Recurse -Force).FullName -join ' | ')+$(if($waited){' || '+$waited}))}
+            if($waited){throw $waited}
             if((Get-Name 'FirmwareMessage') -cne $sentence){throw ('BIOS message: '+(Get-Name 'FirmwareMessage'))}
         } finally {
-            try{if($script:app -and -not $script:app.HasExited){Invoke-Element 'CancelFirmwareSetup'|Out-Null}}finally{Close-App}
+            try{if($script:app -and -not $script:app.HasExited){Invoke-Element 'CancelFirmwareSetup'|Out-Null}}finally{
+                try{Close-App}finally{Remove-Made $firmware $start}
+            }
         }
     }
     Test-Arm 'A Windows setting reviewed before PowerShell is locked down is refused at Apply and saves nothing' {
         $choices=Join-Path $data 'settings\windows-choices.json'
+        $start=Get-Tree $operations
         Set-LanguageMode 'FullLanguage'
         try{
             Select-LastAccess
@@ -665,25 +725,29 @@ try {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
             }
-            $saved=if(Test-Path -LiteralPath $choices){Get-Sha $choices}
-            $before=Get-Tree $operations
+            $files={@(Get-Tree $operations)+@($choices+'='+$(if(Test-Path -LiteralPath $choices){Get-Sha $choices}))}
+            $before=& $files
             $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
             $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
             $script:clicked=$false
             $script:status=''
             $earlier=Get-Name 'WindowsTweaksStatus'
-            Wait-Until {
+            $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
+            $after=& $files
+            if($waited){Assert-Unchanged 'The saved Windows choices or the operations folder' $before $after $waited}
             if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
-            if($(if(Test-Path -LiteralPath $choices){Get-Sha $choices}) -cne $saved){throw 'The saved Windows choices changed'}
-            if(Compare-Object $before (Get-Tree $operations) -CaseSensitive){throw ('The operations folder changed: '+((Get-Tree $operations) -join ' | '))}
+            Assert-Unchanged 'The saved Windows choices or the operations folder' $before $after
         } finally {
-            try{Close-App}finally{Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue}
+            try{Close-App}finally{
+                Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
+                Remove-Made $operations $start
+            }
         }
     }
     Test-Arm 'A saved app cleanup is refused at Restore after the mode switches, then restores in Full Language' {
@@ -735,15 +799,20 @@ try {
             $states=@('Restore failed.','Couldn''t confirm the restore.')
             $script:clicked=$false
             $script:shown=@()
-            Wait-Until {
+            $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-Element 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
                 $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Restore complete*'}).Count
             } {'Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
+            if($waited){
+                Close-App
+                if(Test-Path -LiteralPath $target){throw ('The removed file was put back while PowerShell was locked down || '+$waited)}
+                Assert-Unchanged 'The saved cleanup' $before (Get-Tree $run) $waited
+            }
             $at=[array]::IndexOf($script:shown,$states[1])
             if($at -lt 0 -or $script:shown[$at+1] -cne $sentence){throw ('The refusal was not shown: '+($script:shown -join ' | '))}
             if(Test-Path -LiteralPath $target){throw 'The removed file was put back while PowerShell was locked down'}
-            if(Compare-Object $before (Get-Tree $run) -CaseSensitive){throw ('The saved cleanup changed: '+((Get-Tree $run) -join ' | '))}
+            Assert-Unchanged 'The saved cleanup' $before (Get-Tree $run)
             Set-LanguageMode 'FullLanguage'
             $script:clicked=$false
             Wait-Until {
