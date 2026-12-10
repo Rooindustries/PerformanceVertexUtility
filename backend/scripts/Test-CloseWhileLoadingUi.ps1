@@ -75,6 +75,10 @@ function Select-Nav([string]$Name){
     try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
     $true
 }
+function Find-Name([string]$Name){
+    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::Button)))
+}
 function Get-LogLine([string]$Like){@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName}|Where-Object {$_ -like $Like})}
 function Get-Crashes{Get-LogLine '*`[crash`]*'}
 function Get-SignInStart{@(Get-ScheduledTask -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -and $_.Description -like ('Performance Vertex Utility saved launch settings | *'+(Split-Path $work -Leaf)+'*')})}
@@ -105,7 +109,7 @@ function Stop-App{
     if($problem){throw $problem}
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
-$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
+$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_HOLD_CHANGE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -179,6 +183,22 @@ try {
     try{Stop-OwnedValidationApp $app $receipt;$closed=''}catch{$closed=': '+$_.Exception.Message}
     Stop-Helpers
     Check (-not $closed) ('Stop-OwnedValidationApp closes the window after every page was left while loading and the app ends with exit code 0'+$closed)
+    $flag=Join-Path $work 'hold-change.flag'
+    $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag
+    $receipt=Start-App
+    Wait-Settled
+    New-Item -ItemType File -Path $flag|Out-Null
+    Start-Sleep -Seconds 1
+    $app.CloseMainWindow()|Out-Null
+    $button=try{Wait-Until {Find-Name 'Close when done'} 'the running change question' 30}catch{$null}
+    if($button){$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    Start-Sleep -Seconds 3
+    $waited=-not $app.HasExited
+    Remove-Item -LiteralPath $flag
+    $ended=$app.WaitForExit(20000) -and $app.ExitCode -eq 0
+    if(-not $ended){Stop-OwnedProcess $receipt}
+    $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
+    Check ([bool]$button -and $waited -and $ended) ('Closing the window while a change runs asks first (asked: '+[bool]$button+'), after Close when done the app stays open while the change runs (stayed: '+$waited+') and ends with exit code 0 once it finishes (ended: '+$ended+')')
     New-SavedSettings
     foreach($offset in @(150,350)){
         $receipt=Start-App
