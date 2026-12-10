@@ -97,15 +97,20 @@ try {
     $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
-    $delays=@(0,100,250,500)
+    $offsets=@(50,150,250,350)
     $counted=0
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
-        $delay=$delays[$attempt%$delays.Count]
+        $offset=$offsets[$attempt%$offsets.Count]
         $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
         $receipt=New-OwnedProcess $app
         Wait-Settled
         $read=Start-Read
-        Start-Sleep -Milliseconds $delay
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        Wait-Until {-not (Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))} 'the timed Windows tweaks read to end' 60|Out-Null
+        $length=[int]$watch.ElapsedMilliseconds
+        Wait-Settled
+        $read=Start-Read
+        Start-Sleep -Milliseconds ([Math]::Max(0,$length-$offset))
         $reading=[bool](Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))
         $watch=[Diagnostics.Stopwatch]::StartNew()
         try{
@@ -116,7 +121,7 @@ try {
         Stop-Helpers
         if($reading){$counted++}
         $when=if($reading){'while the Windows tweaks read ran'}else{'after the Windows tweaks read had ended'}
-        Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' ('+$delay+' ms after Refresh started it, the app ended '+$ended+' ms later) and the app ends with exit code 0'+$closed)
+        Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends, the app ended '+$ended+' ms after its window closed) and the app ends with exit code 0'+$closed)
     }
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
 } finally {
