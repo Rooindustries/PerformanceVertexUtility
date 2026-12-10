@@ -18,7 +18,7 @@ public sealed class FileLease : IDisposable
     private readonly bool _writable;
     public string Path { get; }
 
-    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false)
+    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false, bool attributes = false)
     {
         Path = NormalizePath(path);
         _writable = writable;
@@ -39,6 +39,7 @@ public sealed class FileLease : IDisposable
                 if (final && policy) access = ReadAttributes | ReadControl | Synchronize | (writable ? WriteDacl : 0);
                 if (final && owner) access |= WriteOwner;
                 if (final && content) access = ReadData | ReadAttributes | ReadControl | Synchronize | (writable ? 2u | WriteAttributes : 0u);
+                if (final && attributes) access = ReadAttributes | WriteAttributes | Synchronize;
                 var handle = OpenRelative(parent, parts[index], access, shareDelete ? 7u : final ? 1u : 3u, final && create ? 2u : 1u,
                     0x00200020 | (policy ? 0x4000u : 0u) | (final && create ? directory ? 1u : 0x40u : 0u));
                 try { RequireOrdinary(handle); } catch { handle.Dispose(); throw; }
@@ -55,6 +56,7 @@ public sealed class FileLease : IDisposable
     public static FileLease Open(string path, bool writable = false) => new(path, writable, false, false, false);
     public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
     public static FileLease OpenForRestore(string path) => new(path, true, false, false, true);
+    public static FileLease OpenAttributes(string path) => new(path, false, false, false, false, shareDelete: true, attributes: true);
     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
     public void SetOwner(byte[] sid)
     {
@@ -211,6 +213,12 @@ public sealed class FileLease : IDisposable
 
     public void RestoreData(string backup, FileSnapshot original)
     {
+        RestoreStreams(backup);
+        RestoreMetadata(original);
+    }
+
+    public void RestoreStreams(string backup)
+    {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot restore files.");
         using var input = new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read);
         var bytes = new byte[65536];
@@ -225,7 +233,6 @@ public sealed class FileLease : IDisposable
             }
         }
         finally { if (context != IntPtr.Zero) BackupWrite(_handle, null, 0, out _, true, false, ref context); }
-        RestoreMetadata(original);
     }
 
     public void RestoreMetadata(FileSnapshot original)
@@ -233,6 +240,11 @@ public sealed class FileLease : IDisposable
         if (!_writable || original.SecurityCoverage != 7 || original.Security is not { Length: > 0 })
             throw new InvalidDataException("File permissions were not captured for restoration.");
         WindowsPermissions.Restore(_handle, 1, original.Security);
+        RestoreAttributes(original);
+    }
+
+    public void RestoreAttributes(FileSnapshot original)
+    {
         var basic = new FileBasicInfo
         {
             CreationTime = original.CreationTime, LastAccessTime = original.LastAccessTime, LastWriteTime = original.LastWriteTime,
@@ -240,6 +252,8 @@ public sealed class FileLease : IDisposable
         };
         if (!SetBasicInformation(_handle, 0, ref basic, Marshal.SizeOf<FileBasicInfo>())) Fail("SetFileInformationByHandle(FileBasicInfo)");
     }
+
+    public FileIdentity Identity() => Identity(_handle);
 
     public void MarkDelete()
     {

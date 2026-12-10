@@ -843,7 +843,8 @@ static class RelevantOwnerChecks
             var applied = mapped ? engine.Apply(review, OperationFiles.HashFile(review), journal) : first;
             var gone = !File.Exists(file);
             var restored = engine.Restore(journal);
-            var back = File.Exists(file) && File.ReadAllBytes(file).SequenceEqual(content) && File.GetAttributes(file) == expected;
+            var found = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
+            var back = found == expected && File.ReadAllBytes(file).SequenceEqual(content);
             var locks = Directory.EnumerateFiles(root, "*.lock", SearchOption.AllDirectories).Count();
             var stopped = first.Status == "needsReconciliation" && first.Entries[0].Error == FileCleanupEngine.StoppedAt + file + ": " + new System.ComponentModel.Win32Exception(5).Message;
             check((!mapped || stopped && kept == expected) && applied.Status == "applied" && gone && restored.Status == "restored" && back && locks == 0,
@@ -851,8 +852,8 @@ static class RelevantOwnerChecks
                     : integrity ? "A reviewed cleanup of a read-only hidden integrity-stream file, on a volume that only deletes the classic way, finishes"
                     : attributes == FileAttributes.ReadOnly ? "A reviewed cleanup of a file whose only attribute is read-only finishes"
                     : "A reviewed cleanup of a read-only hidden file finishes") +
-                ", and Undo puts it back " + (attributes == FileAttributes.ReadOnly ? "read-only" : "read-only and hidden") + ", leaving no operation lock behind: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", locks left " + locks +
-                ", reason " + first.Entries[0].Error);
+                ", and Undo puts it back " + (attributes == FileAttributes.ReadOnly ? "read-only" : "read-only and hidden") + ", leaving no operation lock behind: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", attributes after undo " + found + ", locks left " + locks +
+                ", reason " + first.Entries[0].Error + ", undo reason " + string.Join(" | ", restored.Entries.Select(entry => entry.Error).OfType<string>()));
         }
         finally
         {

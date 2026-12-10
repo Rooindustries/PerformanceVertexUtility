@@ -200,14 +200,20 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         {
             try
             {
-                using var directory = FileLease.OpenForRestore(entry.Original.Path);
-                var children = journal.Preview.Files.Where(file => string.Equals(Path.GetDirectoryName(file.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase)).Select(file => file.Path).Order(StringComparer.OrdinalIgnoreCase);
-                if (directory.Capture().Identity != createdDirectories[entry.Original.Path] || !directory.Children().SequenceEqual(children, StringComparer.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Directory contents changed during restoration; metadata was left unchanged.");
-                if (journal.Entries.Any(child => child.Original.Path != entry.Original.Path && Within(child.Original.Path, entry.Original.Path) && (child.Status != "restored" || child.Error is not null)))
-                    throw new InvalidDataException("A directory still has unresolved child data; its metadata was left unchanged.");
-                directory.RestoreMetadata(entry.Original);
-                if (!entry.Original.SameRestorableData(directory.Capture())) throw new InvalidDataException("Restored directory metadata differs from the backup.");
+                using (var directory = FileLease.OpenForRestore(entry.Original.Path))
+                {
+                    var children = journal.Preview.Files.Where(file => string.Equals(Path.GetDirectoryName(file.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase)).Select(file => file.Path).Order(StringComparer.OrdinalIgnoreCase);
+                    if (directory.Capture().Identity != createdDirectories[entry.Original.Path] || !directory.Children().SequenceEqual(children, StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Directory contents changed during restoration; metadata was left unchanged.");
+                    if (journal.Entries.Any(child => child.Original.Path != entry.Original.Path && Within(child.Original.Path, entry.Original.Path) && (child.Status != "restored" || child.Error is not null)))
+                        throw new InvalidDataException("A directory still has unresolved child data; its metadata was left unchanged.");
+                    directory.RestoreMetadata(entry.Original);
+                }
+                using (var restored = FileLease.Open(entry.Original.Path))
+                {
+                    var snapshot = restored.Capture();
+                    if (snapshot.Identity != createdDirectories[entry.Original.Path] || !entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("Restored directory metadata differs from the backup.");
+                }
                 entry.DirectoryMetadataRestored = true;
                 entry.Error = null;
             }
@@ -294,31 +300,49 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     {
         entry.RestoreStagingPath ??= Path.Combine(Path.GetDirectoryName(entry.Original.Path)!, ".roo-industries-restore-" + Guid.NewGuid().ToString("N"));
         commit();
-        FileLease? staging = null;
+        FileLease? staging = null, keeper = null;
+        FileIdentity placed;
         var created = false;
         var renamed = false;
         try
         {
-            try { staging = FileLease.Open(entry.RestoreStagingPath, writable: true); }
-            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3)
+            try
             {
-                staging = FileLease.Create(entry.RestoreStagingPath, false);
-                created = true;
+                try { staging = FileLease.Open(entry.RestoreStagingPath, writable: true); }
+                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3)
+                {
+                    FileIdentity written;
+                    using (var writer = FileLease.Create(entry.RestoreStagingPath, false))
+                    {
+                        try { writer.RestoreStreams(entry.BackupPath); written = writer.Identity(); }
+                        catch { writer.MarkDelete(); throw; }
+                    }
+                    staging = FileLease.OpenForRestore(entry.RestoreStagingPath);
+                    created = staging.Identity() == written;
+                }
+                keeper = FileLease.OpenAttributes(entry.RestoreStagingPath);
+                if (created) staging.RestoreMetadata(entry.Original);
+                var snapshot = staging.Capture();
+                if (!entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("An unfinished restore file needs review before retrying.");
+                placed = snapshot.Identity;
+                staging.RenameToSibling(Path.GetFileName(entry.Original.Path));
+                renamed = true;
+                entry.RestoreStagingPath = null;
             }
-            if (created) staging.RestoreData(entry.BackupPath, entry.Original);
-            if (!entry.Original.SameRestorableData(staging.Capture())) throw new InvalidDataException("An unfinished restore file needs review before retrying.");
-            staging.RenameToSibling(Path.GetFileName(entry.Original.Path));
-            renamed = true;
-            entry.RestoreStagingPath = null;
-        }
-        finally
-        {
-            if (staging is not null)
+            finally
             {
-                try { if (created && !renamed) staging.MarkDelete(); }
-                finally { staging.Dispose(); }
+                if (staging is not null)
+                {
+                    try { if (created && !renamed) staging.MarkDelete(); }
+                    finally { staging.Dispose(); }
+                }
             }
+            keeper.RestoreAttributes(entry.Original);
         }
+        finally { keeper?.Dispose(); }
+        using var restored = FileLease.Open(entry.Original.Path);
+        var current = restored.Capture();
+        if (current.Identity != placed || !entry.Original.SameRestorableData(current)) throw new InvalidDataException("Restored file data or permissions differ from the backup.");
     }
 
     private static void VerifyBackup(FileBackupEntry entry, string directory)
