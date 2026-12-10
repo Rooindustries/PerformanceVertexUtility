@@ -14,6 +14,21 @@ OutputDir={#OutputDir}
 OutputBaseFilename=SetupProcessCheck
 
 [Code]
+#define ListNextEntry "FaultyNextEntry"
+function RealNextEntry(Handle: DWORD; Data: String): BOOL; external 'FindNextFileW@kernel32.dll stdcall';
+procedure SetEntryError(Code: DWORD); external 'SetLastError@kernel32.dll stdcall';
+
+function FaultyNextEntry(Handle: DWORD; Data: String): BOOL;
+begin
+  if ExpandConstant('{param:listfault}') = '1' then
+  begin
+    SetEntryError(5);
+    Result := False;
+  end
+  else
+    Result := RealNextEntry(Handle, Data);
+end;
+
 #include "SetupProcess.iss"
 
 var

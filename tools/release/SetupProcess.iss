@@ -570,6 +570,13 @@ function EntryAce(Acl, Index: DWORD; var Ace: DWORD): BOOL; external 'GetAce@adv
 procedure EntryAceStart(var Target: TAceStart; Source, Size: DWORD); external 'RtlMoveMemory@kernel32.dll stdcall';
 function EntrySidText(Sid: DWORD; var Text: DWORD): BOOL; external 'ConvertSidToStringSidW@advapi32.dll stdcall';
 function EntryFree(Memory: DWORD): DWORD; external 'LocalFree@kernel32.dll stdcall';
+function FindEntryFirst(Pattern: String; Data: String): DWORD; external 'FindFirstFileW@kernel32.dll stdcall';
+function FindEntryNext(Handle: DWORD; Data: String): BOOL; external 'FindNextFileW@kernel32.dll stdcall';
+function FindEntryClose(Handle: DWORD): BOOL; external 'FindClose@kernel32.dll stdcall';
+
+#ifndef ListNextEntry
+  #define ListNextEntry "FindEntryNext"
+#endif
 
 function EntrySid(const Sid: DWORD): String;
 var
@@ -666,29 +673,46 @@ end;
 
 function EntriesProblem(const Folder: String): String;
 var
-  Found: TFindRec;
   Information: TFileInformation;
   Exists: Boolean;
-  Path: String;
+  Handle: DWORD;
+  Data, Name, Path: String;
 begin
   Result := Folder + ' could not be listed';
-  if not FindFirst(Folder + '\*', Found) then
+  SetLength(Data, 296);
+  Handle := FindEntryFirst(Folder + '\*', Data);
+  if Handle = $FFFFFFFF then
     exit;
-  Result := '';
   try
     repeat
-      if (Found.Name <> '.') and (Found.Name <> '..') then
+      Name := Copy(Data, 23, 260);
+      if Pos(#0, Name) < 2 then
       begin
-        Path := Folder + '\' + Found.Name;
+        Result := Folder + ' could not be listed';
+        exit;
+      end;
+      Name := Copy(Name, 1, Pos(#0, Name) - 1);
+      Result := '';
+      if (Name <> '.') and (Name <> '..') then
+      begin
+        Path := Folder + '\' + Name;
         Result := EntryProblem(Path, $500D0156, True, Exists, Information);
         if (Result = '') and not Exists then
           Result := Path + ' could not be checked';
         if (Result = '') and ((Information.Attributes and $10) <> 0) then
           Result := EntriesProblem(Path);
+        if Result <> '' then
+          exit;
       end;
-    until (Result <> '') or not FindNext(Found);
+      if not {#ListNextEntry}(Handle, Data) then
+      begin
+        if DLLGetLastError <> 18 then
+          Result := Folder + ' could not be listed';
+        exit;
+      end;
+    until False;
   finally
-    FindClose(Found);
+    FindEntryClose(Handle);
   end;
 end;
 
@@ -711,6 +735,11 @@ begin
     Result := EntryProblem(Path, Rights, Top = '', Found, Information);
     if Result <> '' then
       exit;
+    if not Found and (Top <> '') then
+    begin
+      Result := Path + ' could not be checked';
+      exit;
+    end;
     if Found and (Top = '') then
     begin
       Top := Path;

@@ -99,16 +99,22 @@ function Test-RooIndustriesCleanupReparsePath {
     param([string]$Path, [switch]$Recurse)
     if ([string]::IsNullOrWhiteSpace($Path) -or -not (Split-Path $Path -IsAbsolute)) { return $true }
     $current = $Path
+    $target = $null
+    $found = $false
     while (-not [string]::IsNullOrWhiteSpace($current)) {
         try { $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop }
-        catch [System.Management.Automation.ItemNotFoundException] { $item = $null }
+        catch [System.Management.Automation.ItemNotFoundException] { if ($found) { return $true }; $item = $null }
         catch { return $true }
-        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $true }
+        if ($null -ne $item) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+            if ($current -eq $Path) { $target = $item }
+            $found = $true
+        }
         $parent = Split-Path $current -Parent
         if ($parent -eq $current) { break }
         $current = $parent
     }
-    if ($Recurse -and (Test-Path -LiteralPath $Path -PathType Container)) {
+    if ($Recurse -and $null -ne $target -and $target.PSIsContainer) {
         $pending = @($Path)
         for ($index = 0; $index -lt $pending.Count; $index++) {
             try { $children = @(Get-ChildItem -LiteralPath $pending[$index] -Force -ErrorAction Stop) } catch { return $true }

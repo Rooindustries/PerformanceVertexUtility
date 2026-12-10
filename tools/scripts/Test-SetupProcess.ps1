@@ -92,7 +92,7 @@ try {
     Assert ($limited -eq 0 -and $LASTEXITCODE -eq 0) 'The app folder fixtures sit in a folder only administrators can change'
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $missing = @([char[]]'RSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath ($_ + ':\')) })[0]
-    foreach ($kind in 'passes', 'link', 'hard link', 'owner', 'writer on the folder', 'writer on an entry', 'writer on an ancestor', 'drive') {
+    foreach ($kind in 'passes', 'link', 'hard link', 'owner', 'writer on the folder', 'writer on an entry', 'writer on an ancestor', 'drive', 'listing error') {
         $caseRoot = Join-Path $folderRoot ($kind -replace ' ', '-')
         $app = Join-Path $caseRoot 'app'
         $entry = Join-Path $app 'keep.txt'
@@ -107,10 +107,11 @@ try {
             'writer on an entry' { icacls.exe $entry /grant '*S-1-5-32-545:(M)' | Out-Null; 'S-1-5-32-545 can change ' + $entry }
             'writer on an ancestor' { icacls.exe $caseRoot /grant '*S-1-5-32-545:(D)' | Out-Null; 'S-1-5-32-545 can change ' + $caseRoot }
             'drive' { $app = $missing + ':\' + (Split-Path $folderRoot -Leaf) + '\app'; $app + ' is not on a local fixed drive' }
+            'listing error' { $app + ' could not be listed' }
         }
         Assert ($LASTEXITCODE -eq 0 -and ($kind -ne 'link' -or ((Get-Item -LiteralPath $app -Force).Attributes -band [IO.FileAttributes]::ReparsePoint))) ('The ' + $kind + ' app folder fixture is in place')
         Remove-Item -LiteralPath (Join-Path $work 'app-folder-report.txt') -ErrorAction SilentlyContinue
-        $checked = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/appfolder="' + $app + '"')) -PassThru -Wait
+        $checked = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/appfolder="' + $app + '"')) + @(if ($kind -eq 'listing error') { '/listfault=1' })) -PassThru -Wait
         $folderReport = @(Get-Content -LiteralPath (Join-Path $work 'app-folder-report.txt'))
         Check ($checked.ExitCode -eq 1 -and $folderReport -ccontains ('problem=' + $expected)) ('The app folder check ' + $(if ($expected) { 'refuses the ' + $kind + ' by name' } else { 'passes a folder only administrators can change' }) + ': ' + ($folderReport -join ' '))
     }
