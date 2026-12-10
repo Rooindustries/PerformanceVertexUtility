@@ -115,6 +115,7 @@ function Copy-ApplyPackageBackup {
         reason = 'Copied before cleanup.'
         entries = $entries
         kept = @()
+        removed = @()
     }
 }
 
@@ -122,10 +123,11 @@ function Remove-ApplyPackageTarget {
     param([object]$Backup)
     $target = [System.IO.Path]::GetFullPath([string]$Backup.source)
     Assert-RooIndustriesCleanupExclusions @($target) -DataRoot $DataRoot
-    if (-not (Test-Path -LiteralPath $target)) { return [pscustomobject]@{ deleted = $false; left = @() } }
+    if (-not (Test-Path -LiteralPath $target)) { return [pscustomobject]@{ deleted = $false; left = @(); removed = @() } }
     $left = @(@((Invoke-RooIndustriesFileHost 'matching-delete' $target @{ entries = @($Backup.entries) }).kept) | ForEach-Object { if ($_) { Join-Path $target $_ } else { $target } })
     if (-not $left.Count -and (Test-Path -LiteralPath $target)) { $left = @($target) }
-    return [pscustomobject]@{ deleted = $left.Count -eq 0; left = $left }
+    $removed = @(@($Backup.entries) | ForEach-Object { if ($_.relative) { Join-Path $target $_.relative } else { $target } } | Where-Object { $_ -notin $left })
+    return [pscustomobject]@{ deleted = $left.Count -eq 0; left = $left; removed = $removed }
 }
 
 function Read-ApprovalInput {
@@ -348,7 +350,8 @@ try {
                 $removed = Remove-ApplyPackageTarget $backup
                 $backup.deleted = $removed.deleted
                 $backup.kept = @($removed.left)
-                $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.deleted } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $true } })
+                $backup.removed = @($removed.removed)
+                $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.removed.Count } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $_.deleted; removed = @($_.removed) } })
                 Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                 $sequence.Add([pscustomobject]@{ runner = 'leftover-cleanup'; target = $backup.source; completed = $backup.deleted }) | Out-Null
             }
@@ -382,6 +385,7 @@ $result = [pscustomobject]@{
         officialRunnerCompleted = [bool](Get-RooIndustriesUninstallPropertyValue $journal 'officialRunnerCompleted' $false)
         cleanupItemCount = $items.Count; backupCount = $records.Count; skippedCount = $skipped.Count
         deletedCount = @($records | Where-Object { $_.deleted }).Count
+        partlyRemovedCount = @($records | Where-Object { @(Get-RooIndustriesUninstallPropertyArray $_ 'removed').Count -and @(Get-RooIndustriesUninstallPropertyArray $_ 'kept').Count }).Count
         attemptedCleanupCount = @($records | Where-Object { $_.deleteAttempted }).Count
         blockingGateCount = @($gates | Where-Object { $_.blocking }).Count; restoreReady = $restoreReady
         approvalReady = @($gates | Where-Object { $_.blocking -and $_.gateId -notin @('confirm-apply','real-mode-selected','explicit-user-approval','real-system-flag') }).Count -eq 0

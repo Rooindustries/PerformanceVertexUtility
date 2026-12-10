@@ -726,6 +726,12 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             var hasDryRun = TryExtractBool(root, out var dryRun, "dryRun");
             var blocking = ExtractInt(root, "summary", "blockingGateCount");
             var deleted = ExtractInt(root, "summary", "deletedCount");
+            var partly = ExtractInt(root, "summary", "partlyRemovedCount");
+            static string Items(int count) => count.ToString(CultureInfo.InvariantCulture) + (count == 1 ? " item" : " items");
+            var removed = deleted > 0 && partly > 0 ? Items(deleted) + " removed and " + partly.ToString(CultureInfo.InvariantCulture) + " partly removed"
+                : deleted > 0 ? Items(deleted) + " removed"
+                : partly > 0 ? Items(partly) + " partly removed"
+                : "";
             var cleanupItems = ExtractInt(root, "summary", "cleanupItemCount");
 
             if (!hasDryRun
@@ -756,8 +762,8 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if (status == "success")
             {
                 SetSelectedRecovery(expectedAppId);
-                CleanupExecutionState = deleted > 0
-                    ? "Done: " + deleted.ToString(CultureInfo.InvariantCulture) + " item" + (deleted == 1 ? "" : "s") + " removed."
+                CleanupExecutionState = removed.Length > 0 ? "Done: " + removed + "."
+                    : ExtractInt(root, "summary", "skippedCount") > 0 ? "Done. Nothing was removed."
                     : "Done. Nothing needed removing.";
                 CleanupExecutionDetail = CleanupRestoreAvailable
                     ? "Restore can put them back."
@@ -778,7 +784,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if (status is "partial" or "failed")
             {
                 CleanupExecutionState = !applied ? "Final check failed." : status == "partial" ? "Removal stopped partway." : "Removal failed.";
-                CleanupExecutionDetail = !applied ? RetryFinalCheck : deleted.ToString(CultureInfo.InvariantCulture) + (deleted == 1 ? " item was" : " items were") + " removed. " + RetryRemoval;
+                CleanupExecutionDetail = !applied ? RetryFinalCheck : (removed.Length > 0 ? removed : "Nothing was removed") + ". " + RetryRemoval;
                 CleanupExecutionDetail += LeftUnderLink(root);
                 if (applied) StartAgain();
                 else FinalCheckPassed = false;
