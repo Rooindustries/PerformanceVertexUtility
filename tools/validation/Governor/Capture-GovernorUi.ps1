@@ -26,7 +26,7 @@ function Log([string]$m){Add-Content -LiteralPath $log -Value ((Get-Date).ToUniv
 function WaitFor([scriptblock]$probe,[double]$seconds,[string]$what){$deadline=(Get-Date).AddSeconds($seconds);while((Get-Date) -lt $deadline){try{$r=& $probe}catch{$r=$null};if($r){return $r};Start-Sleep -Milliseconds 200};throw "Timed out waiting for $what"}
 function ById($root,$id){$root.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$id))}
 function ByNameType($root,$name,$type){$root.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$type)))}
-function Invoke-Element($e){try{$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}}
+function Invoke-Element($e){WaitFor {$e.Current.IsEnabled} 30 ($(if($e.Current.AutomationId){$e.Current.AutomationId}else{$e.Current.Name})+' to be enabled')|Out-Null;try{$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}}
 function Shot([string]$n){$bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object Drawing.Bitmap $bounds.Width,$bounds.Height;$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($bounds.X,$bounds.Y,0,0,$b.Size);$f=Join-Path $W ('shot-'+$n+'.png');$b.Save($f,[Drawing.Imaging.ImageFormat]::Png);$g.Dispose();$b.Dispose();Log ('screenshot '+$f)}
 function Start-GovernorCaptureApp {
     Stop-GovernorCaptureApp
