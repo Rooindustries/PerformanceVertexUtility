@@ -108,11 +108,11 @@ function Get-GiProbe($Row){
 }
 function Get-Probe([int]$Id){$rows=@($state.probes|Where-Object {$_.identity.pid -eq $Id -and -not$_.stopped});if($rows.Count -ne 1){throw 'Probe has no unique retained receipt'};Get-GiProbe $rows[0]}
 function Start-Probe {
- $file=Open-OwnedProbe $state.probeFile;$receipt=$null
+ $file=Open-OwnedProbe $state.probeFile;$file.Dispose();$receipt=$null
  try{$info=[Diagnostics.ProcessStartInfo]::new($probeExe,'7200');$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$p=[Diagnostics.Process]::Start($info);$receipt=New-OwnedProcess $p
  $row=[pscustomobject]@{identity=$receipt.Identity;file=$state.probeFile;original=$null;stopped=$false;bootUtc=$bootUtc};Set-StateValue 'probes' @(@($state.probes)+@($row));Save-State
  $row.original=Read-Controls $p;Save-State;return $p
- }catch{if($receipt){Stop-OwnedProcess $receipt};throw}finally{$file.Dispose()}
+ }catch{if($receipt){Stop-OwnedProcess $receipt};throw}
 }
 function Stop-GiProbes {
  foreach($row in @($state.probes|Where-Object {-not$_.stopped})){

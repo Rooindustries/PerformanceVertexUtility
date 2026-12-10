@@ -254,20 +254,23 @@ try {
   Add-Type -TypeDefinition 'public static class RooIndustriesDrainRelease{public static void After(System.Threading.EventWaitHandle e,int ms){var t=new System.Threading.Thread(()=>{System.Threading.Thread.Sleep(ms);e.Set();});t.IsBackground=true;t.Start();}}'
   $appDir=Join-Path $OutDir 'installed';$probeDirectory=Join-Path $OutDir 'drain-probes';$ifeoProbe='Registry::HKEY_CURRENT_USER\'+$private+'\drain-ifeo';$ruleTasksBefore=@();$sessionTasksBefore=@();$script:HandoffContext=$null;$script:ChildCompleted=$false;$Scenario='loadtimes'
   foreach($d in @("$appDir\app","$appDir\backend\bin\optimizer",$probeDirectory)){[IO.Directory]::CreateDirectory($d)|Out-Null}
-  $appFile=Copy-OwnedProbe $compiled "$appDir\app\RooIndustries.OptimizationSuite.App.exe";$hostFile=Copy-OwnedProbe $compiled "$appDir\backend\bin\optimizer\Optimizer.Host.exe"
+  $appCopy=$null;$hostCopy=$null
   $names=@{};$events=@{};foreach($n in 'released','held','unrelated'){$names[$n]='RooIndustriesDrain-'+[Guid]::NewGuid().ToString('N');foreach($suffix in '','-go'){$events[$n+$suffix]=[Threading.EventWaitHandle]::new($false,'ManualReset',$names[$n]+$suffix)}}
   $processes=[Collections.Generic.List[object]]::new()
+  function Start-DrainFixture([string]$Path,[string]$Arguments){$info=[Diagnostics.ProcessStartInfo]::new($Path,$Arguments);$info.UseShellExecute=$false;$info.CreateNoWindow=$true;[Diagnostics.Process]::Start($info)}
   function Start-DrainApp([string]$Kind){
    $ready=Join-Path $OutDir ($Kind+'.ready')
-   $app=Start-Process $appFile.Identity.path -ArgumentList 'app',$names[$Kind],$ready -WindowStyle Hidden -PassThru;$receipt=New-OwnedAppProcess $app;$processes.Add($receipt);$events[$Kind+'-go'].Set()|Out-Null
+   $app=Start-DrainFixture $appCopy.path ('app '+$names[$Kind]+' "'+$ready+'"');$receipt=New-OwnedAppProcess $app;Assert ($null -ne $receipt) ('Fixture app exited before its receipt: '+$Kind+', exit code '+$app.ExitCode);$processes.Add($receipt);$events[$Kind+'-go'].Set()|Out-Null
    for($i=0;$i -lt 300 -and -not(Test-Path -LiteralPath $ready);$i++){Start-Sleep -Milliseconds 100}
    Assert ($app.WaitForExit(30000)) ('Fixture app did not exit after its helper became ready: '+$Kind)
+   Assert (Test-Path -LiteralPath $ready) ('Helper never became ready: '+$Kind+', app exit code '+$app.ExitCode+', processes ever in the app job '+$receipt.tree.Started())
    $helper=Get-Process -Id ([int][IO.File]::ReadAllText($ready));$helperReceipt=New-OwnedProcess $helper;$processes.Add($helperReceipt)
    Assert (-not$helper.HasExited -and $helperReceipt.Identity.imagePath -like '*\installed\backend\bin\optimizer\Optimizer.Host.exe') ('Helper did not outlive its app: '+$Kind)
    [pscustomobject]@{app=$app;receipt=$receipt;helper=$helper;helperReceipt=$helperReceipt}
   }
   try{
-   $unrelated=Start-Process $hostFile.Identity.path -ArgumentList 'helper',$names['unrelated'],(Join-Path $OutDir 'unrelated.ready') -WindowStyle Hidden -PassThru;$unrelatedReceipt=New-OwnedProcess $unrelated;$processes.Add($unrelatedReceipt)
+   $file=Copy-OwnedProbe $compiled "$appDir\app\RooIndustries.OptimizationSuite.App.exe";$appCopy=$file.Identity;$file.Dispose();$file=Copy-OwnedProbe $compiled "$appDir\backend\bin\optimizer\Optimizer.Host.exe";$hostCopy=$file.Identity;$file.Dispose()
+   $unrelated=Start-DrainFixture $hostCopy.path ('helper '+$names['unrelated']+' "'+(Join-Path $OutDir 'unrelated.ready')+'"');$unrelatedReceipt=New-OwnedProcess $unrelated;Assert ($null -ne $unrelatedReceipt) ('Unrelated fixture exited before its receipt, exit code '+$unrelated.ExitCode);$processes.Add($unrelatedReceipt)
    $run=Start-DrainApp 'released'
    [RooIndustriesDrainRelease]::After($events['released'],3000)
    Stop-OwnedValidationApp $run.app $run.receipt
@@ -280,7 +283,7 @@ try {
    Assert ($message -and $message.Contains('CLEANUP NEEDED') -and $message.Contains('"pid":'+$run.helper.Id) -and $message.Contains($run.helperReceipt.Identity.creationTimeFileTimeUtc) -and $clock.ElapsedMilliseconds -ge 59000 -and -not$run.helper.HasExited) 'Held helper past the drain budget was not named'
    Assert ($message -and $message.Contains('"commandLine":"') -and $message.Contains('helper '+$names['held'])) 'Retained helper entry lacks its command line'
    Assert (-not$unrelated.HasExited) 'Drain stopped the unrelated same-name process'
-  }finally{foreach($e in $events.Values){$e.Set()|Out-Null};foreach($r in $processes){Stop-OwnedProcess $r};foreach($e in $events.Values){$e.Dispose()};Remove-OwnedProbe $appFile;Remove-OwnedProbe $hostFile}
+  }finally{foreach($e in $events.Values){$e.Set()|Out-Null};foreach($r in $processes){Stop-OwnedProcess $r};foreach($e in $events.Values){$e.Dispose()};foreach($copy in $appCopy,$hostCopy){if($copy){$file=Open-OwnedProbe $copy;try{Remove-OwnedProbe $file}finally{$file.Dispose()}}}}
  }
  Case 'entry-wiring-has-no-broad-cleanup' {foreach($f in 'Invoke-LoadTimes.ps1','Test-UpgradeMigration.ps1','Test-ElevatedLaunchers.ps1','Test-HelperStart.ps1','Test-HardwareAge.ps1','Test-ModesAndErrors.ps1','Test-CacheInvalidation.ps1','Measure-AppLoadTimes.ps1','../Governor/Capture-GovernorUi.ps1'){$text=[IO.File]::ReadAllText((Join-Path $Source $f));Assert ($text -notmatch 'Get-Process RooIndustries[^\r\n]+Stop-Process|Remove-Item[^\r\n]+\$ifeo[^\r\n]+-Recurse') ('Broad cleanup '+$f);Assert ($text.Contains('CleanupOwnership.Common.ps1')) ('Helper disconnected '+$f)};$text=[IO.File]::ReadAllText((Join-Path $Source 'Test-UpgradeMigration.ps1'));Assert ($text.Contains('creationTimeFileTimeUtc') -and $text.Contains('Remove-MigrationProbe')) 'Migration persisted receipt absent'}
 } finally {

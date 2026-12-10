@@ -78,6 +78,7 @@ namespace RooIndustriesValidationOwnership {
   public AppTree(IntPtr app,string image){string folder=image.Substring(0,image.LastIndexOf('\\'));root=folder.Substring(0,folder.LastIndexOf('\\')+1);job=CreateJobObjectW(IntPtr.Zero,null);if(job==IntPtr.Zero)throw new Win32Exception();var limits=new Limits{flags=0x800};if(!SetInformationJobObject(job,9,ref limits,Marshal.SizeOf(typeof(Limits)))||!AssignProcessToJobObject(job,app)){int error=Marshal.GetLastWin32Error();CloseHandle(job);throw new Win32Exception(error);}}
   ~AppTree(){CloseHandle(job);}
   int[] Members(){for(int count=64;;count*=2){int size=8+count*IntPtr.Size;IntPtr info=Marshal.AllocHGlobal(size);try{if(QueryInformationJobObject(job,3,info,size,IntPtr.Zero)){int listed=Marshal.ReadInt32(info,4);if(listed==Marshal.ReadInt32(info,0)){var ids=new int[listed];for(int i=0;i<listed;i++)ids[i]=Marshal.ReadIntPtr(info,8+i*IntPtr.Size).ToInt32();return ids;}}else if(Marshal.GetLastWin32Error()!=234)throw new Win32Exception();}finally{Marshal.FreeHGlobal(info);}}}
+  public int Started(){IntPtr info=Marshal.AllocHGlobal(48);try{if(!QueryInformationJobObject(job,1,info,48,IntPtr.Zero))throw new Win32Exception();return Marshal.ReadInt32(info,36);}finally{Marshal.FreeHGlobal(info);}}
   bool Live(IntPtr h){uint state=WaitForSingleObject(h,0);if(state==0xFFFFFFFF)throw new Win32Exception();return state!=0;}
   public AppHelper[] Drain(int budget){
    var clock=System.Diagnostics.Stopwatch.StartNew();
