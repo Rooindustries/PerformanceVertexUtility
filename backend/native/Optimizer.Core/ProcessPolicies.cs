@@ -452,8 +452,14 @@ public sealed class ProcessPolicyStore
         return DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale; it may be busy or unresponsive." : null;
     }
 
+#if GOVERNOR_TEST_HOOKS
+    internal static int? ReusedPid { get; set; }
+#endif
     internal static bool Exited(RunningProcess host)
     {
+#if GOVERNOR_TEST_HOOKS
+        if (host.ProcessId == ReusedPid) return false;
+#endif
         try
         {
             using var process = Process.GetProcessById(host.ProcessId);
@@ -812,7 +818,7 @@ public sealed partial class ProcessPolicyHost
                 return _state;
             }
             var snapshot = ProcessSnapshot.Take();
-            foreach (var instance in _state.Instances.Where(instance => !Terminal(instance)).ToList())
+            foreach (var instance in _state.Instances.ToList().Where(instance => !Terminal(instance)))
                 if (Due("restore|" + instance.JournalPath, Key(instance.Process))) Restore(instance, snapshot);
             _state.Status = "configurationError";
             Save();
@@ -859,13 +865,12 @@ public sealed partial class ProcessPolicyHost
     private void Maintain((SavedProcessRule Rule, string Hash)[] enabled, Dictionary<int, SnapshotProcess> processes)
     {
         var watched = new List<(PolicyInstance Instance, SnapshotProcess Process)>();
-        foreach (var instance in _state.Instances.Where(instance => !Terminal(instance)).ToList())
+        foreach (var instance in _state.Instances.ToList().Where(instance => !Terminal(instance)))
         {
             Progress();
             if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
             {
-                if (instance.Status == "applying") Discard(instance);
-                else Finish(instance, "expired");
+                Ended(Key(instance.Process));
                 continue;
             }
             var owner = enabled.FirstOrDefault(pair => pair.Rule.RuleId == instance.RuleId && pair.Hash == instance.RuleHash).Rule;
@@ -877,14 +882,18 @@ public sealed partial class ProcessPolicyHost
             }
             watched.Add((instance, running));
         }
-        foreach (var group in watched.GroupBy(pair => Key(pair.Process)))
+        foreach (var group in watched.Where(pair => !Terminal(pair.Instance)).GroupBy(pair => Key(pair.Process)))
             Enforce(group.Select(pair => pair.Instance).ToList(), group.First().Process);
     }
 
     private void Enforce(List<PolicyInstance> instances, SnapshotProcess running)
     {
         var gate = GetGate(running);
-        if (gate.Kind == "ended") return;
+        if (gate.Kind == "ended")
+        {
+            Ended(Key(running));
+            return;
+        }
         if (gate.Kind is "otherAccount" or "excluded" or "protected")
         {
             foreach (var instance in instances) { instance.Status = "conflict"; instance.ErrorKind = "error"; instance.Error = gate.Kind == "otherAccount" ? ForeignRecord : gate.Message; }
@@ -900,11 +909,11 @@ public sealed partial class ProcessPolicyHost
             foreach (var instance in instances) { instance.Status = "conflict"; instance.ErrorKind = "error"; instance.Error = "The process no longer matches its saved record."; }
             return;
         }
-        foreach (var instance in instances.Where(instance => instance.Status == "applying" || !_watched.ContainsKey(instance.JournalPath)).ToList())
+        foreach (var instance in instances.Where(instance => !Terminal(instance) && (instance.Status == "applying" || !_watched.ContainsKey(instance.JournalPath))))
             if (Due("reconcile|" + instance.JournalPath, Key(running))) Reconcile(instance);
         var due = instances.Where(instance => instance.Status == "active" && _watched.TryGetValue(instance.JournalPath, out var watch) && Now >= watch.NextCheck).ToList();
         foreach (var part in due.GroupBy(instance => _watched[instance.JournalPath].Desired.ContainsKey("gpuPriority")))
-            Observe(part.ToList(), running);
+            if (!part.Any(Terminal)) Observe(part.ToList(), running);
     }
 
     private void Observe(List<PolicyInstance> instances, SnapshotProcess running)
@@ -917,7 +926,7 @@ public sealed partial class ProcessPolicyHost
             using var target = new ProcessTarget(running.ProcessId, readControls: fields);
             if (target.Identity().CreationTimeFileTimeUtc != running.CreationTimeFileTimeUtc)
             {
-                foreach (var instance in instances) Finish(instance, "expired");
+                Ended(Key(running));
                 return;
             }
             foreach (var instance in instances)
@@ -937,10 +946,10 @@ public sealed partial class ProcessPolicyHost
                 catch (Exception error) when (error is not ProcessEndedException) { Failed(instance, watch, error); }
             }
         }
-        catch (ProcessEndedException) { foreach (var instance in instances) Finish(instance, "expired"); return; }
-        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { foreach (var instance in instances) Finish(instance, "expired"); return; }
+        catch (ProcessEndedException) { Ended(Key(running)); return; }
+        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Ended(Key(running)); return; }
         catch (Exception error) { foreach (var instance in instances) Failed(instance, _watched[instance.JournalPath], error); return; }
-        foreach (var instance in changed) Reassert(instance, running);
+        foreach (var instance in changed.Where(instance => !Terminal(instance))) Reassert(instance, running);
     }
 
     private static void Failed(PolicyInstance instance, Watch watch, Exception error)
@@ -1023,7 +1032,11 @@ public sealed partial class ProcessPolicyHost
             {
                 Progress();
                 var gate = GetGate(running);
-                if (gate.Kind == "ended") continue;
+                if (gate.Kind == "ended")
+                {
+                    Ended(Key(running));
+                    continue;
+                }
                 var path = gate.Identity?.ExecutablePath ?? ImagePath(running);
                 if (rule.MatchMode == "path")
                 {
@@ -1099,9 +1112,17 @@ public sealed partial class ProcessPolicyHost
                 _state.Instances.Add(instance);
                 created.Add((instance, key));
             }
-            catch (ProcessEndedException) { break; }
-            catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { break; }
-            catch (Exception error) { Rejected(rule, identity, field, key, error); }
+            catch (ProcessEndedException) { Ended(Key(identity)); return done; }
+            catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Ended(Key(identity)); return done; }
+            catch (Exception error)
+            {
+                if (Closed())
+                {
+                    Ended(Key(identity));
+                    return done;
+                }
+                Rejected(rule, identity, field, key, error);
+            }
         }
         if (created.Count == 0) return done;
         try { Save(); }
@@ -1133,15 +1154,26 @@ public sealed partial class ProcessPolicyHost
                 _retries.Remove(key);
             }
             catch (InstanceBusyException) { Discard(instance); }
-            catch (ProcessEndedException) { Discard(instance); }
-            catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Discard(instance); }
+            catch (ProcessEndedException) { Ended(Key(identity)); break; }
+            catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Ended(Key(identity)); break; }
             catch (Exception error)
             {
                 if (instance.Status == "applying") Discard(instance);
+                if (instance.Status == "expired" || Closed())
+                {
+                    Ended(Key(identity));
+                    break;
+                }
                 Rejected(rule, identity, instance.Field!, key, error);
             }
         }
         return done;
+
+        bool Closed()
+        {
+            try { return !ProcessSnapshot.Take().TryGetValue(identity.ProcessId, out var running) || running.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc; }
+            catch (Exception) { return false; }
+        }
     }
 
     private void Rejected(SavedProcessRule rule, RunningProcess identity, string field, string key, Exception error)
@@ -1274,7 +1306,7 @@ public sealed partial class ProcessPolicyHost
         Dictionary<int, SnapshotProcess>? processes = null;
         try { processes = ProcessSnapshot.Take(); }
         catch (Exception) { }
-        foreach (var instance in _state.Instances.Where(instance => !Terminal(instance)).ToList()) Restore(instance, processes);
+        foreach (var instance in _state.Instances.ToList().Where(instance => !Terminal(instance))) Restore(instance, processes);
         _state.Status = _state.Instances.Any(instance => instance.Status == "conflict") ? "stoppedWithConflicts" : "stopped";
         _state.Host = null;
         Save();
@@ -1290,12 +1322,20 @@ public sealed partial class ProcessPolicyHost
         _watched.Remove(instance.JournalPath);
         _retries.Remove("restore|" + instance.JournalPath);
         _retries.Remove("reconcile|" + instance.JournalPath);
+        if (status == "expired") Ended(Key(instance.Process));
+    }
+
+    private void Ended(string key)
+    {
+        while (_state.Instances.FirstOrDefault(instance => !Terminal(instance) && Key(instance.Process) == key) is { } instance)
+            if (instance.Status == "applying") Discard(instance);
+            else Finish(instance, "expired");
     }
 
     private void Discard(PolicyInstance instance)
     {
         if (Recorded(instance)) { Restore(instance); return; }
-        _state.Instances.Remove(instance);
+        if (!_state.Instances.Remove(instance)) return;
         _watched.Remove(instance.JournalPath);
         _pruned.Add(Path.GetDirectoryName(instance.JournalPath)!);
     }
@@ -1305,20 +1345,32 @@ public sealed partial class ProcessPolicyHost
         try
         {
             if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
-            if (!Recorded(instance)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
+            ProcessControlJournal? saved = null;
+            Exception? unread = null;
+            try { saved = File.Exists(instance.JournalPath) ? OperationFiles.Read<ProcessControlJournal>(instance.JournalPath) : null; }
+            catch (Exception error) { unread = error; }
+            if (saved is { Status: "restored" or "expired" })
+            {
+                Finish(instance, saved.Status, saved);
+                return;
+            }
             processes ??= ProcessSnapshot.Take();
-            if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
+            var gate = processes.TryGetValue(instance.Process.ProcessId, out var running) && running.CreationTimeFileTimeUtc == instance.Process.CreationTimeFileTimeUtc
+                ? GetGate(running).Kind : "ended";
+            if (gate == "ended")
             {
                 Finish(instance, "expired");
                 return;
             }
-            if (GetGate(running).Kind == "otherAccount")
+            if (gate == "otherAccount")
             {
                 instance.Status = "conflict";
                 instance.ErrorKind = "error";
                 instance.Error = ForeignRecord;
                 return;
             }
+            if (!Recorded(instance)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
+            if (unread is not null) throw unread;
             ProcessControlJournal restored;
             if (instance.ErrorKind == "keepsChanging" && !instance.Relinquished)
             {
@@ -1340,6 +1392,7 @@ public sealed partial class ProcessPolicyHost
             instance.ErrorKind = failed?.ErrorKind ?? "error";
             instance.Error = failed?.Error;
         }
+        catch (ProcessEndedException) { Finish(instance, "expired"); }
         catch (Exception error)
         {
             if (ProcessPolicyStore.Exited(instance.Process)) { Finish(instance, "expired"); return; }
