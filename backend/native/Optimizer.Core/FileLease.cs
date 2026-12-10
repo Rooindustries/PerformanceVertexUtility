@@ -55,11 +55,7 @@ public sealed class FileLease : IDisposable
 
     public static FileLease Open(string path, bool writable = false) => new(path, writable, false, false, false);
     public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
-    public static FileLease OpenForRestore(string path)
-    {
-        using var privileges = PrivilegeScope.FilePolicy();
-        return new(path, true, false, false, true);
-    }
+    public static FileLease OpenForRestore(string path) => WithBackupRights(() => new FileLease(path, true, false, false, true));
     public static FileLease OpenAttributes(string path) => new(path, false, false, false, false, shareDelete: true, policy: true, attributes: true);
     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
     public void SetOwner(byte[] sid)
@@ -600,10 +596,16 @@ public sealed class FileLease : IDisposable
     internal static SafeFileHandle OpenDirectoryChild(SafeFileHandle parent, string name)
         => OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize, 7, 1, 0x00600020);
 
-    internal static SafeFileHandle Reopen(SafeFileHandle handle, uint access)
+    internal static SafeFileHandle Reopen(SafeFileHandle handle, uint access) => WithBackupRights(() => OpenAt(handle, "", access, 7, 1, 0x00204020));
+
+    private static T WithBackupRights<T>(Func<T> open)
     {
-        using var privileges = PrivilegeScope.FilePolicy();
-        return OpenAt(handle, "", access, 7, 1, 0x00204020);
+        try { return open(); }
+        catch (Win32Exception error) when (error.NativeErrorCode == 5)
+        {
+            using var privileges = PrivilegeScope.FilePolicy();
+            return open();
+        }
     }
 
     private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options)
