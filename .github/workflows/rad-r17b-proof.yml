@@ -10,7 +10,7 @@ jobs:
         include:
           - { arm: head-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: '', os: windows-2025, run: ntfs }
           - { arm: head-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: '', os: windows-2022, run: refs }
-          - { arm: base-ntfs, ref: 8efead0f66f16130a3d7448b7f10505aa3806e1b, patch: red-base.patch, os: windows-2025, run: main }
+          - { arm: base-ntfs, ref: 8efead0f66f16130a3d7448b7f10505aa3806e1b, patch: red-base.patch, os: windows-2025, run: ntfs }
           - { arm: base-refs, ref: 8efead0f66f16130a3d7448b7f10505aa3806e1b, patch: red-base.patch, os: windows-2022, run: refs }
           - { arm: F39-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F39-classic-delete-fallback.patch, os: windows-2025, run: ntfs }
           - { arm: F39-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F39-classic-delete-fallback.patch, os: windows-2022, run: refs }
