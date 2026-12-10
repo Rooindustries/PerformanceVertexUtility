@@ -702,7 +702,7 @@ function Test-RecoveryProductPath([string]$Relative,[string]$RootName) {
     $r=$Relative.TrimStart('\').Replace('/','\')
     if(-not $r){return $true}
     if($RootName -ceq 'RooIndustriesOptimizationSuite.Timer'){return $r -in 'launch.json','stop.json','session.json','worker.lock','control.lock'}
-    return $r -match '^(logs|cache|tool-cache|tools|firmware|temp|settings|process-rules|operations|uninstall-claims)(\\|$)' -or $r -in 'settings.json','cleanup-exclusions.json','tweak-choices.json','.migrated'
+    return $r -match '^(logs|cache|tool-cache|tools|firmware|temp|settings|process-rules|operations|uninstall-claims|updates|cleanup-reviews|bug-reports)(\\|$)' -or $r -in 'settings.json','cleanup-exclusions.json','tweak-choices.json','data-root-recovery.json','.migrated'
 }
 function Assert-RecoveryFolderContract($Folder,$Lease) {
     $p=Join-Path $local $Folder.name;$live=@(Get-TreeFingerprint $p);$original=@($Folder.expected)

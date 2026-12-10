@@ -332,6 +332,7 @@ def validate(root: Path, contracts_only: bool = False):
     failures.extend(runpy.run_path(str(Path(__file__).with_name('check_windows_inventory.py')))['check'](root))
     failures.extend(runpy.run_path(str(Path(__file__).with_name('check_baseline_shards.py')))['check'](root))
     failures.extend(runpy.run_path(str(Path(__file__).with_name('check_finish_step.py')))['check'](root))
+    failures.extend(runpy.run_path(str(Path(__file__).with_name('check_data_folder_entries.py')))['check'](root))
     if not contracts_only:
         tweak_reads = runpy.run_path(str(Path(__file__).with_name('check_tweak_reads.py')))
         failures.extend(tweak_reads['check'](root))
