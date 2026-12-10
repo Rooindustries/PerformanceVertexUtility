@@ -817,6 +817,12 @@ try {
     Copy-Item -LiteralPath $probeExe -Destination $lockedExe
     $locked = Start-Process -FilePath $lockedExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
     $decoys.Add($locked)
+    $strangers = foreach ($start in @(@($lockedExe, ''), @($hostExe, ('policy-run "' + $lockedExe + '"')))) {
+        $stranger = New-Object RooIndustriesSuspendedProcess -ArgumentList $start
+        $suspended.Add($stranger)
+        $handle = [RooIndustriesGovernorHandle]::Open($stranger.Id, $false)
+        try { [pscustomobject]@{ process = $stranger; created = [string]$handle.CreationFileTime } } finally { $handle.Dispose() }
+    }
     $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
     $lockedFile = [IO.FileInfo]$lockedExe
     $lockedFolder = [IO.DirectoryInfo](Split-Path $lockedExe -Parent)
@@ -832,6 +838,9 @@ try {
         $unreadable = $false
         try { $null = [RooIndustriesGovernorHandle]::FileKey($lockedExe) } catch { $unreadable = $true }
         $unresolved = Remove-Governor
+        $strangerSaid = foreach ($stranger in $strangers) {
+            @((Invoke-Footprint $policyRoot $stranger.process.Id 5 $stranger.created).result.errors | ForEach-Object { $_.message }) -join ' '
+        }
     } finally {
         $folderAcl = $lockedFolder.GetAccessControl('Access')
         $null = $folderAcl.RemoveAccessRule($folderRule)
@@ -848,6 +857,13 @@ try {
         $seen = "unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.HasExited)"
         Add-Failure "A candidate whose program could not be checked was treated as settled: $seen"
     }
+    $strangerNamed = @($unresolved.problems | Where-Object { $_ -like "process $($strangers[1].process.Id):*" }).Count -gt 0
+    if (@($strangerSaid).Count -eq 2 -and @($strangerSaid | Where-Object { $_ -ne $expected }).Count -eq 0 -and -not $strangerNamed) {
+        Add-Pass 'A process that is not a governor, whose program or named request file cannot be read, is not the governor when measured or cleaned up'
+    } else {
+        Add-Failure "A process that is not a governor, whose program or named request file cannot be read, gave an error: named=$strangerNamed $($strangerSaid -join ' | ')"
+    }
+    foreach ($stranger in $strangers) { $stranger.process.Dispose() }
     Stop-RooIndustriesValidationProcess $locked
     Assert-Clean (Remove-Governor)
 
