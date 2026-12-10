@@ -21,6 +21,7 @@
     "Test-CleanupExclusions.ps1": 12,
     "Test-CleanupUninstallCapabilities.ps1": 2,
     "Test-ClientCleanupBoundary.ps1": 94,
+    "Test-CloseWhileLoadingUi.ps1": 240,
     "Test-ConstrainedLanguageUi.ps1": 900,
     "Test-CpuMeasurementAnalysis.ps1": 5,
     "Test-DataRootMarkerPaths.ps1": 1,
