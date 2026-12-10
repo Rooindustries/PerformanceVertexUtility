@@ -168,7 +168,7 @@ public partial class App : Application
             {
                 var key = AppInstance.FindOrRegisterForKey("RooIndustries.OptimizationSuite.Main");
                 if (key.IsCurrent) { timer.Stop(); key.Activated += OnRedirected; AppLog.Write("start", "The saved launch settings copy now takes new launches."); }
-                else if (ElevatedProcess(key.ProcessId)) { timer.Stop(); Quit(); }
+                else if (ElevatedProcess(key.ProcessId) && RunningChanges.TryHold() is not null) { timer.Stop(); Quit(); }
             }
             catch (Exception error) { AppLog.Write("start", "Single-window check unavailable: " + error.Message); }
         };
