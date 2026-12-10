@@ -203,6 +203,36 @@ try
     Check(!File.Exists(Path.Combine(raceFolder, "settings", "choices.json")) && race.Windows.ReadState() is null && raced.Status == "Settings were not confirmed"
             && raced.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
         "When another window removes its last saved choices between the Windows apply starting and its save, a refused apply does not bring those removed choices back");
+    foreach (var same in new[] { false, true })
+        foreach (var earlier in new[] { false, true })
+        {
+            var folder = Path.Combine(root, "language-window-" + (same ? "same" : "other") + (earlier ? "-saved" : "-new"));
+            var order = new Fixture(folder) { Missing = false, RefuseAt = "helper" };
+            if (earlier) order.Choices.Save(order.Catalog, "my-settings", [new("setting", "off")], null);
+            var ordered = await Load(order);
+            ordered.Rows[0].ToggleOn = true; await ordered.ReviewCommand.ExecuteAsync(null); ordered.Approved = true;
+            var owner = same ? ordered.ProfileId.Trim() : "theirs";
+            TweakSelection[] change = same && earlier ? [] : [new("setting", "off")];
+            var window = new TweakChoiceStore(Path.Combine(folder, "settings", "choices.json"));
+            order.AfterSave = () => window.Save(order.Catalog, owner, change, window.Read().Revision);
+            await ordered.ApplyCommand.ExecuteAsync(null);
+            var expected = new SortedDictionary<string, TweakSelection[]>(StringComparer.Ordinal);
+            if (earlier) expected[ordered.ProfileId.Trim()] = [new("setting", "off")];
+            if (change.Length == 0) expected.Remove(owner); else expected[owner] = change;
+            var stored = order.Choices.Read().Profiles;
+            Check(stored.Select(profile => profile.Id).SequenceEqual(expected.Keys) && stored.All(profile => profile.Selections.SequenceEqual(expected[profile.Id]))
+                    && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed" && ordered.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
+                "When another window saves " + (same ? "the same profile" : "a different profile") + " between a Windows apply's save and the helper's language refusal"
+                + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,") + " the refusal is shown, the other window's choices stay and the apply's own choices are gone");
+        }
+    var stuckFolder = Path.Combine(root, "language-put-back-failed");
+    var stuck = new Fixture(stuckFolder) { Missing = false, RefuseAt = "helper", FailPutBack = true };
+    var stuckModel = await Load(stuck);
+    stuckModel.Rows[0].ToggleOn = true; await stuckModel.ReviewCommand.ExecuteAsync(null); stuckModel.Approved = true;
+    await stuckModel.ApplyCommand.ExecuteAsync(null);
+    Check(stuck.Windows.ReadState() is null && stuckModel.Status == "Settings were not confirmed" && stuckModel.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal)
+            && stuckModel.Detail.Contains("could not be put back: Controlled put-back failure", StringComparison.Ordinal),
+        "When putting the choices back fails after the helper's language refusal, the refusal is still the message shown and the detail says the choices could not be put back");
     fixture = new Fixture(Path.Combine(root, "apply-failure")) { Missing = false, FailApply = true }; model = await Load(fixture);
     model.Rows[0].ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
     Check(fixture.Choices.Read().Profiles.Length == 1 && fixture.Windows.ReadState() is null && model.Status == "Choices saved; Windows changes were not confirmed" && !model.CanApply,

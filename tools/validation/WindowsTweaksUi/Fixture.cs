@@ -65,13 +65,20 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromResult(Choices.Read());
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision) => Task.FromResult(Choices.Save(catalog, id, selections, revision));
         public Action? BeforeSave { get; set; }
+        public Action? AfterSave { get; set; }
+        public bool FailPutBack { get; set; }
         public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision)
         {
             BeforeSave?.Invoke();
             var saved = Choices.Save(catalog, id, selections, revision, out var kept);
+            AfterSave?.Invoke();
             return Task.FromResult((saved, kept));
         }
-        public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept) { Choices.PutBack(kept); return Task.CompletedTask; }
+        public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept)
+        {
+            if (FailPutBack) return Task.FromException(new IOException("Controlled put-back failure"));
+            Choices.PutBack(kept); return Task.CompletedTask;
+        }
         public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false)
         {
             RecoveryReads++;

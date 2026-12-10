@@ -894,6 +894,52 @@ try {
             }
         }
     }
+    Test-Arm 'A Windows setting whose review file changed before PowerShell is locked down is refused at Apply and saves nothing' {
+        $start=Get-Tree $operations
+        try{
+            Clear-Choices
+            Set-LanguageMode 'FullLanguage'
+            Select-Setting
+            $script:clicked=$false
+            Wait-Until {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $script:clicked -and $approval -and $approval.Current.IsEnabled
+            } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
+            $reviewed=@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'windows-settings-*'|Where-Object {$start -notcontains ($_.FullName+'=')}|ForEach-Object {Join-Path $_.FullName 'preview.json'}|Where-Object {Test-Path -LiteralPath $_})
+            if($reviewed.Count -ne 1){throw ('The review file was not found once: '+($reviewed -join ' | '))}
+            [IO.File]::AppendAllText($reviewed[0],' ')
+            Switch-Constrained 'Windows tweaks' {
+                $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $approval -and $approval.Current.IsEnabled
+            }
+            $logs=Join-Path $data 'logs'
+            $files={@(Get-Tree $data|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
+            $before=& $files
+            $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+            $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            $script:clicked=$false
+            $script:status=''
+            $earlier=Get-Name 'WindowsTweaksStatus'
+            $waited=Wait-Result {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                $script:status=Get-Name 'WindowsTweaksStatus'
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+            } {'Clicked: '+$script:clicked+' || status: '+$script:status}
+            $detail=Get-Name 'WindowsTweaksDetail'
+            Close-App
+            $after=& $files
+            if($waited){Assert-Unchanged 'The data folder' $before $after $waited}
+            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            Assert-Unchanged 'The data folder' $before $after
+        } finally {
+            try{Close-App}finally{
+                Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
+                Restore-Choices
+                Remove-Made $operations $start
+            }
+        }
+    }
     Test-Arm 'Turning off saved settings is refused when PowerShell is locked down while the app waits for the saved settings lock' {
         Close-App
         $start=Get-Tree $operations

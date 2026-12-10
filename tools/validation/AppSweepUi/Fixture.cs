@@ -454,7 +454,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
             => ServiceSteps.Then(selections.Length == 0 ? "remove saved choices" : "save choices", () => new TweakChoiceFile(1, WindowsContext.Owner, "fixture-revision", []));
         public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
-            => ServiceSteps.Then("save choices", () => (new TweakChoiceFile(1, WindowsContext.Owner, "fixture-revision", []), new TweakChoiceKept(null, true, "fixture-revision")));
+            => ServiceSteps.Then("save choices", () => (new TweakChoiceFile(1, WindowsContext.Owner, "fixture-revision", []), new TweakChoiceKept(null, true, "fixture-revision", null, null)));
         public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept) => throw new InvalidOperationException("Unexpected saved choices put-back.");
         public async Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool accepted, Func<Task>? beforeChange = null)
         {
