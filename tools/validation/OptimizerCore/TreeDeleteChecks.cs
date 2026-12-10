@@ -65,6 +65,44 @@ static class TreeDeleteChecks
             check(left.Contains(@"a\x.txt") && left.Contains(@"b\new.txt") && left.Contains(@"b\link") && Intact() && File.Exists(Path.Combine(matched, "a", "x.txt")) && File.Exists(Path.Combine(matched, "b", "new.txt")) && !File.Exists(Path.Combine(matched, "a", "y.txt")) && !File.Exists(Path.Combine(matched, "b", "z.txt")) && !File.Exists(Path.Combine(matched, "c.txt")),
                 "Only entries that still match their listing are deleted and the changed, new or linked ones are named as kept");
 
+            var whole = Tree(root, "whole");
+            var wholeLeft = FileLease.DeleteMatching(whole, FileLease.Entries(whole));
+            check(wholeLeft.Count == 0 && !Directory.Exists(whole), "A tree that still matches its listing is removed and nothing is named as kept");
+
+            var writing = Tree(root, "writing");
+            var writingListed = FileLease.Entries(writing);
+            List<string>? writingLeft = null;
+            using (new FileStream(Path.Combine(writing, "c.txt"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                try { writingLeft = FileLease.DeleteMatching(writing, writingListed); } catch (System.ComponentModel.Win32Exception) { }
+            check(writingLeft is { Count: 2 } && writingLeft.Contains("") && writingLeft.Contains("c.txt") && File.Exists(Path.Combine(writing, "c.txt")) && !Directory.Exists(Path.Combine(writing, "a")) && !Directory.Exists(Path.Combine(writing, "b")),
+                "A file another program holds open for writing is named as kept while the rest of the tree is removed");
+
+            var refusing = Tree(root, "refusing");
+            var refusingListed = FileLease.Entries(refusing);
+            var refusingFile = new FileInfo(Path.Combine(refusing, "c.txt"));
+            var refusingFolder = new DirectoryInfo(refusing);
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var noDelete = new FileSystemAccessRule(admins, FileSystemRights.Delete, AccessControlType.Deny);
+            var noChildDelete = new FileSystemAccessRule(admins, FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Deny);
+            var fileSecurity = refusingFile.GetAccessControl();
+            fileSecurity.AddAccessRule(noDelete);
+            refusingFile.SetAccessControl(fileSecurity);
+            var folderSecurity = refusingFolder.GetAccessControl();
+            folderSecurity.AddAccessRule(noChildDelete);
+            refusingFolder.SetAccessControl(folderSecurity);
+            List<string>? refusingLeft = null;
+            try { refusingLeft = FileLease.DeleteMatching(refusing, refusingListed); }
+            catch (System.ComponentModel.Win32Exception) { }
+            finally
+            {
+                fileSecurity.RemoveAccessRuleSpecific(noDelete);
+                refusingFile.SetAccessControl(fileSecurity);
+                folderSecurity.RemoveAccessRuleSpecific(noChildDelete);
+                refusingFolder.SetAccessControl(folderSecurity);
+            }
+            check(refusingLeft is { Count: 2 } && refusingLeft.Contains("") && refusingLeft.Contains("c.txt") && File.Exists(refusingFile.FullName) && !Directory.Exists(Path.Combine(refusing, "a")) && !Directory.Exists(Path.Combine(refusing, "b")),
+                "A file the deleter is refused access to is named as kept while the rest of the tree is removed");
+
             var unreadable = Tree(root, "unreadable");
             AliasOwnershipChecks.Junction(Path.Combine(unreadable, "a", "link"), canary);
             DenyReading(Path.Combine(unreadable, "c.txt"), link: false);

@@ -220,6 +220,11 @@ function New-RooIndustriesWalledLink([string]$Wall, [string]$Target) {
     throw ('The fixture link can still be read by administrators: ' + $link)
 }
 
+function Block-RooIndustriesFolderDelete([string]$Folder) {
+    icacls.exe $Folder /deny '*S-1-5-32-544:(DC)' '*S-1-5-32-544:(CI)(NP)(IO)(DE)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('Folders made in this folder could not be kept from deletion: ' + $Folder) }
+}
+
 function Remove-RooIndustriesFixtureLinks([string]$Root) {
     if (-not [IO.Directory]::Exists($Root)) { return }
     $pending = New-Object System.Collections.Generic.Stack[string]

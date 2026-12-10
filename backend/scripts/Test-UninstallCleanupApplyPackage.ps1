@@ -389,13 +389,13 @@ try {
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }
-    Assert ($partial.status -eq 'partial' -and -not $partial.dryRun -and $partial.summary.deletedCount -eq 1 -and $partial.summary.restoreReady) 'A locked second target preserves the first deletion and recovery details'
+    Assert ($partial.status -eq 'success' -and -not $partial.dryRun -and $partial.summary.deletedCount -eq 1 -and $partial.summary.restoreReady -and $partial.summary.skippedCount -eq 1 -and $partial.skipped[0].target -eq $case.targets[1] -and (Test-Path -LiteralPath $case.targets[1])) 'A target another program holds open is kept and named while the other target is removed'
     $partialJournal=Get-Content $a.RollbackManifestPath -Raw | ConvertFrom-Json
     Assert ($partialJournal.fileBackups[1].deleteAttempted -and -not $partialJournal.fileBackups[1].deleted) 'Failed deletion remains distinguishable from successful deletion'
     $retry=Read-Result (& $applyScript @a)
-    Assert ($retry.executionReused -and $retry.status -eq 'partial' -and (Test-Path $case.targets[1])) 'Retry of an incomplete operation cannot silently delete more files'
+    Assert ($retry.executionReused -and $retry.status -eq 'success' -and (Test-Path $case.targets[1]) -and $retry.summary.skippedCount -eq 1 -and $retry.skipped[0].target -eq $case.targets[1]) 'Repeating the same approved cleanup names the same kept target and deletes nothing more'
     $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
-    Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt'))) 'Partial execution can be recovered through the normal restore command'
+    Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt')) -and @($restored.restoredItems | Where-Object { @($_.left) -contains $case.targets[1] }).Count -eq 1) 'A cleanup that kept a target is recovered through the normal restore command, which says the kept target was left'
     $case=New-Case 'changed-after-backup'; $a=$case.args
     $changePrelude=@'
 Import-Module Microsoft.PowerShell.Management
@@ -408,6 +408,24 @@ function global:Copy-Item {
     $changed=Read-Result (Invoke-ChildApply $a $changePrelude $case.root)
     $changedFile=Join-Path $case.targets[0] 'nested\data.txt'
     Assert ($changed.status -eq 'success' -and -not (Test-Path -LiteralPath $case.targets[1]) -and (Test-Path -LiteralPath $changedFile) -and (Get-Content -LiteralPath $changedFile -Raw) -like '*changed after backup*' -and @($changed.skipped | Where-Object { $_.target -eq $changedFile }).Count -eq 1) 'A file changed after its backup is kept and named while unchanged targets are deleted'
+    Assert ($changed.summary.deletedCount -eq 1 -and @($changed.skipped | Where-Object { $_.target -eq $case.targets[1] }).Count -eq 0) 'A target that still matches its backup is removed, counted and not named as kept'
+    $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Assert ($undone.status -eq 'success' -and (Get-Content -LiteralPath $case.targets[1] -Raw).Trim() -eq 'original file' -and (Get-Content -LiteralPath $changedFile -Raw) -like '*changed after backup*' -and @($undone.restoredItems | Where-Object { @($_.left) -contains $changedFile }).Count -eq 1) 'Undo after a partial cleanup puts back what was deleted and leaves the newer kept file as it is, saying so'
+    $case=New-Case 'changed-before-delete'; $a=$case.args
+    $deletePrelude=@'
+function global:ConvertTo-Json {
+    [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)][AllowNull()][object]$InputObject, [int]$Depth = 2, [switch]$Compress)
+    begin { $step = { Microsoft.PowerShell.Utility\ConvertTo-Json @PSBoundParameters }.GetSteppablePipeline(); $step.Begin($PSCmdlet) }
+    process {
+        if ($InputObject -is [hashtable] -and $InputObject.ContainsKey('entries') -and [string]$InputObject.fileTargets[0] -like '*\cache') { [IO.File]::AppendAllText((Join-Path ([string]$InputObject.fileTargets[0]) 'nested\data.txt'), ' changed before delete') }
+        $step.Process($_)
+    }
+    end { $step.End() }
+}
+'@
+    $late=Read-Result (Invoke-ChildApply $a $deletePrelude $case.root)
+    $lateFile=Join-Path $case.targets[0] 'nested\data.txt'
+    Assert ($late.status -eq 'success' -and -not (Test-Path -LiteralPath $case.targets[1]) -and (Get-Content -LiteralPath $lateFile -Raw) -like '*changed before delete*' -and @($late.skipped | Where-Object { $_.target -eq $lateFile }).Count -eq 1) 'A file changed after its backup finished and before the delete reached it is kept and named'
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
     $held=[IO.File]::Open($a.RollbackManifestPath+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)

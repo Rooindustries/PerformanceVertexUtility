@@ -518,10 +518,10 @@ function global:Get-FileHash {
     $partialDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     $kept=(Read-RooIndustriesOperationJson $a.JournalPath).data.entries
     $partialScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId -AllowFixtureExecution)
-    $savedDotNet=$env:ROO_INDUSTRIES_DOTNET_EXE
-    try{$env:ROO_INDUSTRIES_DOTNET_EXE=Join-Path $root 'missing-runtime\dotnet.exe';$keptScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId -AllowFixtureExecution)}
-    finally{$env:ROO_INDUSTRIES_DOTNET_EXE=$savedDotNet}
-    $keptScratch=@(Get-ChildItem -LiteralPath (Split-Path $a.JournalPath -Parent) -Directory -Filter 'leftover-discovery-*')
+    $journalFolder=Split-Path $a.JournalPath -Parent
+    try{Block-RooIndustriesFolderDelete $journalFolder;$keptScan=Read-Result (& (Join-Path $PSScriptRoot 'Invoke-RemovalLeftovers.ps1') -Action Scan -QueueJournalPath $a.JournalPath -AppId $case.plan.entries[0].appId -AllowFixtureExecution)}
+    finally{icacls.exe $journalFolder /remove:d '*S-1-5-32-544'|Out-Null}
+    $keptScratch=@(Get-ChildItem -LiteralPath $journalFolder -Directory -Filter 'leftover-discovery-*')
     $keptWarning=@($keptScan.warnings|Where-Object {$_.code -eq 'REMOVAL_LEFTOVERS_SCRATCH_KEPT'})
     Assert ($keptScan.status -eq 'preview' -and @($keptScan.errors).Count -eq 0 -and $keptScratch.Count -eq 1 -and $keptWarning.Count -eq 1 -and $keptWarning[0].message.Contains($keptScratch[0].FullName)) 'A leftover scan whose temp folder cannot be removed still returns its result and names the kept folder'
     $case=New-Case 'restart-no-invocation';$a=$case.args

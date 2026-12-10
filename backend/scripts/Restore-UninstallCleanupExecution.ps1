@@ -51,6 +51,15 @@ function New-CleanupRestoreGate {
     }
 }
 
+function Get-CleanupRestoreEntries([object]$Backup) {
+    $kept = @(Get-RooIndustriesUninstallPropertyArray $Backup 'kept')
+    foreach ($entry in @(Get-RooIndustriesUninstallPropertyArray $Backup 'entries' | Sort-Object { ([string]$_.relative).Length })) {
+        $relative = [string]$entry.relative
+        $target = if ($relative) { Join-Path ([string]$Backup.source) $relative } else { [string]$Backup.source }
+        if ($target -notin $kept) { [pscustomobject]@{ source = $(if ($relative) { Join-Path ([string]$Backup.backupPath) $relative } else { [string]$Backup.backupPath }); target = $target; folder = [bool]$entry.folder } }
+    }
+}
+
 $restored = New-Object System.Collections.Generic.List[object]
 $restoreStarted = $false
 $lock = $null
@@ -76,7 +85,13 @@ try {
     $escapedTargets = @($backups | Where-Object { -not (Test-CleanupRestorePathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) $fixtureRoot) })
     $missingBackups = @($backups | Where-Object { -not (Test-Path -LiteralPath ([string](Get-RooIndustriesUninstallPropertyValue $_ 'backupPath' ''))) })
     $conflicts = @($backups | Where-Object { Test-Path -LiteralPath ([string]$_.backupPath) } | ForEach-Object {
-        Get-RooIndustriesCleanupRestoreConflicts ([string]$_.backupPath) ([string]$_.source) ([string]$_.type)
+        if (-not @(Get-RooIndustriesUninstallPropertyArray $_ 'kept').Count) { Get-RooIndustriesCleanupRestoreConflicts ([string]$_.backupPath) ([string]$_.source) ([string]$_.type) }
+        else {
+            foreach ($entry in @(Get-CleanupRestoreEntries $_)) {
+                if (-not $entry.folder) { Get-RooIndustriesCleanupRestoreConflicts $entry.source $entry.target 'file' }
+                elseif (Test-Path -LiteralPath $entry.target -PathType Leaf) { [pscustomobject]@{ target = $entry.target; reason = 'A file now exists where this folder was.' } }
+            }
+        }
     })
     if ($realSystemRollback) {
         $backupRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'backupRoot' '')
@@ -126,7 +141,22 @@ try {
             if ((Test-RooIndustriesCleanupReparsePath $target) -or (Test-RooIndustriesCleanupReparsePath $source)) { throw 'Restore encountered a reparse path.' }
             $restoreStarted = $true
             Ensure-RooIndustriesUninstallDirectory (Split-Path $target -Parent)
-            if ($type -eq 'folder') {
+            $left = @(Get-RooIndustriesUninstallPropertyArray $backup 'kept')
+            if ($left.Count) {
+                $alreadyPresent = $true
+                foreach ($entry in @(Get-CleanupRestoreEntries $backup)) {
+                    if (Test-RooIndustriesCleanupReparsePath $entry.target) { throw 'Restore encountered a reparse path.' }
+                    if ($entry.folder) {
+                        if (Test-Path -LiteralPath $entry.target -PathType Leaf) { throw "Restore target changed after cleanup: $($entry.target)" }
+                        if (-not (Test-Path -LiteralPath $entry.target -PathType Container)) { Ensure-RooIndustriesUninstallDirectory $entry.target; $alreadyPresent = $false }
+                    } elseif (Test-Path -LiteralPath $entry.target) {
+                        if (-not (Test-RooIndustriesCleanupSameFile $entry.source $entry.target)) { throw "Restore target changed after cleanup: $($entry.target)" }
+                    } else {
+                        [IO.File]::Copy($entry.source, $entry.target, $false)
+                        $alreadyPresent = $false
+                    }
+                }
+            } elseif ($type -eq 'folder') {
                 $alreadyPresent = Copy-RooIndustriesCleanupRestoreTree $source $target
             } else {
                 $alreadyPresent = Test-Path -LiteralPath $target
@@ -143,6 +173,7 @@ try {
                 target = $target
                 restored = $true
                 alreadyPresent = $alreadyPresent
+                left = $left
             }) | Out-Null
         }
     }

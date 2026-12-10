@@ -114,6 +114,7 @@ function Copy-ApplyPackageBackup {
         deleted = $false
         reason = 'Copied before cleanup.'
         entries = $entries
+        kept = @()
     }
 }
 
@@ -346,7 +347,7 @@ try {
                 $executionStarted = $true
                 $removed = Remove-ApplyPackageTarget $backup
                 $backup.deleted = $removed.deleted
-                foreach ($left in $removed.left) { $skipped.Add([pscustomobject]@{ itemId = $backup.itemId; target = $left; reason = 'It changed after its backup or could not be checked, so it was kept.' }) | Out-Null }
+                $backup.kept = @($removed.left)
                 $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.deleted } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $true } })
                 Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                 $sequence.Add([pscustomobject]@{ runner = 'leftover-cleanup'; target = $backup.source; completed = $backup.deleted }) | Out-Null
@@ -366,6 +367,7 @@ try {
     if ($null -ne $lock) { $lock.Dispose() }
 }
 $records = @(if ($null -ne $journal) { Get-RooIndustriesUninstallPropertyArray $journal 'fileBackups' })
+foreach ($record in $records) { foreach ($left in @(Get-RooIndustriesUninstallPropertyArray $record 'kept')) { $skipped.Add([pscustomobject]@{ itemId = $record.itemId; target = $left; reason = 'It changed after its backup or could not be checked, so it was kept.' }) | Out-Null } }
 $restoreReady = $executionStarted -and $null -ne $journal -and (Test-Path -LiteralPath $resolvedRollbackManifestPath) -and $records.Count -gt 0
 $result = [pscustomobject]@{
     actionId = 'apps.invokeUninstallCleanupApplyPackage'; schemaVersion = 1; productName = $script:RooIndustriesUninstallProductName

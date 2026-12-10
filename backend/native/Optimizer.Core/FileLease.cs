@@ -300,15 +300,17 @@ public sealed class FileLease : IDisposable
         foreach (var entry in entries.OrderByDescending(item => item.Relative.Length == 0 ? 0 : item.Relative.Count(c => c == '\\') + 1))
         {
             try { DeleteMatch(Under(path, entry.Relative), entry); }
-            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
+            catch (Exception error) when (error is Win32Exception or IOException) { }
         }
-        try { return Listing(path).Select(item => item.Relative).ToList(); }
-        catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { return []; }
+        return Listing(path).Select(item => item.Relative).ToList();
     }
 
     private static List<(string Relative, TreeEntry? Entry)> Listing(string path)
     {
-        var found = new List<(string Relative, TreeEntry? Entry)> { ("", Walk(path, (parent, name) => Describe(parent, name, ""))) };
+        var found = new List<(string Relative, TreeEntry? Entry)>();
+        try { found.Add(("", Walk(path, (parent, name) => Describe(parent, name, "")))); }
+        catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { return found; }
+        var gone = new HashSet<int>();
         var folders = new Stack<int>();
         if (found[0].Entry is { Folder: true }) folders.Push(0);
         while (folders.TryPop(out var index))
@@ -324,7 +326,9 @@ public sealed class FileLease : IDisposable
                     {
                         foreach (var child in names)
                         {
-                            var entry = Describe(folder, child.Name, Under(relative, child.Name));
+                            TreeEntry? entry;
+                            try { entry = Describe(folder, child.Name, Under(relative, child.Name)); }
+                            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { continue; }
                             found.Add((Under(relative, child.Name), entry));
                             if (entry is { Folder: true }) folders.Push(found.Count - 1);
                         }
@@ -333,9 +337,10 @@ public sealed class FileLease : IDisposable
                     return true;
                 });
             }
+            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { gone.Add(index); }
             catch (Win32Exception) { found[index] = (relative, null); }
         }
-        return found;
+        return found.Where((_, index) => !gone.Contains(index)).ToList();
     }
 
     private static string Under(string path, string relative) => relative.Length == 0 ? path : System.IO.Path.Combine(path, relative);
@@ -350,7 +355,7 @@ public sealed class FileLease : IDisposable
             var folder = (basic.FileAttributes & 0x10) != 0;
             return new TreeEntry(relative, Identity(entry), folder ? 0 : Standard(entry).EndOfFile, folder ? 0 : basic.LastWriteTime, folder);
         }
-        catch (Win32Exception) { return null; }
+        catch (Win32Exception error) when (error.NativeErrorCode is not (2 or 3)) { return null; }
     }
 
     private static bool DeleteMatch(string path, TreeEntry expected) => Walk(path, (parent, name) =>
