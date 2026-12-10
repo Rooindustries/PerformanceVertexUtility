@@ -14,6 +14,10 @@ static class InheritedPermissionChecks
         RoundTrip(check, "LocalAppData", local, explicitDefault: true, probe: false);
         RoundTrip(check, "ProgramData", Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), explicitDefault: false, probe: true);
         RoundTrip(check, "Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), explicitDefault: false, probe: false);
+#if GOVERNOR_TEST_HOOKS
+        CheckCopy(check, hold: false);
+        CheckCopy(check, hold: true);
+#endif
         UnfilledRestoreFile(check);
     }
 
@@ -32,24 +36,29 @@ static class InheritedPermissionChecks
         return operations;
     }
 
-    static void RoundTrip(Action<bool, string> check, string name, string location, bool explicitDefault, bool probe)
+    static string Location(string root, string location)
     {
-        var root = TestFixtures.InheritingRoot("inherited-" + name.Replace(" ", "-").ToLowerInvariant());
-        var parent = location;
         var own = Sddl(location);
         var inheritable = Regex.IsMatch(own, @"\(A;[A-Z]*OI") && Regex.IsMatch(own, @"\(A;[A-Z]*CI");
         if (!inheritable || (BitConverter.ToUInt16(Read(location), 2) & 0x400) == 0 || !string.Equals(Path.GetPathRoot(Path.GetFullPath(location)), Path.GetPathRoot(Path.GetFullPath(root)), StringComparison.OrdinalIgnoreCase))
         {
-            parent = Path.Combine(root, "location");
+            var parent = Path.Combine(root, "location");
             var mirror = new DirectorySecurity();
             mirror.SetSecurityDescriptorSddlForm("D:P" + (inheritable ? Aces(own, "ID") : Regex.Replace(Aces(own, "ID|OI|CI|IO"), @"\(([A-Z]+);;", "($1;OICI;")));
             Directory.CreateDirectory(parent).SetAccessControl(mirror);
+            return parent;
         }
+        return location;
+    }
+
+    static void RoundTrip(Action<bool, string> check, string name, string location, bool explicitDefault, bool probe)
+    {
+        var root = TestFixtures.InheritingRoot("inherited-" + name.Replace(" ", "-").ToLowerInvariant());
+        var parent = Location(root, location);
         var app = Path.Combine(parent, "RooIndustriesInheritedFixture-" + Guid.NewGuid().ToString("N"));
         var data = Path.Combine(app, "data");
         var file = Path.Combine(data, "settings.txt");
         var made = Path.Combine(app, "defaults.txt");
-        var target = Path.Combine(root, "target");
         var authority = Authority("inherited-" + name);
         var engine = new FileCleanupEngine(() => authority);
         try
@@ -72,22 +81,7 @@ static class InheritedPermissionChecks
             var before = probe ? DataRootHarness.Standard("open-write", operations) : "";
 #if GOVERNOR_TEST_HOOKS
             var during = "not run";
-            var late = "not run";
-            var scratch = "";
-            Directory.CreateDirectory(target);
-            File.WriteAllText(Path.Combine(target, "kept.txt"), "kept");
-            if (probe) FileCleanupEngine.Verifying = path =>
-            {
-                if (during == "not run" && File.Exists(path)) during = DataRootHarness.Standard("open-write", operations);
-                if (path == scratch && late == "not run")
-                {
-                    late = DataRootHarness.Standard("plant", path, "late.txt|late");
-                    File.WriteAllText(Path.Combine(path, "planted.txt"), "planted");
-                    File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(path, "sub")).FullName, "inner.txt"), "inner");
-                    AliasOwnershipChecks.Junction(Path.Combine(path, "link"), target);
-                }
-                else if (scratch.Length == 0 && Directory.Exists(path)) scratch = path;
-            };
+            if (probe) FileCleanupEngine.Verifying = path => { if (during == "not run" && File.Exists(path)) during = DataRootHarness.Standard("open-write", operations); };
 #endif
             var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var after = probe ? DataRootHarness.Standard("open-write", operations) : "";
@@ -103,10 +97,6 @@ static class InheritedPermissionChecks
             {
 #if GOVERNOR_TEST_HOOKS
                 check(Closed(during), "A standard account cannot open any file in operations for write while Apply checks a backup copy of a ProgramData app file: " + during);
-                var left = Directory.GetFileSystemEntries(operations, "verify-*");
-                var kept = Directory.GetFiles(target).Length == 1 && File.ReadAllText(Path.Combine(target, "kept.txt")) == "kept";
-                check(late.StartsWith("DENIED", StringComparison.Ordinal) && left.Length == 0 && kept && applied.Status == "applied",
-                    "A standard account cannot write into a ProgramData folder's backup check copy after the compare, and a file, a folder and a junction left in it are all removed without touching the junction's target: after the compare " + late + ", left " + string.Join(", ", left.Select(Path.GetFileName)) + ", target kept " + kept + ", applied " + applied.Status);
 #endif
                 check(Closed(before), "A standard account cannot open any file in operations for write before Apply of a ProgramData app folder: " + before);
                 check(Closed(after), "A standard account cannot open any file in operations for write after Apply of a ProgramData app folder: " + after);
@@ -122,6 +112,83 @@ static class InheritedPermissionChecks
         }
         check(!Directory.Exists(app) && !Directory.Exists(root), "The " + name + " permissions fixture is removed");
     }
+
+#if GOVERNOR_TEST_HOOKS
+    static void CheckCopy(Action<bool, string> check, bool hold)
+    {
+        var name = hold ? "held" : "planted";
+        var root = TestFixtures.InheritingRoot("check-copy-" + name);
+        var app = Path.Combine(Location(root, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)), "RooIndustriesCheckCopyFixture-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(app, "settings.txt");
+        var target = Path.Combine(root, "target");
+        var signal = Path.Combine(DataRootHarness.Local, "RooIndustriesDataFix-hold-" + Guid.NewGuid().ToString("N"));
+        var authority = Authority("check-copy-" + name);
+        var engine = new FileCleanupEngine(() => authority);
+        Task<string>? holder = null;
+        try
+        {
+            var operations = Operations(root);
+            Directory.CreateDirectory(app);
+            File.WriteAllText(file, name);
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "kept.txt"), "kept");
+            var review = Path.Combine(operations, "review.json");
+            var journal = Path.Combine(operations, "journal.json");
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
+            var before = DataRootHarness.Standard("open-write", operations);
+            string scratch = "", planted = "not run", late = "not run";
+            FileCleanupEngine.Verifying = path =>
+            {
+                if (scratch.Length == 0 && Directory.Exists(path))
+                {
+                    scratch = path;
+                    if (!hold) planted = DataRootHarness.Standard("plant-owned", path, target);
+                    else
+                    {
+                        holder = Task.Run(() => DataRootHarness.Standard("hold", Path.Combine(path, "held.txt"), signal));
+                        for (var index = 0; index < 300 && DataRootHarness.Read(signal + ".ready") is null; index++) Thread.Sleep(100);
+                        planted = DataRootHarness.Read(signal + ".ready") ?? "not held";
+                    }
+                }
+                else if (!hold && path == scratch && late == "not run") late = DataRootHarness.Standard("plant", path, "late.txt|late");
+            };
+            var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
+            FileCleanupEngine.Verifying = null;
+            var reason = string.Join("; ", applied.Entries.Select(entry => entry.Error).OfType<string>());
+            var left = Directory.GetFileSystemEntries(operations, "*verify-*");
+            var leftNames = string.Join(", ", left.SelectMany(entry => DataRootHarness.Names(entry).Select(child => Path.GetFileName(entry) + "\\" + child).Prepend(Path.GetFileName(entry))));
+            if (!hold)
+            {
+                var after = DataRootHarness.Standard("open-write", operations);
+                var kept = Directory.GetFiles(target).Length == 1 && File.ReadAllText(Path.Combine(target, "kept.txt")) == "kept";
+                check(planted.StartsWith("PLANTED", StringComparison.Ordinal) && late.StartsWith("DENIED", StringComparison.Ordinal) && left.Length == 0 && kept,
+                    "A standard account plants an owner-only file, a folder and a junction in a ProgramData folder's backup check copy while it carries the source permissions, cannot write into it after the compare, and Apply removes everything planted without touching the junction's target: planted " + planted + ", after the compare " + late + ", left " + leftNames + ", target kept " + kept + ", apply " + applied.Status + ", reason " + reason);
+                check(Closed(before) && Closed(after), "A standard account cannot open any file in operations for write before or after Apply when it planted items in a ProgramData folder's backup check copy: before " + before + ", after " + after);
+            }
+            else
+            {
+                var untouched = File.Exists(file) && File.ReadAllText(file) == name;
+                File.WriteAllText(signal + ".release", "");
+                var released = holder?.Wait(60000) == true ? holder.Result : "not released";
+                var again = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                var rest = Directory.GetFileSystemEntries(operations, "*verify-*");
+                check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && reason.Contains(scratch, StringComparison.OrdinalIgnoreCase) && untouched,
+                    "A standard account that plants a file in a ProgramData folder's backup check copy and holds it open without delete sharing makes Apply fail and name the copy, and the app is untouched: held " + planted + ", apply " + applied.Status + ", reason " + reason + ", copy " + scratch + ", left " + leftNames + ", app untouched " + untouched);
+                check(released.Contains("RELEASED", StringComparison.Ordinal) && again.Status == "applied" && rest.Length == 0 && !Directory.Exists(app),
+                    "After the holder exits, the next Apply of that cleanup removes the check copy it left and finishes: holder " + released + ", apply " + again.Status + ", left " + string.Join(", ", rest.Select(Path.GetFileName)) + ", reason " + string.Join("; ", again.Entries.Select(entry => entry.Error).OfType<string>()));
+                check(Closed(before), "A standard account cannot open any file in operations for write before Apply when it holds a file it planted in a ProgramData folder's backup check copy: " + before);
+            }
+        }
+        finally
+        {
+            FileCleanupEngine.Verifying = null;
+            File.WriteAllText(signal + ".release", "");
+            holder?.ContinueWith(_ => { }).Wait(60000);
+            DataRootHarness.Delete(app, root, signal + ".ready", signal + ".release");
+        }
+        check(!Directory.Exists(app) && !Directory.Exists(root), "The " + name + " check copy fixture is removed");
+    }
+#endif
 
     static void UnfilledRestoreFile(Action<bool, string> check)
     {

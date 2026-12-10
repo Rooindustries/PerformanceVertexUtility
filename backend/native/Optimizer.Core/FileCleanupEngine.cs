@@ -65,6 +65,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         void Commit() { at = null; Save(journalPath, journal); }
         try
         {
+            foreach (var stale in Directory.GetFileSystemEntries(directory, Path.GetFileNameWithoutExtension(journalPath) + "-verify-*")) using (PrivilegeScope.FilePolicy()) FileLease.DeleteTree(stale);
             if (resuming) Reopen(journal, held);
             else foreach (var file in preview.Files)
             {
@@ -89,7 +90,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { at = null; throw; }
                 at = null;
                 entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
-                VerifyBackup(entry, directory);
+                VerifyBackup(entry, Path.ChangeExtension(journalPath, null));
                 at = entry;
                 if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
                 entry.Status = "backedUp";
@@ -346,9 +347,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (current.Identity != placed || !entry.Original.SameRestorableData(current)) throw new InvalidDataException("Restored file data or permissions differ from the backup.");
     }
 
-    private static void VerifyBackup(FileBackupEntry entry, string directory)
+    private static void VerifyBackup(FileBackupEntry entry, string journal)
     {
-        var path = Path.Combine(directory, "verify-" + Guid.NewGuid().ToString("N"));
+        var path = journal + "-verify-" + Guid.NewGuid().ToString("N");
         using var restored = FileLease.CreateProtected(path, entry.Original.Directory);
         try
         {
