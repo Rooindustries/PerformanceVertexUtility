@@ -120,7 +120,7 @@ run_all() {
       validators) MINUTES=150 phase validators ;;
       release-build) MINUTES=40 phase release-build -BuildOutput "$REMOTE_RELEASE" ;;
       install-old) phase install-old -OldInstaller "$old" ;;
-      upgrade) phase upgrade -NewInstaller "$new" ;;
+      upgrade) phase upgrade -NewInstaller "$new" -PayloadHashes "${PAYLOAD_HASHES:-$REMOTE_EVIDENCE\\payload-hashes.json}" ;;
       static-checks) phase static-checks ;;
       setup-fallbacks) MINUTES=30 phase setup-fallbacks ;;
       summary) phase summary ;;

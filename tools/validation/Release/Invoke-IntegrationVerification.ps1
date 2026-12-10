@@ -6,6 +6,7 @@
     [string]$OldInstaller='',
     [string]$NewInstaller='',
     [string]$OtherInstaller='',
+    [string]$PayloadHashes='',
     [string]$Label='other',
     [int]$Minutes=45,
     [string[]]$Only=@(),
@@ -187,6 +188,7 @@ function Get-VerificationInvocationTask {
         return $task.path+$task.name
     }finally{$parent.Dispose()}
 }
+function Get-UninstallKeys {Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue|Where-Object {$_.PSChildName -match 'RooIndustries|OptimizationSuite' -or $_.PSChildName -like '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*'}}
 function Get-MachineState {
     $invocationTask=Get-VerificationInvocationTask
     $hypervisor=@((Invoke-Native bcdedit.exe @('/enum','{current}')).Text -split "`n"|Where-Object {$_ -match 'hypervisorlaunchtype'})
@@ -202,7 +204,7 @@ function Get-MachineState {
         pendingFileRenames=(@($rename)-join '|')
         tasks=@(Get-ScheduledTask -ErrorAction Stop|Where-Object {$_.TaskName -match 'OptimizationSuite|Protected Session|RooIndustries' -and ($_.TaskPath+$_.TaskName) -cne $invocationTask}|ForEach-Object {$_.TaskPath+$_.TaskName}|Sort-Object)
         productKeys=@($productKeys|Where-Object {Test-Path -LiteralPath $_})
-        uninstallEntries=@(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue|Where-Object {$_.PSChildName -match 'RooIndustries|OptimizationSuite' -or $_.PSChildName -like '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}*'}|ForEach-Object PSChildName)
+        uninstallEntries=@(Get-UninstallKeys|ForEach-Object PSChildName)
         appFolder=(Test-Path -LiteralPath 'C:\Program Files\Roo Industries')
         enableTransparency=$(if($null -ne $transparency){[string]$transparency}else{'<absent>'})
         ifeoProbeKey=(Test-Path -LiteralPath $ifeoProbe)
@@ -1080,12 +1082,19 @@ function Assert-RecoveryProbePreflight([string]$TempRoot=$env:TEMP,[object[]]$Pr
     foreach($name in @($names|ForEach-Object {$_+'.exe'})+@('roo-industries-migration-state.json','roo-industries-governor-installed')){if(Test-Path -LiteralPath (Join-Path $TempRoot $name)){throw ('Existing test remnant must be recovered first: '+$name)}}
 }
 
+$productDll='(^|[\\/])(Optimizer|RooIndustries)\.[^\\/]*\.dll$'
 function Get-InstalledFingerprint {
     [ordered]@{
-        app=(Get-FileHash -LiteralPath (Join-Path $app 'app\RooIndustries.OptimizationSuite.App.dll') -Algorithm SHA256).Hash
-        host=(Get-FileHash -LiteralPath (Join-Path $app 'backend\bin\optimizer\Optimizer.Host.dll') -Algorithm SHA256).Hash
+        files=@(Get-ChildItem -LiteralPath $app -Recurse -File|Where-Object {$_.FullName -match $productDll}|ForEach-Object {[ordered]@{path=$_.FullName.Substring($app.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}})
         version=(Get-Item -LiteralPath (Join-Path $app 'app\RooIndustries.OptimizationSuite.App.exe')).VersionInfo.ProductVersion
+        entryVersion=@(Get-UninstallKeys|ForEach-Object {$_.GetValue('DisplayVersion')}) -join ','
     }
+}
+function Compare-ProductDlls($Installed,$Payload){
+    $have=@{};$want=@{}
+    foreach($row in $Installed){$have[$row.path]=$row.sha256}
+    foreach($row in $Payload){if($row.path -match $productDll){$want[$row.path]=$row.sha256}}
+    @($want.Keys)+@($have.Keys)|Sort-Object -Unique|Where-Object {$have[$_] -ne $want[$_]}|ForEach-Object {$_+' installed='+$have[$_]+' payload='+$want[$_]}
 }
 function Invoke-Helper([string]$Path,[string[]]$Arguments,[hashtable]$Environment,[string]$StdinText=''){
     $previous=@{}
@@ -1179,6 +1188,9 @@ switch($Phase){
         $built=[regex]::Match($buildText,'"installer"\s*:\s*"([^"]+)"').Groups[1].Value.Replace('\\','\')
         $builtHash=[regex]::Match($buildText,'"sha256"\s*:\s*"([0-9a-f]{64})"').Groups[1].Value
         Check ($built -and (Test-Path -LiteralPath $built) -and $builtHash -eq (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash.ToLowerInvariant() -and -not $TestHooks) 'the release build produced a production installer (no test hooks) whose SHA-256 matches the build report' ($built+' sha256='+$builtHash)
+        $stage=[regex]::Match($buildText,'"stage"\s*:\s*"([^"]+)"').Groups[1].Value.Replace('\\','\')
+        $files=@(Get-ChildItem -LiteralPath $stage -Recurse -File|ForEach-Object {[ordered]@{path=$_.FullName.Substring($stage.Length+1).Replace('\','/');bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}})
+        [ordered]@{installerSha256=$builtHash;installerSize=(Get-Item -LiteralPath $built).Length;files=$files}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence 'payload-hashes.json') -Encoding UTF8
     }
     'install-old' {
         Open-RecoveryEpoch 'installed'
@@ -1192,6 +1204,10 @@ switch($Phase){
     }
     'upgrade' {
         $old=if(Test-Path -LiteralPath (Join-Path $Evidence 'installed-old.json')){Get-Content -LiteralPath (Join-Path $Evidence 'installed-old.json') -Raw|ConvertFrom-Json}
+        $incoming=(Get-FileHash -LiteralPath $NewInstaller -Algorithm SHA256).Hash
+        $payload=if($PayloadHashes){Get-Content -LiteralPath $PayloadHashes -Raw|ConvertFrom-Json};if($payload.data){$payload=$payload.data}
+        if($payload.installerSha256 -ne $incoming){throw ('-PayloadHashes '''+$PayloadHashes+''' does not describe the incoming installer '+$NewInstaller+' sha256='+$incoming)}
+        $version=(Get-Item -LiteralPath $NewInstaller).VersionInfo.ProductVersion.TrimEnd(' ')
         Run 'upgrade' {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $NewInstaller -OutDir (Join-Path $Evidence 'upgrade')}
         Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
@@ -1199,7 +1215,11 @@ switch($Phase){
         Log ('installed after upgrade: '+($fingerprint|ConvertTo-Json -Compress)+' installer sha256='+(Get-FileHash -LiteralPath $NewInstaller -Algorithm SHA256).Hash)
         $entries=@((Get-MachineState).uninstallEntries)
         Check ($entries.Count -eq 1) 'the upgraded product has exactly one uninstall entry' ($entries -join ',')
-        Check ($null -ne $old -and $old.app -ne $fingerprint.app -and $old.host -ne $fingerprint.host) 'the upgrade replaced the app and the helper assemblies (their hashes differ from the earlier install)' ('app '+$old.app+' -> '+$fingerprint.app+', host '+$old.host+' -> '+$fingerprint.host)
+        $changed=@(Compare-ProductDlls $old.files $payload.files)
+        $stale=@(Compare-ProductDlls $fingerprint.files $payload.files)
+        Check ($null -ne $old -and $old.entryVersion -and $old.version -cne $version -and $old.entryVersion -cne $version -and $fingerprint.version -ceq $version -and $fingerprint.entryVersion -ceq $version) 'the upgrade moved the earlier install''s app and uninstall entry to the incoming installer''s version' ('app '+$old.version+' -> '+$fingerprint.version+', uninstall entry '+$old.entryVersion+' -> '+$fingerprint.entryVersion+', installer '+$version)
+        Check ($null -ne $old -and $old.files.Count -gt 0 -and $changed.Count -gt 0) 'the incoming payload replaces at least one product DLL of the earlier install' $(if($changed.Count){$changed -join '; '}else{'nothing to upgrade: every product DLL of the earlier install equals the incoming payload'})
+        Check ($fingerprint.files.Count -gt 0 -and $stale.Count -eq 0) 'every installed product DLL matches the incoming installer''s payload, unchanged ones included' $(if($stale.Count){$stale -join '; '}else{[string]$fingerprint.files.Count+' product DLLs'})
     }
     'install-other' {
         Invoke-RecoveryUninstall

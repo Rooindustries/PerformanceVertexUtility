@@ -5,8 +5,10 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$OldInstallerSha256,
     [Parameter(Mandatory)][string]$CurrentInstaller,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$CurrentInstallerSha256,
+    [Parameter(Mandatory)][string]$CurrentPayloadHashes,
     [Parameter(Mandatory)][string]$NewInstaller,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$NewInstallerSha256,
+    [Parameter(Mandatory)][string]$NewPayloadHashes,
     [string]$Source,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [Parameter(Mandatory)][string]$ExpectedMachine,
@@ -755,7 +757,7 @@ public static class SecondAccountNative {
     Check $true 'the exact earlier-release B timer worker was stopped before upgrade' ($oldWorker.Identity | ConvertTo-Json -Compress)
 
     $script:CurrentStage = 'reproduce-current-release'
-    Run-Runner 'upgrade' 'current-upgrade' @{NewInstaller=$CurrentInstaller} | Out-Null
+    Run-Runner 'upgrade' 'current-upgrade' @{NewInstaller=$CurrentInstaller;PayloadHashes=$CurrentPayloadHashes} | Out-Null
     $currentVersion = Installed-Version 'current-release'
     Require ($earlierVersion.number -lt $currentVersion.number) 'the current release installs a later version than the earlier release' ('earlier=' + $earlierVersion.text + ' current=' + $currentVersion.text)
     $currentBefore = Timer-Evidence 'current-before-app'
@@ -766,7 +768,7 @@ public static class SecondAccountNative {
     Require (-not $currentAfter.shipped -and $currentAfter.scriptSha256 -and $currentAfter.scriptSha256 -cne $old.scriptSha256) 'current-release B app rewrites its per-account startup script and the task still does not run the shipped script' ('old=' + $old.scriptSha256 + ' current=' + $currentAfter.scriptSha256 + ' arguments=' + $currentAfter.arguments)
 
     $script:CurrentStage = 'fixed-B-refresh'
-    Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller} | Out-Null
+    Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller;PayloadHashes=$NewPayloadHashes} | Out-Null
     $fixedVersion = Installed-Version 'fixed-build'
     Require ($currentVersion.number -lt $fixedVersion.number) 'the fixed build installs a later version than the current release' ('current=' + $currentVersion.text + ' fixed=' + $fixedVersion.text)
     $fixedBefore = Timer-Evidence 'fixed-before-app'
