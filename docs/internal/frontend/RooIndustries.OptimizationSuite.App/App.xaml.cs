@@ -168,7 +168,7 @@ public partial class App : Application
             {
                 var key = AppInstance.FindOrRegisterForKey("RooIndustries.OptimizationSuite.Main");
                 if (key.IsCurrent) { timer.Stop(); key.Activated += OnRedirected; AppLog.Write("start", "The saved launch settings copy now takes new launches."); }
-                else if (ElevatedProcess(key.ProcessId) && RunningChanges.TryHold() is not null) { timer.Stop(); Quit(); }
+                else if (ElevatedProcess(key.ProcessId)) { timer.Stop(); Closing.Cancel(); Current.Exit(); }
             }
             catch (Exception error) { AppLog.Write("start", "Single-window check unavailable: " + error.Message); }
         };
@@ -223,14 +223,9 @@ public partial class App : Application
             AppLog.Write("close", "The window closed; saved launch settings stay on in the background.");
             return;
         }
-        Quit();
-    }
-
-    public static void Quit()
-    {
         Updates.Stop();
         Closing.Cancel();
-        Environment.Exit(0);
+        Current.Exit();
     }
 
 #if ROO_INDUSTRIES_TEST_HOOKS
