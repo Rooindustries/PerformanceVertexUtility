@@ -1113,9 +1113,9 @@ if($Phase -in 'install-old','install-other','upgrade','uninstall','cleanup','val
     if(@($requiredState|Where-Object {$baseline.PSObject.Properties.Name -notcontains $_}).Count){throw 'The baseline is incomplete; this phase keeps the PC unchanged.'}
     if($baseline.appFolder -isnot [bool] -or $baseline.ifeoProbeKey -isnot [bool] -or $baseline.downloadBlockerFolder -isnot [bool]){throw 'The baseline has invalid state fields; this phase keeps the PC unchanged.'}
     foreach($name in 'RooIndustriesOptimizationSuite',('RooIndustriesOptimizationSuite' -replace 'Industries',''),'RooIndustriesOptimizationSuite.Timer'){if(@($baseline.localSiblings) -contains $name -and (-not (Test-Path -LiteralPath (Join-Path $backup $name)) -or -not (Test-Path -LiteralPath ((Join-Path $backup $name)+'.manifest.json')))){throw ('The backup of '+$name+' is missing; no live data will be touched.')}}
+    if($baseline.appFolder -or @($baseline.uninstallEntries).Count){throw 'The as-found installation has no verified rollback source; this phase refuses to remove it.'}
     if($baseline.backupFormat -ne 3){throw 'Historical backup format requires an audited manual restore; this driver keeps it unchanged.'}
     $recoveryScope=Read-RecoveryScope
-    if($baseline.appFolder -or @($baseline.uninstallEntries).Count){throw 'The as-found installation has no verified rollback source; this phase refuses to remove it.'}
 }
 if($Phase -ceq 'install-other' -and (Get-RecoveryWorkspace) -ceq $backup){Open-RecoveryEpoch 'installed'}
 if($Phase -in 'install-other','upgrade','uninstall','scenario','static-checks','setup-fallbacks'){Require-RecoveryEpoch 'installed'|Out-Null}
@@ -1335,7 +1335,8 @@ switch($Phase){
         if($workspace -cne $backup){Invoke-EpochRecovery -Uninstall {Invoke-VerifiedUninstall;Retain-RecoveryRemnants}}
         else{foreach($f in (Read-RecoveryScope).folders){Assert-RecoveryEqual @($f.expected) @(Get-TreeFingerprint (Join-Path $local $f.name)) 'no-open-epoch baseline'}}
         Restore-RecoveryAuxiliaryFields
-        try {foreach($row in Remove-RooIndustriesRecordedAbsentNames $baseline.machineKeys $app {$true}){Log $row}} catch {Check $false 'the product is stopped before the names this run created are removed' $_.Exception.Message}
+        $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in Get-RecoveryMarkerNames){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]=$null}
+        try {foreach($row in Remove-RooIndustriesRecordedAbsentNames $baseline.machineKeys $app $created){Check $row.Passed $row.Row}} catch {Check $false 'the product is stopped before the names this run created are removed' $_.Exception.Message}
         $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $baseline.machineKeys (Get-RooIndustriesMachineKeySnapshot))
         Check ($keyRows.Count -eq 0) 'the real GovernorRoots and SuspendedForMove keys are exactly as before the run' ($keyRows -join '; ')
         if(Test-Path -LiteralPath $backup){

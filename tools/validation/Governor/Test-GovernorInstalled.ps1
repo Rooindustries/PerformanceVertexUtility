@@ -410,7 +410,7 @@ switch($Phase){
         if(Test-Path -LiteralPath $booking){Check ([bool](Get-Content -Raw -LiteralPath $booking|ConvertFrom-Json).machineKeys) ('The release run compares the real GovernorRoots and SuspendedForMove keys in its closing cleanup phase, after the final uninstall, against '+$booking);break}
         $keyRows=@(if($state.machineKeys){Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot)}else{'initialize left no record of them'})
         if($state.machineKeys -and $keyRows.Count){
-            try {$markers=@(foreach($root in $dataRoot,$policyRoot,(Join-Path $dataRoot 'operations')){$root.ToUpperInvariant();$root.ToUpperInvariant()+'|protected-at'});foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app {param($path,$name)$path.EndsWith('\GovernorRoots') -and $name -cin $markers}){Check $true $row}} catch {Check $false $_.Exception.Message}
+            try {$created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($root in $dataRoot,$policyRoot,(Join-Path $dataRoot 'operations')){foreach($n in $root.ToUpperInvariant(),($root.ToUpperInvariant()+'|protected-at')){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]=$null}};foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app $created){Check $row.Passed $row.Row}} catch {Check $false $_.Exception.Message}
             $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot))
         }
         Check ($keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($keyRows.Count){': '+($keyRows -join '; ')}))

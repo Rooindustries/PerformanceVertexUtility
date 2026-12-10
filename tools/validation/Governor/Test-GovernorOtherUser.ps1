@@ -148,7 +148,8 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
             $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
             $owned=@(if($markers){$markers.GetValueNames()|Where-Object {$markers.GetValue($_) -ceq $sid}})
             if($null -ne $keysBefore){
-                try {foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $keysBefore $app {param($path,$name,$value) $path -ceq 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -and ($name -cin $owned -or $name -cin @($owned|ForEach-Object {$_+'|protected-at'}))})){Check $true $row}}
+                $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in $owned){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]={param($value) $value -ceq $sid};$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"|protected-at'"]=$null}
+                try {foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $keysBefore $app $created)){Check $row.Passed $row.Row}}
                 catch {Check $false $_.Exception.Message}
             }
             for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}

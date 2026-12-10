@@ -50,22 +50,29 @@ function Compare-RooIndustriesMachineKeySnapshot([string]$Before,[string]$After)
     }
 }
 
-function Remove-RooIndustriesRecordedAbsentNames([string]$Before,[string]$ProductFolder,[scriptblock]$Created) {
+function Remove-RooIndustriesRecordedAbsentNames([string]$Before,[string]$ProductFolder,[System.Collections.IDictionary]$Expected) {
     $folder=$ProductFolder.TrimEnd('\')+'\'
     $processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase)})
     $tasks=@(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.|^Roo Protected Session |^Roo Industries Protected Session |^RooIndustries\.Timer\.' -and $_.State -in 'Running','Queued'})
     if($processes.Count -or $tasks.Count){throw ('A product process or task from '+$folder+' is still running, so the machine keys it could write to were kept.')}
     $old=ConvertFrom-RooIndustriesMachineKeySnapshot $Before
+    $listed=@($Expected.Keys)
     foreach($path in @($old.Keys|Where-Object {$_.EndsWith(' key')}|ForEach-Object {$_.Substring(0,$_.Length-4)})){
         $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path,$true)
         if(-not $key){continue}
         try {
             foreach($name in @($key.GetValueNames())){
-                if(-not $old.Contains($path+" value '"+$name+"'") -and (& $Created $path $name ([string]$key.GetValue($name)))){$key.DeleteValue($name);'Removed '+$path+' value '+$name+', which the snapshot recorded as absent'}
+                $id=$path+" value '"+$name+"'"
+                if($old.Contains($id)){continue}
+                $value=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                if($id -cin $listed -and ($null -eq $Expected[$id] -or (& $Expected[$id] $value))){$key.DeleteValue($name);[pscustomobject]@{Passed=$true;Row='Removed '+$id+', which the snapshot recorded as absent and the run is expected to create'}}
+                else{[pscustomobject]@{Passed=$false;Row=$id+' was absent before the run and is now '+[string]$key.GetValueKind($name)+' '+(ConvertTo-Json -Compress -Depth 2 -InputObject $value)+', which is not a name the run is expected to create, so it was kept'}}
             }
             $empty=$key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0
         } finally {$key.Dispose()}
-        if($empty -and $old[$path+' key'] -ceq 'absent'){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKey($path);'Removed '+$path+', which the snapshot recorded as absent'}
+        if($old[$path+' key'] -cne 'absent'){continue}
+        if(($path+' key') -cnotin $listed){[pscustomobject]@{Passed=$false;Row=$path+' key was absent before the run and now exists, which is not a key the run is expected to create, so it was kept'}}
+        elseif($empty){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKey($path);[pscustomobject]@{Passed=$true;Row='Removed '+$path+' key, which the snapshot recorded as absent and the run is expected to create'}}
     }
 }
 

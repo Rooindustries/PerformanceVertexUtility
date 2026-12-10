@@ -609,15 +609,16 @@ function Test-ScenarioRegistryRedirectRefusesReleaseHost {
 }
 
 function Test-ScenarioDisposableGateRefusesUnmarkedMachine {
-    $marker=Join-Path $env:ProgramData 'RooIndustries-disposable-test-vm.txt'
-    Assert (-not (Test-Path -LiteralPath $marker)) 'The scenario machine carries no booking marker'
+    $programData=Join-Path $script:scenarioRoot 'program-data'
+    [IO.Directory]::CreateDirectory($programData)|Out-Null
     $start=[Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". ''{0}''; try {{Assert-RooIndustriesDisposableMachine}} catch {{[Console]::Out.Write($_.Exception.Message);exit 3}}" ' -f (Join-Path $repoRoot 'tools\validation\Shared\RegistryRedirect.ps1')))
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     foreach($name in 'GITHUB_ACTIONS','RUNNER_ENVIRONMENT'){$start.EnvironmentVariables.Remove($name)}
+    $start.EnvironmentVariables['ProgramData']=$programData
     $child=[Diagnostics.Process]::Start($start)
     try {$errors=$child.StandardError.ReadToEndAsync();$text=$child.StandardOutput.ReadToEnd()+$errors.Result;if(-not $child.WaitForExit(30000)){$child.Kill();throw 'The gate check did not end within 30 seconds.'};$code=$child.ExitCode} finally {$child.Dispose()}
     Note 'unmarkedGate' $text
-    Assert ($code -eq 3 -and $text.Contains('whose booking wrote')) 'A machine that is neither a GitHub-hosted runner nor a booked test VM session is refused, whatever hardware it runs on'
+    Assert ($code -eq 3 -and $text.Contains((Join-Path $programData 'RooIndustries-disposable-test-vm.txt')+' after boot')) 'A machine that is neither a GitHub-hosted runner nor a booked test VM session is refused, whatever hardware it runs on'
 }
 
 function Test-ScenarioOtherUserKeyDifferenceExitsNonZero {
@@ -634,14 +635,19 @@ function Test-ScenarioMachineKeyCleanupRemovesOnlyRecordedAbsentNames {
         $roots=$fixture.Key+'\Roots';$absent=$fixture.Key+'\Absent'
         $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('kept','before');$key.SetValue('list',[string[]]@('a','b'),'MultiString')} finally {$key.Dispose()}
         $before=Get-RooIndustriesMachineKeySnapshot @($roots,$absent)
-        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('created','owned');$key.SetValue('kept','after');$key.SetValue('stray','other');$key.SetValue('list',[string[]]@('a b'),'MultiString');$key.SetValue('','other')} finally {$key.Dispose()}
+        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('created','owned');$key.SetValue('claimed','other');$key.SetValue('kept','after');$key.SetValue('stray','other');$key.SetValue('list',[string[]]@('a b'),'MultiString');$key.SetValue('','other')} finally {$key.Dispose()}
         $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($absent);try {$key.SetValue('made','owned')} finally {$key.Dispose()}
-        $removed=@(Remove-RooIndustriesRecordedAbsentNames $before (Join-Path $script:scenarioRoot 'stopped-product') {param($path,$name,$value) $value -ceq 'owned'})
+        $created=[ordered]@{($roots+" value 'created'")={param($value) $value -ceq 'owned'};($roots+" value 'claimed'")={param($value) $value -ceq 'owned'};($absent+' key')=$null;($absent+" value 'made'")=$null}
+        $cleanup=@(Remove-RooIndustriesRecordedAbsentNames $before (Join-Path $script:scenarioRoot 'stopped-product') $created)
+        $removed=@($cleanup|Where-Object {$_.Passed}|ForEach-Object {$_.Row});$refused=@($cleanup|Where-Object {-not $_.Passed}|ForEach-Object {$_.Row})
         Note 'removedNames' ($removed -join "`n")
+        Note 'refusedNames' ($refused -join "`n")
         $rows=@(Compare-RooIndustriesMachineKeySnapshot $before (Get-RooIndustriesMachineKeySnapshot @($roots,$absent)))
         Note 'remainingRows' ($rows -join "`n")
-        Assert ($removed.Count -eq 3 -and ($removed -join "`n").Contains($roots+' value created') -and ($removed -join "`n").Contains($absent+', which')) 'Cleanup removes and logs only the names the snapshot recorded as absent, the key it recorded as absent included'
-        Assert ($rows.Count -eq 4 -and ($rows -join "`n").Contains($roots+' value ''kept'' before String "before", after String "after"')) 'A value that existed before and changed fails with its before and after values and stays'
+        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($roots);try {$survivors=@($key.GetValue('stray'),$key.GetValue('claimed'))} finally {$key.Dispose()}
+        Assert ($removed.Count -eq 3 -and ($removed -join "`n").Contains($roots+" value 'created'") -and ($removed -join "`n").Contains($absent+" value 'made'") -and ($removed -join "`n").Contains($absent+' key, which')) 'Cleanup removes and passes only the listed names the snapshot recorded as absent, the listed key it recorded as absent included'
+        Assert ($refused.Count -eq 3 -and ($refused -join "`n").Contains($roots+" value 'stray' was absent before the run and is now String `"other`", which is not a name the run is expected to create, so it was kept") -and ($refused -join "`n").Contains($roots+" value 'claimed' was absent before the run and is now String `"other`"") -and $survivors[0] -ceq 'other' -and $survivors[1] -ceq 'other') 'A new name that is not listed, or is listed with another value, fails with its key and value and stays'
+        Assert ($rows.Count -eq 5 -and ($rows -join "`n").Contains($roots+' value ''kept'' before String "before", after String "after"')) 'A value that existed before and changed fails with its before and after values and stays'
         Assert (($rows -join "`n").Contains($roots+' value ''stray'' before absent, after String "other"')) 'A new name nobody expected fails and stays'
         Assert (($rows -join "`n").Contains($roots+' value ''list'' before MultiString ["a","b"], after MultiString ["a b"]') -and ($rows -join "`n").Contains($roots+' value '''' before absent, after String "other"')) 'Each row names its value and registry kind, keeps multi-string values as arrays and never reads the unnamed default value as the key itself'
     } finally {Remove-RooIndustriesRegistryRedirect $fixture}

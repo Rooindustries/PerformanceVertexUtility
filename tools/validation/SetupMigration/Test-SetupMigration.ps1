@@ -175,10 +175,9 @@ finally {
             $hostPath=Join-Path $Work 'backend\bin\optimizer\Optimizer.Host.exe'
             foreach($p in @(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue)){try{if($p.Path -ieq $hostPath){$owned=ProcessIdentity $p;StopIdentity $owned}}finally{$p.Dispose()}}
             $markers=@($data,$rules|ForEach-Object {$_.ToUpperInvariant()})
-            foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $beforeMachineKeys $Work {param($path,$name,$value)
-                ($path -ceq $markersPath -and (($name -cin $markers -and $value -ceq $sid) -or $name -cin @($markers|ForEach-Object {$_+'|protected-at'}))) -or
-                ($path -ceq $suspendPath -and $name -ceq $markers[0] -and (@(($value|ConvertFrom-Json).tasks) -join "`n") -ceq ('\'+$taskName))
-            })){Assert $true $row}
+            $created=[ordered]@{($markersPath+' key')=$null;($suspendPath+' key')=$null;($suspendPath+" value '"+$markers[0]+"'")={param($value) (@(($value|ConvertFrom-Json).tasks) -join "`n") -ceq ('\'+$taskName)}}
+            foreach($name in $markers){$created[$markersPath+" value '"+$name+"'"]={param($value) $value -ceq $sid};$created[$markersPath+" value '"+$name+"|protected-at'"]=$null}
+            foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $beforeMachineKeys $Work $created)){Assert $row.Passed $row.Row}
         }
         if($createdTask){$t=Get-ScheduledTask -TaskName $taskName;if($t.Description -cne ('Roo Industries process rules | '+$sid+' | '+$rules) -or @($t.Actions).Count -ne 1 -or $t.Actions[0].Execute -ine $action.Execute -or $t.Actions[0].Arguments -cne $action.Arguments){throw 'Task ownership changed; retained'};Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
     }catch{$cleanupErrors.Add($_.Exception.Message)}
