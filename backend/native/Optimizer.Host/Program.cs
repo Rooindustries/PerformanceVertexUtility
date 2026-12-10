@@ -110,9 +110,10 @@ try
         case "tweak-preview":
             if (request.Selections is not null && request.PresetId is not null) throw new InvalidDataException("Provide selections or a preset, not both.");
             var previewEngine = Tweaks(request);
-            data = request.PresetId is null ? previewEngine.Preview(Require(request.ProfileId, "profile ID"), request.Selections ?? throw new InvalidDataException("Explicit selections are required; an empty array restores a profile."))
+            var previewPlan = request.PresetId is null ? previewEngine.Preview(Require(request.ProfileId, "profile ID"), request.Selections ?? throw new InvalidDataException("Explicit selections are required; an empty array restores a profile."))
                 : previewEngine.PreviewPreset(Require(request.ProfileId, "profile ID"), request.PresetId);
-            WriteNewTweakPreview(Require(request.OutputPath, "output path"), data);
+            if (request.OutputPath is { } previewOutput) { WriteNewTweakPreview(previewOutput, previewPlan); data = previewPlan; }
+            else data = new { plan = previewPlan, previewPlan.Scripted };
             break;
         case "tweak-apply":
         case "tweak-restore":

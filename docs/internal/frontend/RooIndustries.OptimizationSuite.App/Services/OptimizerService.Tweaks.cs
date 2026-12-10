@@ -84,9 +84,12 @@ public sealed partial class OptimizerService
         => (await TweakReadAsync("status", fresh ? TimeSpan.Zero : TweakStateAge, background, () => ReadStatusAsync(streamed), inspection => !TweakEngine.HasTransientErrors(inspection)))!;
     public async Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections)
     {
-        var path = Path.Combine(await EnsureStorageAsync(), "windows-settings-" + Guid.NewGuid().ToString("N"), "preview.json");
-        var plan = await RunCoreAsync<TweakPlan>("tweak-preview", new() { ["profileId"] = profileId, ["selections"] = selections, ["outputPath"] = path }, timeout: TweakPreviewTimeout);
+        var preview = await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = profileId, ["selections"] = selections }, timeout: TweakPreviewTimeout);
+        var reviewed = preview.GetProperty("plan");
+        var plan = (reviewed.Deserialize<TweakPlan>(OperationFiles.Json) ?? throw new InvalidDataException("The backend returned no operation details.")) with { Scripted = preview.GetProperty("scripted").GetBoolean() };
         if (plan.ProfileId != profileId) throw new InvalidDataException("The review did not match your choices. Review them again.");
+        var path = Path.Combine(await EnsureStorageAsync(), "windows-settings-" + Guid.NewGuid().ToString("N"), "preview.json");
+        OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(reviewed.GetRawText()), replace: false);
         return new(plan, path, Hash(path));
     }
     public TimeSpan TweakPreviewTimeout { get; set; } = TimeSpan.FromMinutes(3);

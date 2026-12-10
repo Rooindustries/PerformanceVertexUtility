@@ -758,7 +758,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 }
                 else
                 {
-                    if (_review?.Plan.Controls?.Scripted == true) await LanguageCheck.RequireFullLanguageAsync();
+                    if (_review?.Plan.Scripted == true) await LanguageCheck.RequireFullLanguageAsync();
                     if (!restoring && _reviewedChoices is not null)
                     {
                         _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);

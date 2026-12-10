@@ -68,8 +68,7 @@ static class FakeHost
                 data = JsonSerializer.Serialize(new PolicyHostState { SchemaVersion = 1, Owner = OperationOwner.Current(), Status = "stopped", Host = null, Instances = [], Errors = [], UpdatedAtUtc = DateTime.UtcNow }, OperationFiles.Json);
                 break;
             case "tweak-preview":
-                using (var document = JsonDocument.Parse(request)) File.Copy(Path.Combine(state, "plan.json"), document.RootElement.GetProperty("outputPath").GetString()!);
-                data = File.ReadAllText(Path.Combine(state, "plan.json"));
+                data = "{\"plan\":" + File.ReadAllText(Path.Combine(state, "plan.json")) + ",\"scripted\":false}";
                 break;
             case "tweak-apply" or "tweak-restore":
                 data = File.ReadAllText(Path.Combine(state, "apply-result.json"));

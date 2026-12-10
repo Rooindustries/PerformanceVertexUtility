@@ -7,6 +7,7 @@ public sealed class TweakEngine
 {
     private readonly TweakCatalog _catalog;
     private readonly ITweakStore _store;
+    private bool _scripted;
     public TweakEngine(TweakCatalog catalog, ITweakStore store) { catalog.Validate(); _catalog = catalog; _store = store; }
 
     public const string FeaturesPending = "Checking Windows features\u2026";
@@ -192,6 +193,7 @@ public sealed class TweakEngine
         if (string.IsNullOrWhiteSpace(profileId) || profileId.Length > 100 || selections is null || selections.Length > 4096)
             throw new InvalidDataException("A profile ID and explicit selections are required.");
         keep ??= [];
+        _scripted = false;
         var editing = selections.Length > 0 || keep.Length > 0;
         selections = selections.Distinct().OrderBy(item => item.SettingId, StringComparer.Ordinal).ThenBy(item => item.OptionId, StringComparer.Ordinal).ToArray();
         if (selections.GroupBy(item => item.SettingId).Any(group => group.Count() > 1)) throw new InvalidDataException("A setting has conflicting choices.");
@@ -312,7 +314,7 @@ public sealed class TweakEngine
             Expected = reads.Values.OrderBy(read => read.Id, StringComparer.Ordinal).ToArray(), Changes = changes.ToArray(),
             Profiles = profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray(), Held = next.ToArray(), Controls = controls,
             LeftAsChanged = left.Concat(controls.LeftAsChanged ?? []).Distinct().Order(StringComparer.Ordinal).ToArray(),
-            Kept = keep, PresetId = presetId, Skipped = skipped ?? [], DataLoss = editing ? profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss ?? []
+            Kept = keep, PresetId = presetId, Scripted = _scripted, Skipped = skipped ?? [], DataLoss = editing ? profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss ?? []
                 : state?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.DataLoss is { Length: > 0 } ? ["Restore returns the saved settings. Data deleted by the earlier changes cannot be restored."] : [],
         };
         if (!editing) return plan;
@@ -403,6 +405,7 @@ public sealed class TweakEngine
     private RegistryAddress Local(RegistryAddress address) => address with { KeyPath = address.KeyPath.Replace("{user-sid}", _store.Context.Owner.UserSid, StringComparison.OrdinalIgnoreCase) };
     private TweakControlRead ReadControl(ControlAddress address)
     {
+        _scripted |= WindowsControlStore.Scripted(address);
         var read = Task.Factory.StartNew(() => _store.ReadControl(address), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         bool answered;
         try { answered = read.Wait(ReadTimeout); }
