@@ -47,11 +47,10 @@ jobs:
       - run: python -I tools/validation/Release/Test-FinalDriverOwnership.py --host must-not-connect.invalid --expected-machine VALIDATION-VM --out "$RUNNER_TEMP/final-driver" --only driver
       - run: python -I tools/validation/Release/Test-FinalModesSequence.py --out "$RUNNER_TEMP/final-modes"
       - run: python -I tools/validation/Release/Test-VerificationEvidence.py --pwsh pwsh --out "$RUNNER_TEMP/verification-evidence"
-      - run: python -I tools/validation/Update/check_windows_transport.py --host 192.0.2.1 --expected-machine VALIDATION-VM --out-dir "$RUNNER_TEMP/windows-transport"
+      - run: python -I tools/validation/Update/check_windows_transport.py --expected-machine VALIDATION-VM --out-dir "$RUNNER_TEMP/windows-transport"
       - run: |
-          npm pack vercel@59.3.0 --pack-destination "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP/vercel-59.3.0.tgz" -C "$RUNNER_TEMP"
-          python -I tools/validation/Update/check_publish_args.py --vercel-root "$RUNNER_TEMP/package" --out "$RUNNER_TEMP/publish-args.json"
+          npm pack vercel@59.3.0 --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          python -I tools/validation/Update/check_publish_args.py --vercel-tarball "$RUNNER_TEMP/vercel-59.3.0.tgz" --out "$RUNNER_TEMP/publish-args.json"
   powershell:
     runs-on: ubuntu-24.04
     steps:
