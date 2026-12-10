@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+. (Join-Path $root 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -170,6 +171,44 @@ function Invoke-Host([string]$Action,$Fields){
     try{$reply=(@(ConvertTo-Json $request -Depth 8 -Compress|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') $Action '-' 2>$null) -join "`n")}
     finally{$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE=$mode}
     if($LASTEXITCODE -ne 0){throw ($Action+': '+$reply)}
+}
+function Test-RuleClick([string]$Button){
+    $target=Join-Path $work 'rule-target.exe'
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
+    $policy=Join-Path $data 'process-rules'
+    $rule=[ordered]@{
+        schemaVersion=1;ruleId=[guid]::NewGuid().ToString('N');owner=$script:owner;name='Constrained rule';enabled=$false
+        matchMode='path';executablePath=$target;executableHash=$null;controls=[ordered]@{cpuPriority='Normal'};cpuSelection=$null
+    }
+    Invoke-Host 'rule-save' ([ordered]@{policyRoot=$policy;rule=$rule})
+    try{
+        $before=Get-Contents @(Join-Path $policy 'rules')
+        if(-not $before.Count){throw 'The rule was not saved'}
+        Open-App 'profiles'
+        $script:step=0
+        $script:status=''
+        $script:detail=''
+        Wait-Until {
+            if($script:step -eq 0 -and (Invoke-Element 'ProcessesTab')){$script:step=1}
+            if($script:step -eq 1){
+                $rules=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules'))
+                if(-not $rules){return $false}
+                $rules.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                $script:step=2
+            }
+            if($script:step -eq 2 -and (Invoke-Element $Button)){$script:step=3}
+            $script:status=Get-Name 'ProcessStatus'
+            $script:detail=Get-Name 'ProcessDetail'
+            $script:step -eq 3 -and $script:status -clike 'Couldn''t*'
+        } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
+        Close-App
+        $seen='Status: '+$script:status+' || detail: '+$script:detail
+        if($script:status -cne 'Couldn''t update the rule.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
+        $after=Get-Contents @(Join-Path $policy 'rules')
+        if(Compare-Object $before $after -CaseSensitive){throw ('The rule changed: '+($after -join ' | '))}
+    } finally {
+        try{Close-App}finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
+    }
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
@@ -364,42 +403,35 @@ try {
             try{Close-App}finally{Remove-Item -LiteralPath $saved.Folder -Recurse -Force -ErrorAction SilentlyContinue}
         }
     }
-    Test-Arm 'Deleting a saved process rule is refused before the rule file changes' {
-        $target=Join-Path $work 'rule-target.exe'
+    Test-Arm 'Turning a saved process rule on is refused before the rule file changes' {Test-RuleClick 'ProcessToggleRule'}
+    Test-Arm 'Deleting a saved process rule is refused before the rule file changes' {Test-RuleClick 'ProcessDeleteRule'}
+    Test-Arm 'Saving a new process rule is refused before a rule file is made' {
+        $name='roo-constrained-'+[guid]::NewGuid().ToString('N').Substring(0,8)
+        $target=Join-Path $work ($name+'.exe')
         Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
+        $process=Start-Process -FilePath $target -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
         $policy=Join-Path $data 'process-rules'
-        $rule=[ordered]@{
-            schemaVersion=1;ruleId=[guid]::NewGuid().ToString('N');owner=$script:owner;name='Constrained rule';enabled=$false
-            matchMode='path';executablePath=$target;executableHash=$null;controls=[ordered]@{cpuPriority='Normal'};cpuSelection=$null
-        }
-        Invoke-Host 'rule-save' ([ordered]@{policyRoot=$policy;rule=$rule})
         try{
-            $before=Get-Contents @(Join-Path $policy 'rules')
-            if(-not $before.Count){throw 'The rule was not saved'}
             Open-App 'profiles'
-            $script:step=0
             $script:status=''
-            $script:detail=''
-            Wait-Until {
-                if($script:step -eq 0 -and (Invoke-Element 'ProcessesTab')){$script:step=1}
-                if($script:step -eq 1){
-                    $rules=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules'))
-                    if(-not $rules){return $false}
-                    $rules.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-                    $script:step=2
-                }
-                if($script:step -eq 2 -and (Invoke-Element 'ProcessDeleteRule')){$script:step=3}
-                $script:status=Get-Name 'ProcessStatus'
-                $script:detail=Get-Name 'ProcessDetail'
-                $script:step -eq 3 -and $script:status -cin @('Couldn''t update the rule.','Rule deleted.')
-            } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
+            Wait-Until {Invoke-Element 'ProcessesTab'} {'The Processes tab did not open.'}
+            Wait-Until {Invoke-Element 'ProcessRefresh'} {'The process list did not load.'}
+            Select-ComboChoice (Get-Window) 'ProcessPicker' ('*'+$name+'*')|Out-Null
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Controls for*'} {'Status: '+$script:status}
+            Select-ComboChoice (Get-Window) 'cpuPriority' 'Below normal'|Out-Null
+            Wait-Until {Invoke-Element 'ProcessPreview'} {'Status: '+(Get-Name 'ProcessStatus')}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review the requested controls.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
+            (Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules')).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            Wait-Until {$box=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessRuleName'));if($box){$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Constrained rule')};[bool]$box} {'The rule name box is missing.'}
+            Wait-Until {Invoke-Element 'ProcessSaveRule'} {'Status: '+(Get-Name 'ProcessStatus')}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Saved rules*' -or $script:status -clike 'Rule saved*'} {'Status: '+$script:status}
+            $detail=Get-Name 'ProcessDetail'
             Close-App
-            $seen='Status: '+$script:status+' || detail: '+$script:detail
-            if($script:status -cne 'Couldn''t update the rule.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
-            $after=Get-Contents @(Join-Path $policy 'rules')
-            if(Compare-Object $before $after -CaseSensitive){throw ('The rule changed: '+($after -join ' | '))}
+            if($script:status -cne 'Saved rules need attention.' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            $made=@(Get-ChildItem -LiteralPath $policy -Recurse -File -ErrorAction SilentlyContinue)
+            if($made.Count){throw ('A rule file was made: '+($made.FullName -join ' | '))}
         } finally {
-            try{Close-App}finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
+            try{Close-App}finally{Stop-RooIndustriesTestProcess $process|Out-Null;Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
         }
     }
     Test-Arm 'Restoring a saved app cleanup is refused before its journal changes' {
