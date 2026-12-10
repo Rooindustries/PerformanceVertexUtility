@@ -40,7 +40,8 @@ namespace RooIndustriesValidationOwnership {
   public static long Created(IntPtr h){long c,e,k,u;Check(GetProcessTimes(h,out c,out e,out k,out u));return c;}
   public static string Path(SafeFileHandle h){StringBuilder b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,(uint)b.Capacity,0);Check(n>0&&n<b.Capacity);return b.ToString();}
   public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
-  public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
+  public static string ImagePath(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return b.ToString();}
+  public static string Image(IntPtr h){return Canonical(ImagePath(h));}
   public static string FileId(SafeFileHandle h){Info i;Check(GetFileInformationByHandle(h,out i));if((i.attrs&0x400)!=0)throw new InvalidOperationException("Reparse probe refused");return i.volume.ToString("X8")+i.idHigh.ToString("X8")+i.idLow.ToString("X8")+":"+i.created;}
   public static void Delete(SafeFileHandle h){byte yes=1;Check(SetFileInformationByHandle(h,4,ref yes,1));}
   public static void Rename(SafeFileHandle h,string path){byte[] name=Encoding.Unicode.GetBytes(Native.Plain(path));int offset=Marshal.OffsetOf(typeof(RenameInfo),"fileName").ToInt32();byte[] data=new byte[offset+name.Length];Buffer.BlockCopy(BitConverter.GetBytes(name.Length),0,data,Marshal.OffsetOf(typeof(RenameInfo),"length").ToInt32(),4);Buffer.BlockCopy(name,0,data,offset,name.Length);Check(SetFileInformationByHandle(h,3,ref data[0],(uint)data.Length));}
@@ -75,8 +76,9 @@ namespace RooIndustriesValidationOwnership {
   [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process,int kind,IntPtr info,int size,out int needed);
   static string CommandLine(IntPtr h){for(int size=1024;;){IntPtr info=Marshal.AllocHGlobal(size);try{int needed;int status=NtQueryInformationProcess(h,60,info,size,out needed);if(status==0)return Marshal.PtrToStringUni(Marshal.ReadIntPtr(info,IntPtr.Size),(ushort)Marshal.ReadInt16(info,0)/2);if(status!=unchecked((int)0xC0000004)||needed<=size)throw new InvalidOperationException("NtQueryInformationProcess(command line) failed with NTSTATUS 0x"+status.ToString("X8"));size=needed;}finally{Marshal.FreeHGlobal(info);}}}
   readonly IntPtr job; readonly string root;
-  public Func<int,int> Opening;
+  public Func<string,int,int> Refusing;
   static Win32Exception Failure(string call,int pid,int error){return new Win32Exception(error,call+" failed for PID "+pid+" with Win32 error "+error+": "+new Win32Exception(error).Message);}
+  string Ask(string call,int pid,Action query){int error=Refusing==null?0:Refusing(call,pid);if(error==0)try{query();}catch(Win32Exception failure){error=failure.NativeErrorCode;}return error==0?null:Failure(call,pid,error).Message;}
   static string ImageName(int pid){try{using(var process=System.Diagnostics.Process.GetProcessById(pid))return process.ProcessName;}catch(ArgumentException){return null;}catch(InvalidOperationException){return null;}}
   public AppTree(IntPtr app,string image){string folder=image.Substring(0,image.LastIndexOf('\\'));root=folder.Substring(0,folder.LastIndexOf('\\')+1);job=CreateJobObjectW(IntPtr.Zero,null);if(job==IntPtr.Zero)throw new Win32Exception();var limits=new Limits{flags=0x800};if(!SetInformationJobObject(job,9,ref limits,Marshal.SizeOf(typeof(Limits)))||!AssignProcessToJobObject(job,app)){int error=Marshal.GetLastWin32Error();CloseHandle(job);throw new Win32Exception(error);}}
   ~AppTree(){CloseHandle(job);}
@@ -89,16 +91,16 @@ namespace RooIndustriesValidationOwnership {
     var held=new List<KeyValuePair<IntPtr,AppHelper>>();var refused=new List<AppHelper>();
     try{
      foreach(int id in Members()){
-      int error=Opening==null?0:Opening(id);IntPtr h=IntPtr.Zero;
+      int error=Refusing==null?0:Refusing("OpenProcess",id);IntPtr h=IntPtr.Zero;
       if(error==0){h=OpenProcess(0x00101000,false,id);if(h==IntPtr.Zero)error=Marshal.GetLastWin32Error();}
       if(error==87)continue;
       if(error!=0){refused.Add(new AppHelper{pid=id,imageName=ImageName(id),error=Failure("OpenProcess",id,error).Message});continue;}
       try{
-       bool member;if(!IsProcessInJob(h,job,out member))throw Failure("IsProcessInJob",id,Marshal.GetLastWin32Error());
-       if(!member||!Live(h,id))continue;
-       string image;try{image=Native.Image(h);}catch(Win32Exception failure){if(Live(h,id))throw Failure("QueryFullProcessImageName",id,failure.NativeErrorCode);continue;}
-       if(!image.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;
-       long created;try{created=Native.Created(h);}catch(Win32Exception failure){throw Failure("GetProcessTimes",id,failure.NativeErrorCode);}
+       bool member=false;string image=null;long created=0;
+       string refusal=Ask("IsProcessInJob",id,delegate{if(!IsProcessInJob(h,job,out member))throw new Win32Exception();});
+       if(refusal==null){if(!member||!Live(h,id))continue;refusal=Ask("QueryFullProcessImageName",id,delegate{image=Native.ImagePath(h);})??Ask("CreateFile",id,delegate{image=Native.Canonical(image);});}
+       if(refusal==null){if(!image.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;refusal=Ask("GetProcessTimes",id,delegate{created=Native.Created(h);});}
+       if(refusal!=null){if(Live(h,id))refused.Add(new AppHelper{pid=id,imageName=ImageName(id),error=refusal});continue;}
        var helper=new AppHelper{pid=id,creationTimeFileTimeUtc=created.ToString(),imagePath=image};
        try{helper.commandLine=CommandLine(h);}catch(Exception failure){helper.commandLineError=failure.Message;}
        held.Add(new KeyValuePair<IntPtr,AppHelper>(h,helper));h=IntPtr.Zero;

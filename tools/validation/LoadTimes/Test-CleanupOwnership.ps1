@@ -292,15 +292,24 @@ try {
   try{
    $live=Start-OrderMember;$left=@($live.tree.Drain(1500))
    Assert ($left.Count -eq 1 -and $left[0].pid -eq $live.Identity.pid -and $left[0].creationTimeFileTimeUtc -eq $live.Identity.creationTimeFileTimeUtc -and -not$left[0].error) ('live: '+(ConvertTo-Json -InputObject $left -Compress))
-   $gone=Start-OrderMember;$gone.tree.Opening=[Func[int,int]]{param($id)if($id -eq $gone.Identity.pid){Stop-OwnedProcess $gone|Out-Null};0}
+   $gone=Start-OrderMember;$gone.tree.Refusing=[Func[string,int,int]]{param($call,$id)if($call -eq 'OpenProcess' -and $id -eq $gone.Identity.pid){Stop-OwnedProcess $gone|Out-Null};0}
    $left=@($gone.tree.Drain(30000));Assert ($left.Count -eq 0) ('exited and gone: '+(ConvertTo-Json -InputObject $left -Compress))
-   $exiting=Start-OrderMember;$exiting.tree.Opening=[Func[int,int]]{param($id)if($id -ne $exiting.Identity.pid){0}else{$calls.exiting++;if($calls.exiting -eq 2){Stop-OwnedProcess $exiting|Out-Null};if($calls.exiting -gt 2){0}else{5}}}
+   $exiting=Start-OrderMember;$exiting.tree.Refusing=[Func[string,int,int]]{param($call,$id)if($call -ne 'OpenProcess' -or $id -ne $exiting.Identity.pid){0}else{$calls.exiting++;if($calls.exiting -eq 2){Stop-OwnedProcess $exiting|Out-Null};if($calls.exiting -gt 2){0}else{5}}}
    $clock=[Diagnostics.Stopwatch]::StartNew();$left=@($exiting.tree.Drain(30000));Assert ($left.Count -eq 0 -and $calls.exiting -ge 2 -and $clock.ElapsedMilliseconds -lt 30000) ('refusing while it exits: calls '+$calls.exiting+', '+(ConvertTo-Json -InputObject $left -Compress))
-   $reused=Start-OrderMember;$reused.tree.Opening=[Func[int,int]]{param($id)if($id -ne $reused.Identity.pid){0}else{$calls.reused++;if(-not$reused.process.HasExited){Stop-OwnedProcess $reused|Out-Null};5}}
+   $reused=Start-OrderMember;$reused.tree.Refusing=[Func[string,int,int]]{param($call,$id)if($call -ne 'OpenProcess' -or $id -ne $reused.Identity.pid){0}else{$calls.reused++;if(-not$reused.process.HasExited){Stop-OwnedProcess $reused|Out-Null};5}}
    $clock.Restart();$left=@($reused.tree.Drain(30000));Assert ($left.Count -eq 0 -and $calls.reused -eq 1 -and $clock.ElapsedMilliseconds -lt 30000) ('reused by a refusing process: calls '+$calls.reused+', '+(ConvertTo-Json -InputObject $left -Compress))
-   $stuck=Start-OrderMember;$stuck.tree.Opening=[Func[int,int]]{param($id)if($id -eq $stuck.Identity.pid){5}else{0}}
+   $stuck=Start-OrderMember;$stuck.tree.Refusing=[Func[string,int,int]]{param($call,$id)if($call -eq 'OpenProcess' -and $id -eq $stuck.Identity.pid){5}else{0}}
    $clock.Restart();$left=@($stuck.tree.Drain(1500))
    Assert ($left.Count -eq 1 -and $left[0].pid -eq $stuck.Identity.pid -and $left[0].error -like ('OpenProcess failed for PID '+$stuck.Identity.pid+' with Win32 error 5:*') -and $left[0].imageName -eq 'RooIndustriesDrainOrder' -and $clock.ElapsedMilliseconds -ge 1500 -and -not$stuck.process.HasExited) ('still listed and refusing at the budget end: '+(ConvertTo-Json -InputObject $left -Compress))
+   foreach($query in 'OpenProcess','IsProcessInJob','QueryFullProcessImageName','CreateFile','GetProcessTimes'){
+    $member=Start-OrderMember;$calls.refused=0
+    $member.tree.Refusing=[Func[string,int,int]]{param($call,$id)if($call -ne $query -or $id -ne $member.Identity.pid){0}else{$calls.refused++;if($calls.refused -gt 3){0}else{5}}}
+    $clock.Restart();$left=@($member.tree.Drain(1500))
+    Assert ($left.Count -eq 1 -and $left[0].pid -eq $member.Identity.pid -and $left[0].creationTimeFileTimeUtc -eq $member.Identity.creationTimeFileTimeUtc -and $left[0].imagePath -eq $member.Identity.imagePath -and -not$left[0].error -and $calls.refused -eq 4 -and $clock.ElapsedMilliseconds -ge 1500) ($query+' refusal that clears before the budget end: calls '+$calls.refused+', '+(ConvertTo-Json -InputObject $left -Compress))
+    $member.tree.Refusing=[Func[string,int,int]]{param($call,$id)if($call -eq $query -and $id -eq $member.Identity.pid){5}else{0}}
+    $clock.Restart();$left=@($member.tree.Drain(1500))
+    Assert ($left.Count -eq 1 -and $left[0].pid -eq $member.Identity.pid -and $left[0].error -like ($query+' failed for PID '+$member.Identity.pid+' with Win32 error 5:*') -and $left[0].imageName -eq 'RooIndustriesDrainOrder' -and -not$left[0].creationTimeFileTimeUtc -and $clock.ElapsedMilliseconds -ge 1500 -and -not$member.process.HasExited) ($query+' still refusing at the budget end: '+(ConvertTo-Json -InputObject $left -Compress))
+   }
   }finally{foreach($r in $members){Stop-OwnedProcess $r};Remove-OwnedProbe $file}
  }
  Case 'entry-wiring-has-no-broad-cleanup' {foreach($f in 'Invoke-LoadTimes.ps1','Test-UpgradeMigration.ps1','Test-ElevatedLaunchers.ps1','Test-HelperStart.ps1','Test-HardwareAge.ps1','Test-ModesAndErrors.ps1','Test-CacheInvalidation.ps1','Measure-AppLoadTimes.ps1','../Governor/Capture-GovernorUi.ps1'){$text=[IO.File]::ReadAllText((Join-Path $Source $f));Assert ($text -notmatch 'Get-Process RooIndustries[^\r\n]+Stop-Process|Remove-Item[^\r\n]+\$ifeo[^\r\n]+-Recurse') ('Broad cleanup '+$f);Assert ($text.Contains('CleanupOwnership.Common.ps1')) ('Helper disconnected '+$f)};$text=[IO.File]::ReadAllText((Join-Path $Source 'Test-UpgradeMigration.ps1'));Assert ($text.Contains('creationTimeFileTimeUtc') -and $text.Contains('Remove-MigrationProbe')) 'Migration persisted receipt absent'}
