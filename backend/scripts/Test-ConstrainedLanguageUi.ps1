@@ -59,14 +59,15 @@ function Get-Screen{
     $ids=@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.AutomationId}|Where-Object {$_}|Sort-Object -Unique)
     'The app is running. Window: '+$window.Current.Name+' || ids: '+($ids -join ' ')+' || texts: '+(@(Get-Texts|Select-Object -First 60) -join ' | ')+$log
 }
-function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
-    $deadline=[DateTime]::UtcNow.AddSeconds(240)
-    $last=$null
+function Wait-Until{
+    param([scriptblock]$private:Done,[scriptblock]$private:Seen)
+    $private:deadline=[DateTime]::UtcNow.AddSeconds(240)
+    $private:last=$null
     while([DateTime]::UtcNow -lt $deadline){
         try{if(& $Done){return};$last=$null}catch{$last=$_}
         Start-Sleep -Milliseconds 250
     }
-    $failed=if($last){' The last check failed: '+$last.Exception.Message}else{''}
+    $private:failed=if($last){' The last check failed: '+$last.Exception.Message}else{''}
     throw ('Timed out. '+(& $Seen)+$failed+' || '+$(try{Get-Screen}catch{'The screen could not be read: '+$_.Exception.Message}))
 }
 function Get-Sha([string]$Path){
@@ -149,7 +150,8 @@ function Test-SavedSettingsOff([switch]$WithSession){
         }
     }
 }
-function Test-Arm([string]$Name,[scriptblock]$Body){
+function Test-Arm{
+    param([string]$private:Name,[scriptblock]$private:Body)
     try{& $Body;Write-Output ('PASS '+$Name)}
     catch{$failures.Add($Name);Write-Output ('FAIL '+$Name+': '+$_.Exception.Message)}
 }
@@ -199,7 +201,7 @@ function Test-RuleClick([string]$Button){
             if($script:step -eq 2 -and (Invoke-Element $Button)){$script:step=3}
             $script:status=Get-Name 'ProcessStatus'
             $script:detail=Get-Name 'ProcessDetail'
-            $script:step -eq 3 -and $script:status -clike 'Couldn''t*'
+            $script:step -eq 3 -and $script:status -cin 'Couldn''t update the rule.','Rule updated.','Rule deleted.'
         } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
         Close-App
         $seen='Status: '+$script:status+' || detail: '+$script:detail
@@ -225,7 +227,10 @@ function Select-Page([string]$Name){
 function Get-Tree([string]$Folder){
     @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|Sort-Object FullName|ForEach-Object {$_.FullName+'='+$(if(-not $_.PSIsContainer){Get-Sha $_.FullName})})
 }
-function Switch-Constrained([string]$Page,[scriptblock]$Ready){
+function Switch-Constrained{
+    param([string]$private:Page,[scriptblock]$private:Ready)
+    $script:page=$Page
+    $script:pageReady=$Ready
     Set-LanguageMode 'ConstrainedLanguage'
     $script:shown=@()
     $script:step=0
@@ -236,9 +241,16 @@ function Switch-Constrained([string]$Page,[scriptblock]$Ready){
     } {'The switch to Constrained Language was not seen. Undo changes shows: '+($script:shown -join ' | ')}
     $script:step=0
     Wait-Until {
-        if($script:step -eq 0 -and (Select-Page $Page)){$script:step=1}
-        $script:step -eq 1 -and (& $Ready)
-    } {'Back on '+$Page+', step '+$script:step+': '+((Get-Texts) -join ' | ')}
+        if($script:step -eq 0 -and (Select-Page $script:page)){$script:step=1}
+        $script:step -eq 1 -and (& $script:pageReady)
+    } {'Back on '+$script:page+', step '+$script:step+': '+((Get-Texts) -join ' | ')}
+}
+function Show-Advanced($Window){
+    $box=$Window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::ControlTypeProperty $CT::CheckBox),(Has $A::NameProperty 'Show advanced options')))
+    if(-not $box){return $false}
+    $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+    $true
 }
 function Select-LastAccess{
     $setting='windows.d0b3259eb0b79e83'
@@ -250,7 +262,7 @@ function Select-LastAccess{
         if($script:step -eq 0){
             $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
             $refresh=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksRefresh'))
-            if(-not $search -or -not $refresh -or -not $refresh.Current.IsEnabled){return $false}
+            if(-not $search -or -not $refresh -or -not $refresh.Current.IsEnabled -or -not (Show-Advanced $window)){return $false}
             $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('NTFS last-access')
             $script:step=1
         }
@@ -382,10 +394,7 @@ try {
             if(-not $script:ready){
                 $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
                 $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Game network compatibility')
-                $box=$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::ControlTypeProperty $CT::CheckBox),(Has $A::NameProperty 'Show advanced options')))
-                $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                $script:ready=$true
+                $script:ready=Show-Advanced $window
             }
             $script:rows=@($window.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
                 $texts=Get-Names $_ $CT::Text
@@ -503,6 +512,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
         $process=Start-Process -FilePath $target -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
         $policy=Join-Path $data 'process-rules'
+        Set-LanguageMode 'FullLanguage'
         try{
             Open-App 'profiles'
             $script:status=''
@@ -515,6 +525,9 @@ try {
             Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review the requested controls.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
             (Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules')).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             Wait-Until {$box=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessRuleName'));if($box){$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Constrained rule')};[bool]$box} {'The rule name box is missing.'}
+            $ready={$save=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSaveRule'));$save -and $save.Current.IsEnabled}
+            Wait-Until $ready {'Status: '+(Get-Name 'ProcessStatus')}
+            Switch-Constrained 'Games' $ready
             Wait-Until {Invoke-Element 'ProcessSaveRule'} {'Status: '+(Get-Name 'ProcessStatus')}
             Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Saved rules*' -or $script:status -clike 'Rule saved*'} {'Status: '+$script:status}
             $detail=Get-Name 'ProcessDetail'
@@ -525,7 +538,7 @@ try {
         } finally {
             try{Close-App}finally{
                 try{if($problem=Stop-RooIndustriesTestProcess $process){throw $problem}}
-                finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
+                finally{Remove-Item -LiteralPath $policy,$target,$languageFile -Recurse -Force -ErrorAction SilentlyContinue}
             }
         }
     }
@@ -574,17 +587,21 @@ try {
         $script:detail=''
         Wait-Until {
             $window=Get-Window
-            if($script:step -eq 0 -and (Invoke-Element 'WindowsRestorePoints')){$script:step=1}
-            if($script:step -eq 1){
+            if($script:step -eq 0 -and (Show-Advanced $window)){
+                $tools=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksProfileTools'))
+                if($tools){$tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand();$script:step=1}
+            }
+            if($script:step -eq 1 -and (Invoke-Element 'WindowsRestorePoints')){$script:step=2}
+            if($script:step -eq 2){
                 $create=$window.FindFirst($TS::Descendants,(Has $A::NameProperty ('Create restore point'+[char]0x2026)))
                 if(-not $create){return $false}
                 $create.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                $script:step=2
+                $script:step=3
             }
-            if($script:step -eq 2 -and (Invoke-Element 'PrimaryButton')){$script:step=3}
+            if($script:step -eq 3 -and (Invoke-Element 'PrimaryButton')){$script:step=4}
             $script:status=Get-Name 'WindowsTweaksStatus'
             $script:detail=Get-Name 'WindowsTweaksDetail'
-            $script:step -eq 3 -and $script:status -cnotlike 'Creating*' -and $script:status -clike '*restore point*'
+            $script:step -eq 4 -and $script:status -cnotlike 'Creating*' -and $script:status -clike '*restore point*'
         } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
         Close-App
         $seen='Status: '+$script:status+' || detail: '+$script:detail
@@ -636,10 +653,11 @@ try {
             $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
             $script:clicked=$false
             $script:status=''
+            $before=Get-Name 'WindowsTweaksStatus'
             Wait-Until {
                 if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $before -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
