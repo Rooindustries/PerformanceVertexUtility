@@ -5,6 +5,8 @@ using RooIndustries.Optimizer;
 
 static class FakeHost
 {
+    internal const string PreviewFailure = "The fixture failed this review on purpose.";
+
     public static void Run(string action)
     {
         var state = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_BOUNDS_DIR") ?? throw new InvalidOperationException("The bounds fixture folder is missing.");
@@ -67,6 +69,9 @@ static class FakeHost
             case "policy-run":
                 data = JsonSerializer.Serialize(new PolicyHostState { SchemaVersion = 1, Owner = OperationOwner.Current(), Status = "stopped", Host = null, Instances = [], Errors = [], UpdatedAtUtc = DateTime.UtcNow }, OperationFiles.Json);
                 break;
+            case "tweak-preview" when File.Exists(Path.Combine(state, "preview-fail")):
+                Console.WriteLine("{\"schemaVersion\":1,\"status\":\"failed\",\"error\":{\"type\":\"InvalidOperationException\",\"message\":\"" + PreviewFailure + "\"}}");
+                return;
             case "tweak-preview":
                 data = "{\"plan\":" + File.ReadAllText(Path.Combine(state, "plan.json")) + ",\"scripted\":false}";
                 break;
