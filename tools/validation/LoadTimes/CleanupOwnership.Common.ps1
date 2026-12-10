@@ -61,7 +61,7 @@ namespace RooIndustriesValidationOwnership {
   public string ReadText(){CheckIdentity();stream.Position=0;using(var reader=new StreamReader(stream,new UTF8Encoding(false),true,4096,true)){return reader.ReadToEnd();}}
   public void Dispose(){if(stream!=null){stream.Dispose();stream=null;}}
  }
- public sealed class AppHelper {public int pid{get;set;}public string creationTimeFileTimeUtc{get;set;}public string imagePath{get;set;}}
+ public sealed class AppHelper {public int pid{get;set;}public string creationTimeFileTimeUtc{get;set;}public string imagePath{get;set;}public string commandLine{get;set;}public string commandLineError{get;set;}}
  public sealed class AppTree {
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateJobObjectW(IntPtr security,string name);
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
@@ -72,6 +72,8 @@ namespace RooIndustriesValidationOwnership {
   [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
   [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process,int kind,IntPtr info,int size,out int needed);
+  static string CommandLine(IntPtr h){for(int size=1024;;){IntPtr info=Marshal.AllocHGlobal(size);try{int needed;int status=NtQueryInformationProcess(h,60,info,size,out needed);if(status==0)return Marshal.PtrToStringUni(Marshal.ReadIntPtr(info,IntPtr.Size),(ushort)Marshal.ReadInt16(info,0)/2);if(status!=unchecked((int)0xC0000004)||needed<=size)throw new InvalidOperationException("NtQueryInformationProcess(command line) failed with NTSTATUS 0x"+status.ToString("X8"));size=needed;}finally{Marshal.FreeHGlobal(info);}}}
   readonly IntPtr job; readonly string root;
   public AppTree(IntPtr app,string image){string folder=image.Substring(0,image.LastIndexOf('\\'));root=folder.Substring(0,folder.LastIndexOf('\\')+1);job=CreateJobObjectW(IntPtr.Zero,null);if(job==IntPtr.Zero)throw new Win32Exception();var limits=new Limits{flags=0x800};if(!SetInformationJobObject(job,2,ref limits,Marshal.SizeOf(typeof(Limits)))||!AssignProcessToJobObject(job,app)){int error=Marshal.GetLastWin32Error();CloseHandle(job);throw new Win32Exception(error);}}
   ~AppTree(){CloseHandle(job);}
@@ -90,7 +92,9 @@ namespace RooIndustriesValidationOwnership {
        if(!member||!Live(h))continue;
        string image;try{image=Native.Image(h);}catch(Win32Exception){if(Live(h))throw;continue;}
        if(!image.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;
-       held.Add(new KeyValuePair<IntPtr,AppHelper>(h,new AppHelper{pid=id,creationTimeFileTimeUtc=Native.Created(h).ToString(),imagePath=image}));h=IntPtr.Zero;
+       var helper=new AppHelper{pid=id,creationTimeFileTimeUtc=Native.Created(h).ToString(),imagePath=image};
+       try{helper.commandLine=CommandLine(h);}catch(Exception error){helper.commandLineError=error.Message;}
+       held.Add(new KeyValuePair<IntPtr,AppHelper>(h,helper));h=IntPtr.Zero;
       }finally{if(h!=IntPtr.Zero)CloseHandle(h);}
      }
      if(held.Count==0)return new AppHelper[0];

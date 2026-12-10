@@ -278,6 +278,7 @@ try {
    $run=Start-DrainApp 'held';$clock=[Diagnostics.Stopwatch]::StartNew();$message=$null
    try{Stop-OwnedValidationApp $run.app $run.receipt}catch{$message=$_.Exception.Message}
    Assert ($message -and $message.Contains('CLEANUP NEEDED') -and $message.Contains('"pid":'+$run.helper.Id) -and $message.Contains($run.helperReceipt.Identity.creationTimeFileTimeUtc) -and $clock.ElapsedMilliseconds -ge 59000 -and -not$run.helper.HasExited) 'Held helper past the drain budget was not named'
+   Assert ($message -and $message.Contains('"commandLine":"') -and $message.Contains('helper '+$names['held'])) 'Retained helper entry lacks its command line'
    Assert (-not$unrelated.HasExited) 'Drain stopped the unrelated same-name process'
   }finally{foreach($e in $events.Values){$e.Set()|Out-Null};foreach($r in $processes){Stop-OwnedProcess $r};foreach($e in $events.Values){$e.Dispose()};Remove-OwnedProbe $appFile;Remove-OwnedProbe $hostFile}
  }
