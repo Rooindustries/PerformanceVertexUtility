@@ -92,9 +92,9 @@ class Source:
         self.spans = [(m.end(), scan(text, m.end(), '', ps)[1]) for m in SCOPES[ps].finditer(text)]
         self.aliases = dict(re.findall(r'^\s*using\s+(\w+)\s*=\s*([\w.]+)\s*;', text, re.M)) if not ps else {}
         if ps:
-            for match in re.finditer(r'(?<![\w$.])\$(?:script:|global:|local:)?(\w+)\s*=(?![=])', text, re.I):
+            for match in re.finditer(r'(?<![\w$.])\$(?:script:|global:|local:)?(?!null\b)(\w+)\s*=(?![=])', text, re.I):
                 self.assigned.setdefault(match.group(1).lower(), []).append((self.scope(match.start()), scan(text, match.end(), ';\n|', ps)[0]))
-            for match in re.finditer(r'(?<![\w$.])\$(?:script:|global:|local:)?(\w+)\s*[-+*/]=', text, re.I):
+            for match in re.finditer(r'(?<![\w$.])\$(?:script:|global:|local:)?(?!null\b)(\w+)\s*[-+*/]=', text, re.I):
                 self.assigned.setdefault(match.group(1).lower(), []).append((self.scope(match.start()), '?'))
             for match in re.finditer(r'\bforeach\s*\(\s*\$(\w+)\s+in\s+', text, re.I):
                 source = scan(text, match.end(), '', ps)[0]
@@ -115,7 +115,7 @@ class Source:
 
     def values(self, table, key, scope):
         values = table.get(key, [])
-        return [pair for pair in values if scope is not None and pair[0] == scope] or [pair for pair in values if pair[0] is None]
+        return [pair for pair in values if scope is not None and pair[0] == scope] or values
 
     def fixed(self, expr, scope=None, seen=frozenset()):
         expr = expr.strip()

@@ -53,7 +53,7 @@ function Remove-ClaimsProfile([string]$Folder){
     if(-not $script:claimsProfile -or -not (Test-SamePath $Folder $script:claimsProfile) -or -not (Split-Path $Folder -Leaf).StartsWith('roo-industries-claims-',[StringComparison]::OrdinalIgnoreCase)){throw 'Claims cleanup refused an unrecognized fixture root.'}
     $markers=Get-Item -LiteralPath ('HKLM:\'+$scenarioRedirect.Key) -ErrorAction SilentlyContinue
     $prefix=[IO.Path]::GetFullPath($Folder).TrimEnd('\').ToUpperInvariant()+'\'
-    if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    if($markers){try {foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}} finally {$markers.Dispose()}}
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $Folder);$attempt++){
         try {Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction Stop} catch {Start-Sleep -Milliseconds 500}
     }

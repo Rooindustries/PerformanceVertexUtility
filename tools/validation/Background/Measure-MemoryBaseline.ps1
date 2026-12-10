@@ -1,4 +1,6 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[string]$Analyzer='',[switch]$FocusSamples)
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')

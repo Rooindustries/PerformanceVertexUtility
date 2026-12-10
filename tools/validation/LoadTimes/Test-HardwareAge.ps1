@@ -2,6 +2,8 @@
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 $script:AppReceipt = $null

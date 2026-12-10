@@ -1,4 +1,6 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$AppRoot,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][ValidateSet('before','after')][string]$Label,[string]$DotNetPath='',[ValidateSet('kept','saved-change')][string]$Scenario='kept')
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 if($DotNetPath){
  if(-not[IO.File]::Exists($DotNetPath)){throw 'The requested runtime host does not exist.'}

@@ -3,6 +3,8 @@ param(
  [Parameter(Mandatory)][string]$Search,[Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]+$')][string]$SettingId,[Parameter(Mandatory)][string]$Choice,
  [string]$Seed='',[string]$SettingsUri='',[string]$SettingsGroup='',[string]$SettingsToggle='',[ValidateSet('','On','Off')][string]$SettingsApplied='',[ValidateSet('','On','Off')][string]$SettingsRestored='',[switch]$ReadOnly,[switch]$TurnOff,[string]$Reads=''
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')

@@ -1,4 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$Name,[string]$Click='',[string]$Page='Games',[int]$SettleSeconds=6)
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../LoadTimes/CleanupOwnership.Common.ps1')
 $script:AppReceipt=$null

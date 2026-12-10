@@ -9,6 +9,8 @@
     [int]$MemoryPasses = 0,
     [string]$GcDump
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 $script:AppReceipt = $null
