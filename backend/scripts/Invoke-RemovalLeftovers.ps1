@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
-$result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@()}
+$result=[pscustomobject]@{schemaVersion=1;actionId='apps.removalLeftovers.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;data=$null;errors=@();warnings=@()}
 $scratch=$null
 try {
     Assert-RooIndustriesDistinctOperationPaths @($QueueJournalPath,$ReviewPath,$OutputPath)
@@ -91,7 +91,7 @@ try {
         $result.errors=@($applied.errors)
     }
 } catch {$result.errors=@([pscustomobject]@{code='REMOVAL_LEFTOVERS_REJECTED';message=$_.Exception.Message})}
-finally {if($scratch -and (Test-Path -LiteralPath $scratch)){Remove-Item -LiteralPath $scratch -Recurse -Force}}
+finally {if($scratch -and (Test-Path -LiteralPath $scratch)){try{Remove-RooIndustriesTree $scratch}catch{$result.warnings=@($result.warnings)+@([pscustomobject]@{code='REMOVAL_LEFTOVERS_SCRATCH_KEPT';message=('The scan''s temporary folder was kept at '+$scratch+': '+$_.Exception.Message)})}}}
 if($OutputPath -and [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($QueueJournalPath) -and (-not $ReviewPath -or [IO.Path]::GetFullPath($OutputPath) -ine [IO.Path]::GetFullPath($ReviewPath))){Write-RooIndustriesOperationJson $result $OutputPath}
 $result|ConvertTo-Json -Depth 32
 if($result.status -eq 'failed'){exit 1}

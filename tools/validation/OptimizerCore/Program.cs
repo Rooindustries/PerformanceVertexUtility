@@ -63,6 +63,9 @@ if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.
 if (args is ["--policies"]) { ProcessIdentityChecks.Run(Check); PolicyChecks.Run(Check); PrunedOperationChecks.Run(Check); return; }
 if (args is ["--alias-ownership-probe", var aliasRoot, var aliasPeer]) { AliasOwnershipChecks.Probe(aliasRoot, aliasPeer); return; }
 if (args is ["--alias-ownership"]) { AliasOwnershipChecks.Run(Check); return; }
+#if GOVERNOR_TEST_HOOKS
+if (args is ["--tree-delete"]) { TreeDeleteChecks.Run(Check); SealSwapChecks.Run(Check); return; }
+#endif
 if (args is ["--discovery"]) { DiscoveryChecks.Run(Check); return; }
 if (args is ["--path-spelling-probe", .. var spellingPaths]) { PathSpellingChecks.ProtectedProbe(spellingPaths); return; }
 if (args is ["--path-spelling"]) { PathSpellingChecks.Run(Check); return; }
@@ -260,6 +263,10 @@ RegistryChecks.Run(Check);
 RegistryConflictChecks.Run(Check);
 RegistryRefusalChecks.Run(Check);
 FileChecks.Run(Check);
+#if GOVERNOR_TEST_HOOKS
+TreeDeleteChecks.Run(Check);
+SealSwapChecks.Run(Check);
+#endif
 FileConflictChecks.Run(Check);
 RefusalChecks.Run(Check);
 ProcessIdentityChecks.Run(Check);

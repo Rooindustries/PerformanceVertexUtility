@@ -92,6 +92,8 @@ function Copy-ApplyPackageBackup {
         }
     }
 
+    $before = @{}
+    foreach ($entry in @((Invoke-RooIndustriesFileHost 'tree-entries' $source).entries)) { $before[($entry | ConvertTo-Json -Compress -Depth 4)] = $true }
     if ($type -eq 'folder') {
         Copy-Item -LiteralPath $source -Destination $destination -Recurse -Force
     } elseif ($type -eq 'file') {
@@ -100,6 +102,7 @@ function Copy-ApplyPackageBackup {
     } else {
         throw "Apply package supports file and folder cleanup only. Unsupported type: $type"
     }
+    $entries = @(@((Invoke-RooIndustriesFileHost 'tree-entries' $source).entries) | Where-Object { $before.ContainsKey(($_ | ConvertTo-Json -Compress -Depth 4)) })
 
     return [pscustomobject]@{
         itemId = $itemId
@@ -110,18 +113,21 @@ function Copy-ApplyPackageBackup {
         deleteAttempted = $false
         deleted = $false
         reason = 'Copied before cleanup.'
+        entries = $entries
+        kept = @()
+        removed = @()
     }
 }
 
 function Remove-ApplyPackageTarget {
-    param([object]$Item)
-    $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
+    param([object]$Backup)
+    $target = [System.IO.Path]::GetFullPath([string]$Backup.source)
     Assert-RooIndustriesCleanupExclusions @($target) -DataRoot $DataRoot
-    if (Test-Path -LiteralPath $target) {
-        Remove-Item -LiteralPath $target -Recurse -Force
-        return $true
-    }
-    return $false
+    if (-not (Test-Path -LiteralPath $target)) { return [pscustomobject]@{ deleted = $false; left = @(); removed = @() } }
+    $left = @(@((Invoke-RooIndustriesFileHost 'matching-delete' $target @{ entries = @($Backup.entries) }).kept) | ForEach-Object { if ($_) { Join-Path $target $_ } else { $target } })
+    if (-not $left.Count -and (Test-Path -LiteralPath $target)) { $left = @($target) }
+    $removed = @(@($Backup.entries) | ForEach-Object { if ($_.relative) { Join-Path $target $_.relative } else { $target } } | Where-Object { $_ -notin $left })
+    return [pscustomobject]@{ deleted = $left.Count -eq 0; left = $left; removed = $removed }
 }
 
 function Read-ApprovalInput {
@@ -142,6 +148,7 @@ $executionStarted = $false
 $resolvedRollbackManifestPath = $null
 $backupRecords = New-Object System.Collections.Generic.List[object]
 $sequence = New-Object System.Collections.Generic.List[object]
+$skipped = New-Object System.Collections.Generic.List[object]
 $gates = @()
 $errors = @()
 $reused = $false
@@ -163,7 +170,6 @@ try {
     $command = if ($commands.Count -eq 1) { $commands[0] } else { $null }
     $items = @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'items')
     $fileFolderItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -in @('file','folder') })
-    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder') })
     $reviewItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
     $reviewRequired = [bool](Get-RooIndustriesUninstallPropertyValue $command 'reviewRequired' $true)
@@ -208,17 +214,20 @@ try {
         if ([string]::IsNullOrWhiteSpace($id) -or $ids.ContainsKey($id)) { $safeTargets = $false }
         $ids[$id] = $true
         if ($target.TrimEnd('\','/') -eq [System.IO.Path]::GetPathRoot($target).TrimEnd('\','/')) { $safeTargets = $false }
-        if (Test-RooIndustriesCleanupReparsePath $target -Recurse) { $safeTargets = $false }
+        $linked = if (Test-RooIndustriesCleanupReparsePath $target) { 'It is a link, or sits under a link or a folder that could not be checked, so it was left in place.' } elseif (Test-RooIndustriesCleanupReparsePath $target -Recurse) { 'It holds a link or a folder that could not be checked, so it was left in place.' } else { '' }
+        if ($linked) { $skipped.Add([pscustomobject]@{ itemId = $id; target = $target; reason = $linked }) | Out-Null }
         if ((Test-RooIndustriesCleanupPathWithin $resolvedBackupRoot $target) -or (Test-RooIndustriesCleanupPathWithin $resolvedRollbackManifestPath $target)) { $safeTargets = $false }
         foreach ($previous in $targets) {
             if ((Test-RooIndustriesCleanupPathWithin $target $previous) -or (Test-RooIndustriesCleanupPathWithin $previous $target)) { $safeTargets = $false }
         }
-        if (Test-Path -LiteralPath $target) {
+        if (-not $linked -and (Test-Path -LiteralPath $target)) {
             $isFolder = (Get-Item -LiteralPath $target -Force).PSIsContainer
             if ($isFolder -ne ([string]$item.type -eq 'folder')) { $safeTargets = $false }
         }
         $targets += $target
     }
+    $fileFolderItems = @($fileFolderItems | Where-Object { [System.IO.Path]::GetFullPath([string]$_.target) -notin @($skipped | ForEach-Object { $_.target }) })
+    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
     if ((Test-RooIndustriesCleanupReparsePath $resolvedBackupRoot) -or (Test-RooIndustriesCleanupReparsePath $resolvedRollbackManifestPath)) { $safeTargets = $false }
     $inputErrors = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'errors') + @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'errors')
     $sameApp = (-not [string]::IsNullOrWhiteSpace($appId)) -and $commands.Count -eq 1 -and ([string](Get-RooIndustriesUninstallPropertyValue $command 'appId' '') -ceq $appId) -and ($ApprovedAppId -ceq $appId)
@@ -338,8 +347,11 @@ try {
                 $journal.executionStarted = $true
                 Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                 $executionStarted = $true
-                $backup.deleted = Remove-ApplyPackageTarget ([pscustomobject]@{ target = $backup.source })
-                $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.deleted } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $true } })
+                $removed = Remove-ApplyPackageTarget $backup
+                $backup.deleted = $removed.deleted
+                $backup.kept = @($removed.left)
+                $backup.removed = @($removed.removed)
+                $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.removed.Count } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $_.deleted; removed = @($_.removed) } })
                 Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                 $sequence.Add([pscustomobject]@{ runner = 'leftover-cleanup'; target = $backup.source; completed = $backup.deleted }) | Out-Null
             }
@@ -358,11 +370,12 @@ try {
     if ($null -ne $lock) { $lock.Dispose() }
 }
 $records = @(if ($null -ne $journal) { Get-RooIndustriesUninstallPropertyArray $journal 'fileBackups' })
+foreach ($record in $records) { foreach ($left in @(Get-RooIndustriesUninstallPropertyArray $record 'kept')) { $skipped.Add([pscustomobject]@{ itemId = $record.itemId; target = $left; reason = 'It changed after its backup or could not be checked, so it was kept.' }) | Out-Null } }
 $restoreReady = $executionStarted -and $null -ne $journal -and (Test-Path -LiteralPath $resolvedRollbackManifestPath) -and $records.Count -gt 0
 $result = [pscustomobject]@{
     actionId = 'apps.invokeUninstallCleanupApplyPackage'; schemaVersion = 1; productName = $script:RooIndustriesUninstallProductName
     capturedAtUtc = Get-RooIndustriesUninstallUtcStamp; dryRun = (-not $executionStarted -and -not ($canApply -and $status -eq 'success')); status = $status; executionMode = $ExecutorMode.ToLowerInvariant()
-    appId = $appId; gates = @($gates); executionSequence = @($sequence.ToArray()); executionReused = $reused
+    appId = $appId; gates = @($gates); skipped = @($skipped.ToArray()); executionSequence = @($sequence.ToArray()); executionReused = $reused
     approval = [pscustomobject]@{ appId = $appId; officialPreviewSha256 = Get-RooIndustriesUninstallPropertyValue $officialInput 'sha256' ''; cleanupManifestSha256 = Get-RooIndustriesUninstallPropertyValue $cleanupInput 'sha256' ''; reviewRequired = $reviewRequired }
     postUninstallReview = Get-RooIndustriesUninstallPropertyValue $journal 'postUninstallReview' $null
     rollback = [pscustomobject]@{ rollbackManifestPath = if ($null -ne $journal) { $resolvedRollbackManifestPath } else { $null }; rollbackSupported = $restoreReady; fileBackups = @($records) }
@@ -370,8 +383,9 @@ $result = [pscustomobject]@{
         hasOfficialCommand = $hasOfficialCommand; rooIndustriesRouteUsed = (-not $hasOfficialCommand)
         officialRunnerAttempted = [bool](Get-RooIndustriesUninstallPropertyValue $journal 'officialRunnerAttempted' $false)
         officialRunnerCompleted = [bool](Get-RooIndustriesUninstallPropertyValue $journal 'officialRunnerCompleted' $false)
-        cleanupItemCount = $items.Count; backupCount = $records.Count
+        cleanupItemCount = $items.Count; backupCount = $records.Count; skippedCount = $skipped.Count
         deletedCount = @($records | Where-Object { $_.deleted }).Count
+        partlyRemovedCount = @($records | Where-Object { @(Get-RooIndustriesUninstallPropertyArray $_ 'removed').Count -and @(Get-RooIndustriesUninstallPropertyArray $_ 'kept').Count }).Count
         attemptedCleanupCount = @($records | Where-Object { $_.deleteAttempted }).Count
         blockingGateCount = @($gates | Where-Object { $_.blocking }).Count; restoreReady = $restoreReady
         approvalReady = @($gates | Where-Object { $_.blocking -and $_.gateId -notin @('confirm-apply','real-mode-selected','explicit-user-approval','real-system-flag') }).Count -eq 0

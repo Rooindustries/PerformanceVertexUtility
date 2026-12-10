@@ -37,6 +37,13 @@ function Get-NvidiaFileVersionEvidence {
     }
 }
 
+function Remove-RooIndustriesProbeScratch {
+    if (-not $createdProbeRoot -or $PreserveProbeArtifacts -or [string]::IsNullOrWhiteSpace($probeRoot) -or -not (Test-Path -LiteralPath $probeRoot)) { return }
+    try { Remove-RooIndustriesTree $probeRoot }
+    catch { New-RooIndustriesNvidiaNipIssue 'NVIDIA_NIP_PROBE_SCRATCH_KEPT' ('The probe temp folder was kept at ' + $probeRoot + ': ' + $_.Exception.Message) 'warning' $ProfileId $false 'Remove the folder by hand.' $null }
+}
+
+$createdProbeRoot = $false
 try {
     $catalog = Read-RooIndustriesNvidiaNipCatalog $CatalogPath
     $profile = Get-RooIndustriesNvidiaNipProfile $catalog $ProfileId
@@ -167,13 +174,14 @@ try {
             blockingGateCount = $blockingGates.Count
             nextEngineeringStep = $nextStep
         }
-        warnings = @((New-RooIndustriesNvidiaNipIssue 'NVIDIA_NIP_REAL_READONLY_PROBE' 'Real NVPI process probing is limited to help/version/export checks and never imports a profile.' 'info' $ProfileId $false $nextStep $null))
+        warnings = @((New-RooIndustriesNvidiaNipIssue 'NVIDIA_NIP_REAL_READONLY_PROBE' 'Real NVPI process probing is limited to help/version/export checks and never imports a profile.' 'info' $ProfileId $false $nextStep $null)) + @(Remove-RooIndustriesProbeScratch)
         errors = @()
         logs = @((New-RooIndustriesLog 'NVIDIA NIP real read-only capability probe completed.'))
     }
 
     Write-RooIndustriesJsonOutput $result $OutputPath
 } catch {
+    $failure = $_
     $errorResult = [pscustomobject]@{
         actionId = 'drivers.nvidiaNip.capabilityProbe'
         schemaVersion = 1
@@ -185,14 +193,10 @@ try {
         executionMode = 'blocked'
         executionSequence = @()
         summary = [pscustomobject]@{ processRunnerInvoked = $false; noImportAttempted = $true; nextEngineeringStep = 'Check NVPI path, export path, probe permissions, and timeout.' }
-        warnings = @()
-        errors = @((New-RooIndustriesNvidiaNipIssue 'NVIDIA_NIP_CAPABILITY_PROBE_FAILED' $_.Exception.Message 'error' $ProfileId $true 'Check NVPI path, export path, probe permissions, and timeout.' $null))
+        warnings = @(Remove-RooIndustriesProbeScratch)
+        errors = @((New-RooIndustriesNvidiaNipIssue 'NVIDIA_NIP_CAPABILITY_PROBE_FAILED' $failure.Exception.Message 'error' $ProfileId $true 'Check NVPI path, export path, probe permissions, and timeout.' $null))
         logs = @((New-RooIndustriesLog 'NVIDIA NIP real read-only capability probe failed.' 'error'))
     }
     Write-RooIndustriesJsonOutput $errorResult $OutputPath
     exit 1
-} finally {
-    if ($createdProbeRoot -and -not $PreserveProbeArtifacts -and -not [string]::IsNullOrWhiteSpace($probeRoot) -and (Test-Path -LiteralPath $probeRoot)) {
-        Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
-    }
 }

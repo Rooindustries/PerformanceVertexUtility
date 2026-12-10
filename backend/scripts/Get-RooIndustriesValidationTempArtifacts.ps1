@@ -60,7 +60,7 @@ try {
             $deleteError = $null
             if ($wouldDelete) {
                 try {
-                    Remove-Item -LiteralPath $fullPath -Recurse -Force -ErrorAction Stop
+                    Remove-RooIndustriesTree $fullPath
                     $deleted = -not (Test-Path -LiteralPath $fullPath)
                 } catch {
                     $deleteError = $_.Exception.Message

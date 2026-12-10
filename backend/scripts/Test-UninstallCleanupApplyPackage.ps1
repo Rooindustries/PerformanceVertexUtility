@@ -10,8 +10,8 @@ $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
 $restoreScript = Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1'
 $realRestore = @{ ConfirmApply = $true; AllowRealSystemExecution = $true; UserApproved = $true }
 $realRestore += @{ FixtureMarkerKey = $markerKey; AllowDisposableFixtureApply = $true }
-function Assert([bool]$Condition, [string]$Message) {
-    if (-not $Condition) { throw $Message }
+function Assert([bool]$Condition, [string]$Message, [string]$Detail = '') {
+    if (-not $Condition) { throw ($Message + $(if ($Detail) { ': ' + $Detail })) }
     Write-Host "PASS $Message"
 }
 function Write-Input($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8 }
@@ -339,6 +339,33 @@ try {
         $result=Read-Result (& $applyScript @a)
         Assert ($result.status -eq 'blocked' -and $result.dryRun -and (Test-Path $case.targets[0]) -and (Test-Path $case.targets[1]) -and -not (Test-Path $a.RollbackManifestPath)) "Invalid $scenario input cannot delete or create recovery state"
     }
+    $claims=Join-Path $tempRoot 'claims'; New-Item -ItemType Directory -Path $claims -Force | Out-Null
+    $case=New-Case 'linked-leftover'; $a=$case.args; $a.FixtureRoot=$claims
+    $canary=Join-Path $tempRoot 'canary'; New-RooIndustriesAdminCanary $canary
+    try {
+        $linked=Join-Path (New-RooIndustriesWalledLink (Join-Path $case.root 'walled') $canary) 'keep.txt'
+        $case.manifest.items += @{itemId='linked'; type='file'; target=$linked; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $linked); Refresh-Hashes $case
+        $result=Read-Result (& $applyScript @a)
+        Assert (Test-RooIndustriesAdminCanary $canary) 'A leftover under a link the check cannot read never reaches the link target'
+        Assert ($result.status -eq 'success' -and $result.summary.deletedCount -eq 2 -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $linked -and $result.skipped[0].reason -like '*link*' -and -not (Test-Path -LiteralPath $case.targets[0])) 'That leftover is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
+    } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    $case=New-Case 'unreadable-leftover'; $a=$case.args; $a.FixtureRoot=$claims
+    try {
+        $unreadable=Join-Path $case.root 'held'; New-Item -ItemType Directory -Path (Join-Path $unreadable 'sealed') -Force | Out-Null
+        icacls.exe (Join-Path $unreadable 'sealed') /deny '*S-1-5-32-544:(RD)' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'The unreadable fixture folder could not be made' }
+        $case.manifest.items += @{itemId='held'; type='folder'; target=$unreadable; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $unreadable); Refresh-Hashes $case
+        $result=Read-Result (& $applyScript @a)
+        Assert ($result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $unreadable -and [IO.Directory]::Exists($unreadable) -and -not (Test-Path -LiteralPath $case.targets[0])) 'A leftover holding a folder the check cannot read is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
+    } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    $case=New-Case 'kind-mismatch'; $a=$case.args; $a.FixtureRoot=$claims
+    $canary=Join-Path $tempRoot 'kind-canary'; New-RooIndustriesAdminCanary $canary
+    try {
+        $swapped=Join-Path $case.root 'note.txt'; New-RooIndustriesJunction $swapped $canary
+        $case.manifest.items += @{itemId='note'; type='file'; target=$swapped; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $swapped); Refresh-Hashes $case
+        $result=Read-Result (& $applyScript @a)
+        Assert ((Test-RooIndustriesAdminCanary $canary) -and $result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $swapped -and -not (Test-Path -LiteralPath $case.targets[0])) 'A file leftover replaced by a folder link is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
+    } finally { Remove-RooIndustriesFixtureLinks $case.root }
     $case=New-Case 'success'; $a=$case.args
     $case.official.commands[0].reviewRequired=$true; Refresh-Hashes $case; $a.ManualReviewApproved=$true
     $result=Read-Result (& $applyScript @a)
@@ -362,13 +389,60 @@ try {
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }
-    Assert ($partial.status -eq 'partial' -and -not $partial.dryRun -and $partial.summary.deletedCount -eq 1 -and $partial.summary.restoreReady) 'A locked second target preserves the first deletion and recovery details'
+    Assert ($partial.status -eq 'success' -and -not $partial.dryRun -and $partial.summary.deletedCount -eq 1 -and $partial.summary.partlyRemovedCount -eq 0 -and $partial.summary.restoreReady -and $partial.summary.skippedCount -eq 1 -and $partial.skipped[0].target -eq $case.targets[1] -and (Test-Path -LiteralPath $case.targets[1])) 'A target another program holds open is kept and named while the other target is removed'
     $partialJournal=Get-Content $a.RollbackManifestPath -Raw | ConvertFrom-Json
     Assert ($partialJournal.fileBackups[1].deleteAttempted -and -not $partialJournal.fileBackups[1].deleted) 'Failed deletion remains distinguishable from successful deletion'
     $retry=Read-Result (& $applyScript @a)
-    Assert ($retry.executionReused -and $retry.status -eq 'partial' -and (Test-Path $case.targets[1])) 'Retry of an incomplete operation cannot silently delete more files'
+    Assert ($retry.executionReused -and $retry.status -eq 'success' -and (Test-Path $case.targets[1]) -and $retry.summary.skippedCount -eq 1 -and $retry.skipped[0].target -eq $case.targets[1]) 'Repeating the same approved cleanup names the same kept target and deletes nothing more'
     $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
-    Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt'))) 'Partial execution can be recovered through the normal restore command'
+    Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt')) -and @($restored.restoredItems | Where-Object { @($_.left) -contains $case.targets[1] }).Count -eq 1) 'A cleanup that kept a target is recovered through the normal restore command, which says the kept target was left'
+    $case=New-Case 'changed-after-backup'; $a=$case.args
+    $changePrelude=@'
+Import-Module Microsoft.PowerShell.Management
+function global:Copy-Item {
+    [CmdletBinding()] param([string]$LiteralPath, [string]$Destination, [switch]$Recurse, [switch]$Force)
+    Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters
+    if ($LiteralPath -like '*\cache') { [IO.File]::AppendAllText((Join-Path $LiteralPath 'nested\data.txt'), ' changed after backup') }
+}
+'@
+    $changed=Read-Result (Invoke-ChildApply $a $changePrelude $case.root)
+    $changedFile=Join-Path $case.targets[0] 'nested\data.txt'
+    Assert ($changed.status -eq 'success' -and -not (Test-Path -LiteralPath $case.targets[1]) -and (Test-Path -LiteralPath $changedFile) -and (Get-Content -LiteralPath $changedFile -Raw) -like '*changed after backup*' -and @($changed.skipped | Where-Object { $_.target -eq $changedFile }).Count -eq 1) 'A file changed after its backup is kept and named while unchanged targets are deleted'
+    Assert ($changed.summary.deletedCount -eq 1 -and @($changed.skipped | Where-Object { $_.target -eq $case.targets[1] }).Count -eq 0) 'A target that still matches its backup is removed, counted and not named as kept'
+    $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Assert ($undone.status -eq 'success' -and (Get-Content -LiteralPath $case.targets[1] -Raw).Trim() -eq 'original file' -and (Get-Content -LiteralPath $changedFile -Raw) -like '*changed after backup*' -and @($undone.restoredItems | Where-Object { @($_.left) -contains $changedFile }).Count -eq 1) 'Undo after a partial cleanup puts back what was deleted and leaves the newer kept file as it is, saying so'
+    $case=New-Case 'changed-before-delete'; $a=$case.args
+    $nested=Join-Path $case.targets[0] 'nested'; $sibling=Join-Path $nested 'sibling.txt'; $sub=Join-Path $nested 'sub'; $inner=Join-Path $sub 'inner.txt'
+    New-Item -ItemType Directory -Path $sub | Out-Null; Set-Content -LiteralPath $sibling 'original sibling'; Set-Content -LiteralPath $inner 'original inner'
+    $deletePrelude=@'
+function global:ConvertTo-Json {
+    [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)][AllowNull()][object]$InputObject, [int]$Depth = 2, [switch]$Compress)
+    begin { $step = { Microsoft.PowerShell.Utility\ConvertTo-Json @PSBoundParameters }.GetSteppablePipeline(); $step.Begin($PSCmdlet) }
+    process {
+        if ($InputObject -is [hashtable] -and $InputObject.ContainsKey('entries') -and [string]$InputObject.fileTargets[0] -like '*\cache') { [IO.File]::AppendAllText((Join-Path ([string]$InputObject.fileTargets[0]) 'nested\data.txt'), ' changed before delete') }
+        $step.Process($_)
+    }
+    end { $step.End() }
+}
+'@
+    $late=Read-Result (Invoke-ChildApply $a $deletePrelude $case.root)
+    $lateFile=Join-Path $case.targets[0] 'nested\data.txt'
+    Assert ($late.status -eq 'success' -and -not (Test-Path -LiteralPath $case.targets[1]) -and (Get-Content -LiteralPath $lateFile -Raw) -like '*changed before delete*' -and @($late.skipped | Where-Object { $_.target -eq $lateFile }).Count -eq 1) 'A file changed after its backup finished and before the delete reached it is kept and named'
+    Assert ((@($late.skipped.target | Sort-Object) -join '|') -eq (@($case.targets[0], $nested, $lateFile) -join '|') -and -not (Test-Path -LiteralPath $sibling) -and -not (Test-Path -LiteralPath $sub)) 'In a folder that keeps one changed file, only that file and the folders holding it are named as kept, and the file and subfolder beside it are removed' ($late.skipped | ConvertTo-Json -Compress)
+    Set-Content -LiteralPath $sibling 'made after cleanup'
+    $refused=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    $gate=@($refused.gates | Where-Object { $_.gateId -eq 'restore-destinations-unchanged' })
+    Assert ($refused.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($gate[0].evidence.conflicts | Where-Object { $_.target -eq $sibling }).Count -eq 1 -and (Get-Content -LiteralPath $sibling -Raw).Trim() -eq 'made after cleanup' -and -not (Test-Path -LiteralPath $sub) -and -not (Test-Path -LiteralPath $case.targets[1])) 'Undo refuses a deleted file whose path was made again with new content, keeps that content and puts nothing back' ($refused | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    Remove-Item -LiteralPath $sibling
+    $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Assert ($undone.status -eq 'success' -and (Get-Content -LiteralPath $sibling -Raw).Trim() -eq 'original sibling' -and (Get-Content -LiteralPath $inner -Raw).Trim() -eq 'original inner' -and (Get-Content -LiteralPath $case.targets[1] -Raw).Trim() -eq 'original file') 'Undo after a partial cleanup puts back the file and the subfolder deleted beside the kept file with their original contents' ($undone | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    Assert ((Get-Content -LiteralPath $lateFile -Raw) -like '*changed before delete*' -and @($undone.restoredItems | Where-Object { @($_.left) -contains $lateFile }).Count -eq 1) 'Undo leaves the kept file with its newer content and names it as left'
+    $case=New-Case 'only-partly-removed'; $a=$case.args
+    $case.manifest.items=@($case.manifest.items[0]); $a.ExactTargetAllowlist=@($case.targets[0]); Refresh-Hashes $case
+    $sibling=Join-Path $case.targets[0] 'nested\sibling.txt'; Set-Content -LiteralPath $sibling 'original sibling'
+    $only=Read-Result (Invoke-ChildApply $a $deletePrelude $case.root)
+    $replay=Read-Result (& $applyScript @a)
+    Assert ($only.status -eq 'success' -and -not (Test-Path -LiteralPath $sibling) -and $only.summary.deletedCount -eq 0 -and $only.summary.partlyRemovedCount -eq 1 -and $replay.executionReused -and $replay.summary.partlyRemovedCount -eq 1) 'A cleanup whose only item is partly removed counts it as partly removed, also when the same cleanup is repeated' (@($only.summary, $replay.summary) | ConvertTo-Json -Compress)
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
     $held=[IO.File]::Open($a.RollbackManifestPath+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
