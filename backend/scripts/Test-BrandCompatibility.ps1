@@ -49,6 +49,8 @@ try{
     $aliasFolder=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'alias-session') -Force
     $shortName=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($aliasFolder.FullName).ShortName
     $elsewhere=New-Item -ItemType Directory -Path (Join-Path $aliasParent 'elsewhere') -Force
+    New-Item -ItemType Directory -Path (Join-Path $aliasParent 'tree-session\inner\deeper') -Force|Out-Null
+    Set-Content -LiteralPath (Join-Path $aliasParent 'tree-session\inner\deeper\note.txt') -Value 'x' -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $elsewhere.FullName 'record.json') -Value '{}' -Encoding UTF8
     New-Item -ItemType Junction -Path $aliasJunction -Target $elsewhere.FullName|Out-Null
     try{New-Item -ItemType SymbolicLink -Path (Join-Path $aliasParent 'link-record.json') -Target (Join-Path $elsewhere.FullName 'record.json')|Out-Null}catch{Write-Output ('FAIL The link rule for link-record.json needs an administrator shell: '+$_.Exception.Message)}
@@ -72,6 +74,7 @@ foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a g
 }
 $quotedParent=[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($aliasParent)
 $lines+="try{'link|'+(Test-RooIndustriesCleanupReparsePath '$quotedParent\alias-session')+'|'+(Test-RooIndustriesCleanupReparsePath '$quotedParent\alias-session' -Recurse)+'|'+(Test-RooIndustriesCleanupReparsePath '$quotedParent\link-session')}catch{'link|'+`$_.Exception.Message}"
+$lines+="try{'tree|'+(Test-RooIndustriesCleanupReparsePath '$quotedParent\tree-session' -Recurse)}catch{'tree|'+`$_.Exception.Message}"
 $lines+='[string]$ExecutionContext.SessionState.LanguageMode'
 $probe=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-segment-'+[Guid]::NewGuid().ToString('N')+'.ps1')
 try{
@@ -84,5 +87,6 @@ foreach($rule in @($rules.Keys)+@($pathRules.Keys)+@($guidRules.Keys)+@($aliasRu
     if($bad.Count -gt 0){$failed+=$rule;Write-Output ('FAIL The id rule '+$rule+': '+($bad -join '; '))}else{Write-Output ('PASS The id rule: '+$rule)}
 }
 Check ([string]$out[-1] -ceq 'ConstrainedLanguage') 'The id rules ran under Constrained Language'
-Check ([string]$out[-2] -ceq 'link|False|False|True') ('Under Constrained Language a plain folder is not a link and a junction is: '+$out[-2])
+Check ([string]$out[-2] -ceq 'tree|False') ('Under Constrained Language a folder tree with no links is walked to the bottom and passes: '+$out[-2])
+Check ([string]$out[-3] -ceq 'link|False|False|True') ('Under Constrained Language a plain folder is not a link and a junction is: '+$out[-3])
 Check ($failed.Count -eq 0) ('Every id rule holds '+($failed -join ', '))

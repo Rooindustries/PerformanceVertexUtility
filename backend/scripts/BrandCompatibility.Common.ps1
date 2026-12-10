@@ -115,13 +115,14 @@ function Test-RooIndustriesCleanupReparsePath {
         $current = $parent
     }
     if ($Recurse -and $null -ne $target -and $target.PSIsContainer) {
-        $pending = [Collections.Generic.Stack[string]]::new()
-        $pending.Push($Path)
-        while ($pending.Count -gt 0) {
-            try { $children = @(Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) } catch { return $true }
+        $pending = @{ 0 = $Path }
+        $count = 1
+        for ($index = 0; $index -lt $count; $index++) {
+            try { $children = @(Get-ChildItem -LiteralPath $pending[$index] -Force -ErrorAction Stop) } catch { return $true }
+            $pending.Remove($index)
             foreach ($child in $children) {
                 if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
-                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+                if ($child.PSIsContainer) { $pending[$count] = $child.FullName; $count++ }
             }
         }
     }
@@ -140,12 +141,12 @@ function Invoke-RooIndustriesFileHost([string]$Command, [string]$Path, [hashtabl
     elseif (-not $checkout) { throw 'App files are missing or damaged. Install the app again.' }
     if (-not $dotNet) { $dotNet = Get-RooIndustriesDevelopmentDotNet $hostDirectory }
     $Request.schemaVersion = 1; $Request.repoRoot = $repoRoot; $Request.confirm = $true; $Request.fileTargets = @([System.IO.Path]::GetFullPath($Path))
-    $request = $Request | ConvertTo-Json -Compress -Depth 8
+    $json = $Request | ConvertTo-Json -Compress -Depth 8
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
     $previousRoot = [Environment]::GetEnvironmentVariable('DOTNET_ROOT', 'Process')
     try {
         if ($hostArgs.Count -gt 0) { $env:DOTNET_ROOT = Split-Path $dotNet -Parent }
-        $output = @($request | & $dotNet @hostArgs $Command '-') -join "`n"
+        $output = @($json | & $dotNet @hostArgs $Command '-') -join "`n"
         $code = $LASTEXITCODE
     } finally { [Environment]::SetEnvironmentVariable('DOTNET_ROOT', $previousRoot, 'Process') }
     $result = $null
@@ -275,8 +276,8 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
             $acl=$folder.GetAccessControl();$trusted=@('S-1-5-32-544','S-1-5-18')
             if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){continue}
             if(@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)}).Count){continue}
-            foreach($name in @('.migrating','.migrated')){
-                $file=Get-Item -LiteralPath (Join-Path $folder.FullName $name) -Force -ErrorAction SilentlyContinue
+            foreach($marker in @('.migrating','.migrated')){
+                $file=Get-Item -LiteralPath (Join-Path $folder.FullName $marker) -Force -ErrorAction SilentlyContinue
                 if(-not $file -or $file.PSIsContainer -or ($file.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Device)) -or $file.Length -gt 65536){continue}
                 $stream=Open-RooIndustriesSharedRead $file.FullName
                 try {

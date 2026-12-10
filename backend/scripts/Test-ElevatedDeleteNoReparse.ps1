@@ -53,6 +53,10 @@ try {
     New-RooIndustriesFixtureFolder $tempRoot
     New-RooIndustriesAdminCanary $canary
 
+    $plain = New-Tree (Join-Path $tempRoot 'plain')
+    $hostError = try { Remove-RooIndustriesTree $plain; '' } catch { $_.Exception.Message }
+    Assert ((-not $hostError) -and -not [IO.Directory]::Exists($plain)) 'The file host takes a request and removes a plain tree' $hostError
+
     $target = Join-Path $tempRoot 'target-link'
     New-RooIndustriesJunction $target $canary
     Remove-RooIndustriesTree $target
@@ -155,9 +159,10 @@ try {
     $keptTemp = Join-Path $tempRoot 'probe-kept'
     New-Item -ItemType Directory -Path $keptTemp | Out-Null
     try {
-        $env:TEMP = $keptTemp; $env:TMP = $keptTemp; $env:ROO_INDUSTRIES_DOTNET_EXE = Join-Path $tempRoot 'missing-runtime\dotnet.exe'
+        Block-RooIndustriesFolderDelete $keptTemp
+        $env:TEMP = $keptTemp; $env:TMP = $keptTemp
         $probe = (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipCapabilityProbe.ps1') -NvpiExecutablePath $shim -AllowReadOnlyNvpiProbe) -join [Environment]::NewLine | ConvertFrom-Json
-    } finally { $env:TEMP = $savedTemp; $env:TMP = $savedTmp; $env:ROO_INDUSTRIES_DOTNET_EXE = $savedDotNet }
+    } finally { $env:TEMP = $savedTemp; $env:TMP = $savedTmp; icacls.exe $keptTemp /remove:d '*S-1-5-32-544' | Out-Null }
     $keptProbe = @([IO.Directory]::GetDirectories($keptTemp))
     $keptWarning = @($probe.warnings | Where-Object { $_.code -eq 'NVIDIA_NIP_PROBE_SCRATCH_KEPT' })
     Assert ($probe.status -ne 'failed' -and @($probe.errors).Count -eq 0 -and $keptProbe.Count -eq 1 -and $keptWarning.Count -eq 1 -and $keptWarning[0].message.Contains($keptProbe[0])) 'A probe whose temp folder cannot be removed still returns its result and names the kept folder' ($probe | ConvertTo-Json -Depth 6 -Compress)
