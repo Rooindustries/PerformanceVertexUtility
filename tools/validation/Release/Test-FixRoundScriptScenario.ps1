@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 New-Item -ItemType Directory -Path $OutDir|Out-Null
 $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'))
 $start.UseShellExecute=$false;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true;$start.CreateNoWindow=$true
-$body='[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;& '+"'"+$Script.Replace("'","''")+"'"
+$body='[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;& '+"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Script)+"'"
 $start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
 $child=[Diagnostics.Process]::Start($start)
 try {

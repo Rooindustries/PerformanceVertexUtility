@@ -13,7 +13,7 @@ $scope=@{sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
 $control=Join-Path $local 'RooIndustriesOptimizationSuite\operations\windows-timer'
 New-Item -ItemType Directory -Path $control -Force|Out-Null
 $startup=Join-Path $control 'startup.ps1';$receipt=Join-Path $control 'startup.json'
-[IO.File]::WriteAllText($startup,("& '"+$app+"\backend\scripts\owned-fixture.ps1'"),[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText($startup,("& '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($app)+"\backend\scripts\owned-fixture.ps1'"),[Text.UTF8Encoding]::new($false))
 $name='RooIndustries.Timer.'+[Guid]::NewGuid().ToString('N').Substring(0,16).ToUpperInvariant()
 $action=New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument ('-NoProfile -NonInteractive -File "'+$startup+'"')
 $principal=New-ScheduledTaskPrincipal -UserId $scope.sid -LogonType Interactive -RunLevel Highest

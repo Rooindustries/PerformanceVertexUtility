@@ -64,7 +64,7 @@ $rule=@{schemaVersion=1;ruleId=[Guid]::NewGuid().ToString('N');owner=@{machine=$
 $save=(@((@{schemaVersion=1;repoRoot=$app;policyRoot=$root;confirm=$true;rule=$rule}|ConvertTo-Json -Depth 10 -Compress)|& $hostExe 'rule-save' '-') -join "`n")|ConvertFrom-Json
 $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Action Sync -PolicyRoot $root -ConfirmApply) -join "`n")|ConvertFrom-Json
 @{sid=$me;root=$root;save=$save.status;saveError=$save.error.message;sync=$sync.status;syncError=@($sync.errors|ForEach-Object {$_.message})}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath 'OUT' -Encoding UTF8
-'@.Replace('APP',$app).Replace('PROBE',$probeExe).Replace('OUT',(Join-Path $work 'other-setup.json')),[Text.UTF8Encoding]::new($true))
+'@.Replace('APP',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($app)).Replace('PROBE',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($probeExe)).Replace('OUT',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $work 'other-setup.json'))),[Text.UTF8Encoding]::new($true))
         $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName 'RooIndustriesGovernorOtherSetup' -Action (New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument ('--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "'+$setupScript+'"')) -User ($env:COMPUTERNAME+'\'+$account) -Password $password -RunLevel Highest -Settings $settings -Force|Out-Null
         Start-ScheduledTask -TaskName 'RooIndustriesGovernorOtherSetup'

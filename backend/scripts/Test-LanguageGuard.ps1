@@ -4,7 +4,7 @@ $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powers
 $failures=[Collections.Generic.List[string]]::new()
 $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-language-guard-'+[guid]::NewGuid().ToString('N'))
 . (Join-Path $root 'tools\validation\ConstrainedRun.Common.ps1')
-function Quote([string]$Text){"'"+$Text.Replace("'","''")+"'"}
+function Quote([string]$Text){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text)+"'"}
 function Get-Arguments([string]$Path){
     $tree=[Management.Automation.Language.Parser]::ParseFile($Path,[ref]$null,[ref]$null)
     foreach($parameter in @($tree.ParamBlock.Parameters)){
