@@ -120,7 +120,7 @@ def main():
             print(f'FAILED {project}\n{result.stdout}{result.stderr}')
         else:
             print(f'ok {project}')
-    dlls = sorted((ROOT / 'backend/native/Optimizer.Core/bin/Release').rglob('Optimizer.Core.dll'))
+    dlls = sorted((ROOT / 'backend/native/Optimizer.Core/bin/Release').glob('*/Optimizer.Core.dll'))
     if not dlls:
         failures.append('backend/native/Optimizer.Core/bin/Release: no release Optimizer.Core.dll to check for the test language mode file')
     for dll in dlls:

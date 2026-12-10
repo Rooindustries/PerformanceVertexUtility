@@ -175,8 +175,8 @@ try
 
     fixture = new Fixture(Path.Combine(root, "apply-failure")) { Missing = false, FailApply = true }; model = await Load(fixture);
     model.Rows[0].ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
-    Check(fixture.Choices.Read().Profiles.Length == 1 && fixture.Windows.ReadState() is null && model.Status == "Choices saved; Windows changes were not confirmed" && !model.CanApply,
-        "A failed Windows apply retains the requested choices and never reports them applied");
+    Check(fixture.Choices.Read().Profiles.Length == 0 && fixture.Windows.ReadState() is null && model.Status == "Settings were not confirmed" && !model.CanApply,
+        "A failed Windows apply saves no choices and never reports them applied");
     fixture.FailApply = false; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
     Check(fixture.Windows.ReadState()?.Profiles.Length == 1, "The reviewed ready choice reaches the real file-backed transaction");
     var appliedPreviews = fixture.Previews;

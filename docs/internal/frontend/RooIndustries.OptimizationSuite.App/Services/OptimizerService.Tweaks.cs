@@ -78,8 +78,12 @@ public sealed partial class OptimizerService
             if (await EarlierVersionConsent.RequireAsync(receipt).ConfigureAwait(false)) return true;
         return false;
     }
-    public async Task<System.Text.Json.JsonElement> RecoverWindowsTweaksAsync(string reviewHash)
-        => await RunCoreAsync<System.Text.Json.JsonElement>("tweak-recover", new() { ["reviewHash"] = reviewHash, ["confirm"] = true, ["acceptEarlierVersion"] = await EarlierReceiptsConfirmedAsync().ConfigureAwait(false) });
+    public async Task<System.Text.Json.JsonElement> RecoverWindowsTweaksAsync(string reviewHash, bool scripted)
+    {
+        var earlier = await EarlierReceiptsConfirmedAsync().ConfigureAwait(false);
+        if (scripted) await ScriptStorageAsync().ConfigureAwait(false);
+        return await RunCoreAsync<System.Text.Json.JsonElement>("tweak-recover", new() { ["reviewHash"] = reviewHash, ["confirm"] = true, ["acceptEarlierVersion"] = earlier });
+    }
     public async Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool background = false, bool streamed = true)
         => (await TweakReadAsync("status", fresh ? TimeSpan.Zero : TweakStateAge, background, () => ReadStatusAsync(streamed), inspection => !TweakEngine.HasTransientErrors(inspection)))!;
     public async Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections)
@@ -92,7 +96,7 @@ public sealed partial class OptimizerService
         OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(reviewed.GetRawText()), replace: false);
         return new(plan, path, Hash(path), selections);
     }
-    public async Task<bool> WindowsTweaksScriptedAsync(WindowsTweakReview review)
+    private async Task<bool> WindowsTweaksScriptedAsync(WindowsTweakReview review)
         => review.Plan.Scripted || review.Requested is { } requested
             && (await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = review.Plan.ProfileId, ["selections"] = requested }, timeout: TweakPreviewTimeout).ConfigureAwait(false)).GetProperty("scripted").GetBoolean();
     public TimeSpan TweakPreviewTimeout { get; set; } = TimeSpan.FromMinutes(3);
@@ -102,8 +106,10 @@ public sealed partial class OptimizerService
     {
         if (!string.Equals(Hash(review.Path), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed settings changed. Review them again.");
         var restoring = review.Plan.Restore;
+        var earlier = restoring && await EarlierReceiptsConfirmedAsync().ConfigureAwait(false);
+        if (await WindowsTweaksScriptedAsync(review).ConfigureAwait(false)) await ScriptStorageAsync().ConfigureAwait(false);
         return await RunCoreAsync<TweakApplyResult>(restoring ? "tweak-restore" : "tweak-apply",
-            new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["confirm"] = true, ["acceptDataLoss"] = acceptDataLoss, ["acceptEarlierVersion"] = restoring && await EarlierReceiptsConfirmedAsync().ConfigureAwait(false) }, timeout: RecoverableByJournal(review.Plan) ? TweakApplyTimeout : null).ConfigureAwait(false);
+            new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["confirm"] = true, ["acceptDataLoss"] = acceptDataLoss, ["acceptEarlierVersion"] = earlier }, timeout: RecoverableByJournal(review.Plan) ? TweakApplyTimeout : null).ConfigureAwait(false);
     }
     public Task<TweakCatalogResult> ImportWindowsSettingsAsync(string path) => RunCoreAsync<TweakCatalogResult>("tweak-custom-import", new() { ["customSettingsPath"] = path, ["confirm"] = true });
     public async Task<WindowsTweakReview> PreviewOwnershipAsync(string selectedPath)
@@ -122,7 +128,7 @@ public sealed partial class OptimizerService
     }
     public async Task<RestorePointResult> CreateRestorePointAsync(WindowsRestorePointReview review)
     {
-        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        await ScriptStorageAsync().ConfigureAwait(false);
         return await RunCoreAsync<RestorePointResult>("restore-point-create", new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["journalPath"] = review.JournalPath, ["confirm"] = true }).ConfigureAwait(false);
     }
 }

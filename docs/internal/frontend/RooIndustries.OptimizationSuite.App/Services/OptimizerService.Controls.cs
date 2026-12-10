@@ -85,12 +85,12 @@ public sealed partial class OptimizerService
         => RunCoreAsync<PolicyHostState>("policy-run", new() { ["policyRoot"] = PolicyRoot, ["durationSeconds"] = 0, ["confirm"] = true }, timeout: GovernorTimeout);
     public async Task<SavedProcessRule> SaveRuleAsync(SavedProcessRule rule)
     {
-        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        await ScriptStorageAsync().ConfigureAwait(false);
         return await RunCoreAsync<SavedProcessRule>("rule-save", new() { ["policyRoot"] = PolicyRoot, ["rule"] = rule, ["confirm"] = true }).ConfigureAwait(false);
     }
     public async Task<JsonElement> DeleteRuleAsync(string ruleId)
     {
-        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        await ScriptStorageAsync().ConfigureAwait(false);
         return await RunCoreAsync<JsonElement>("rule-delete", new() { ["policyRoot"] = PolicyRoot, ["ruleId"] = ruleId, ["confirm"] = true }).ConfigureAwait(false);
     }
 
@@ -134,8 +134,8 @@ public sealed partial class OptimizerService
 
     public async Task<CleanupBatchJournal> ApplyCleanupBatchAsync(CleanupBatchReview review, string? cancellationId, IProgress<CleanupBatchJournal> progress)
     {
-        await LanguageCheck.RequireFullLanguageAsync();
         var accept = await EarlierVersionConsent.RequireAsync(review.JournalPath);
+        await ScriptStorageAsync();
         var operation = RunCoreAsync<CleanupBatchJournal>("cleanup-batch-apply", new()
         {
             ["previewPath"] = review.PreviewPath, ["reviewHash"] = review.Hash, ["journalPath"] = review.JournalPath, ["cancellationId"] = cancellationId, ["confirm"] = true, ["acceptEarlierVersion"] = accept,
@@ -161,7 +161,7 @@ public sealed partial class OptimizerService
 
     public async Task<CleanupBatchJournal> RestoreCleanupBatchAsync(string journalPath)
     {
-        await LanguageCheck.RequireFullLanguageAsync();
+        await ScriptStorageAsync();
         return await RunCoreAsync<CleanupBatchJournal>("cleanup-batch-restore", new() { ["journalPath"] = journalPath, ["confirm"] = true });
     }
 

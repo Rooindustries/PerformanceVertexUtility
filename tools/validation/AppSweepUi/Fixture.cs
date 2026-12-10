@@ -450,8 +450,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public (TweakInspection Inspection, long Generation)? PendingWindowsTweaks => null;
         public Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections) => throw new InvalidOperationException("Unexpected Windows settings preview.");
         public Task<WindowsTweakReview> PreviewOwnershipAsync(string path) => throw new InvalidOperationException("Unexpected ownership preview.");
-        public Task<JsonElement> RecoverWindowsTweaksAsync(string hash) => throw new InvalidOperationException("Unexpected Windows settings recovery.");
-        public Task<bool> WindowsTweaksScriptedAsync(WindowsTweakReview review) => Task.FromResult(review.Plan.Scripted);
+        public Task<JsonElement> RecoverWindowsTweaksAsync(string hash, bool scripted) => throw new InvalidOperationException("Unexpected Windows settings recovery.");
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
             => ServiceSteps.Then(selections.Length == 0 ? "remove saved choices" : "save choices", () => new TweakChoiceFile(1, WindowsContext.Owner, "fixture-revision", []));
         public Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool accepted)

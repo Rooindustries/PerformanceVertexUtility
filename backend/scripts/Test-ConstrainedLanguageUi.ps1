@@ -15,6 +15,7 @@ $data=Join-Path $work 'data'
 $markerKey='Software\RooIndustriesConstrainedFixture-'+[guid]::NewGuid().ToString('N')
 $sentence='Windows locks down PowerShell on this PC (Constrained Language mode), so this can''t run here. Nothing was changed.'
 $app=$null
+$keptChoices='unread'
 $failures=[Collections.Generic.List[string]]::new()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A=[Windows.Automation.AutomationElement]
@@ -94,6 +95,16 @@ function New-SavedSettings{
     Write-Json $preview (New-Preview $id)
     Write-Json (Join-Path $folder 'profile.json') ([ordered]@{schemaVersion=1;profileId=$id;owner=$script:owner;enabled=$true;reviewHash=(Get-Sha $preview)})
     [pscustomobject]@{Id=$id;Folder=$folder}
+}
+function Clear-Choices{
+    $path=Join-Path $data 'settings\windows-choices.json'
+    if(Test-Path -LiteralPath $path){$bytes=[IO.File]::ReadAllBytes($path);$script:keptChoices=$bytes;Remove-Item -LiteralPath $path -Force}else{$script:keptChoices=$null}
+}
+function Restore-Choices{
+    if($script:keptChoices -is [string]){return}
+    $path=Join-Path $data 'settings\windows-choices.json'
+    if($null -eq $script:keptChoices){Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue}else{[IO.File]::WriteAllBytes($path,$script:keptChoices)}
+    $script:keptChoices='unread'
 }
 function New-ActiveSession($Saved,$Worker){
     $folder=Join-Path $operations ('game-session-'+[guid]::NewGuid().ToString('N'))
@@ -189,9 +200,9 @@ function Invoke-Host([string]$Action,$Fields){
     $mode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
     Remove-Item Env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
     $ErrorActionPreference='Continue'
-    try{$reply=(@(ConvertTo-Json $request -Depth 8 -Compress|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') $Action '-' 2>$null) -join "`n")}
+    try{$script:reply=(@(ConvertTo-Json $request -Depth 8 -Compress|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') $Action '-' 2>$null) -join "`n")}
     finally{$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE=$mode}
-    if($LASTEXITCODE -ne 0){throw ($Action+': '+$reply)}
+    if($LASTEXITCODE -ne 0){throw ($Action+': '+$script:reply)}
 }
 function Test-RuleClick([string]$Button){
     $target=Join-Path $work 'rule-target.exe'
@@ -753,6 +764,7 @@ try {
         $scripted=Join-Path $work 'scripted-preview.json'
         $start=Get-Tree $operations
         try{
+            Clear-Choices
             Invoke-Host 'tweak-fixture-create' @{fixturePath=$fixture}
             $document=Get-Content -LiteralPath $fixture -Raw -Encoding UTF8|ConvertFrom-Json
             $address=[ordered]@{kind='dns-over-https';target='1.1.1.1';property='configuration'}
@@ -797,6 +809,128 @@ try {
             try{Close-App}finally{
                 Remove-Item Env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE -ErrorAction SilentlyContinue
                 Remove-Item -LiteralPath $languageFile,$fixture,$scripted -Force -ErrorAction SilentlyContinue
+                Restore-Choices
+                Remove-Made $operations $start
+            }
+        }
+    }
+    Test-Arm 'Turning off saved settings is refused when PowerShell is locked down while the app waits for the saved settings lock' {
+        Close-App
+        $start=Get-Tree $operations
+        $aside=Join-Path $work 'saved-settings-aside'
+        $lock=$null
+        try{
+            Set-LanguageMode 'FullLanguage'
+            New-Item -ItemType Directory -Force -Path $aside|Out-Null
+            Get-ChildItem -LiteralPath $operations -Directory -Filter 'launch-profile-*' -ErrorAction SilentlyContinue|Move-Item -Destination $aside
+            $saved=New-SavedSettings
+            $lock=[IO.File]::Open((Join-Path $operations 'launch-profiles.lock'),'OpenOrCreate','ReadWrite','None')
+            $before=Get-Contents $saved.Folder
+            Open-App 'profiles'
+            $probes={@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:app.Id)"|Where-Object {$_.CommandLine -like '*FullLanguage.Common.ps1*'})}
+            Wait-Until {
+                $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
+                $off -and $off.Current.IsEnabled -and -not (& $probes).Count
+            } {'The saved settings did not show. || status: '+(Get-Name 'GameSessionStatus')}
+            $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
+            $off.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $script:seen=$false
+            $script:quiet=0
+            Wait-Until {
+                if((& $probes).Count){$script:seen=$true;$script:quiet=0}elseif($script:seen){$script:quiet++}
+                $script:quiet -ge 8
+            } {'The first check did not run. Seen: '+$script:seen+' || status: '+(Get-Name 'GameSessionStatus')}
+            $early=Get-Name 'GameSessionStatus'
+            if($early -clike 'Couldn''t turn off*' -or $early -clike 'Saved settings turned off*'){throw ('The app finished before the lock was released. Status: '+$early+' || detail: '+(Get-Name 'GameSessionDetail'))}
+            Set-LanguageMode 'ConstrainedLanguage'
+            $lock.Dispose()
+            $lock=$null
+            $script:status=''
+            $script:detail=''
+            $waited=Wait-Result {
+                $script:status=Get-Name 'GameSessionStatus'
+                $script:detail=Get-Name 'GameSessionDetail'
+                $script:status -clike 'Couldn''t turn off*' -or $script:status -clike 'Saved settings turned off*'
+            } {'Status: '+$script:status+' || detail: '+$script:detail}
+            Close-App
+            $after=Get-Contents $saved.Folder
+            if($waited){Assert-Unchanged 'The saved settings' $before $after $waited}
+            if($script:status -cne 'Couldn''t turn off the saved settings.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$script:detail+(Get-AppLog 40))}
+            Assert-Unchanged 'The saved settings' $before $after
+        } finally {
+            try{Close-App}finally{
+                if($lock){$lock.Dispose()}
+                Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
+                Remove-Made $operations $start
+                Get-ChildItem -LiteralPath $aside -Directory -ErrorAction SilentlyContinue|Move-Item -Destination $operations
+                Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    Test-Arm 'A preset that keeps only the settings available here reports its scripted reads, and its Apply is refused under Constrained Language before the fixture changes' {
+        $fixture=Join-Path $work 'preset-fixture.json'
+        $preview=Join-Path $work 'preset-preview.json'
+        try{
+            Invoke-Host 'tweak-fixture-create' @{fixturePath=$fixture}
+            Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings'}
+            if((ConvertFrom-Json $script:reply).data.scripted -ne $true){throw ('The preset review did not report its scripted reads: '+$script:reply)}
+            Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings';outputPath=$preview}
+            $before=Get-Sha $fixture
+            $quoted=@((Join-Path $appRoot 'backend\scripts\Invoke-WindowsTweaks.ps1'),$preview,(Get-Sha $preview),$fixture)|ForEach-Object {"'"+$_.Replace("'","''")+"'"}
+            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';& $($quoted[0]) -Action Apply -PreviewPath $($quoted[1]) -ReviewHash $($quoted[2]) -FixturePath $($quoted[3]) -ConfirmApply"
+            $ErrorActionPreference='Continue'
+            $output=(@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -Command $command 2>&1)|ForEach-Object {[string]$_}) -join ' | '
+            $code=$LASTEXITCODE
+            $ErrorActionPreference='Stop'
+            if($code -eq 0 -or $output -notlike '*FULL_LANGUAGE_REQUIRED*'){throw ('The preset Apply was not refused. Exit: '+$code+' || '+$output)}
+            if((Get-Sha $fixture) -cne $before){throw 'The preset Apply changed the fixture under Constrained Language'}
+        } finally {
+            Remove-Item -LiteralPath $fixture,$preview -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Test-Arm 'A Windows apply the helper refuses after the click saves no choices and leaves the data folder unchanged' {
+        $fixture=Join-Path $work 'windows-fixture.json'
+        $changed=Join-Path $work 'changed-preview.json'
+        $start=Get-Tree $operations
+        try{
+            Clear-Choices
+            Set-LanguageMode 'FullLanguage'
+            Invoke-Host 'operations-secure' ([ordered]@{operationsRoot=$operations})
+            Invoke-Host 'tweak-fixture-create' @{fixturePath=$fixture}
+            $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
+            Select-Setting 'explorer.file-extensions' 'File extensions' @('Show','Hide')
+            $script:clicked=$false
+            Wait-Until {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $script:clicked -and $approval -and $approval.Current.IsEnabled
+            } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
+            Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='my-settings';selections=@(@{settingId='windows.3ea6b90b43ac0657';optionId='choice-95a6ed84299d0109'});outputPath=$changed}
+            Invoke-Host 'tweak-apply' @{fixturePath=$fixture;previewPath=$changed;reviewHash=(Get-Sha $changed)}
+            $logs=Join-Path $data 'logs'
+            $files={@(Get-Tree $data|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
+            $before=& $files
+            $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+            $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            $script:clicked=$false
+            $script:status=''
+            $earlier=Get-Name 'WindowsTweaksStatus'
+            $waited=Wait-Result {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                $script:status=Get-Name 'WindowsTweaksStatus'
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+            } {'Clicked: '+$script:clicked+' || status: '+$script:status}
+            $detail=Get-Name 'WindowsTweaksDetail'
+            Close-App
+            $after=& $files
+            if($waited){Assert-Unchanged 'The data folder' $before $after $waited}
+            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike '*Settings changed since review*'){throw ('The helper refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            Assert-Unchanged 'The data folder' $before $after
+        } finally {
+            try{Close-App}finally{
+                Remove-Item Env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $languageFile,$fixture,$changed -Force -ErrorAction SilentlyContinue
+                Restore-Choices
                 Remove-Made $operations $start
             }
         }

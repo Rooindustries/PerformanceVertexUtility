@@ -26,6 +26,7 @@ public sealed class TweakEngine
             catch (Exception error) { return error; }
         }).ToArray();
         var addresses = _catalog.Settings.Where((_, index) => requirementErrors[index] is null).SelectMany(definition => definition.Options.Where(Supported)).SelectMany(option => option.Controls ?? []).Select(control => control.Address).Distinct().ToArray();
+        _scripted |= addresses.Any(WindowsControlStore.Scripted);
         var slow = addresses.Where(address => address.Kind is "windows-features" or "windows-feature" or "reserved-storage").ToArray();
         var fast = addresses.Except(slow).ToArray();
         var fastRead = _store.ReadControlsAsync(fast);
@@ -114,9 +115,15 @@ public sealed class TweakEngine
     }
 
     public TweakPlan Preview(string profileId, TweakSelection[] selections)
-        => Skipping(profileId, selections, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"), null, []);
+    {
+        _scripted = false;
+        return Skipping(profileId, selections, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"), null, []);
+    }
     public TweakPlan PreviewPreset(string profileId, string presetId)
-        => PlanPreset(profileId, presetId, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"));
+    {
+        _scripted = false;
+        return PlanPreset(profileId, presetId, Guid.NewGuid().ToString("N"), DateTime.UtcNow, Guid.NewGuid().ToString("N"));
+    }
     private TweakPlan PlanPreset(string profileId, string presetId, string operationId, DateTime created, string revision)
     {
         var preset = _catalog.Presets.SingleOrDefault(item => item.Id == presetId) ?? throw new InvalidDataException("Unknown setting preset.");
@@ -136,9 +143,10 @@ public sealed class TweakEngine
     private TweakPlan Skipping(string profileId, TweakSelection[] selections, string operationId, DateTime created, string revision, string? presetId, string[] unavailable)
     {
         var prior = State()?.Profiles.SingleOrDefault(profile => profile.Id == profileId);
-        var requested = selections; var keep = new List<string>();
+        var requested = selections; var keep = new List<string>(); var detected = _scripted;
         while (true)
         {
+            _scripted = detected;
             try { return Plan(profileId, requested, operationId, created, revision, keep.ToArray(), presetId, unavailable.Concat(keep.Select(id => Name(id, prior))).Distinct().ToArray()); }
             catch (InvalidDataException error) when (error.Data[NoWayBack] is string[] refused && refused.Except(keep).Any() && selections.Length > 0)
             {
@@ -163,6 +171,7 @@ public sealed class TweakEngine
         if (state?.Revision != plan.BeforeRevision) throw new InvalidDataException("Settings changed since review. Create a new preview.");
         if (plan.DataLoss.Length > 0 && !acceptDataLoss) throw new InvalidDataException("This review includes irreversible data effects. Explicitly acknowledge the listed data loss before applying.");
         if (plan.Selections.Length > 0 && _catalog.Digest != plan.CatalogHash) throw new InvalidDataException("The setting definitions changed since review.");
+        _scripted = false;
         var current = (plan.PresetId is null ? Plan(plan.ProfileId, plan.Selections, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision, plan.Kept, null, plan.Skipped)
             : PlanPreset(plan.ProfileId, plan.PresetId, plan.OperationId, plan.CreatedAtUtc, plan.AfterRevision)) with { CatalogHash = plan.CatalogHash };
         if (JsonSerializer.Serialize(current, OperationFiles.Json) != JsonSerializer.Serialize(plan, OperationFiles.Json))
@@ -193,7 +202,6 @@ public sealed class TweakEngine
         if (string.IsNullOrWhiteSpace(profileId) || profileId.Length > 100 || selections is null || selections.Length > 4096)
             throw new InvalidDataException("A profile ID and explicit selections are required.");
         keep ??= [];
-        _scripted = false;
         var editing = selections.Length > 0 || keep.Length > 0;
         selections = selections.Distinct().OrderBy(item => item.SettingId, StringComparer.Ordinal).ThenBy(item => item.OptionId, StringComparer.Ordinal).ToArray();
         if (selections.GroupBy(item => item.SettingId).Any(group => group.Count() > 1)) throw new InvalidDataException("A setting has conflicting choices.");

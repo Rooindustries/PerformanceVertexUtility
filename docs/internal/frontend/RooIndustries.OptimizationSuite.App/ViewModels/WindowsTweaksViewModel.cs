@@ -753,20 +753,17 @@ public partial class WindowsTweaksViewModel : ObservableObject
             {
                 if (recovering)
                 {
-                    if (_recovery!.Pending!.Plan.Controls?.Scripted == true) await LanguageCheck.RequireFullLanguageAsync();
-                    await App.Operations.RecoverWindowsTweaksAsync(_recovery.PendingHash!);
+                    await App.Operations.RecoverWindowsTweaksAsync(_recovery!.PendingHash!, _recovery.Pending!.Plan.Controls?.Scripted == true);
                 }
                 else
                 {
-                    if (_review is not null && await App.Operations.WindowsTweaksScriptedAsync(_review)) await LanguageCheck.RequireFullLanguageAsync();
-                    if (!restoring && _reviewedChoices is not null)
+                    result = _review is null ? null : await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss);
+                    windowsApplied = result is not null;
+                    if (_reviewedChoices is not null)
                     {
                         _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);
                         choicesSaved = true;
                     }
-                    result = _review is null ? null : await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss);
-                    windowsApplied = result is not null;
-                    if (restoring && _reviewedChoices is not null) _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);
                 }
             }
             if (recovering) { Invalidate(); Busy = false; await RefreshAsync(); await WaitForLoadAsync(); return; }

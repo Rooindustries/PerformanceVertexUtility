@@ -218,7 +218,6 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> ApplyProcessProfileResultAsync(CancellationToken ct = default, string preset = "lower")
     {
-        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         try
@@ -239,6 +238,7 @@ public sealed partial class LiveDataService
         try { gate = await EnterGovernorGateAsync().ConfigureAwait(false); }
         catch (Exception error) { return new(null, error.Message); }
         using var governorGate = gate;
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         var previousGeneration = ReadGeneration(ProcessGenerationPath);
         var generation = Guid.NewGuid().ToString("N");
         if (!TryWriteGeneration(ProcessGenerationPath, generation, "process profile", out var generationError))
@@ -282,9 +282,9 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> RestoreProcessProfileResultAsync(ProcessProfileRecovery recovery, CancellationToken ct = default)
     {
-        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         try { await EarlierVersionConsent.RequireAsync(recovery.Path).ConfigureAwait(false); }
         catch (RooIndustries.Optimizer.EarlierVersionException error) { return new(null, error.Message); }
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         ProcessProfileRecovery? current;
@@ -538,6 +538,7 @@ public sealed partial class LiveDataService
         if (operation is null) return new(null, leaseError);
         if (await CurrentNvidiaProfileIdAsync(recovery).ConfigureAwait(false) is not { } profileId)
             return new(null, "The selected NVIDIA recovery is no longer current.");
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } late) return new(null, late);
         if (!TryWriteGeneration(NvidiaGenerationPath, recovery.Generation!, "NVIDIA profile", out var generationError))
             return new(null, generationError);
         (string Name, object Value)[] args =
@@ -737,7 +738,7 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> RestoreUninstallCleanupResultAsync(string rollbackManifestPath, CancellationToken ct = default)
     {
-        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
+        if (await _operations.Value.StorageRefusalAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         var runs = Path.Combine(await _operations.Value.EnsureStorageAsync().ConfigureAwait(false), "cleanup-runs") + Path.DirectorySeparatorChar;
         try
         {
@@ -1268,7 +1269,7 @@ public sealed partial class LiveDataService
             LastError = error;
             return new(null, error);
         }
-        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
+        if (await _operations.Value.StorageRefusalAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         var dir = Path.Combine(await _operations.Value.EnsureStorageAsync().ConfigureAwait(false), "cleanup-inputs-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var officialPath = Path.Combine(dir, "official-preview.json");
