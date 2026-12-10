@@ -1,7 +1,8 @@
 import yaml
 
 RUNNERS = {"ubuntu-24.04", "windows-2025"}
-ALLOWED = "use exactly ubuntu-24.04 or windows-2025"
+ALLOWED = "use exactly ubuntu-24.04 or windows-2025, or windows-2022 for the baseline cleanup-refs job"
+PINNED = (".github/workflows/baseline.yml", "cleanup-refs")
 STRING = "tag:yaml.org,2002:str"
 
 
@@ -45,6 +46,8 @@ def check(root):
                 continue
             runs_on_key, runs_on = job["runs-on"]
             if isinstance(runs_on, yaml.ScalarNode) and runs_on.tag == STRING and runs_on.value in RUNNERS:
+                continue
+            if (relative, name) == PINNED and isinstance(runs_on, yaml.ScalarNode) and runs_on.tag == STRING and runs_on.value == "windows-2022":
                 continue
             value = " ".join(text[runs_on.start_mark.index:runs_on.end_mark.index].split())
             failures.append(f"{relative}:{runs_on_key.start_mark.line + 1}: job {name} runs on {value}; {ALLOWED}")

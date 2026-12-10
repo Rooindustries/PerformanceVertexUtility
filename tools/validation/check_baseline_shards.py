@@ -11,9 +11,10 @@ GOVERNOR = 'Test-GovernorScenarios.ps1'
 REFUSING = 'Test-CleanupRefusingVolume.ps1'
 OWN = f'{REFUSING},{GOVERNOR}'
 REFUSED = 'PASS The cleanup test volume refuses POSIX delete'
-LAYOUT = (f'baseline.yml: one windows row on windows-2022 runs only -TestName {REFUSING}, and every row but those and'
-          f' -TestName {GOVERNOR} runs only -ExcludeTestName {OWN} -ShardCount N -ShardIndex I, I = 0..N-1 once each,'
-          ' with -BuildFrontend on index 0 only and no os')
+REFUSING_JOB = 'cleanup-refs'
+LAYOUT = (f'baseline.yml: every windows row but -TestName {GOVERNOR} must run only -ExcludeTestName {OWN}'
+          ' -ShardCount N -ShardIndex I, I = 0..N-1 once each, with -BuildFrontend on index 0 only, and job'
+          f' {REFUSING_JOB} must run only -TestName {REFUSING} on windows-2022 before suite-shards')
 
 
 def plan(names, count, table):
@@ -38,21 +39,22 @@ def options(arguments):
 
 def suites(root):
     workflow = yaml.safe_load((root / '.github/workflows/baseline.yml').read_text(encoding='utf-8'))
-    rows, shared, refusing = [], set(), []
+    jobs = workflow['jobs']
+    runs = [step.get('run', '') for step in jobs.get(REFUSING_JOB, {}).get('steps', [])]
+    refusing = [run for run in runs if 'Test-Baseline.ps1' in run]
+    if (jobs.get(REFUSING_JOB, {}).get('runs-on') != 'windows-2022' or refusing != [rf'.\tools\scripts\Test-Baseline.ps1 -TestName {REFUSING}']
+            or REFUSING_JOB not in jobs['suite-shards']['needs']):
+        return None
+    rows, shared = [], set()
     for entry in workflow['jobs']['windows']['strategy']['matrix']['include']:
         found = options(entry['arguments'])
         if found.get('-testname') == GOVERNOR:
             continue
-        if found.get('-testname') == REFUSING:
-            refusing.append((entry.get('os'), found))
-            continue
-        if 'os' in entry:
-            return None
         rows.append((str(found.pop('-shardindex', '')), entry['shard'], found.pop('-buildfrontend', None)))
         shared.add(tuple(sorted(found.items())))
     common = dict(min(shared)) if len(shared) == 1 else {}
     count = str(common.pop('-shardcount', ''))
-    if refusing != [('windows-2022', {'-testname': REFUSING})] or common != {'-excludetestname': OWN} or not count.isdigit():
+    if common != {'-excludetestname': OWN} or not count.isdigit():
         return None
     if sorted(index for index, _, _ in rows) != sorted(map(str, range(int(count)))):
         return None
