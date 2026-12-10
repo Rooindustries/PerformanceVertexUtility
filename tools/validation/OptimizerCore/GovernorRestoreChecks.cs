@@ -94,6 +94,8 @@ static class GovernorRestoreChecks
                 Applying(check, store, reconcile);
             foreach (var closed in new[] { true, false })
                 Reused(check, store, closed);
+            foreach (var applying in new[] { true, false })
+                Previewed(check, store, applying);
 #endif
         }
         finally
@@ -512,6 +514,55 @@ static class GovernorRestoreChecks
         }
         finally
         {
+            ProcessSnapshot.Taken = null;
+            ProcessPolicyStore.ReusedPid = null;
+            Clean(store, probe, rule);
+        }
+    }
+
+    private static void Previewed(Action<bool, string> check, ProcessPolicyStore store, bool applying)
+    {
+        var rule = Rule();
+        rule.Controls["memoryPriority"] = JsonSerializer.SerializeToElement(3);
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = "The app closes after the governor previews "
+            + (applying ? "both of its rule's controls and its PID goes to a process the governor cannot open before the first is applied"
+                : "the first of its rule's two controls and its PID reads as another process for the second")
+            + ", the snapshot listing that PID with another start time: nothing is applied, with no issue and no record left, and stopping reports stopped";
+        try
+        {
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            var entry = ProcessSnapshot.Take()[probe.Id];
+            var previews = 0;
+            ProcessControlEngine.Reached = stage =>
+            {
+                if (stage != (applying ? "opening" : "previewing") || (!applying && ++previews < 2)) return;
+                ProcessPolicyStore.ReusedPid = probe.Id;
+                ProcessSnapshot.Taken = found => found[entry.ProcessId] = entry with { CreationTimeFileTimeUtc = "1" };
+                if (applying) throw new RooIndustries.Optimization.CpuSets.NativeFailure("OpenProcess", 5, 0);
+            };
+            var host = Host(store);
+            var state = host.Tick();
+            ProcessControlEngine.Reached = null;
+            var left = state.Instances.Count(item => item.Process.ProcessId == probe.Id);
+            var issues = state.Issues.Count(issue => issue.RuleId == rule.RuleId);
+            var operations = Path.Combine(store.Root, "operations");
+            var journals = Directory.Exists(operations) ? Directory.GetFiles(operations, "journal.json", SearchOption.AllDirectories).Length : 0;
+            var untouched = probe.PriorityClass == ProcessPriorityClass.Normal;
+            var stopped = host.Stop().Status;
+            var settled = left == 0 && issues == 0 && journals == 0 && untouched && stopped == "stopped";
+            check(settled, name + (settled ? "" : " (got " + stopped + ", " + left + " open, " + journals + " records, " + issues + " issues, priority " + probe.PriorityClass + ")"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            ProcessControlEngine.Reached = null;
             ProcessSnapshot.Taken = null;
             ProcessPolicyStore.ReusedPid = null;
             Clean(store, probe, rule);

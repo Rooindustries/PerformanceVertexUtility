@@ -31,6 +31,7 @@ public sealed class ProcessControlEngine
         using var target = Open(processId);
         var identity = target.Identity();
 #if GOVERNOR_TEST_HOOKS
+        Reached?.Invoke("previewing");
         if (processId == ProcessPolicyStore.ReusedPid) identity = identity with { CreationTimeFileTimeUtc = "1" };
 #endif
         if (_excluded(identity)) throw new InvalidOperationException("This application is excluded by the protection policy.");
@@ -112,6 +113,9 @@ public sealed class ProcessControlEngine
             if (before != JsonSerializer.Serialize(existing, OperationFiles.Json)) Save(journalPath, existing);
             return existing;
         }
+#if GOVERNOR_TEST_HOOKS
+        Reached?.Invoke("opening");
+#endif
         using var target = Open(preview.Identity.ProcessId, preview.Desired.Keys);
         preview.Identity.Verify(target.Identity());
         if (_excluded(preview.Identity)) throw new InvalidOperationException("This application is now excluded by the protection policy.");
