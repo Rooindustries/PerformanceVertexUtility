@@ -7,7 +7,7 @@ try
 {
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
 if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
-if (args is ["--probe"] or ["--probe-ready"]) { if (args[0] == "--probe-ready") Console.WriteLine("ready"); Thread.Sleep(TimeSpan.FromMinutes(3)); return; }
+if (args is ["--probe"] or ["--probe-ready"]) { if (args[0] == "--probe-ready") Console.WriteLine("ready"); Thread.Sleep(TimeSpan.FromMinutes(10)); return; }
 var continueOnFailure = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1";
 var failures = 0;
 AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (failures > 0) Environment.ExitCode = 1; };
@@ -67,12 +67,18 @@ if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerC
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
 if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); return; }
+#if GOVERNOR_TEST_HOOKS
+if (args is ["--undo-claims"]) { UndoClaimChecks.Run(Check); return; }
+#endif
 var processOnly = args is ["--process-controls"];
 if (args.Length != 0 && !processOnly) throw new ArgumentException("Unknown validation area.");
 if (!processOnly)
 {
 BrandCompatibilityChecks.Run(Check);
 DataFolderChecks.Run(Check, []);
+#if GOVERNOR_TEST_HOOKS
+UndoClaimChecks.Run(Check);
+#endif
 using (var self = Process.GetCurrentProcess())
 {
     for (var index = 0; index < 64; index++) OperationOwner.Current();

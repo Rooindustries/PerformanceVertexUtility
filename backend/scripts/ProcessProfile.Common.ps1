@@ -588,6 +588,8 @@ public static class RooIndustriesNativeProcessControl {
     public static extern uint GetPriorityClass(IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool QueryFullProcessImageName(IntPtr process, uint flags, System.Text.StringBuilder path, ref uint size);
     [DllImport("gdi32.dll")]
@@ -1381,7 +1383,7 @@ function Test-RooIndustriesRestoreInstanceEnded {
             -not [string]::Equals($savedPath, [string](Get-RooIndustriesPropertyValue $Entry 'executablePath' ''), [StringComparison]::OrdinalIgnoreCase)) {
             throw 'The saved process instance could not be verified for restore completion.'
         }
-        $savedBirth = $savedTime.ToUniversalTime().ToFileTimeUtc()
+        $savedBirth = ConvertTo-RooIndustriesVerifiedCreated $savedTime
         if ($savedBirth -le 0) { throw 'The saved process instance has no verified creation time.' }
         try { $observed = [Diagnostics.Process]::GetProcessById([int]$savedId) }
         catch {
@@ -1392,13 +1394,14 @@ function Test-RooIndustriesRestoreInstanceEnded {
         }
         if (-not $ended) {
             if ($null -eq $observed -or $observed.Id -ne $savedId) { throw 'The original process lookup returned an unknown instance.' }
-            $handle = Open-RooIndustriesProcessControlHandle $observed 0x1000
+            $handle = Open-RooIndustriesProcessControlHandle $observed 0x101000
             [long]$created = 0; [long]$exited = 0; [long]$kernel = 0; [long]$user = 0
             if (-not [RooIndustriesNativeProcessControl]::GetProcessTimes($handle, [ref]$created, [ref]$exited, [ref]$kernel, [ref]$user) -or $created -le 0) {
                 throw 'Windows could not verify the current process creation time.'
             }
-            if ($created -ne $savedBirth) { $ended = $true }
-            else { $ended = $observed.HasExited }
+            $state = Get-RooIndustriesProcessInstanceState $handle $savedBirth
+            $ended = Test-RooIndustriesProcessInstanceClosed $state
+            if (-not $ended -and $state -ne 'running') { throw 'Windows could not tell whether the original process is still running.' }
         }
     } catch { $errors.Add($_.Exception.Message) | Out-Null }
     finally {
@@ -1427,8 +1430,7 @@ function Confirm-RooIndustriesRestoreControl {
     $cleanupFailed = $false
     $errors = New-Object System.Collections.Generic.List[string]
     $gate = $null
-    $instanceMutex = $null
-    $instanceHeld = $false
+    $instanceLock = $null
     $queryHandle = [IntPtr]::Zero
     try {
         $gate = Enter-RooIndustriesGovernorGate -Seconds 2
@@ -1455,11 +1457,11 @@ function Confirm-RooIndustriesRestoreControl {
             [string]::IsNullOrWhiteSpace($savedName) -or
             -not (Test-RooIndustriesProcessNameEquals $savedName ([string](Get-RooIndustriesPropertyValue $Entry 'processName' ''))) -or
             [string]::IsNullOrWhiteSpace([string]$original)) { throw $script:RooIndustriesLeftAsSetChangedBack }
-        $savedBirth = $savedTime.ToUniversalTime().ToFileTimeUtc()
+        $savedBirth = ConvertTo-RooIndustriesVerifiedCreated $savedTime
         if ($savedBirth -le 0) { throw $script:RooIndustriesLeftAsSetChangedBack }
         $candidateEnded = Test-RooIndustriesRestoreInstanceEnded $Snapshot $Entry
         if (-not $candidateEnded) {
-            $queryHandle = Open-RooIndustriesProcessControlHandle $Process 0x1000
+            $queryHandle = Open-RooIndustriesProcessControlHandle $Process 0x101000
             foreach ($pass in 1, 2) {
                 [long]$created = 0; [long]$exited = 0; [long]$kernel = 0; [long]$user = 0
                 if (-not [RooIndustriesNativeProcessControl]::GetProcessTimes($queryHandle, [ref]$created, [ref]$exited, [ref]$kernel, [ref]$user) -or $created -le 0) {
@@ -1469,27 +1471,22 @@ function Confirm-RooIndustriesRestoreControl {
                     $candidateEnded = $true
                     break
                 }
-                if ($Process.HasExited) {
+                $state = Get-RooIndustriesProcessInstanceState $queryHandle $savedBirth
+                if (Test-RooIndustriesProcessInstanceClosed $state) {
                     $candidateEnded = $true
                     break
                 }
+                if ($state -ne 'running') { throw $script:RooIndustriesLeftAsSetChangedBack }
                 if (-not (Test-RooIndustriesProcessNameEquals $Process.ProcessName $savedName)) {
                     throw $script:RooIndustriesLeftAsSetChangedBack
                 }
                 if ($pass -eq 1) {
-                    $name = 'Local\RooProcessControls-' + $Process.Id.ToString([Globalization.CultureInfo]::InvariantCulture) + '-' + $created.ToString([Globalization.CultureInfo]::InvariantCulture)
-                    $instanceMutex = [Threading.Mutex]::new($false, $name)
-                    $left = [Math]::Max(0, 3000 - [int]$LockWait.ElapsedMilliseconds)
-                    $LockWait.Start()
-                    try { $instanceHeld = $instanceMutex.WaitOne($left) }
-                    catch {
-                        $failure = $_.Exception
-                        while ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
-                        if ($failure -isnot [Threading.AbandonedMutexException]) { throw }
-                        $instanceHeld = $true
+                    $instanceLock = Enter-RooIndustriesProcessInstanceLock $Process.Id $LockWait $savedBirth
+                    if (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome) {
+                        $candidateEnded = $true
+                        break
                     }
-                    finally { $LockWait.Stop() }
-                    if (-not $instanceHeld) { throw 'Another operation controls this process instance.' }
+                    if ($instanceLock.outcome -ne 'held') { throw $instanceLock.reason }
                 }
             }
             if (-not $candidateEnded) {
@@ -1516,32 +1513,30 @@ function Confirm-RooIndustriesRestoreControl {
                         -not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesPropertyValue $Change 'proposedValue' $null) $original) -or
                         [string](Get-RooIndustriesPropertyValue $Change 'action' '') -notlike 'restore*') { throw $script:RooIndustriesLeftAsSetChangedBack }
                     try {
-                        Invoke-RooIndustriesProcessControlChange $Process $Change
+                        Invoke-RooIndustriesProcessControlChange $Process $Change $instanceLock
                         $candidateConfirmed = $true
                         $candidateRestored = $true
                     } catch {
-                        if ($_.Exception.Message -cne $script:RooIndustriesChangedExternally) { throw }
-                        $now = Get-RooIndustriesProcessControlReadback $Process $control
-                        if ([string]::IsNullOrWhiteSpace([string]$now)) { throw $script:RooIndustriesLeftAsSetChangedBack }
-                        $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $now
-                        if (Test-RooIndustriesControlValueEqual $control $now $original) {
-                            $candidateConfirmed = $true
-                        } elseif ($applied.known -and $applied.verified -and -not (Test-RooIndustriesControlValueEqual $control $now $applied.value)) {
-                            $candidateConfirmed = $true
-                            $candidateLeft = [pscustomobject]@{ control = $control; currentValue = $now; appliedValue = $applied.value; originalValue = $original; outcome = 'leftAsSet'; reason = $script:RooIndustriesLeftAsSet }
-                        } else { throw $script:RooIndustriesLeftAsSetChangedBack }
+                        if (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome) { $candidateEnded = $true }
+                        elseif ($_.Exception.Message -cne $script:RooIndustriesChangedExternally) { throw }
+                        else {
+                            $now = Get-RooIndustriesProcessControlReadback $Process $control
+                            if ([string]::IsNullOrWhiteSpace([string]$now)) { throw $script:RooIndustriesLeftAsSetChangedBack }
+                            $applied = Get-RooIndustriesAppliedControlValue $Snapshot $control $now
+                            if (Test-RooIndustriesControlValueEqual $control $now $original) {
+                                $candidateConfirmed = $true
+                            } elseif ($applied.known -and $applied.verified -and -not (Test-RooIndustriesControlValueEqual $control $now $applied.value)) {
+                                $candidateConfirmed = $true
+                                $candidateLeft = [pscustomobject]@{ control = $control; currentValue = $now; appliedValue = $applied.value; originalValue = $original; outcome = 'leftAsSet'; reason = $script:RooIndustriesLeftAsSet }
+                            } else { throw $script:RooIndustriesLeftAsSetChangedBack }
+                        }
                     }
                 }
             }
         }
     } catch { $errors.Add($_.Exception.Message) | Out-Null }
     finally {
-        if ($instanceHeld) {
-            try { $instanceMutex.ReleaseMutex() } catch { $cleanupFailed = $true; $errors.Add('Instance release: ' + $_.Exception.Message) | Out-Null }
-        }
-        if ($null -ne $instanceMutex) {
-            try { $instanceMutex.Dispose() } catch { $cleanupFailed = $true; $errors.Add('Instance dispose: ' + $_.Exception.Message) | Out-Null }
-        }
+        try { Exit-RooIndustriesProcessInstanceLock $instanceLock } catch { $cleanupFailed = $true; $errors.Add('Instance release: ' + $_.Exception.Message) | Out-Null }
         if ($null -ne $gate) {
             try { $gate.ReleaseMutex() } catch { $cleanupFailed = $true; $errors.Add('Governor release: ' + $_.Exception.Message) | Out-Null }
             try { $gate.Dispose() } catch { $cleanupFailed = $true; $errors.Add('Governor dispose: ' + $_.Exception.Message) | Out-Null }
@@ -1588,13 +1583,16 @@ function Format-RooIndustriesLeftAsSetText {
 function Invoke-RooIndustriesProcessControlChange {
     param(
         [System.Diagnostics.Process]$Process,
-        [object]$Change
+        [object]$Change,
+        [object]$Lock
     )
     $control = [string](Get-RooIndustriesPropertyValue $Change 'control' '')
     $value = Get-RooIndustriesPropertyValue $Change 'proposedValue' $null
     $action = [string](Get-RooIndustriesPropertyValue $Change 'action' '')
     $Change | Add-Member -NotePropertyName outcome -NotePropertyValue 'pending' -Force
     try {
+        if ($null -eq $Lock -or $Lock.processId -ne $Process.Id) { throw 'This process instance is not locked for this change.' }
+        if ((Confirm-RooIndustriesProcessInstanceLock $Lock).outcome -ne 'held') { throw $Lock.reason }
         if (Test-RooIndustriesGovernorOwnsControl $Process $control) { throw $script:RooIndustriesGovernorManaged }
         if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
         if ([string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise') {
@@ -1633,6 +1631,7 @@ function Invoke-RooIndustriesProcessControlChange {
         $Change.outcome = 'applied'
     } catch {
         $Change.outcome = 'failed'
+        $null = Confirm-RooIndustriesProcessInstanceLock $Lock
         throw
     }
 }

@@ -14,7 +14,13 @@ function Get-RestoreCandidate {
     $processId = [int](Get-RooIndustriesPropertyValue $Snapshot 'processId' 0)
     $expectedName = [string](Get-RooIndustriesPropertyValue $Snapshot 'processName' '')
     $expectedPath = Get-RooIndustriesPropertyValue $Snapshot 'executablePath' $null
-    $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    $check = Get-RooIndustriesProcessInstanceCheck $processId (ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $Snapshot 'processStartTimeUtc' $null))
+    if ($check.outcome -notin 'running', 'ended') {
+        $ended = Test-RooIndustriesProcessInstanceClosed $check.outcome
+        $reason = if ($ended) { 'This app was already closed or restarted. Nothing remains to restore for the saved instance.' } else { $check.reason }
+        return [pscustomobject]@{ exists = $true; matches = $false; process = $null; currentPriorityClass = $null; currentPath = $null; instanceEnded = $ended; blockedReason = $reason }
+    }
+    $live = if ($check.outcome -eq 'running') { Get-Process -Id $processId -ErrorAction SilentlyContinue }
     if ($null -eq $live) {
         return [pscustomobject]@{
             exists = $false

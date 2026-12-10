@@ -332,7 +332,9 @@ namespace RooIndustries.OptimizationSuite.Services
         public string? CpuPointer { get; set; }
         public Task<OptimizerResult<CpuSetSnapshot>> ReadCpuSetsAsync(int processId, CancellationToken cancellationToken = default) => throw new InvalidOperationException("Unexpected CPU read.");
         public Task<CpuSetReview> PreviewCpuSetsAsync(int processId, uint[] ids, bool resetDefault) => throw new InvalidOperationException("Unexpected CPU preview.");
-        public Task<bool> ReleaseEndedCpuSessionAsync(string journal) => Task.FromResult(false);
+        public bool CpuEnded { get; set; }
+        public string CpuRestoreStatus { get; set; } = "restored";
+        public Task<bool> ReleaseEndedCpuSessionAsync(string journal) => Task.FromResult(CpuEnded);
         public Exception? CpuApplyError { get; set; }
         public Task<OptimizerResult<CpuSetJournal>> ApplyCpuSetsAsync(CpuSetReview review)
         {
@@ -345,7 +347,7 @@ namespace RooIndustries.OptimizationSuite.Services
             {
                 if (CpuPointer != journal) throw new InvalidOperationException("Unexpected CPU restore.");
                 CpuPointer = null;
-                return new OptimizerResult<CpuSetJournal> { Status = "restored" };
+                return new OptimizerResult<CpuSetJournal> { Status = CpuRestoreStatus };
             });
         public ProcessControlSnapshot? ProcessSnapshot { get; set; }
         public GameSessionEntry[] GameSessions { get; set; } = [];

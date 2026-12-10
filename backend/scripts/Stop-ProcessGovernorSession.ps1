@@ -213,13 +213,18 @@ try {
         $identityKey=([string](Get-RooIndustriesPropertyValue $snapshot 'processId' 0))+'|'+([string](Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' ''))+'|'+([string](Get-RooIndustriesPropertyValue $snapshot 'executablePath' ''))
         if($seenIdentities.ContainsKey($identityKey)){continue}
         $seenIdentities[$identityKey]=$true
-        $candidate = Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
-            processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
-            processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
-            executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
-            processStartTimeUtc = Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null
-            controlChanges = @(Get-RooIndustriesPreviewControlChanges $snapshot)
-        })
+        $check = Get-RooIndustriesProcessInstanceCheck ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) (ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null))
+        $candidate = if ($check.outcome -ne 'running') {
+            [pscustomobject]@{ exists = $true; matches = $false; instanceEnded = (Test-RooIndustriesProcessInstanceClosed $check.outcome); reason = $check.reason }
+        } else {
+            Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
+                processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
+                processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
+                executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
+                processStartTimeUtc = Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null
+                controlChanges = @(Get-RooIndustriesPreviewControlChanges $snapshot)
+            })
+        }
         $preview.Add((New-GovernorRestorePreview $snapshot $candidate)) | Out-Null
     }
 
@@ -228,7 +233,11 @@ try {
     $alreadyClosed = New-Object System.Collections.Generic.List[object]
     $restored = New-Object System.Collections.Generic.List[object]
     if ($ConfirmApply) {
+        $instanceLock = $null
+        $lockWait = [System.Diagnostics.Stopwatch]::new()
         foreach ($entry in @($preview.ToArray())) {
+            Exit-RooIndustriesProcessInstanceLock $instanceLock
+            $instanceLock = $null
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
                 if (@(Get-RooIndustriesPropertyArray $entry 'reasonCodes') -contains 'PROCESS_GOVERNOR_ALREADY_CLOSED') {
                     $alreadyClosed.Add((New-GovernorAlreadyClosedItem $entry)) | Out-Null
@@ -244,6 +253,15 @@ try {
                 continue
             }
             $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
+            $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait (ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $entry 'processStartTimeUtc' $null))
+            if ($instanceLock.outcome -ne 'held') {
+                if (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome) {
+                    $alreadyClosed.Add((New-GovernorAlreadyClosedItem $entry)) | Out-Null
+                } else {
+                    $skipped.Add([pscustomobject]@{ processId = $processId; processName = Get-RooIndustriesPropertyValue $entry 'processName' ''; reason = $instanceLock.reason; skippedAtUtc = Get-RooIndustriesUtcStamp }) | Out-Null
+                }
+                continue
+            }
             $identity = Get-RooIndustriesProcessGovernorLiveIdentity $entry
             if (-not $identity.exists -or -not $identity.matches) {
                 if ($identity.instanceEnded) {
@@ -269,7 +287,7 @@ try {
             $failedControls = New-Object System.Collections.Generic.List[string]
             foreach ($change in $entryControlChanges) {
                 try {
-                    Invoke-RooIndustriesProcessControlChange $live $change
+                    Invoke-RooIndustriesProcessControlChange $live $change $instanceLock
                     $appliedControls.Add($change) | Out-Null
                 } catch {
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
@@ -292,11 +310,8 @@ try {
                 $restored.Add($restoreItem) | Out-Null
                 $changed.Add($restoreItem) | Out-Null
             }
-            $exitedDuringRestore = $false
-            if ($failedControls.Count -gt 0 -or $skipped.Count -gt $entrySkipStart) {
-                try { $exitedDuringRestore = $live.HasExited } catch { $exitedDuringRestore = $false }
-            }
-            if ($exitedDuringRestore) {
+            if ($failedControls.Count -gt 0 -or $skipped.Count -gt $entrySkipStart) { $null = Confirm-RooIndustriesProcessInstanceLock $instanceLock }
+            if (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome) {
                 while ($skipped.Count -gt $entrySkipStart) { $skipped.RemoveAt($skipped.Count - 1) }
                 if ($failedControls.Count -gt 0) { $alreadyClosed.Add((New-GovernorAlreadyClosedItem $entry)) | Out-Null }
                 continue
@@ -310,6 +325,7 @@ try {
                 }) | Out-Null
             }
         }
+        Exit-RooIndustriesProcessInstanceLock $instanceLock
     } else {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {

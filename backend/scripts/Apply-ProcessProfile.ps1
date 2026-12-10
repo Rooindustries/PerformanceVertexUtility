@@ -124,6 +124,7 @@ function New-BackupMetadata {
 }
 
 $journalLock = $null
+$instanceLocks = New-Object System.Collections.Generic.List[object]
 try {
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
@@ -213,9 +214,19 @@ try {
     }
 
     $snapshots = New-Object System.Collections.Generic.List[object]
-    foreach ($entry in @($candidateEntries.ToArray())) {
+    $lockWait = [System.Diagnostics.Stopwatch]::new()
+    $lockOrder = { [int](Get-RooIndustriesPropertyValue $_ 'processId' 0) }
+    foreach ($entry in @($candidateEntries.ToArray() | Sort-Object $lockOrder)) {
         $entryChanges = @(Get-RooIndustriesPreviewControlChanges $entry | Where-Object { -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false) })
 
+        $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
+        $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $entry 'processStartTimeUtc' $null)
+        $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated
+        $instanceLocks.Add($instanceLock)
+        if ($instanceLock.outcome -ne 'held') {
+            $skipped.Add((New-ApplySkippedItem $entry $instanceLock.reason $entryChanges)) | Out-Null
+            continue
+        }
         $identity = Get-LiveProcessIdentity $entry
         if (-not $identity.exists -or -not $identity.matches) {
             $skipped.Add((New-ApplySkippedItem $entry $identity.reason $entryChanges @() 'identity-mismatch')) | Out-Null
@@ -302,6 +313,8 @@ try {
         }
 
         $controlChanges = @(Get-RooIndustriesPropertyArray $snapshot 'controlChanges')
+        $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null)
+        $instanceLock = @($instanceLocks | Where-Object { $_.outcome -eq 'held' -and $_.processId -eq $live.Id -and $_.created -eq $verifiedCreated })[0]
         $appliedControls = New-Object System.Collections.Generic.List[object]
         $failedControls = New-Object System.Collections.Generic.List[string]
         try {
@@ -309,7 +322,7 @@ try {
                 try {
                     $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                     Write-RooIndustriesOperationJson $backupManifest $backupPath
-                    Invoke-RooIndustriesProcessControlChange $live $change
+                    Invoke-RooIndustriesProcessControlChange $live $change $instanceLock
                     $appliedControls.Add($change) | Out-Null
                 } catch {
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
@@ -388,5 +401,6 @@ try {
     Write-RooIndustriesJsonOutput $envelope $OutputPath
     exit 1
 } finally {
+    foreach ($instanceLock in $instanceLocks) { Exit-RooIndustriesProcessInstanceLock $instanceLock }
     if ($journalLock) { $journalLock.Dispose() }
 }

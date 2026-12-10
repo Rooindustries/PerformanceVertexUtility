@@ -188,8 +188,12 @@ try {
             Start-Sleep -Seconds ([int]$config.pollIntervalSeconds)
             continue
         }
+        $instanceLock = $null
+        $lockWait = [System.Diagnostics.Stopwatch]::new()
         try {
             foreach ($entry in @(Get-RooIndustriesPropertyArray $previewState 'preview')) {
+                Exit-RooIndustriesProcessInstanceLock $instanceLock
+                $instanceLock = $null
                 $entryKey = Get-RooIndustriesProcessPolicyEntryKey $entry
                 $seenKeys.Add($entryKey) | Out-Null
                 if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
@@ -240,6 +244,15 @@ try {
 
                 $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                 $processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
+                $verifiedStart = Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $entry 'currentState' $null) 'startTimeUtc' $null
+                $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated $verifiedStart
+                $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated
+                if ($instanceLock.outcome -ne 'held') {
+                    $skip = New-RooIndustriesProcessPolicySkippedItem $entry $instanceLock.reason $pollIndex
+                    $skipped.Add($skip) | Out-Null
+                    $pollSkipped.Add($skip) | Out-Null
+                    continue
+                }
                 $originalState = Get-RooIndustriesProcessControlState $processId $null
                 $snapshot = [pscustomobject]@{
                     processId = $processId
@@ -275,7 +288,7 @@ try {
                 $failedControls = New-Object System.Collections.Generic.List[string]
                 foreach ($change in $entryChanges) {
                     try {
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change
+                        Invoke-RooIndustriesProcessControlChange $identity.process $change $instanceLock
                         $appliedControls.Add($change) | Out-Null
                     } catch {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
@@ -309,6 +322,7 @@ try {
                 }
             }
         } finally {
+            Exit-RooIndustriesProcessInstanceLock $instanceLock
             Exit-RooIndustriesGovernorGate $gate
         }
 

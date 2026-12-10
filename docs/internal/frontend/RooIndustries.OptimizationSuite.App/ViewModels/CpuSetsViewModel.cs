@@ -193,6 +193,7 @@ public partial class CpuSetsViewModel : ObservableObject
             using var running = Services.RunningChanges.Begin();
             if (await App.Operations.ReleaseEndedCpuSessionAsync(_journal)) { ShowEndedSession(); return; }
             var result = await App.Operations.RestoreCpuSetsAsync(_journal);
+            if (result.Status == "closed") { ShowEndedSession(); return; }
             RestoreAvailable = result.RestoreAvailable;
             if (!RestoreAvailable)
             {

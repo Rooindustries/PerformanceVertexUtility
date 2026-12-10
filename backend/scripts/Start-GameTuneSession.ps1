@@ -195,6 +195,8 @@ try {
 
         $gate = $null
         $gateMissed = $false
+        $instanceLock = $null
+        $lockWait = [System.Diagnostics.Stopwatch]::new()
         if ($ConfirmApply) {
             $gate = Enter-RooIndustriesGovernorGate
             if ($null -eq $gate) {
@@ -209,6 +211,8 @@ try {
                 if ($interrupted) { break }
             }
             foreach ($entry in @(if ($gateMissed) { @() } else { Get-RooIndustriesPropertyArray $previewEnvelope 'preview' })) {
+                Exit-RooIndustriesProcessInstanceLock $instanceLock
+                $instanceLock = $null
                 $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
                 if ($null -ne $review) { $entryControlChanges = @(Select-RooIndustriesGameTuneReviewedChanges $review $entry $entryControlChanges) }
                 if ($entryControlChanges.Count -eq 0) { continue }
@@ -246,6 +250,15 @@ try {
                     continue
                 }
 
+                $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
+                $verifiedCreated = ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $entry 'processStartTimeUtc' $null)
+                $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait $verifiedCreated
+                if ($instanceLock.outcome -ne 'held') {
+                    $skip = New-RooIndustriesGameTuneSkippedItem $entry $instanceLock.reason $pollIndex
+                    $skipped.Add($skip) | Out-Null
+                    $pollSkipped.Add($skip) | Out-Null
+                    continue
+                }
                 $identity = Get-RooIndustriesGameTuneLiveProcessIdentity $entry
                 if (-not $identity.exists -or -not $identity.matches) {
                     $skip = New-RooIndustriesGameTuneSkippedItem $entry $identity.reason $pollIndex
@@ -351,7 +364,7 @@ try {
                         $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
                         Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change
+                        Invoke-RooIndustriesProcessControlChange $identity.process $change $instanceLock
                         $appliedControls.Add($change) | Out-Null
                     } catch {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
@@ -380,6 +393,8 @@ try {
                     $skipped.Add($skip) | Out-Null
                     $pollSkipped.Add($skip) | Out-Null
                 }
+                Exit-RooIndustriesProcessInstanceLock $instanceLock
+                $instanceLock = $null
                 if ($reviewStale) { break }
             }
 
@@ -407,6 +422,7 @@ try {
                 Write-SessionState $state $sessionDirectory
             }
         } finally {
+            Exit-RooIndustriesProcessInstanceLock $instanceLock
             Exit-RooIndustriesGovernorGate $gate
         }
 

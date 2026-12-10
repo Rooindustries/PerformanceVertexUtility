@@ -630,6 +630,9 @@ if (args is [] or ["process"])
 if (args is [] or ["process-cores"]) await CoreChoiceChecks.ProcessesAsync(Check);
 if (args is ["process-cores"]) { Console.WriteLine($"Completed {count} Processes page core checks."); return; }
 
+if (args is [] or ["cpu-closed"]) await CoreChoiceChecks.CpuClosedAsync(Check);
+if (args is ["cpu-closed"]) { Console.WriteLine($"Completed {count} CPU selection closed-app checks."); return; }
+
 if (args is [] or ["game-session-setup"]) await CoreChoiceChecks.GamesAsync(Check);
 if (args is ["game-session-setup"]) { Console.WriteLine($"Completed {count} Games tab setup checks."); return; }
 

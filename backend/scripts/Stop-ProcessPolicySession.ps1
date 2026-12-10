@@ -71,6 +71,7 @@ function New-PolicyRestorePreview {
         processId = $processId
         processName = $processName
         executablePath = Get-RooIndustriesPropertyValue $Snapshot 'executablePath' $null
+        startTimeUtc = Get-RooIndustriesPropertyValue $Snapshot 'startTimeUtc' $null
         currentPriorityClass = Get-RooIndustriesPropertyValue $currentState 'priorityClass' $null
         proposedPriorityClass = if ($blocked) { Get-RooIndustriesPropertyValue $currentState 'priorityClass' $null } else { Get-RooIndustriesPropertyValue $Snapshot 'originalPriorityClass' $null }
         currentAffinityMask = Get-RooIndustriesPropertyValue $currentState 'affinityMask' $null
@@ -141,11 +142,16 @@ try {
 
     $preview = New-Object System.Collections.Generic.List[object]
     foreach ($snapshot in @(Get-RooIndustriesPropertyArray $backup 'snapshots')) {
-        $candidate = Get-RooIndustriesProcessPolicyLiveIdentity ([pscustomobject]@{
-            processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
-            processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
-            executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
-        })
+        $check = Get-RooIndustriesProcessInstanceCheck ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) (ConvertTo-RooIndustriesVerifiedCreated (Get-RooIndustriesPropertyValue $snapshot 'startTimeUtc' $null))
+        $candidate = if ($check.outcome -ne 'running') {
+            [pscustomobject]@{ exists = -not (Test-RooIndustriesProcessInstanceClosed $check.outcome); matches = $false; reason = $check.reason }
+        } else {
+            Get-RooIndustriesProcessPolicyLiveIdentity ([pscustomobject]@{
+                processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
+                processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
+                executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
+            })
+        }
         $preview.Add((New-PolicyRestorePreview $snapshot $candidate)) | Out-Null
     }
 
@@ -155,7 +161,11 @@ try {
     $auditRows = New-Object System.Collections.Generic.List[object]
     $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
     if ($ConfirmApply) {
+        $instanceLock = $null
+        $lockWait = [System.Diagnostics.Stopwatch]::new()
         foreach ($entry in @($preview.ToArray())) {
+            Exit-RooIndustriesProcessInstanceLock $instanceLock
+            $instanceLock = $null
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
                 $skip = [pscustomobject]@{
                     processId = Get-RooIndustriesPropertyValue $entry 'processId' 0
@@ -168,7 +178,13 @@ try {
                 continue
             }
             $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
-            $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
+            $instanceLock = Enter-RooIndustriesProcessInstanceLock $processId $lockWait (ConvertTo-RooIndustriesVerifiedCreated $entry.startTimeUtc)
+            $live = if ($instanceLock.outcome -eq 'held') { Get-Process -Id $processId -ErrorAction SilentlyContinue }
+            if ($instanceLock.outcome -ne 'held' -and -not (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome)) {
+                $skipped.Add([pscustomobject]@{ processId = $processId; processName = Get-RooIndustriesPropertyValue $entry 'processName' ''; reason = $instanceLock.reason; skippedAtUtc = Get-RooIndustriesUtcStamp }) | Out-Null
+                $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionRestore' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionIdValue -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason $instanceLock.reason -ProtectionCategory 'rollbackCandidate' -RestorePath $resolvedBackupPath -RestoreAvailable $true -Outcome 'failed' -DryRun $false -Source 'processPolicySession')) | Out-Null
+                continue
+            }
             if ($null -eq $live) {
                 $skipped.Add([pscustomobject]@{
                     processId = $processId
@@ -185,11 +201,16 @@ try {
             $failedControls = New-Object System.Collections.Generic.List[string]
             foreach ($change in $entryControlChanges) {
                 try {
-                    Invoke-RooIndustriesProcessControlChange $live $change
+                    Invoke-RooIndustriesProcessControlChange $live $change $instanceLock
                     $appliedControls.Add($change) | Out-Null
                 } catch {
+                    if (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome) { break }
                     $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
                 }
+            }
+            if (Test-RooIndustriesProcessInstanceClosed $instanceLock.outcome) {
+                $skipped.Add([pscustomobject]@{ processId = $processId; processName = Get-RooIndustriesPropertyValue $entry 'processName' ''; reason = 'Process exited before persistent policy restore.'; skippedAtUtc = Get-RooIndustriesUtcStamp }) | Out-Null
+                $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionRestore' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionIdValue -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason 'Process exited before persistent policy restore.' -ProtectionCategory 'rollbackCandidate' -RestorePath $resolvedBackupPath -RestoreAvailable $true -Outcome 'skipped' -DryRun $false -Source 'processPolicySession')) | Out-Null
             }
             if ($appliedControls.Count -gt 0) {
                 $afterControls = Get-RooIndustriesProcessControlState $processId $null
@@ -220,6 +241,7 @@ try {
                 $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionRestore' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionIdValue -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason ($failedControls -join '; ') -ProtectionCategory 'rollbackCandidate' -RestorePath $resolvedBackupPath -RestoreAvailable $true -Outcome 'failed' -DryRun $false -Source 'processPolicySession')) | Out-Null
             }
         }
+        Exit-RooIndustriesProcessInstanceLock $instanceLock
     } else {
         foreach ($entry in @($preview.ToArray())) {
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {

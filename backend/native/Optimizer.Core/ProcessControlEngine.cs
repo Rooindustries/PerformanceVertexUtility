@@ -12,6 +12,11 @@ public sealed class ProcessControlEngine
     private readonly ProcessTarget? _retained;
     private readonly TimeSpan _instanceWait;
     private readonly Dictionary<string, Stopwatch> _waited = [];
+#if GOVERNOR_TEST_HOOKS
+    internal static TimeProvider GateTime { get; set; } = TimeProvider.System;
+    [ThreadStatic] private static long _intentGateStart;
+    [ThreadStatic] private static string? _intentGateTimeout;
+#endif
     public static readonly TimeSpan UserWait = TimeSpan.FromSeconds(3);
     public ProcessControlEngine(Func<RunningProcess, bool> excluded, TimeSpan instanceWait = default) { _excluded = excluded; _instanceWait = instanceWait; }
     private ProcessControlEngine(ProcessControlEngine source, ProcessTarget retained)
@@ -283,6 +288,9 @@ public sealed class ProcessControlEngine
 
     private ProcessControlJournal Restore(string journalPath, bool overwrite, bool governor, bool relinquished, Ownership? owned, string? only = null)
     {
+#if GOVERNOR_TEST_HOOKS
+        if (only is null) { _intentGateStart = GateTime.GetTimestamp(); _intentGateTimeout = null; }
+#endif
         using var lease = OperationFiles.Lock(journalPath);
         var journal = OperationFiles.Read<ProcessControlJournal>(journalPath);
         ValidateJournal(journal);
@@ -376,7 +384,14 @@ public sealed class ProcessControlEngine
                     change.Status = "restoreIntent";
                     Save(journalPath, journal);
 #if GOVERNOR_TEST_HOOKS
-                    if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS"), out var intentPause) && intentPause > 0) Thread.Sleep(Math.Min(intentPause, 10000));
+                    var intentGate = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_GATE");
+                    while (!string.IsNullOrEmpty(intentGate))
+                    {
+                        IntentDeadline(intentGate);
+                        ProcessTarget.Waiting?.Invoke("gate");
+                        if (File.Exists(intentGate)) break;
+                        Thread.Sleep(20);
+                    }
 #endif
                     if (!overwrite)
                     {
@@ -395,7 +410,13 @@ public sealed class ProcessControlEngine
                             continue;
                         }
                     }
+#if GOVERNOR_TEST_HOOKS
+                    ProcessTarget.Dispatching = () => IntentDeadline(intentGate);
+                    try { target.Write(change.Name, change.Original); }
+                    finally { ProcessTarget.Dispatching = null; }
+#else
                     target.Write(change.Name, change.Original);
+#endif
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
                     if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException("Restoration readback did not match the saved original.");
@@ -418,6 +439,16 @@ public sealed class ProcessControlEngine
         }
         return journal;
     }
+
+#if GOVERNOR_TEST_HOOKS
+    private static void IntentDeadline(string? gate)
+    {
+        if (string.IsNullOrEmpty(gate)) return;
+        if (GateTime.GetElapsedTime(_intentGateStart) >= TimeSpan.FromSeconds(60))
+            _intentGateTimeout ??= $"The test gate {gate} did not open within 60 s.";
+        if (_intentGateTimeout is not null) throw new TimeoutException(_intentGateTimeout);
+    }
+#endif
 
     public const string LeftAsSet = "Left as another program set it.";
 
@@ -504,7 +535,18 @@ public sealed class ProcessControlEngine
         var left = waited is null || waited.Elapsed >= _instanceWait ? TimeSpan.Zero : _instanceWait - waited.Elapsed;
         bool held;
         waited?.Start();
+#if GOVERNOR_TEST_HOOKS
+        try
+        {
+            held = mutex.WaitOne(0);
+            var marker = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER");
+            if (!held && !string.IsNullOrEmpty(marker)) File.WriteAllText(marker, "");
+            held = held || mutex.WaitOne(left);
+        }
+        catch (AbandonedMutexException) { held = true; }
+#else
         try { held = mutex.WaitOne(left); } catch (AbandonedMutexException) { held = true; }
+#endif
         finally { waited?.Stop(); }
         if (!held) { mutex.Dispose(); throw new InstanceBusyException(); }
         return new MutexLease(mutex);

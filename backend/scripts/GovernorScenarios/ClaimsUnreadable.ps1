@@ -380,6 +380,19 @@ $unmatched=@(Get-RooIndustriesGovernorOwnedControls -ProcessId ([int]$freeId) -E
     Assert-GovernorLogSafe $logged @($script:claimsData)
 }
 
+function New-ClaimsPolicyProfile([string]$Name,[string]$Path,[string]$Marker){
+    $profilePath=Join-Path $script:scenarioRoot ($Marker+'.profile.json')
+    $rule=[ordered]@{ruleId='claims-gate-policy';enabled=$true;allowConfirmedApply=$true;match=[ordered]@{processNames=@($Name);commandLinePatterns=@('*'+$Marker+'*')};controls=[ordered]@{priorityClass='BelowNormal'};reason='Claims gate scenario.';reasonCodes=@('CLAIMS_GATE_POLICY');scenarioTags=@('validation');risk='low'}
+    $profile=[ordered]@{schemaVersion=1;productName='Roo Industries Optimization Suite';profileId='claims-gate-policy';name='Claims gate policy';profileKind='persistent-process-policy';risk='low';targetScenario='Claims gate scenario.'
+        protectedCatalogPath=(Join-Path $repoRoot 'backend\profiles\protected-processes.json')
+        policy=[ordered]@{session=[ordered]@{pollIntervalSeconds=1;maxSessionDurationSeconds=2};safety=[ordered]@{confirmedApplyRequiresRuleAllow=$true;confirmedApplyRequiresPathRoot=$true;confirmedApplyPathRoots=@((Split-Path $Path -Parent))};protectedProcesses=@();rules=@($rule)}
+        telemetryTargets=@('persistent-policy-enforcement')
+        rollbackPolicy=[ordered]@{supported=$true;scope='persistent-process-policy-controls';stateRoot='temp-validation-state';restoreOriginalPriorityClass=$true;restoreOriginalAffinityMask=$true;restoreOriginalIoPriority=$true;restoreOriginalGpuPriority=$true}
+        safety=[ordered]@{confirmedApplyChanges=@('priorityClass');continuousEnforcement=$true;runtimeService=$false;requiresExplicitApplyRoots=$true}}
+    Write-ClaimsRecord $profilePath $profile
+    return $profilePath
+}
+
 function Test-ScenarioClaimsGatePolicySession {
     $name='ClaimsGatePolicy.exe'
     $path=Copy-Probe $name
@@ -387,15 +400,7 @@ function Test-ScenarioClaimsGatePolicySession {
     $probe=Start-Probe $path ('3600 '+$marker)
     $repo=New-ClaimsRepo
     $state=Join-Path $repo 'backend\state'
-    $profilePath=Join-Path $script:scenarioRoot 'policy-gate.profile.json'
-    $rule=[ordered]@{ruleId='claims-gate-policy';enabled=$true;allowConfirmedApply=$true;match=[ordered]@{processNames=@($name);commandLinePatterns=@('*'+$marker+'*')};controls=[ordered]@{priorityClass='BelowNormal'};reason='Claims gate scenario.';reasonCodes=@('CLAIMS_GATE_POLICY');scenarioTags=@('validation');risk='low'}
-    $profile=[ordered]@{schemaVersion=1;productName='Roo Industries Optimization Suite';profileId='claims-gate-policy';name='Claims gate policy';profileKind='persistent-process-policy';risk='low';targetScenario='Claims gate scenario.'
-        protectedCatalogPath=(Join-Path $repoRoot 'backend\profiles\protected-processes.json')
-        policy=[ordered]@{session=[ordered]@{pollIntervalSeconds=1;maxSessionDurationSeconds=2};safety=[ordered]@{confirmedApplyRequiresRuleAllow=$true;confirmedApplyRequiresPathRoot=$true;confirmedApplyPathRoots=@((Split-Path $path -Parent))};protectedProcesses=@();rules=@($rule)}
-        telemetryTargets=@('persistent-policy-enforcement')
-        rollbackPolicy=[ordered]@{supported=$true;scope='persistent-process-policy-controls';stateRoot='temp-validation-state';restoreOriginalPriorityClass=$true;restoreOriginalAffinityMask=$true;restoreOriginalIoPriority=$true;restoreOriginalGpuPriority=$true}
-        safety=[ordered]@{confirmedApplyChanges=@('priorityClass');continuousEnforcement=$true;runtimeService=$false;requiresExplicitApplyRoots=$true}}
-    Write-ClaimsRecord $profilePath $profile
+    $profilePath=New-ClaimsPolicyProfile $name $path $marker
     $holder=Start-ClaimsGateHolder 12000
     $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-ProcessPolicySession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 2 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=$profilePath;stateRoot=$state}
     $during=Watch-ClaimsDuringHold $holder $probe 'cpuPriority'

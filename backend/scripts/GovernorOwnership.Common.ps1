@@ -364,6 +364,145 @@ function Exit-RooIndustriesGovernorGate($Gate) {
     try {$Gate.ReleaseMutex()} finally {$Gate.Dispose()}
 }
 
+function Wait-RooIndustriesMutex([Threading.Mutex]$Mutex,[int]$Milliseconds) {
+    try {return $Mutex.WaitOne($Milliseconds)}
+    catch {
+        $failure=$_.Exception
+        while($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException){
+            $failure=$failure.InnerException
+        }
+        if($failure -isnot [Threading.AbandonedMutexException]){throw}
+        return $true
+    }
+}
+
+function ConvertTo-RooIndustriesVerifiedCreated($StartTimeUtc) {
+    $parsed=[DateTime]::MinValue
+    $styles=[Globalization.DateTimeStyles]::RoundtripKind
+    $invariant=[Globalization.CultureInfo]::InvariantCulture
+    if($StartTimeUtc -is [datetime]){$parsed=$StartTimeUtc}
+    elseif(-not [DateTime]::TryParse([string]$StartTimeUtc,$invariant,$styles,[ref]$parsed)){return 0L}
+    try {return $parsed.ToUniversalTime().ToFileTimeUtc()} catch {return 0L}
+}
+
+$script:RooIndustriesInstanceReasons=@{
+    ended='This process has ended.'
+    replaced='This process id now belongs to a different process.'
+    unchecked='This process could not be checked: Windows could not tell whether it is still running.'
+}
+
+function Resolve-RooIndustriesProcessInstanceState([uint32]$Wait,[long]$Born,[long]$Created) {
+    if($Born -le 0){return 'unchecked'}
+    switch($Wait){
+        0 {return 'ended'}
+        258 {if($Born -eq $Created){return 'running'};return 'replaced'}
+        default {return 'unchecked'}
+    }
+}
+
+function Get-RooIndustriesProcessInstanceState([IntPtr]$Handle,[long]$Created) {
+    $native=[RooIndustriesNativeProcessControl]
+    [long]$born=0;[long]$exited=0;[long]$kernel=0;[long]$user=0
+    if(-not $native::GetProcessTimes($Handle,[ref]$born,[ref]$exited,[ref]$kernel,[ref]$user)){$born=0}
+    return Resolve-RooIndustriesProcessInstanceState ($native::WaitForSingleObject($Handle,0)) $born $Created
+}
+
+function Test-RooIndustriesProcessInstanceClosed([string]$Outcome) {
+    return $Outcome -in 'ended','replaced'
+}
+
+function Get-RooIndustriesProcessInstanceCheck([int]$ProcessId,[long]$Created) {
+    $check=[pscustomobject]@{outcome='unchecked';reason='The start time of this process was not verified, so it was skipped.'}
+    if($Created -le 0){return $check}
+    $handle=[IntPtr]::Zero
+    try {
+        Ensure-RooIndustriesNativeProcessControl
+        $handle=[RooIndustriesNativeProcessControl]::OpenProcess(0x101000,$false,$ProcessId)
+        if($handle -ne [IntPtr]::Zero){$check.outcome=Get-RooIndustriesProcessInstanceState $handle $Created}
+        elseif([Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 87){$check.outcome='ended'}
+    } catch {}
+    finally {if($handle -ne [IntPtr]::Zero){[void][RooIndustriesNativeProcessControl]::CloseHandle($handle)}}
+    $check.reason=$script:RooIndustriesInstanceReasons[$check.outcome]
+    return $check
+}
+
+function Confirm-RooIndustriesProcessInstanceLock($Lock) {
+    if($Lock.outcome -ne 'held'){return $Lock}
+    $state='unchecked'
+    try {$state=Get-RooIndustriesProcessInstanceState $Lock.handle $Lock.created} catch {}
+    if($state -ne 'running'){
+        $Lock.outcome=$state
+        $Lock.reason=$script:RooIndustriesInstanceReasons[$state]
+        Exit-RooIndustriesProcessInstanceLock $Lock
+    }
+    return $Lock
+}
+
+function Exit-RooIndustriesProcessInstanceLock($Lock) {
+    if($null -eq $Lock){return}
+    try {if($Lock.held){$Lock.mutex.ReleaseMutex()}}
+    finally {
+        $Lock.held=$false
+        if($null -ne $Lock.mutex){$Lock.mutex.Dispose();$Lock.mutex=$null}
+        if($Lock.handle -ne [IntPtr]::Zero){
+            [void][RooIndustriesNativeProcessControl]::CloseHandle($Lock.handle)
+            $Lock.handle=[IntPtr]::Zero
+        }
+    }
+}
+
+function Enter-RooIndustriesProcessInstanceLock([int]$ProcessId,[Diagnostics.Stopwatch]$LockWait,[long]$Created) {
+    $lock=[pscustomobject]@{outcome='unchecked';reason=$null;held=$false;mutex=$null;handle=[IntPtr]::Zero;processId=$ProcessId;created=$Created}
+    if($Created -le 0){
+        $lock.reason='The start time of this process was not verified, so it was skipped.'
+        return $lock
+    }
+    $hooks=Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\test-hooks.enabled') -PathType Leaf
+    $invariant=[Globalization.CultureInfo]::InvariantCulture
+    try {
+        Ensure-RooIndustriesNativeProcessControl
+        $native=[RooIndustriesNativeProcessControl]
+        $lock.handle=$native::OpenProcess(0x101000,$false,$ProcessId)
+        if($lock.handle -eq [IntPtr]::Zero){
+            $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            if($code -ne 87){throw [ComponentModel.Win32Exception]::new($code)}
+            $lock.outcome='ended'
+            $lock.reason='This process has ended.'
+            return $lock
+        }
+        $name='Local\RooProcessControls-'+$ProcessId.ToString($invariant)+'-'+$Created.ToString($invariant)
+        $lock.mutex=[Threading.Mutex]::new($false,$name)
+        $lock.held=Wait-RooIndustriesMutex $lock.mutex 0
+        if(-not $lock.held){
+            $marker=$env:ROO_INDUSTRIES_TEST_INSTANCE_WAIT_MARKER
+            if($hooks -and $marker){[IO.File]::WriteAllText($marker,'')}
+            $left=[Math]::Max(0,3000-[int]$LockWait.ElapsedMilliseconds)
+            $LockWait.Start()
+            try {$lock.held=Wait-RooIndustriesMutex $lock.mutex $left} finally {$LockWait.Stop()}
+        }
+        if(-not $lock.held){
+            $lock.outcome='busy'
+            $lock.reason='Another operation controls this process instance.'
+        } else {
+            $gate=$env:ROO_INDUSTRIES_TEST_INSTANCE_HOLD
+            if($hooks -and $gate){
+                $clock=[Diagnostics.Stopwatch]::StartNew()
+                while(-not (Test-Path -LiteralPath $gate)){
+                    if($clock.ElapsedMilliseconds -gt 60000){throw ('The test gate '+$gate+' did not open within 60 s.')}
+                    Start-Sleep -Milliseconds 20
+                }
+            }
+            $lock.outcome='held'
+            $null=Confirm-RooIndustriesProcessInstanceLock $lock
+        }
+    } catch {
+        $lock.outcome='unchecked'
+        $lock.reason='This process could not be checked: '+$_.Exception.Message
+    }
+    if($lock.outcome -ne 'held'){Exit-RooIndustriesProcessInstanceLock $lock}
+    return $lock
+}
+
 function Get-RooIndustriesGovernorOwnedControls {
     param([int]$ProcessId,[string]$ExecutablePath,[string]$ImageName,[string]$CreationTimeFileTimeUtc)
     $ownership=Get-RooIndustriesGovernorOwnership

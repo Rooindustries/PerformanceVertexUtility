@@ -52,7 +52,7 @@ public sealed partial class OptimizerService
     {
         await EarlierVersionConsent.RequireAsync(journal);
         var result = await RunAsync<CpuSetJournal>("Invoke-ProcessCpuSets.ps1", [("-Action", "Restore"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
-        if (result.Status == "restored") Forget("cpu");
+        if (result.Status is "restored" or "closed") Forget("cpu");
         return result;
     }
 

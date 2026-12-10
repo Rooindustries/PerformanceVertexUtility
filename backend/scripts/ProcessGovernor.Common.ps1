@@ -604,6 +604,7 @@ function New-RooIndustriesProcessGovernorPreviewEntry {
         displayName = $processName
         processId = $processId
         processName = $processName
+        processStartTimeUtc = $currentControls.startTimeUtc
         executablePath = Get-RooIndustriesPropertyValue $Process 'executablePath' $null
         currentPriorityClass = $currentPriority
         proposedPriorityClass = $proposedPriority
@@ -736,10 +737,12 @@ function Get-RooIndustriesProcessGovernorLiveIdentity {
             reason = 'Process is no longer running.'
         }
     }
+    $expectedStartTimeUtc = [string](Get-RooIndustriesPropertyValue $Entry 'processStartTimeUtc' (Get-RooIndustriesPropertyValue $Entry 'startTimeUtc' ''))
+    $instance = Get-RooIndustriesProcessInstanceCheck $processId (ConvertTo-RooIndustriesVerifiedCreated $expectedStartTimeUtc)
     $expectedName = [string](Get-RooIndustriesPropertyValue $Entry 'processName' '')
     $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
     $currentPath = $null
-    try { $held = $live.Handle; $currentPath = $live.Path } catch { $gone = $false; try { $gone = $live.HasExited } catch { $gone = $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue) }; return [pscustomobject]@{ exists = $true; matches = $false; instanceEnded = $gone; process = $null; currentPath = $null; reason = 'Live process identity could not be verified.' } }
+    try { $held = $live.Handle; $currentPath = $live.Path } catch { return [pscustomobject]@{ exists = $true; matches = $false; instanceEnded = (Test-RooIndustriesProcessInstanceClosed $instance.outcome); process = $null; currentPath = $null; reason = 'Live process identity could not be verified.' } }
     $expectedPath = Get-RooIndustriesPropertyValue $Entry 'executablePath' $null
     $pathMatches = $true
     $pathReason = $null
@@ -753,7 +756,6 @@ function Get-RooIndustriesProcessGovernorLiveIdentity {
         }
     }
     $controlState = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $Entry)
-    $expectedStartTimeUtc = [string](Get-RooIndustriesPropertyValue $Entry 'processStartTimeUtc' (Get-RooIndustriesPropertyValue $Entry 'startTimeUtc' ''))
     $currentStartTimeUtc = [string](Get-RooIndustriesPropertyValue $controlState 'startTimeUtc' '')
     $startTimeMatches = $true
     $startTimeReason = $null
@@ -766,14 +768,14 @@ function Get-RooIndustriesProcessGovernorLiveIdentity {
             $startTimeReason = 'Live process start time does not match the session entry.'
         }
     }
-    $matches = ($nameMatches -and $pathMatches -and $startTimeMatches)
+    $running = $instance.outcome -eq 'running'
+    $matches = ($running -and $nameMatches -and $pathMatches -and $startTimeMatches)
     $knownPathMismatch = -not $pathMatches -and -not [string]::IsNullOrWhiteSpace([string]$currentPath)
-    $exitedNow = -not $controlState.exists
-    if (-not $exitedNow) { try { $exitedNow = $live.HasExited } catch { $exitedNow = $false } }
+    $exitedNow = -not $controlState.exists -or (Test-RooIndustriesProcessInstanceClosed $instance.outcome)
     $savedTime = [datetime]::MinValue
     $currentTime = [datetime]::MinValue
     $knownStartMismatch = -not $startTimeMatches -and [datetime]::TryParse($expectedStartTimeUtc, [ref]$savedTime) -and [datetime]::TryParse($currentStartTimeUtc, [ref]$currentTime)
-    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the session entry.' } elseif (-not $pathMatches) { $pathReason } else { $startTimeReason }
+    $reason = if ($matches) { $null } elseif (-not $running) { $instance.reason } elseif (-not $nameMatches) { 'Live process name does not match the session entry.' } elseif (-not $pathMatches) { $pathReason } else { $startTimeReason }
     return [pscustomobject]@{
         exists = $true
         matches = $matches

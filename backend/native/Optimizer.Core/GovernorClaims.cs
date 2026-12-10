@@ -7,6 +7,9 @@ namespace RooIndustries.Optimizer;
 
 internal static class GovernorClaims
 {
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? Reading { get; set; }
+#endif
     private sealed record Check(string Field, JsonElement? Original, JsonElement? Proposed);
     private sealed record Claim(string Feature, int ProcessId, long? Created, string? ExecutablePath, string? ImageName, string[] Fields, Check[]? Checks = null, string? Journal = null, string? Record = null, DateTime? Captured = null);
     private sealed record Doubt(string Feature, string Path, string Reason, string[] Fields, GovernorDoubt? Code = null, GovernorFailure? Failure = null);
@@ -312,17 +315,39 @@ internal static class GovernorClaims
     private static void BackgroundPriorities(Evidence evidence)
     {
         if (!evidence.Wants(OriginalFields)) return;
-        var pointer = Path.Combine(evidence.DataRoot, "settings", "process-profile-recovery.json");
-        using var recovery = Open(pointer, "Background priorities", OriginalFields, evidence);
-        if (recovery is null) return;
-        var path = Text(recovery.RootElement, "path");
-        var id = Text(recovery.RootElement, "id");
-        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path)) return;
+        var settings = Path.Combine(evidence.DataRoot, "settings");
+        var pending = Reference(Path.Combine(settings, "process-profile-apply.json"), "generation", evidence);
+        var saved = Reference(Path.Combine(settings, "process-profile-recovery.json"), "id", evidence);
+        if (saved is { } pointer) ProfileBackup(pointer.Path, pointer.Value, evidence);
+        if (pending is not { } apply || !Guid.TryParseExact(apply.Value, "N", out _)) return;
+        var expected = Path.Combine(settings, "process-profile-backups", apply.Value, "backup.json");
+        if (!SamePath(apply.Path, expected) || saved is { } same && SamePath(same.Path, apply.Path)) return;
+        ProfileBackup(apply.Path, null, evidence);
+    }
+
+    private static (string Path, string Value)? Reference(string file, string key, Evidence evidence)
+    {
+        using var document = Open(file, "Background priorities", OriginalFields, evidence);
+        if (document is null) return null;
+        var path = Text(document.RootElement, "path");
+        var value = Text(document.RootElement, key);
+        if (string.IsNullOrWhiteSpace(value) || string.IsNullOrWhiteSpace(path)) return null;
+        return Path.IsPathFullyQualified(path) ? (path, value) : null;
+    }
+
+    private static bool SamePath(string left, string right) =>
+        string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+
+    private static void ProfileBackup(string path, string? id, Evidence evidence)
+    {
         using var backup = Open(path, "Background priorities", OriginalFields, evidence);
         if (backup is null) return;
         var root = backup.RootElement;
-        if (Text(root, "actionId") != "performance.applyProfile" || Text(root, "backupId") != id || Child(root, "dryRun")?.ValueKind != JsonValueKind.False) return;
-        foreach (var snapshot in Items(root, "snapshots")) Snapshot(snapshot, "Background priorities", path, evidence);
+        if (Text(root, "actionId") != "performance.applyProfile") return;
+        if (Child(root, "dryRun")?.ValueKind != JsonValueKind.False) return;
+        if (id is not null && Text(root, "backupId") != id) return;
+        foreach (var snapshot in Items(root, "snapshots"))
+            Snapshot(snapshot, "Background priorities", path, evidence, true);
     }
 
     private static void Sessions(string root, string feature, Evidence evidence)
@@ -356,7 +381,8 @@ internal static class GovernorClaims
         }
     }
 
-    private static void Snapshot(JsonElement snapshot, string feature, string path, Evidence evidence)
+    private static void Snapshot(JsonElement snapshot, string feature, string path, Evidence evidence,
+        bool attemptedOnly = false)
     {
         if (snapshot.ValueKind != JsonValueKind.Object)
         {
@@ -366,7 +392,9 @@ internal static class GovernorClaims
         var checks = new Dictionary<string, Check>(StringComparer.Ordinal);
         if (Child(snapshot, "controlChanges") is { ValueKind: JsonValueKind.Array or JsonValueKind.Object })
         {
-            foreach (var change in Items(snapshot, "controlChanges").Where(change => Child(change, "blocked")?.ValueKind != JsonValueKind.True))
+            var changes = Items(snapshot, "controlChanges")
+                .Where(change => Child(change, "blocked")?.ValueKind != JsonValueKind.True);
+            foreach (var change in changes.Where(change => !attemptedOnly || Text(change, "outcome") != "pending"))
                 if (Field(Text(change, "control")) is { } field) checks[field] = new(field, Original(snapshot, field), Present(Child(change, "proposedValue")) ?? Applied(snapshot, field));
         }
         else
@@ -475,6 +503,9 @@ internal static class GovernorClaims
 
     private static JsonDocument? Read(string path, string feature, string[] fields, Evidence evidence)
     {
+#if GOVERNOR_TEST_HOOKS
+        Reading?.Invoke(path);
+#endif
         for (var attempt = 0; ; attempt++)
         {
             try

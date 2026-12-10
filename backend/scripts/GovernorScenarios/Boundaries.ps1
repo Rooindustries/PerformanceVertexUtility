@@ -403,7 +403,7 @@ function Test-ScenarioApplyOnceRace {
     $journal=Join-Path $operation 'journal.json'
     $script:cleanups.Add({try {Core 'process-restore' @{journalPath=$journal} (Join-Path $script:scenarioRoot 'unrelated-rules')|Out-Null} catch {}}.GetNewClosure())
     $call=Invoke-HostLater 'process-apply' @{previewPath=$preview;reviewHash=(Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash;journalPath=$journal} @{ROO_INDUSTRIES_TEST_APPLY_PAUSE_MS='6000'}
-    Start-Sleep -Seconds 2
+    Assert ($null -ne (Wait-InstanceBusy $probe)) 'Apply once holds the app''s lock before the rule save starts'
     $refusal=$null
     try {Save-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Racing rule')|Out-Null} catch {$refusal=$_.Exception.Message}
     $applied=Read-HostLater $call

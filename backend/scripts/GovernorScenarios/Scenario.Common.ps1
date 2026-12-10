@@ -38,6 +38,17 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
     }
 }
 
+function Invoke-HostAtGate([string]$CoreAction,[hashtable]$Values,[string]$GateVariable){
+    $gate=Join-Path $script:scenarioRoot ('gate-'+[Guid]::NewGuid().ToString('N'))
+    $call=Invoke-HostLater $CoreAction $Values @{$GateVariable=$gate}
+    return [pscustomobject]@{process=$call.process;output=$call.output;gate=$gate}
+}
+
+function Read-HostAfterGate($Call){
+    [IO.File]::WriteAllText($Call.gate,'open')
+    return Read-HostLater $Call
+}
+
 function Same($Left,$Right){return Test-Exact ($Left|ConvertTo-Json -Depth 8 -Compress) ($Right|ConvertTo-Json -Depth 8 -Compress)}
 
 function Test-SameText($Left,$Right){
@@ -130,6 +141,7 @@ public static class RooIndustriesGovernorScenarioOracle {
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool TerminateProcess(IntPtr process, uint exit);
     [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessTimes(IntPtr process, out long created, out long exited, out long kernel, out long user);
     [DllImport("kernel32.dll", SetLastError=true)] static extern uint GetPriorityClass(IntPtr process);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessInformation(IntPtr process, int kind, out uint value, uint size);
@@ -179,6 +191,7 @@ public static class RooIndustriesGovernorScenarioOracle {
     public static int Gpu(IntPtr p) { int v; int s=D3DKMTGetProcessSchedulingPriorityClass(p,out v); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); return v; }
     public static void Suspend(IntPtr p) { int s=NtSuspendProcess(p); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); }
     public static void Resume(IntPtr p) { int s=NtResumeProcess(p); if(s!=0) throw new InvalidOperationException("NTSTATUS "+s); }
+    public static long Holder(int id) { var p=OpenProcess(0x1000,false,id); if(p==IntPtr.Zero) return 0; try { return Created(p); } finally { CloseHandle(p); } }
     public static long Created(IntPtr p) { long c, e, k, u; if(!GetProcessTimes(p,out c,out e,out k,out u)) throw new System.ComponentModel.Win32Exception(); return c; }
 }
 '@

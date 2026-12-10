@@ -14,6 +14,7 @@ $allSelected=@($selected)
 if($ShardCount -gt 1){
     $seconds=@{PerFieldRetry=436;IdleExitWatchOrders=247;PidReuse=164;RestoreRace=68;ConfigErrorRestoreBackoff=62;DeniedLookups=55;SleepGap=52}
     $seconds+=@{IdleExit=69;ConflictHoldsField=51;SaveLockWaitBounded=49;RetryRestore=45;RuleFileUnreadable=44}
+    $seconds+=@{ClaimsUndoGateDeadline=75}
     $weight=@{}
     foreach($name in $allSelected){$weight[$name]=if($seconds.ContainsKey($name)){$seconds[$name]}else{12}}
     $load=@(0)*$ShardCount

@@ -93,6 +93,8 @@ function Get-RooIndustriesGameTuneLiveProcessIdentity {
         }
     }
 
+    $savedStart = Get-RooIndustriesPropertyValue $PreviewEntry 'processStartTimeUtc' $null
+    $instance = Get-RooIndustriesProcessInstanceCheck $processId (ConvertTo-RooIndustriesVerifiedCreated $savedStart)
     $expectedName = [string](Get-RooIndustriesPropertyValue $PreviewEntry 'processName' '')
     $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
     $currentPath = $null
@@ -111,18 +113,17 @@ function Get-RooIndustriesGameTuneLiveProcessIdentity {
     }
 
     $controlState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $PreviewEntry)
-    $savedStart = Get-RooIndustriesPropertyValue $PreviewEntry 'processStartTimeUtc' $null
     $startMatches = Test-RooIndustriesProcessStartTime $savedStart $controlState.startTimeUtc
     $savedTime = [datetime]::MinValue
     $currentTime = [datetime]::MinValue
     $knownStartMismatch = -not $startMatches -and [datetime]::TryParse([string]$savedStart, [ref]$savedTime) -and [datetime]::TryParse([string]$controlState.startTimeUtc, [ref]$currentTime)
     $knownPathMismatch = -not $pathMatches -and -not [string]::IsNullOrWhiteSpace([string]$currentPath)
-    $exitedNow = -not $controlState.exists
-    if (-not $exitedNow) { try { $exitedNow = $live.HasExited } catch { $exitedNow = $false } }
+    $exitedNow = -not $controlState.exists -or (Test-RooIndustriesProcessInstanceClosed $instance.outcome)
     $currentPriority = $controlState.priorityClass
     if (-not $exitedNow) { try { $currentPriority = [string]$live.PriorityClass } catch { $currentPriority = $controlState.priorityClass } }
-    $matches = ($nameMatches -and $pathMatches -and $startMatches)
-    $reason = if (-not $startMatches) { 'This app was restarted, or its start time could not be verified. Nothing was changed or restored.' } elseif ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the preview entry.' } else { $pathReason }
+    $running = $instance.outcome -eq 'running'
+    $matches = ($running -and $nameMatches -and $pathMatches -and $startMatches)
+    $reason = if (-not $running -and $startMatches) { $instance.reason } elseif (-not $startMatches) { 'This app was restarted, or its start time could not be verified. Nothing was changed or restored.' } elseif ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the preview entry.' } else { $pathReason }
     return [pscustomobject]@{
         exists = $true
         matches = $matches

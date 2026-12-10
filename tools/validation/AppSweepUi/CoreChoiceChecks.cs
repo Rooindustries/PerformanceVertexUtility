@@ -126,6 +126,31 @@ static class CoreChoiceChecks
         finally { (App.Operations.ProcessSnapshot, App.Live.Inventory, App.Operations.Governor) = (savedSnapshot, savedInventory, savedGovernor); App.Operations.Review = null; }
     }
 
+    internal static async Task CpuClosedAsync(Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("cpu-closed-").FullName;
+        try
+        {
+            foreach (var (when, ended, status) in new[] { ("before its Restore", true, "restored"), ("during its Restore", false, "closed") })
+            {
+                var page = new CpuSetsViewModel();
+                var review = new CpuSetReview(new CpuSetPlan(), Path.Combine(root, "preview.json"), "hash", Path.Combine(root, "journal.json"));
+                typeof(CpuSetsViewModel).GetField("_review", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(page, review);
+                page.HasReview = true;
+                await page.ApplyCommand.ExecuteAsync(null);
+                (App.Operations.CpuEnded, App.Operations.CpuRestoreStatus) = (ended, status);
+                await page.RestoreCommand.ExecuteAsync(null);
+                check(page.Status == "The saved application has exited." && page.Detail == "Its CPU selection ended with that process. Choose another running application." && !page.CanRestore && page.CanChooseProcess,
+                    "CPU selection Restore of an app that closed " + when + " says the app exited and offers no Restore | got: " + page.Status + " | " + page.Detail + " | restore " + page.CanRestore);
+            }
+        }
+        finally
+        {
+            (App.Operations.CpuEnded, App.Operations.CpuRestoreStatus, App.Operations.CpuPointer) = (false, "restored", null);
+            Directory.Delete(root, true);
+        }
+    }
+
     internal static async Task GamesAsync(Action<bool, string> check)
     {
         var launcher = new RunningProcess(77, "7", @"C:\Launcher\launcher.exe");

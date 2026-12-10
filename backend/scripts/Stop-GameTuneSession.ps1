@@ -234,7 +234,10 @@ try {
             processStartTimeUtc = Get-RooIndustriesPropertyValue $snapshot 'processStartTimeUtc' $null
             controlChanges = @(Get-RooIndustriesPreviewControlChanges $snapshot)
         }
-        $candidate = Get-RooIndustriesGameTuneLiveProcessIdentity $candidateEntry
+        $check = Get-RooIndustriesProcessInstanceCheck ([int]$candidateEntry.processId) (ConvertTo-RooIndustriesVerifiedCreated $candidateEntry.processStartTimeUtc)
+        $candidate = if ($check.outcome -ne 'running') {
+            [pscustomobject]@{ exists = $true; matches = $false; instanceEnded = (Test-RooIndustriesProcessInstanceClosed $check.outcome); process = $null; reason = $check.reason }
+        } else { Get-RooIndustriesGameTuneLiveProcessIdentity $candidateEntry }
         $entry = New-GameTuneRestorePreview $snapshot $candidate
         $preview.Add($entry) | Out-Null
         $executionPairs.Add([pscustomobject]@{
