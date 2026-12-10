@@ -267,7 +267,7 @@ public sealed class FileLease : IDisposable
     {
         using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
         if (expected is not null && Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be removed.");
-        Remove(parent, name, entry, "", keep);
+        Remove(parent, name, entry, keep);
         return true;
     });
 
@@ -316,24 +316,61 @@ public sealed class FileLease : IDisposable
         finally { if (hold is null) foreach (var handle in held.AsEnumerable().Reverse()) handle.Dispose(); }
     }
 
-    private static void Remove(SafeFileHandle parent, string name, SafeFileHandle entry, string relative, Func<string, bool>? keep)
+    private sealed class RemoveStep(SafeFileHandle entry, string relative, Func<string, bool>? keep, bool owned)
     {
-        if ((Basic(entry).FileAttributes & 0x410) == 0x10)
+        public readonly SafeFileHandle Entry = entry;
+        public readonly string Relative = relative;
+        public readonly Func<string, bool>? Keep = keep;
+        public readonly bool Owned = owned;
+        public SafeFileHandle? Folder;
+        public (string Name, FileAttributes Attributes)[] Children = [];
+        public int Next;
+
+        public void Close()
         {
-            using var folder = OpenRelative(parent, name, ReadData | Synchronize, keep is null ? 7u : 3u, 1, 0x00200021);
-            if (Identity(folder) != Identity(entry)) throw new InvalidDataException("The folder was replaced before it could be removed.");
-            foreach (var (child, _) in DirectoryEntries(folder))
+            Folder?.Dispose();
+            if (Owned) Entry.Dispose();
+        }
+    }
+
+    private static void Remove(SafeFileHandle parent, string name, SafeFileHandle entry, Func<string, bool>? keep)
+    {
+        var steps = new Stack<RemoveStep>();
+        try
+        {
+            Enter(steps, parent, name, new RemoveStep(entry, "", keep, false));
+            while (steps.Count > 0)
             {
-                var path = relative.Length == 0 ? child : relative + "\\" + child;
-                var kept = keep?.Invoke(path) == true;
+                var step = steps.Peek();
+                if (step.Next < step.Children.Length)
+                {
+                    var child = step.Children[step.Next++].Name;
+                    var path = step.Relative.Length == 0 ? child : step.Relative + "\\" + child;
+                    var kept = step.Keep?.Invoke(path) == true;
 #if GOVERNOR_TEST_HOOKS
-                TestStorage.DeleteStep?.Invoke(CanonicalName(folder), child);
+                    TestStorage.DeleteStep?.Invoke(CanonicalName(step.Folder!), child);
 #endif
-                using var handle = OpenRelative(folder, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
-                Remove(folder, child, handle, path, kept ? keep : null);
+                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
+                    Enter(steps, step.Folder!, child, new RemoveStep(handle, path, kept ? step.Keep : null, true));
+                    continue;
+                }
+                step.Folder?.Dispose();
+                step.Folder = null;
+                if (step.Keep is null) MarkDeleted(step.Entry);
+                steps.Pop();
+                step.Close();
             }
         }
-        if (keep is null) MarkDeleted(entry);
+        finally { foreach (var step in steps) step.Close(); }
+    }
+
+    private static void Enter(Stack<RemoveStep> steps, SafeFileHandle parent, string name, RemoveStep step)
+    {
+        steps.Push(step);
+        if ((Basic(step.Entry).FileAttributes & 0x410) != 0x10) return;
+        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00200021);
+        if (Identity(step.Folder) != Identity(step.Entry)) throw new InvalidDataException("The folder was replaced before it could be removed.");
+        step.Children = DirectoryEntries(step.Folder);
     }
 
     public void RenameToSibling(string name)

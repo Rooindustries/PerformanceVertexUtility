@@ -9,12 +9,13 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-boundary
 $markerKey = 'Software\RooIndustriesClientBoundaryFixture-' + [Guid]::NewGuid().ToString('N')
 $unmarked = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-unmarked-' + [Guid]::NewGuid().ToString('N'))
 $project = Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'
-$savedEnvironment = Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT', 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT', 'GovernorTestHooks'
+$savedEnvironment = Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT', 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT', 'ROO_INDUSTRIES_DOTNET_EXE', 'GovernorTestHooks'
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($fixture, $unmarked)
     New-RooIndustriesFixtureFolder $fixture
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT = Join-Path $fixture 'data'
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
+    $env:ROO_INDUSTRIES_DOTNET_EXE = $DotNetPath
     $helper = Join-Path $fixture 'helper'
     $env:GovernorTestHooks = 'true'
     try { & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath -OutputPath $helper } finally { $env:GovernorTestHooks = $savedEnvironment.GovernorTestHooks }

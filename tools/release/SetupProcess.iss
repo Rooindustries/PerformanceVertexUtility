@@ -584,7 +584,9 @@ var
   Size: Integer;
 begin
   Result := '';
-  if (Sid = 0) or not EntrySidText(Sid, Text) then
+  if Sid = 0 then
+    exit;
+  if not EntrySidText(Sid, Text) then
     exit;
   try
     Size := lstrlenW(Text);
@@ -601,7 +603,7 @@ begin
   Result := (Sid = 'S-1-5-18') or (Sid = 'S-1-5-32-544') or (Sid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');
 end;
 
-function EntryProblem(const Path: String; const Rights: DWORD; const PassedOn: Boolean; var Found: Boolean; var Information: TFileInformation): String;
+function EntryProblem(const Prefix, Path: String; const Rights: DWORD; const PassedOn: Boolean; var Found: Boolean; var Information: TFileInformation): String;
 var
   Handle, Owner, Group, Dacl, Sacl, Descriptor, Ace: DWORD;
   Size: TAclSize;
@@ -611,7 +613,7 @@ var
 begin
   Found := False;
   Result := Path + ' could not be checked';
-  Handle := OpenEntry(Path, $20080, 7, 0, 3, $02200000, 0);
+  Handle := OpenEntry(Prefix + Path, $20080, 7, 0, 3, $02200000, 0);
   if Handle = $FFFFFFFF then
   begin
     if (DLLGetLastError = 2) or (DLLGetLastError = 3) then
@@ -642,7 +644,12 @@ begin
         Result := Path + ' is owned by ' + Sid;
         exit;
       end;
-      if (Dacl = 0) or not EntryAclSize(Dacl, Size, 12, 2) then
+      if Dacl = 0 then
+      begin
+        Result := Path + ' has no permission list';
+        exit;
+      end;
+      if not EntryAclSize(Dacl, Size, 12, 2) then
       begin
         Result := Path + ' has no permission list';
         exit;
@@ -671,48 +678,67 @@ begin
   end;
 end;
 
-function EntriesProblem(const Folder: String): String;
+function EntriesProblem(const Top: String): String;
 var
   Information: TFileInformation;
   Exists: Boolean;
   Handle: DWORD;
-  Data, Name, Path: String;
+  Pending: TArrayOfString;
+  Count: Integer;
+  Data, Folder, Name, Path: String;
 begin
-  Result := Folder + ' could not be listed';
+  Result := '';
   SetLength(Data, 296);
-  Handle := FindEntryFirst(Folder + '\*', Data);
-  if Handle = $FFFFFFFF then
-    exit;
-  try
-    repeat
-      Name := Copy(Data, 23, 260);
-      if Pos(#0, Name) < 2 then
-      begin
-        Result := Folder + ' could not be listed';
-        exit;
-      end;
-      Name := Copy(Name, 1, Pos(#0, Name) - 1);
-      Result := '';
-      if (Name <> '.') and (Name <> '..') then
-      begin
-        Path := Folder + '\' + Name;
-        Result := EntryProblem(Path, $500D0156, True, Exists, Information);
-        if (Result = '') and not Exists then
-          Result := Path + ' could not be checked';
-        if (Result = '') and ((Information.Attributes and $10) <> 0) then
-          Result := EntriesProblem(Path);
-        if Result <> '' then
-          exit;
-      end;
-      if not {#ListNextEntry}(Handle, Data) then
-      begin
-        if DLLGetLastError <> 18 then
+  SetArrayLength(Pending, 1);
+  Pending[0] := Top;
+  Count := 1;
+  while Count > 0 do
+  begin
+    Count := Count - 1;
+    Folder := Pending[Count];
+    Result := Folder + ' could not be listed';
+    Handle := FindEntryFirst('\\?\' + AddBackslash(Folder) + '*', Data);
+    if Handle = $FFFFFFFF then
+      exit;
+    try
+      repeat
+        Name := Copy(Data, 23, 260);
+        if Pos(#0, Name) < 2 then
+        begin
           Result := Folder + ' could not be listed';
-        exit;
-      end;
-    until False;
-  finally
-    FindEntryClose(Handle);
+          exit;
+        end;
+        Name := Copy(Name, 1, Pos(#0, Name) - 1);
+        Result := '';
+        if (Name <> '.') and (Name <> '..') then
+        begin
+          Path := AddBackslash(Folder) + Name;
+          Result := EntryProblem('\\?\', Path, $500D0156, True, Exists, Information);
+          if (Result = '') and not Exists then
+            Result := Path + ' could not be checked';
+          if Result <> '' then
+            exit;
+          if (Information.Attributes and $10) <> 0 then
+          begin
+            if Count = GetArrayLength(Pending) then
+              SetArrayLength(Pending, Count * 2);
+            Pending[Count] := Path;
+            Count := Count + 1;
+          end;
+        end;
+        if not {#ListNextEntry}(Handle, Data) then
+        begin
+          if DLLGetLastError <> 18 then
+          begin
+            Result := Folder + ' could not be listed';
+            exit;
+          end;
+          break;
+        end;
+      until False;
+    finally
+      FindEntryClose(Handle);
+    end;
   end;
 end;
 
@@ -732,7 +758,7 @@ begin
   Top := '';
   Rights := $500D0156;
   repeat
-    Result := EntryProblem(Path, Rights, Top = '', Found, Information);
+    Result := EntryProblem('', Path, Rights, Top = '', Found, Information);
     if Result <> '' then
       exit;
     if not Found and (Top <> '') then
