@@ -263,11 +263,12 @@ public sealed class FileLease : IDisposable
 
     private static bool MarkDeleted(SafeFileHandle handle)
     {
+        var readOnly = (Basic(handle).FileAttributes & 1) != 0;
         uint flags = 1 | 2 | 0x10;
         var immediate = SetDispositionInformation(handle, 21, ref flags, 4);
         flags = 1 | 0x10;
         var marked = immediate || SetDispositionInformation(handle, 21, ref flags, 4);
-        if (!marked && !NativeFiles.DispositionRefused()) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        if (!marked && !NativeFiles.DispositionRefused() && !(readOnly && Marshal.GetLastWin32Error() == 5)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
         if (!marked && NativeFiles.ClassicDelete(handle) is { } failure) throw failure;
         if (!Standard(handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
         return immediate;
