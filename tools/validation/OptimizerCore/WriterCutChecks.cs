@@ -179,55 +179,114 @@ static class WriterCutChecks
         if (marked is not null)
             check(marked == "new", $"{label}: setup fallback saves its record in a folder named with &, %, ^ and )");
         if (label == "NTFS") Mapped(check, shell, governor, method, directory);
+        if (setups && label == "NTFS") SetupMapped(check, suspend(alone), directory);
     }
 
     private static void Mapped(Action<bool, string> check, string shell, string governor, string method, string directory)
     {
-        var path = Path.Combine(directory, "governor-mapped", "state.json");
         var clock = new Stopwatch();
-        string? Write(Func<IDisposable?> hold)
+        ProcessStartInfo Writer(string path) => Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
+            "try{$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))}"
+            + "catch{$e=$_.Exception.GetBaseException();[Console]::Out.WriteLine('failed 0x'+$e.HResult.ToString('X8')+' '+$e.Message)}");
+        void Row(Action<string> row) => ReplaceRaceChecks.InFolder(directory, "governor-mapped", folder => row(Path.Combine(folder, "state.json")));
+        Row(path =>
         {
-            var start = Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
-                "try{$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))}"
-                + "catch{$e=$_.Exception.GetBaseException();[Console]::Out.WriteLine('failed 0x'+$e.HResult.ToString('X8')+' '+$e.Message)}");
-            start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
-            using var writer = Process.Start(start) ?? throw new InvalidOperationException("The governor writer did not start.");
-            string? outcome;
+            var outcome = Held(Writer(path), clock, () => ReplaceRaceChecks.Image(path, 300));
+            check(outcome == "done" && Outcome(path) == "new", $"NTFS: a governor writer waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}");
+        });
+        Row(path =>
+        {
+            var outcome = Held(Writer(path), clock, () => ReplaceRaceChecks.Image(path, 8000));
+            check(outcome?.Contains("0x80070005") == true && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, File.ReadAllBytes(Environment.ProcessPath!)),
+                $"NTFS: a governor writer that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: {outcome} after {clock.ElapsedMilliseconds} ms");
+        });
+        Row(path =>
+        {
             try
             {
-                outcome = writer.StandardOutput.ReadLine();
-                if (outcome?.StartsWith("ready ") == true)
-                    using (hold())
-                    {
-                        clock.Restart();
-                        writer.StandardInput.WriteLine();
-                        outcome = writer.StandardOutput.ReadLine();
-                        clock.Stop();
-                    }
-                writer.StandardInput.Close();
-                if (outcome != "done") outcome += " " + writer.StandardError.ReadToEnd();
+                var before = Array.Empty<byte>();
+                var outcome = Held(Writer(path), clock, () => { before = File.ReadAllBytes(path); File.SetAttributes(path, FileAttributes.ReadOnly); return null; });
+                check(outcome?.Contains("0x80070005") == true && clock.Elapsed < TimeSpan.FromSeconds(1) && Outcome(path) == "old" && Kept(path, before),
+                    $"NTFS: a governor writer refuses a read-only file at once with access denied and keeps it whole: {outcome} after {clock.ElapsedMilliseconds} ms");
             }
-            finally
+            finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
+        });
+    }
+
+    private static void SetupMapped(Action<bool, string> check, Func<string, ProcessStartInfo> setup, string directory)
+    {
+        var clock = new Stopwatch();
+        void Row(Action<string> row) => ReplaceRaceChecks.InFolder(directory, "setup-mapped", folder => row(Path.Combine(folder, "state.json")));
+        bool Moving(string path) => Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
+        Row(path =>
+        {
+            ReplaceRaceChecks.Holder? holder = null;
+            var (moving, waiting) = (false, false);
+            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 60000), () =>
             {
-                writer.StandardInput.Close();
-                if (!writer.WaitForExit(10000)) writer.Kill();
-            }
-            return outcome;
-        }
-        bool Kept(byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous) && !Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
-        var outcome = Write(() => ReplaceRaceChecks.Image(path, 300));
-        check(outcome == "done" && Outcome(path) == "new", $"NTFS: a governor writer waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}");
-        outcome = Write(() => ReplaceRaceChecks.Image(path, 8000));
-        check(outcome?.Contains("0x80070005") == true && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(File.ReadAllBytes(Environment.ProcessPath!)),
-            $"NTFS: a governor writer that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: {outcome} after {clock.ElapsedMilliseconds} ms");
+                moving = Until(() => Moving(path), 120);
+                Thread.Sleep(500);
+                waiting = Moving(path);
+                holder!.Release();
+            });
+            check(moving && waiting && outcome == "done" && Saved("setup fallback", path) == "new" && !Moving(path),
+                $"NTFS: setup fallback waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}, temporary file {(!moving ? "never seen" : waiting ? "kept through the hold" : "gone within 500 ms")}");
+        });
+        Row(path =>
+        {
+            ReplaceRaceChecks.Holder? holder = null;
+            var moving = false;
+            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 60000), () =>
+            {
+                moving = Until(() => Moving(path), 120);
+                clock.Restart();
+                Until(() => !Moving(path), 30);
+                holder!.Release();
+            });
+            check(moving && outcome?.Contains("Setup could not save") == true && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, File.ReadAllBytes(Environment.ProcessPath!)),
+                $"NTFS: setup fallback that another process blocks past the wait with an image mapping fails with its error after 5 seconds, keeps the previous file whole and removes its temporary file: {outcome} after {clock.ElapsedMilliseconds} ms");
+        });
+    }
+
+    private static string? Held(ProcessStartInfo start, Stopwatch clock, Func<IDisposable?> hold, Action? during = null)
+    {
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        using var writer = Process.Start(start) ?? throw new InvalidOperationException("The writer did not start.");
+        string? outcome;
         try
         {
-            var before = Array.Empty<byte>();
-            outcome = Write(() => { before = File.ReadAllBytes(path); File.SetAttributes(path, FileAttributes.ReadOnly); return null; });
-            check(outcome?.Contains("0x80070005") == true && clock.Elapsed < TimeSpan.FromSeconds(1) && Outcome(path) == "old" && Kept(before),
-                $"NTFS: a governor writer refuses a read-only file at once with access denied and keeps it whole: {outcome} after {clock.ElapsedMilliseconds} ms");
+            outcome = writer.StandardOutput.ReadLine();
+            if (outcome?.StartsWith("ready ") == true)
+                using (hold())
+                {
+                    clock.Restart();
+                    writer.StandardInput.WriteLine();
+                    during?.Invoke();
+                    outcome = writer.StandardOutput.ReadLine();
+                    clock.Stop();
+                }
+            writer.StandardInput.Close();
+            if (outcome != "done") outcome += " " + writer.StandardError.ReadToEnd();
         }
-        finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
+        finally
+        {
+            writer.StandardInput.Close();
+            if (!writer.WaitForExit(10000)) writer.Kill();
+        }
+        return outcome;
+    }
+
+    private static bool Kept(string path, byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous) && !Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
+
+    private static bool Until(Func<bool> done, int seconds)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!done())
+        {
+            if (clock.Elapsed.TotalSeconds > seconds) return false;
+            Thread.Sleep(5);
+        }
+        return true;
     }
 
     private static void Seed(string path, string text)
