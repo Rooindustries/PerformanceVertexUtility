@@ -247,6 +247,40 @@ try {
  Case 'actual-parent-done-before-zero-exit' { Test-ParentCompletion 0 }
  Case 'actual-parent-done-before-nonzero-exit' { Test-ParentCompletion 1 }
  Case 'actual-parent-done-with-completed-nonzero-exit' { Test-ParentCompletion 1 -AlreadyFinished }
+ Case 'actual-app-stop-drains-installed-helper' {
+  Load-Function 'Invoke-LoadTimes.ps1' 'Report-UnownedLoadTimesResources'
+  $compiled=Join-Path $OutDir 'drain-fixture.exe'
+  Add-Type -TypeDefinition 'using System;using System.Diagnostics;using System.IO;using System.Threading;public static class RooIndustriesDrainFixture{public static int Main(string[] a){var done=new EventWaitHandle(false,EventResetMode.ManualReset,a[1]);if(a[0]=="app"){new EventWaitHandle(false,EventResetMode.ManualReset,a[1]+"-go").WaitOne();string root=Path.GetDirectoryName(Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName));Process.Start(new ProcessStartInfo(Path.Combine(root,@"backend\bin\optimizer\Optimizer.Host.exe"),"helper "+a[1]+" "+a[2]){UseShellExecute=false});for(int i=0;i<300&&!File.Exists(a[2]);i++)Thread.Sleep(100);return 0;}File.WriteAllText(a[2]+".tmp",Process.GetCurrentProcess().Id.ToString());File.Move(a[2]+".tmp",a[2]);done.WaitOne();return 0;}}' -OutputAssembly $compiled -OutputType ConsoleApplication
+  Add-Type -TypeDefinition 'public static class RooIndustriesDrainRelease{public static void After(System.Threading.EventWaitHandle e,int ms){var t=new System.Threading.Thread(()=>{System.Threading.Thread.Sleep(ms);e.Set();});t.IsBackground=true;t.Start();}}'
+  $appDir=Join-Path $OutDir 'installed';$probeDirectory=Join-Path $OutDir 'drain-probes';$ifeoProbe='Registry::HKEY_CURRENT_USER\'+$private+'\drain-ifeo';$ruleTasksBefore=@();$sessionTasksBefore=@();$script:HandoffContext=$null;$script:ChildCompleted=$false;$Scenario='loadtimes'
+  foreach($d in @("$appDir\app","$appDir\backend\bin\optimizer",$probeDirectory)){[IO.Directory]::CreateDirectory($d)|Out-Null}
+  $appFile=Copy-OwnedProbe $compiled "$appDir\app\RooIndustries.OptimizationSuite.App.exe";$hostFile=Copy-OwnedProbe $compiled "$appDir\backend\bin\optimizer\Optimizer.Host.exe"
+  $names=@{};$events=@{};foreach($n in 'released','held','unrelated'){$names[$n]='RooIndustriesDrain-'+[Guid]::NewGuid().ToString('N');foreach($suffix in '','-go'){$events[$n+$suffix]=[Threading.EventWaitHandle]::new($false,'ManualReset',$names[$n]+$suffix)}}
+  $processes=[Collections.Generic.List[object]]::new()
+  function Start-DrainApp([string]$Kind){
+   $ready=Join-Path $OutDir ($Kind+'.ready')
+   $app=Start-Process $appFile.Identity.path -ArgumentList 'app',$names[$Kind],$ready -WindowStyle Hidden -PassThru;$receipt=New-OwnedAppProcess $app;$processes.Add($receipt);$events[$Kind+'-go'].Set()|Out-Null
+   for($i=0;$i -lt 300 -and -not(Test-Path -LiteralPath $ready);$i++){Start-Sleep -Milliseconds 100}
+   Assert ($app.WaitForExit(30000)) ('Fixture app did not exit after its helper became ready: '+$Kind)
+   $helper=Get-Process -Id ([int][IO.File]::ReadAllText($ready));$helperReceipt=New-OwnedProcess $helper;$processes.Add($helperReceipt)
+   Assert (-not$helper.HasExited -and $helperReceipt.Identity.imagePath -like '*\installed\backend\bin\optimizer\Optimizer.Host.exe') ('Helper did not outlive its app: '+$Kind)
+   [pscustomobject]@{app=$app;receipt=$receipt;helper=$helper;helperReceipt=$helperReceipt}
+  }
+  try{
+   $unrelated=Start-Process $hostFile.Identity.path -ArgumentList 'helper',$names['unrelated'],(Join-Path $OutDir 'unrelated.ready') -WindowStyle Hidden -PassThru;$unrelatedReceipt=New-OwnedProcess $unrelated;$processes.Add($unrelatedReceipt)
+   $run=Start-DrainApp 'released'
+   [RooIndustriesDrainRelease]::After($events['released'],3000)
+   Stop-OwnedValidationApp $run.app $run.receipt
+   Assert $run.helper.HasExited 'Shared app stop returned before the installed helper exited'
+   $lines=@(Report-UnownedLoadTimesResources)
+   Assert (-not@($lines|Where-Object {$_ -like "*retained installed process $($run.helper.Id) *"}).Count) 'Scan reported the drained helper as retained'
+   Assert (@($lines|Where-Object {$_ -like "*retained installed process $($unrelated.Id) *"}).Count -eq 1 -and -not$unrelated.HasExited) 'Unrelated same-name process was not reported or did not survive'
+   $run=Start-DrainApp 'held';$clock=[Diagnostics.Stopwatch]::StartNew();$message=$null
+   try{Stop-OwnedValidationApp $run.app $run.receipt}catch{$message=$_.Exception.Message}
+   Assert ($message -and $message.Contains('CLEANUP NEEDED') -and $message.Contains('"pid":'+$run.helper.Id) -and $message.Contains($run.helperReceipt.Identity.creationTimeFileTimeUtc) -and $clock.ElapsedMilliseconds -ge 59000 -and -not$run.helper.HasExited) 'Held helper past the drain budget was not named'
+   Assert (-not$unrelated.HasExited) 'Drain stopped the unrelated same-name process'
+  }finally{foreach($e in $events.Values){$e.Set()|Out-Null};foreach($r in $processes){Stop-OwnedProcess $r};foreach($e in $events.Values){$e.Dispose()};Remove-OwnedProbe $appFile;Remove-OwnedProbe $hostFile}
+ }
  Case 'entry-wiring-has-no-broad-cleanup' {foreach($f in 'Invoke-LoadTimes.ps1','Test-UpgradeMigration.ps1','Test-ElevatedLaunchers.ps1','Test-HelperStart.ps1','Test-HardwareAge.ps1','Test-ModesAndErrors.ps1','Test-CacheInvalidation.ps1','Measure-AppLoadTimes.ps1','../Governor/Capture-GovernorUi.ps1'){$text=[IO.File]::ReadAllText((Join-Path $Source $f));Assert ($text -notmatch 'Get-Process RooIndustries[^\r\n]+Stop-Process|Remove-Item[^\r\n]+\$ifeo[^\r\n]+-Recurse') ('Broad cleanup '+$f);Assert ($text.Contains('CleanupOwnership.Common.ps1')) ('Helper disconnected '+$f)};$text=[IO.File]::ReadAllText((Join-Path $Source 'Test-UpgradeMigration.ps1'));Assert ($text.Contains('creationTimeFileTimeUtc') -and $text.Contains('Remove-MigrationProbe')) 'Migration persisted receipt absent'}
 } finally {
  $root.Dispose();[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($private,$false)

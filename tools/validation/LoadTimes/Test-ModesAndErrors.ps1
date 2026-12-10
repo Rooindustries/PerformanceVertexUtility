@@ -67,7 +67,7 @@ function Nav([string]$name) {
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = WaitFor { @($A::RootElement.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:App.Id)) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0] } 60 'main window'
     $h = [IntPtr]::new($script:Win.Current.NativeWindowHandle); [ModeCheckU32]::ShowWindow($h, 9) | Out-Null; [ModeCheckU32]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1600, 1000, 0x0040) | Out-Null; [ModeCheckU32]::SetForegroundWindow($h) | Out-Null
     WaitFor { Named 'Start here' } 60 'Home' | Out-Null
@@ -272,7 +272,7 @@ finally {
     foreach ($receipt in @($script:HangFlag, $script:OwnershipFileReceipt)) { try { Remove-OwnedProbe $receipt } catch { $script:Failures++; Log ('CLEANUP NEEDED: file retained: ' + $_.Exception.Message); if ($receipt) { $receipt.Dispose() } } }
     foreach ($receipt in @($script:Renamed)) { try { Restore-Script $receipt.Identity.path } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
     if ($null -ne $wasSimple) { try { if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }; Set-Simple $wasSimple | Out-Null } catch { Log ('CLEANUP NEEDED: simple mode ' + $wasSimple) } }
-    Stop-RooIndustriesApp
+    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('CLEANUP NEEDED: app retained: ' + $_.Exception.Message) }
     Log ('RESULT failures=' + $script:Failures + ' skipped=' + $script:Skipped)
     'x' | Set-Content (Join-Path $OutDir 'modes.done')
 }

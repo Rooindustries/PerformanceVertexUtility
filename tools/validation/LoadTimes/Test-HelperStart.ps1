@@ -107,14 +107,14 @@ function Nav([string]$name) {
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     Wait-RooIndustriesWindow
 }
 function Start-SuspendedRooIndustriesApp {
     Stop-RooIndustriesApp
     $id = [HelperStartEnv]::StartSuspended($Exe, (Split-Path $Exe -Parent))
     $script:App = Get-Process -Id $id
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     return $id
 }
 function Wait-RooIndustriesWindow {
@@ -264,7 +264,7 @@ catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fata
 finally {
     foreach ($receipt in @($script:Renamed)) { try { Restore-OwnedFile $receipt; Log ('restored ' + (Split-Path $receipt.Identity.path -Leaf)) } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
     Remove-Item Env:ROO_INDUSTRIES_DOTNET_EXE -ErrorAction SilentlyContinue
-    Stop-RooIndustriesApp
+    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('CLEANUP NEEDED: app retained: ' + $_.Exception.Message) }
     try { Flush-Starts; $script:AllStarts | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir ($Tag + '-process-starts.csv')) } catch {}
     Get-EventSubscriber -SourceIdentifier RooIndustriesHelperStartWatch -ErrorAction SilentlyContinue | Unregister-Event
     'x' | Set-Content $stopFile

@@ -80,7 +80,7 @@ function Start-App {
     Stop-App
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = WaitFor { Find-MainWindow $script:App.Id } 120 'main window'
     $window = $sw.ElapsedMilliseconds
     $h = [IntPtr]::new($script:Win.Current.NativeWindowHandle); [LoadTimesU32]::ShowWindow($h, 9) | Out-Null
@@ -276,7 +276,7 @@ try {
     }
 } catch { Log ("FATAL " + ($_ | Out-String)) }
 finally {
-    try { Stop-App } catch {}
+    try { Stop-App } catch { Log ('CLEANUP NEEDED: app retained: ' + $_.Exception.Message) }
     'x' | Set-Content (Join-Path $OutDir 'procmon.stop')
     if ($procmon) { $procmon.WaitForExit(15000) | Out-Null }
     $md = @("# App load times: $Label", '', "Machine: $env:COMPUTERNAME. Times in ms from navigation (Start rows: from process launch).", '', '| page | visit | usable ms (median) | state ms (median) | complete ms (median) | samples | timeouts or errors |', '|---|---|---|---|---|---|---|')

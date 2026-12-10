@@ -3,6 +3,7 @@ Add-Type @'
 using System;
 using System.IO;
 using System.Text;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -60,6 +61,46 @@ namespace RooIndustriesValidationOwnership {
   public string ReadText(){CheckIdentity();stream.Position=0;using(var reader=new StreamReader(stream,new UTF8Encoding(false),true,4096,true)){return reader.ReadToEnd();}}
   public void Dispose(){if(stream!=null){stream.Dispose();stream=null;}}
  }
+ public sealed class AppHelper {public int pid{get;set;}public string creationTimeFileTimeUtc{get;set;}public string imagePath{get;set;}}
+ public sealed class AppTree {
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateJobObjectW(IntPtr security,string name);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
+  [StructLayout(LayoutKind.Sequential)] struct Limits {public long perProcessTime;public long perJobTime;public uint flags;public UIntPtr minimumWorkingSet;public UIntPtr maximumWorkingSet;public uint activeProcesses;public UIntPtr affinity;public uint priorityClass;public uint schedulingClass;}
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(IntPtr job,int kind,ref Limits info,int size);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job,int kind,IntPtr info,int size,IntPtr written);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool IsProcessInJob(IntPtr process,IntPtr job,out bool member);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  readonly IntPtr job; readonly string root;
+  public AppTree(IntPtr app,string image){string folder=image.Substring(0,image.LastIndexOf('\\'));root=folder.Substring(0,folder.LastIndexOf('\\')+1);job=CreateJobObjectW(IntPtr.Zero,null);if(job==IntPtr.Zero)throw new Win32Exception();var limits=new Limits{flags=0x800};if(!SetInformationJobObject(job,2,ref limits,Marshal.SizeOf(typeof(Limits)))||!AssignProcessToJobObject(job,app)){int error=Marshal.GetLastWin32Error();CloseHandle(job);throw new Win32Exception(error);}}
+  ~AppTree(){CloseHandle(job);}
+  int[] Members(){for(int count=64;;count*=2){int size=8+count*IntPtr.Size;IntPtr info=Marshal.AllocHGlobal(size);try{if(QueryInformationJobObject(job,3,info,size,IntPtr.Zero)){int listed=Marshal.ReadInt32(info,4);if(listed==Marshal.ReadInt32(info,0)){var ids=new int[listed];for(int i=0;i<listed;i++)ids[i]=Marshal.ReadIntPtr(info,8+i*IntPtr.Size).ToInt32();return ids;}}else if(Marshal.GetLastWin32Error()!=234)throw new Win32Exception();}finally{Marshal.FreeHGlobal(info);}}}
+  bool Live(IntPtr h){uint state=WaitForSingleObject(h,0);if(state==0xFFFFFFFF)throw new Win32Exception();return state!=0;}
+  public AppHelper[] Drain(int budget){
+   var clock=System.Diagnostics.Stopwatch.StartNew();
+   while(true){
+    var held=new List<KeyValuePair<IntPtr,AppHelper>>();
+    try{
+     foreach(int id in Members()){
+      IntPtr h=OpenProcess(0x00101000,false,id);
+      if(h==IntPtr.Zero){if(Marshal.GetLastWin32Error()==87)continue;throw new Win32Exception();}
+      try{
+       bool member;if(!IsProcessInJob(h,job,out member))throw new Win32Exception();
+       if(!member||!Live(h))continue;
+       string image;try{image=Native.Image(h);}catch(Win32Exception){if(Live(h))throw;continue;}
+       if(!image.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;
+       held.Add(new KeyValuePair<IntPtr,AppHelper>(h,new AppHelper{pid=id,creationTimeFileTimeUtc=Native.Created(h).ToString(),imagePath=image}));h=IntPtr.Zero;
+      }finally{if(h!=IntPtr.Zero)CloseHandle(h);}
+     }
+     if(held.Count==0)return new AppHelper[0];
+     var retained=new List<AppHelper>();
+     foreach(var helper in held){uint state=WaitForSingleObject(helper.Key,(uint)Math.Max(0L,budget-clock.ElapsedMilliseconds));if(state==0xFFFFFFFF)throw new Win32Exception();if(state!=0)retained.Add(helper.Value);}
+     if(retained.Count>0)return retained.ToArray();
+    }finally{foreach(var helper in held)CloseHandle(helper.Key);}
+   }
+  }
+ }
 }
 '@
 }
@@ -75,6 +116,12 @@ function New-OwnedProcess($Process) {
         $handle=$Process.Handle
         [pscustomobject]@{process=$Process;handle=$handle;Identity=[pscustomobject]@{pid=$Process.Id;creationTimeFileTimeUtc=[RooIndustriesValidationOwnership.Native]::Created($handle).ToString();imagePath=[RooIndustriesValidationOwnership.Native]::Image($handle)}}
     } catch {if($Process.HasExited){return $null};throw}
+}
+
+function New-OwnedAppProcess($Process) {
+    $receipt=New-OwnedProcess $Process
+    if($receipt){$receipt|Add-Member NoteProperty tree ([RooIndustriesValidationOwnership.AppTree]::new($receipt.handle,$receipt.Identity.imagePath))}
+    $receipt
 }
 
 function Stop-OwnedProcess($Receipt) {
@@ -183,5 +230,6 @@ function Stop-OwnedValidationApp($Process,$Receipt) {
         $Process.CloseMainWindow() | Out-Null
         if(-not $Process.WaitForExit(20000)){Stop-OwnedProcess $Receipt}
     }
+    if($Receipt.tree){$retained=$Receipt.tree.Drain(60000);if($retained.Count){throw ('CLEANUP NEEDED: retained app helper after the 60 s drain: '+(ConvertTo-Json -InputObject $retained -Compress))}}
     Assert-NoUnownedAppProcess
 }
