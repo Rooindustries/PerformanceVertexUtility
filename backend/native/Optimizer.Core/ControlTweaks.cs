@@ -57,6 +57,7 @@ public sealed record ControlPlan([property: JsonRequired] TweakControlRead[] Exp
     private bool Unowned(TweakControlRead read) => !Changes.Any(change => change.Before.Id == read.Id) &&
         ((Released ?? []).Any(item => item.Held.Original.Id == read.Id) || read.Id == SysMainGuard);
     [JsonIgnore] public IEnumerable<TweakControlRead> Owned => Expected.Where(read => !Unowned(read));
+    [JsonIgnore] public bool Scripted => Expected.Concat(Changes.Select(change => change.Before)).Any(read => WindowsControlStore.Scripted(read.Address));
     public void CheckReleased(Func<ControlAddress, TweakControlRead> read)
     {
         if (SysMainGuard is not null)

@@ -34,18 +34,19 @@ public sealed class WindowsControlStore : IControlStore
     {
         "service", "mitigations", "windows-features", "hibernation", "file-acl", "file-ownership", "download-blocker", "hosts", "timer", "timer-startup", "power-plan", "scheduled-task",
     };
+    public static bool Scripted(ControlAddress address) => !NativeKinds.Contains(address.Kind ?? "");
     public Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)> ReadMany(IReadOnlyCollection<ControlAddress> addresses)
     {
         var all = addresses.Distinct().ToArray();
         var results = new Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)>();
         var scripted = new List<ControlAddress>();
-        foreach (var address in all.Where(address => !NativeKinds.Contains(address.Kind ?? "")))
+        foreach (var address in all.Where(Scripted))
         {
             try { address.Validate(); scripted.Add(address); }
             catch (Exception error) { results[address] = (null, error); }
         }
         var batch = scripted.Count == 0 ? null : Task.Factory.StartNew(() => PowerShellControls.ReadMany(scripted), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        foreach (var address in all.Where(address => NativeKinds.Contains(address.Kind ?? "")))
+        foreach (var address in all.Where(address => !Scripted(address)))
         {
             try { results[address] = (Read(address), null); }
             catch (Exception error) { results[address] = (null, error); }

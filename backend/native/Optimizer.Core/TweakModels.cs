@@ -149,6 +149,7 @@ public sealed record TweakPlan
     public string? PresetId { get; init; }
     public string[] Skipped { get; init; } = [];
     public string[] Kept { get; init; } = [];
+    [JsonIgnore] public bool Scripted { get; init; }
     [JsonIgnore] public bool Restore => Selections.Length == 0 && Kept.Length == 0;
     public string[] LeftAsChanged { get; init; } = [];
 }
