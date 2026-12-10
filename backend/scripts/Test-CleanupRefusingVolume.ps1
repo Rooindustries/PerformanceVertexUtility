@@ -15,10 +15,13 @@ function Invoke-DiskPart([string[]]$Lines) {
     $output = diskpart /s $script
     if ($LASTEXITCODE) { throw ('diskpart failed: ' + ($output -join ' ')) }
 }
+Add-Type -Namespace RooIndustries -Name VolumeFlags -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)] public static extern bool GetVolumeInformationW(string root, System.Text.StringBuilder name, int nameSize, out uint serial, out uint length, out uint flags, System.Text.StringBuilder fileSystem, int fileSystemSize);'
 function Test-PosixDelete([string]$Volume) {
-    $info = @(fsutil fsinfo volumeinfo $Volume)
-    if ($LASTEXITCODE) { throw ('fsutil could not read ' + $Volume + ': ' + ($info -join ' ')) }
-    return [bool]($info -match 'Supports POSIX Unlink and Rename')
+    $serial = $length = $flags = [uint32]0
+    if (-not [RooIndustries.VolumeFlags]::GetVolumeInformationW($Volume, $null, 0, [ref]$serial, [ref]$length, [ref]$flags, $null, 0)) {
+        throw ('GetVolumeInformationW failed for ' + $Volume + ' with Win32 ' + [Runtime.InteropServices.Marshal]::GetLastWin32Error())
+    }
+    return ($flags -band 0x400) -ne 0
 }
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
