@@ -18,16 +18,18 @@ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($manifest.protocol -cne 'roo-industries-source-snapshot/v2' -or $manifest.machine -ine $env:COMPUTERNAME -or $manifest.sid -cne $sid -or $manifest.frameId -cne $FixtureId){throw 'Source fixture scope differs'}
 foreach($file in $manifest.files.PSObject.Properties){$path=[IO.Path]::GetFullPath((Join-Path $Source $file.Name));if(-not$path.StartsWith($Source+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Source traversal'};Assert-GiProtected ([IO.Path]::GetDirectoryName($path));if((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint -or (Get-FileHash -LiteralPath $path).Hash -ine $file.Value){throw ('Staged source changed: '+$file.Name)}}
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
 function Get-GiDirectoryId([string]$Path){$handle=[RooIndustriesValidationOwnership.Native]::CreateFile($Path,0,7,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero);try{if($handle.IsInvalid){throw 'Cannot identify fixture folder'};[RooIndustriesValidationOwnership.Native]::FileId($handle)}finally{$handle.Dispose()}}
 $runRoot=Split-Path $Source -Parent
 if((Split-Path $Work -Parent) -ine $runRoot -or (Split-Path $Work -Leaf) -cne ('gi-'+$FixtureId)){throw 'GI work must be this source frame GUID child'}
 $ownerPath=Join-Path $Work 'fixture-owner.json';$statePath=Join-Path $Work 'state.json'
 if($Phase -eq 'initialize'){
+ Assert-RooIndustriesDisposableMachine
  if(Test-Path -LiteralPath $Work){throw 'Existing GI work retained; use its exact receipt or a fresh source frame'}
  Assert-GiProtected $runRoot;[IO.Directory]::CreateDirectory($Work)|Out-Null;Assert-GiProtected $Work
  $owner=[ordered]@{protocol='roo-industries-gi-owner/v1';machine=$env:COMPUTERNAME;sid=$sid;fixtureId=$FixtureId;source=$Source;sourceManifestSha256=$SourceManifestSha256;work=$Work;directoryId=(Get-GiDirectoryId $Work)}
  [IO.File]::WriteAllText($ownerPath,($owner|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false));$OwnerSha256=(Get-FileHash -LiteralPath $ownerPath).Hash
- [IO.File]::WriteAllText($statePath,(@{protocol='roo-industries-gi/v1';fixtureId=$FixtureId;ownerSha256=$OwnerSha256;probes=@()}|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
+ [IO.File]::WriteAllText($statePath,(@{protocol='roo-industries-gi/v1';fixtureId=$FixtureId;ownerSha256=$OwnerSha256;probes=@();machineKeys=(Get-RooIndustriesMachineKeySnapshot)}|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
 }
 Assert-GiProtected $Work
 if(-not$OwnerSha256 -or -not(Test-Path -LiteralPath $ownerPath) -or (Get-FileHash -LiteralPath $ownerPath).Hash -ine $OwnerSha256){throw 'Missing or substituted GI ownership receipt; retained'}
@@ -401,7 +403,15 @@ switch($Phase){
         Check ($null -ne $keptMarkers -and $null -ne $keptMarkers.GetValue($dataRoot.ToUpperInvariant())) 'Uninstall kept the data folder protection marker'
         if($probe){Check (Same (Read-Controls $probe) $state.original) 'Uninstall gave the running probe its original 8 controls back'}else{Check $false 'The long-running probe is still alive to verify restoration'}
     }
-    'cleanup' {Invoke-GiCleanup}
+    'cleanup' {
+        Invoke-GiCleanup
+        $keyRows=@(if($state.machineKeys){Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot)}else{'initialize left no record of them'})
+        if($state.machineKeys -and $keyRows.Count){
+            try {$marker=$dataRoot.ToUpperInvariant();foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app {param($path,$name)$path.EndsWith('\GovernorRoots') -and $name -cin @($marker,$marker+'|protected-at')}){Check $true $row}} catch {Check $false $_.Exception.Message}
+            $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot))
+        }
+        Check ($keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($keyRows.Count){': '+($keyRows -join '; ')}))
+    }
     default {throw ('Unknown GI phase: '+$Phase)}
 }
 $json=$out|ConvertTo-Json -Depth 20
