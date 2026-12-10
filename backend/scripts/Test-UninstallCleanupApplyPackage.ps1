@@ -437,6 +437,12 @@ function global:ConvertTo-Json {
     $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($undone.status -eq 'success' -and (Get-Content -LiteralPath $sibling -Raw).Trim() -eq 'original sibling' -and (Get-Content -LiteralPath $inner -Raw).Trim() -eq 'original inner' -and (Get-Content -LiteralPath $case.targets[1] -Raw).Trim() -eq 'original file') 'Undo after a partial cleanup puts back the file and the subfolder deleted beside the kept file with their original contents' ($undone | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
     Assert ((Get-Content -LiteralPath $lateFile -Raw) -like '*changed before delete*' -and @($undone.restoredItems | Where-Object { @($_.left) -contains $lateFile }).Count -eq 1) 'Undo leaves the kept file with its newer content and names it as left'
+    $case=New-Case 'only-partly-removed'; $a=$case.args
+    $case.manifest.items=@($case.manifest.items[0]); $a.ExactTargetAllowlist=@($case.targets[0]); Refresh-Hashes $case
+    $sibling=Join-Path $case.targets[0] 'nested\sibling.txt'; Set-Content -LiteralPath $sibling 'original sibling'
+    $only=Read-Result (Invoke-ChildApply $a $deletePrelude $case.root)
+    $replay=Read-Result (& $applyScript @a)
+    Assert ($only.status -eq 'success' -and -not (Test-Path -LiteralPath $sibling) -and $only.summary.deletedCount -eq 0 -and $only.summary.partlyRemovedCount -eq 1 -and $replay.executionReused -and $replay.summary.partlyRemovedCount -eq 1) 'A cleanup whose only item is partly removed counts it as partly removed, also when the same cleanup is repeated' (@($only.summary, $replay.summary) | ConvertTo-Json -Compress)
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
     $held=[IO.File]::Open($a.RollbackManifestPath+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)

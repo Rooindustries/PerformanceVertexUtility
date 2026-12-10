@@ -126,18 +126,11 @@ try {
     } finally { $env:ROO_INDUSTRIES_DOTNET_EXE = $savedDotNet }
     Assert ([IO.File]::Exists($runtime + '.request') -and -not [IO.File]::Exists($override + '.request')) 'A source checkout runs a framework-dependent host on the runtime its caller names, over an inherited setting'
 
-    $repoHost = Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer'
-    $repoDotNet = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { Get-RooIndustriesDevelopmentDotNet $repoHost }
-    $previousRoot = $env:DOTNET_ROOT
-    try {
-        $env:DOTNET_ROOT = Split-Path $repoDotNet -Parent
-        $emptyRequest = @{ schemaVersion = 1; repoRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent); confirm = $true; fileTargets = @() } | ConvertTo-Json -Compress
-        $emptyOutput = @($emptyRequest | & $repoDotNet (Join-Path $repoHost 'Optimizer.Host.dll') 'tree-delete' '-') -join "`n"
-        $emptyCode = $LASTEXITCODE
-    } finally { $env:DOTNET_ROOT = $previousRoot }
-    $emptyResult = $null
-    try { $emptyResult = $emptyOutput | ConvertFrom-Json } catch { }
-    Assert ($emptyCode -ne 0 -and $emptyResult.status -ne 'completed' -and $emptyOutput -notmatch '"deleted"') 'A delete request that names nothing is refused instead of reported as done' $emptyOutput
+    $emptyError = & {
+        function ConvertTo-Json([Parameter(ValueFromPipeline = $true)][hashtable]$InputObject, [switch]$Compress, [int]$Depth) { $InputObject.fileTargets = @(); Microsoft.PowerShell.Utility\ConvertTo-Json $InputObject -Compress:$Compress -Depth $Depth }
+        try { Invoke-RooIndustriesFileHost 'tree-delete' (Join-Path $tempRoot 'empty-request'); '' } catch { $_.Exception.Message }
+    }
+    Assert ($emptyError -match 'Explicit file targets are required') 'A delete request that names nothing is refused instead of reported as done' $emptyError
 
     $walled = New-RooIndustriesWalledLink (Join-Path $tempRoot 'walled') $canary
     Assert ((Test-Refused { Remove-RooIndustriesTree (Join-Path $walled 'keep.txt') }) -and (Test-RooIndustriesAdminCanary $canary)) 'A path under a link the elevated check cannot read is refused'

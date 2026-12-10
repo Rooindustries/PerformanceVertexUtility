@@ -37,7 +37,7 @@ static class CleanupRunChecks
                 File.WriteAllText(path, JsonSerializer.Serialize(new { appId, executionStarted = true, restoreSupported = true, fileBackups = new[] { new { itemId = "editor-cache", backupPath = backup } } }));
                 return path;
             }
-            string Applied(string appId, string rollback, string status = "success", int deleted = 2, object[]? skipped = null) => JsonSerializer.Serialize(new
+            string Applied(string appId, string rollback, string status = "success", int deleted = 2, object[]? skipped = null, int partly = 0) => JsonSerializer.Serialize(new
             {
                 actionId = "apps.invokeUninstallCleanupApplyPackage",
                 appId,
@@ -48,7 +48,7 @@ static class CleanupRunChecks
                 errors = Array.Empty<object>(),
                 rollback = new { rollbackManifestPath = rollback },
                 skipped = skipped ?? [],
-                summary = new { deletedCount = deleted, cleanupItemCount = deleted, blockingGateCount = 0, restoreReady = true },
+                summary = new { deletedCount = deleted, partlyRemovedCount = partly, skippedCount = skipped?.Length ?? 0, cleanupItemCount = deleted + partly, blockingGateCount = 0, restoreReady = true },
             });
             string Restored(string rollback) => JsonSerializer.Serialize(new
             {
@@ -255,6 +255,35 @@ static class CleanupRunChecks
                         wrong.Add(status + " " + error + ": " + model.CleanupExecutionDetail);
                 }
                 return wrong.Count == 0 ? null : string.Join(" | ", wrong);
+            });
+
+            await Scenario("A cleanup that removed only part of an item says so and names what it left, never that nothing needed removing", async () =>
+            {
+                var kept = new[] { new { target = @"C:\Fixture\Editor\kept.txt" } };
+                const string left = " Left in place because it changed after its backup, a link is in the way, or it couldn't be checked: C:\\Fixture\\Editor\\kept.txt.";
+                var wrong = new List<string>();
+                foreach (var (status, deleted, expected) in new[] { ("success", 0, "Done: 1 item partly removed.|Restore can put them back." + left), ("success", 1, "Done: 1 item removed and 1 partly removed.|Restore can put them back." + left), ("partial", 0, "Removal stopped partway.|1 item partly removed. ") })
+                {
+                    var (model, remover, _, run) = StartApply(appA);
+                    remover.SetResult(Applied(appA.AppId!, Rollback(appA.AppId!), status, deleted, kept, partly: 1));
+                    await run;
+                    var shown = model.CleanupExecutionState + "|" + model.CleanupExecutionDetail;
+                    if (status == "partial" ? !shown.StartsWith(expected, StringComparison.Ordinal) || !shown.EndsWith(left, StringComparison.Ordinal) : shown != expected) wrong.Add(shown);
+                }
+                return wrong.Count == 0 ? null : string.Join(" | ", wrong);
+            });
+
+            await Scenario("A cleanup that removed nothing says nothing needed removing only when every target was already gone", async () =>
+            {
+                var shown = new List<string>();
+                foreach (var skipped in new[] { null, new object[] { new { target = @"C:\Fixture\Editor\kept.txt" } } })
+                {
+                    var (model, remover, _, run) = StartApply(appA);
+                    remover.SetResult(Applied(appA.AppId!, Rollback(appA.AppId!), deleted: 0, skipped: skipped));
+                    await run;
+                    shown.Add(model.CleanupExecutionState);
+                }
+                return string.Join(" | ", shown) == "Done. Nothing needed removing. | Done. Nothing was removed." ? null : string.Join(" | ", shown);
             });
 
             await Scenario("A removal that safety checks block still names the linked folder it left in place", async () =>
