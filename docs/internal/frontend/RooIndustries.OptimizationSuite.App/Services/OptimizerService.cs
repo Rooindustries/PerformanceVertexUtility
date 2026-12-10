@@ -40,7 +40,7 @@ public sealed partial class OptimizerService
 
     public async Task<OptimizerResult<CpuSetJournal>> ApplyCpuSetsAsync(CpuSetReview review)
     {
-        await LanguageCheck.RequireFullLanguageAsync();
+        await ScriptStorageAsync();
         await RememberAsync("cpu", review.JournalPath);
         return await RequestAsync<CpuSetJournal>("CpuSets", "Apply", new
         {
@@ -85,7 +85,7 @@ public sealed partial class OptimizerService
     {
         if (PolicyRootSecurity.SavedBeforeProtection(review.JournalPath))
             throw new EarlierVersionException("This removal list was saved by an older version of the app, before its data folder was protected, so it cannot be resumed. Choose the apps again to start a new removal.");
-        await LanguageCheck.RequireFullLanguageAsync();
+        await ScriptStorageAsync();
         await RememberAsync("removal", review.JournalPath);
         var operation = RequestAsync<BulkRemovalJournal>("BulkUninstall", "Apply", new
         {
@@ -150,8 +150,8 @@ public sealed partial class OptimizerService
 
     public async Task<OptimizerResult<FileCleanupResult>> ApplyRemovedFilesAsync(RemovalCleanupReview review, bool reviewed)
     {
+        await ScriptStorageAsync();
         var storage = await EnsureStorageAsync();
-        await LanguageCheck.RequireFullLanguageAsync();
         WritePointer(Path.Combine(storage, "files-active.json"), JsonSerializer.Serialize(review));
         var arguments = CleanupArguments("Apply", review);
         return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", reviewed ? [.. arguments, ("-ManualReviewApproved", true)] : arguments, waitForRemoval: true);
@@ -201,7 +201,7 @@ public sealed partial class OptimizerService
 
     private async Task<string> NewScriptOperationDirectoryAsync(string kind)
     {
-        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        await ScriptStorageAsync().ConfigureAwait(false);
         return await NewOperationDirectoryAsync(kind).ConfigureAwait(false);
     }
 
@@ -220,6 +220,19 @@ public sealed partial class OptimizerService
             return _storage;
         }
         finally { _storageGate.Release(); }
+    }
+
+    public async Task<string?> StorageRefusalAsync()
+    {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return refusal;
+        if (Volatile.Read(ref _storageLease) is { Moved: false }) return null;
+        await EnsureStorageAsync().ConfigureAwait(false);
+        return await LanguageCheck.FailureAsync().ConfigureAwait(false);
+    }
+
+    private async Task ScriptStorageAsync()
+    {
+        if (await StorageRefusalAsync().ConfigureAwait(false) is { } refusal) throw new InvalidOperationException(refusal);
     }
 
     private async Task RememberAsync(string kind, string journal) => WritePointer(Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-active.txt"), journal);
@@ -258,7 +271,10 @@ public sealed partial class OptimizerService
     private async Task<OptimizerResult<T>> RunScriptAsync<T>(string script, (string Name, object Value)[] arguments, CancellationToken cancellationToken, bool waitForRemoval, TimeSpan? limit = null)
     {
         var confirmed = arguments.Any(argument => argument.Name == "-ConfirmApply");
-        if (confirmed) await EnsureStorageAsync().ConfigureAwait(false);
+        if (confirmed)
+        {
+            await ScriptStorageAsync().ConfigureAwait(false);
+        }
         using var change = confirmed ? DataGeneration.BeginChange() : null;
         var scriptPath = Path.Combine(_locator.ScriptsDirectory ?? throw new InvalidOperationException(AppLog.MissingFiles), script);
         var start = RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(scriptPath, arguments);

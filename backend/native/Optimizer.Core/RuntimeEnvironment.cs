@@ -260,6 +260,8 @@ public static class RuntimeEnvironment
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
             if (entry.Key is string name && entry.Value is string value && name.StartsWith("ROO_INDUSTRIES_TEST_", StringComparison.OrdinalIgnoreCase))
                 child[name] = value;
+        if (child.TryGetValue("ROO_INDUSTRIES_TEST_LANGUAGE_FILE", out var languageFile) && File.Exists(languageFile))
+            child["ROO_INDUSTRIES_TEST_LANGUAGE_MODE"] = File.ReadAllText(languageFile).Trim();
 #endif
         return child;
     }
