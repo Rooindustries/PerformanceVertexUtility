@@ -12,6 +12,7 @@ $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-close-while-loading-
 $appRoot=Join-Path $work 'root'
 $appOut=Join-Path $work 'app\'
 $markerKey='Software\RooIndustriesCloseWhileLoadingFixture-'+[guid]::NewGuid().ToString('N')
+$fixture=Join-Path $work 'windows.json'
 $data=Join-Path $work 'data'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
@@ -69,7 +70,7 @@ function Stop-App{
     if($problem){throw $problem}
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
-$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
+$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -85,36 +86,37 @@ try {
     $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
     $appProject=Join-Path $root 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj'
     $hooks=@('-p:RooIndustriesTestHooks=true','-p:GovernorTestHooks=true','-p:UseSharedCompilation=false','--disable-build-servers','-v','q')
-    & $DotNetPath publish $hostProject -c Debug --self-contained false -o (Join-Path $appRoot 'backend\bin\optimizer') @hooks
+    & $DotNetPath publish $hostProject -c Release --self-contained false -o (Join-Path $appRoot 'backend\bin\optimizer') @hooks
     if($LASTEXITCODE -ne 0){throw 'The helper test build failed'}
-    & $DotNetPath build $appProject -c Debug -p:Platform=x64 -p:WindowsAppSDKSelfContained=true "-p:OutDir=$appOut" @hooks
+    & $DotNetPath build $appProject -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true "-p:OutDir=$appOut" @hooks
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
+    $request=@{schemaVersion=1;repoRoot=$appRoot;fixturePath=$fixture;confirm=$true}|ConvertTo-Json
+    $output=$request|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') 'tweak-fixture-create' '-'
+    if($LASTEXITCODE -ne 0){throw ('The tweak fixture could not be made: '+($output -join ' '))}
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
+    $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
-    $offsets=@(100,300,500,700)
+    $delays=@(0,100,250,500)
     $counted=0
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
-        $offset=$offsets[$attempt%$offsets.Count]
+        $delay=$delays[$attempt%$delays.Count]
         $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
         $receipt=New-OwnedProcess $app
         Wait-Settled
         $read=Start-Read
-        $watch=[Diagnostics.Stopwatch]::StartNew()
-        Wait-Until {-not (Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))} 'the measured Windows tweaks read to end' 300|Out-Null
-        $length=[int]$watch.ElapsedMilliseconds
-        Wait-Settled
-        $read=Start-Read
-        Start-Sleep -Milliseconds ([Math]::Max(0,$length-$offset))
+        Start-Sleep -Milliseconds $delay
         $reading=[bool](Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))
+        $watch=[Diagnostics.Stopwatch]::StartNew()
         try{
             Stop-OwnedValidationApp $app $receipt
             $closed=''
         }catch{$closed=': '+$_.Exception.Message}
+        $ended=$watch.ElapsedMilliseconds
         Stop-Helpers
         if($reading){$counted++}
         $when=if($reading){'while the Windows tweaks read ran'}else{'after the Windows tweaks read had ended'}
-        Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends) and the app ends with exit code 0'+$closed)
+        Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' ('+$delay+' ms after Refresh started it, the app ended '+$ended+' ms later) and the app ends with exit code 0'+$closed)
     }
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
 } finally {
