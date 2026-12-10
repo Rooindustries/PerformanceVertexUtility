@@ -198,12 +198,32 @@ internal static class NativeFiles
     public static bool DeleteHandle(SafeFileHandle handle)
     {
         var flags = 0x11u;
-        if (SetFileInformationByHandle(handle, 21, ref flags, 4)) return true;
-        if (!DispositionRefused()) return false;
-        var info = new BasicInformation { Attributes = (uint)FileAttributes.Normal };
-        SetFileInformationByHandle(handle, 0, ref info, (uint)Marshal.SizeOf<BasicInformation>());
+        return SetFileInformationByHandle(handle, 21, ref flags, 4) || DispositionRefused() && ClassicDelete(handle);
+    }
+
+    public static bool ClassicDelete(SafeFileHandle handle)
+    {
+        var size = (uint)Marshal.SizeOf<BasicInformation>();
+        if (!GetFileInformationByHandleEx(handle, 0, out BasicInformation original, size)) return false;
+        var readOnly = (original.Attributes & 1) != 0;
+        var cleared = new BasicInformation { Attributes = original.Attributes == 1 ? (uint)FileAttributes.Normal : original.Attributes & ~1u };
+        if (readOnly && !SetFileInformationByHandle(handle, 0, ref cleared, size)) return false;
         var disposition = 1u;
-        return SetFileInformationByHandle(handle, 4, ref disposition, 4);
+        var deleted = SetFileInformationByHandle(handle, 4, ref disposition, 4);
+        var error = Marshal.GetLastWin32Error();
+        if (readOnly && !(deleted && DeletePendingOn(handle)))
+        {
+            var back = new BasicInformation { Attributes = original.Attributes };
+            SetFileInformationByHandle(handle, 0, ref back, size);
+            Marshal.SetLastPInvokeError(error);
+        }
+        return deleted;
+    }
+
+    private static bool DeletePendingOn(SafeFileHandle handle)
+    {
+        var standard = new byte[24];
+        return GetFileInformationByHandleEx(handle, 1, standard, 24) && standard[20] != 0;
     }
 
     public static bool DispositionRefused() => Marshal.GetLastWin32Error() is 1 or 50 or 87;
@@ -433,6 +453,8 @@ internal static class NativeFiles
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, IntPtr buffer, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, byte[] buffer, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInformation value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]

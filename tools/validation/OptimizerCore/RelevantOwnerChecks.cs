@@ -43,6 +43,8 @@ static class RelevantOwnerChecks
     public static void Run(Action<bool, string> check)
     {
         GoldenInventoryHash(check);
+        ReadOnlyFile(check, mapped: false);
+        ReadOnlyFile(check, mapped: true);
         ManyApps(check, 51);
         ManyApps(check, 120);
         ManyApps(check, 3, lockFirst: true);
@@ -806,6 +808,58 @@ static class RelevantOwnerChecks
         var hash = new CleanupContext(@"C:\Fixture\queue.json", authority, notes, [paint, described, notes], true).InventoryHash;
         check(hash == "529B7C1995D75E9A9B8E95D0A371B9E83FC5AD8AC0D82167F833BB38B6532C02",
             "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
+    }
+
+    static void ReadOnlyFile(Action<bool, string> check, bool mapped)
+    {
+        var root = TestFixtures.InheritingRoot("read-only-cleanup");
+        if (mapped && PosixDelete(root)) { Directory.Delete(root); return; }
+        var file = Path.Combine(root, "app", "settings.txt");
+        var attributes = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive;
+        var authority = new CleanupAuthority
+        {
+            AppId = "fixture:read-only-cleanup", ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
+            ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+        };
+        var engine = new FileCleanupEngine(() => authority);
+        System.IO.MemoryMappedFiles.MemoryMappedFile? map = null;
+        System.IO.MemoryMappedFiles.MemoryMappedViewAccessor? view = null;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "read-only fixture");
+            File.SetAttributes(file, attributes);
+            var review = Path.Combine(root, "review.json");
+            var journal = Path.Combine(root, "journal.json");
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
+            if (mapped)
+            {
+                map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete), null, 0,
+                    System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read, HandleInheritability.None, false);
+                view = map.CreateViewAccessor(0, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read);
+            }
+            var first = engine.Apply(review, OperationFiles.HashFile(review), journal);
+            var kept = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
+            view?.Dispose();
+            map?.Dispose();
+            var applied = mapped ? engine.Apply(review, OperationFiles.HashFile(review), journal) : first;
+            var gone = !File.Exists(file);
+            var restored = engine.Restore(journal);
+            var back = File.Exists(file) && File.ReadAllText(file) == "read-only fixture" && File.GetAttributes(file) == attributes;
+            var stopped = first.Status == "needsReconciliation" && (first.Entries[0].Error ?? "").StartsWith(FileCleanupEngine.StoppedAt + file + ": ", StringComparison.Ordinal);
+            check((!mapped || stopped && kept == attributes) && applied.Status == "applied" && gone && restored.Status == "restored" && back,
+                (mapped ? "A reviewed read-only hidden file that another program has mapped, on a volume that only deletes the classic way, stops naming that file and keeps its attributes, finishes once that program lets go"
+                    : "A reviewed cleanup of a read-only hidden file finishes") +
+                ", and Undo puts it back read-only and hidden: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back +
+                ", reason " + first.Entries[0].Error);
+        }
+        finally
+        {
+            view?.Dispose();
+            map?.Dispose();
+            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(root, true);
+        }
     }
 
     static bool PosixDelete(string path) => GetVolumeInformationW(Path.GetPathRoot(Path.GetFullPath(path))!, null, 0, out _, out _, out var flags, null, 0) && (flags & 0x400) != 0;

@@ -34,7 +34,7 @@ public sealed class FileLease : IDisposable
             {
                 var final = index == parts.Length - 1;
                 var access = ReadData | ReadAttributes | Synchronize;
-                if (final) access |= ReadControl | (writable ? Delete : 0);
+                if (final) access |= ReadControl | (writable ? Delete | WriteAttributes : 0);
                 if (final && restore) access |= (create ? 2u : 0u) | WriteAttributes | WriteDacl | WriteOwner;
                 if (final && policy) access = ReadAttributes | ReadControl | Synchronize | (writable ? WriteDacl : 0);
                 if (final && owner) access |= WriteOwner;
@@ -254,8 +254,7 @@ public sealed class FileLease : IDisposable
         flags = 1 | 0x10;
         var marked = immediate || SetDispositionInformation(handle, 21, ref flags, 4);
         if (!marked && !NativeFiles.DispositionRefused()) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
-        flags = 1;
-        if (!marked && !SetDispositionInformation(handle, 4, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfo)");
+        if (!marked && !NativeFiles.ClassicDelete(handle)) Fail("SetFileInformationByHandle(FileDispositionInfo)");
         if (!Standard(handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
         return immediate;
     }
@@ -276,7 +275,7 @@ public sealed class FileLease : IDisposable
 
     public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
     {
-        using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
+        using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | (keep is null ? Delete | WriteAttributes : 0), 3, 1, 0x00200020);
         if (expected is not null && Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be removed.");
         Remove(parent, name, entry, keep);
         return true;
@@ -284,7 +283,7 @@ public sealed class FileLease : IDisposable
 
     public static bool DeleteEmptyFolder(string path) => Walk(path, (parent, name) =>
     {
-        using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 3, 1, 0x00200021))
+        using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete | WriteAttributes, 3, 1, 0x00200021))
         {
             if ((Basic(entry).FileAttributes & 0x410) != 0x10) throw new InvalidDataException("The folder was replaced before it could be removed.");
             try { MarkDeleted(entry); }
@@ -363,7 +362,7 @@ public sealed class FileLease : IDisposable
 
     private static bool DeleteMatch(string path, TreeEntry expected) => Walk(path, (parent, name) =>
     {
-        using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 1, 1, 0x00200020))
+        using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete | WriteAttributes, 1, 1, 0x00200020))
         {
             var basic = Basic(entry);
             var folder = (basic.FileAttributes & 0x10) != 0;
@@ -477,7 +476,7 @@ public sealed class FileLease : IDisposable
 #if GOVERNOR_TEST_HOOKS
                     TestStorage.DeleteStep?.Invoke(CanonicalName(step.Folder!), child);
 #endif
-                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
+                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete | WriteAttributes), 3, 1, 0x00200020);
                     Enter(steps, step.Folder!, child, new RemoveStep(handle, child, path, kept ? step.Keep : null, true));
                     continue;
                 }
