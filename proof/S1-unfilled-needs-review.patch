@@ -1,0 +1,20 @@
+diff --git a/backend/native/Optimizer.Core/FileCleanupEngine.cs b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+index da404560b..3576715da 100644
+--- a/backend/native/Optimizer.Core/FileCleanupEngine.cs
++++ b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+@@ -309,13 +309,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
+         {
+             try
+             {
+-                try
+-                {
+-                    staging = FileLease.OpenForRestore(entry.RestoreStagingPath);
+-                    if (!entry.Original.SameRestorableData(staging.Capture())) { staging.MarkDelete(); staging.Dispose(); staging = null; }
+-                }
+-                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
+-                if (staging is null)
++                try { staging = FileLease.OpenForRestore(entry.RestoreStagingPath); }
++                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3)
+                 {
+                     staging = FileLease.Create(entry.RestoreStagingPath, false);
+                     created = true;

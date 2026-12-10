@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/NativeFiles.cs b/backend/native/Optimizer.Core/NativeFiles.cs
+index f18196d27..ede2c0142 100644
+--- a/backend/native/Optimizer.Core/NativeFiles.cs
++++ b/backend/native/Optimizer.Core/NativeFiles.cs
+@@ -198,7 +198,7 @@ internal static class NativeFiles
+     public static bool DeleteHandle(SafeFileHandle handle)
+     {
+         var flags = 0x11u;
+-        return SetFileInformationByHandle(handle, 21, ref flags, 4) || DispositionRefused() && ClassicDelete(handle) is null;
++        return SetFileInformationByHandle(handle, 21, ref flags, 4);
+     }
+ 
+     public static Exception? ClassicDelete(SafeFileHandle handle)

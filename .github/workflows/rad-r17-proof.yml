@@ -1,0 +1,79 @@
+name: rad-r17-proof
+on:
+  push:
+    branches: [servi/proof-rad-r17-2]
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arm: head-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: '', os: windows-2025, run: ntfs }
+          - { arm: head-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: '', os: windows-2022, run: refs }
+          - { arm: F39-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F39-classic-delete-fallback.patch, os: windows-2025, run: ntfs }
+          - { arm: F39-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F39-classic-delete-fallback.patch, os: windows-2022, run: refs }
+          - { arm: F40-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F40-no-read-only-clear.patch, os: windows-2025, run: ntfs }
+          - { arm: F40-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F40-no-read-only-clear.patch, os: windows-2022, run: refs }
+          - { arm: F41-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F41-no-attribute-put-back.patch, os: windows-2025, run: ntfs }
+          - { arm: F41-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F41-no-attribute-put-back.patch, os: windows-2022, run: refs }
+          - { arm: F42-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F42-delete-opens-write-attributes.patch, os: windows-2025, run: ntfs }
+          - { arm: F42-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F42-delete-opens-write-attributes.patch, os: windows-2022, run: refs }
+          - { arm: F44-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F44-read-only-only-no-change.patch, os: windows-2025, run: ntfs }
+          - { arm: F44-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F44-read-only-only-no-change.patch, os: windows-2022, run: refs }
+          - { arm: F45-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F45-no-delete-handle-fallback.patch, os: windows-2025, run: ntfs }
+          - { arm: F45-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F45-no-delete-handle-fallback.patch, os: windows-2022, run: refs }
+          - { arm: F46-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F46-restore-one-handle.patch, os: windows-2025, run: ntfs }
+          - { arm: F46-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F46-restore-one-handle.patch, os: windows-2022, run: refs }
+          - { arm: F47-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F47-folder-reopen-with-reopenfile.patch, os: windows-2025, run: ntfs }
+          - { arm: F47-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F47-folder-reopen-with-reopenfile.patch, os: windows-2022, run: refs }
+          - { arm: F48-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F48-restore-reopen-by-path.patch, os: windows-2025, run: ntfs }
+          - { arm: F48-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F48-restore-reopen-by-path.patch, os: windows-2022, run: refs }
+          - { arm: F49-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F49-no-reprotect-after-compare.patch, os: windows-2025, run: ntfs }
+          - { arm: F49-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F49-no-reprotect-after-compare.patch, os: windows-2022, run: refs }
+          - { arm: F50-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F50-delete-follows-junction.patch, os: windows-2025, run: ntfs }
+          - { arm: F50-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F50-delete-follows-junction.patch, os: windows-2022, run: refs }
+          - { arm: F51-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F51-leftover-not-named.patch, os: windows-2025, run: ntfs }
+          - { arm: F51-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: F51-leftover-not-named.patch, os: windows-2022, run: refs }
+          - { arm: S1-ntfs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: S1-unfilled-needs-review.patch, os: windows-2025, run: ntfs }
+          - { arm: S1-refs, ref: a86fe6f6d40b6b8c6b281a9358f370d8aa30edd7, patch: S1-unfilled-needs-review.patch, os: windows-2022, run: refs }
+    name: ${{ matrix.arm }}
+    runs-on: ${{ matrix.os }}
+    env:
+      ROO_INDUSTRIES_SCENARIO_CONTINUE: '1'
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - shell: pwsh
+        run: |
+          Copy-Item proof $env:RUNNER_TEMP\proof -Recurse
+          git checkout -f ${{ matrix.ref }}
+          if ('${{ matrix.patch }}') { git apply --whitespace=nowarn "$env:RUNNER_TEMP\proof\${{ matrix.patch }}"; if ($LASTEXITCODE) { throw 'patch failed' } }
+          git log -1 --format='ARM ${{ matrix.arm }} at %H'
+          git status --short
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - shell: pwsh
+        run: python -m pip install -q -r tools/validation/requirements.txt
+      - shell: pwsh
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - id: rows
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          switch ('${{ matrix.run }}') {
+            'main' { dotnet run --project tools\validation\OptimizerCore\OptimizerCore.csproj --configuration Release -p:GovernorTestHooks=true -- --inherited }
+            'ntfs' { .\backend\scripts\Test-OptimizerCore.ps1 -Area cleanup }
+            'refs' { .\tools\scripts\Test-Baseline.ps1 -TestName Test-CleanupRefusingVolume.ps1 }
+          }
+          if ($LASTEXITCODE) { throw ('exit ' + $LASTEXITCODE) }
+      - if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path artifacts/validation) { Get-ChildItem artifacts/validation -Recurse -File -Include *.log | ForEach-Object { Write-Output ('== ' + $_.FullName); Select-String -Path $_.FullName -Pattern '^(FAIL|PASS)|Exception' | ForEach-Object { $_.Line } } }
+          Write-Output ('ROWS ${{ matrix.arm }} ' + '${{ steps.rows.outcome }}')

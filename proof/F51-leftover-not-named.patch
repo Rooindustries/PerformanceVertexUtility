@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/FileCleanupEngine.cs b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+index 33fb7a00d..c22d46890 100644
+--- a/backend/native/Optimizer.Core/FileCleanupEngine.cs
++++ b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+@@ -369,7 +369,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
+                 Verifying?.Invoke(path);
+ #endif
+             }
+-            finally { restored.DeleteTree(); }
++            finally { try { restored.MarkDelete(); } catch (Exception) { } }
+         }
+     }
+ 
