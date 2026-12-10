@@ -84,8 +84,7 @@ public sealed partial class OptimizerService
         => (await TweakReadAsync("status", fresh ? TimeSpan.Zero : TweakStateAge, background, () => ReadStatusAsync(streamed), inspection => !TweakEngine.HasTransientErrors(inspection)))!;
     public async Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections)
     {
-        var directory = await NewOperationDirectoryAsync("windows-settings");
-        var path = System.IO.Path.Combine(directory, "preview.json");
+        var path = Path.Combine(await EnsureStorageAsync(), "windows-settings-" + Guid.NewGuid().ToString("N"), "preview.json");
         var plan = await RunCoreAsync<TweakPlan>("tweak-preview", new() { ["profileId"] = profileId, ["selections"] = selections, ["outputPath"] = path }, timeout: TweakPreviewTimeout);
         if (plan.ProfileId != profileId) throw new InvalidDataException("The review did not match your choices. Review them again.");
         return new(plan, path, Hash(path));

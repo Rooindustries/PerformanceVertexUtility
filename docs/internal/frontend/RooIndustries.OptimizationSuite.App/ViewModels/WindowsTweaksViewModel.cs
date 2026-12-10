@@ -751,9 +751,14 @@ public partial class WindowsTweaksViewModel : ObservableObject
             TweakApplyResult? result = null;
             using (RunningChanges.Begin())
             {
-                if (recovering) await App.Operations.RecoverWindowsTweaksAsync(_recovery!.PendingHash!);
+                if (recovering)
+                {
+                    if (_recovery!.Pending!.Plan.Controls?.Scripted == true) await LanguageCheck.RequireFullLanguageAsync();
+                    await App.Operations.RecoverWindowsTweaksAsync(_recovery.PendingHash!);
+                }
                 else
                 {
+                    if (_review?.Plan.Controls?.Scripted == true) await LanguageCheck.RequireFullLanguageAsync();
                     if (!restoring && _reviewedChoices is not null)
                     {
                         _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);
