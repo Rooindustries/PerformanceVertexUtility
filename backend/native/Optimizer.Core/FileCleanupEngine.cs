@@ -13,6 +13,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     public const string StillHeld = "Another program still has it open, so it can't be put back yet. Close that program, then Restore this cleanup again.";
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? BackingUp { get; set; }
+    internal static Action<string>? Verifying { get; set; }
 #endif
     public FileCleanupPreview Preview(string appId, string providerIdentityHash, string[] roots, bool ownershipReviewed)
     {
@@ -308,8 +309,13 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         {
             try
             {
-                try { staging = FileLease.Open(entry.RestoreStagingPath, writable: true); }
-                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3)
+                try
+                {
+                    staging = FileLease.OpenForRestore(entry.RestoreStagingPath);
+                    if (!entry.Original.SameRestorableData(staging.Capture())) { staging.MarkDelete(); staging.Dispose(); staging = null; }
+                }
+                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
+                if (staging is null)
                 {
                     staging = FileLease.Create(entry.RestoreStagingPath, false);
                     created = true;
@@ -347,6 +353,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         try
         {
             restored.RestoreData(entry.BackupPath, entry.Original);
+#if GOVERNOR_TEST_HOOKS
+            Verifying?.Invoke(path);
+#endif
             var readback = restored.Capture();
             var differences = entry.Original.Differences(readback);
             if (differences.Length != 0) throw new InvalidDataException("Backup verification differs in " + string.Join(", ", differences) + ".");

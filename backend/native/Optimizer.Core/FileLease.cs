@@ -41,7 +41,7 @@ public sealed class FileLease : IDisposable
                 if (final && content) access = ReadData | ReadAttributes | ReadControl | Synchronize | (writable ? 2u | WriteAttributes : 0u);
                 if (final && attributes) access = ReadAttributes | WriteAttributes | Synchronize;
                 var handle = OpenRelative(parent, parts[index], access, shareDelete ? 7u : final ? 1u : 3u, final && create ? 2u : 1u,
-                    0x00200020 | (policy ? 0x4000u : 0u) | (final && create ? directory ? 1u : 0x40u : 0u));
+                    0x00200020 | (policy || restore && !create ? 0x4000u : 0u) | (final && create ? directory ? 1u : 0x40u : 0u));
                 try { RequireOrdinary(handle); } catch { handle.Dispose(); throw; }
                 if (final) { _handle = handle; return; }
                 if ((Basic(handle).FileAttributes & 0x10) == 0) { handle.Dispose(); throw new InvalidDataException("A file replaced a path ancestor."); }
@@ -55,7 +55,11 @@ public sealed class FileLease : IDisposable
 
     public static FileLease Open(string path, bool writable = false) => new(path, writable, false, false, false);
     public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
-    public static FileLease OpenForRestore(string path) => new(path, true, false, false, true);
+    public static FileLease OpenForRestore(string path)
+    {
+        using var privileges = PrivilegeScope.FilePolicy();
+        return new(path, true, false, false, true);
+    }
     public static FileLease OpenAttributes(string path) => new(path, false, false, false, false, shareDelete: true, policy: true, attributes: true);
     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
     public void SetOwner(byte[] sid)
@@ -596,7 +600,11 @@ public sealed class FileLease : IDisposable
     internal static SafeFileHandle OpenDirectoryChild(SafeFileHandle parent, string name)
         => OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize, 7, 1, 0x00600020);
 
-    internal static SafeFileHandle Reopen(SafeFileHandle handle, uint access) => OpenAt(handle, "", access, 7, 1, 0x00200020);
+    internal static SafeFileHandle Reopen(SafeFileHandle handle, uint access)
+    {
+        using var privileges = PrivilegeScope.FilePolicy();
+        return OpenAt(handle, "", access, 7, 1, 0x00204020);
+    }
 
     private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options)
     {

@@ -64,7 +64,7 @@ if (args is ["--discovery"]) { DiscoveryChecks.Run(Check); return; }
 if (args is ["--path-spelling-probe", .. var spellingPaths]) { PathSpellingChecks.ProtectedProbe(spellingPaths); return; }
 if (args is ["--path-spelling"]) { PathSpellingChecks.Run(Check); return; }
 if (args is ["--published-paths", .. var publishedScenarios]) { PublishedPathChecks.Run(Check, publishedScenarios); return; }
-if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerChecks.Run(Check); ExclusionChecks.Run(Check); return; }
+if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerChecks.Run(Check); InheritedPermissionChecks.Run(Check); ExclusionChecks.Run(Check); return; }
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
 if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); return; }
@@ -271,6 +271,7 @@ TemporaryRecordChecks.Run(Check);
 DiscoveryChecks.Run(Check);
 ApplicationCleanupChecks.Run(Check);
 RelevantOwnerChecks.Run(Check);
+InheritedPermissionChecks.Run(Check);
 ExclusionChecks.Run(Check);
 CleanupBatchChecks.Run(Check);
 CleanupBatchStateChecks.Run(Check);

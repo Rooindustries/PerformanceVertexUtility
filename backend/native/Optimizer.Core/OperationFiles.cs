@@ -221,8 +221,12 @@ public static class OperationFiles
                 if (!published && !RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
             });
             if (published) return;
-            if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) { published = true; return; }
-            if (!replace) Fail();
+            WhileDenied(target, () =>
+            {
+                published = Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0);
+                if (!published && !replace) Fail();
+            });
+            if (published) return;
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
@@ -237,8 +241,11 @@ public static class OperationFiles
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
-                Owned();
-                File.Move(name, target);
+                WhileDenied(target, () =>
+                {
+                    Owned();
+                    File.Move(name, target);
+                });
             }
             published = true;
         }

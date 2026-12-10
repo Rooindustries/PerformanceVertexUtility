@@ -906,6 +906,7 @@ static class RelevantOwnerChecks
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, "read and execute only");
                 new FileInfo(path).SetAccessControl(security);
+                File.SetAttributes(path, FileAttributes.ReadOnly);
             }
             var acl = Acl(reviewed);
             var review = Path.Combine(root, "review.json");
@@ -914,16 +915,16 @@ static class RelevantOwnerChecks
             var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var gone = !File.Exists(reviewed);
             var restored = engine.Restore(journal);
-            var back = File.Exists(reviewed) && File.ReadAllText(reviewed) == "read and execute only" && Acl(reviewed) == acl;
+            var back = File.Exists(reviewed) && File.ReadAllText(reviewed) == "read and execute only" && Acl(reviewed) == acl && File.GetAttributes(reviewed) == FileAttributes.ReadOnly;
             check(applied.Status == "applied" && gone && restored.Status == "restored" && back,
-                "A reviewed cleanup of a file whose own permissions grant only read and execute, in a folder it may delete from, finishes, and Undo puts it back with those permissions: applied " +
+                "A reviewed cleanup of a read-only file whose own permissions grant only read and execute, in a folder it may delete from, finishes, and Undo puts it back read-only with those permissions: applied " +
                 applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", reason " + string.Join("; ", applied.Entries.Select(entry => entry.Error).Where(error => error is not null)));
             string? treeError = null;
             try { FileLease.DeleteTree(tree); } catch (Exception error) { treeError = error.Message; }
-            check(treeError is null && !File.Exists(tree), "A tree delete removes a file whose own permissions grant only read and execute: " + (treeError ?? (File.Exists(tree) ? "kept" : "gone")));
+            check(treeError is null && !File.Exists(tree), "A tree delete removes a read-only file whose own permissions grant only read and execute: " + (treeError ?? (File.Exists(tree) ? "kept" : "gone")));
             var folder = Path.GetDirectoryName(matched)!;
             var left = FileLease.DeleteMatching(folder, FileLease.Entries(folder));
-            check(left.Count == 0 && !Directory.Exists(folder), "A matching delete removes a file whose own permissions grant only read and execute: left " + string.Join(", ", left));
+            check(left.Count == 0 && !Directory.Exists(folder), "A matching delete removes a read-only file whose own permissions grant only read and execute: left " + string.Join(", ", left));
         }
         finally
         {
@@ -932,6 +933,7 @@ static class RelevantOwnerChecks
                 var open = new System.Security.AccessControl.FileSecurity();
                 open.SetAccessRuleProtection(false, false);
                 new FileInfo(path).SetAccessControl(open);
+                File.SetAttributes(path, FileAttributes.Normal);
             }
             Directory.Delete(root, true);
         }
@@ -967,18 +969,20 @@ static class RelevantOwnerChecks
             new FileInfo(file).SetAccessControl(own);
             File.SetAttributes(file, attributes);
             var acl = Acl(file);
+            var folderAcl = new DirectoryInfo(app).GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
             var review = Path.Combine(root, "review.json");
             var journal = Path.Combine(root, "journal.json");
-            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
             var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
-            var gone = !File.Exists(file);
+            var gone = !Directory.Exists(app);
             var restored = engine.Restore(journal);
             var found = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
-            var back = found == attributes && File.ReadAllText(file) == "modify only" && Acl(file) == acl;
+            var back = found == attributes && File.ReadAllText(file) == "modify only" && Acl(file) == acl &&
+                new DirectoryInfo(app).GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access) == folderAcl;
             var left = Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
                 .Where(path => Path.GetFileName(path).StartsWith(".roo-industries-restore-", StringComparison.Ordinal) || path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileName).ToArray();
             check(applied.Status == "applied" && gone && restored.Status == "restored" && back && left.Length == 0,
-                "A reviewed cleanup of a read-only hidden file with its own permissions in a folder whose inherited permissions give administrators only Modify finishes, and Undo puts it back with its attributes and permissions, leaving no restore file or operation lock behind: applied " +
+                "A reviewed cleanup of a folder whose own permissions give administrators only Modify, holding a read-only hidden file with its own permissions, removes both, and Undo puts the folder and the file back with their attributes and permissions, leaving no restore file or operation lock behind: applied " +
                 applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", attributes after undo " + found + ", left " + string.Join(", ", left) +
                 ", reason " + string.Join("; ", applied.Entries.Select(entry => entry.Error).Where(error => error is not null)) + ", undo reason " + string.Join(" | ", restored.Entries.Select(entry => entry.Error).OfType<string>()));
         }

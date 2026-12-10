@@ -294,6 +294,12 @@ static class DataRootChild
             case "junction-new":
                 try { Directory.CreateDirectory(args[1]); Console.WriteLine(Native.Junction(args[1], args[2])); } catch (Exception error) { Console.WriteLine("DENIED " + error.GetType().Name); }
                 return;
+            case "open-write":
+                var files = Directory.GetFiles(args[1], "*", SearchOption.AllDirectories);
+                foreach (var file in files)
+                    try { using (File.Open(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) Console.WriteLine("OPENED " + Path.GetFileName(file)); } catch (Exception) { }
+                Console.WriteLine("CHECKED " + files.Length);
+                return;
             case "mkdir":
                 try { Directory.CreateDirectory(args[1]); Console.WriteLine("CREATED"); } catch (Exception error) { Console.WriteLine("DENIED " + error.GetType().Name); }
                 return;
