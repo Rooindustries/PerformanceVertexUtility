@@ -37,8 +37,9 @@ public sealed class TweakChoiceStore(string path)
         kept = new(bytes, folder, next.Revision);
         return next;
     }
-    public bool PutBack(TweakChoiceKept kept)
+    public bool PutBack(TweakChoiceKept kept, out Exception? folderLeft)
     {
+        folderLeft = null;
         var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
         using (OperationFiles.Lock(path))
         {
@@ -46,7 +47,10 @@ public sealed class TweakChoiceStore(string path)
             if (kept.Bytes is null) File.Delete(path);
             else OperationFiles.WriteBytes(path, kept.Bytes);
         }
-        if (!kept.Folder && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+        if (!kept.Folder)
+            try { if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { folderLeft = error; }
         return true;
     }
     private TweakChoiceFile Write(TweakChoiceFile file, IEnumerable<TweakSavedChoices> profiles)

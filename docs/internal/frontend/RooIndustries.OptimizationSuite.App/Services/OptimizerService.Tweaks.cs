@@ -22,7 +22,13 @@ public sealed partial class OptimizerService
     public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
         => Task.Run(() => { using var change = DataGeneration.BeginChange(); var saved = _windowsChoices.Save(catalog, profileId, selections, revision, out var kept); return (saved, kept); });
     public Task<bool> PutBackWindowsChoicesAsync(TweakChoiceKept kept)
-        => Task.Run(() => { using var change = DataGeneration.BeginChange(); return _windowsChoices.PutBack(kept); });
+        => Task.Run(() =>
+        {
+            using var change = DataGeneration.BeginChange();
+            var putBack = _windowsChoices.PutBack(kept, out var folderLeft);
+            if (folderLeft is not null) AppLog.Write("windows-settings", "The saved choices were put back, but their empty settings folder could not be removed: " + folderLeft.Message);
+            return putBack;
+        });
     private readonly SharedReads _tweakReads = new();
     private static readonly TimeSpan TweakStateAge = TimeSpan.FromSeconds(60);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, BackgroundPriority> _backgroundTweakReads = new(StringComparer.Ordinal);

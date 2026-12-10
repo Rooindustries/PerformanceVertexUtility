@@ -221,17 +221,28 @@ try
             order.AfterSave = () => { window.Save(order.Catalog, owner, change, window.Read().Revision); left = Bytes(); };
             await ordered.ApplyCommand.ExecuteAsync(null);
             var mine = order.Choices.Read().Profiles.SingleOrDefault(saved => saved.Id == profile)?.Selections.Single().OptionId;
-            Check(Bytes() == left && order.Windows.ReadState() is null && ordered.Status == "Choices saved; Windows changes were not confirmed"
-                    && ordered.Detail == AppLog.FullLanguageRequired + "\nThe choices this Apply saved were kept, not put back, because the saved choices changed in the meantime."
+            Check(Bytes() == left && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed"
+                    && ordered.Detail == AppLog.FullLanguageRequired + "\nThe choices this Apply saved were not put back, because another window changed the saved choices in the meantime."
                     && ordered.Rows[0].Selected.Id == (mine ?? ordered.Rows[0].Choices[0].Id),
                 "When another window saves " + other + " between a Windows apply's save and the helper's language refusal" + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,")
-                + " the refusal is shown, the saved choices file stays exactly as the other window left it, the page says the apply's choices were kept, not put back, and shows the file's choices");
+                + " the refusal is shown, the saved choices file stays exactly as the other window left it, the page says the apply's choices were not put back, and shows the file's choices");
             order.RefuseAt = null; order.AfterSave = null;
             var next = ordered.Rows[0].Choices.First(choice => choice.Id is "on" or "off" && choice != ordered.Rows[0].Selected);
             ordered.Rows[0].Selected = next; await ordered.ReviewCommand.ExecuteAsync(null); ordered.Approved = true; await ordered.ApplyCommand.ExecuteAsync(null);
             Check(ordered.Status == "Windows settings saved" && order.Choices.Read().Profiles.Single(saved => saved.Id == profile).Selections.Single() == new TweakSelection("setting", next.Id),
-                "After another window saved " + other + (earlier ? " over earlier saved choices" : "") + " and the apply's choices were kept, the page saves its next choices on the file's current revision");
+                "After another window saved " + other + (earlier ? " over earlier saved choices" : "") + " and the apply's choices were not put back, the page saves its next choices on the file's current revision");
         }
+    var leftFolder = Path.Combine(root, "language-folder-left");
+    var folderKept = new Fixture(leftFolder) { Missing = false, RefuseAt = "helper" };
+    var folderModel = await Load(folderKept);
+    folderModel.Rows[0].ToggleOn = true; await folderModel.ReviewCommand.ExecuteAsync(null); folderModel.Approved = true;
+    var home = Environment.CurrentDirectory;
+    folderKept.AfterSave = () => Environment.CurrentDirectory = Path.Combine(leftFolder, "settings");
+    try { await folderModel.ApplyCommand.ExecuteAsync(null); }
+    finally { Environment.CurrentDirectory = home; }
+    Check(folderKept.FolderLeft is IOException && !File.Exists(Path.Combine(leftFolder, "settings", "choices.json")) && folderKept.Windows.ReadState() is null
+            && folderModel.Status == "Settings were not confirmed" && folderModel.Detail == AppLog.FullLanguageRequired,
+        "When the choices are put back after the helper's language refusal but their empty folder is in use and cannot be removed, the page shows only the refusal and does not say the choices could not be put back");
     var stuckFolder = Path.Combine(root, "language-put-back-failed");
     var stuck = new Fixture(stuckFolder) { Missing = false, RefuseAt = "helper", FailPutBack = true };
     var stuckModel = await Load(stuck);

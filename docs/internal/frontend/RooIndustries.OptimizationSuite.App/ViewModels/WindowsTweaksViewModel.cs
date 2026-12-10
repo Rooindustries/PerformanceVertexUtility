@@ -771,9 +771,10 @@ public partial class WindowsTweaksViewModel : ObservableObject
                         catch (Exception error) when (choicesSaved && AppLog.Refusal(error.Message) is not null)
                         {
                             choicesSaved = false;
-                            try { choicesSaved = !await App.Operations.PutBackWindowsChoicesAsync(kept!); }
-                            catch (Exception putBack) { throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved could not be put back: " + putBack.Message, error); }
-                            if (choicesSaved) throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved were kept, not put back, because the saved choices changed in the meantime.", error);
+                            bool putBack;
+                            try { putBack = await App.Operations.PutBackWindowsChoicesAsync(kept!); }
+                            catch (Exception failure) { throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved could not be put back: " + failure.Message, error); }
+                            if (!putBack) throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved were not put back, because another window changed the saved choices in the meantime.", error);
                             throw;
                         }
                         windowsApplied = true;
