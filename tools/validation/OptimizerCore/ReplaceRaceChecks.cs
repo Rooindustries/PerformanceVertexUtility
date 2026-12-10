@@ -15,45 +15,43 @@ static class ReplaceRaceChecks
         FolderMove(check);
     }
 
-    private static void FolderMove(Action<bool, string> check)
+    internal static void InFolder(string parent, string name, Action<string> row)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-denied-move-" + Guid.NewGuid().ToString("N"));
+        var root = Directory.CreateDirectory(Path.Combine(parent, name + "-" + Guid.NewGuid().ToString("N"))).FullName;
+        try { row(root); }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static void FolderMove(Action<bool, string> check) => InFolder(Path.GetTempPath(), "roo-industries-denied-move", root =>
+    {
         var (staging, folder) = (Path.Combine(root, "staging"), Path.Combine(root, "tool"));
         string Move(Action move)
         {
             try { move(); return "moved"; }
             catch (Exception error) { return error.GetType().Name + " 0x" + error.HResult.ToString("X8") + ": " + error.Message; }
         }
-        try
-        {
-            Directory.CreateDirectory(staging);
-            using var open = new FileStream(Path.Combine(staging, ".complete"), FileMode.Create, FileAccess.Write, FileShare.Read);
-            var denied = Move(() => Directory.Move(staging, folder));
-            var closed = Task.Delay(300).ContinueWith(_ => open.Dispose());
-            var outcome = Move(() => OperationFiles.WhileDenied(folder, () => Directory.Move(staging, folder)));
-            closed.Wait();
-            check(denied.Contains(" 0x80070005") && outcome == "moved" && File.Exists(Path.Combine(folder, ".complete")),
-                "A folder publish that Windows denies while a file inside it is open waits and lands once the file closes: " + denied + ", then " + outcome);
-        }
-        finally { Directory.Delete(root, true); }
-    }
+        Directory.CreateDirectory(staging);
+        using var open = new FileStream(Path.Combine(staging, ".complete"), FileMode.Create, FileAccess.Write, FileShare.Read);
+        var denied = Move(() => Directory.Move(staging, folder));
+        var closed = Task.Delay(300).ContinueWith(_ => open.Dispose());
+        var outcome = Move(() => OperationFiles.WhileDenied(folder, () => Directory.Move(staging, folder)));
+        closed.Wait();
+        check(denied.Contains(" 0x80070005") && outcome == "moved" && File.Exists(Path.Combine(folder, ".complete")),
+            "A folder publish that Windows denies while a file inside it is open waits and lands once the file closes: " + denied + ", then " + outcome);
+    });
 
     private static void Mapped(Action<bool, string> check)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-mapped-replace-" + Guid.NewGuid().ToString("N"));
-        var path = Path.Combine(root, "state.json");
         var image = File.ReadAllBytes(Environment.ProcessPath!);
-        string Replace()
+        string Replace(string path)
         {
             try { OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 2 }); return "written"; }
             catch (Exception error) { return error.GetType().Name + " 0x" + error.HResult.ToString("X8") + ": " + error.Message; }
         }
-        bool Kept(byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous) && !Directory.GetFiles(root, "*.tmp").Any();
+        bool Kept(string path, byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous) && !Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
         const string Denied = "UnauthorizedAccessException 0x80070005";
-        var hidden = false;
-        void Hide(bool on)
+        void Hide(string root, string path, bool on)
         {
-            hidden = on;
             var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
             var list = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
             var read = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.ReadAttributes, System.Security.AccessControl.AccessControlType.Deny);
@@ -64,46 +62,60 @@ static class ReplaceRaceChecks
             file.SetAccessControl(fileAcl);
             folder.SetAccessControl(folderAcl);
         }
-        try
+        var clock = new Stopwatch();
+        void Row(Action<string> row) => InFolder(Path.GetTempPath(), "roo-industries-mapped-replace", root => row(Path.Combine(root, "state.json")));
+        Row(path =>
         {
-            Directory.CreateDirectory(root);
             string outcome;
-            using (Image(path, 300)) outcome = Replace();
+            using (Image(path, 300)) outcome = Replace(path);
             check(outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
                 "A replace waits while another process maps the file it replaces as an image and lands once the image is unmapped: " + outcome);
-            var clock = new Stopwatch();
-            using (Image(path, 8000)) { clock.Start(); outcome = Replace(); clock.Stop(); }
-            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(image),
+        });
+        Row(path =>
+        {
+            string outcome;
+            using (Image(path, 8000)) { clock.Restart(); outcome = Replace(path); clock.Stop(); }
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, image),
                 "A replace that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
+        });
+        Row(path =>
+        {
+            string outcome;
             using (Image(path, 8000))
             {
-                Hide(true);
-                clock.Restart();
-                outcome = Replace();
-                clock.Stop();
-                Hide(false);
+                Hide(Path.GetDirectoryName(path)!, path, true);
+                try
+                {
+                    clock.Restart();
+                    outcome = Replace(path);
+                    clock.Stop();
+                }
+                finally { Hide(Path.GetDirectoryName(path)!, path, false); }
             }
-            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(image),
+            check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, image),
                 "A replace blocked past the wait by an image mapping while the file it replaces can't be seen fails with access denied after 5 seconds, keeps the previous file whole and removes its temporary file: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
-            OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 1 });
-            var json = File.ReadAllBytes(path);
-            File.SetAttributes(path, FileAttributes.ReadOnly);
-            clock.Restart();
-            outcome = Replace();
-            clock.Stop();
-            check(outcome.StartsWith(Denied) && clock.Elapsed < TimeSpan.FromMilliseconds(100) && Kept(json),
-                "A replace of a read-only file fails at once with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
-        }
-        finally
+        });
+        Row(path =>
         {
-            if (hidden) Hide(false);
-            if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
-            Directory.Delete(root, true);
-        }
+            try
+            {
+                OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 1 });
+                var json = File.ReadAllBytes(path);
+                File.SetAttributes(path, FileAttributes.ReadOnly);
+                clock.Restart();
+                var outcome = Replace(path);
+                clock.Stop();
+                check(outcome.StartsWith(Denied) && clock.Elapsed < TimeSpan.FromMilliseconds(100) && Kept(path, json),
+                    "A replace of a read-only file fails at once with access denied and keeps the previous file whole: " + outcome + " after " + clock.ElapsedMilliseconds + " ms");
+            }
+            finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
+        });
     }
 
     internal sealed class Holder(Process process) : IDisposable
     {
+        public void Release() => process.Kill();
+
         public void Dispose()
         {
             if (!process.WaitForExit(10000)) process.Kill();
@@ -162,39 +174,33 @@ static class ReplaceRaceChecks
     [DllImport("kernel32.dll", EntryPoint = "LoadLibraryExW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
     [DllImport("kernel32.dll")] private static extern bool FreeLibrary(IntPtr module);
 
-    private static void Race(Action<bool, string> check, string name, Action<string> read)
+    private static void Race(Action<bool, string> check, string name, Action<string> read) => InFolder(Path.GetTempPath(), "roo-industries-replace-race", root =>
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-replace-race-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "state.json");
-        try
+        OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 0 });
+        var stop = DateTime.UtcNow.AddSeconds(3);
+        var writes = 0; var writeFailures = 0; var reads = 0; var readFailures = 0; var failure = "";
+        var reader = Task.Run(() =>
         {
-            Directory.CreateDirectory(root);
-            OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 0 });
-            var stop = DateTime.UtcNow.AddSeconds(3);
-            var writes = 0; var writeFailures = 0; var reads = 0; var readFailures = 0; var failure = "";
-            var reader = Task.Run(() =>
+            while (DateTime.UtcNow < stop)
             {
-                while (DateTime.UtcNow < stop)
-                {
-                    try { read(path); reads++; }
-                    catch (IOException) { readFailures++; }
-                }
-            });
-            var writer = Task.Run(() =>
+                try { read(path); reads++; }
+                catch (IOException) { readFailures++; }
+            }
+        });
+        var writer = Task.Run(() =>
+        {
+            var value = 0;
+            while (DateTime.UtcNow < stop)
             {
-                var value = 0;
-                while (DateTime.UtcNow < stop)
-                {
-                    try { OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = ++value }); writes++; }
-                    catch (Exception error) { writeFailures++; failure = error.GetType().Name + ": " + error.Message; }
-                }
-            });
-            Task.WaitAll(reader, writer);
-            var counts = $"writes={writes} writeFailures={writeFailures} reads={reads} readFailures={readFailures}";
-            Console.WriteLine($"Replace race, {name}: {counts} {failure}");
-            check(writes > 100 && reads > 100 && writeFailures == 0 && readFailures == 0,
-                $"OperationFiles.{name} never fails or makes a concurrent atomic replace fail");
-        }
-        finally { Directory.Delete(root, true); }
-    }
+                try { OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = ++value }); writes++; }
+                catch (Exception error) { writeFailures++; failure = error.GetType().Name + ": " + error.Message; }
+            }
+        });
+        Task.WaitAll(reader, writer);
+        var counts = $"writes={writes} writeFailures={writeFailures} reads={reads} readFailures={readFailures}";
+        Console.WriteLine($"Replace race, {name}: {counts} {failure}");
+        check(writes > 100 && reads > 100 && writeFailures == 0 && readFailures == 0,
+            $"OperationFiles.{name} never fails or makes a concurrent atomic replace fail");
+    });
 }
