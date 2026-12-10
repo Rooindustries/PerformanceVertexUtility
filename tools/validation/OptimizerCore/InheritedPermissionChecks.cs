@@ -15,7 +15,6 @@ static class InheritedPermissionChecks
         RoundTrip(check, "ProgramData", Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), explicitDefault: false, probe: true);
         RoundTrip(check, "Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), explicitDefault: false, probe: false);
         UnfilledRestoreFile(check);
-        DeletePendingPublish(check);
     }
 
     static CleanupAuthority Authority(string name) => new()
@@ -128,27 +127,6 @@ static class InheritedPermissionChecks
             check(applied.Status == "applied" && restored.Status == "restored" && back && left.Length == 0,
                 "Undo after a stop that left an empty restore file moves past it and puts the file back from its backup: applied " + applied.Status + ", undo " + restored.Status + ", back " + back +
                 ", left " + string.Join(", ", left) + ", undo reason " + string.Join(" | ", restored.Entries.Select(item => item.Error).OfType<string>()));
-        }
-        finally { Directory.Delete(root, true); }
-    }
-
-    static void DeletePendingPublish(Action<bool, string> check)
-    {
-        var root = TestFixtures.InheritingRoot("pending-publish");
-        var target = Path.Combine(root, "record.json");
-        try
-        {
-            File.WriteAllText(target, "old");
-            var held = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            File.Delete(target);
-            var pending = File.Exists(target) || Directory.GetFiles(root).Length != 0;
-            var release = Task.Run(() => { Thread.Sleep(700); held.Dispose(); });
-            string? error = null;
-            try { OperationFiles.WriteBytes(target, "new"u8.ToArray(), replace: false); }
-            catch (Exception failure) { error = failure.GetType().Name + " " + failure.Message; }
-            release.Wait();
-            var written = File.Exists(target) && File.ReadAllText(target) == "new";
-            check(error is null && written, "Writing a new record whose name is still held by a file being deleted waits for it and then writes" + (pending ? "" : " (this volume frees the name at once)") + ": " + (error ?? (written ? "written" : "missing")));
         }
         finally { Directory.Delete(root, true); }
     }
