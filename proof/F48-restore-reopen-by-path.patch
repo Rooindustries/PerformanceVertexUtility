@@ -1,0 +1,38 @@
+diff --git a/backend/native/Optimizer.Core/FileCleanupEngine.cs b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+index 33fb7a00d..48c4d3502 100644
+--- a/backend/native/Optimizer.Core/FileCleanupEngine.cs
++++ b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+@@ -317,11 +317,16 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
+                 catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
+                 if (staging is null)
+                 {
+-                    staging = FileLease.Create(entry.RestoreStagingPath, false);
+-                    created = true;
+-                    staging.RestoreStreams(entry.BackupPath);
++                    FileIdentity written;
++                    using (var writer = FileLease.Create(entry.RestoreStagingPath, false))
++                    {
++                        try { writer.RestoreStreams(entry.BackupPath); written = writer.Identity(); }
++                        catch { writer.MarkDelete(); throw; }
++                    }
++                    staging = FileLease.OpenForRestore(entry.RestoreStagingPath);
++                    created = staging.Identity() == written;
+                 }
+-                using (PrivilegeScope.FilePolicy()) keeper = FileLease.OpenAttributes(entry.RestoreStagingPath);
++                keeper = FileLease.OpenAttributes(entry.RestoreStagingPath);
+                 if (created) staging.RestoreMetadata(entry.Original);
+                 var snapshot = staging.Capture();
+                 if (!entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("An unfinished restore file needs review before retrying.");
+diff --git a/backend/native/Optimizer.Core/FileLease.cs b/backend/native/Optimizer.Core/FileLease.cs
+index a0b216de3..018c54ae1 100644
+--- a/backend/native/Optimizer.Core/FileLease.cs
++++ b/backend/native/Optimizer.Core/FileLease.cs
+@@ -58,7 +58,7 @@ public sealed class FileLease : IDisposable
+     public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
+     public static FileLease CreateProtected(string path, bool directory) => new(path, true, true, directory, true, protect: true);
+     public void Protect() { if (!SetKernelObjectSecurity(_handle, 5, (byte[])AdminsOnly.Target!)) Fail("SetKernelObjectSecurity(protect)"); }
+-    public static FileLease OpenForRestore(string path) => WithBackupRights(() => new FileLease(path, true, false, false, true));
++    public static FileLease OpenForRestore(string path) => new FileLease(path, true, false, false, true);
+     public static FileLease OpenAttributes(string path) => new(path, false, false, false, false, shareDelete: true, policy: true, attributes: true);
+     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
+     public void SetOwner(byte[] sid)

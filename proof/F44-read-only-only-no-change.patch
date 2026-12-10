@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/NativeFiles.cs b/backend/native/Optimizer.Core/NativeFiles.cs
+index 5396b9bf6..dd0ceb6e9 100644
+--- a/backend/native/Optimizer.Core/NativeFiles.cs
++++ b/backend/native/Optimizer.Core/NativeFiles.cs
+@@ -221,7 +221,7 @@ internal static class NativeFiles
+             (Exception?)deleted ?? restore);
+     }
+ 
+-    private static uint Settable(uint attributes) => attributes is 0 ? (uint)FileAttributes.Normal : attributes;
++    private static uint Settable(uint attributes) => attributes;
+ 
+     private static Win32Exception? Disposition(SafeFileHandle handle)
+     {

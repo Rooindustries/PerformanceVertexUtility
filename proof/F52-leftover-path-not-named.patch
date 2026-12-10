@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/FileLease.cs b/backend/native/Optimizer.Core/FileLease.cs
+index a0b216de3..bc0fb73ad 100644
+--- a/backend/native/Optimizer.Core/FileLease.cs
++++ b/backend/native/Optimizer.Core/FileLease.cs
+@@ -302,7 +302,7 @@ public sealed class FileLease : IDisposable
+     public void DeleteTree()
+     {
+         try { using (PrivilegeScope.FilePolicy()) Remove(_ancestors[^1], System.IO.Path.GetFileName(Path), _handle, null); }
+-        catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException) { throw new IOException("Windows could not remove " + Path + ": " + error.Message, error); }
++        catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException) { throw new IOException("Windows could not remove a folder: " + error.Message, error); }
+     }
+ 
+     public static bool DeleteEmptyFolder(string path) => Walk(path, (parent, name) =>

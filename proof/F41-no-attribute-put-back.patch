@@ -1,0 +1,17 @@
+diff --git a/backend/native/Optimizer.Core/NativeFiles.cs b/backend/native/Optimizer.Core/NativeFiles.cs
+index 5396b9bf6..769695d75 100644
+--- a/backend/native/Optimizer.Core/NativeFiles.cs
++++ b/backend/native/Optimizer.Core/NativeFiles.cs
+@@ -214,11 +214,7 @@ internal static class NativeFiles
+         if (!SetFileInformationByHandle(attributes, 0, ref cleared, size)) return Win32Error("SetFileInformationByHandle(FileBasicInfo) clearing read-only");
+         var deleted = Disposition(handle);
+         if (deleted is null && DeletePendingOn(handle)) return null;
+-        var back = new BasicInformation { Attributes = Settable(original.Attributes) };
+-        if (SetFileInformationByHandle(attributes, 0, ref back, size)) return deleted;
+-        var restore = Win32Error("SetFileInformationByHandle(FileBasicInfo) putting the original attributes back");
+-        return new IOException((deleted is null ? "" : new Win32Exception(deleted.NativeErrorCode).Message + " ") + "The original attributes could not be put back: " + new Win32Exception(restore.NativeErrorCode).Message,
+-            (Exception?)deleted ?? restore);
++        return deleted;
+     }
+ 
+     private static uint Settable(uint attributes) => attributes is 0 ? (uint)FileAttributes.Normal : attributes;

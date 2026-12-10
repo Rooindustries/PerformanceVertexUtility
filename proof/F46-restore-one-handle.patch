@@ -1,0 +1,20 @@
+diff --git a/backend/native/Optimizer.Core/FileCleanupEngine.cs b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+index 817fa21e8..fdb504d0e 100644
+--- a/backend/native/Optimizer.Core/FileCleanupEngine.cs
++++ b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+@@ -315,7 +315,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
+                     created = true;
+                     staging.RestoreStreams(entry.BackupPath);
+                 }
+-                using (PrivilegeScope.FilePolicy()) keeper = FileLease.OpenAttributes(entry.RestoreStagingPath);
+                 if (created) staging.RestoreMetadata(entry.Original);
+                 var snapshot = staging.Capture();
+                 if (!entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("An unfinished restore file needs review before retrying.");
+@@ -332,7 +331,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
+                     finally { staging.Dispose(); }
+                 }
+             }
+-            keeper.RestoreAttributes(entry.Original);
+         }
+         finally { keeper?.Dispose(); }
+         using var restored = FileLease.Open(entry.Original.Path);
