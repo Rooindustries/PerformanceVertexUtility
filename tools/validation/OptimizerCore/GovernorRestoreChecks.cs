@@ -90,7 +90,10 @@ static class GovernorRestoreChecks
             foreach (var live in new[] { false, true })
                 foreach (var missing in new[] { false, true })
                     Unreadable(check, store, missing, live);
-            Applying(check, store);
+            foreach (var reconcile in new[] { false, true })
+                Applying(check, store, reconcile);
+            foreach (var closed in new[] { true, false })
+                Reused(check, store, closed);
 #endif
         }
         finally
@@ -427,13 +430,14 @@ static class GovernorRestoreChecks
         }
     }
 
-    private static void Applying(Action<bool, string> check, ProcessPolicyStore store)
+    private static void Applying(Action<bool, string> check, ProcessPolicyStore store, bool reconcile)
     {
         var rule = Rule();
         rule.Controls["memoryPriority"] = JsonSerializer.SerializeToElement(3);
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
-        var name = "The app closes while the governor applies the first of its rule's two controls: the record expires, with no issue and no record for the other control, and stopping reports stopped";
+        var name = "The app closes while the governor " + (reconcile ? "restores the first of its rule's two controls after another program changed it during the apply, with the snapshot failing" : "applies the first of its rule's two controls")
+            + ": the record expires, with no issue and no record for the other control, and stopping reports stopped";
         try
         {
             probeJob.ReadLine(60000, "The ready probe");
@@ -441,13 +445,19 @@ static class GovernorRestoreChecks
             store.Save(rule);
             ProcessControlEngine.Reached = stage =>
             {
-                if (stage != "applying" || probe.HasExited) return;
-                probe.Kill();
-                probe.WaitForExit();
+                if (probe.HasExited) return;
+                if (reconcile && stage == "applying") probe.PriorityClass = ProcessPriorityClass.AboveNormal;
+                else if (stage == (reconcile ? "opened" : "applying"))
+                {
+                    probe.Kill();
+                    probe.WaitForExit();
+                    if (reconcile) ProcessSnapshot.Taken = _ => throw new InvalidOperationException("The process list could not be read.");
+                }
             };
             var host = Host(store);
             var state = host.Tick();
             ProcessControlEngine.Reached = null;
+            ProcessSnapshot.Taken = null;
             var left = state.Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
             var issues = state.Issues.Where(issue => issue.RuleId == rule.RuleId).ToArray();
             var journals = Directory.GetFiles(Path.Combine(store.Root, "operations"), "journal.json", SearchOption.AllDirectories).Length;
@@ -463,6 +473,47 @@ static class GovernorRestoreChecks
         finally
         {
             ProcessControlEngine.Reached = null;
+            ProcessSnapshot.Taken = null;
+            Clean(store, probe, rule);
+        }
+    }
+
+    private static void Reused(Action<bool, string> check, ProcessPolicyStore store, bool closed)
+    {
+        var rule = Rule();
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = "The governor previews the app's rule and its PID reads as another process, "
+            + (closed ? "the snapshot listing that PID with another start time: nothing is applied, with no issue, and stopping reports stopped"
+                : "the snapshot still listing the app: nothing is applied and the rule shows an error");
+        try
+        {
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            var entry = ProcessSnapshot.Take()[probe.Id];
+            var taken = 0;
+            ProcessSnapshot.Taken = found =>
+            {
+                if (closed && taken++ > 0) found[entry.ProcessId] = entry with { CreationTimeFileTimeUtc = "1" };
+            };
+            ProcessPolicyStore.ReusedPid = probe.Id;
+            var host = Host(store);
+            var state = host.Tick();
+            var left = state.Instances.Count(item => item.Process.ProcessId == probe.Id);
+            var issues = state.Issues.Count(issue => issue.RuleId == rule.RuleId);
+            var stopped = host.Stop().Status;
+            var settled = left == 0 && issues == (closed ? 0 : 1) && stopped == "stopped";
+            check(settled, name + (settled ? "" : " (got " + stopped + ", " + left + " records, " + issues + " issues)"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            ProcessSnapshot.Taken = null;
+            ProcessPolicyStore.ReusedPid = null;
             Clean(store, probe, rule);
         }
     }

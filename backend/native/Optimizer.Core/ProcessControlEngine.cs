@@ -30,6 +30,9 @@ public sealed class ProcessControlEngine
     {
         using var target = Open(processId);
         var identity = target.Identity();
+#if GOVERNOR_TEST_HOOKS
+        if (processId == ProcessPolicyStore.ReusedPid) identity = identity with { CreationTimeFileTimeUtc = "1" };
+#endif
         if (_excluded(identity)) throw new InvalidOperationException("This application is excluded by the protection policy.");
         target.RequireUnprotected();
         var topology = target.Topology();

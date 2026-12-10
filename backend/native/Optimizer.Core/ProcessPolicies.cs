@@ -1114,7 +1114,15 @@ public sealed partial class ProcessPolicyHost
             }
             catch (ProcessEndedException) { Ended(Key(identity)); return done; }
             catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { Ended(Key(identity)); return done; }
-            catch (Exception error) { Rejected(rule, identity, field, key, error); }
+            catch (Exception error)
+            {
+                if (Closed())
+                {
+                    Ended(Key(identity));
+                    return done;
+                }
+                Rejected(rule, identity, field, key, error);
+            }
         }
         if (created.Count == 0) return done;
         try { Save(); }
@@ -1156,10 +1164,21 @@ public sealed partial class ProcessPolicyHost
             catch (Exception error)
             {
                 if (instance.Status == "applying") Discard(instance);
+                if (instance.Status == "expired" || Closed())
+                {
+                    Ended(Key(identity));
+                    break;
+                }
                 Rejected(rule, identity, instance.Field!, key, error);
             }
         }
         return done;
+
+        bool Closed()
+        {
+            try { return !ProcessSnapshot.Take().TryGetValue(identity.ProcessId, out var running) || running.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc; }
+            catch (Exception) { return false; }
+        }
     }
 
     private void Rejected(SavedProcessRule rule, RunningProcess identity, string field, string key, Exception error)
