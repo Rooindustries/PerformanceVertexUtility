@@ -250,6 +250,7 @@ $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT='PLAIN_REGISTRY'
 $env:ROO_INDUSTRIES_BACKEND_ROOT='PLAIN_BACKEND'
 $env:ROO_INDUSTRIES_DOTNET_EXE='PLAIN_DOTNET'
 $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
+Start-Process -FilePath 'PLAIN_CMD' -ArgumentList '/c','whoami /groups > "PLAIN_PID.groups"' -WindowStyle Hidden -Wait
 $medium=Start-Process -FilePath 'PLAIN_CMD' -ArgumentList '/c','"PLAIN_APP"' -WindowStyle Hidden -PassThru
 while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($medium.Id) AND Name='RooIndustries.OptimizationSuite.App.exe'")){Start-Sleep -Milliseconds 100}
 [IO.File]::WriteAllText('PLAIN_PID',[string]$plain.ProcessId)
@@ -270,7 +271,11 @@ while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($med
     $signInReceipt=New-OwnedProcess $signIn
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
     $null=$signIn.Handle
-    Wait-Until {@(Get-LogLine '*Started at sign-in for saved launch settings*').Count -gt $starts} 'the sign-in copy to start' 120|Out-Null
+    $null=$signIn.WaitForExit(15000)
+    Write-Host ('DEBUG signIn exited='+$signIn.HasExited+' code='+$(if($signIn.HasExited){$signIn.ExitCode}))
+    Get-Content -LiteralPath ($plainPid+'.groups')|Where-Object {$_ -match 'Mandatory|Administrators'}|ForEach-Object {Write-Host ('DEBUG groups '+$_)}
+    Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log'|ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail 8|ForEach-Object {Write-Host ('DEBUG   '+$_)}}
+    Wait-Until {@(Get-LogLine '*Started at sign-in for saved launch settings*').Count -gt $starts} 'the sign-in copy to start' 5|Out-Null
     New-Item -ItemType File -Path $flag|Out-Null
     Start-Sleep -Seconds 1
     if([RooIndustriesCloseWhileLoading]::NtSuspendProcess($signIn.Handle) -ne 0){throw 'The sign-in copy could not be paused'}
