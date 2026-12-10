@@ -102,6 +102,7 @@ var
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
   AppFolderPassed: Boolean;
+  AppFolderChecked: Boolean;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 
@@ -263,6 +264,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  AppFolderChecked := True;
   AppFolderPassed := False;
   SetupFolder := '';
   SavedSettingsCopyClosed := False;
@@ -323,6 +325,12 @@ begin
     else
       Log('Could not start the app again for saved launch settings; it starts at the next sign-in or when opened.');
   end;
+  if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') and not AppFolderChecked then
+    try
+      AppFolderPassed := AppFolderRefusal = '';
+    except
+      Log('APP_FOLDER_REFUSED ' + GetExceptionMessage);
+    end;
   if AppFolderPassed and WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');

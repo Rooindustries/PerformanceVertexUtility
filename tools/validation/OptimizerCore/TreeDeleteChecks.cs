@@ -36,12 +36,13 @@ static class TreeDeleteChecks
             AliasOwnershipChecks.Junction(linkedAncestor, canary);
             check(Refused(() => FileLease.DeleteTree(Path.Combine(linkedAncestor, "keep.txt"))) && Intact(), "A path under a linked folder is refused");
 
-            Directory.CreateDirectory(denied);
-            AliasOwnershipChecks.Junction(Path.Combine(denied, "link"), canary);
+            var deniedChild = Path.Combine(denied, "child");
+            Directory.CreateDirectory(deniedChild);
+            File.WriteAllText(Path.Combine(deniedChild, "keep.txt"), "denied");
             var security = new DirectoryInfo(denied).GetAccessControl();
             security.AddAccessRule(deny);
             new DirectoryInfo(denied).SetAccessControl(security);
-            check(Refused(() => FileLease.DeleteTree(Path.Combine(denied, "link", "keep.txt"))) && Intact(), "A path under a folder the deleter cannot read is refused");
+            check(Refused(() => FileLease.DeleteTree(Path.Combine(deniedChild, "keep.txt"))) && File.Exists(Path.Combine(deniedChild, "keep.txt")), "A path under a folder the deleter cannot read is refused");
 
             var replaced = Tree(root, "replaced");
             var identity = FileLease.IdentityOf(replaced);
@@ -55,12 +56,41 @@ static class TreeDeleteChecks
             check(File.Exists(Path.Combine(kept, "a", "x.txt")) && !File.Exists(Path.Combine(kept, "a", "y.txt")) && !Directory.Exists(Path.Combine(kept, "b")) && !File.Exists(Path.Combine(kept, "c.txt")),
                 "A kept entry and its folders stay while everything else in the tree goes");
 
+            var matched = Tree(root, "matched");
+            var listed = FileLease.Entries(matched);
+            File.AppendAllText(Path.Combine(matched, "a", "x.txt"), " changed");
+            File.WriteAllText(Path.Combine(matched, "b", "new.txt"), "new");
+            AliasOwnershipChecks.Junction(Path.Combine(matched, "b", "link"), canary);
+            var left = FileLease.DeleteMatching(matched, listed);
+            check(left.Contains(@"a\x.txt") && left.Contains(@"b\new.txt") && left.Contains(@"b\link") && Intact() && File.Exists(Path.Combine(matched, "a", "x.txt")) && File.Exists(Path.Combine(matched, "b", "new.txt")) && !File.Exists(Path.Combine(matched, "a", "y.txt")) && !File.Exists(Path.Combine(matched, "b", "z.txt")) && !File.Exists(Path.Combine(matched, "c.txt")),
+                "Only entries that still match their listing are deleted and the changed, new or linked ones are named as kept");
+
             var unreadable = Tree(root, "unreadable");
             AliasOwnershipChecks.Junction(Path.Combine(unreadable, "a", "link"), canary);
             DenyReading(Path.Combine(unreadable, "c.txt"), link: false);
             DenyReading(Path.Combine(unreadable, "a", "link"), link: true);
             FileLease.DeleteTree(unreadable);
             check(!Directory.Exists(unreadable) && Intact(), "A file and a link that deny reading their contents are still removed, and the link target is kept");
+
+            var shared = Tree(root, "shared");
+            using (new FileStream(Path.Combine(shared, "c.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                check(!Refused(() => FileLease.DeleteTree(shared)) && !File.Exists(Path.Combine(shared, "c.txt")) && !Directory.Exists(shared),
+                    "A tree with a file another program holds open is reported removed only once its names are gone");
+
+            var big = Path.Combine(root, "big");
+            Directory.CreateDirectory(big);
+            for (var index = 0; index <= 100000; index++) File.Create(Path.Combine(big, index.ToString("D6") + ".txt")).Dispose();
+            File.WriteAllText(Path.Combine(big, "keep.txt"), "keep");
+            var sealedBig = !Refused(() => FileLease.DeleteTree(big, FileLease.IdentityOf(big), relative => relative == "keep.txt"));
+            check(sealedBig && Directory.GetFileSystemEntries(big).SequenceEqual([Path.Combine(big, "keep.txt")]), "A folder with more than 100,000 entries is walked to the end, keeping only what was asked");
+            check(!Refused(() => FileLease.DeleteTree(big)) && !Directory.Exists(big), "A folder that held more than 100,000 entries is removed");
+
+            var emptied = Path.Combine(root, "emptied");
+            Directory.CreateDirectory(emptied);
+            File.WriteAllText(Path.Combine(emptied, "late.txt"), "late");
+            check(!FileLease.DeleteEmptyFolder(emptied) && File.Exists(Path.Combine(emptied, "late.txt")), "Removing an empty folder that gained a file leaves the folder and the file");
+            File.Delete(Path.Combine(emptied, "late.txt"));
+            check(FileLease.DeleteEmptyFolder(emptied) && !Directory.Exists(emptied), "An empty folder is removed on its own");
 
             var held = Tree(root, "held");
             var heldIdentity = FileLease.IdentityOf(held);
@@ -116,10 +146,7 @@ static class TreeDeleteChecks
                 security.RemoveAccessRuleSpecific(deny);
                 new DirectoryInfo(denied).SetAccessControl(security);
             }
-            foreach (var link in Directory.EnumerateDirectories(root, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
-                .Where(path => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0).OrderByDescending(path => path.Length).ToArray())
-                Directory.Delete(link);
-            Directory.Delete(root, true);
+            FileLease.DeleteTree(root);
         }
     }
 

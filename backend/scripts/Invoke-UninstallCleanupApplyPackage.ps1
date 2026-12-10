@@ -92,6 +92,8 @@ function Copy-ApplyPackageBackup {
         }
     }
 
+    $before = @{}
+    foreach ($entry in @((Invoke-RooIndustriesFileHost 'tree-entries' $source).entries)) { $before[($entry | ConvertTo-Json -Compress -Depth 4)] = $true }
     if ($type -eq 'folder') {
         Copy-Item -LiteralPath $source -Destination $destination -Recurse -Force
     } elseif ($type -eq 'file') {
@@ -100,6 +102,7 @@ function Copy-ApplyPackageBackup {
     } else {
         throw "Apply package supports file and folder cleanup only. Unsupported type: $type"
     }
+    $entries = @(@((Invoke-RooIndustriesFileHost 'tree-entries' $source).entries) | Where-Object { $before.ContainsKey(($_ | ConvertTo-Json -Compress -Depth 4)) })
 
     return [pscustomobject]@{
         itemId = $itemId
@@ -110,18 +113,18 @@ function Copy-ApplyPackageBackup {
         deleteAttempted = $false
         deleted = $false
         reason = 'Copied before cleanup.'
+        entries = $entries
     }
 }
 
 function Remove-ApplyPackageTarget {
-    param([object]$Item)
-    $target = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
+    param([object]$Backup)
+    $target = [System.IO.Path]::GetFullPath([string]$Backup.source)
     Assert-RooIndustriesCleanupExclusions @($target) -DataRoot $DataRoot
-    if (Test-Path -LiteralPath $target) {
-        Remove-RooIndustriesTree $target
-        return $true
-    }
-    return $false
+    if (-not (Test-Path -LiteralPath $target)) { return [pscustomobject]@{ deleted = $false; left = @() } }
+    $left = @(@((Invoke-RooIndustriesFileHost 'matching-delete' $target @{ entries = @($Backup.entries) }).kept) | ForEach-Object { if ($_) { Join-Path $target $_ } else { $target } })
+    if (-not $left.Count -and (Test-Path -LiteralPath $target)) { $left = @($target) }
+    return [pscustomobject]@{ deleted = $left.Count -eq 0; left = $left }
 }
 
 function Read-ApprovalInput {
@@ -341,7 +344,9 @@ try {
                 $journal.executionStarted = $true
                 Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                 $executionStarted = $true
-                $backup.deleted = Remove-ApplyPackageTarget ([pscustomobject]@{ target = $backup.source })
+                $removed = Remove-ApplyPackageTarget $backup
+                $backup.deleted = $removed.deleted
+                foreach ($left in $removed.left) { $skipped.Add([pscustomobject]@{ itemId = $backup.itemId; target = $left; reason = 'It changed after its backup or could not be checked, so it was kept.' }) | Out-Null }
                 $journal.deletedItems = @($backupRecords.ToArray() | Where-Object { $_.deleted } | ForEach-Object { [pscustomobject]@{ itemId = $_.itemId; type = $_.type; target = $_.source; deleted = $true } })
                 Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
                 $sequence.Add([pscustomobject]@{ runner = 'leftover-cleanup'; target = $backup.source; completed = $backup.deleted }) | Out-Null

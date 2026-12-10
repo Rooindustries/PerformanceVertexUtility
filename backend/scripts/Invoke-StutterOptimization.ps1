@@ -128,7 +128,7 @@ try {
             if ($dir.FullName -eq $resolvedBackupRoot -or $dir.FullName.StartsWith($resolvedBackupRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
             if (Test-RooIndustriesCleanupReparsePath $dir.FullName) { throw "Shader cache folder is reached through a link: $dir" }
             if (@(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                Remove-RooIndustriesTree $dir.FullName
+                $null = Remove-RooIndustriesTree $dir.FullName -EmptyOnly
             }
         }
     }

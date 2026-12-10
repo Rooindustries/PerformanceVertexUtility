@@ -41,6 +41,8 @@ public static class RooIndustriesProbeShim {
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
             using (Process child = Process.Start(start)) { child.WaitForExit(); }
+            string marker = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MARKER");
+            if (!string.IsNullOrEmpty(marker) && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0) File.WriteAllText(marker, link);
         }
         return 0;
     }
@@ -91,11 +93,47 @@ try {
     Assert ($sent.repoRoot -eq $install -and $sent.confirm -eq $true) 'The delete request names the install it came from'
     Assert (@($sent.fileTargets).Count -eq 1 -and $sent.fileTargets[0] -ceq $requested) 'The delete request carries the exact path, non-ASCII characters included'
 
+    $damaged = Join-Path $tempRoot 'damaged'
+    New-Item -ItemType Directory -Path (Join-Path $damaged 'backend\scripts'), (Join-Path $damaged 'backend\bin\optimizer') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $damaged 'backend\scripts')
+    Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe') -Destination (Join-Path $damaged 'backend\bin\optimizer')
+    $damagedError = ''
+    try {
+        $env:ROO_INDUSTRIES_DOTNET_EXE = $override
+        & { . (Join-Path $damaged 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree $requested $callerHost $override }
+    } catch { $damagedError = $_.Exception.Message } finally { $env:ROO_INDUSTRIES_DOTNET_EXE = $savedDotNet }
+    $started = @(($override + '.request'), (Join-Path $callerHost 'Optimizer.Host.exe.request'), (Join-Path $damaged 'backend\bin\optimizer\Optimizer.Host.exe.request') | Where-Object { [IO.File]::Exists($_) })
+    Assert ($damagedError -match 'App files are missing or damaged' -and $started.Count -eq 0) 'An installed copy without its bundled runtime refuses and starts no other program' ($damagedError + ' ' + ($started -join ', '))
+
     $checkout = Join-Path $tempRoot 'checkout'
-    New-Item -ItemType Directory -Path (Join-Path $checkout 'backend\scripts') | Out-Null
+    $checkoutHost = Join-Path $checkout 'backend\bin\optimizer'
+    $frameworkHost = Join-Path $tempRoot 'framework-host'
+    $runtime = Join-Path $tempRoot 'runtime\dotnet.exe'
+    New-Item -ItemType Directory -Path (Join-Path $checkout 'backend\scripts'), (Join-Path $checkout 'backend\native\Optimizer.Host'), $checkoutHost, $frameworkHost, (Split-Path $runtime -Parent) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $checkout 'backend\native\Optimizer.Host\Optimizer.Host.csproj'), '<Project />')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $checkout 'backend\scripts')
+    Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe'), (Join-Path $bundled 'hostpolicy.dll') -Destination $checkoutHost
+    Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe') -Destination $runtime
     & { . (Join-Path $checkout 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree (Join-Path $tempRoot 'checkout-target') $callerHost '' }
-    Assert ([IO.File]::Exists((Join-Path $callerHost 'Optimizer.Host.exe.request'))) 'A source checkout without a built host deletes through the host its caller was given'
+    Assert ([IO.File]::Exists((Join-Path $callerHost 'Optimizer.Host.exe.request')) -and -not [IO.File]::Exists((Join-Path $checkoutHost 'Optimizer.Host.exe.request'))) 'A source checkout deletes through the host its caller was given, even beside a built host'
+    try {
+        $env:ROO_INDUSTRIES_DOTNET_EXE = $override
+        & { . (Join-Path $checkout 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree (Join-Path $tempRoot 'checkout-target') $frameworkHost $runtime }
+    } finally { $env:ROO_INDUSTRIES_DOTNET_EXE = $savedDotNet }
+    Assert ([IO.File]::Exists($runtime + '.request') -and -not [IO.File]::Exists($override + '.request')) 'A source checkout runs a framework-dependent host on the runtime its caller names, over an inherited setting'
+
+    $repoHost = Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\optimizer'
+    $repoDotNet = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { Get-RooIndustriesDevelopmentDotNet $repoHost }
+    $previousRoot = $env:DOTNET_ROOT
+    try {
+        $env:DOTNET_ROOT = Split-Path $repoDotNet -Parent
+        $emptyRequest = @{ schemaVersion = 1; repoRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent); confirm = $true; fileTargets = @() } | ConvertTo-Json -Compress
+        $emptyOutput = @($emptyRequest | & $repoDotNet (Join-Path $repoHost 'Optimizer.Host.dll') 'tree-delete' '-') -join "`n"
+        $emptyCode = $LASTEXITCODE
+    } finally { $env:DOTNET_ROOT = $previousRoot }
+    $emptyResult = $null
+    try { $emptyResult = $emptyOutput | ConvertFrom-Json } catch { }
+    Assert ($emptyCode -ne 0 -and $emptyResult.status -ne 'completed' -and $emptyOutput -notmatch '"deleted"') 'A delete request that names nothing is refused instead of reported as done' $emptyOutput
 
     $walled = New-RooIndustriesWalledLink (Join-Path $tempRoot 'walled') $canary
     Assert ((Test-Refused { Remove-RooIndustriesTree (Join-Path $walled 'keep.txt') }) -and (Test-RooIndustriesAdminCanary $canary)) 'A path under a link the elevated check cannot read is refused'
@@ -104,13 +142,25 @@ try {
     Add-Type -TypeDefinition $shimSource -OutputAssembly $shim -OutputType ConsoleApplication
     $probeTemp = Join-Path $tempRoot 'probe-temp'
     New-Item -ItemType Directory -Path $probeTemp | Out-Null
+    $junctionMade = Join-Path $tempRoot 'probe-junction-made.txt'
     $savedTemp = $env:TEMP; $savedTmp = $env:TMP
     try {
-        $env:TEMP = $probeTemp; $env:TMP = $probeTemp; $env:ROO_INDUSTRIES_TEST_CANARY = $canary
+        $env:TEMP = $probeTemp; $env:TMP = $probeTemp; $env:ROO_INDUSTRIES_TEST_CANARY = $canary; $env:ROO_INDUSTRIES_TEST_MARKER = $junctionMade
         & (Join-Path $PSScriptRoot 'Invoke-NvidiaNipCapabilityProbe.ps1') -NvpiExecutablePath $shim -AllowReadOnlyNvpiProbe | Out-Null
-    } finally { $env:TEMP = $savedTemp; $env:TMP = $savedTmp; Remove-Item -LiteralPath 'Env:\ROO_INDUSTRIES_TEST_CANARY' -ErrorAction SilentlyContinue }
+    } finally { $env:TEMP = $savedTemp; $env:TMP = $savedTmp; Remove-Item -LiteralPath 'Env:\ROO_INDUSTRIES_TEST_CANARY', 'Env:\ROO_INDUSTRIES_TEST_MARKER' -ErrorAction SilentlyContinue }
+    Assert ([IO.File]::Exists($junctionMade)) 'The probe fixture left a link in its temp folder'
     Assert (Test-RooIndustriesAdminCanary $canary) 'The probe cleanup never reaches the target of a link left in its temp folder'
     Assert (@([IO.Directory]::GetFileSystemEntries($probeTemp)).Count -eq 0) 'The probe still removes its temp folder'
+
+    $keptTemp = Join-Path $tempRoot 'probe-kept'
+    New-Item -ItemType Directory -Path $keptTemp | Out-Null
+    try {
+        $env:TEMP = $keptTemp; $env:TMP = $keptTemp; $env:ROO_INDUSTRIES_DOTNET_EXE = Join-Path $tempRoot 'missing-runtime\dotnet.exe'
+        $probe = (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipCapabilityProbe.ps1') -NvpiExecutablePath $shim -AllowReadOnlyNvpiProbe) -join [Environment]::NewLine | ConvertFrom-Json
+    } finally { $env:TEMP = $savedTemp; $env:TMP = $savedTmp; $env:ROO_INDUSTRIES_DOTNET_EXE = $savedDotNet }
+    $keptProbe = @([IO.Directory]::GetDirectories($keptTemp))
+    $keptWarning = @($probe.warnings | Where-Object { $_.code -eq 'NVIDIA_NIP_PROBE_SCRATCH_KEPT' })
+    Assert ($probe.status -ne 'failed' -and @($probe.errors).Count -eq 0 -and $keptProbe.Count -eq 1 -and $keptWarning.Count -eq 1 -and $keptWarning[0].message.Contains($keptProbe[0])) 'A probe whose temp folder cannot be removed still returns its result and names the kept folder' ($probe | ConvertTo-Json -Depth 6 -Compress)
 
     $artifacts = Join-Path $tempRoot 'artifacts'
     $artifact = New-Tree (Join-Path $artifacts ('roo-industries-stutter-' + [guid]::NewGuid().ToString('N')))

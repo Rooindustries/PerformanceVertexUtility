@@ -703,6 +703,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         if (string.IsNullOrWhiteSpace(json) || operationError is not null)
         {
             NotConfirmed(operationError);
+            CleanupExecutionDetail += LeftUnderLink(json, expectedAppId);
             return;
         }
 
@@ -745,7 +746,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if (status == "cleanup-review-required")
             {
                 CleanupExecutionState = "App removed. The old list wasn't used.";
-                CleanupExecutionDetail = "Its uninstaller may have changed things. To clean up what it left, start again from Check.";
+                CleanupExecutionDetail = "Its uninstaller may have changed things. To clean up what it left, start again from Check." + LeftUnderLink(root);
                 StartAgain();
                 SetSelectedRecovery(expectedAppId);
                 return;
@@ -767,7 +768,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if (status == "needs-reconciliation")
             {
                 CleanupExecutionState = "Check whether the app is gone.";
-                CleanupExecutionDetail = "Its uninstaller was still running, so it was left to finish. When it's done, start again from Check.";
+                CleanupExecutionDetail = "Its uninstaller was still running, so it was left to finish. When it's done, start again from Check." + LeftUnderLink(root);
                 StartAgain();
                 SetSelectedRecovery(expectedAppId);
                 return;
@@ -776,6 +777,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             {
                 CleanupExecutionState = !applied ? "Final check failed." : status == "partial" ? "Removal stopped partway." : "Removal failed.";
                 CleanupExecutionDetail = !applied ? RetryFinalCheck : deleted.ToString(CultureInfo.InvariantCulture) + (deleted == 1 ? " item was" : " items were") + " removed. " + RetryRemoval;
+                CleanupExecutionDetail += LeftUnderLink(root);
                 if (applied) StartAgain();
                 else FinalCheckPassed = false;
                 SetSelectedRecovery(expectedAppId);
@@ -1103,12 +1105,30 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         return command.CommandType is "msi-uninstall-string" or "registry-uninstall-string";
     }
 
+    private static string LeftUnderLink(string? json, string expectedAppId)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json ?? "");
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && ExtractString(root, "actionId") == "apps.invokeUninstallCleanupApplyPackage"
+                && ExtractString(root, "appId") == expectedAppId
+                ? LeftUnderLink(root)
+                : "";
+        }
+        catch (JsonException)
+        {
+            return "";
+        }
+    }
+
     private static string LeftUnderLink(JsonElement root)
     {
         var targets = root.TryGetProperty("skipped", out var skipped) && skipped.ValueKind == JsonValueKind.Array
             ? skipped.EnumerateArray().Select(item => ExtractString(item, "target")).OfType<string>().ToArray()
             : Array.Empty<string>();
-        return targets.Length == 0 ? "" : " Left in place because a link, or a folder that couldn't be checked, is in the way: " + string.Join("; ", targets) + ".";
+        return targets.Length == 0 ? "" : " Left in place because it changed after its backup, a link is in the way, or it couldn't be checked: " + string.Join("; ", targets) + ".";
     }
 
     private static string? ExtractString(JsonElement root, params string[] path)

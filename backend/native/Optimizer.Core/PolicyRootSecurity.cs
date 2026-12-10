@@ -261,7 +261,7 @@ public static class PolicyRootSecurity
             }
             try
             {
-                if (!Directory.Exists(root)) { Directory.Move(candidate, root); FileLease.Hold(root, identity).Dispose(); return true; }
+                if (!Directory.Exists(root)) { Pause("adopting"); FileLease.Move(candidate, identity, root); FileLease.Hold(root, identity).Dispose(); return true; }
                 if (Problem(root, kind) is null) return false;
                 if (migrated is null) continue;
                 Fold(candidate, identity, root, parent, name, kind, user);
@@ -398,7 +398,7 @@ public static class PolicyRootSecurity
         var strays = new List<string>();
         for (var attempt = 0; ; attempt++)
         {
-            try { Directory.Move(temporary, root); break; }
+            try { FileLease.Move(temporary, created, root); break; }
             catch (IOException) when (Directory.Exists(root) && attempt < StrayLimit)
             {
                 var stray = Path.Combine(parent, name + ".stray-" + Guid.NewGuid().ToString("N"));
@@ -455,7 +455,8 @@ public static class PolicyRootSecurity
             var stray = Path.Combine(parent, name + ".stray-" + Guid.NewGuid().ToString("N"));
             MoveAway(root, stray); strays.Add(stray);
             StrayPause();
-            try { Directory.Move(complete, root); break; }
+            Pause("folding");
+            try { FileLease.Move(complete, identity, root); break; }
             catch (IOException) when (Directory.Exists(root) && attempt < StrayLimit) { }
         }
         using var placed = FileLease.Hold(root, identity);

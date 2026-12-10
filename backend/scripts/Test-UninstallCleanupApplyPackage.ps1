@@ -396,6 +396,18 @@ try {
     Assert ($retry.executionReused -and $retry.status -eq 'partial' -and (Test-Path $case.targets[1])) 'Retry of an incomplete operation cannot silently delete more files'
     $restored=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($restored.status -eq 'success' -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt'))) 'Partial execution can be recovered through the normal restore command'
+    $case=New-Case 'changed-after-backup'; $a=$case.args
+    $changePrelude=@'
+Import-Module Microsoft.PowerShell.Management
+function global:Copy-Item {
+    [CmdletBinding()] param([string]$LiteralPath, [string]$Destination, [switch]$Recurse, [switch]$Force)
+    Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters
+    if ($LiteralPath -like '*\cache') { [IO.File]::AppendAllText((Join-Path $LiteralPath 'nested\data.txt'), ' changed after backup') }
+}
+'@
+    $changed=Read-Result (Invoke-ChildApply $a $changePrelude $case.root)
+    $changedFile=Join-Path $case.targets[0] 'nested\data.txt'
+    Assert ($changed.status -eq 'success' -and -not (Test-Path -LiteralPath $case.targets[1]) -and (Test-Path -LiteralPath $changedFile) -and (Get-Content -LiteralPath $changedFile -Raw) -like '*changed after backup*' -and @($changed.skipped | Where-Object { $_.target -eq $changedFile }).Count -eq 1) 'A file changed after its backup is kept and named while unchanged targets are deleted'
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
     $held=[IO.File]::Open($a.RollbackManifestPath+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)

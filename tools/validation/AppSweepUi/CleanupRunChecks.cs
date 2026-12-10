@@ -37,7 +37,7 @@ static class CleanupRunChecks
                 File.WriteAllText(path, JsonSerializer.Serialize(new { appId, executionStarted = true, restoreSupported = true, fileBackups = new[] { new { itemId = "editor-cache", backupPath = backup } } }));
                 return path;
             }
-            string Applied(string appId, string rollback, string status = "success", int deleted = 2) => JsonSerializer.Serialize(new
+            string Applied(string appId, string rollback, string status = "success", int deleted = 2, object[]? skipped = null) => JsonSerializer.Serialize(new
             {
                 actionId = "apps.invokeUninstallCleanupApplyPackage",
                 appId,
@@ -47,6 +47,7 @@ static class CleanupRunChecks
                 gates = new[] { new { gateId = "confirm-apply", required = true, satisfied = true, blocking = false } },
                 errors = Array.Empty<object>(),
                 rollback = new { rollbackManifestPath = rollback },
+                skipped = skipped ?? [],
                 summary = new { deletedCount = deleted, cleanupItemCount = deleted, blockingGateCount = 0, restoreReady = true },
             });
             string Restored(string rollback) => JsonSerializer.Serialize(new
@@ -232,6 +233,28 @@ static class CleanupRunChecks
                 model.SelectedApp = model.Apps.Single(app => app.AppId == appA.AppId);
                 return model.CleanupExecutionState == "Removal stopped partway." && model.CanRestoreCleanupAction
                     ? null : "own app: " + model.CleanupExecutionState + " restore=" + model.CanRestoreCleanupAction;
+            });
+
+            await Scenario("A removal that stops partway, fails or ends in an error still names what it left in place", async () =>
+            {
+                var wrong = new List<string>();
+                foreach (var (status, error) in new[] { ("partial", (string?)null), ("failed", null), ("failed", "The removal ended early.") })
+                {
+                    var (model, remover, _, run) = StartApply(appA);
+                    live.OperationError = error;
+                    try
+                    {
+                        remover.SetResult(Applied(appA.AppId!, Rollback(appA.AppId!), status, 1, [new { target = @"C:\Fixture\Linked" }]));
+                        await run;
+                    }
+                    finally
+                    {
+                        live.OperationError = null;
+                    }
+                    if (model.CleanupExecutionDetail?.EndsWith(" Left in place because it changed after its backup, a link is in the way, or it couldn't be checked: C:\\Fixture\\Linked.", StringComparison.Ordinal) != true)
+                        wrong.Add(status + " " + error + ": " + model.CleanupExecutionDetail);
+                }
+                return wrong.Count == 0 ? null : string.Join(" | ", wrong);
             });
 
             await Scenario("A saved restore for another app shows while a cleanup runs, and Restore unlocks only when the run ends", async () =>

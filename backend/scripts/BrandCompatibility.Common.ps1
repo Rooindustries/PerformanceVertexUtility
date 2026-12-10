@@ -115,37 +115,48 @@ function Test-RooIndustriesCleanupReparsePath {
         $current = $parent
     }
     if ($Recurse -and $null -ne $target -and $target.PSIsContainer) {
-        $pending = @($Path)
-        for ($index = 0; $index -lt $pending.Count; $index++) {
-            try { $children = @(Get-ChildItem -LiteralPath $pending[$index] -Force -ErrorAction Stop) } catch { return $true }
+        $pending = [Collections.Generic.Stack[string]]::new()
+        $pending.Push($Path)
+        while ($pending.Count -gt 0) {
+            try { $children = @(Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) } catch { return $true }
             foreach ($child in $children) {
                 if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
-                if ($child.PSIsContainer) { $pending += $child.FullName }
+                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
             }
         }
     }
     return $false
 }
 
-function Remove-RooIndustriesTree([string]$Path, [string]$DevelopmentHost = '', [string]$DevelopmentDotNet = '') {
+function Invoke-RooIndustriesFileHost([string]$Command, [string]$Path, [hashtable]$Request = @{}, [string]$DevelopmentHost = '', [string]$DevelopmentDotNet = '') {
     $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
     $hostDirectory = Join-Path $repoRoot 'backend\bin\optimizer'
-    $dotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
-    if ($DevelopmentHost -and -not (Test-Path -LiteralPath $hostDirectory)) { $hostDirectory = $DevelopmentHost; $dotNet = $DevelopmentDotNet }
+    $checkout = Test-Path -LiteralPath (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -PathType Leaf
+    $dotNet = ''
+    if ($checkout -and $DevelopmentHost) { $hostDirectory = $DevelopmentHost; $dotNet = $DevelopmentDotNet }
+    elseif ($checkout) { $dotNet = $env:ROO_INDUSTRIES_DOTNET_EXE }
     $hostArgs = @(Join-Path $hostDirectory 'Optimizer.Host.dll')
-    if (Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll')) { $dotNet = Join-Path $hostDirectory 'Optimizer.Host.exe'; $hostArgs = @() }
+    if ((Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.exe') -PathType Leaf)) { $dotNet = Join-Path $hostDirectory 'Optimizer.Host.exe'; $hostArgs = @() }
+    elseif (-not $checkout) { throw 'App files are missing or damaged. Install the app again.' }
     if (-not $dotNet) { $dotNet = Get-RooIndustriesDevelopmentDotNet $hostDirectory }
-    $request = @{ schemaVersion = 1; repoRoot = $repoRoot; confirm = $true; fileTargets = @([System.IO.Path]::GetFullPath($Path)) } | ConvertTo-Json -Compress
+    $Request.schemaVersion = 1; $Request.repoRoot = $repoRoot; $Request.confirm = $true; $Request.fileTargets = @([System.IO.Path]::GetFullPath($Path))
+    $request = $Request | ConvertTo-Json -Compress -Depth 8
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
     $previousRoot = [Environment]::GetEnvironmentVariable('DOTNET_ROOT', 'Process')
     try {
         if ($hostArgs.Count -gt 0) { $env:DOTNET_ROOT = Split-Path $dotNet -Parent }
-        $output = @($request | & $dotNet @hostArgs 'tree-delete' '-') -join "`n"
+        $output = @($request | & $dotNet @hostArgs $Command '-') -join "`n"
         $code = $LASTEXITCODE
     } finally { [Environment]::SetEnvironmentVariable('DOTNET_ROOT', $previousRoot, 'Process') }
     $result = $null
     try { $result = $output | ConvertFrom-Json } catch { }
-    if ($code -ne 0 -or $null -eq $result -or $result.status -ne 'completed') { throw ('Cleanup did not remove ' + $Path + ': ' + $(if ($result.error.message) { [string]$result.error.message } else { 'exit ' + $code })) }
+    if ($code -ne 0 -or $null -eq $result -or $result.status -ne 'completed') { throw ('Cleanup could not finish with ' + $Path + ': ' + $(if ($result.error.message) { [string]$result.error.message } else { 'exit ' + $code })) }
+    return $result.data
+}
+
+function Remove-RooIndustriesTree([string]$Path, [string]$DevelopmentHost = '', [string]$DevelopmentDotNet = '', [switch]$EmptyOnly) {
+    $data = Invoke-RooIndustriesFileHost $(if ($EmptyOnly) { 'empty-folder-delete' } else { 'tree-delete' }) $Path @{} $DevelopmentHost $DevelopmentDotNet
+    if ($EmptyOnly) { return [bool]$data.deleted }
 }
 
 function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {
