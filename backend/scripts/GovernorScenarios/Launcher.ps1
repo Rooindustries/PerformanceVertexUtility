@@ -463,7 +463,7 @@ function Test-ScenarioLauncherOwnEnvironment {
             Assert ($child.ExitCode -eq 0 -and (Test-SamePath $resolved.root $realRoot)) ('A direct script ignores '+$poison.label+' process folder values')
         }
         $productProfile=if($poison.label -eq 'bad-nonempty'){Join-Path $marker 'product-missing-profile'}else{$poison.USERPROFILE}
-        $info=[Diagnostics.ProcessStartInfo]::new($DotNetPath,('"'+(Join-Path $output 'LauncherFixture.dll')+'" "'+(Join-Path $script:claimsProfile ('launcher-'+$poison.label+'.hive'))+'" "'+$script:claimsLocal+'"'))
+        $info=[Diagnostics.ProcessStartInfo]::new($DotNetPath,('"'+(Join-Path $output 'LauncherFixture.dll')+'" "'+(Join-Path $script:claimsProfile ('launcher-'+$poison.label+'.hive'))+'" "'+$script:claimsLocal+'" "'+$scenarioRedirect.Key+'"'))
         $info.UseShellExecute=$false;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.CreateNoWindow=$true
         foreach($name in @('USERPROFILE','LOCALAPPDATA')){$value=if(Test-SameText $name 'USERPROFILE'){$productProfile}else{$poison[$name]};if($null -eq $value){[void]$info.EnvironmentVariables.Remove($name)}else{$info.EnvironmentVariables[$name]=[string]$value}}
         foreach($name in @('windir','SystemRoot','ComSpec','PATH','PATHEXT','APPDATA','TEMP','TMP')){$info.EnvironmentVariables[$name]=Join-Path $marker $name}
