@@ -12,15 +12,15 @@ $ErrorActionPreference = 'Stop'
 function Remove-ProcessControlMeasureRoot {
     param([string]$Path)
 
-    if ([string]::IsNullOrWhiteSpace($Path)) { return $true }
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
     $full = [System.IO.Path]::GetFullPath($Path)
     $temp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     if (-not $full.StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "Refusing to remove non-temp process-control measurement root: $full"
     }
-    if (-not (Test-Path -LiteralPath $full)) { return $true }
-    Remove-Item -LiteralPath $full -Recurse -Force
-    return (-not (Test-Path -LiteralPath $full))
+    if (-not (Test-Path -LiteralPath $full)) { return }
+    try { Remove-RooIndustriesTree $full }
+    catch { New-RooIndustriesIssue 'PROCESS_CONTROL_FOOTPRINT_TEMP_KEPT' ('The measurement temp folder was kept at ' + $full + ': ' + $_.Exception.Message) 'warning' 'performance.processControls' $full $false 'Remove the folder by hand.' }
 }
 
 function Get-ProcessControlMeasurementSample {
@@ -260,6 +260,7 @@ function ConvertTo-ProcessControlBaselineMeasurement {
     }
 }
 
+$cleanupWarnings = @()
 try {
     if ($SampleDurationSeconds -lt 1) { $SampleDurationSeconds = 1 }
     if ($SampleDurationSeconds -gt 60) { $SampleDurationSeconds = 60 }
@@ -344,7 +345,8 @@ try {
             }
         }
 
-        $cleanupDone = Remove-ProcessControlMeasureRoot -Path $tempRoot
+        $cleanupWarnings = @(Remove-ProcessControlMeasureRoot -Path $tempRoot)
+        $cleanupDone = $true
         $result = [pscustomobject]@{
             actionId = 'performance.processControls.measureFootprint'
             schemaVersion = 1
@@ -360,8 +362,8 @@ try {
             usedNativeWorker = $usedNativeWorker
             baseline = $baselineMeasurement
             comparison = $comparison
-            tempStateCleaned = $cleanupDone
-            warnings = @()
+            tempStateCleaned = ($cleanupWarnings.Count -eq 0)
+            warnings = $cleanupWarnings
             errors = @()
             logs = @((New-RooIndustriesLog 'Process-control footprint measurement completed without live process-control changes.'))
         }
@@ -372,7 +374,7 @@ try {
             Wait-Process -Id $process.Id -Timeout 5 -ErrorAction SilentlyContinue
         }
         if (-not $cleanupDone) {
-            Remove-ProcessControlMeasureRoot -Path $tempRoot | Out-Null
+            $cleanupWarnings = @(Remove-ProcessControlMeasureRoot -Path $tempRoot)
         }
     }
 } catch {
@@ -392,7 +394,7 @@ try {
         baseline = $null
         comparison = $null
         tempStateCleaned = $null
-        warnings = @()
+        warnings = @($cleanupWarnings)
         errors = @((New-RooIndustriesIssue 'PROCESS_CONTROL_FOOTPRINT_MEASURE_FAILED' $_.Exception.Message 'error' 'performance.processControls' $PSCommandPath $true 'Review worker/session launch conditions and retry.' $null))
         logs = @((New-RooIndustriesLog 'Process-control footprint measurement failed.' 'error'))
     }

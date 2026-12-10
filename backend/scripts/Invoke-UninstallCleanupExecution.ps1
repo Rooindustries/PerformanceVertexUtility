@@ -139,7 +139,7 @@ function Remove-RooIndustriesFixtureTarget {
     if (Test-Path -LiteralPath $target) {
         $linked = Test-RooIndustriesCleanupReparsePath $target -Recurse
         if ($linked) { throw "Fixture target is reached through a link: $target" }
-        Remove-Item -LiteralPath $target -Recurse -Force
+        Remove-RooIndustriesTree $target
         return $true
     }
     return $false
