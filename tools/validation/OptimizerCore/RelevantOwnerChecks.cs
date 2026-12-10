@@ -905,8 +905,8 @@ static class RelevantOwnerChecks
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, "read and execute only");
-                new FileInfo(path).SetAccessControl(security);
                 File.SetAttributes(path, FileAttributes.ReadOnly);
+                new FileInfo(path).SetAccessControl(security);
             }
             var acl = Acl(reviewed);
             var review = Path.Combine(root, "review.json");

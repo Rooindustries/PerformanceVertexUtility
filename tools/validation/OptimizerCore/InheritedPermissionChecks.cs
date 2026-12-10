@@ -37,11 +37,13 @@ static class InheritedPermissionChecks
     {
         var root = TestFixtures.InheritingRoot("inherited-" + name.Replace(" ", "-").ToLowerInvariant());
         var parent = location;
-        if (!string.Equals(Path.GetPathRoot(Path.GetFullPath(location)), Path.GetPathRoot(Path.GetFullPath(root)), StringComparison.OrdinalIgnoreCase))
+        var own = Sddl(location);
+        var inheritable = Regex.IsMatch(own, @"\(A;[A-Z]*OI") && Regex.IsMatch(own, @"\(A;[A-Z]*CI");
+        if (!inheritable || !string.Equals(Path.GetPathRoot(Path.GetFullPath(location)), Path.GetPathRoot(Path.GetFullPath(root)), StringComparison.OrdinalIgnoreCase))
         {
             parent = Path.Combine(root, "location");
             var mirror = new DirectorySecurity();
-            mirror.SetSecurityDescriptorSddlForm("D:P" + Aces(Sddl(location), "ID"));
+            mirror.SetSecurityDescriptorSddlForm("D:P" + (inheritable ? Aces(own, "ID") : Regex.Replace(Aces(own, "ID|OI|CI|IO"), @"\(([A-Z]+);;", "($1;OICI;")));
             Directory.CreateDirectory(parent).SetAccessControl(mirror);
         }
         var app = Path.Combine(parent, "RooIndustriesInheritedFixture-" + Guid.NewGuid().ToString("N"));
@@ -62,7 +64,7 @@ static class InheritedPermissionChecks
             }
             var inheritedOnly = new[] { app, data, file }.All(path => Regex.Matches(Sddl(path), @"\(A;[A-Z]*ID[A-Z]*;").Count > 0 && !Regex.IsMatch(Sddl(path), @"\((A|D);(?![A-Z]*ID)[A-Z]*;"));
             var madeShape = !explicitDefault || !Sddl(made).Contains("ID;", StringComparison.Ordinal) && !Sddl(made).Contains("D:P", StringComparison.Ordinal);
-            check(inheritedOnly && madeShape, "The " + name + " fixture's folder and file carry only inherited permissions" + (explicitDefault ? " and its defaults file carries only the location's own entries, unprotected" : "") + ": " + Sddl(file));
+            check(inheritedOnly && madeShape, "The " + name + " fixture's folder and file carry only inherited permissions" + (explicitDefault ? " and its defaults file carries only the location's own entries, unprotected" : "") + (parent == location ? "" : ", in a folder carrying the location's entries") + ": " + Sddl(file));
             var review = Path.Combine(operations, "review.json");
             var journal = Path.Combine(operations, "journal.json");
             var preview = engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true);
