@@ -86,14 +86,17 @@ static class TreeDeleteChecks
             var noDelete = new FileSystemAccessRule(admins, FileSystemRights.Delete, AccessControlType.Deny);
             var noChildDelete = new FileSystemAccessRule(admins, FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Deny);
             var fileSecurity = refusingFile.GetAccessControl();
-            fileSecurity.AddAccessRule(noDelete);
-            refusingFile.SetAccessControl(fileSecurity);
             var folderSecurity = refusingFolder.GetAccessControl();
-            folderSecurity.AddAccessRule(noChildDelete);
-            refusingFolder.SetAccessControl(folderSecurity);
             List<string>? refusingLeft = null;
             var refusingError = "";
-            try { refusingLeft = FileLease.DeleteMatching(refusing, refusingListed); }
+            try
+            {
+                fileSecurity.AddAccessRule(noDelete);
+                refusingFile.SetAccessControl(fileSecurity);
+                folderSecurity.AddAccessRule(noChildDelete);
+                refusingFolder.SetAccessControl(folderSecurity);
+                refusingLeft = FileLease.DeleteMatching(refusing, refusingListed);
+            }
             catch (System.ComponentModel.Win32Exception error) { refusingError = ": " + error.Message; }
             finally
             {

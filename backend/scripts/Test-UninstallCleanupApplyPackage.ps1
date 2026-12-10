@@ -412,6 +412,8 @@ function global:Copy-Item {
     $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($undone.status -eq 'success' -and (Get-Content -LiteralPath $case.targets[1] -Raw).Trim() -eq 'original file' -and (Get-Content -LiteralPath $changedFile -Raw) -like '*changed after backup*' -and @($undone.restoredItems | Where-Object { @($_.left) -contains $changedFile }).Count -eq 1) 'Undo after a partial cleanup puts back what was deleted and leaves the newer kept file as it is, saying so'
     $case=New-Case 'changed-before-delete'; $a=$case.args
+    $nested=Join-Path $case.targets[0] 'nested'; $sibling=Join-Path $nested 'sibling.txt'; $sub=Join-Path $nested 'sub'; $inner=Join-Path $sub 'inner.txt'
+    New-Item -ItemType Directory -Path $sub | Out-Null; Set-Content -LiteralPath $sibling 'original sibling'; Set-Content -LiteralPath $inner 'original inner'
     $deletePrelude=@'
 function global:ConvertTo-Json {
     [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)][AllowNull()][object]$InputObject, [int]$Depth = 2, [switch]$Compress)
@@ -426,6 +428,15 @@ function global:ConvertTo-Json {
     $late=Read-Result (Invoke-ChildApply $a $deletePrelude $case.root)
     $lateFile=Join-Path $case.targets[0] 'nested\data.txt'
     Assert ($late.status -eq 'success' -and -not (Test-Path -LiteralPath $case.targets[1]) -and (Get-Content -LiteralPath $lateFile -Raw) -like '*changed before delete*' -and @($late.skipped | Where-Object { $_.target -eq $lateFile }).Count -eq 1) 'A file changed after its backup finished and before the delete reached it is kept and named'
+    Assert ((@($late.skipped.target | Sort-Object) -join '|') -eq (@($case.targets[0], $nested, $lateFile) -join '|') -and -not (Test-Path -LiteralPath $sibling) -and -not (Test-Path -LiteralPath $sub)) 'In a folder that keeps one changed file, only that file and the folders holding it are named as kept, and the file and subfolder beside it are removed' ($late.skipped | ConvertTo-Json -Compress)
+    Set-Content -LiteralPath $sibling 'made after cleanup'
+    $refused=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    $gate=@($refused.gates | Where-Object { $_.gateId -eq 'restore-destinations-unchanged' })
+    Assert ($refused.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($gate[0].evidence.conflicts | Where-Object { $_.target -eq $sibling }).Count -eq 1 -and (Get-Content -LiteralPath $sibling -Raw).Trim() -eq 'made after cleanup' -and -not (Test-Path -LiteralPath $sub) -and -not (Test-Path -LiteralPath $case.targets[1])) 'Undo refuses a deleted file whose path was made again with new content, keeps that content and puts nothing back' ($refused | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    Remove-Item -LiteralPath $sibling
+    $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Assert ($undone.status -eq 'success' -and (Get-Content -LiteralPath $sibling -Raw).Trim() -eq 'original sibling' -and (Get-Content -LiteralPath $inner -Raw).Trim() -eq 'original inner' -and (Get-Content -LiteralPath $case.targets[1] -Raw).Trim() -eq 'original file') 'Undo after a partial cleanup puts back the file and the subfolder deleted beside the kept file with their original contents' ($undone | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    Assert ((Get-Content -LiteralPath $lateFile -Raw) -like '*changed before delete*' -and @($undone.restoredItems | Where-Object { @($_.left) -contains $lateFile }).Count -eq 1) 'Undo leaves the kept file with its newer content and names it as left'
     $case=New-Case 'concurrent'; $a=$case.args
     New-Item -ItemType Directory -Path $a.BackupRoot | Out-Null
     $held=[IO.File]::Open($a.RollbackManifestPath+'.lock',[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
