@@ -213,15 +213,23 @@ try
             ordered.Rows[0].ToggleOn = true; await ordered.ReviewCommand.ExecuteAsync(null); ordered.Approved = true;
             var profile = ordered.ProfileId.Trim();
             var owner = other == "a different profile" ? "theirs" : profile;
-            TweakSelection[] change = other.EndsWith("same value", StringComparison.Ordinal) ? [new("setting", "on")] : owner == profile && earlier ? [] : [new("setting", "off")];
+            var same = other.EndsWith("same value", StringComparison.Ordinal);
             var choices = Path.Combine(folder, "settings", "choices.json");
             string? Bytes() => File.Exists(choices) ? Convert.ToBase64String(File.ReadAllBytes(choices)) : null;
             var window = new TweakChoiceStore(choices);
             string? left = null;
-            order.AfterSave = () => { window.Save(order.Catalog, owner, change, window.Read().Revision); left = Bytes(); };
+            TweakSelection[] applied = [], change = [];
+            order.AfterSave = () =>
+            {
+                applied = window.Read().Profiles.Single(saved => saved.Id == profile).Selections;
+                change = owner != profile ? [new("setting", "off")] : same ? applied
+                    : [new("setting", ordered.Rows[0].Choices.First(choice => choice.Id is "on" or "off" && choice.Id != applied.Single().OptionId).Id)];
+                window.Save(order.Catalog, owner, change, window.Read().Revision); left = Bytes();
+            };
             await ordered.ApplyCommand.ExecuteAsync(null);
             var mine = order.Choices.Read().Profiles.SingleOrDefault(saved => saved.Id == profile)?.Selections.Single().OptionId;
-            Check(Bytes() == left && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed"
+            Check(applied.Length == 1 && (owner != profile || change.SequenceEqual(applied) == same)
+                    && Bytes() == left && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed"
                     && ordered.Detail == AppLog.FullLanguageRequired + "\nThe choices this Apply saved were not put back, because another window changed the saved choices in the meantime."
                     && ordered.Rows[0].Selected.Id == (mine ?? ordered.Rows[0].Choices[0].Id),
                 "When another window saves " + other + " between a Windows apply's save and the helper's language refusal" + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,")
