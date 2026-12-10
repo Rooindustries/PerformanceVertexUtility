@@ -12,7 +12,7 @@ Get-ChildItem $out -File|Get-FileHash -Algorithm SHA256|Select-Object Path,Hash|
 $machineKeys=Get-RooIndustriesMachineKeySnapshot
 $redirect=New-RooIndustriesRegistryRedirect 'Cleanup'
 try {
-    $sibling=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($redirect.Key,$true);try {$sibling.SetValue('C:\ROO-INDUSTRIES-SIBLING','S-1-5-18')} finally {$sibling.Dispose()}
+    $sibling=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($redirect.Key,$true);try {$sibling.SetValue('C:\ROOINDUSTRIES-SIBLING','S-1-5-18')} finally {$sibling.Dispose()}
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$redirect.Key
     & $Dotnet (Join-Path $out 'RooIndustriesLaunchPolicyProbe.dll') --fixture-cleanup-checks $Frame *> (Join-Path $Frame 'checks.log')
     $code=$LASTEXITCODE
