@@ -64,7 +64,7 @@ try {
         '$start = [Diagnostics.ProcessStartInfo]::new(''powershell.exe'')'
         '$start.RedirectStandardOutput = $true'
         '$start.RedirectStandardError = $true'
-        '$start.Arguments = ''-NoProfile -Command ' + $command.Replace("'", "''") + ''''
+        '$start.Arguments = ''-NoProfile -Command ' + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($command) + ''''
         '$start.StandardOutputEncoding = [Text.Encoding]::GetEncoding(437)'
         '$start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)'
         '$ready = Join-Path $Root ([Guid]::NewGuid().ToString(''N''))'

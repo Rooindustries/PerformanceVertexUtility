@@ -127,15 +127,15 @@ $journalLock = $null
 try {
     $journalBackupPath = $null
     if ($ConfirmApply -and -not [string]::IsNullOrWhiteSpace($RecoveryJournal)) {
+        $generation = Assert-RooIndustriesGuidSegment $RecoveryGeneration 'The apply generation'
         $journalLock = Lock-RooIndustriesOperation $RecoveryJournal
         if (-not [IO.File]::Exists($RecoveryJournal)) { throw 'The app already closed this apply. Nothing was changed.' }
         $journal = (Read-RooIndustriesOperationJson $RecoveryJournal).data
-        $generationId = [Guid]::Empty
-        if (-not [Guid]::TryParseExact($RecoveryGeneration, 'N', [ref]$generationId) -or [string](Get-RooIndustriesPropertyValue $journal 'generation' '') -cne $RecoveryGeneration) {
+        if ([string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $journal 'generation' ''), $generation) -ne 0) {
             throw 'This process apply is no longer current. Nothing was changed.'
         }
         $journalBackupPath = [string](Get-RooIndustriesPropertyValue $journal 'path' '')
-        $expectedBackupPath = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($RecoveryJournal))) (Join-Path 'process-profile-backups' (Join-Path $RecoveryGeneration 'backup.json'))
+        $expectedBackupPath = Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($RecoveryJournal))) (Join-Path 'process-profile-backups' (Join-Path $generation 'backup.json'))
         if ([string]::IsNullOrWhiteSpace($journalBackupPath) -or -not [IO.Path]::IsPathRooted($journalBackupPath) -or -not [string]::Equals([IO.Path]::GetFullPath($journalBackupPath), $expectedBackupPath, [StringComparison]::OrdinalIgnoreCase) -or [IO.File]::Exists($journalBackupPath)) {
             throw 'The apply journal does not name a new backup. Nothing was changed.'
         }
@@ -268,7 +268,7 @@ try {
         } else {
             $defaultStateRoot = Join-Path $PSScriptRoot '..\state'
             $resolvedStateRoot = Resolve-RooIndustriesPath $StateRoot $defaultStateRoot
-            $backupPath = Join-Path (Join-Path $resolvedStateRoot (Join-Path 'process-profile-backups' $backupId)) 'backup.json'
+            $backupPath = Join-RooIndustriesPathSegment (Join-RooIndustriesPathSegment (Join-Path $resolvedStateRoot 'process-profile-backups') $backupId 'The profile backup id') 'backup.json' 'The profile backup record' 0
         }
         Ensure-RooIndustriesDirectory (Split-Path $backupPath -Parent)
         $backupManifest = [pscustomobject]@{

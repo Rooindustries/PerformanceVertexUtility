@@ -166,7 +166,7 @@ try {
     $serviceLog = Join-Path $tempRoot 'service-shim.log'
     @"
 param([Parameter(ValueFromRemainingArguments = `$true)][string[]]`$Rest)
-(`$Rest -join '|') | Add-Content -LiteralPath '$($serviceLog.Replace("'", "''"))'
+(`$Rest -join '|') | Add-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($serviceLog))'
 exit 0
 "@ | Set-Content -LiteralPath $serviceShim -Encoding UTF8
     $serviceShimRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-StutterOptimizationRealExecutor.ps1') -OptimizationId service-pause-preview -ServiceName 'FixtureService' -ServiceShimPath $serviceShim -ConfirmApply -AllowRealSystemExecution -UserApproved)

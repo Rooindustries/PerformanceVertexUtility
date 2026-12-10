@@ -84,7 +84,7 @@ def kept_frame(root: str):
 
 
 def ps_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    return "'" + re.sub("['\u2018-\u201b]", r'\g<0>\g<0>', value) + "'"
 
 
 def invoke(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):
@@ -499,10 +499,11 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
         native,
         helpers,
         f"$run={ps_literal(run)}",
+        f"$child={ps_literal(child_path)}",
         "$self=New-OwnedProcess (Get-Process -Id $PID);[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')),($self.Identity|ConvertTo-Json),[Text.UTF8Encoding]::new($false))",
         "$p=$null;$r=$null;$exit=1;$status='failed'",
         "try{",
-        f"$p=Start-Process -FilePath (Get-HarnessToolPath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe')) -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{child_path}\"' -WindowStyle Hidden -RedirectStandardOutput (Get-HarnessToolPath (Join-Path $run 'child.log')) -RedirectStandardError (Get-HarnessToolPath (Join-Path $run 'child-error.log')) -PassThru",
+        f"$p=Start-Process -FilePath (Get-HarnessToolPath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe')) -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"'+$child+'\"') -WindowStyle Hidden -RedirectStandardOutput (Get-HarnessToolPath (Join-Path $run 'child.log')) -RedirectStandardError (Get-HarnessToolPath (Join-Path $run 'child-error.log')) -PassThru",
         "$r=New-OwnedProcess $p;if($r){[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $run 'child.json')),($r.Identity|ConvertTo-Json),[Text.UTF8Encoding]::new($false))}",
         f"if(-not$p.WaitForExit({int(minutes * 60000)})){{Stop-OwnedProcess $r;throw 'Child timeout'}}",
         "$p.Refresh();$exit=$p.ExitCode;if($exit -eq 0){$status='completed'}",
