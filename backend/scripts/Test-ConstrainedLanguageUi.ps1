@@ -152,6 +152,25 @@ function Test-Arm([string]$Name,[scriptblock]$Body){
     try{& $Body;Write-Output ('PASS '+$Name)}
     catch{$failures.Add($Name);Write-Output ('FAIL '+$Name+': '+$_.Exception.Message)}
 }
+function Get-LogLines([string]$Like){@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName}|Where-Object {$_ -like $Like})}
+function Invoke-Element([string]$Id){
+    $element=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))
+    if(-not $element -or -not $element.Current.IsEnabled){return $false}
+    $pattern=$null
+    if($element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)){$pattern.Select()}
+    else{$element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    $true
+}
+function Invoke-Host([string]$Action,$Fields){
+    $request=[ordered]@{schemaVersion=1;repoRoot=$appRoot;confirm=$true}
+    foreach($name in $Fields.Keys){$request[$name]=$Fields[$name]}
+    $mode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+    Remove-Item Env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+    $ErrorActionPreference='Continue'
+    try{$reply=(@(ConvertTo-Json $request -Depth 8 -Compress|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') $Action '-' 2>$null) -join "`n")}
+    finally{$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE=$mode}
+    if($LASTEXITCODE -ne 0){throw ($Action+': '+$reply)}
+}
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
@@ -327,6 +346,148 @@ try {
     }
     Test-Arm 'The last saved settings stay on and say why when turning them off is refused' {Test-SavedSettingsOff}
     Test-Arm 'Saved settings with a running session stay on, the session keeps running, and the refusal is shown' {Test-SavedSettingsOff -WithSession}
+    Test-Arm 'Keeping saved settings at sign-in is refused before the saved settings lock is made' {
+        Close-App
+        $saved=New-SavedSettings
+        $lock=Join-Path $operations 'launch-profiles.lock'
+        try{
+            if(Test-Path -LiteralPath $lock){throw 'An earlier row left the saved settings lock'}
+            $like='*sign-in start for saved launch settings couldn''t be updated*'
+            $seen=(Get-LogLines $like).Count
+            Open-App 'profiles'
+            $script:lines=@()
+            Wait-Until {$script:lines=Get-LogLines $like;$script:lines.Count -gt $seen} {'Log lines: '+($script:lines -join ' | ')}
+            Close-App
+            if($script:lines[-1] -cnotlike ('*'+$sentence)){throw ('The refusal was not logged: '+$script:lines[-1])}
+            if(Test-Path -LiteralPath $lock){throw 'The saved settings lock was made'}
+        } finally {
+            try{Close-App}finally{Remove-Item -LiteralPath $saved.Folder -Recurse -Force -ErrorAction SilentlyContinue}
+        }
+    }
+    Test-Arm 'Deleting a saved process rule is refused before the rule file changes' {
+        $target=Join-Path $work 'rule-target.exe'
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
+        $policy=Join-Path $data 'process-rules'
+        $rule=[ordered]@{
+            schemaVersion=1;ruleId=[guid]::NewGuid().ToString('N');owner=$script:owner;name='Constrained rule';enabled=$false
+            matchMode='path';executablePath=$target;executableHash=$null;controls=[ordered]@{cpuPriority='Normal'};cpuSelection=$null
+        }
+        Invoke-Host 'rule-save' ([ordered]@{policyRoot=$policy;rule=$rule})
+        try{
+            $before=Get-Contents @(Join-Path $policy 'rules')
+            if(-not $before.Count){throw 'The rule was not saved'}
+            Open-App 'profiles'
+            $script:step=0
+            $script:status=''
+            $script:detail=''
+            Wait-Until {
+                if($script:step -eq 0 -and (Invoke-Element 'ProcessesTab')){$script:step=1}
+                if($script:step -eq 1){
+                    $rules=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules'))
+                    if(-not $rules){return $false}
+                    $rules.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                    $script:step=2
+                }
+                if($script:step -eq 2 -and (Invoke-Element 'ProcessDeleteRule')){$script:step=3}
+                $script:status=Get-Name 'ProcessStatus'
+                $script:detail=Get-Name 'ProcessDetail'
+                $script:step -eq 3 -and $script:status -cin @('Couldn''t update the rule.','Rule deleted.')
+            } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
+            Close-App
+            $seen='Status: '+$script:status+' || detail: '+$script:detail
+            if($script:status -cne 'Couldn''t update the rule.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
+            $after=Get-Contents @(Join-Path $policy 'rules')
+            if(Compare-Object $before $after -CaseSensitive){throw ('The rule changed: '+($after -join ' | '))}
+        } finally {
+            try{Close-App}finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
+        }
+    }
+    Test-Arm 'Restoring a saved app cleanup is refused before its journal changes' {
+        $folder=Join-Path $operations ('cleanup-batch-'+[guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $folder|Out-Null
+        try{
+            $operationId=[guid]::NewGuid().ToString('N')
+            $part=[ordered]@{
+                schemaVersion=1;owner=$script:owner;operationId=$operationId;source='registry';appId='constrained-fixture';displayName='Constrained fixture'
+                providerIdentityHash='A'*64;inventoryHash='B'*64;selection=@();registry=$null;files=$null
+            }
+            $partPath=Join-Path $folder 'part-preview.json'
+            Write-Json $partPath $part
+            $operation=[ordered]@{previewPath=$partPath;reviewHash=(Get-Sha $partPath);journalPath=(Join-Path $folder 'part-journal.json')}
+            $batch=[ordered]@{schemaVersion=1;batchId=[guid]::NewGuid().ToString('N');owner=$script:owner;parts=@([ordered]@{preview=$part;operation=$operation})}
+            $preview=Join-Path $folder 'preview.json'
+            Write-Json $preview $batch
+            Write-Json (Join-Path $folder 'journal.json') ([ordered]@{
+                schemaVersion=1;previewPath=$preview;reviewHash=(Get-Sha $preview);preview=$batch;restoreStarted=$false;status='applied'
+                cancellationId=$null;entries=@([ordered]@{operationId=$operationId;status='applied';error=$null});updatedAtUtc='2026-01-01T00:00:00Z'
+            })
+            $before=Get-Contents @($folder)
+            Open-App 'uninstall'
+            $script:clicked=$false
+            $script:status=''
+            $script:shown=@()
+            Wait-Until {
+                if(-not $script:clicked -and (Invoke-Element 'RemovedFilesRestore')){$script:clicked=$true}
+                $script:status=Get-Name 'RemovedFilesStatus'
+                $script:shown=Get-Texts
+                $script:clicked -and $script:status -clike 'Couldn''t restore*'
+            } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
+            Close-App
+            if(-not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown: '+($script:shown -join ' | '))}
+            $after=Get-Contents @($folder)
+            if(Compare-Object $before $after -CaseSensitive){throw ('The cleanup journal changed: '+($after -join ' | '))}
+        } finally {
+            try{Close-App}finally{Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
+        }
+    }
+    Test-Arm 'Creating a restore point is refused before a restore point folder is made' {
+        Open-App 'windows'
+        $script:step=0
+        $script:status=''
+        $script:detail=''
+        Wait-Until {
+            $window=Get-Window
+            if($script:step -eq 0 -and (Invoke-Element 'WindowsRestorePoints')){$script:step=1}
+            if($script:step -eq 1){
+                $create=$window.FindFirst($TS::Descendants,(Has $A::NameProperty ('Create restore point'+[char]0x2026)))
+                if(-not $create){return $false}
+                $create.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:step=2
+            }
+            if($script:step -eq 2 -and (Invoke-Element 'PrimaryButton')){$script:step=3}
+            $script:status=Get-Name 'WindowsTweaksStatus'
+            $script:detail=Get-Name 'WindowsTweaksDetail'
+            $script:step -eq 3 -and $script:status -cnotlike 'Creating*' -and $script:status -clike '*restore point*'
+        } {'Step: '+$script:step+' || status: '+$script:status+' || detail: '+$script:detail}
+        Close-App
+        $seen='Status: '+$script:status+' || detail: '+$script:detail
+        if($script:status -cne 'Couldn''t confirm the restore point.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
+        $made=@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'restore-point-*' -ErrorAction SilentlyContinue)
+        if($made.Count){throw ('A restore point folder was made: '+($made.Name -join ' | '))}
+    }
+    Test-Arm 'The first BIOS setup is refused before anything is downloaded or saved' {
+        $packages=Join-Path $data 'firmware\packages'
+        Open-App 'tools'
+        $script:step=0
+        $script:seen=0
+        $script:message=''
+        try{
+            Wait-Until {
+                if($script:step -eq 0 -and (Invoke-Element 'OpenFirmware')){$script:step=1}
+                $script:message=Get-Name 'FirmwareMessage'
+                if($script:step -eq 1 -and $script:message -ceq $sentence){
+                    $script:seen=(Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count
+                    if(Invoke-Element 'LoadFirmwareSettings'){$script:step=2}
+                }
+                $loadable=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'LoadFirmwareSettings'))
+                $script:step -eq 2 -and ((Test-Path -LiteralPath $packages) -or ($loadable -and $loadable.Current.IsEnabled -and (Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count -gt $script:seen))
+            } {'Step: '+$script:step+' || message: '+$script:message}
+            if(Test-Path -LiteralPath $packages){throw ('The setup saved files: '+(@(Get-ChildItem -LiteralPath $packages -Recurse -Force).FullName -join ' | '))}
+            if((Get-Name 'FirmwareMessage') -cne $sentence){throw ('BIOS message: '+(Get-Name 'FirmwareMessage'))}
+        } finally {
+            try{if($script:app -and -not $script:app.HasExited){Invoke-Element 'CancelFirmwareSetup'|Out-Null}}finally{Close-App}
+        }
+    }
     Close-App
     if($failures.Count){throw ($failures.Count.ToString()+' check(s) failed: '+($failures -join '; '))}
 } finally {
