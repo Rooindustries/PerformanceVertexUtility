@@ -165,6 +165,12 @@ static class UndoChangesChecks
         page = await Read(null);
         check(page.RestoreHeadline == "Couldn't check everything. Open this page again to retry." && Windows(page) == "Couldn't check",
             "An unreadable Windows tweaks state says it couldn't check and how to retry");
+        var governorError = App.Operations.GovernorError;
+        App.Operations.GovernorError = new InvalidOperationException("FULL_LANGUAGE_REQUIRED");
+        try { page = await Read(null); }
+        finally { App.Operations.GovernorError = governorError; }
+        check(Windows(page) == "Couldn't check" && page.RestoreRows.Single(row => row.Label == "Automatic app rules").Value == AppLog.Refusal("FULL_LANGUAGE_REQUIRED"),
+            "A refused rules read says why on its own row while an unreadable Windows tweaks state still says it couldn't check");
         var plan = Plan("op-1", "my-settings");
         page = await Read(new TweakRecovery(null, new ControlJournal(plan, "review", 1), "hash"));
         check(page.RestoreHeadline == "A Windows change didn't finish. Press Review recovery in Windows tweaks." && Windows(page) == "A change didn't finish · press Review recovery in Windows tweaks",

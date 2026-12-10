@@ -92,8 +92,10 @@ public partial class CpuSetsViewModel : ObservableObject
         catch (Exception error) { Status = "Couldn't read saved CPU controls."; Detail = error.Message; }
     }
 
+    public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
+
     [RelayCommand]
-    private Task RefreshAsync() => TryRefreshAsync();
+    private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
 
     public async Task<bool> TryRefreshAsync()
     {
@@ -109,8 +111,8 @@ public partial class CpuSetsViewModel : ObservableObject
                 Processes.Add(new CpuProcessChoice(process.Pid, process.Name ?? "Process"));
         }
         catch (Exception error) { Status = "Couldn't refresh processes."; Detail = error.Message; refreshed = false; }
+        try { await ReadSavedSelectionAsync(); }
         finally { Busy = false; }
-        await ReadSavedSelectionAsync();
         return refreshed;
     }
 

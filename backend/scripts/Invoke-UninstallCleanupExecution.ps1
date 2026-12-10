@@ -10,8 +10,9 @@ param(
     [switch]$OfficialUninstallCommandApproved,
     [switch]$CleanupDeletionManifestApproved
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 
 function ConvertFrom-RooIndustriesExecutionJsonOutput {
@@ -76,15 +77,29 @@ function New-RooIndustriesCleanupExecutionGate {
     }
 }
 
+function Get-RooIndustriesFixtureBackupPath([object]$Item,[string]$BackupRoot,[string]$BackupName) {
+    $source = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' '')).TrimEnd('\')
+    if (Test-RooIndustriesCleanupReparsePath $source -Recurse) { throw "Fixture target is reached through a link: $source" }
+    $reserve = 0
+    if (Test-Path -LiteralPath $source -PathType Container) {
+        $reserve = 12
+        foreach ($child in @(Get-ChildItem -LiteralPath $source -Recurse -Force)) {
+            $need = $child.FullName.Length - $source.Length + $(if ($child.PSIsContainer) { 12 } else { 0 })
+            if ($need -gt $reserve) { $reserve = $need }
+        }
+    }
+    $destination = Join-RooIndustriesPathSegment $BackupRoot $BackupName 'A cleanup item id' $reserve
+    if ((Test-Path -LiteralPath $source) -and (Test-Path -LiteralPath $destination)) { throw 'STATE_ID_NOT_SEGMENT: A cleanup backup already uses that name, so nothing was copied or deleted.' }
+    return $destination
+}
+
 function Copy-RooIndustriesFixtureBackup {
     param(
         [object]$Item,
-        [string]$BackupRoot
+        [string]$Destination
     )
     $itemId = [string](Get-RooIndustriesUninstallPropertyValue $Item 'itemId' '')
     $source = [System.IO.Path]::GetFullPath([string](Get-RooIndustriesUninstallPropertyValue $Item 'target' ''))
-    $safeId = ConvertTo-RooIndustriesStableId $itemId
-    $destination = Join-Path $BackupRoot $safeId
     $linked = Test-RooIndustriesCleanupReparsePath $source -Recurse
     $linked = $linked -or (Test-RooIndustriesCleanupReparsePath $destination)
     if ($linked) { throw "Fixture target is reached through a link: $source" }
@@ -141,6 +156,15 @@ try {
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
     $protectedItems = @($items | Where-Object { [bool](Get-RooIndustriesUninstallPropertyValue $_ 'protected' $false) })
     $unsupportedItems = @($items | Where-Object { [string](Get-RooIndustriesUninstallPropertyValue $_ 'type' '') -notin @('file','folder') })
+    $backupNames = @()
+    if ($ConfirmApply -and $AllowDisposableFixtureApply) {
+        $backupNames = @($items | ForEach-Object { Assert-RooIndustriesPathSegment (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $_ 'itemId' ''))) 'A cleanup item id' })
+        for ($first = 0; $first -lt $backupNames.Count; $first++) {
+            for ($second = $first + 1; $second -lt $backupNames.Count; $second++) {
+                if ([string]::CompareOrdinal($backupNames[$first], $backupNames[$second]) -eq 0) { throw 'STATE_ID_NOT_SEGMENT: Two cleanup items share one backup folder name, so nothing was copied or deleted.' }
+            }
+        }
+    }
     $resolvedFixtureRoot = if ([string]::IsNullOrWhiteSpace($FixtureRoot)) { $null } else { [System.IO.Path]::GetFullPath($FixtureRoot) }
     $resolvedBackupRoot = if ([string]::IsNullOrWhiteSpace($BackupRoot)) {
         if ([string]::IsNullOrWhiteSpace($resolvedFixtureRoot)) { $null } else { Join-Path $resolvedFixtureRoot '_roo-cleanup-backup' }
@@ -187,9 +211,12 @@ try {
     $rollbackManifestPath = $null
 
     if ($canApplyFixture) {
+        $rollbackManifestPath = Join-RooIndustriesPathSegment $resolvedBackupRoot 'rollback-manifest.json' 'The cleanup rollback manifest' 7
+        $destinations = @(for ($index = 0; $index -lt $items.Count; $index++) { Get-RooIndustriesFixtureBackupPath $items[$index] $resolvedBackupRoot $backupNames[$index] })
         Ensure-RooIndustriesUninstallDirectory $resolvedBackupRoot
-        foreach ($item in $items) {
-            $backup = Copy-RooIndustriesFixtureBackup $item $resolvedBackupRoot
+        for ($index = 0; $index -lt $items.Count; $index++) {
+            $item = $items[$index]
+            $backup = Copy-RooIndustriesFixtureBackup $item $destinations[$index]
             $backupRecords.Add($backup) | Out-Null
             $deleted = Remove-RooIndustriesFixtureTarget $item
             $deletedRecords.Add([pscustomobject]@{
@@ -199,7 +226,6 @@ try {
                 deleted = $deleted
             }) | Out-Null
         }
-        $rollbackManifestPath = Join-Path $resolvedBackupRoot 'rollback-manifest.json'
         $rollbackManifest = [pscustomobject]@{
             manifestId = 'cleanup-fixture-rollback-' + (ConvertTo-RooIndustriesStableId ([string](Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'appId' 'fixture'))) + '-' + (Get-RooIndustriesUninstallFileStamp)
             schemaVersion = 1

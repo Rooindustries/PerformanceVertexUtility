@@ -22,7 +22,7 @@ if($LASTEXITCODE -ne 0){throw 'The release Host fixture build failed.'}
 Check (Test-Path -LiteralPath (Join-Path $hostFolder 'hostpolicy.dll')) 'The fixture uses a self-contained release Host'
 $ps=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $cases=@(
-    @{name='worker';script='Invoke-ProcessPolicyWorker.ps1';arguments="-Action Status -PolicyRoot '"+(Join-Path $OutDir 'policy')+"'"},
+    @{name='worker';script='Invoke-ProcessPolicyWorker.ps1';arguments="-Action Status -PolicyRoot '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $OutDir 'policy'))+"'"},
     @{name='cleanup';script='Invoke-CleanupExclusions.ps1';arguments='-Action Status'}
 )
 foreach($case in $cases){
@@ -32,8 +32,8 @@ foreach($case in $cases){
 `$ErrorActionPreference='Stop';`$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false);`$OutputEncoding=[Console]::OutputEncoding
 foreach(`$name in @(Get-ChildItem Env:|Where-Object {`$_.Name -match '^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'}|ForEach-Object Name)){Remove-Item -LiteralPath ('Env:\'+`$name)}
 `$code=0
-try { & '$script' $($case.arguments);`$code=`$LASTEXITCODE } catch { Write-Output ('FATAL '+`$_.Exception.Message);`$code=1 }
-[pscustomobject]@{dotnetRoot=[Environment]::GetEnvironmentVariable('DOTNET_ROOT','Process');completed=`$true}|ConvertTo-Json|Set-Content -LiteralPath '$environment' -Encoding UTF8
+try { & '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($script))' $($case.arguments);`$code=`$LASTEXITCODE } catch { Write-Output ('FATAL '+`$_.Exception.Message);`$code=1 }
+[pscustomobject]@{dotnetRoot=[Environment]::GetEnvironmentVariable('DOTNET_ROOT','Process');completed=`$true}|ConvertTo-Json|Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($environment))' -Encoding UTF8
 exit `$code
 "@
     $output=Join-Path $OutDir ($case.name+'.out')
@@ -67,8 +67,8 @@ foreach($case in $cases){
 `$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false);`$OutputEncoding=[Console]::OutputEncoding
 foreach(`$entry in @(Get-ChildItem Env:|Where-Object {`$_.Name -match '^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'}|ForEach-Object Name)){Remove-Item -LiteralPath ('Env:\'+`$entry)}
 `$env:DOTNET_ROOT='$prior';`$code=0
-try { & '$script' $($case.arguments) -DotNetPath '$runtime';`$code=`$LASTEXITCODE } catch { Write-Output ('FATAL '+`$_.Exception.Message);`$code=1 }
-[pscustomobject]@{dotnetRoot=[Environment]::GetEnvironmentVariable('DOTNET_ROOT','Process');completed=`$true}|ConvertTo-Json|Set-Content -LiteralPath '$environment' -Encoding UTF8
+try { & '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($script))' $($case.arguments) -DotNetPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($runtime))';`$code=`$LASTEXITCODE } catch { Write-Output ('FATAL '+`$_.Exception.Message);`$code=1 }
+[pscustomobject]@{dotnetRoot=[Environment]::GetEnvironmentVariable('DOTNET_ROOT','Process');completed=`$true}|ConvertTo-Json|Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($environment))' -Encoding UTF8
 exit `$code
 "@
         $output=Join-Path $OutDir ($name+'.out');$errorLog=Join-Path $OutDir ($name+'.err')

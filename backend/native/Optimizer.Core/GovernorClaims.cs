@@ -332,6 +332,7 @@ internal static class GovernorClaims
         {
             var sessionPath = Path.Combine(directory, "session.json");
             if (!File.Exists(sessionPath)) continue;
+            if (Linked(directory, sessionPath, feature, evidence)) continue;
             using var session = Open(sessionPath, feature, OriginalFields, evidence);
             if (session is null) continue;
             var state = session.RootElement;
@@ -348,8 +349,7 @@ internal static class GovernorClaims
                 else evidence.Doubts.Add(new(feature, sessionPath, "an active restraint lists no process snapshot", OriginalFields, GovernorDoubt.NoSnapshot));
             }
             var backupPath = Path.Combine(directory, "backup.json");
-            if (!File.Exists(backupPath) && Text(state, "backupManifestPath") is { } recorded && Path.IsPathFullyQualified(recorded)) backupPath = recorded;
-            if (!File.Exists(backupPath)) continue;
+            if (!File.Exists(backupPath) || Linked(directory, backupPath, feature, evidence)) continue;
             using var backup = Open(backupPath, feature, OriginalFields, evidence);
             if (backup is null) continue;
             foreach (var snapshot in Items(backup.RootElement, "snapshots")) Snapshot(snapshot, feature, backupPath, evidence);
@@ -452,6 +452,16 @@ internal static class GovernorClaims
             if (Directory.Exists(games)) paths.AddRange(Directory.EnumerateDirectories(games).SelectMany(Directory.EnumerateDirectories).Select(field => Path.Combine(field, "journal.json")));
         }
         return paths;
+    }
+
+    private static bool Linked(string directory, string path, string feature, Evidence evidence)
+    {
+        var folder = new DirectoryInfo(directory).Attributes;
+        var file = new FileInfo(path).Attributes;
+        if ((int)folder == -1 || (int)file == -1) return true;
+        if (!folder.HasFlag(FileAttributes.ReparsePoint) && !file.HasFlag(FileAttributes.ReparsePoint)) return false;
+        evidence.Doubts.Add(new(feature, path, "it is a link to another place", OriginalFields, GovernorDoubt.NotRecord));
+        return true;
     }
 
     private static JsonDocument? Open(string path, string feature, string[] fields, Evidence evidence)

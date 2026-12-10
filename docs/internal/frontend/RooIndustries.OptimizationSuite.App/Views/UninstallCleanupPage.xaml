@@ -58,7 +58,7 @@
                 <TextBlock Text="Can't read installed apps yet" Style="{StaticResource SectionHeaderTextBlockStyle}"
                            Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                 <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" TextWrapping="Wrap"
-                           Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                           Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" AutomationProperties.AutomationId="RemoveAppsError" />
             </StackPanel>
         </Border>
 

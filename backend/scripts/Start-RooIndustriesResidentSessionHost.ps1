@@ -3,8 +3,9 @@ param(
     [int]$PollIntervalMilliseconds = 1000,
     [string]$OutputPath = ''
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
 
 try {

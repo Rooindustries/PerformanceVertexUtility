@@ -10,7 +10,7 @@ $results = New-Object System.Collections.Generic.List[object]
 $checks = New-Object System.Collections.Generic.List[object]
 $engine = Join-Path $Out 'engine'
 New-Item -ItemType Directory -Path $engine -Force | Out-Null
-foreach ($name in @('GameTuneSession.Common.ps1', 'ProcessProfile.Common.ps1', 'GovernorOwnership.Common.ps1', 'BrandCompatibility.Common.ps1', 'OperationState.Common.ps1', 'Stop-GameTuneSession.ps1', 'Get-GameTuneSessionStatus.ps1')) {
+foreach ($name in @('GameTuneSession.Common.ps1', 'ProcessProfile.Common.ps1', 'GovernorOwnership.Common.ps1', 'BrandCompatibility.Common.ps1', 'OperationState.Common.ps1', 'Stop-GameTuneSession.ps1', 'Get-GameTuneSessionStatus.ps1', 'FullLanguage.Common.ps1')) {
     Copy-Item -LiteralPath (Join-Path $Source "backend/scripts/$name") -Destination (Join-Path $engine $name)
 }
 Add-Type -TypeDefinition @'
@@ -220,8 +220,9 @@ try {
     }
     if ($Scenario -in 'All', 'LegacySelection') {
         $stateRoot = Join-Path $Out 'legacy-state'
-        $oldPath = Join-Path $stateRoot 'game-tune-sessions/older/session.json'
-        $newPath = Join-Path $stateRoot 'game-tune-sessions/current/session.json'
+        if (Test-Path -LiteralPath $stateRoot) { Remove-Item -LiteralPath $stateRoot -Recurse -Force }
+        $oldPath = Join-Path $stateRoot 'game-tune-sessions/legacy-before-first-write/session.json'
+        $newPath = Join-Path $stateRoot 'game-tune-sessions/current-with-backup/session.json'
         foreach ($item in @(@{ path = $oldPath; id = 'legacy-before-first-write'; status = 'running'; restorable = $false; started = '2026-10-22T01:00:00Z' }, @{ path = $newPath; id = 'current-with-backup'; status = 'completed'; restorable = $true; started = '2026-10-23T01:00:00Z' })) {
             $data = Read-RooIndustriesJsonFile (Join-Path $Source 'backend/samples/game-tune-session-confirmed.sample.json')
             $data.sessionId = $item.id; $data.sessionPath = $item.path; $data.status = $item.status; $data.sessionStatus = $item.status; $data.startedAtUtc = $item.started; $data.restorable = $item.restorable
@@ -235,7 +236,7 @@ try {
         foreach ($recover in @($false, $true, $true, $true)) {
             $status = & (Join-Path $engine 'Get-GameTuneSessionStatus.ps1') -StateRoot $stateRoot -RecoverInterrupted:$recover | ConvertFrom-Json
             $results.Add($status) | Out-Null
-            Check ($status.sessionId -eq 'current-with-backup' -and $status.restorable -and -not $status.active -and -not $status.recoveryPerformed) "Upgrade refresh with recovery=$recover keeps the newer Restore"
+            Check ($status.sessionId -eq 'current-with-backup' -and $status.restorable -and -not $status.active -and -not $status.recoveryPerformed -and @($status.errors).Count -eq 0) "Upgrade refresh with recovery=$recover keeps the newer Restore"
         }
         $explicit = & (Join-Path $engine 'Get-GameTuneSessionStatus.ps1') -SessionPath $oldPath -RecoverInterrupted | ConvertFrom-Json
         Check ($explicit.sessionId -eq 'legacy-before-first-write' -and [IO.File]::ReadAllText($oldPath) -ceq $oldBytes -and [IO.File]::ReadAllText($newPath) -ceq $newBytes -and (Test-Path -LiteralPath (Join-Path (Split-Path $newPath -Parent) 'backup.json'))) 'The legacy record remains addressable and both journals and the current backup remain intact'

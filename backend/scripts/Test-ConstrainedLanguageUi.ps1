@@ -1,0 +1,332 @@
+param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
+$ErrorActionPreference='Stop'
+$root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+. (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+if(-not $DotNetPath){
+    $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
+    $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
+}
+$work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-constrained-ui-'+[guid]::NewGuid().ToString('N'))
+$appRoot=Join-Path $work 'root'
+$appOut=Join-Path $work 'app\'
+$data=Join-Path $work 'data'
+$markerKey='Software\RooIndustriesConstrainedFixture-'+[guid]::NewGuid().ToString('N')
+$sentence='Windows locks down PowerShell on this PC (Constrained Language mode), so this can''t run here. Nothing was changed.'
+$app=$null
+$failures=[Collections.Generic.List[string]]::new()
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$A=[Windows.Automation.AutomationElement]
+$TS=[Windows.Automation.TreeScope]
+$CT=[Windows.Automation.ControlType]
+function Has($Property,$Value){[Windows.Automation.PropertyCondition]::new($Property,$Value)}
+function Get-Window{$A::RootElement.FindFirst($TS::Children,(Has $A::ProcessIdProperty $script:app.Id))}
+function Get-Names($Element,$Type){
+    if(-not $Element){return @()}
+    @($Element.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $Type))|ForEach-Object {$_.Current.Name})
+}
+function Get-Texts{Get-Names (Get-Window) $CT::Text}
+function Close-App{
+    $open=$script:app
+    $script:app=$null
+    if(-not $open -or $open.HasExited){return}
+    $open.CloseMainWindow()|Out-Null
+    if($open.WaitForExit(20000)){return}
+    $problem=Stop-RooIndustriesTestProcess $open
+    if($problem){throw $problem}
+}
+function Open-App([string]$Nav){
+    Close-App
+    $env:ROO_INDUSTRIES_INITIAL_NAV=$Nav
+    $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
+    [void]$script:app.Handle
+}
+function Get-Name([string]$Id){
+    $element=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))
+    if($element){$element.Current.Name}
+}
+function Get-AppLog([int]$Tail=15){' || app log: '+(@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail $Tail}) -join ' | ')}
+function Get-Screen{
+    if(-not $script:app){return 'No app was started.'}
+    $log=Get-AppLog
+    if($script:app.HasExited){
+        $copies=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustries.OptimizationSuite.App.exe'"|ForEach-Object {[string]$_.ProcessId+' '+$_.CommandLine})
+        return 'The app exited with code '+$script:app.ExitCode+'. Other copies: '+($copies -join ' | ')+$log
+    }
+    $window=Get-Window
+    if(-not $window){return 'The app is running with no window.'+$log}
+    $ids=@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.AutomationId}|Where-Object {$_}|Sort-Object -Unique)
+    'The app is running. Window: '+$window.Current.Name+' || ids: '+($ids -join ' ')+' || texts: '+(@(Get-Texts|Select-Object -First 60) -join ' | ')+$log
+}
+function Wait-Until([scriptblock]$Done,[scriptblock]$Seen){
+    $deadline=[DateTime]::UtcNow.AddSeconds(240)
+    $last=$null
+    while([DateTime]::UtcNow -lt $deadline){
+        try{if(& $Done){return};$last=$null}catch{$last=$_}
+        Start-Sleep -Milliseconds 250
+    }
+    $failed=if($last){' The last check failed: '+$last.Exception.Message}else{''}
+    throw ('Timed out. '+(& $Seen)+$failed+' || '+$(try{Get-Screen}catch{'The screen could not be read: '+$_.Exception.Message}))
+}
+function Get-Sha([string]$Path){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-','')}finally{$sha.Dispose()}
+}
+function Write-Json([string]$Path,$Value){[IO.File]::WriteAllText($Path,(ConvertTo-Json $Value -Depth 8),[Text.UTF8Encoding]::new($false))}
+function New-Preview([string]$Id){
+    [ordered]@{
+        schemaVersion=1;operationId=$Id;owner=$script:owner
+        launcher=[ordered]@{processId=4;creationTimeFileTimeUtc='1';executablePath=(Join-Path $work ('launcher-'+$Id+'.exe'))}
+        launcherHash='A'*64;gamePath=(Join-Path $work ('game-'+$Id+'.exe'));gameHash='B'*64;gameLength=1
+        gameModifiedAtUtc='2026-01-01T00:00:00Z';topologyHash='C'*64
+        originalAffinity=[ordered]@{group=0;mask='0x1'};controls=[ordered]@{cpuPriority='High'}
+        originalLaunchSettings=[ordered]@{imageKeyExisted=$false;optionsKeyExisted=$false;values=@{}}
+        launcherChanges=$null;acceptLauncherScope=$true
+    }
+}
+function New-SavedSettings{
+    $id=[guid]::NewGuid().ToString('N')
+    $folder=Join-Path $operations ('launch-profile-'+$id)
+    New-Item -ItemType Directory -Force -Path $folder|Out-Null
+    $preview=Join-Path $folder 'reviewed-preview.json'
+    Write-Json $preview (New-Preview $id)
+    Write-Json (Join-Path $folder 'profile.json') ([ordered]@{schemaVersion=1;profileId=$id;owner=$script:owner;enabled=$true;reviewHash=(Get-Sha $preview)})
+    [pscustomobject]@{Id=$id;Folder=$folder}
+}
+function New-ActiveSession($Saved,$Worker){
+    $folder=Join-Path $operations ('game-session-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path (Join-Path $folder 'session')|Out-Null
+    [IO.File]::WriteAllText((Join-Path $folder 'launch-profile.txt'),$Saved.Id)
+    $preview=Join-Path $folder 'preview.json'
+    Write-Json $preview (New-Preview $Saved.Id)
+    Write-Json (Join-Path $folder 'session\session.json') ([ordered]@{
+        schemaVersion=1;preview=(New-Preview $Saved.Id);previewPath=$preview;reviewHash=(Get-Sha $preview)
+        host=[ordered]@{processId=$Worker.Id;creationTimeFileTimeUtc=[string]$Worker.StartTime.ToFileTimeUtc();executablePath=$Worker.Path}
+        status='waiting';registryStatus='none';jobStatus='none';desiredAffinity=[ordered]@{group=0;mask='0x1'}
+        launcherJournal=$null;games=@();errors=@();updatedAtUtc=[DateTime]::UtcNow.ToString('o')
+    })
+    $folder
+}
+function Get-Contents([string[]]$Folders){
+    @(Get-ChildItem -LiteralPath $Folders -Recurse -File|Sort-Object FullName|ForEach-Object {$_.FullName+'='+(Get-Sha $_.FullName)})
+}
+function Test-SavedSettingsOff([switch]$WithSession){
+    Close-App
+    $saved=New-SavedSettings
+    $folders=@($saved.Folder)
+    $worker=$null
+    try{
+        if($WithSession){
+            $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 900' -WindowStyle Hidden -PassThru
+            $folders+=New-ActiveSession $saved $worker
+        }
+        $before=Get-Contents $folders
+        Open-App 'profiles'
+        $script:clicked=$false
+        $script:status=''
+        $script:detail=''
+        Wait-Until {
+            if(-not $script:clicked){
+                $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
+                $off.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:clicked=$true
+            }
+            $script:status=Get-Name 'GameSessionStatus'
+            $script:detail=Get-Name 'GameSessionDetail'
+            $script:status -clike 'Couldn''t turn off*' -or $script:status -clike 'Saved settings turned off*'
+        } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || detail: '+$script:detail}
+        Close-App
+        $seen='Status: '+$script:status+' || detail: '+$script:detail
+        if($script:status -cne 'Couldn''t turn off the saved settings.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen+(Get-AppLog 40))}
+        $after=Get-Contents $folders
+        if(Compare-Object $before $after -CaseSensitive){throw ('The saved settings or the session changed: '+($after -join ' | '))}
+        if($worker -and $worker.HasExited){throw 'The planted session host ended.'}
+    } finally {
+        try{Close-App}finally{
+            try{if($problem=Stop-RooIndustriesTestProcess $worker){throw $problem}}
+            finally{foreach($folder in $folders){Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}}
+        }
+    }
+}
+function Test-Arm([string]$Name,[scriptblock]$Body){
+    try{& $Body;Write-Output ('PASS '+$Name)}
+    catch{$failures.Add($Name);Write-Output ('FAIL '+$Name+': '+$_.Exception.Message)}
+}
+$setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
+$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
+$setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
+$savedEnvironment=Save-RooIndustriesEnvironment $setNames
+try {
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
+    New-RooIndustriesFixtureFolder $work
+    New-Item -ItemType Directory -Force -Path $data|Out-Null
+    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
+    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
+    New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend')|Out-Null
+    $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
+    $backend=$backend|Where-Object Name -notin 'native','bin','state'
+    $backend|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
+    $env:MSBUILDDISABLENODEREUSE='1'
+    $env:DOTNET_CLI_USE_MSBUILD_SERVER='0'
+    $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
+    $appProject=Join-Path $root 'docs\internal\frontend\RooIndustries.OptimizationSuite.App'
+    $appProject=Join-Path $appProject 'RooIndustries.OptimizationSuite.App.csproj'
+    $hooks=@('-p:RooIndustriesTestHooks=true','-p:GovernorTestHooks=true','-p:UseSharedCompilation=false','--disable-build-servers','-v','q')
+    & $DotNetPath publish $hostProject -c Debug --self-contained false -o (Join-Path $appRoot 'backend\bin\optimizer') @hooks
+    if($LASTEXITCODE -ne 0){throw 'The helper test build failed'}
+    & $DotNetPath build $appProject -c Debug -p:Platform=x64 -p:WindowsAppSDKSelfContained=true "-p:OutDir=$appOut" @hooks
+    if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
+    $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
+    $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE='ConstrainedLanguage'
+    $operations=Join-Path $data 'operations'
+    $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+    Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
+        Open-App 'dashboard'
+        $script:message=''
+        Wait-Until {$script:message=Get-Name 'DashboardError';$script:message} {'Shown: '+((Get-Texts) -join ' | ')}
+        if($script:message -cne $sentence){throw ('Dashboard error: '+$script:message)}
+    }
+    Test-Arm 'The helper''s provider script refuses first and the helper passes the refusal on' {
+        $request='{"schemaVersion":1,"repoRoot":'+(ConvertTo-Json $appRoot)+',"queueJournalPath":"fixture","appId":"fixture"}'
+        $ErrorActionPreference='Continue'
+        $reply=(@($request|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') 'cleanup-authority' '-' 2>$null) -join "`n").Trim()
+        $ErrorActionPreference='Stop'
+        $message=[string]($reply|ConvertFrom-Json).error.message
+        if($message -notmatch 'FULL_LANGUAGE_REQUIRED' -or $message -match 'core types'){throw ('Reply: '+$reply)}
+    }
+    Test-Arm 'Remove apps shows the refusal in place of its retry text' {
+        Open-App 'uninstall'
+        $script:message=''
+        Wait-Until {$script:message=Get-Name 'RemoveAppsError';$script:message} {'Shown: '+((Get-Texts) -join ' | ')}
+        if($script:message -cne $sentence){throw ('Remove apps error: '+$script:message)}
+    }
+    Test-Arm 'Undo changes says why it could not check game priority and background limits' {
+        Open-App 'restore'
+        $script:rows=@()
+        Wait-Until {
+            $script:rows=@((Get-Window).FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
+                $texts=@(Get-Names $_ $CT::Text)
+                if($texts.Count -and $texts[0] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$texts[0];value=$texts[1]}}
+            })
+            $script:rows.Count -eq 2
+        } {'Rows: '+(($script:rows|ForEach-Object {$_.label+' = '+$_.value}) -join ' | ')}
+        foreach($row in $script:rows){if($row.value -cne $sentence){throw ('The row does not say why: '+$row.label+' = '+$row.value)}}
+    }
+    Test-Arm 'Installing a ready update is refused with the same sentence' {
+        $env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0'
+        try{Open-App 'tools'}finally{Remove-Item Env:ROO_INDUSTRIES_TEST_UPDATE_READY}
+        $script:pressed=$false
+        $script:banner=@()
+        Wait-Until {
+            $window=Get-Window
+            if(-not $script:pressed){
+                $install=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'UpdateBannerInstall'))
+                if(-not $install -or -not $install.Current.IsEnabled){return $false}
+                $install.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:pressed=$true
+            }
+            $script:banner=Get-Names ($window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'UpdateBanner'))) $CT::Text
+            $script:banner -ccontains $sentence
+        } {'Pressed: '+$script:pressed+' || banner: '+($script:banner -join ' | ')}
+    }
+    Test-Arm 'The BIOS page reads the motherboard, is refused first and says why' {
+        Open-App 'tools'
+        $script:opened=$false
+        $script:message=''
+        $script:shown=@()
+        Wait-Until {
+            if(-not $script:opened){
+                $open=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'OpenFirmware'))
+                $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:opened=$true
+            }
+            $script:message=Get-Name 'FirmwareMessage'
+            $script:shown=Get-Texts
+            $script:message -ceq $sentence
+        } {'Opened: '+$script:opened+' || message: '+$script:message+' || shown: '+($script:shown -join ' | ')}
+        $raw=@($script:shown|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*' -or $_ -like '*Firmware inspection exited*'})
+        if($raw.Count){throw ('Shown: '+($script:shown -join ' | '))}
+    }
+    Test-Arm 'With advanced options shown, the Teredo row says Not available here and why, with no Retry, within 30 s of the app starting' {
+        Open-App 'windows'
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $script:ready=$false
+        $script:rows=@()
+        Wait-Until {
+            $window=Get-Window
+            if(-not $script:ready){
+                $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+                $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Game network compatibility')
+                $box=$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::ControlTypeProperty $CT::CheckBox),(Has $A::NameProperty 'Show advanced options')))
+                $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+                $script:ready=$true
+            }
+            $script:rows=@($window.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
+                $texts=Get-Names $_ $CT::Text
+                if(@($texts|Where-Object {$_ -ceq 'Game network compatibility'}).Count){[pscustomobject]@{texts=$texts;buttons=(Get-Names $_ $CT::Button)}}
+            })
+            $script:rows.Count -and -not @($script:rows|Where-Object {-not ($_.texts -ccontains 'Game network compatibility: current value Not available here' -and $_.texts -ccontains $sentence)}).Count
+        } {'Ready: '+$script:ready+' || rows: '+(($script:rows|ForEach-Object {$_.texts -join ' | '}) -join ' || ')}
+        $seconds=[int]$clock.Elapsed.TotalSeconds
+        'The Teredo row showed the refusal '+$seconds+' s after the app started'
+        if($seconds -ge 30){throw ('The refusal reached the row after '+$seconds+' s, too close to the 60 s Windows read limit')}
+        foreach($row in $script:rows){
+            $seen=($row.texts -join ' | ')+' || buttons: '+($row.buttons -join ' | ')
+            if(-not ($row.texts -ccontains 'Game network compatibility: current value Not available here')){throw ('The row is not marked Not available here: '+$seen)}
+            if(-not ($row.texts -ccontains $sentence)){throw ('The row does not say why: '+$seen)}
+            if($row.buttons -contains 'Retry'){throw ('The row offers Retry: '+$seen)}
+            if(@($row.texts|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*'}).Count){throw ('The row shows the raw code: '+$seen)}
+        }
+    }
+    Test-Arm 'A Windows setting the helper reads itself still checks in the mode' {
+        Open-App 'windows'
+        $script:step=0
+        $script:status=''
+        $script:shown=@()
+        $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
+        Wait-Until {
+            $window=Get-Window
+            if($script:step -eq 0){
+                $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+                $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('AI-generated themes in Edge')
+                $script:step=1
+            }
+            if($script:step -eq 1){
+                $row=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'windows.447cb476fb1e7015.select'))
+                if(-not $row){return $false}
+                $toggle=$row.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+                $script:step=2
+            }
+            if($script:step -eq 2){
+                $check=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
+                if(-not $check.Current.IsEnabled){return $false}
+                $check.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $script:step=3
+            }
+            $script:status=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksStatus')).Current.Name
+            $script:shown=Get-Texts
+            $script:step -eq 3 -and ($script:status -in @('1 change ready to review','Selected values already match') -or @($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count)
+        } {'Step: '+$script:step+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
+        $seen='Status: '+$script:status+' || shown: '+($script:shown -join ' | ')
+        if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
+        if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
+    }
+    Test-Arm 'The last saved settings stay on and say why when turning them off is refused' {Test-SavedSettingsOff}
+    Test-Arm 'Saved settings with a running session stay on, the session keeps running, and the refusal is shown' {Test-SavedSettingsOff -WithSession}
+    Close-App
+    if($failures.Count){throw ($failures.Count.ToString()+' check(s) failed: '+($failures -join '; '))}
+} finally {
+    try {
+        Close-App
+    } finally {
+        Restore-RooIndustriesEnvironment $savedEnvironment
+        try {
+            [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
+        } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

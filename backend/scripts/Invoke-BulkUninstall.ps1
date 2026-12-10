@@ -6,7 +6,8 @@ param(
     [string]$OutputPath='',
     [switch]$ConfirmApply, [switch]$ManualReviewApproved, [switch]$AllowFixtureExecution, [string]$FixtureClaimRoot=''
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     $root=[string]$Plan.fixtureRoot

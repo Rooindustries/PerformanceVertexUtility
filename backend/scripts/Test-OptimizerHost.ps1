@@ -136,7 +136,7 @@ if($Scenario -eq 'RequestFiles'){
         $echoRoot=Join-Path $caseRoot 'echo-root'
         [IO.Directory]::CreateDirectory((Join-Path $echoRoot 'backend\scripts'))|Out-Null
         [IO.Directory]::CreateDirectory((Join-Path $echoRoot 'backend\bin\optimizer'))|Out-Null
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Invoke-WindowsTweakRequest.ps1') -Destination (Join-Path $echoRoot 'backend\scripts\Invoke-WindowsTweakRequest.ps1')
+        foreach($script in 'Invoke-WindowsTweakRequest.ps1','FullLanguage.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $echoRoot ('backend\scripts\'+$script))}
         [IO.File]::WriteAllText((Join-Path $echoRoot 'backend\bin\optimizer\Optimizer.Host.dll'),'fixture')
         [IO.File]::WriteAllText((Join-Path $echoRoot 'echo.cmd'),"@echo off`r`nmore > `"%~dp0stdin.txt`"`r`nexit /b 0`r`n")
         $echoBody='{"schemaVersion":1,"profileId":"echo","selections":[{"settingId":"a","optionId":"b"}]}'
@@ -249,8 +249,8 @@ foreach($name in 'USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','ComSpec'){
 [IO.File]::AppendAllText('@LOG@',($seen|ConvertTo-Json -Compress)+[Environment]::NewLine)
 & '@SCRIPTS@\Get-CleanupAuthority.ps1' -QueueJournalPath $QueueJournalPath -AppId $AppId -AllowFixtureExecution:$AllowFixtureExecution
 '@
-    $authority=$authority.Replace('@LOG@',$helperLog.Replace("'","''"))
-    $authority=$authority.Replace('@SCRIPTS@',$PSScriptRoot.Replace("'","''"))
+    $authority=$authority.Replace('@LOG@',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($helperLog))
+    $authority=$authority.Replace('@SCRIPTS@',[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PSScriptRoot))
     [IO.File]::WriteAllText((Join-Path $probeScripts 'Get-CleanupAuthority.ps1'),$authority)
     $remover=Join-Path $root 'RooIndustriesHostRemover.exe'
     Add-Type @'

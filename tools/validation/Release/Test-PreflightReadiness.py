@@ -48,7 +48,7 @@ try:
             if contents:(out/(prefix+'-'+file)).write_text(contents)
         if success and mode=='contexts':
             cases=json.loads((out/(prefix+'-context-checks.json')).read_text(encoding='utf-8-sig'))
-            expected={'verified-current-only','missing-context-refuses','missing-task-refuses','missing-wrapper-refuses','foreign-task-refuses','parent-pid-refuses','native-parent-pid-refuses','parent-creationTimeFileTimeUtc-refuses','native-parent-creationTimeFileTimeUtc-refuses','parent-imagePath-refuses','native-parent-imagePath-refuses','task-xml-refuses','task-sddl-refuses','context-change-during-capture-refuses','direct-unwrapped-includes-all'}
+            expected={'verified-current-only','missing-context-refuses','missing-task-refuses','missing-wrapper-refuses','missing-wrapperSha256-refuses','wrapper-hash-refuses','wrapper-file-changed-refuses','foreign-task-refuses','parent-pid-refuses','native-parent-pid-refuses','parent-creationTimeFileTimeUtc-refuses','native-parent-creationTimeFileTimeUtc-refuses','parent-imagePath-refuses','native-parent-imagePath-refuses','task-xml-refuses','task-sddl-refuses','context-change-during-capture-refuses','direct-unwrapped-includes-all'}
             success=len(cases)==len(expected) and set(cases)==expected
         if success and mode=='performance':
             bound=json.loads((out/(prefix+'-bound.json')).read_text(encoding='utf-8-sig'))

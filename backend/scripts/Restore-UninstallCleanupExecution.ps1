@@ -7,8 +7,9 @@ param(
     [switch]$UserApproved,
     [string]$FixtureMarkerKey = ''
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 
 function Test-CleanupRestorePathInsideRoot {

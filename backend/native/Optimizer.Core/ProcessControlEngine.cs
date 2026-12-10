@@ -30,6 +30,10 @@ public sealed class ProcessControlEngine
     {
         using var target = Open(processId);
         var identity = target.Identity();
+#if GOVERNOR_TEST_HOOKS
+        Reached?.Invoke("previewing");
+        if (processId == ProcessPolicyStore.ReusedPid) identity = identity with { CreationTimeFileTimeUtc = "1" };
+#endif
         if (_excluded(identity)) throw new InvalidOperationException("This application is excluded by the protection policy.");
         target.RequireUnprotected();
         var topology = target.Topology();
@@ -102,9 +106,16 @@ public sealed class ProcessControlEngine
                 catch (Exception error) { existing.Status = "needsReconciliation"; change.Error = error.Message; }
                 change.Observed = observation.Value;
             }
+#if GOVERNOR_TEST_HOOKS
+            Reached?.Invoke("rechecked");
+#endif
+            if (existing.Status == "needsReconciliation" && observedTarget.HasExited) existing.Status = "expired";
             if (before != JsonSerializer.Serialize(existing, OperationFiles.Json)) Save(journalPath, existing);
             return existing;
         }
+#if GOVERNOR_TEST_HOOKS
+        Reached?.Invoke("opening");
+#endif
         using var target = Open(preview.Identity.ProcessId, preview.Desired.Keys);
         preview.Identity.Verify(target.Identity());
         if (_excluded(preview.Identity)) throw new InvalidOperationException("This application is now excluded by the protection policy.");
@@ -168,6 +179,9 @@ public sealed class ProcessControlEngine
 
     private static ProcessControlJournal Execute(ProcessTarget target, ProcessControlJournal journal, string journalPath)
     {
+#if GOVERNOR_TEST_HOOKS
+        Reached?.Invoke("applying");
+#endif
         var failed = false;
         foreach (var change in journal.Changes)
         {
@@ -201,7 +215,7 @@ public sealed class ProcessControlEngine
                 Save(journalPath, journal);
             }
         }
-        journal.Status = failed ? "needsReconciliation" : "applied";
+        journal.Status = failed ? (target.HasExited ? "expired" : "needsReconciliation") : "applied";
         Save(journalPath, journal);
         return journal;
     }
@@ -256,6 +270,9 @@ public sealed class ProcessControlEngine
         Restore(journalPath, false, false, false, new Ownership(dataRoot, repoRoot, journalPath));
 
     internal ProcessControlJournal RestoreGovernor(string journalPath, bool relinquished) => Restore(journalPath, false, true, relinquished, null);
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? Reached { get; set; }
+#endif
 
     private sealed record Ownership(string DataRoot, string? RepoRoot, string JournalPath)
     {
@@ -287,6 +304,9 @@ public sealed class ProcessControlEngine
         }
         using (target)
         {
+#if GOVERNOR_TEST_HOOKS
+            Reached?.Invoke("opened");
+#endif
             var identity = target.Identity();
             if (identity.CreationTimeFileTimeUtc != journal.Preview.Identity.CreationTimeFileTimeUtc)
             {
@@ -296,6 +316,9 @@ public sealed class ProcessControlEngine
             }
             journal.Preview.Identity.Verify(identity);
             target.RequireUnprotected();
+#if GOVERNOR_TEST_HOOKS
+            Reached?.Invoke("restoring");
+#endif
             var conflicts = false;
             JsonElement Release(string name, string[] holders)
             {
@@ -390,7 +413,7 @@ public sealed class ProcessControlEngine
                 if (!early && int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 10000));
 #endif
             }
-            journal.Status = conflicts ? "needsReconciliation" : journal.Changes.Any(IsAttempted) ? journal.Status : "restored";
+            journal.Status = conflicts ? (target.HasExited ? "expired" : "needsReconciliation") : journal.Changes.Any(IsAttempted) ? journal.Status : "restored";
             Save(journalPath, journal);
         }
         return journal;

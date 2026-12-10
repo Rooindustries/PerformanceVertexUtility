@@ -6,8 +6,9 @@ param(
     [string]$OutputPath = '',
     [switch]$ConfirmApply
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1')
 $script:GovernorAlreadyClosed = 'This app was already closed or restarted. Its limits ended with it, so nothing remains to restore.'
 
@@ -147,22 +148,23 @@ function New-GovernorRestorePreview {
 }
 
 try {
+    $selectedId = if ($PSBoundParameters.ContainsKey('SessionId')) { Assert-RooIndustriesPathSegment $SessionId 'The governor session id' }
     $session = $null
     $resolvedSessionPath = $null
-    if (-not [string]::IsNullOrWhiteSpace($SessionId) -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {
+    if ($null -ne $selectedId -or -not [string]::IsNullOrWhiteSpace($SessionPath)) {
         $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
         if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
             throw 'The selected process governor session file was not found.'
         }
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+        $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId
     }
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         if ($null -eq $session) {
             $resolvedSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $SessionId $SessionPath $StateRoot
         }
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-            if ($null -eq $session) { $session = Read-RooIndustriesJsonFile $resolvedSessionPath }
-            $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
+            if ($null -eq $session) { $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId -Found }
+            $BackupPath = Resolve-RooIndustriesSessionBackupFile $resolvedSessionPath ([string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' ''))
         }
     }
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
@@ -174,32 +176,33 @@ try {
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.governor.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {
         throw 'The process governor backup is not a confirmed backup for this session type.'
     }
-    $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')
+    $sessionIdValue = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) 'The governor session id'
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
-    if ([string]::IsNullOrWhiteSpace($sessionIdValue) -or [string]::IsNullOrWhiteSpace($profileId)) {
+    if ([string]::IsNullOrWhiteSpace($profileId)) {
         throw 'The process governor backup identity is incomplete.'
     }
-    if (-not [string]::IsNullOrWhiteSpace($SessionId) -and $SessionId -cne $sessionIdValue) {
+    if ($null -ne $selectedId -and [string]::CompareOrdinal($selectedId, $sessionIdValue) -ne 0) {
         throw 'The process governor session ID does not match the selected backup.'
     }
     if ($null -eq $session) {
         $candidateSessionPath = Resolve-RooIndustriesProcessGovernorSessionFile $sessionIdValue '' $StateRoot
         if ($candidateSessionPath -and (Test-Path -LiteralPath $candidateSessionPath)) {
             $resolvedSessionPath = $candidateSessionPath
-            $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+            $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
         }
     }
     if ($null -ne $session) {
         $sessionBackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
         $recordedSessionPath = [string](Get-RooIndustriesPropertyValue $session 'sessionPath' '')
-        if ([string](Get-RooIndustriesPropertyValue $session 'sessionId' '') -cne $sessionIdValue -or
-            [string](Get-RooIndustriesPropertyValue $session 'profileId' '') -cne $profileId -or
+        if (-not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $session 'sessionId' '')) $sessionIdValue) -or
+            -not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $session 'profileId' '')) $profileId) -or
             [string]::IsNullOrWhiteSpace($sessionBackupPath) -or
             -not [string]::Equals((Resolve-RooIndustriesPath $sessionBackupPath $sessionBackupPath), $resolvedBackupPath, [StringComparison]::OrdinalIgnoreCase) -or
             (-not [string]::IsNullOrWhiteSpace($recordedSessionPath) -and -not [string]::Equals((Get-RooIndustriesProcessGovernorSessionFileFromPath $recordedSessionPath), $resolvedSessionPath, [StringComparison]::OrdinalIgnoreCase))) {
             throw 'The process governor session and backup identity do not match.'
         }
     }
+    $sessionFiles = if ($ConfirmApply -and $resolvedSessionPath) { Get-RooIndustriesSessionFilePaths (Split-Path $resolvedSessionPath -Parent) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $preview = New-Object System.Collections.Generic.List[object]
@@ -383,7 +386,7 @@ try {
     }
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+        $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = ($status -in @('partial', 'failed'))
@@ -392,7 +395,7 @@ try {
         $session.skippedItems = $skippedOut
         $session.completedAtUtc = Get-RooIndustriesUtcStamp
         Write-RooIndustriesProcessGovernorJsonFile $session $resolvedSessionPath
-        Add-RooIndustriesProcessGovernorLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
+        Add-RooIndustriesProcessGovernorLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath

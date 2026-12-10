@@ -40,7 +40,7 @@ function Test-ParentCompletion([int]$ExitCode,[switch]$AlreadyFinished) {
  $Scenario='modes';$scenarioScript='fixture';$Minutes=1;$script:ChildCompleted=$false;$script:PersistentResources=$null
  $done=Join-Path $out 'modes.done'
  $task='RooIndustries_UiOwnership_'+[Guid]::NewGuid().ToString('N');$fixtureTasks.Add($task)
- $code="[IO.File]::WriteAllText('"+$done.Replace("'","''")+"','x'); Start-Sleep -Seconds 3; exit "+$ExitCode
+ $code="[IO.File]::WriteAllText('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($done)+"','x'); Start-Sleep -Seconds 3; exit "+$ExitCode
  $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
  $taskReceipt=Register-OwnedProbeTask $task (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') ('-NoProfile -NonInteractive -EncodedCommand '+$encoded) $out 'S-1-5-18' 1 5
  try{

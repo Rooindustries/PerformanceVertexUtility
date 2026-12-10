@@ -40,7 +40,7 @@ $sentinelFile=Join-Path $existing 'keep.txt'
 [IO.File]::WriteAllText($sentinelFile,'unrelated-existing-temp')
 $beforeHash=(Get-FileHash -LiteralPath $sentinelFile).Hash
 foreach($a in @($isolations|Sort-Object {$_.Right.Extent.StartOffset} -Descending)){
-    $replacement=if($a.Left.VariablePath.UserPath -ceq 'app'){"'"+(Join-Path $Frame 'absent-app').Replace("'","''")+"'"}else{"@('"+$temp.Replace("'","''")+"')"}
+    $replacement=if($a.Left.VariablePath.UserPath -ceq 'app'){"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $Frame 'absent-app'))+"'"}else{"@('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($temp)+"')"}
     $text=$text.Substring(0,$a.Right.Extent.StartOffset)+$replacement+$text.Substring($a.Right.Extent.EndOffset)
 }
 $isolated=Join-Path (Split-Path $helper) 'Measure-SetupTempAcl.fixture.ps1'

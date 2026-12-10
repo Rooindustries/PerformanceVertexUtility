@@ -192,7 +192,7 @@ function Test-RooIndustriesLimitedEnded($Launch) {
     return $null -eq $Launch.target -or $Launch.target.HasExited
 }
 
-function Stop-RooIndustriesProcess($Process) {
+function Stop-RooIndustriesTestProcess($Process) {
     if ($null -eq $Process) { return }
     try {
         if (-not $Process.HasExited) { $Process.Kill() }
@@ -202,7 +202,7 @@ function Stop-RooIndustriesProcess($Process) {
     }
 }
 
-function Stop-RooIndustriesLimited($Launch) { Stop-RooIndustriesProcess $Launch.target }
+function Stop-RooIndustriesLimited($Launch) { Stop-RooIndustriesTestProcess $Launch.target }
 
 function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
     $clock = [Diagnostics.Stopwatch]::StartNew()

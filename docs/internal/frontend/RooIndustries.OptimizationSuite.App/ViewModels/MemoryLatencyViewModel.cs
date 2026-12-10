@@ -40,11 +40,11 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
         if (inventory is null && classification is null)
         {
             AppLog.Write(nameof(MemoryLatencyViewModel), "Memory read failed: " + (inventoryResult.Error ?? "no inventory") + " | " + (classificationResult.Error ?? "no classification"));
-            throw new InvalidOperationException(inventoryResult.Error == AppLog.MissingFiles || classificationResult.Error == AppLog.MissingFiles ? AppLog.MissingFiles : ReadFailed);
+            throw new InvalidOperationException(AppLog.Refusal(inventoryResult.Error) ?? AppLog.Refusal(classificationResult.Error) ?? (inventoryResult.Error == AppLog.MissingFiles || classificationResult.Error == AppLog.MissingFiles ? AppLog.MissingFiles : ReadFailed));
         }
         if (classificationResult.Stale) RevalidateAfterLoad();
         if (classification is null) AppLog.Write(nameof(MemoryLatencyViewModel), "App memory list failed: " + (classificationResult.Error ?? "no classification"));
-        TopMemoryNote = classification is null ? TopUnavailable : "";
+        TopMemoryNote = classification is null ? AppLog.Refusal(classificationResult.Error) ?? TopUnavailable : "";
         var hardware = await hardwareRead;
         TelemetrySnapshot? telemetry = null;
 

@@ -21,8 +21,11 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     public ObservableCollection<AuditRow> HistoryRows { get; } = new();
     public bool HasHistory => HistoryRows.Count > 0;
 
+    private string? _refusal, _sessionRefusal, _governorRefusal, _windowsRefusal, _rulesRefusal;
+
     protected override async Task LoadCoreAsync()
     {
+        _windowsRefusal = _rulesRefusal = null;
         var sessionRead = App.Live.GetGameTuneSessionStatusAsync();
         var governorRead = App.Live.GetProcessGovernorSessionStatusAsync();
         var gamesRead = App.Operations.ReadGameSessionsAsync();
@@ -30,9 +33,14 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var rulesRead = ReadRulesAsync();
         var windows = await windowsRead;
         var rules = await rulesRead;
-        var session = await sessionRead;
-        var governor = await governorRead;
+        var sessionResult = await sessionRead;
+        var governorResult = await governorRead;
+        var session = sessionResult.Value;
+        var governor = governorResult.Value;
         var games = await gamesRead;
+        _sessionRefusal = AppLog.Refusal(sessionResult.Error);
+        _governorRefusal = AppLog.Refusal(governorResult.Error);
+        _refusal = _windowsRefusal ?? _rulesRefusal ?? _sessionRefusal ?? _governorRefusal ?? games.Select(game => AppLog.Refusal(game.Worker.Error)).FirstOrDefault(text => text is not null);
 
         BuildRestore(
             session?.DryRun == false || session?.Status == "notFound" ? RecoveryAvailable(session.Status, session.Restorable) : null,
@@ -41,14 +49,14 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         IsEmpty = false;
     }
 
-    private static async Task<TweakRecovery?> ReadWindowsAsync()
+    private async Task<TweakRecovery?> ReadWindowsAsync()
     {
-        try { return await App.Operations.ReadWindowsRecoveryAsync(); } catch (Exception) { return null; }
+        try { return await App.Operations.ReadWindowsRecoveryAsync(); } catch (Exception error) { _windowsRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
-    private static async Task<GovernorSnapshot?> ReadRulesAsync()
+    private async Task<GovernorSnapshot?> ReadRulesAsync()
     {
-        try { return await App.Operations.ReadGovernorAsync(); } catch (Exception) { return null; }
+        try { return await App.Operations.ReadGovernorAsync(); } catch (Exception error) { _rulesRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
     private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules)
@@ -69,17 +77,17 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var restart = windows?.Pending is { Phase: "awaiting-restart" } pending && windows.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
         RestoreHeadline = restart ? "A Windows feature change needs a restart. After you restart, press Review recovery in Windows tweaks to finish it." : windows?.Pending is not null ? "A Windows change didn't finish. Press Review recovery in Windows tweaks." : restorable
             ? "You've got changes you can undo. Each row tells you where."
-            : unavailable ? "Couldn't check everything. Open this page again to retry."
+            : unavailable ? _refusal ?? "Couldn't check everything. Open this page again to retry."
                 : Nothing + ".";
         RestoreState = windows?.Pending is not null ? "medium" : restorable && !unavailable ? "safe" : unavailable ? "medium" : "neutral";
 
         RestoreRows.Add(new StatusLine(
             "Game priority",
-            gameRecovery == true ? "Can undo · press Restore under Game priority in Games > Background apps" : gameRecovery == false ? Nothing : CouldNotCheck,
+            gameRecovery == true ? "Can undo · press Restore under Game priority in Games > Background apps" : gameRecovery == false ? Nothing : Unchecked(_sessionRefusal),
             gameRecovery == true ? "safe" : gameRecovery == false ? "neutral" : "medium"));
         RestoreRows.Add(new StatusLine(
             "Background limits",
-            governorRecovery == true ? "Can undo · press Restore under Background limits in Games > Background apps" : governorRecovery == false ? Nothing : CouldNotCheck,
+            governorRecovery == true ? "Can undo · press Restore under Background limits in Games > Background apps" : governorRecovery == false ? Nothing : Unchecked(_governorRefusal),
             governorRecovery == true ? "safe" : governorRecovery == false ? "neutral" : "medium"));
         RestoreRows.Add(new StatusLine(
             AppRules,
@@ -93,12 +101,12 @@ public partial class RestoreLogsViewModel : PageViewModelBase
                     ? GovernorDisplay.StillHave(leftoverApps) + " rule settings · " + (rules!.ScheduledTask?.Restarts == true ? "starts again by itself within a minute · " : "") + "pause them in Games > Processes to undo"
                     : rules!.ScheduledTask?.Restarts == true ? "starts again by itself within a minute" : "press Start in Games > Processes"),
                 "notResponding" => "Not responding · " + (leftoverApps > 0 ? GovernorDisplay.StillHave(leftoverApps) + " rule settings · " : "") + "open Games > Processes",
-                _ => CouldNotCheck,
+                _ => Unchecked(_rulesRefusal),
             } + (leftAsSet ? " · " + ProcessControlEngine.LeftAsSet : ""),
             rulesState switch { "running" => signIn == "yes" ? "safe" : "medium", "paused" or "off" when leftoverApps == 0 && rules!.Worker.HostRunning is not null => "neutral", _ => "medium" }));
 
         var profiles = windows?.State?.Profiles.Length ?? 0;
-        RestoreRows.Add(new StatusLine("Windows tweaks", windows is null ? CouldNotCheck : windows.Pending is not null ? restart ? "Restart your PC, then press Review recovery in Windows tweaks" : "A change didn't finish · press Review recovery in Windows tweaks" :
+        RestoreRows.Add(new StatusLine("Windows tweaks", windows is null ? Unchecked(_windowsRefusal) : windows.Pending is not null ? restart ? "Restart your PC, then press Review recovery in Windows tweaks" : "A change didn't finish · press Review recovery in Windows tweaks" :
             profiles > 0 ? profiles + (profiles == 1 ? " profile to undo" : " profiles to undo") : Nothing, windows is null || windows.Pending is not null ? "medium" : profiles > 0 ? "safe" : "neutral"));
         foreach (var profile in windows?.State?.Profiles ?? [])
             RestoreRows.Add(new StatusLine(ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), profile.Selections.Length + (profile.Selections.Length == 1 ? " setting · undo it in Windows tweaks" : " settings · undo them in Windows tweaks"), "safe"));
@@ -175,11 +183,13 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     private const string Nothing = "Nothing to undo";
     private const string AppRules = "Automatic app rules";
     private const string CouldNotCheck = "Couldn't check";
+    private static string Unchecked(string? refusal) => refusal ?? CouldNotCheck;
 
     private static string GameName(ProtectedSessionState state) => Naming.FriendlyName(Path.GetFileNameWithoutExtension(state.Preview.GamePath));
 
     private static string SessionText(ProtectedSessionStatus status)
     {
+        if (AppLog.Refusal(status.Error) is { } refusal) return refusal;
         if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session · open Games" : CouldNotCheck;
         if (status.HostRunning is null || status.Error is not null) return "Couldn't check this session · open Games";
         if (GameSessionDisplay.Restored(status)) return state.Games.Any(game => !game.Exited && game.Fields.Any(field => field.Status == "restartRequired"))

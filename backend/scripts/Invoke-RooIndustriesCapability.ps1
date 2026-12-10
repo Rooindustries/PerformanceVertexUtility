@@ -14,8 +14,9 @@ param(
     [string]$OutputPath = ''
 )
 
-Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot 'CapabilityRouter.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
@@ -478,7 +479,7 @@ function Invoke-RooIndustriesRoutedScript {
     }
     if ($TimeoutSeconds -le 0) { $TimeoutSeconds = 60 }
 
-    $start = Get-RooIndustriesPowerShellStart $scriptPath @($Arguments)
+    $start = Get-RooIndustriesPowerShellStart $scriptPath @($Arguments | Where-Object { $null -ne $_ })
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $start.filePath
     $psi.Arguments = $start.commandLine

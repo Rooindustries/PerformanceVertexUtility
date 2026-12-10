@@ -19,6 +19,7 @@ static class PowerShellControls
         }
     };
     private const string ResultPrefix = "ROO_INDUSTRIES_CONTROL ";
+    private const string LanguageRefusal = "FULL_LANGUAGE_REQUIRED";
     internal static Func<object, Process> Launcher { get; set; } = Start;
     public static TweakControlRead Read(ControlAddress address) => Parse(Invoke(new { action = "read", address }));
     public static void Write(TweakControlRead before, JsonElement after) => Invoke(new { action = "write", address = before.Address, before, after });
@@ -110,6 +111,13 @@ static class PowerShellControls
                 return done;
             }
             try { reader.Wait(); } catch (AggregateException) { }
+            var said = errors.GetAwaiter().GetResult();
+            if (process.ExitCode != 0 && said.Contains(LanguageRefusal, StringComparison.Ordinal))
+            {
+                var refused = new IOException("Windows control helper exited " + process.ExitCode + ": " + said.Trim() + " " + stray.ToString().Trim());
+                foreach (var address in batch.Skip(done)) results[address] = (null, refused);
+                return batch.Count;
+            }
             results[batch[done]] = ReadSingle(batch[done]);
             return done + 1;
         }

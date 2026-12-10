@@ -3,8 +3,9 @@ param(
     [int]$DurationMilliseconds = 250,
     [string]$OutputPath = ''
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
 $typeDefinition = @"

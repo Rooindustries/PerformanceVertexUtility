@@ -34,7 +34,7 @@ function New-RunnerShim {
         [ValidateSet('Success','FailOfficial')]
         [string]$Behavior
     )
-    $escapedLog = $LogPath.Replace("'", "''")
+    $escapedLog = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($LogPath)
     $content = @'
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 $logPath = '__LOG__'
@@ -219,7 +219,7 @@ try {
     @"
 param([string]`$Value)
 [pscustomobject]@{ value = `$Value; cwd = (Get-Location).Path } | ConvertTo-Json -Compress
-'real-runner' | Set-Content -LiteralPath '$($realLogPath.Replace("'", "''"))' -Encoding UTF8
+'real-runner' | Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($realLogPath))' -Encoding UTF8
 exit 0
 "@ | Set-Content -LiteralPath $realShimPath -Encoding UTF8
     $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

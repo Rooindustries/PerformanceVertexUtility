@@ -64,7 +64,7 @@ function Get-NewProcessCheck([Diagnostics.Process]$Process){
         gpuOnTime=($inFirst -and (@($first.applied) -contains 'gpuPriority' -or $gpuNext))
         processorSeconds=[double]$finish.processorSeconds}
 }
-function Stop-Fixture($Process){foreach($problem in @(Stop-RooIndustriesProcess $Process)){throw $problem}}
+function Stop-Fixture($Process){foreach($problem in @(Stop-RooIndustriesTestProcess $Process)){throw $problem}}
 function Start-Limited([string]$Script){return (Start-RooIndustriesLimited $root $Script $limitedLaunches)}
 function Start-Probe([string]$Name='RooIndustriesGovernorProbe.exe') {
     $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $probeDirectory $Name),'3600')
@@ -473,7 +473,9 @@ public static class RooIndustriesGovernorDenied {
     $manual=Start-Process -FilePath $DotNetPath -ArgumentList ('"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') -WindowStyle Hidden -PassThru
     Remove-Item Env:\ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS
     $crashActive={@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]}
-    Assert ($null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and $null -ne (& $crashActive)} 15)) 'A worker with the restore pause hook applies the rule'
+    $null=$manual.Handle
+    $crashApplied=Wait-Until {(Same (Read-Controls $first) $wanted) -and $null -ne (& $crashActive)} 15
+    Assert ($null -ne $crashApplied) ('A worker with the restore pause hook applies the rule'+$(if($null -eq $crashApplied){': '+([ordered]@{workerExited=$manual.HasExited;exitCode=$(if($manual.HasExited){$manual.ExitCode});instances=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id});controls=(Read-Controls $first)}|ConvertTo-Json -Compress -Depth 6)}))
     $crashInstance=& $crashActive
     $crashRule.enabled=$false
     Core 'rule-save' @{rule=$crashRule}|Out-Null

@@ -18,6 +18,7 @@ public sealed partial class GameSessionPanel : UserControl
         GameSessionViewModel.PresetsPath = App.CatalogsDirectory is { } catalogs ? Path.Combine(catalogs, "launch-presets.json") : null;
         InitializeComponent();
         _watch = new(work => DispatcherQueue.TryEnqueue(async () => await work()), CatchUpAsync);
+        ViewModel.RefreshThrough = _watch.RefreshAsync;
         _poll = new(async cancel =>
         {
             await ViewModel.ObserveAsync();

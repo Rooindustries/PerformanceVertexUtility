@@ -1,5 +1,6 @@
 param([Parameter(Mandatory = $true)][ValidateRange(0, 255)][int]$Index)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 
 Add-Type -TypeDefinition @'
 using System;

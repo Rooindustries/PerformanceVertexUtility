@@ -253,6 +253,19 @@ function New-ClaimsScriptFixture([string]$Repo,[bool]$TestHooks){
     return Join-Path $backend 'scripts'
 }
 
+function Get-ClaimsTimeoutDetail([int]$ProcessId,[string]$Folder){
+    $all=@(Get-CimInstance Win32_Process)
+    $ids=New-Object System.Collections.Generic.List[int];$ids.Add($ProcessId)
+    $lines=@('Process tree (id, parent, started, command line):')
+    for($index=0;$index -lt $ids.Count;$index++){
+        foreach($process in @($all|Where-Object {$_.ProcessId -eq $ids[$index]})){$lines+=''+$process.ProcessId+' '+$process.ParentProcessId+' '+$process.CreationDate.ToString('o')+' '+$process.CommandLine}
+        foreach($descendant in @($all|Where-Object {$_.ParentProcessId -eq $ids[$index] -and -not $ids.Contains([int]$_.ProcessId)})){$ids.Add([int]$descendant.ProcessId)}
+    }
+    $lines+='Session folder (last write UTC, bytes, path):'
+    $lines+=@(Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.LastWriteTimeUtc.ToString('o')+' '+$(if($_.PSIsContainer){'dir'}else{$_.Length})+' '+$_.FullName})
+    return "`n"+($lines -join "`n")
+}
+
 function Test-ScenarioClaimsProductionPause {
     $name='ClaimsProductionPause.exe'
     $probe=Start-Probe (Copy-Probe $name)
@@ -265,7 +278,7 @@ function Test-ScenarioClaimsProductionPause {
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $child=Start-ClaimsChild '$scriptsRoot=$fixtureScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;fixtureScripts=$fixtureScripts}
     $finished=$child.process.WaitForExit(15000)
-    Assert $finished ('A script without the hooks marker ignores the 60-second pause file'+$(if(-not $finished){': '+$child.job.Output+$child.job.Error}))
+    Assert $finished ('A script without the hooks marker ignores the 60-second pause file'+$(if(-not $finished){': '+$child.job.Output+$child.job.Error+(Get-ClaimsTimeoutDetail $child.process.Id $sessions)}))
     $result=Wait-ClaimsChild $child 1
     Note 'productionSession' @{seconds=$clock.Elapsed.TotalSeconds;status=$result.status}
     Assert ($result.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'The production session applies its real probe within the normal bound'
@@ -295,6 +308,39 @@ function Test-ScenarioClaimsOtherAccountSession {
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $userPath @{cpuPriority='High'} 'Both sessions' 'filename') $script:policyRoot $repo} @($text,'CPU priority') 'A record that lists both still blocks because of the current account''s process'
     Remove-Item -LiteralPath $files.directory -Recurse -Force
     Save-ClaimsAndRemove (New-Rule $userPath @{cpuPriority='High'} 'After the records are gone' 'filename') $repo 'After the record is deleted the rule saves'
+}
+
+function Test-ScenarioClaimsLinkedRecords {
+    $name='ClaimsLinked.exe'
+    $path=Copy-Probe $name
+    $probe=Start-Probe $path
+    Set-Field $probe 'cpuPriority' 'AboveNormal'
+    $repo=New-ClaimsRepo
+    $id='game-tune-claims-linked'
+    $outside=New-ClaimsSessionFiles (Join-Path $script:scenarioRoot 'outside') 'game-tune-sessions' $id (New-ClaimsSession $id) ([ordered]@{sessionId=$id;snapshots=@(New-ClaimsSnapshot $probe $path)})
+    $before=[IO.File]::ReadAllText($outside.session)+[IO.File]::ReadAllText($outside.backup)
+    $untouched={([IO.File]::ReadAllText($outside.session)+[IO.File]::ReadAllText($outside.backup)) -ceq $before}
+    $rule={Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo}
+    $sessions=Join-Path $repo 'backend\state\game-tune-sessions'
+    [IO.Directory]::CreateDirectory($sessions)|Out-Null
+    $junction=Join-Path $sessions $id
+    New-Item -ItemType Junction -Path $junction -Target $outside.directory|Out-Null
+    try {Assert-ClaimsRefusedWith $rule @((Join-Path $junction 'session.json'),'it is a link to another place','Game priority','CPU priority') 'A session folder that is a junction to a real session elsewhere is refused by name as a link'}
+    finally {[IO.Directory]::Delete($junction)}
+    Assert (& $untouched) 'The session behind the junction is left as it was'
+    $files=New-ClaimsSessionFiles $repo 'game-tune-sessions' $id (New-ClaimsSession $id)
+    New-Item -ItemType SymbolicLink -Path $files.backup -Target $outside.backup|Out-Null
+    try {Assert-ClaimsRefusedWith $rule @($files.backup,'it is a link to another place','Game priority','CPU priority') 'A backup.json that is a symbolic link to a real backup elsewhere is refused by name as a link'}
+    finally {[IO.File]::Delete($files.backup)}
+    Assert (& $untouched) 'The backup behind the link is left as it was'
+    $saved=New-ClaimsSession $id
+    $saved['backupManifestPath']=$outside.backup
+    Write-ClaimsRecord $files.session $saved
+    Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A session with no backup.json is not read through the full backup path it saved, which points elsewhere'
+    Assert (& $untouched) 'The backup that path names is left as it was'
+    Write-ClaimsRecord $files.backup ([IO.File]::ReadAllText($outside.backup))
+    Assert-ClaimsRefusedWith $rule @('Undo the Game priority change on ClaimsLinked.exe','CPU priority') 'The same backup copied into the session folder does hold the CPU priority'
+    Remove-Item -LiteralPath $files.directory -Recurse -Force
 }
 
 function Test-ScenarioGuardUnreadableHostState {

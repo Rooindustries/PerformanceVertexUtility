@@ -12,7 +12,7 @@ if(-not$BackendSource){$BackendSource=$Source}
 & $dotnet publish (Join-Path $BackendSource 'tools\validation\ClientBoundary\ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -r win-x64 --self-contained false --artifacts-path (Join-Path $directory 'build') -o (Join-Path $directory 'probe') *> (Join-Path $directory 'probe-build.log')
 if($LASTEXITCODE){throw 'Client probe build failed'}
 $probe=Join-Path $directory 'probe\ClientBoundary.dll'
-$root=Join-Path $directory 'repo';[IO.Directory]::CreateDirectory($root)|Out-Null;Copy-Item (Join-Path $BackendSource 'backend') (Join-Path $root 'backend') -Recurse
+$root=Join-Path $directory ('repo-'+$tag);[IO.Directory]::CreateDirectory($root)|Out-Null;Copy-Item (Join-Path $BackendSource 'backend') (Join-Path $root 'backend') -Recurse
 $finishing='The last apply is still finishing. Try again in a moment.'
 
 function Save($name,$value){[IO.File]::WriteAllText((Join-Path $directory ($name+'.json')),($value|ConvertTo-Json -Depth 45),$utf8)}
@@ -40,15 +40,15 @@ function Read($p){$p.Refresh();[ordered]@{pid=$p.Id;priorityClass=[string]$p.Pri
 function Before($fixtures){$map=@{};foreach($p in $fixtures){$map[$p.Id]=Read $p};$map}
 function Same($a,$b){foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){if([string]$a.$field -cne [string]$b.$field){return $false}};$true}
 function Changed($fixtures){@($fixtures|Where-Object {-not$_.HasExited -and $(try{$_.Refresh();[string]$_.PriorityClass -ne 'Normal'}catch{$false})})}
-function Settings($case){$path=Join-Path (Join-Path $directory $case) 'settings';[IO.Directory]::CreateDirectory($path)|Out-Null;$path}
+function Settings($case){$path=Join-Path (Join-Path $directory $case) $tag;foreach($file in 'process-profile-apply.json','process-profile-recovery.json'){$file=Join-Path $path $file;if(Test-Path -LiteralPath $file){throw ('An earlier run left a process restore in this fixture; use a new OutRoot: '+$file)}};[IO.Directory]::CreateDirectory($path)|Out-Null;$path}
 function State($settings){[ordered]@{journal=(Test-Path (Join-Path $settings 'process-profile-apply.json'));pointer=(Test-Path (Join-Path $settings 'process-profile-recovery.json'));archived=@(Get-ChildItem $settings -Filter 'process-profile-apply.json.invalid-*' -ErrorAction SilentlyContinue|ForEach-Object Name)}}
 function Service($action,$settings,$name){$output=Join-Path $directory ($name+'.json');& $dotnet $probe --recovery-slot $action $output $root $settings *> (Join-Path $directory ($name+'.log'));if($LASTEXITCODE){throw ('Recovery service '+$name+' failed')};Get-Content -Raw $output|ConvertFrom-Json}
 function Cut($fixtures,$settings,$name){$pids=Join-Path $directory ($name+'-pids.txt');[IO.File]::WriteAllLines($pids,[string[]]@($fixtures|ForEach-Object {$_.Id}));$output=Join-Path $directory ($name+'.json');& $dotnet $probe --recovery-cut $output $root $settings $pids *> (Join-Path $directory ($name+'.log'));if($LASTEXITCODE){throw ('Cut apply '+$name+' failed')};Get-Content -Raw $output|ConvertFrom-Json}
 function StartApply($settings,$name){$arguments=@($probe,'--recovery-slot','apply',(Join-Path $directory ($name+'.json')),$root,$settings)|ForEach-Object {'"'+$_+'"'};Own (Start-Process $dotnet -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $directory ($name+'.log')))}
-function ScriptOf($app){
- $deadline=[DateTime]::UtcNow.AddSeconds(90)
+function ScriptOf($app,$settings){
+ $deadline=[DateTime]::UtcNow.AddSeconds(90);$launcher='*'+[WildcardPattern]::Escape((Join-Path (Split-Path $probe -Parent) 'Invoke-RooIndustriesScript.ps1'))+'*'
  while([DateTime]::UtcNow -lt $deadline){
-  $child=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$app.process.Id)|Where-Object {$_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*Apply-ProcessProfile.ps1*'})
+  $child=@(if(Test-Path -LiteralPath (Join-Path $settings 'process-profile-apply.json')){Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$app.process.Id)|Where-Object {$_.Name -eq 'powershell.exe' -and $_.CommandLine -like $launcher}})
   if($child.Count -eq 1){$receipt=Own (Get-Process -Id $child[0].ProcessId);if($receipt){return $receipt}}
   if($app.process.HasExited){throw 'The app exited before its apply script started'}
   Start-Sleep -Milliseconds 20
@@ -57,7 +57,7 @@ function ScriptOf($app){
 }
 function WaitChange($fixtures,$script){$deadline=[DateTime]::UtcNow.AddSeconds(120);while([DateTime]::UtcNow -lt $deadline){if((Changed $fixtures).Count){return};if($script.process.HasExited){throw 'The apply script ended before changing a fixture'};Start-Sleep -Milliseconds 2};throw 'No fixture changed'}
 function MidApply($fixtures,$name){$count=(Changed $fixtures).Count;$results[$name+'-changedAtCut']=$count;if($count -lt 1 -or $count -ge $fixtures.Count){throw ('The cut did not land mid-apply: '+$count+' of '+$fixtures.Count+' changed')}}
-function KillApply($settings,$fixtures,$name){$app=StartApply $settings ($name+'-apply');$script=ScriptOf $app;WaitChange $fixtures $script;Stop-OwnedProcess $app;Stop-OwnedProcess $script;$null=$app.process.WaitForExit(15000);$null=$script.process.WaitForExit(15000);MidApply $fixtures $name}
+function KillApply($settings,$fixtures,$name){$app=StartApply $settings ($name+'-apply');$script=ScriptOf $app $settings;WaitChange $fixtures $script;Stop-OwnedProcess $app;Stop-OwnedProcess $script;$null=$app.process.WaitForExit(15000);$null=$script.process.WaitForExit(15000);MidApply $fixtures $name}
 function Offered($settings,$name){$inspect=Service 'inspect' $settings $name;if(-not$inspect.recovery -or -not$inspect.pending -or -not(Test-Path -LiteralPath $inspect.recovery.Path)){throw ('Restore was not offered after relaunch: '+$name)};$inspect}
 function RestoreAll($fixtures,$before,$settings,$name,$keep=@{},[string]$Summary=''){
  $restore=Service 'restore' $settings $name;$raw=$restore.result.Value|ConvertFrom-Json;$script:firstRestore=$raw
@@ -77,9 +77,9 @@ try {
   try {
    foreach($label in 'old','new'){
     $marker=Join-Path $settings ($label+'-started.txt');$release=$marker+'.release'
-    $pause="[IO.File]::WriteAllText('$($marker.Replace("'","''"))','started'); while(-not [IO.File]::Exists('$($release.Replace("'","''"))')){Start-Sleep -Milliseconds 20}"
+    $pause="[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))','started'); while(-not [IO.File]::Exists('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($release))')){Start-Sleep -Milliseconds 20}"
     [IO.File]::WriteAllText($applyPath,$applyText.Replace(". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')",". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')`r`n"+$pause),$utf8)
-    $app=StartApply $settings ('startup-'+$label+'-apply');$apps+=,$app;$script=ScriptOf $app;$scripts+=,$script;$deadline=[DateTime]::UtcNow.AddSeconds(90)
+    $app=StartApply $settings ('startup-'+$label+'-apply');$apps+=,$app;$script=ScriptOf $app $settings;$scripts+=,$script;$deadline=[DateTime]::UtcNow.AddSeconds(90)
     while(-not(Test-Path -LiteralPath $marker)){if($script.process.HasExited -or [DateTime]::UtcNow -gt $deadline){throw ('The '+$label+' apply never reached startup')};Start-Sleep -Milliseconds 20}
     $journal=Join-Path $settings 'process-profile-apply.json'
     if(-not(Test-Path -LiteralPath $journal)){throw 'The app did not save a journal before dispatch'}
@@ -110,9 +110,9 @@ try {
   $applyPath=Join-Path $root 'backend\scripts\Apply-ProcessProfile.ps1';$applyText=[IO.File]::ReadAllText($applyPath);$app=$null;$script=$null
   try {
    $marker=Join-Path $settings 'started.txt';$release=$marker+'.release'
-   $pause="[IO.File]::WriteAllText('$($marker.Replace("'","''"))','started'); while(-not [IO.File]::Exists('$($release.Replace("'","''"))')){Start-Sleep -Milliseconds 20}"
+   $pause="[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))','started'); while(-not [IO.File]::Exists('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($release))')){Start-Sleep -Milliseconds 20}"
    [IO.File]::WriteAllText($applyPath,$applyText.Replace(". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')",". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')`r`n"+$pause),$utf8)
-   $app=StartApply $settings 'journal-path-apply';$script=ScriptOf $app;$deadline=[DateTime]::UtcNow.AddSeconds(90)
+   $app=StartApply $settings 'journal-path-apply';$script=ScriptOf $app $settings;$deadline=[DateTime]::UtcNow.AddSeconds(90)
    while(-not(Test-Path -LiteralPath $marker)){if($script.process.HasExited -or [DateTime]::UtcNow -gt $deadline){throw 'The apply never reached startup'};Start-Sleep -Milliseconds 20}
    $journal=Join-Path $settings 'process-profile-apply.json'
    if(-not(Test-Path -LiteralPath $journal)){throw 'The app did not save a journal before dispatch'}
@@ -142,7 +142,7 @@ try {
      $mask=[long]$fixtures[0].ProcessorAffinity.ToInt64();$profile.rules[0].action|Add-Member affinityMask ($mask -band (-$mask));$profile.rules[0].action|Add-Member ioPriority 'VeryLow';$profile.rules[0].action|Add-Member gpuPriority 'BelowNormal'
      [IO.File]::WriteAllText($profilePath,($profile|ConvertTo-Json -Depth 30),$utf8)
      $gpuBefore=[RooIndustriesBackgroundOracle]::Gpu($fixtures[0]);$marker=Join-Path $settings 'checkpoint.txt'
-     $checkpoint="function Wait-RooIndustriesInterruptedBoundary([string]`$point){if(`$point -ceq '$point'){[IO.File]::WriteAllText('$($marker.Replace("'","''"))',`$point);while(`$true){Start-Sleep -Milliseconds 100}}}"
+     $checkpoint="function Wait-RooIndustriesInterruptedBoundary([string]`$point){if(`$point -ceq '$point'){[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))',`$point);while(`$true){Start-Sleep -Milliseconds 100}}}"
      $instrumented=$applyText.Replace(". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')",". (Join-Path `$PSScriptRoot 'ProcessProfile.Common.ps1')`r`n"+$checkpoint)
      $instrumented=$instrumented.Replace('Write-RooIndustriesOperationJson $backupManifest $backupPath',"Wait-RooIndustriesInterruptedBoundary 'backup-before'; Write-RooIndustriesOperationJson `$backupManifest `$backupPath; Wait-RooIndustriesInterruptedBoundary 'backup-after'")
      $instrumented=$instrumented.Replace($outputCall,("Wait-RooIndustriesInterruptedBoundary 'output'; "+$outputCall))
@@ -156,7 +156,7 @@ try {
      $move='$file.Publish()'
      $stateInstrumented=$stateInstrumented.Replace($move,"`$replacing=[IO.File]::Exists(`$full); if(`$replacing){Wait-RooIndustriesInterruptedBoundary 'backup-replacing'}; $move; if(`$replacing){Wait-RooIndustriesInterruptedBoundary 'backup-replaced'}")
      [IO.File]::WriteAllText($statePath,$stateInstrumented,$utf8)
-     $app=StartApply $settings ($name+'-apply');$script=ScriptOf $app;$deadline=[DateTime]::UtcNow.AddSeconds(120)
+     $app=StartApply $settings ($name+'-apply');$script=ScriptOf $app $settings;$deadline=[DateTime]::UtcNow.AddSeconds(120)
      while(-not(Test-Path -LiteralPath $marker)){if($script.process.HasExited -or [DateTime]::UtcNow -gt $deadline){throw ('The real apply never reached '+$point)};Start-Sleep -Milliseconds 10}
      Stop-OwnedProcess $app;Stop-OwnedProcess $script;$null=$app.process.WaitForExit(15000);$null=$script.process.WaitForExit(15000)
      [IO.File]::WriteAllText($applyPath,$applyText,$utf8);[IO.File]::WriteAllText($commonPath,$commonText,$utf8);[IO.File]::WriteAllText($statePath,$stateText,$utf8)
@@ -193,10 +193,12 @@ try {
     try {
      $move='$file.Publish()'
      if(-not$stateText.Contains($move)){throw 'The real replacement call was not found'}
-     $instrumented=$stateText.Replace($move,("if([IO.File]::Exists(`$full) -and -not`$global:rooReplaceFailed){`$global:rooReplaceFailed=`$true; throw [IO.IOException]::new('Fixture replacement failure')}; "+$move))
+     $instrumented=$stateText.Replace($move,("if([IO.File]::Exists(`$full) -and -not`$global:rooReplaceFailed -and [Text.Encoding]::UTF8.GetString(`$bytes) -match '`"outcome`":\s*`"applied`"'){`$global:rooReplaceFailed=`$true; throw [IO.IOException]::new('Fixture replacement failure')}; "+$move))
      [IO.File]::WriteAllText($statePath,$instrumented,$utf8)
      $apply=Service 'apply' $settings ($name+'-apply')
-     $changed=(Changed $fixtures).Count;Save ($name+'-state') @{changed=$changed;recoveryPath=$apply.result.RecoveryPath}
+     $applied=if($apply.result.Value){$apply.result.Value|ConvertFrom-Json};$faulted=@($applied.result.skippedItems|Where-Object {[string]$_.reason -clike '*Fixture replacement failure*'}).Count
+     $changed=(Changed $fixtures).Count;Save ($name+'-state') @{changed=$changed;faulted=$faulted;recoveryPath=$apply.result.RecoveryPath}
+     if($faulted -ne 1){throw ('The replacement failure did not fire: '+$mode)}
      if($changed -ne 1){throw ('The replacement failure did not follow a real process change: '+$mode)}
      if(-not$apply.result.RecoveryPath){throw ('Replacement failure lost the restore point: '+$mode)}
      [IO.File]::WriteAllText($statePath,$stateText,$utf8)
@@ -227,7 +229,7 @@ try {
  if($Cases -contains 'closed'){
   $fixtures=Fixtures 'closed';Profile $fixtures;$before=Before $fixtures;$settings=Settings 'closed';$script=$null;$suspended=$false
   try {
-   $app=StartApply $settings 'closed-apply';$script=ScriptOf $app;WaitChange $fixtures $script
+   $app=StartApply $settings 'closed-apply';$script=ScriptOf $app $settings;WaitChange $fixtures $script
    if([RooIndustriesInterruptedApply]::NtSuspendProcess($script.handle) -ne 0){throw 'The apply script could not be paused'};$suspended=$true
    Stop-OwnedProcess $app;$null=$app.process.WaitForExit(15000);MidApply $fixtures 'closed'
    $journal=Join-Path $settings 'process-profile-apply.json';$generation=Join-Path $settings 'process-profile-operation-generation.json'
@@ -258,9 +260,9 @@ try {
   $commonPath=Join-Path $root 'backend\scripts\ProcessProfile.Common.ps1';$commonText=[IO.File]::ReadAllText($commonPath);$app=$null;$script=$null
   try {
    $marker=Join-Path $settings 'second-control.txt';$start=$commonText.IndexOf('function Invoke-RooIndustriesProcessControlChange {');if($start -lt 0){throw 'The real process writer was not found'}
-   $pause="if(`$control -eq 'priorityClass'){`$script:rooInterruptedControls++;if(`$script:rooInterruptedControls -eq 2){[IO.File]::WriteAllText('$($marker.Replace("'","''"))','second');while(`$true){Start-Sleep -Milliseconds 20}}}; switch (`$control) {"
+   $pause="if(`$control -eq 'priorityClass'){`$script:rooInterruptedControls++;if(`$script:rooInterruptedControls -eq 2){[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($marker))','second');while(`$true){Start-Sleep -Milliseconds 20}}}; switch (`$control) {"
    [IO.File]::WriteAllText($commonPath,($commonText.Substring(0,$start)+$commonText.Substring($start).Replace('switch ($control) {',$pause)),$utf8)
-   $app=StartApply $settings 'unwritten-apply';$script=ScriptOf $app;$deadline=[DateTime]::UtcNow.AddSeconds(120)
+   $app=StartApply $settings 'unwritten-apply';$script=ScriptOf $app $settings;$deadline=[DateTime]::UtcNow.AddSeconds(120)
    while(-not(Test-Path -LiteralPath $marker)){if($script.process.HasExited -or [DateTime]::UtcNow -gt $deadline){throw 'The apply never reached the second control'};Start-Sleep -Milliseconds 10}
    Stop-OwnedProcess $app;Stop-OwnedProcess $script;$null=$app.process.WaitForExit(15000);$null=$script.process.WaitForExit(15000);MidApply $fixtures 'unwritten'
    $target=@($fixtures|Where-Object {$_.Refresh();[string]$_.PriorityClass -eq 'Normal'})[0];$target.PriorityClass='Idle';Save 'unwritten-other-program' (Read $target)

@@ -189,7 +189,7 @@ try {
             [IO.File]::WriteAllText((Join-Path $pauseRoot 'test-pause-ms.txt'), '5000')
         }
         try {
-            $command = "& '$PSScriptRoot\Start-GameTuneSession.ps1' -ProfilePath '$profilePath' -StateRoot '$stateRoot' -ReviewPath '$($review.Path)' -ReviewSha256 '$($review.Sha256)' -PollIntervalSeconds 1 -MaxDurationSeconds 1 -OutputPath '$output' -ConfirmApply"
+            $command = "& '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PSScriptRoot))\Start-GameTuneSession.ps1' -ProfilePath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($profilePath))' -StateRoot '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($stateRoot))' -ReviewPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($review.Path))' -ReviewSha256 '$($review.Sha256)' -PollIntervalSeconds 1 -MaxDurationSeconds 1 -OutputPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($output))' -ConfirmApply"
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
             $worker = Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile','-EncodedCommand',$encoded -WindowStyle Hidden -PassThru
             $probes.Add($worker) | Out-Null

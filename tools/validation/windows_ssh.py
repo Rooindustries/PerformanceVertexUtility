@@ -84,7 +84,7 @@ def kept_frame(root: str):
 
 
 def ps_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    return "'" + re.sub("['\u2018-\u201b]", r'\g<0>\g<0>', value) + "'"
 
 
 def invoke(host: str, machine: str, script: str, capture: bool = True, timeout: float = COMMAND_TIMEOUT):
@@ -493,17 +493,17 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
     functions = harness_tree_helpers()
     helpers += functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
     native = functions[:functions.index('function Get-HarnessLongPath(')] + '. ' + ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1') + ';'
-    child = f"{native}{helpers}$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$run={ps_literal(run)};$global:RooIndustriesVerificationInvocationContext=[pscustomobject]@{{protocol='roo-industries-verification-invocation/v1';run=$run;taskName={ps_literal(task_name)};task=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'task.json')))|ConvertFrom-Json);wrapper=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')))|ConvertFrom-Json)}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
     child_path = run + '\\child.ps1'
     wrapper = "\n".join([
         "$ErrorActionPreference='Stop'",
         native,
         helpers,
         f"$run={ps_literal(run)}",
+        f"$child={ps_literal(child_path)}",
         "$self=New-OwnedProcess (Get-Process -Id $PID);[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')),($self.Identity|ConvertTo-Json),[Text.UTF8Encoding]::new($false))",
         "$p=$null;$r=$null;$exit=1;$status='failed'",
         "try{",
-        f"$p=Start-Process -FilePath (Get-HarnessToolPath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe')) -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{child_path}\"' -WindowStyle Hidden -RedirectStandardOutput (Get-HarnessToolPath (Join-Path $run 'child.log')) -RedirectStandardError (Get-HarnessToolPath (Join-Path $run 'child-error.log')) -PassThru",
+        f"$p=Start-Process -FilePath (Get-HarnessToolPath (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\\v1.0\\powershell.exe')) -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"'+$child+'\"') -WindowStyle Hidden -RedirectStandardOutput (Get-HarnessToolPath (Join-Path $run 'child.log')) -RedirectStandardError (Get-HarnessToolPath (Join-Path $run 'child-error.log')) -PassThru",
         "$r=New-OwnedProcess $p;if($r){[IO.File]::WriteAllText((Get-HarnessLongPath (Join-Path $run 'child.json')),($r.Identity|ConvertTo-Json),[Text.UTF8Encoding]::new($false))}",
         f"if(-not$p.WaitForExit({int(minutes * 60000)})){{Stop-OwnedProcess $r;throw 'Child timeout'}}",
         "$p.Refresh();$exit=$p.ExitCode;if($exit -eq 0){$status='completed'}",
@@ -515,6 +515,8 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
         "exit $exit",
     ])
     wrapper_path = run + '\\wrapper.ps1'
+    wrapper_sha256 = hashlib.sha256(wrapper.encode('utf-8-sig')).hexdigest().upper()
+    child = f"{native}{helpers}$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$run={ps_literal(run)};$global:RooIndustriesVerificationInvocationContext=[pscustomobject]@{{protocol='roo-industries-verification-invocation/v1';run=$run;taskName={ps_literal(task_name)};task=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'task.json')))|ConvertFrom-Json);wrapper=([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'wrapper.json')))|ConvertFrom-Json);wrapperSha256='{wrapper_sha256}'}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
     args = '--headless "SYSTEM_POWERSHELL" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + wrapper_path + '"'
     setup = REMOTE_GUARDS + f"\n$m=Assert-SourceSnapshot {ps_literal(receipt['stagingPath'])} {ps_literal(receipt['manifestSha256'])};if($m.frameId -cne {ps_literal(receipt['frameId'])} -or $m.sid -cne {ps_literal(receipt['sid'])}){{throw 'Source run receipt scope differs'}};New-ProtectedFrame {ps_literal(run)};"
     for path, text in ((wrapper_path, wrapper), (child_path, child)):

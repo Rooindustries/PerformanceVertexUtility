@@ -6,9 +6,19 @@ if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong fixture machine'}
 $errors=$null;$tokens=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source 'tools\validation\Release\Invoke-IntegrationVerification.ps1'),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Runner parse failed'}
-foreach($name in 'Get-MachineState','Get-VerificationInvocationTask','Assert-SealedRecovery','Assert-PlainRecoveryPath','Invoke-Native','Get-RegistryFingerprint','Get-RecoveryRegistry','Resolve-RecoveryRegistryKey','Get-RecoveryRegistryHandleValue','Get-RecoveryRegistryValue','Restore-RecoveryRegistryField','Assert-RecoveryEqual','New-RecoveryScope','Assert-RecoveryEvidenceParent','New-SealedDirectory','Get-RecoveryNames','Get-TreeFingerprint','Save-RecoveryJson','Get-RecoveryAuxiliaryBaseline'){
-    $f=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
-    if($f.Count -eq 1){. ([scriptblock]::Create($f[0].Extent.Text))}elseif($name -cne 'Get-VerificationInvocationTask'){throw ('Missing function '+$name)}
+$defined=@{}
+foreach($f in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)){if($defined.ContainsKey($f.Name)){throw ('Duplicate runner function '+$f.Name)};$defined[$f.Name]=$f}
+$own=@{};foreach($f in [Management.Automation.Language.Parser]::ParseFile($PSCommandPath,[ref]$null,[ref]$null).FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)){$own[$f.Name]=$true}
+$pending=[Collections.Generic.Queue[string]]::new([string[]]@('Get-MachineState','Get-RegistryFingerprint','Get-RecoveryRegistry','Get-RecoveryRegistryValue','Restore-RecoveryRegistryField','New-RecoveryScope'));$loaded=@{}
+while($pending.Count){
+    $name=$pending.Dequeue();if($loaded.ContainsKey($name)){continue}
+    if(-not$defined.ContainsKey($name)){throw ('Missing function '+$name)}
+    $loaded[$name]=$true;. ([scriptblock]::Create($defined[$name].Extent.Text))
+    foreach($call in $defined[$name].Body.FindAll({param($n)$n -is [Management.Automation.Language.CommandAst]},$true)){
+        $called=$call.GetCommandName()
+        if(-not$called){continue}
+        if($defined.ContainsKey($called)){$pending.Enqueue($called)}elseif(-not$own.ContainsKey($called) -and -not(Get-Command $called -ErrorAction SilentlyContinue)){throw ('Unresolved command '+$called+' in '+$name)}
+    }
 }
 $personalize='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 $productKeys=@('HKLM:\SOFTWARE\RooIndustries\OptimizationSuite','HKLM:\SOFTWARE\RooIndustries')
@@ -86,11 +96,19 @@ if($Mode -eq 'contexts'){
         $results.Add('verified-current-only')
         $global:RooIndustriesVerificationInvocationContext=$null
         Refuses {Get-MachineState} 'missing explicit context';$results.Add('missing-context-refuses')
-        foreach($field in 'task','wrapper'){
+        foreach($field in 'task','wrapper','wrapperSha256'){
             $bad=$original|ConvertTo-Json -Depth 15|ConvertFrom-Json
             $bad.$field=$null;$global:RooIndustriesVerificationInvocationContext=$bad
             Refuses {Get-MachineState} ('missing '+$field);$results.Add('missing-'+$field+'-refuses')
         }
+        $bad=$original|ConvertTo-Json -Depth 15|ConvertFrom-Json;$bad.wrapperSha256='0'*64;$global:RooIndustriesVerificationInvocationContext=$bad
+        Refuses {Get-MachineState} 'substituted wrapper hash';$results.Add('wrapper-hash-refuses')
+        $global:RooIndustriesVerificationInvocationContext=$original
+        $wrapperFile=Join-Path $original.run 'wrapper.ps1';$wrapperBytes=[IO.File]::ReadAllBytes($wrapperFile)
+        try{
+            [IO.File]::AppendAllText($wrapperFile,"`n'substituted wrapper'")
+            Refuses {Get-MachineState} 'changed wrapper file';$results.Add('wrapper-file-changed-refuses')
+        }finally{[IO.File]::WriteAllBytes($wrapperFile,$wrapperBytes)}
         $bad=$original|ConvertTo-Json -Depth 15|ConvertFrom-Json;$bad.task=$foreign;$global:RooIndustriesVerificationInvocationContext=$bad
         Refuses {Get-MachineState} 'foreign task context';$results.Add('foreign-task-refuses')
         foreach($field in 'pid','creationTimeFileTimeUtc','imagePath'){

@@ -7,8 +7,9 @@ param(
     [switch]$ConfirmApply,
     [switch]$IncludeCommandLine
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessPolicyRules.Common.ps1')
 
@@ -18,7 +19,7 @@ function Write-PolicySessionState {
         [string]$SessionDirectory
     )
     if ([string]::IsNullOrWhiteSpace($SessionDirectory)) { return }
-    Write-RooIndustriesProcessPolicyJsonFile $State (Join-Path $SessionDirectory 'session.json')
+    Write-RooIndustriesProcessPolicyJsonFile $State (Join-RooIndustriesSessionFile $SessionDirectory 'session.json')
 }
 
 try {
@@ -101,9 +102,10 @@ try {
     $sessionId = New-RooIndustriesProcessPolicySessionId $profileId
     $resolvedPolicyStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $sessionDirectory = Get-RooIndustriesProcessPolicySessionDirectory $resolvedPolicyStateRoot $sessionId
+    $sessionFiles = Get-RooIndustriesSessionFilePaths $sessionDirectory
     Ensure-RooIndustriesDirectory $sessionDirectory
-    $sessionStatePath = Join-Path $sessionDirectory 'session.json'
-    $backupPath = Join-Path $sessionDirectory 'backup.json'
+    $sessionStatePath = $sessionFiles.Session
+    $backupPath = $sessionFiles.Backup
 
     $changed = New-Object System.Collections.Generic.List[object]
     $skipped = New-Object System.Collections.Generic.List[object]
@@ -161,7 +163,7 @@ try {
         logs = @()
     }
     Write-PolicySessionState $state $sessionDirectory
-    Add-RooIndustriesProcessPolicyLogFileEntry $sessionDirectory (New-RooIndustriesLog 'Confirmed persistent policy session state initialized.')
+    Add-RooIndustriesProcessPolicyLogFileEntry $sessionFiles.Events (New-RooIndustriesLog 'Confirmed persistent policy session state initialized.')
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $pollIndex = 0
@@ -344,7 +346,7 @@ try {
         $polls.Add($poll) | Out-Null
         $logEntry = New-RooIndustriesLog "Persistent policy poll $pollIndex completed with $($pollChanged.Count) application(s), $($pollSkipped.Count) skip(s), and $($pollNoOp.Count) no-op match(es)."
         $logs.Add($logEntry) | Out-Null
-        Add-RooIndustriesProcessPolicyLogFileEntry $sessionDirectory $logEntry
+        Add-RooIndustriesProcessPolicyLogFileEntry $sessionFiles.Events $logEntry
 
         $state.pollCount = $pollIndex
         $state.changedItems = @($changed.ToArray())
