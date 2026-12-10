@@ -102,8 +102,11 @@ public sealed partial class OptimizerService
         return new(plan, path, Hash(path), selections);
     }
     private async Task<bool> WindowsTweaksScriptedAsync(WindowsTweakReview review)
-        => review.Plan.Scripted || review.Requested is { } requested
-            && (await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = review.Plan.ProfileId, ["selections"] = requested }, timeout: TweakPreviewTimeout).ConfigureAwait(false)).GetProperty("scripted").GetBoolean();
+    {
+        if (review.Plan.Scripted || review.Requested is not { } requested) return review.Plan.Scripted;
+        try { return (await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = review.Plan.ProfileId, ["selections"] = requested }, timeout: TweakPreviewTimeout).ConfigureAwait(false)).GetProperty("scripted").GetBoolean(); }
+        catch (Exception error) when (AppLog.Refusal(error.Message) is null) { throw new InvalidDataException("Couldn't check whether these Windows changes need PowerShell, so none were made. " + error.Message, error); }
+    }
     public TimeSpan TweakPreviewTimeout { get; set; } = TimeSpan.FromMinutes(3);
     public TimeSpan TweakApplyTimeout { get; set; } = TimeSpan.FromMinutes(10);
     private static bool RecoverableByJournal(TweakPlan plan) => plan.Controls is null || plan.Controls.Changes.All(change => change.Before.Address.Kind is "service" or "scheduled-task");
@@ -117,9 +120,10 @@ public sealed partial class OptimizerService
         {
             if (!string.Equals(Hash(review.Path), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed settings changed. Review them again.");
             earlier = restoring && await EarlierReceiptsConfirmedAsync().ConfigureAwait(false);
-            if (await WindowsTweaksScriptedAsync(review).ConfigureAwait(false)) refusal = await StorageRefusalAsync().ConfigureAwait(false);
         }
         catch (Exception error) when (AppLog.Refusal(error.Message) is null) { failed = ExceptionDispatchInfo.Capture(error); }
+        try { if (await WindowsTweaksScriptedAsync(review).ConfigureAwait(false)) refusal = await StorageRefusalAsync().ConfigureAwait(false); }
+        catch (Exception error) when (AppLog.Refusal(error.Message) is null) { failed ??= ExceptionDispatchInfo.Capture(error); }
         if (refusal is not null) throw new InvalidOperationException(refusal);
         if (beforeChange is not null) await beforeChange().ConfigureAwait(false);
         failed?.Throw();

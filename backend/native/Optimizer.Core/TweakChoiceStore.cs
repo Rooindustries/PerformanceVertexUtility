@@ -7,7 +7,7 @@ namespace RooIndustries.Optimizer;
 public sealed record TweakSavedChoices([property: JsonRequired] string Id, [property: JsonRequired] TweakSelection[] Selections);
 public sealed record TweakChoiceFile([property: JsonRequired] int SchemaVersion, [property: JsonRequired] OperationOwner Owner, [property: JsonRequired] string? Revision, [property: JsonRequired] TweakSavedChoices[] Profiles);
 
-public sealed record TweakChoiceKept(byte[]? Bytes, bool Folder, string? Revision);
+public sealed record TweakChoiceKept(byte[]? Bytes, bool Folder, string? Revision, TweakSavedChoices? Before, TweakSavedChoices? After);
 public sealed class TweakChoiceStore(string path)
 {
     public TweakChoiceFile Read()
@@ -33,19 +33,10 @@ public sealed class TweakChoiceStore(string path)
         var file = Read();
         if (file.Revision != expectedRevision) throw new InvalidDataException("Saved choices changed in another window. Refresh before saving.");
         var bytes = File.Exists(path) ? File.ReadAllBytes(path) : null;
-        var profiles = file.Profiles.Where(profile => profile.Id != profileId).ToList();
-        if (selections.Length > 0) profiles.Add(new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray()));
-        if (profiles.Count == 0)
-        {
-            File.Delete(path);
-            kept = new(bytes, folder, null);
-            return new(1, file.Owner, null, []);
-        }
-        if (profiles.Count > 100) throw new InvalidDataException("At most 100 Windows choice profiles can be saved.");
-        var next = file with { Revision = Guid.NewGuid().ToString("N"), Profiles = profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray() };
-        if (JsonSerializer.SerializeToUtf8Bytes(next, OperationFiles.Json).Length > 8388608) throw new InvalidDataException("Saved Windows choices exceed 8 MiB.");
-        OperationFiles.Write(path, next);
-        kept = new(bytes, folder, next.Revision);
+        var before = file.Profiles.FirstOrDefault(profile => profile.Id == profileId);
+        TweakSavedChoices? after = selections.Length > 0 ? new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray()) : null;
+        var next = Write(file, file.Profiles.Where(profile => profile.Id != profileId).Concat(after is null ? [] : [after]));
+        kept = new(bytes, folder, next.Revision, before, after);
         return next;
     }
     public void PutBack(TweakChoiceKept kept)
@@ -53,12 +44,32 @@ public sealed class TweakChoiceStore(string path)
         var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
         using (OperationFiles.Lock(path))
         {
-            if (Read().Revision != kept.Revision) throw new InvalidDataException("Saved choices changed in another window. Refresh before saving.");
-            if (kept.Bytes is null) File.Delete(path);
-            else OperationFiles.WriteBytes(path, kept.Bytes);
+            var file = Read();
+            if (file.Revision == kept.Revision)
+            {
+                if (kept.Bytes is null) File.Delete(path);
+                else OperationFiles.WriteBytes(path, kept.Bytes);
+            }
+            else if ((kept.Before ?? kept.After) is { } own && Same(file.Profiles.FirstOrDefault(profile => profile.Id == own.Id), kept.After))
+                Write(file, file.Profiles.Where(profile => profile.Id != own.Id).Concat(kept.Before is null ? [] : [kept.Before]));
         }
         if (!kept.Folder && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
     }
+    private TweakChoiceFile Write(TweakChoiceFile file, IEnumerable<TweakSavedChoices> profiles)
+    {
+        var sorted = profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
+        if (sorted.Length == 0)
+        {
+            File.Delete(path);
+            return new(1, file.Owner, null, []);
+        }
+        if (sorted.Length > 100) throw new InvalidDataException("At most 100 Windows choice profiles can be saved.");
+        var next = file with { Revision = Guid.NewGuid().ToString("N"), Profiles = sorted };
+        if (JsonSerializer.SerializeToUtf8Bytes(next, OperationFiles.Json).Length > 8388608) throw new InvalidDataException("Saved Windows choices exceed 8 MiB.");
+        OperationFiles.Write(path, next);
+        return next;
+    }
+    private static bool Same(TweakSavedChoices? saved, TweakSavedChoices? own) => saved is null ? own is null : own is not null && saved.Selections.SequenceEqual(own.Selections);
     private static void Validate(string profileId, TweakSelection[] selections)
     {
         if (string.IsNullOrWhiteSpace(profileId) || profileId.Length > 100 || profileId != profileId.Trim() || selections is null || selections.Length > 4096 ||

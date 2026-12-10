@@ -770,8 +770,9 @@ public partial class WindowsTweaksViewModel : ObservableObject
                         try { result = await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss, saving ? SaveChoicesAsync : null); }
                         catch (Exception error) when (choicesSaved && AppLog.Refusal(error.Message) is not null)
                         {
-                            await App.Operations.PutBackWindowsChoicesAsync(kept!);
                             choicesSaved = false;
+                            try { await App.Operations.PutBackWindowsChoicesAsync(kept!); }
+                            catch (Exception putBack) { throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved could not be put back: " + putBack.Message, error); }
                             throw;
                         }
                         windowsApplied = true;
