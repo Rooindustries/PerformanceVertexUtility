@@ -43,8 +43,10 @@ static class RelevantOwnerChecks
     public static void Run(Action<bool, string> check)
     {
         GoldenInventoryHash(check);
-        ReadOnlyFile(check, mapped: false);
-        ReadOnlyFile(check, mapped: true);
+        ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive);
+        ReadOnlyFile(check, FileAttributes.ReadOnly);
+        ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive, mapped: true);
+        ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive, integrity: true);
         ReadExecuteOnlyFiles(check);
         ManyApps(check, 51);
         ManyApps(check, 120);
@@ -811,13 +813,13 @@ static class RelevantOwnerChecks
             "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
     }
 
-    static void ReadOnlyFile(Action<bool, string> check, bool mapped)
+    static void ReadOnlyFile(Action<bool, string> check, FileAttributes attributes, bool mapped = false, bool integrity = false)
     {
         var root = TestFixtures.InheritingRoot("read-only-cleanup");
-        if (mapped && PosixDelete(root)) { Directory.Delete(root); return; }
+        if ((mapped || integrity) && PosixDelete(root)) { Directory.Delete(root); return; }
+        var expected = attributes | (integrity ? FileAttributes.IntegrityStream : 0);
         var file = Path.Combine(root, "app", "helper.dll");
         var content = File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "version.dll"));
-        var attributes = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive;
         var authority = new CleanupAuthority
         {
             AppId = "fixture:read-only-cleanup", ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
@@ -827,6 +829,7 @@ static class RelevantOwnerChecks
         var image = IntPtr.Zero;
         try
         {
+            if (integrity) Integrity(root);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllBytes(file, content);
             File.SetAttributes(file, attributes);
@@ -840,12 +843,15 @@ static class RelevantOwnerChecks
             var applied = mapped ? engine.Apply(review, OperationFiles.HashFile(review), journal) : first;
             var gone = !File.Exists(file);
             var restored = engine.Restore(journal);
-            var back = File.Exists(file) && File.ReadAllBytes(file).SequenceEqual(content) && File.GetAttributes(file) == attributes;
-            var stopped = first.Status == "needsReconciliation" && (first.Entries[0].Error ?? "").StartsWith(FileCleanupEngine.StoppedAt + file + ": ", StringComparison.Ordinal);
-            check((!mapped || stopped && kept == attributes) && applied.Status == "applied" && gone && restored.Status == "restored" && back,
-                (mapped ? "A reviewed read-only hidden file loaded as an image, on a volume that only deletes the classic way, stops naming that file and keeps its attributes, finishes once the image is unloaded"
+            var back = File.Exists(file) && File.ReadAllBytes(file).SequenceEqual(content) && File.GetAttributes(file) == expected;
+            var locks = Directory.EnumerateFiles(root, "*.lock", SearchOption.AllDirectories).Count();
+            var stopped = first.Status == "needsReconciliation" && first.Entries[0].Error == FileCleanupEngine.StoppedAt + file + ": " + new System.ComponentModel.Win32Exception(5).Message;
+            check((!mapped || stopped && kept == expected) && applied.Status == "applied" && gone && restored.Status == "restored" && back && locks == 0,
+                (mapped ? "A reviewed read-only hidden file loaded as an image, on a volume that only deletes the classic way, stops naming that file and access denied and keeps its attributes, finishes once the image is unloaded"
+                    : integrity ? "A reviewed cleanup of a read-only hidden integrity-stream file, on a volume that only deletes the classic way, finishes"
+                    : attributes == FileAttributes.ReadOnly ? "A reviewed cleanup of a file whose only attribute is read-only finishes"
                     : "A reviewed cleanup of a read-only hidden file finishes") +
-                ", and Undo puts it back read-only and hidden: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back +
+                ", and Undo puts it back " + (attributes == FileAttributes.ReadOnly ? "read-only" : "read-only and hidden") + ", leaving no operation lock behind: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", locks left " + locks +
                 ", reason " + first.Entries[0].Error);
         }
         finally
@@ -855,6 +861,17 @@ static class RelevantOwnerChecks
             Directory.Delete(root, true);
         }
     }
+
+    static void Integrity(string folder)
+    {
+        using var handle = CreateFileW(folder, 0x3, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        var crc64 = new byte[8];
+        crc64[0] = 2;
+        if (handle.IsInvalid || !DeviceIoControl(handle, 0x9C280, crc64, crc64.Length, IntPtr.Zero, 0, out _, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception();
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle handle, uint code, byte[] input, int inputSize, IntPtr output, int outputSize, out int returned, IntPtr overlapped);
 
     static void ReadExecuteOnlyFiles(Action<bool, string> check)
     {

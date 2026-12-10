@@ -201,22 +201,25 @@ internal static class NativeFiles
         return SetFileInformationByHandle(handle, 21, ref flags, 4) || DispositionRefused() && ClassicDelete(handle) is null;
     }
 
-    public static Win32Exception? ClassicDelete(SafeFileHandle handle)
+    public static Exception? ClassicDelete(SafeFileHandle handle)
     {
         var size = (uint)Marshal.SizeOf<BasicInformation>();
         if (!GetFileInformationByHandleEx(handle, 0, out BasicInformation original, size)) return Win32Error("GetFileInformationByHandleEx(FileBasicInfo)");
         if ((original.Attributes & 1) == 0) return Disposition(handle);
         using var attributes = ReOpenFile(handle, WriteAttributes | Synchronize, ShareAll, BackupSemantics | OpenReparsePoint);
         if (attributes.IsInvalid) return Win32Error("ReOpenFile(FILE_WRITE_ATTRIBUTES)");
-        var cleared = new BasicInformation { Attributes = original.Attributes == 1 ? (uint)FileAttributes.Normal : original.Attributes & ~1u };
+        var cleared = new BasicInformation { Attributes = Settable(original.Attributes & ~1u) };
         if (!SetFileInformationByHandle(attributes, 0, ref cleared, size)) return Win32Error("SetFileInformationByHandle(FileBasicInfo) clearing read-only");
         var deleted = Disposition(handle);
         if (deleted is null && DeletePendingOn(handle)) return null;
-        var back = new BasicInformation { Attributes = original.Attributes };
+        var back = new BasicInformation { Attributes = Settable(original.Attributes) };
         if (SetFileInformationByHandle(attributes, 0, ref back, size)) return deleted;
         var restore = Win32Error("SetFileInformationByHandle(FileBasicInfo) putting the original attributes back");
-        return deleted is null ? restore : new Win32Exception(deleted.NativeErrorCode, deleted.Message + " The original attributes could not be put back: " + restore.Message);
+        return new IOException((deleted is null ? "" : new Win32Exception(deleted.NativeErrorCode).Message + " ") + "The original attributes could not be put back: " + new Win32Exception(restore.NativeErrorCode).Message,
+            (Exception?)deleted ?? restore);
     }
+
+    private static uint Settable(uint attributes) => (attributes & 0x31A7) is 0 ? (uint)FileAttributes.Normal : attributes & 0x31A7;
 
     private static Win32Exception? Disposition(SafeFileHandle handle)
     {
