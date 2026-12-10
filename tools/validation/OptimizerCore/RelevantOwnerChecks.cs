@@ -814,7 +814,8 @@ static class RelevantOwnerChecks
     {
         var root = TestFixtures.InheritingRoot("read-only-cleanup");
         if (mapped && PosixDelete(root)) { Directory.Delete(root); return; }
-        var file = Path.Combine(root, "app", "settings.txt");
+        var file = Path.Combine(root, "app", "helper.dll");
+        var content = File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "version.dll"));
         var attributes = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive;
         var authority = new CleanupAuthority
         {
@@ -822,45 +823,43 @@ static class RelevantOwnerChecks
             ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
         };
         var engine = new FileCleanupEngine(() => authority);
-        System.IO.MemoryMappedFiles.MemoryMappedFile? map = null;
-        System.IO.MemoryMappedFiles.MemoryMappedViewAccessor? view = null;
+        var image = IntPtr.Zero;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, "read-only fixture");
+            File.WriteAllBytes(file, content);
             File.SetAttributes(file, attributes);
             var review = Path.Combine(root, "review.json");
             var journal = Path.Combine(root, "journal.json");
             OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
-            if (mapped)
-            {
-                map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete), null, 0,
-                    System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read, HandleInheritability.None, false);
-                view = map.CreateViewAccessor(0, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read);
-            }
+            if (mapped && (image = LoadLibraryExW(file, IntPtr.Zero, 1)) == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
             var first = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var kept = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
-            view?.Dispose();
-            map?.Dispose();
+            if (mapped) { FreeLibrary(image); image = IntPtr.Zero; }
             var applied = mapped ? engine.Apply(review, OperationFiles.HashFile(review), journal) : first;
             var gone = !File.Exists(file);
             var restored = engine.Restore(journal);
-            var back = File.Exists(file) && File.ReadAllText(file) == "read-only fixture" && File.GetAttributes(file) == attributes;
+            var back = File.Exists(file) && File.ReadAllBytes(file).SequenceEqual(content) && File.GetAttributes(file) == attributes;
             var stopped = first.Status == "needsReconciliation" && (first.Entries[0].Error ?? "").StartsWith(FileCleanupEngine.StoppedAt + file + ": ", StringComparison.Ordinal);
             check((!mapped || stopped && kept == attributes) && applied.Status == "applied" && gone && restored.Status == "restored" && back,
-                (mapped ? "A reviewed read-only hidden file that another program has mapped, on a volume that only deletes the classic way, stops naming that file and keeps its attributes, finishes once that program lets go"
+                (mapped ? "A reviewed read-only hidden file loaded as an image, on a volume that only deletes the classic way, stops naming that file and keeps its attributes, finishes once the image is unloaded"
                     : "A reviewed cleanup of a read-only hidden file finishes") +
                 ", and Undo puts it back read-only and hidden: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back +
                 ", reason " + first.Entries[0].Error);
         }
         finally
         {
-            view?.Dispose();
-            map?.Dispose();
+            if (image != IntPtr.Zero) FreeLibrary(image);
             foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(path, FileAttributes.Normal);
             Directory.Delete(root, true);
         }
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool FreeLibrary(IntPtr module);
 
     static bool PosixDelete(string path) => GetVolumeInformationW(Path.GetPathRoot(Path.GetFullPath(path))!, null, 0, out _, out _, out var flags, null, 0) && (flags & 0x400) != 0;
 
