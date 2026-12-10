@@ -545,6 +545,7 @@ try {
     Test-Arm 'Restoring a saved app cleanup is refused before its journal changes' {
         $folder=Join-Path $operations ('cleanup-batch-'+[guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path $folder|Out-Null
+        Set-LanguageMode 'FullLanguage'
         try{
             $operationId=[guid]::NewGuid().ToString('N')
             $part=[ordered]@{
@@ -561,8 +562,14 @@ try {
                 schemaVersion=1;previewPath=$preview;reviewHash=(Get-Sha $preview);preview=$batch;restoreStarted=$false;status='applied'
                 cancellationId=$null;entries=@([ordered]@{operationId=$operationId;status='applied';error=$null});updatedAtUtc='2026-01-01T00:00:00Z'
             })
-            $before=Get-Contents @($folder)
             Open-App 'uninstall'
+            $ready={
+                $restore=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'RemovedFilesRestore'))
+                $restore -and $restore.Current.IsEnabled
+            }
+            Wait-Until $ready {'The saved cleanup was not offered. || shown: '+((Get-Texts) -join ' | ')}
+            Switch-Constrained 'Remove apps' $ready
+            $before=Get-Contents @($folder)
             $script:clicked=$false
             $script:status=''
             $script:shown=@()
@@ -577,7 +584,7 @@ try {
             $after=Get-Contents @($folder)
             if(Compare-Object $before $after -CaseSensitive){throw ('The cleanup journal changed: '+($after -join ' | '))}
         } finally {
-            try{Close-App}finally{Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue}
+            try{Close-App}finally{Remove-Item -LiteralPath $folder,$languageFile -Recurse -Force -ErrorAction SilentlyContinue}
         }
     }
     Test-Arm 'Creating a restore point is refused before a restore point folder is made' {
@@ -653,11 +660,11 @@ try {
             $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
             $script:clicked=$false
             $script:status=''
-            $before=Get-Name 'WindowsTweaksStatus'
+            $earlier=Get-Name 'WindowsTweaksStatus'
             Wait-Until {
                 if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $before -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
@@ -686,6 +693,14 @@ try {
                 fixtureRoot=$root;backupRoot=$backups;fileBackups=@([ordered]@{itemId='settings';type='file';source=$target;backupPath=$backup;copied=$true})
             })
             Open-App 'uninstall'
+            Wait-Until {
+                if(-not (Select-Page 'Settings')){return $false}
+                $simple=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'SimpleModeToggle'))
+                if(-not $simple){return $false}
+                $toggle=$simple.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off -and (Select-Page 'Remove apps')
+            } {'Simple mode did not turn off. || shown: '+((Get-Texts) -join ' | ')}
             $ready={
                 $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupRestoreFromBackupButton'))
                 $button -and $button.Current.IsEnabled
@@ -693,15 +708,16 @@ try {
             $script:step=0
             Wait-Until {
                 $window=Get-Window
-                if($script:step -eq 0){
-                    $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupSearchBox'))
-                    if($search -and $search.Current.IsEnabled){$search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($name);$script:step=1}
-                }
+                if($script:step -eq 0 -and (Invoke-Element 'LeftoversTab')){$script:step=1}
                 if($script:step -eq 1){
-                    $item=@($window.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|Where-Object {@(Get-Names $_ $CT::Text) -ccontains $name})
-                    if($item.Count){$item[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();$script:step=2}
+                    $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupSearchBox'))
+                    if($search -and $search.Current.IsEnabled){$search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($name);$script:step=2}
                 }
-                $script:step -eq 2 -and (& $ready)
+                if($script:step -eq 2){
+                    $item=@($window.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|Where-Object {@(Get-Names $_ $CT::Text) -ccontains $name})
+                    if($item.Count){$item[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();$script:step=3}
+                }
+                $script:step -eq 3 -and (& $ready)
             } {'Step: '+$script:step+' || shown: '+((Get-Texts) -join ' | ')}
             Switch-Constrained 'Remove apps' $ready
             $before=Get-Tree $run
