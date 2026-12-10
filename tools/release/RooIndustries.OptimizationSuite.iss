@@ -184,7 +184,7 @@ begin
   end;
   if Problem = '' then
     exit;
-  Result := 'The app folder ' + ExpandConstant('{app}') + ' passes through a link, or a standard Windows user owns it or can change it, so it was left unchanged. Remove the link, make Administrators the owner and limit the folder to administrators, then run this again.';
+  Result := 'The app folder ' + ExpandConstant('{app}') + ' passes through a link, could not be fully checked, or a standard Windows user owns it or can change it, so it was left unchanged. Remove the link, make Administrators the owner and limit the folder to administrators, then run this again.';
   Log('APP_FOLDER_REFUSED ' + ExpandConstant('{app}'));
   Log(Problem);
   Log(Result);

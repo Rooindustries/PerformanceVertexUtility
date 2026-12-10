@@ -278,9 +278,10 @@ $wrapper
     Add-Type -Namespace RooIndustriesProof -Name Acl -MemberDefinition '[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string s,int r,out IntPtr sd,IntPtr size);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool SetFileSecurity(string n,int i,IntPtr sd);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool GetFileSecurity(string n,int i,byte[] sd,int l,out int need);[DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]public static extern bool ConvertSecurityDescriptorToStringSecurityDescriptor(byte[] sd,int r,int i,out string s,IntPtr l);'
     function Get-Dacl([string]$Path){$need=0;[void][RooIndustriesProof.Acl]::GetFileSecurity($Path,4,$null,0,[ref]$need);$sd=New-Object byte[] $need;$text=$null;if(-not([RooIndustriesProof.Acl]::GetFileSecurity($Path,4,$sd,$need,[ref]$need) -and [RooIndustriesProof.Acl]::ConvertSecurityDescriptorToStringSecurityDescriptor($sd,1,4,[ref]$text,[IntPtr]::Zero))){throw ('The permission list could not be read: '+$Path)};$text}
     $owned=@('owned','owned-parent')
-    $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','retry-relaunch')
+    $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','unreadable-entry','retry','relaunch','retry-relaunch')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
     function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){try{(Get-FileHash -LiteralPath $_.FullName).Hash}catch{'unreadable'}})}) -join "`n"}
+    function Open-LockedEntry{if(-not $script:locked){return $true};icacls.exe $script:locked /setowner '*S-1-5-32-544' /Q|Out-Null;$given=$LASTEXITCODE;icacls.exe $script:locked /reset /Q|Out-Null;if($given -ne 0 -or $LASTEXITCODE -ne 0){return $false};$script:locked=$null;$true}
     function Start-ProofSetup([string]$Name,[string]$Extra=''){
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+'  /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'+$Extra))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -289,9 +290,9 @@ $wrapper
         [IO.File]::WriteAllText((Join-Path $OutDir ($Name+'-report.txt')),$text+"`nexit="+$code,[Text.UTF8Encoding]::new($false))
         return @($code,$text)
     }
-    $refusal='The app folder .* passes through a link, or a standard Windows user owns it or can change it'
+    $refusal='The app folder .* passes through a link, could not be fully checked, or a standard Windows user owns it or can change it'
     $prepareRefusedExit=7
-    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','retry-relaunch','null-acl')
+    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','unreadable-entry','retry','relaunch','retry-relaunch','null-acl')
     $ran=0
     foreach($run in $runs){
         $ran++
@@ -387,7 +388,14 @@ $wrapper
                 $tree=@($app,(Join-Path $app 'backend'),(Join-Path $app 'backend\bin'),(Join-Path $app 'backend\bin\keep.txt'),(Join-Path $app 'backend\scripts\old.ps1'))
                 $before=@(foreach($path in $tree){(Get-Acl -LiteralPath $path).Sddl})
             }elseif($case -in $owned -or $case -in $layout){$before=Get-TreeState $top}
+            if($case -eq 'unreadable-entry'){
+                $locked=Join-Path $app 'backend\bin\keep.txt'
+                icacls.exe $locked /setowner '*S-1-5-18' /Q|Out-Null;$given=$LASTEXITCODE
+                icacls.exe $locked /inheritance:r /grant:r '*S-1-5-18:F' /Q|Out-Null
+                if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture file could not be closed to administrators'}
+            }
             $exit,$report=Start-ProofSetup $run $(if($case -eq 'relaunch'){' /ROORELAUNCH=1'}elseif($case -eq 'retry-relaunch'){' /ROORELAUNCH=1 /proofretry=1'})
+            if(-not(Open-LockedEntry)){throw 'The fixture file could not be given back to administrators'}
             if($case -in 'quoted','default','repair','protected'){
                 $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it';protected='An administrators-owned install folder with its own administrators-only permissions, under a folder standard users can add to, installs, and uninstall goes ahead from it'}
                 Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ($passes[$case]) $report
@@ -422,9 +430,12 @@ $wrapper
             elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
             elseif(-not($case -in $owned -or $case -in $layout)){$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
             Check $untouched ($case+' install folder and anything it reaches stay as they were') $run
+            $named='The app folder '+[regex]::Escape($app)+' passes through a link, could not be fully checked, or a standard Windows user owns it or can change it'
+            $logged=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
+            if($case -eq 'unreadable-entry'){
+                Check ($report -match ('(?m)^install-box='+$named) -and $report -match ('(?m)^uninstall-box='+$named) -and $logged -cmatch ('(?m)^\S+ \S+ +'+[regex]::Escape((Join-Path $app 'backend\bin\keep.txt'))+' could not be checked\r?$')) 'An app folder holding a file setup cannot read is refused by setup and uninstall as not fully checked, and the setup log names that file' $report
+            }
             if($case -eq 'relaunch'){
-                $named='The app folder '+[regex]::Escape($app)+' passes through a link, or a standard Windows user owns it or can change it'
-                $logged=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
                 Check ($exit -eq $prepareRefusedExit -and @(($report -split '\r?\n') -like 'install-box=*').Count -eq 1 -and $report -match ('(?m)^install-box='+$named) -and $logged -match ('(?m)^\S+ \S+ +'+$named) -and $logged -cmatch ('(?m)^\S+ \S+ +APP_FOLDER_REFUSED '+[regex]::Escape($app)+'\r?$')) 'A refused update shows the refusal by name in a message box the silent switches do not hide, logs it by name with the APP_FOLDER_REFUSED reason code and exits with the refused exit code' $report
                 Check (@(($report -split '\r?\n') -like 'uninstall-box=*').Count -eq 1 -and $report -match ('(?m)^uninstall-box='+$named)) 'The uninstall check in the same refused update shows the refusal by name in its own message box the silent switches do not hide' $report
                 $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($app+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object ExecutablePath)
@@ -448,6 +459,7 @@ $wrapper
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
     Remove-RooIndustriesFixtureLinks $work
     if($admin){Remove-RooIndustriesFixtureLinks $admin;if(Test-Path -LiteralPath $admin){Remove-Item -LiteralPath $admin -Recurse -Force -ErrorAction Continue}}
+    if($locked){[void](Open-LockedEntry)}
     if($programFiles){Remove-RooIndustriesFixtureLinks $programFiles}
     if($programFiles -and (Test-Path -LiteralPath $programFiles)){Remove-Item -LiteralPath $programFiles -Recurse -Force -ErrorAction Continue}
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8

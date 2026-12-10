@@ -1108,7 +1108,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         var targets = root.TryGetProperty("skipped", out var skipped) && skipped.ValueKind == JsonValueKind.Array
             ? skipped.EnumerateArray().Select(item => ExtractString(item, "target")).OfType<string>().ToArray()
             : Array.Empty<string>();
-        return targets.Length == 0 ? "" : " Left in place because a link is in the way: " + string.Join("; ", targets) + ".";
+        return targets.Length == 0 ? "" : " Left in place because a link, or a folder that couldn't be checked, is in the way: " + string.Join("; ", targets) + ".";
     }
 
     private static string? ExtractString(JsonElement root, params string[] path)
