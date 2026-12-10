@@ -7,7 +7,7 @@ namespace RooIndustries.Optimizer;
 public sealed record TweakSavedChoices([property: JsonRequired] string Id, [property: JsonRequired] TweakSelection[] Selections);
 public sealed record TweakChoiceFile([property: JsonRequired] int SchemaVersion, [property: JsonRequired] OperationOwner Owner, [property: JsonRequired] string? Revision, [property: JsonRequired] TweakSavedChoices[] Profiles);
 
-public sealed record TweakChoiceKept(byte[]? Bytes, bool Folder, string? Revision, TweakSavedChoices? Before, TweakSavedChoices? After);
+public sealed record TweakChoiceKept(byte[]? Bytes, bool Folder, string? Revision);
 public sealed class TweakChoiceStore(string path)
 {
     public TweakChoiceFile Read()
@@ -33,27 +33,21 @@ public sealed class TweakChoiceStore(string path)
         var file = Read();
         if (file.Revision != expectedRevision) throw new InvalidDataException("Saved choices changed in another window. Refresh before saving.");
         var bytes = File.Exists(path) ? File.ReadAllBytes(path) : null;
-        var before = file.Profiles.FirstOrDefault(profile => profile.Id == profileId);
-        TweakSavedChoices? after = selections.Length > 0 ? new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray()) : null;
-        var next = Write(file, file.Profiles.Where(profile => profile.Id != profileId).Concat(after is null ? [] : [after]));
-        kept = new(bytes, folder, next.Revision, before, after);
+        var next = Write(file, file.Profiles.Where(profile => profile.Id != profileId).Concat(selections.Length > 0 ? [new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray())] : []));
+        kept = new(bytes, folder, next.Revision);
         return next;
     }
-    public void PutBack(TweakChoiceKept kept)
+    public bool PutBack(TweakChoiceKept kept)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
         using (OperationFiles.Lock(path))
         {
-            var file = Read();
-            if (file.Revision == kept.Revision)
-            {
-                if (kept.Bytes is null) File.Delete(path);
-                else OperationFiles.WriteBytes(path, kept.Bytes);
-            }
-            else if ((kept.Before ?? kept.After) is { } own && Same(file.Profiles.FirstOrDefault(profile => profile.Id == own.Id), kept.After))
-                Write(file, file.Profiles.Where(profile => profile.Id != own.Id).Concat(kept.Before is null ? [] : [kept.Before]));
+            if (Read().Revision != kept.Revision) return false;
+            if (kept.Bytes is null) File.Delete(path);
+            else OperationFiles.WriteBytes(path, kept.Bytes);
         }
         if (!kept.Folder && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+        return true;
     }
     private TweakChoiceFile Write(TweakChoiceFile file, IEnumerable<TweakSavedChoices> profiles)
     {
@@ -69,7 +63,6 @@ public sealed class TweakChoiceStore(string path)
         OperationFiles.Write(path, next);
         return next;
     }
-    private static bool Same(TweakSavedChoices? saved, TweakSavedChoices? own) => saved is null ? own is null : own is not null && saved.Selections.SequenceEqual(own.Selections);
     private static void Validate(string profileId, TweakSelection[] selections)
     {
         if (string.IsNullOrWhiteSpace(profileId) || profileId.Length > 100 || profileId != profileId.Trim() || selections is null || selections.Length > 4096 ||

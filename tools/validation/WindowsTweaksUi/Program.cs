@@ -203,27 +203,34 @@ try
     Check(!File.Exists(Path.Combine(raceFolder, "settings", "choices.json")) && race.Windows.ReadState() is null && raced.Status == "Settings were not confirmed"
             && raced.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
         "When another window removes its last saved choices between the Windows apply starting and its save, a refused apply does not bring those removed choices back");
-    foreach (var same in new[] { false, true })
+    foreach (var other in new[] { "a different profile", "the same profile with another value", "the same profile with the same value" })
         foreach (var earlier in new[] { false, true })
         {
-            var folder = Path.Combine(root, "language-window-" + (same ? "same" : "other") + (earlier ? "-saved" : "-new"));
+            var folder = Path.Combine(root, "language-window-" + other.Replace(' ', '-') + (earlier ? "-saved" : "-new"));
             var order = new Fixture(folder) { Missing = false, RefuseAt = "helper" };
             if (earlier) order.Choices.Save(order.Catalog, "my-settings", [new("setting", "off")], null);
             var ordered = await Load(order);
             ordered.Rows[0].ToggleOn = true; await ordered.ReviewCommand.ExecuteAsync(null); ordered.Approved = true;
-            var owner = same ? ordered.ProfileId.Trim() : "theirs";
-            TweakSelection[] change = same && earlier ? [] : [new("setting", "off")];
-            var window = new TweakChoiceStore(Path.Combine(folder, "settings", "choices.json"));
-            order.AfterSave = () => window.Save(order.Catalog, owner, change, window.Read().Revision);
+            var profile = ordered.ProfileId.Trim();
+            var owner = other == "a different profile" ? "theirs" : profile;
+            TweakSelection[] change = other.EndsWith("same value", StringComparison.Ordinal) ? [new("setting", "on")] : owner == profile && earlier ? [] : [new("setting", "off")];
+            var choices = Path.Combine(folder, "settings", "choices.json");
+            string? Bytes() => File.Exists(choices) ? Convert.ToBase64String(File.ReadAllBytes(choices)) : null;
+            var window = new TweakChoiceStore(choices);
+            string? left = null;
+            order.AfterSave = () => { window.Save(order.Catalog, owner, change, window.Read().Revision); left = Bytes(); };
             await ordered.ApplyCommand.ExecuteAsync(null);
-            var expected = new SortedDictionary<string, TweakSelection[]>(StringComparer.Ordinal);
-            if (earlier) expected[ordered.ProfileId.Trim()] = [new("setting", "off")];
-            if (change.Length == 0) expected.Remove(owner); else expected[owner] = change;
-            var stored = order.Choices.Read().Profiles;
-            Check(stored.Select(profile => profile.Id).SequenceEqual(expected.Keys) && stored.All(profile => profile.Selections.SequenceEqual(expected[profile.Id]))
-                    && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed" && ordered.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
-                "When another window saves " + (same ? "the same profile" : "a different profile") + " between a Windows apply's save and the helper's language refusal"
-                + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,") + " the refusal is shown, the other window's choices stay and the apply's own choices are gone");
+            var mine = order.Choices.Read().Profiles.SingleOrDefault(saved => saved.Id == profile)?.Selections.Single().OptionId;
+            Check(Bytes() == left && order.Windows.ReadState() is null && ordered.Status == "Choices saved; Windows changes were not confirmed"
+                    && ordered.Detail == AppLog.FullLanguageRequired + "\nThe choices this Apply saved were kept, not put back, because the saved choices changed in the meantime."
+                    && ordered.Rows[0].Selected.Id == (mine ?? ordered.Rows[0].Choices[0].Id),
+                "When another window saves " + other + " between a Windows apply's save and the helper's language refusal" + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,")
+                + " the refusal is shown, the saved choices file stays exactly as the other window left it, the page says the apply's choices were kept, not put back, and shows the file's choices");
+            order.RefuseAt = null; order.AfterSave = null;
+            var next = ordered.Rows[0].Choices.First(choice => choice.Id is "on" or "off" && choice != ordered.Rows[0].Selected);
+            ordered.Rows[0].Selected = next; await ordered.ReviewCommand.ExecuteAsync(null); ordered.Approved = true; await ordered.ApplyCommand.ExecuteAsync(null);
+            Check(ordered.Status == "Windows settings saved" && order.Choices.Read().Profiles.Single(saved => saved.Id == profile).Selections.Single() == new TweakSelection("setting", next.Id),
+                "After another window saved " + other + (earlier ? " over earlier saved choices" : "") + " and the apply's choices were kept, the page saves its next choices on the file's current revision");
         }
     var stuckFolder = Path.Combine(root, "language-put-back-failed");
     var stuck = new Fixture(stuckFolder) { Missing = false, RefuseAt = "helper", FailPutBack = true };

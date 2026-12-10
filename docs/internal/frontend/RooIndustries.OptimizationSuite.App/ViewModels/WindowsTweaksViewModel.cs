@@ -771,8 +771,9 @@ public partial class WindowsTweaksViewModel : ObservableObject
                         catch (Exception error) when (choicesSaved && AppLog.Refusal(error.Message) is not null)
                         {
                             choicesSaved = false;
-                            try { await App.Operations.PutBackWindowsChoicesAsync(kept!); }
+                            try { choicesSaved = !await App.Operations.PutBackWindowsChoicesAsync(kept!); }
                             catch (Exception putBack) { throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved could not be put back: " + putBack.Message, error); }
+                            if (choicesSaved) throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved were kept, not put back, because the saved choices changed in the meantime.", error);
                             throw;
                         }
                         windowsApplied = true;
