@@ -17,7 +17,10 @@ $data=Join-Path $work 'data'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
 $helpers=[Collections.Generic.List[object]]::new()
+$limitedLaunches=[Collections.Generic.List[object]]::new()
+$signIn=$null
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type 'using System;using System.Runtime.InteropServices;public static class RooIndustriesCloseWhileLoading{[DllImport("ntdll.dll")]public static extern int NtSuspendProcess(IntPtr h);[DllImport("ntdll.dll")]public static extern int NtResumeProcess(IntPtr h);}'
 $A=[Windows.Automation.AutomationElement]
 $TS=[Windows.Automation.TreeScope]
 function Check([bool]$Condition,[string]$Name){
@@ -178,7 +181,22 @@ try {
         $loaded=try{Wait-Until {$window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id));-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
         if(-not $loaded){$name}
     })
-    Check (-not $stuck.Count -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')}))
+    $null=Select-Nav 'Tools'
+    $open=Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60
+    $shim="ParentProcessId=$($app.Id) AND CommandLine LIKE '%Invoke-RooIndustriesScript%'"
+    $earlier=@(Get-CimInstance Win32_Process -Filter $shim|ForEach-Object ProcessId)
+    $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $found=Wait-Until {Get-CimInstance Win32_Process -Filter $shim|Where-Object {$_.ProcessId -notin $earlier}|Select-Object -First 1} 'the BIOS settings read to start' 60
+    $helpers.Add($found)
+    $facts=Get-Process -Id $found.ProcessId
+    $null=$facts.Handle
+    $firmwareLeft=-not (Find-Id 'FirmwareBusy').Current.IsOffscreen -and (Select-Nav 'Home') -and -not $facts.HasExited
+    if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
+    Start-Sleep -Seconds 2
+    $null=Select-Nav 'Tools'
+    (Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $firmwareLoaded=try{Wait-Until {(Find-Id 'LoadFirmwareSettings').Current.IsEnabled} 'BIOS settings to finish loading' 120;$true}catch{$false}
+    Check (-not $stuck.Count -and $firmwareLeft -and $firmwareLoaded -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again, BIOS settings opened through Tools included (left while its read ran: '+$firmwareLeft+', loaded when opened again: '+$firmwareLoaded+')'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')}))
     @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
     try{Stop-OwnedValidationApp $app $receipt;$closed=''}catch{$closed=': '+$_.Exception.Message}
     Stop-Helpers
@@ -225,10 +243,53 @@ try {
         $null=$app.WaitForExit(10000)
         Stop-Helpers
     }
+    $plainPid=Join-Path $work 'plain-app.pid'
+    $plainScript=@'
+$env:ROO_INDUSTRIES_TEST_DATA_ROOT='PLAIN_DATA'
+$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT='PLAIN_REGISTRY'
+$env:ROO_INDUSTRIES_BACKEND_ROOT='PLAIN_BACKEND'
+$env:ROO_INDUSTRIES_DOTNET_EXE='PLAIN_DOTNET'
+$env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
+$plain=Start-Process -FilePath 'PLAIN_APP' -PassThru
+[IO.File]::WriteAllText('PLAIN_PID',[string]$plain.Id)
+$plain.WaitForExit()
+'@
+    $null=Start-RooIndustriesLimited $work (Format-RooIndustriesScript $plainScript @{PLAIN_DATA=$data;PLAIN_REGISTRY=$markerKey;PLAIN_BACKEND=$appRoot;PLAIN_DOTNET=$DotNetPath;PLAIN_APP=(Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe');PLAIN_PID=$plainPid}) $limitedLaunches
+    $plain=Get-Process -Id ([int](Wait-Until {[IO.File]::ReadAllText($plainPid)} 'the copy without administrator rights to start' 60))
+    $null=$plain.Handle
+    Wait-Until {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$plain.Id))} 'the window of the copy without administrator rights' 120|Out-Null
+    $flag=Join-Path $work 'hold-sign-in.flag'
+    $starts=@(Get-LogLine '*Started at sign-in for saved launch settings*').Count
+    $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag
+    $signIn=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--saved-settings' -PassThru
+    $signInReceipt=New-OwnedProcess $signIn
+    $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
+    $null=$signIn.Handle
+    Wait-Until {@(Get-LogLine '*Started at sign-in for saved launch settings*').Count -gt $starts} 'the sign-in copy to start' 120|Out-Null
+    New-Item -ItemType File -Path $flag|Out-Null
+    Start-Sleep -Seconds 1
+    if([RooIndustriesCloseWhileLoading]::NtSuspendProcess($signIn.Handle) -ne 0){throw 'The sign-in copy could not be paused'}
+    try{
+        $plain.CloseMainWindow()|Out-Null
+        $plainEnded=$plain.WaitForExit(20000) -and $plain.ExitCode -eq 0
+        $receipt=Start-App
+        Wait-Until {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))} 'the window of the copy with administrator rights' 120|Out-Null
+    }finally{
+        if([RooIndustriesCloseWhileLoading]::NtResumeProcess($signIn.Handle) -ne 0){throw 'The sign-in copy could not be resumed'}
+    }
+    $stayed=-not $signIn.WaitForExit(12000)
+    Remove-Item -LiteralPath $flag
+    $ended=$signIn.WaitForExit(20000) -and $signIn.ExitCode -eq 0
+    if(-not $ended){Stop-OwnedProcess $signInReceipt}
+    Check ($plainEnded -and $stayed -and $ended) ('With a change running in the sign-in copy, the copy without administrator rights closes (ended: '+$plainEnded+') and one with them takes the single-window key, the sign-in copy stays open 12 s while the change runs (stayed: '+$stayed+') and ends with exit code 0 once it finishes (ended: '+$ended+')')
+    @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
+    Stop-OwnedProcess $receipt
+    $null=$app.WaitForExit(10000)
+    Stop-Helpers
     Check (-not (Get-SignInStart).Count) 'No sign-in start is left for the test saved launch settings'
 } finally {
     try {
-        try{Stop-App}finally{try{Stop-Helpers}finally{Get-SignInStart|Unregister-ScheduledTask -Confirm:$false}}
+        try{Stop-App}finally{try{if($signIn -and -not $signIn.HasExited){Stop-OwnedProcess $signInReceipt}}finally{try{foreach($problem in @(Close-RooIndustriesLimited $limitedLaunches 30)){$failures.Add('Cleanup: '+$problem)}}finally{try{Stop-Helpers}finally{Get-SignInStart|Unregister-ScheduledTask -Confirm:$false}}}}
     } finally {
         Restore-RooIndustriesEnvironment $savedEnvironment
         try {
