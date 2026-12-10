@@ -544,9 +544,20 @@ try {
     }
     Test-Arm 'Restoring a saved app cleanup is refused before its journal changes' {
         $folder=Join-Path $operations ('cleanup-batch-'+[guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Force -Path $folder|Out-Null
+        $removal=Join-Path $operations ('removal-'+[guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $folder,$removal|Out-Null
         Set-LanguageMode 'FullLanguage'
         try{
+            $entryId=[guid]::NewGuid().ToString('N')
+            $plan=[ordered]@{
+                schemaVersion=1;kind='bulk-uninstall-plan';queueId=[guid]::NewGuid().ToString('N');owner=$script:owner;createdAtUtc='2026-01-01T00:00:00Z';fixtureRoot=$null
+                entries=@([ordered]@{entryId=$entryId;appId='constrained-fixture';displayName='Constrained fixture';sourceType='registry'});cleanupMode='fresh-review-after-removal'
+            }
+            Write-Json (Join-Path $removal 'journal.json') ([ordered]@{
+                schemaVersion=1;kind='bulk-uninstall-journal';status='cleanup-review-required';reviewSha256='C'*64;plan=$plan
+                entries=@([ordered]@{entryId=$entryId;appId='constrained-fixture';state='removed';attemptCount=1;invocation=$null;outcome=$null;error=$null;registrationAbsent=$true;updatedAtUtc='2026-01-01T00:00:00Z'})
+                bootTimeUtc='2026-01-01T00:00:00Z';updatedAtUtc='2026-01-01T00:00:00Z'
+            })
             $operationId=[guid]::NewGuid().ToString('N')
             $part=[ordered]@{
                 schemaVersion=1;owner=$script:owner;operationId=$operationId;source='registry';appId='constrained-fixture';displayName='Constrained fixture'
@@ -569,7 +580,7 @@ try {
             }
             Wait-Until $ready {'The saved cleanup was not offered. || shown: '+((Get-Texts) -join ' | ')}
             Switch-Constrained 'Remove apps' $ready
-            $before=Get-Contents @($folder)
+            $before=Get-Contents @($folder,$removal)
             $script:clicked=$false
             $script:status=''
             $script:shown=@()
@@ -580,11 +591,11 @@ try {
                 $script:clicked -and $script:status -clike 'Couldn''t restore*'
             } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
             Close-App
-            if(-not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown: '+($script:shown -join ' | '))}
-            $after=Get-Contents @($folder)
+            if($script:status -cne 'Couldn''t restore this cleanup.' -or -not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown. Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
+            $after=Get-Contents @($folder,$removal)
             if(Compare-Object $before $after -CaseSensitive){throw ('The cleanup journal changed: '+($after -join ' | '))}
         } finally {
-            try{Close-App}finally{Remove-Item -LiteralPath $folder,$languageFile -Recurse -Force -ErrorAction SilentlyContinue}
+            try{Close-App}finally{Remove-Item -LiteralPath $folder,$removal,$languageFile -Recurse -Force -ErrorAction SilentlyContinue}
         }
     }
     Test-Arm 'Creating a restore point is refused before a restore point folder is made' {
