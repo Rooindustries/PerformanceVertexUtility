@@ -210,6 +210,21 @@ function Test-RuleClick([string]$Button){
         try{Close-App}finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
     }
 }
+function Set-LanguageMode([string]$Mode){
+    $next=$languageFile+'.next'
+    [IO.File]::WriteAllText($next,$Mode)
+    Move-Item -LiteralPath $next -Destination $languageFile -Force
+}
+function Select-Page([string]$Name){
+    $nav=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'Nav'))
+    $item=if($nav){$nav.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty $Name),(Has $A::ControlTypeProperty $CT::ListItem)))}
+    if(-not $item){return $false}
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $true
+}
+function Get-Tree([string]$Folder){
+    @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|Sort-Object FullName|ForEach-Object {$_.FullName+'='+$(if(-not $_.PSIsContainer){Get-Sha $_.FullName})})
+}
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
@@ -521,6 +536,76 @@ try {
             if((Get-Name 'FirmwareMessage') -cne $sentence){throw ('BIOS message: '+(Get-Name 'FirmwareMessage'))}
         } finally {
             try{if($script:app -and -not $script:app.HasExited){Invoke-Element 'CancelFirmwareSetup'|Out-Null}}finally{Close-App}
+        }
+    }
+    Test-Arm 'A Windows setting reviewed before PowerShell is locked down is refused at Apply and saves nothing' {
+        $setting='windows.d0b3259eb0b79e83'
+        $names=@('Update timestamps','Do not update timestamps')
+        $choices=Join-Path $data 'settings\windows-choices.json'
+        Set-LanguageMode 'FullLanguage'
+        try{
+            Open-App 'windows'
+            $script:step=0
+            Wait-Until {
+                $window=Get-Window
+                if($script:step -eq 0){
+                    $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+                    $refresh=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksRefresh'))
+                    if(-not $search -or -not $refresh -or -not $refresh.Current.IsEnabled){return $false}
+                    $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('NTFS last-access')
+                    $script:step=1
+                }
+                if($script:step -eq 1){
+                    $picker=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.value')))
+                    $select=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.select')))
+                    if(-not $picker -or -not $select -or -not $picker.Current.IsEnabled -or -not $select.Current.IsEnabled){return $false}
+                    $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                    $item=@($picker.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|Where-Object {
+                        ($_.Current.Name -cin $names -or @(Get-Names $_ $CT::Text|Where-Object {$_ -cin $names}).Count) -and
+                        -not $_.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+                    })
+                    if(-not $item.Count){return $false}
+                    $item[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                    $toggle=$select.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                    if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+                    $script:step=2
+                }
+                if($script:step -eq 2 -and (Invoke-Element 'WindowsTweaksPreview')){$script:step=3}
+                $approval=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $script:step -eq 3 -and $approval -and $approval.Current.IsEnabled
+            } {'Step: '+$script:step+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
+            Set-LanguageMode 'ConstrainedLanguage'
+            $script:shown=@()
+            $script:step=0
+            Wait-Until {
+                if($script:step -eq 0 -and (Select-Page 'Undo changes')){$script:step=1}
+                $script:shown=@(Get-Texts)
+                $script:step -eq 1 -and $script:shown -ccontains $sentence
+            } {'The switch to Constrained Language was not seen. Undo changes shows: '+($script:shown -join ' | ')}
+            $script:step=0
+            Wait-Until {
+                if($script:step -eq 0 -and (Select-Page 'Windows tweaks')){$script:step=1}
+                $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $script:step -eq 1 -and $approval -and $approval.Current.IsEnabled
+            } {'Step: '+$script:step+' || status: '+(Get-Name 'WindowsTweaksStatus')}
+            $saved=if(Test-Path -LiteralPath $choices){Get-Sha $choices}
+            $before=Get-Tree $operations
+            $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+            $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+            $script:clicked=$false
+            $script:status=''
+            Wait-Until {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                $script:status=Get-Name 'WindowsTweaksStatus'
+                $script:clicked -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+            } {'Clicked: '+$script:clicked+' || status: '+$script:status}
+            $detail=Get-Name 'WindowsTweaksDetail'
+            Close-App
+            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            if($(if(Test-Path -LiteralPath $choices){Get-Sha $choices}) -cne $saved){throw 'The saved Windows choices changed'}
+            if(Compare-Object $before (Get-Tree $operations) -CaseSensitive){throw ('The operations folder changed: '+((Get-Tree $operations) -join ' | '))}
+        } finally {
+            try{Close-App}finally{Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue}
         }
     }
     Close-App
