@@ -4,7 +4,7 @@ function Invoke-HostLater([string]$CoreAction,[hashtable]$Values,[hashtable]$Env
     $requestFile=Join-Path $script:scenarioRoot ('request-'+[Guid]::NewGuid().ToString('N')+'.json')
     $output=$requestFile+'.out'
     [IO.File]::WriteAllText($requestFile,($request|ConvertTo-Json -Depth 32 -Compress),[Text.UTF8Encoding]::new($false))
-    $script=('Get-Content -LiteralPath ''{0}'' -Raw | & ''{1}'' ''{2}'' {3} - *> ''{4}''' -f $requestFile,$DotNetPath,(Join-Path $hostDirectory 'Optimizer.Host.dll'),$CoreAction,$output)
+    $script=('Get-Content -LiteralPath ''{0}'' -Raw | & ''{1}'' ''{2}'' {3} - *> ''{4}''' -f @($requestFile,$DotNetPath,(Join-Path $hostDirectory 'Optimizer.Host.dll'),$CoreAction,$output|ForEach-Object{[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$_)}))
     foreach($key in $Environment.Keys){Set-Item -LiteralPath ('Env:\'+$key) -Value $Environment[$key]}
     try {$process=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))) -WindowStyle Hidden -PassThru}
     finally {foreach($key in $Environment.Keys){Remove-Item -LiteralPath ('Env:\'+$key) -ErrorAction SilentlyContinue}}
@@ -48,7 +48,7 @@ function New-GameSession($Context){
 function Start-GameSession($Session,[switch]$Later){
     $arguments=@{Action='Start';PreviewPath=$Session.file;ReviewHash=$Session.hash;SessionRoot=$Session.root;HostDirectory=$hostDirectory;DotNetPath=$DotNetPath;ConfirmApply=$true}
     if(-not $Later){return & (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') @arguments}
-    $script=('& ''{0}'' -Action Start -PreviewPath ''{1}'' -ReviewHash ''{2}'' -SessionRoot ''{3}'' -HostDirectory ''{4}'' -DotNetPath ''{5}'' -ConfirmApply *> ''{6}''' -f (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1'),$Session.file,$Session.hash,$Session.root,$hostDirectory,$DotNetPath,($Session.root+'.start.log'))
+    $script=('& ''{0}'' -Action Start -PreviewPath ''{1}'' -ReviewHash ''{2}'' -SessionRoot ''{3}'' -HostDirectory ''{4}'' -DotNetPath ''{5}'' -ConfirmApply *> ''{6}''' -f @((Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1'),$Session.file,$Session.hash,$Session.root,$hostDirectory,$DotNetPath,($Session.root+'.start.log')|ForEach-Object{[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$_)}))
     $process=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))) -WindowStyle Hidden -PassThru
     $script:probes.Add($process)
     return $process
@@ -159,10 +159,10 @@ function Test-ScenarioMigrationRacePlanted {
     Assert ($null -ne $moved) 'The migration moved the earlier folder away'
     [IO.Directory]::CreateDirectory($legacy)|Out-Null
     $out=Join-Path $script:scenarioRoot 'planted.txt'
-    Start-Limited (@'
+    Start-Limited (Format-RooIndustriesScript @'
 try {[IO.Directory]::CreateDirectory('ROOT\rules')|Out-Null;[IO.File]::WriteAllText('ROOT\rules\planted.json','{}');$r='planted'} catch {$r='refused: '+$_.Exception.Message}
 [IO.File]::WriteAllText('OUT',$r)
-'@).Replace('ROOT',$legacy).Replace('OUT',$out)|Out-Null
+'@ @{ROOT=$legacy;OUT=$out})|Out-Null
     $null=Wait-Until {Test-Path -LiteralPath $out} 20
     $planted=if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)}else{'no report'}
     $result=Read-HostLater $call
@@ -301,10 +301,10 @@ function Test-ScenarioRootLease {
     Start-Sleep -Seconds 2
     $out=Join-Path $script:scenarioRoot 'limited-move.txt'
     $moved=$script:policyParent+'-moved'
-    Start-Limited (@'
+    Start-Limited (Format-RooIndustriesScript @'
 try {[IO.Directory]::Move('PARENT','MOVED');$r='moved'} catch {$r='refused: '+$_.Exception.Message}
 [IO.File]::WriteAllText('OUT',$r)
-'@).Replace('PARENT',$script:policyParent).Replace('MOVED',$moved).Replace('OUT',$out)|Out-Null
+'@ @{PARENT=$script:policyParent;MOVED=$moved;OUT=$out})|Out-Null
     $null=Wait-Until {Test-Path -LiteralPath $out} 20
     $attempt=if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)}else{'no report'}
     $result=Read-HostLater $call
@@ -436,13 +436,13 @@ function Test-ScenarioGovernorLog {
     Note 'writableByOthers' @($exposed)
     Assert ($exposed.Count -eq 0) 'Only administrators and SYSTEM can write, delete or re-permission the log and its folder'
     $out=Join-Path $script:scenarioRoot 'limited-log.txt'
-    Start-Limited (@'
+    Start-Limited (Format-RooIndustriesScript @'
 $r=@()
 try {[IO.File]::AppendAllText('LOG','x');$r+='appended'} catch {$r+='refused'}
 try {[IO.File]::WriteAllText('NEW','x');$r+='created'} catch {$r+='refused'}
 try {Remove-Item -LiteralPath 'LOG' -Force -ErrorAction Stop;$r+='deleted'} catch {$r+='refused'}
 [IO.File]::WriteAllText('OUT',($r -join ','))
-'@).Replace('LOG',$log).Replace('NEW',(Join-Path (Split-Path $log -Parent) 'planted.log')).Replace('OUT',$out)|Out-Null
+'@ @{LOG=$log;NEW=(Join-Path (Split-Path $log -Parent) 'planted.log');OUT=$out})|Out-Null
     $null=Wait-Until {Test-Path -LiteralPath $out} 20
     $attempt=if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)}else{'no report'}
     Note 'standardTokenWrites' $attempt

@@ -472,14 +472,14 @@ function Test-ScenarioWorkerRootLease {
     $ruleFile=@(Get-ChildItem -LiteralPath (Join-Path $script:policyRoot 'rules') -Filter '*.json')[0].FullName
     $out=Join-Path $script:scenarioRoot 'limited-worker-root.txt'
     $moved=$script:policyParent+'-moved'
-    Start-Limited (@'
+    Start-Limited (Format-RooIndustriesScript @'
 $r=@()
 try {[IO.Directory]::Move('@@PARENT@@','@@MOVED@@');$r+='moved'} catch {$r+='refused'}
 try {[IO.File]::WriteAllText('@@PLANT@@','x');$r+='created'} catch {$r+='refused'}
 try {[IO.File]::WriteAllText('@@RULE@@','x');$r+='rewritten'} catch {$r+='refused'}
 try {Remove-Item -LiteralPath '@@RULE@@' -Force -ErrorAction Stop;$r+='deleted'} catch {$r+='refused'}
 [IO.File]::WriteAllText('@@OUT@@',($r -join ','))
-'@).Replace('@@PARENT@@',$script:policyParent).Replace('@@MOVED@@',$moved).Replace('@@PLANT@@',(Join-Path $script:policyRoot 'planted.json')).Replace('@@RULE@@',$ruleFile).Replace('@@OUT@@',$out)|Out-Null
+'@ @{'@@PARENT@@'=$script:policyParent;'@@MOVED@@'=$moved;'@@PLANT@@'=(Join-Path $script:policyRoot 'planted.json');'@@RULE@@'=$ruleFile;'@@OUT@@'=$out})|Out-Null
     $null=Wait-Until {Test-Path -LiteralPath $out} 30
     $attempt=if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)}else{'no report'}
     if(Test-Path -LiteralPath $moved){

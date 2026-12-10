@@ -93,11 +93,33 @@ function Invoke-Router {
     $output = & powershell -NoProfile -ExecutionPolicy Bypass -File $script:RouterPath @Arguments 2>&1
     $exitCode = $LASTEXITCODE
     $json = ConvertFrom-RouterJson $output "Invoke-RooIndustriesCapability $($Arguments -join ' ')"
+    $text = ($output | Out-String).Trim()
     return [pscustomobject]@{
         exitCode = [int]$exitCode
-        output = ($output | Out-String).Trim()
+        output = $text
         json = $json
+        detail = if ([int]$exitCode -eq 0) { '' } else { Get-RouterFailureDetail $json $text }
     }
+}
+
+function Get-RouterFailureDetail {
+    param(
+        [object]$Json,
+        [string]$Output
+    )
+
+    $parts = @()
+    foreach ($routerError in @(Get-PropertyValue $Json 'errors' @())) {
+        $parts += "router error: $(ConvertTo-Json $routerError -Compress -Depth 4)"
+    }
+    $scriptErrors = Get-PropertyValue (Get-PropertyValue $Json 'evidence' $null) 'errors' $null
+    if ($null -ne $scriptErrors) {
+        $parts += "script errors: $(ConvertTo-Json @($scriptErrors) -Compress -Depth 6)"
+    }
+    if ($null -eq $Json) {
+        $parts += "output tail: $($Output.Substring([Math]::Max(0, $Output.Length - 2000)))"
+    }
+    return " ($($parts -join '; '))"
 }
 
 function Test-CompleteEnvelope {
@@ -287,7 +309,7 @@ foreach ($capability in $capabilities) {
     foreach ($action in @('status','explain')) {
         $result = Invoke-Router @('-CapabilityId', $capabilityId, '-Action', $action)
         $label = "$capabilityId $action"
-        Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
+        Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)$($result.detail)"
         Test-CompleteEnvelope $result.json $label
         if ($null -eq $result.json) { continue }
         Add-Check ([string](Get-PropertyValue $result.json 'status' '') -eq 'completed') "$label status is completed" "$label status is not completed"
@@ -308,7 +330,7 @@ $previewExpectations = [ordered]@{
 foreach ($capabilityId in $previewExpectations.Keys) {
     $result = Invoke-Router @('-CapabilityId', $capabilityId, '-Action', 'preview')
     $label = "$capabilityId preview"
-    Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
+    Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)$($result.detail)"
     Test-CompleteEnvelope $result.json $label
     if ($null -eq $result.json) { continue }
     Add-Check ([string](Get-PropertyValue $result.json 'status' '') -eq 'completed') "$label status is completed" "$label status is not completed"
@@ -321,7 +343,7 @@ foreach ($capability in $capabilities) {
     $applyStatus = [string](Get-PropertyValue (Get-PropertyValue $capability 'apply' $null) 'status' '')
     $result = Invoke-Router @('-CapabilityId', $capabilityId, '-Action', 'apply')
     $label = "$capabilityId apply without confirmation"
-    Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
+    Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)$($result.detail)"
     Test-CompleteEnvelope $result.json $label
     if ($null -eq $result.json) { continue }
     $status = [string](Get-PropertyValue $result.json 'status' '')
@@ -404,7 +426,7 @@ try {
         '-TargetProcessId',
         ([string]$protectedProbe.Id)
     )
-    Add-Check ($apply.exitCode -eq 0) "Confirmed governor apply exits 0" "Confirmed governor apply exit code expected 0, got $($apply.exitCode)"
+    Add-Check ($apply.exitCode -eq 0) "Confirmed governor apply exits 0" "Confirmed governor apply exit code expected 0, got $($apply.exitCode)$($apply.detail)"
     Test-CompleteEnvelope $apply.json 'Confirmed governor apply'
     if ($null -ne $apply.json) {
         Add-Check ([string](Get-PropertyValue $apply.json 'status' '') -eq 'completed') 'Confirmed governor apply status is completed' "Confirmed governor apply status mismatch: $([string](Get-PropertyValue $apply.json 'status' ''))"
@@ -431,7 +453,7 @@ try {
         '-FixtureRoot',
         $stateRoot
     )
-    Add-Check ($restore.exitCode -eq 0) "Confirmed governor restore exits 0" "Confirmed governor restore exit code expected 0, got $($restore.exitCode)"
+    Add-Check ($restore.exitCode -eq 0) "Confirmed governor restore exits 0" "Confirmed governor restore exit code expected 0, got $($restore.exitCode)$($restore.detail)"
     Test-CompleteEnvelope $restore.json 'Confirmed governor restore'
     if ($null -ne $restore.json) {
         Add-Check ([string](Get-PropertyValue $restore.json 'status' '') -eq 'completed') 'Confirmed governor restore status is completed' "Confirmed governor restore status mismatch: $([string](Get-PropertyValue $restore.json 'status' ''))"

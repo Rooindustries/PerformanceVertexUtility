@@ -104,7 +104,7 @@ function Build {
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     $script = Join-Path $copy 'tools\scripts\Build-Release.ps1'
     $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -Command "& ''' + $script + ''' -UpdateFeedUrl ''''"'
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -Command "& ''' + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($script) + ''' -UpdateFeedUrl ''''"'
     $log = Invoke-HarnessProcess $powershell $arguments 'release-build'
     [IO.File]::WriteAllText((Join-Path $out 'release-build.log'), $log, $utf8)
     $release = Join-Path $copy 'artifacts\release'

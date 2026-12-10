@@ -45,7 +45,8 @@ try {
  [IO.File]::WriteAllText($profilePath,($profile|ConvertTo-Json -Depth 30),$utf8)
  $arguments=@((Join-Path $directory 'probe\ClientBoundary.dll'),'--recovery-slot','apply',(Join-Path $directory 'cut-apply.json'),$AppStage,$settings)|ForEach-Object {'"'+$_+'"'}
  $runner=Own (Start-Process $dotnet -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $directory 'cut-apply.log'))
- $script=WaitFor {$child=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$runner.process.Id)|Where-Object {$_.Name -eq 'powershell.exe' -and $_.CommandLine -like '*Apply-ProcessProfile.ps1*'});if($child.Count -eq 1){Own (Get-Process -Id $child[0].ProcessId)}} 90 'apply script'
+ $launcher='*'+[WildcardPattern]::Escape((Join-Path $directory 'probe\Invoke-RooIndustriesScript.ps1'))+'*'
+ $script=WaitFor {$child=@(if(Test-Path -LiteralPath $journal){Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$runner.process.Id)|Where-Object {$_.Name -eq 'powershell.exe' -and $_.CommandLine -like $launcher}});if($child.Count -eq 1){Own (Get-Process -Id $child[0].ProcessId)}} 90 'apply script'
  $null=WaitFor {(Changed $fixtures).Count} 120 'first fixture change'
  Stop-OwnedProcess $runner;Stop-OwnedProcess $script;$null=$runner.process.WaitForExit(15000);$null=$script.process.WaitForExit(15000)
  $cut=(Changed $fixtures).Count;Save 'cut' @{changed=$cut;of=$Probes;journal=(Test-Path -LiteralPath $journal);pointer=(Test-Path -LiteralPath $pointer)}

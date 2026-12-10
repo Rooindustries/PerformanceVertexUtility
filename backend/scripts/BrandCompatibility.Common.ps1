@@ -41,6 +41,60 @@ function Assert-RooIndustriesFixtureKey([string]$Key) {
     return $Key
 }
 
+function Assert-RooIndustriesPathSegment([string]$Value,[string]$Name) {
+    $problem=if($Value -notmatch '\S' -or $Value -eq ''){'is empty'}
+    elseif($Value -match '[\\/]'){'holds a folder separator'}
+    elseif($Value -match ':'){'holds a drive or stream colon'}
+    elseif($Value -match '[\x00-\x1F<>"|?*]'){'holds a character Windows does not allow in a name'}
+    elseif($Value -match '^ '){'starts with a space'}
+    elseif($Value -match '[. ]\z'){'ends in a dot or space'}
+    elseif($Value.ToUpperInvariant() -cmatch '^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9\u00B9\u00B2\u00B3]) *(\.|\z)'){'is a Windows device name'}
+    elseif($Value.Length -gt 255){'is longer than a Windows name can be'}
+    if($problem){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' '+$problem+', so it was not used as a folder name.')}
+    return $Value
+}
+
+function Join-RooIndustriesPathSegment([string]$Parent,[string]$Value,[string]$Name,[int]$Reserve=30) {
+    $path=Join-Path $Parent (Assert-RooIndustriesPathSegment $Value $Name)
+    if($path.Length+$Reserve -gt 259){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' makes a path longer than Windows allows, so it was not used as a folder name.')}
+    $entry=@(Get-ChildItem -LiteralPath $Parent -Filter $Value -Force -ErrorAction SilentlyContinue|Where-Object{[string]::CompareOrdinal($_.Name,$Value) -eq 0})
+    if((Test-Path -LiteralPath $path) -and -not $entry.Count){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' is another spelling of a folder with a different name, so it was not used as a folder name.')}
+    if(@($entry|Where-Object{[int]$_.Attributes -band 1024}).Count){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' names a link to another place, so it was not used as a folder name.')}
+    return $path
+}
+
+function Join-RooIndustriesSessionFile([string]$SessionDirectory,[string]$Name) {
+    return Join-RooIndustriesPathSegment $SessionDirectory $Name ('The session file '+$Name) 0
+}
+
+function Get-RooIndustriesSessionFilePaths([string]$SessionDirectory) {
+    return [pscustomobject]@{
+        Session = Join-RooIndustriesSessionFile $SessionDirectory 'session.json'
+        Backup = Join-RooIndustriesSessionFile $SessionDirectory 'backup.json'
+        Events = Join-RooIndustriesSessionFile $SessionDirectory 'events.jsonl'
+    }
+}
+
+function Resolve-RooIndustriesSessionBackupFile([string]$SessionPath,[string]$SavedPath) {
+    if ([string]::IsNullOrWhiteSpace($SavedPath)) { return '' }
+    $expected = Join-RooIndustriesSessionFile (Split-Path $SessionPath -Parent) 'backup.json'
+    if (-not [string]::Equals([IO.Path]::GetFullPath($SavedPath), [IO.Path]::GetFullPath($expected), [StringComparison]::OrdinalIgnoreCase)) { throw 'STATE_ID_MISMATCH: The backup this session names is outside its session folder, so nothing was restored.' }
+    return $expected
+}
+
+function Get-RooIndustriesSessionFiles([string]$StateRoot) {
+    if (-not (Test-Path -LiteralPath $StateRoot -PathType Container)) { return @() }
+    return @(foreach ($folder in @(Get-ChildItem -LiteralPath $StateRoot -Directory -Force)) {
+        try { $path = Join-RooIndustriesSessionFile (Join-RooIndustriesPathSegment $StateRoot $folder.Name 'The session id' 0) 'session.json' } catch { continue }
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Get-Item -LiteralPath $path -Force }
+    })
+}
+
+function Assert-RooIndustriesGuidSegment([string]$Value,[string]$Name) {
+    if($Value -cnotmatch '^[0-9a-f]{32}\z'){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' is not an id the app generated, so it was not used as a folder name.')}
+    return $Value
+}
+
 function Test-RooIndustriesCleanupReparsePath {
     param([string]$Path, [switch]$Recurse)
     $current = [System.IO.Path]::GetFullPath($Path)
@@ -325,7 +379,7 @@ function Get-RooIndustriesTemporaryPrefix([string]$Path) {
 
 function New-RooIndustriesTemporaryPath([string]$Path) {
     $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
-    return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
+    return Join-RooIndustriesPathSegment ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name 'The temporary file' 0
 }
 
 function New-RooIndustriesTemporaryFile([string]$Path) {

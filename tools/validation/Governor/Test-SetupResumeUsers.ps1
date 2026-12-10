@@ -6,7 +6,6 @@ $work=Join-Path $OutDir ('fixture-'+$id)
 New-Item -ItemType Directory -Path $work|Out-Null
 $rows=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Passed,[string]$Check,[string]$Detail=''){$rows.Add([pscustomobject]@{passed=$Passed;check=$Check;detail=$Detail});$(if($Passed){'PASS '}else{'FAIL '})+$Check+' '+$Detail}
-function Literal([string]$Text){"'"+$Text.Replace("'","''")+"'"}
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $other='S-1-5-18'
 $names=@(('RooIndustries_ResumeFixture_'+$id+'_current'),('RooIndustries_ResumeFixture_'+$id+'_other'))
@@ -18,7 +17,7 @@ try {
         if(Get-ScheduledTask -TaskName $names[$index] -ErrorAction SilentlyContinue){throw 'Fixture task already exists'}
         $sid=if($index -eq 0){$me}else{$other}
         $probe=Join-Path $work ('probe-'+$index+'.ps1')
-        [IO.File]::WriteAllText($probe,('[IO.File]::WriteAllText('+(Literal (Join-Path $work ('ran-'+$index+'.txt')))+',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)'),[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($probe,('[IO.File]::WriteAllText('+("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $work ('ran-'+$index+'.txt')))+"'")+',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)'),[Text.UTF8Encoding]::new($false))
         $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$probe+'"')
         $principal=if($index -eq 0){New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest}else{New-ScheduledTaskPrincipal -UserId $sid -LogonType ServiceAccount -RunLevel Highest}
         Register-ScheduledTask -TaskName $names[$index] -Action $action -Principal $principal -Settings (New-ScheduledTaskSettingsSet) -Description ('Resume fixture '+$id) |Out-Null
@@ -29,7 +28,7 @@ try {
     $sourceText=[IO.File]::ReadAllText($scriptPath)
     $needle='switch($Action){'
     if(([regex]::Matches($sourceText,[regex]::Escape($needle))).Count -ne 1){throw 'The Resume provider seam is not unique'}
-    $seam='function Get-GovernorTasks {foreach($row in @((Get-Content -LiteralPath '+(Literal $state)+' -Raw|ConvertFrom-Json))){$row}}'+"`n"+'function Get-RooIndustriesLocalDataRoot {throw ''fixture: this Windows user has a damaged marked data root''}'+"`n"
+    $seam='function Get-GovernorTasks {foreach($row in @((Get-Content -LiteralPath '+("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state)+"'")+' -Raw|ConvertFrom-Json))){$row}}'+"`n"+'function Get-RooIndustriesLocalDataRoot {throw ''fixture: this Windows user has a damaged marked data root''}'+"`n"
     $copy=Join-Path $work 'Invoke-GovernorSetup.ps1'
     [IO.File]::WriteAllText($copy,$sourceText.Replace($needle,$seam+$needle),[Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $work

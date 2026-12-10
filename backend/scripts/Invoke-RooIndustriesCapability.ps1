@@ -479,7 +479,7 @@ function Invoke-RooIndustriesRoutedScript {
     }
     if ($TimeoutSeconds -le 0) { $TimeoutSeconds = 60 }
 
-    $start = Get-RooIndustriesPowerShellStart $scriptPath @($Arguments)
+    $start = Get-RooIndustriesPowerShellStart $scriptPath @($Arguments | Where-Object { $null -ne $_ })
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $start.filePath
     $psi.Arguments = $start.commandLine

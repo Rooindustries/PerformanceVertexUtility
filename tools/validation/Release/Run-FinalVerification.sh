@@ -9,7 +9,7 @@ OLD_INSTALLER="${OLD_INSTALLER:-}"
 mkdir -p "$OUT/runner" "$OUT/suites" "$OUT/lifecycle" "$OUT/screens" "$OUT/installer"
 
 winps() { "$PY" "$ROOT/tools/validation/windows_ssh.py" --host "$HOST" --expected-machine "$MACHINE" run "$1"; }
-ps_literal() { "$PY" -c "import sys; print(\"'\" + sys.argv[1].replace(\"'\",\"''\") + \"'\")" "$1"; }
+ps_literal() { "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import windows_ssh; print(windows_ssh.ps_literal(sys.argv[2]))' "$ROOT/tools/validation" "$1"; }
 winps_text() { local f status=0; f="$(mktemp /tmp/roo-industries-ps-XXXX.ps1)"; printf '%s\n' "$1" > "$f"; winps "$f" 2>&1 | sed '/^<Objs/d; /^#< CLIXML/d; s/\r$//' || status=$?; rm -f "$f"; return "$status"; }
 field() { "$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$OUT/stage.json" "$1"; }
 args_json() {
@@ -128,7 +128,7 @@ run_all() {
       validators) MINUTES=150 phase validators ;;
       release-build) MINUTES=40 phase release-build -BuildOutput "$REMOTE_RELEASE" ;;
       install-old) phase install-old -OldInstaller "$old" ;;
-      upgrade) phase upgrade -NewInstaller "$new" ;;
+      upgrade) phase upgrade -NewInstaller "$new" -PayloadHashes "${PAYLOAD_HASHES:-$REMOTE_EVIDENCE\\payload-hashes.json}" ;;
       static-checks) phase static-checks ;;
       setup-fallbacks) MINUTES=30 phase setup-fallbacks ;;
       summary) phase summary ;;

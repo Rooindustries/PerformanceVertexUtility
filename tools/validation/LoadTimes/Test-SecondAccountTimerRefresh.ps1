@@ -5,8 +5,10 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$OldInstallerSha256,
     [Parameter(Mandatory)][string]$CurrentInstaller,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$CurrentInstallerSha256,
+    [Parameter(Mandatory)][string]$CurrentPayloadHashes,
     [Parameter(Mandatory)][string]$NewInstaller,
     [Parameter(Mandatory)][ValidatePattern('^[0-9A-Fa-f]{64}$')][string]$NewInstallerSha256,
+    [Parameter(Mandatory)][string]$NewPayloadHashes,
     [string]$Source,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [Parameter(Mandatory)][string]$ExpectedMachine,
@@ -100,7 +102,6 @@ function Hash-Bytes([byte[]]$Bytes) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '') } finally { $sha.Dispose() }
 }
-function Literal([string]$Value) { "'" + $Value.Replace("'", "''") + "'" }
 function Command-Argument([string]$Value) {
     '"' + [regex]::Replace([regex]::Replace($Value, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
 }
@@ -315,7 +316,7 @@ public static class SecondAccountNative {
         $dir = Join-Path $OutDir ('runner-' + $Label)
         [IO.Directory]::CreateDirectory($dir) | Out-Null
         if ($Phase -ceq 'upgrade') {
-            Copy-Item -LiteralPath (Join-Path $OutDir 'runner-install-old\installed-old.json') -Destination (Join-Path $dir 'installed-old.json')
+            Copy-Item -LiteralPath $script:InstalledFingerprint -Destination (Join-Path $dir 'installed-old.json')
         }
         $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $runner,
             '-Phase', $Phase, '-Source', $Source, '-Evidence', $dir, '-BackupRoot', $BackupRoot)
@@ -349,6 +350,8 @@ public static class SecondAccountNative {
                 $result.logSha256 -ceq (Get-FileHash -LiteralPath (Join-Path $dir ($Phase + '.log'))).Hash) 'runner preflight result JSON records this successful invocation' $resultPath
         }
         Require ($process.ExitCode -eq 0 -and $errors.Count -eq 0 -and ($named.Count -gt 0 -or $Phase -eq 'preflight')) ('runner ' + $Label + ' completed its named checks') ('exit=' + $process.ExitCode + ' log=' + $dir)
+        if ($Phase -ceq 'install-old') { $script:InstalledFingerprint = Join-Path $dir 'installed-old.json' }
+        if ($Phase -ceq 'upgrade') { $script:InstalledFingerprint = Join-Path $dir 'installed-new.json' }
         $dir
     }
     function Run-OldHost([string]$Action, [hashtable]$Fields) {
@@ -356,14 +359,14 @@ public static class SecondAccountNative {
         $request = @{ schemaVersion = 1; repoRoot = $install }
         foreach ($name in $Fields.Keys) { $request[$name] = $Fields[$name] }
         [IO.File]::WriteAllText(($stem + '.request.json'), ($request | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
-        $body = '$ErrorActionPreference = ''Stop''; . ' + (Literal (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')) + [char]10 +
-            '$start = [Diagnostics.ProcessStartInfo]::new(); $start.FileName = ' + (Literal $hostExe) +
-            '; $start.Arguments = ' + (Literal ($Action + ' -')) + '; $start.WorkingDirectory = ' + (Literal $install) +
+        $body = '$ErrorActionPreference = ''Stop''; . ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1'))+"'") + [char]10 +
+            '$start = [Diagnostics.ProcessStartInfo]::new(); $start.FileName = ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($hostExe)+"'") +
+            '; $start.Arguments = ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($Action + ' -'))+"'") + '; $start.WorkingDirectory = ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($install)+"'") +
             '; $start.UseShellExecute = $false; $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true; $start.CreateNoWindow = $true' + [char]10 +
             'foreach ($name in @($start.EnvironmentVariables.Keys)) { if ($name -match ''^(DOTNET_|COMPlus_|CORECLR_|COR_|COREHOST_)'') { $start.EnvironmentVariables.Remove($name) } }' + [char]10 +
-            '$process = [Diagnostics.Process]::Start($start); $owned = New-OwnedProcess $process; if (-not $owned) { throw ''Old Host exited before its identity was retained'' }; $owned.Identity | ConvertTo-Json | Set-Content -LiteralPath ' + (Literal ($stem + '.host-process.json')) + ' -Encoding UTF8' + [char]10 +
-            '$request = [IO.File]::ReadAllBytes(' + (Literal ($stem + '.request.json')) + '); try { $process.StandardInput.BaseStream.Write($request, 0, $request.Length); $process.StandardInput.Close() } catch [IO.IOException] { }' + [char]10 +
-            '$out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); if (-not $process.WaitForExit(180000)) { Stop-OwnedProcess $owned; throw ''Old Host timed out'' }; $out.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.out')) + ' -Encoding UTF8; $err.Result | Set-Content -LiteralPath ' + (Literal ($stem + '.err')) + ' -Encoding UTF8; $process.ExitCode | Set-Content -LiteralPath ' + (Literal ($stem + '.exit')) + '; exit $process.ExitCode'
+            '$process = [Diagnostics.Process]::Start($start); $owned = New-OwnedProcess $process; if (-not $owned) { throw ''Old Host exited before its identity was retained'' }; $owned.Identity | ConvertTo-Json | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.host-process.json'))+"'") + ' -Encoding UTF8' + [char]10 +
+            '$request = [IO.File]::ReadAllBytes(' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.request.json'))+"'") + '); try { $process.StandardInput.BaseStream.Write($request, 0, $request.Length); $process.StandardInput.Close() } catch [IO.IOException] { }' + [char]10 +
+            '$out = $process.StandardOutput.ReadToEndAsync(); $err = $process.StandardError.ReadToEndAsync(); if (-not $process.WaitForExit(180000)) { Stop-OwnedProcess $owned; throw ''Old Host timed out'' }; $out.Result | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.out'))+"'") + ' -Encoding UTF8; $err.Result | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.err'))+"'") + ' -Encoding UTF8; $process.ExitCode | Set-Content -LiteralPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($stem + '.exit'))+"'") + '; exit $process.ExitCode'
         [IO.File]::WriteAllText(($stem + '.ps1'), $body, [Text.UTF8Encoding]::new($true))
         $child = Start-Secondary ('old-' + $Action) $powershell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ($stem + '.ps1'))
         if (-not $child.process.WaitForExit(210000)) { Stop-Receipt $child; throw ('Old Host wrapper timed out: ' + $Action) }
@@ -677,17 +680,15 @@ public static class SecondAccountNative {
     }
 
     Save-Result
-    $migrationSource = Join-Path $PSScriptRoot 'Test-UpgradeMigration.ps1'
-    foreach ($name in @('Test-ShippedTimerAction')) {
-        $helperSource = $migrationSource
-        $tokens = $null; $parseErrors = $null
-        $helperAst = [Management.Automation.Language.Parser]::ParseFile($helperSource, [ref]$tokens, [ref]$parseErrors)
-        Require ($parseErrors.Count -eq 0) 'the migration startup-action helper source parses' $helperSource
-        $definition = @($helperAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | Where-Object Name -ceq $name)
-        Require ($definition.Count -eq 1) ('the exact migration ' + $name + ' helper is available')
-        . ([scriptblock]::Create($definition[0].Extent.Text))
-        Save-Json ('helper-' + $name + '.json') ([ordered]@{source=$helperSource;sourceSha256=(Get-FileHash -LiteralPath $helperSource).Hash;bodySha256=(Hash-Bytes ([Text.Encoding]::UTF8.GetBytes($definition[0].Extent.Text)))})
-    }
+    $name = 'Test-ShippedTimerAction'
+    $helperSource = Join-Path $PSScriptRoot 'Test-UpgradeMigration.ps1'
+    $tokens = $null; $parseErrors = $null
+    $helperAst = [Management.Automation.Language.Parser]::ParseFile($helperSource, [ref]$tokens, [ref]$parseErrors)
+    Require ($parseErrors.Count -eq 0) 'the migration startup-action helper source parses' $helperSource
+    $definition = @($helperAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | Where-Object Name -ceq $name)
+    Require ($definition.Count -eq 1) ('the exact migration ' + $name + ' helper is available')
+    . ([scriptblock]::Create($definition[0].Extent.Text))
+    Save-Json ('helper-' + $name + '.json') ([ordered]@{source=$helperSource;sourceSha256=(Get-FileHash -LiteralPath $helperSource).Hash;bodySha256=(Hash-Bytes ([Text.Encoding]::UTF8.GetBytes($definition[0].Extent.Text)))})
     Require ([Diagnostics.Process]::GetCurrentProcess().SessionId -gt 0) 'the runner has an interactive main-account desktop'
     Require ($install -ieq 'C:\Program Files\Roo Industries\Optimization Suite') 'the scenario uses the normal installed Program Files path' $install
     $installers = @(
@@ -760,7 +761,7 @@ public static class SecondAccountNative {
     Check $true 'the exact earlier-release B timer worker was stopped before upgrade' ($oldWorker.Identity | ConvertTo-Json -Compress)
 
     $script:CurrentStage = 'reproduce-current-release'
-    Run-Runner 'upgrade' 'current-upgrade' @{NewInstaller=$CurrentInstaller} | Out-Null
+    Run-Runner 'upgrade' 'current-upgrade' @{NewInstaller=$CurrentInstaller;PayloadHashes=$CurrentPayloadHashes} | Out-Null
     $currentVersion = Installed-Version 'current-release'
     Require ($earlierVersion.number -lt $currentVersion.number) 'the current release installs a later version than the earlier release' ('earlier=' + $earlierVersion.text + ' current=' + $currentVersion.text)
     $currentBefore = Timer-Evidence 'current-before-app'
@@ -771,7 +772,7 @@ public static class SecondAccountNative {
     Require (-not $currentAfter.shipped -and $currentAfter.scriptSha256 -and $currentAfter.scriptSha256 -cne $old.scriptSha256) 'current-release B app rewrites its per-account startup script and the task still does not run the shipped script' ('old=' + $old.scriptSha256 + ' current=' + $currentAfter.scriptSha256 + ' arguments=' + $currentAfter.arguments)
 
     $script:CurrentStage = 'fixed-B-refresh'
-    Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller} | Out-Null
+    Run-Runner 'upgrade' 'fixed-upgrade' @{NewInstaller=$NewInstaller;PayloadHashes=$NewPayloadHashes} | Out-Null
     $fixedVersion = Installed-Version 'fixed-build'
     Require ($currentVersion.number -lt $fixedVersion.number) 'the fixed build installs a later version than the current release' ('current=' + $currentVersion.text + ' fixed=' + $fixedVersion.text)
     $fixedBefore = Timer-Evidence 'fixed-before-app'

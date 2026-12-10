@@ -116,13 +116,14 @@ function New-PolicyRestorePreview {
 }
 
 try {
+    $selectedId = if ($PSBoundParameters.ContainsKey('SessionId')) { Assert-RooIndustriesPathSegment $SessionId 'The process policy session id' }
     $session = $null
     $resolvedSessionPath = $null
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
         $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
         if ($resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-            $session = Read-RooIndustriesJsonFile $resolvedSessionPath
-            $BackupPath = [string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' '')
+            $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId -Found:([string]::IsNullOrWhiteSpace($SessionPath))
+            $BackupPath = Resolve-RooIndustriesSessionBackupFile $resolvedSessionPath ([string](Get-RooIndustriesPropertyValue $session 'backupManifestPath' ''))
         }
     }
     if ([string]::IsNullOrWhiteSpace($BackupPath)) {
@@ -130,8 +131,12 @@ try {
     }
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
-    $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' (Get-RooIndustriesPropertyValue $session 'sessionId' ''))
-    $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' (Get-RooIndustriesPropertyValue $session 'profileId' ''))
+    $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')
+    $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
+    if ($null -ne $session -and (-not (Test-RooIndustriesSameId $sessionIdValue ([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''))) -or -not (Test-RooIndustriesSameId $profileId ([string](Get-RooIndustriesPropertyValue $session 'profileId' ''))))) {
+        throw 'STATE_ID_MISMATCH: The backup this session names belongs to another session, so nothing was restored.'
+    }
+    $sessionFiles = if ($ConfirmApply -and $resolvedSessionPath) { Get-RooIndustriesSessionFilePaths (Split-Path $resolvedSessionPath -Parent) }
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $preview = New-Object System.Collections.Generic.List[object]
@@ -287,7 +292,7 @@ try {
     }
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
-        $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+        $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = $false
@@ -296,7 +301,7 @@ try {
         $session.skippedItems = @($skipped.ToArray())
         $session.completedAtUtc = Get-RooIndustriesUtcStamp
         Write-RooIndustriesProcessPolicyJsonFile $session $resolvedSessionPath
-        Add-RooIndustriesProcessPolicyLogFileEntry (Split-Path $resolvedSessionPath -Parent) (New-RooIndustriesLog $summary)
+        Add-RooIndustriesProcessPolicyLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath

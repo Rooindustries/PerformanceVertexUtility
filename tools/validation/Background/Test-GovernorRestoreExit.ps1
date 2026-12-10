@@ -18,7 +18,7 @@ function Test-ExitDuringRestore([string]$name,[string]$needle,[bool]$beforeWrite
   $p.PriorityClass='High'
   $original=Join-Path $Source 'backend\scripts\Stop-ProcessGovernorSession.ps1';$text=[IO.File]::ReadAllText($original)
   if(-not$text.Contains($needle)){throw 'Restore no longer has the expected step: '+$needle.Trim()}
-  $text=$text.Replace(". (Join-Path `$PSScriptRoot '",(". (Join-Path '"+(Join-Path $Source 'backend\scripts')+"' '"))
+  $text=$text.Replace(". (Join-Path `$PSScriptRoot '",(". (Join-Path '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $Source 'backend\scripts'))+"' '"))
   $text=$text.Replace($needle,"            if (`$processId -eq $($p.Id)) { `$live.Kill(); `$live.WaitForExit(5000) | Out-Null }`n"+$needle)
   $driver=Join-Path $directory 'restore-with-exit.ps1';[IO.File]::WriteAllText($driver,$text,$utf8)
   Save $directory 'instrumentation' @{source=$original;sourceSha256=(Get-FileHash $original).Hash;driver=$driver;driverSha256=(Get-FileHash $driver).Hash;externalControl='priorityClass';injected=$(if($beforeWrites){'The fixture exits right before its remaining controls are written back'}else{'The fixture exits right after its remaining controls are written back'})}
