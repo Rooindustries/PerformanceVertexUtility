@@ -133,9 +133,9 @@ function Wait-Result{try{Wait-Until @args}catch{$_.Exception.Message}}
 function Test-SavedSettingsOff([switch]$WithSession){
     Close-App
     $start=Get-Tree $operations
-    $saved=New-SavedSettings
     $worker=$null
     try{
+        $saved=New-SavedSettings
         if($WithSession){
             $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 900' -WindowStyle Hidden -PassThru
             New-ActiveSession $saved $worker|Out-Null
@@ -195,14 +195,14 @@ function Invoke-Host([string]$Action,$Fields){
 }
 function Test-RuleClick([string]$Button){
     $target=Join-Path $work 'rule-target.exe'
-    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
     $policy=Join-Path $data 'process-rules'
     $rule=[ordered]@{
         schemaVersion=1;ruleId=[guid]::NewGuid().ToString('N');owner=$script:owner;name='Constrained rule';enabled=$false
         matchMode='path';executablePath=$target;executableHash=$null;controls=[ordered]@{cpuPriority='Normal'};cpuSelection=$null
     }
-    Invoke-Host 'rule-save' ([ordered]@{policyRoot=$policy;rule=$rule})
     try{
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
+        Invoke-Host 'rule-save' ([ordered]@{policyRoot=$policy;rule=$rule})
         $before=Get-Contents @(Join-Path $policy 'rules')
         if(-not $before.Count){throw 'The rule was not saved'}
         Open-App 'profiles'
@@ -405,8 +405,7 @@ try {
         foreach($row in $script:rows){if($row.value -cne $sentence){throw ('The row does not say why: '+$row.label+' = '+$row.value)}}
     }
     Test-Arm 'Installing a ready update is refused with the same sentence' {
-        $env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0'
-        try{Open-App 'tools'}finally{Remove-Item Env:ROO_INDUSTRIES_TEST_UPDATE_READY}
+        try{$env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0';Open-App 'tools'}finally{Remove-Item Env:ROO_INDUSTRIES_TEST_UPDATE_READY}
         $script:pressed=$false
         $script:banner=@()
         Wait-Until {
@@ -469,10 +468,10 @@ try {
         }
     }
     Test-Arm 'A scripted Windows setting is refused at review before the operations folder is made, and one the helper reads itself still checks' {
-        New-Item -ItemType Directory -Force -Path $freshData|Out-Null
-        $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
-        Set-LanguageMode 'FullLanguage'
         try{
+            New-Item -ItemType Directory -Force -Path $freshData|Out-Null
+            $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
+            Set-LanguageMode 'FullLanguage'
             Select-LastAccess
             Switch-Constrained 'Windows tweaks' {
                 $preview=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
@@ -501,9 +500,9 @@ try {
     }
     Test-Arm 'The Windows settings review folder has the owner and access rules of a folder the app makes itself' {
         $root=Join-Path $work 'review-data'
-        New-Item -ItemType Directory -Force -Path $root|Out-Null
-        $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$root
         try{
+            New-Item -ItemType Directory -Force -Path $root|Out-Null
+            $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$root
             Test-HelperReview
             Close-App
             $sections=[Security.AccessControl.AccessControlSections]'Owner, Access'
@@ -527,9 +526,9 @@ try {
     Test-Arm 'Keeping saved settings at sign-in is refused before the saved settings lock is made' {
         Close-App
         $start=Get-Tree $operations
-        $saved=New-SavedSettings
         $lock=Join-Path $operations 'launch-profiles.lock'
         try{
+            New-SavedSettings|Out-Null
             $like='*sign-in start for saved launch settings couldn''t be updated*'
             $seen=(Get-LogLines $like).Count
             Open-App 'profiles'
@@ -548,11 +547,12 @@ try {
     Test-Arm 'Saving a new process rule is refused before a rule file is made' {
         $name='roo-industries-constrained-'+[guid]::NewGuid().ToString('N')
         $target=Join-Path $work ($name+'.exe')
-        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
-        $process=Start-Process -FilePath $target -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
         $policy=Join-Path $data 'process-rules'
-        Set-LanguageMode 'FullLanguage'
+        $process=$null
         try{
+            Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
+            $process=Start-Process -FilePath $target -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
+            Set-LanguageMode 'FullLanguage'
             Open-App 'profiles'
             $script:status=''
             Wait-Until {Invoke-Element 'ProcessesTab'} {'The Processes tab did not open.'}
@@ -587,9 +587,9 @@ try {
         $start=Get-Tree $operations
         $folder=Join-Path $operations ('cleanup-batch-'+[guid]::NewGuid().ToString('N'))
         $removal=Join-Path $operations ('removal-'+[guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Force -Path $folder,$removal|Out-Null
-        Set-LanguageMode 'FullLanguage'
         try{
+            New-Item -ItemType Directory -Force -Path $folder,$removal|Out-Null
+            Set-LanguageMode 'FullLanguage'
             $entryId=[guid]::NewGuid().ToString('N')
             $plan=[ordered]@{
                 schemaVersion=1;kind='bulk-uninstall-plan';queueId=[guid]::NewGuid().ToString('N');owner=$script:owner;createdAtUtc='2026-01-01T00:00:00Z';fixtureRoot=$null
@@ -685,11 +685,11 @@ try {
         $packages=Join-Path $data 'firmware\packages'
         $firmware=Join-Path $data 'firmware'
         $start=Get-Tree $firmware
-        Open-App 'tools'
-        $script:step=0
-        $script:seen=0
-        $script:message=''
         try{
+            Open-App 'tools'
+            $script:step=0
+            $script:seen=0
+            $script:message=''
             $waited=Wait-Result {
                 if($script:step -eq 0 -and (Invoke-Element 'OpenFirmware')){$script:step=1}
                 $script:message=Get-Name 'FirmwareMessage'
@@ -712,8 +712,8 @@ try {
     Test-Arm 'A Windows setting reviewed before PowerShell is locked down is refused at Apply and saves nothing' {
         $choices=Join-Path $data 'settings\windows-choices.json'
         $start=Get-Tree $operations
-        Set-LanguageMode 'FullLanguage'
         try{
+            Set-LanguageMode 'FullLanguage'
             Select-LastAccess
             $script:clicked=$false
             Wait-Until {
@@ -757,8 +757,8 @@ try {
         $target=Join-Path $root 'settings.ini'
         $backup=Join-Path $backups 'settings.ini'
         $name='Constrained restore fixture'
-        Set-LanguageMode 'FullLanguage'
         try{
+            Set-LanguageMode 'FullLanguage'
             New-Item -ItemType Directory -Force -Path $root,$backups|Out-Null
             [IO.File]::WriteAllText($backup,'restored')
             Invoke-Host 'operations-secure' ([ordered]@{operationsRoot=$operations})
