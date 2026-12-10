@@ -12,6 +12,7 @@ function Check([bool]$Condition, [string]$Message) { if ($Condition) { Write-Out
 $cacheFile = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\Windows\PowerShell\ModuleAnalysisCache'
 function Get-CacheSize { $file = Get-Item -LiteralPath $cacheFile -Force -ErrorAction SilentlyContinue; if ($file) { $file.Length } else { 0 } }
 $work = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))
+$folderRoot = Join-Path ($env:SystemDrive + '\') ('roo-industries-app-folder-' + [Guid]::NewGuid().ToString('N'))
 if (@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*', 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
 try {
     [IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp')) | Out-Null
@@ -84,6 +85,35 @@ try {
         [RooIndustriesProcessFixture]::RestoreDebug($debug)
         & subst.exe ($drive + ':') /d | Out-Null
     }
+    [IO.Directory]::CreateDirectory($folderRoot) | Out-Null
+    icacls.exe $folderRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    $limited = $LASTEXITCODE
+    icacls.exe $folderRoot /setowner '*S-1-5-32-544' | Out-Null
+    Assert ($limited -eq 0 -and $LASTEXITCODE -eq 0) 'The app folder fixtures sit in a folder only administrators can change'
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $missing = @([char[]]'RSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath ($_ + ':\')) })[0]
+    foreach ($kind in 'passes', 'link', 'hard link', 'owner', 'writer on the folder', 'writer on an entry', 'writer on an ancestor', 'drive') {
+        $caseRoot = Join-Path $folderRoot ($kind -replace ' ', '-')
+        $app = Join-Path $caseRoot 'app'
+        $entry = Join-Path $app 'keep.txt'
+        [IO.Directory]::CreateDirectory($(if ($kind -eq 'link') { Join-Path $caseRoot 'target' } else { $app })) | Out-Null
+        [IO.File]::WriteAllText($(if ($kind -eq 'link') { Join-Path $caseRoot 'target\keep.txt' } else { $entry }), 'canary')
+        $expected = switch ($kind) {
+            'passes' { '' }
+            'link' { cmd.exe /d /c ('mklink /J "' + $app + '" "' + (Join-Path $caseRoot 'target') + '"') | Out-Null; $app + ' is a link' }
+            'hard link' { & fsutil.exe hardlink create (Join-Path $caseRoot 'other.txt') $entry | Out-Null; $entry + ' has another hard link' }
+            'owner' { icacls.exe $app /setowner ('*' + $me) | Out-Null; $app + ' is owned by ' + $me }
+            'writer on the folder' { icacls.exe $app /grant '*S-1-5-32-545:(M)' | Out-Null; 'S-1-5-32-545 can change ' + $app }
+            'writer on an entry' { icacls.exe $entry /grant '*S-1-5-32-545:(M)' | Out-Null; 'S-1-5-32-545 can change ' + $entry }
+            'writer on an ancestor' { icacls.exe $caseRoot /grant '*S-1-5-32-545:(D)' | Out-Null; 'S-1-5-32-545 can change ' + $caseRoot }
+            'drive' { $app = $missing + ':\' + (Split-Path $folderRoot -Leaf) + '\app'; $app + ' is not on a local fixed drive' }
+        }
+        Assert ($LASTEXITCODE -eq 0 -and ($kind -ne 'link' -or ((Get-Item -LiteralPath $app -Force).Attributes -band [IO.FileAttributes]::ReparsePoint))) ('The ' + $kind + ' app folder fixture is in place')
+        Remove-Item -LiteralPath (Join-Path $work 'app-folder-report.txt') -ErrorAction SilentlyContinue
+        $checked = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"'), ('/appfolder="' + $app + '"')) -PassThru -Wait
+        $folderReport = @(Get-Content -LiteralPath (Join-Path $work 'app-folder-report.txt'))
+        Check ($checked.ExitCode -eq 1 -and $folderReport -ccontains ('problem=' + $expected)) ('The app folder check ' + $(if ($expected) { 'refuses the ' + $kind + ' by name' } else { 'passes a folder only administrators can change' }) + ': ' + ($folderReport -join ' '))
+    }
     $cacheBefore = Get-CacheSize
     $process = Start-Process -FilePath (Join-Path $work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/work="' + $work + '"')) -PassThru
     $process.WaitForExit()
@@ -134,6 +164,8 @@ try {
     Assert ($plain.Count -eq 1 -and [int]([regex]::Match($plain[0], '\d+$').Value) -ge 11000) 'Setup''s plain wait on the same kind of script has no limit'
 } finally {
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    if ([IO.Directory]::Exists((Join-Path $folderRoot 'link\app'))) { [IO.Directory]::Delete((Join-Path $folderRoot 'link\app')) }
+    if (Test-Path -LiteralPath $folderRoot) { Remove-Item -LiteralPath $folderRoot -Recurse -Force }
 }
-Assert (-not (Test-Path -LiteralPath $work)) 'The setup process check removes its folder'
-if ($closeFailures.Count) { throw ('Setup close cases failed: ' + ($closeFailures -join '; ')) }
+Assert (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $folderRoot)) 'The setup process check removes its folders'
+if ($closeFailures.Count) { throw ('Setup close and app folder cases failed: ' + ($closeFailures -join '; ')) }

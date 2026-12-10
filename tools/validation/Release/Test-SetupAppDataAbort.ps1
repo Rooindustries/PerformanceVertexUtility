@@ -165,17 +165,6 @@ exit 0
     $prepare=[regex]::Replace($prepare,'\r?\nend;\s*$',"`n"+'  ProofReturned := True;'+"`n"+'end;'+"`n")
     $code=($code.Substring(0,$prepareStart)+$prepare+$code.Substring($prepareEnd)).Replace('function PrepareToInstall(','function ProductPrepareToInstall(')
     $code=$code.Replace('#include "'+$helperPath+'"','#include "'+$helperPath+'"'+"`n"+'var ProofResult: String; ProofReturned: Boolean;')
-    $language=@'
-function ProofLanguage: String;
-begin
-  Result := '';
-  if ExpandConstant('{param:proofclm}') = '1' then Result := '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage'';';
-end;
-function AppFolderScript: DWORD;
-'@
-    $checkStart="'`$ErrorActionPreference=''Stop'';"
-    foreach($part in 'function AppFolderScript: DWORD;',$checkStart){if(-not $code.Contains($part)){throw ('The app folder check was not found in the installer script: '+$part)}}
-    $code=$code.Replace('function AppFolderScript: DWORD;',$language).Replace($checkStart,'ProofLanguage + '+$checkStart)
     $wrapper=@'
 var
   ProofWork, ProofUninstall: String;
@@ -293,7 +282,7 @@ $wrapper
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
     function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){try{(Get-FileHash -LiteralPath $_.FullName).Hash}catch{'unreadable'}})}) -join "`n"}
     function Start-ProofSetup([string]$Name,[string]$Extra=''){
-        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+' /proofclm='+$constrained+' /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'+$Extra))
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+'  /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'+$Extra))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
         try{$code=Wait-ProofSetup $child $start.FileName $Name}finally{$child.Dispose()}
         $text=[IO.File]::ReadAllText((Join-Path $caseRoot 'prepare.txt'))+(@($script:boxes|ForEach-Object {"`n"+$_}) -join '')
@@ -302,14 +291,12 @@ $wrapper
     }
     $refusal='The app folder .* passes through a link, or a standard Windows user owns it or can change it'
     $prepareRefusedExit=7
-    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','retry-relaunch','null-acl',
-        'link-constrained','user-writable-constrained','object-inherits-writable-constrained','app-inherits-writable-constrained','child-inherits-writable-constrained','child-link-constrained','missing-drive-constrained','quoted-constrained','default-constrained','repair-constrained','protected-constrained','owned-constrained','file-hardlink-constrained','file-hardlink-unreadable-constrained','retry-constrained')
+    $runs=@('link','under-link','user-writable','owner-writable','service-writable','attribute-writable','missing-parent','inherits-writable','object-inherits-writable','app-inherits-writable','child-inherits-writable','child-writable','child-link','missing-drive','quoted','default','repair','protected','owned','owned-parent','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','retry','relaunch','retry-relaunch','null-acl')
     $ran=0
     foreach($run in $runs){
         $ran++
         try{
-            $case=$run -replace '-constrained$',''
-            $constrained=[int]($run -ne $case)
+            $case=$run
             $caseRoot=$(if($case -in 'default','repair'){Join-Path $programFiles ('default'+$run.Substring($case.Length))}elseif($case -in $owned -or $case -in $layout -and $case -ne 'protected'){Join-Path $programFiles $run}else{Join-Path $admin $run})
             if($case -ne 'repair'){New-Item -ItemType Directory -Path $caseRoot|Out-Null}
             $canary=Join-Path $caseRoot 'canary'
@@ -401,18 +388,17 @@ $wrapper
                 $before=@(foreach($path in $tree){(Get-Acl -LiteralPath $path).Sddl})
             }elseif($case -in $owned -or $case -in $layout){$before=Get-TreeState $top}
             $exit,$report=Start-ProofSetup $run $(if($case -eq 'relaunch'){' /ROORELAUNCH=1'}elseif($case -eq 'retry-relaunch'){' /ROORELAUNCH=1 /proofretry=1'})
-            $mode=$(if($constrained){' in Constrained Language'}else{''})
             if($case -in 'quoted','default','repair','protected'){
                 $passes=@{quoted='An app folder named with straight and curly apostrophes installs, and uninstall goes ahead from it';default='A new app folder in Program Files installs, and uninstall goes ahead from it';repair='Setup run again over a Program Files install installs, and uninstall goes ahead from it';protected='An administrators-owned install folder with its own administrators-only permissions, under a folder standard users can add to, installs, and uninstall goes ahead from it'}
-                Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ($passes[$case]+$mode) $report
+                Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ($passes[$case]) $report
                 if($case -eq 'protected'){
                     $changed=@(for($k=0;$k -lt $tree.Count;$k++){$sddl=(Get-Acl -LiteralPath $tree[$k]).Sddl;if($sddl -cne $before[$k]){$tree[$k]+' '+$sddl}})
-                    Check (-not $changed.Count -and [IO.File]::ReadAllText((Join-Path $app 'backend\bin\keep.txt')) -ceq 'canary') ('The protected install folder and everything setup keeps in it keep their owner and permission lists byte for byte, and their contents'+$mode) ($changed -join '; ')
+                    Check (-not $changed.Count -and [IO.File]::ReadAllText((Join-Path $app 'backend\bin\keep.txt')) -ceq 'canary') ('The protected install folder and everything setup keeps in it keep their owner and permission lists byte for byte, and their contents') ($changed -join '; ')
                 }
                 continue
             }
             if($case -eq 'missing-drive'){
-                Check ($exit -ne 0 -and $report -match '(?m)^uninstall=0\r?$' -and $report -match '(?m)^suspended=0') ('An app folder on a drive that does not exist is refused by setup and uninstall'+$mode) $report
+                Check ($exit -ne 0 -and $report -match '(?m)^uninstall=0\r?$' -and $report -match '(?m)^suspended=0') ('An app folder on a drive that does not exist is refused by setup and uninstall') $report
                 continue
             }
             if($case -eq 'retry-relaunch'){
@@ -421,8 +407,8 @@ $wrapper
                 Check ($exit -eq $prepareRefusedExit -and $report -match ('(?m)^result='+$refusal) -and (Test-Path -LiteralPath $made) -and [IO.File]::ReadAllText($made) -ceq "Suspend`r`nResume`r`n" -and -not $running.Count -and -not(Test-Path -LiteralPath (Join-Path $app 'app\started.txt'))) 'An update whose first try passed the folder check and then failed, and whose retry refuses the folder, starts nothing from it and deletes nothing in it when setup ends, the setup folder the first try made and the relaunch included' ($running -join '; ')
                 continue
             }
-            Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match ('(?m)^result='+$refusal) -and $report.Contains($app) -and $report -match '(?m)^suspended=0') ($case+' install folder is refused by name before setup changes anything'+$mode) $report
-            Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too'+$mode) $report
+            Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match ('(?m)^result='+$refusal) -and $report.Contains($app) -and $report -match '(?m)^suspended=0') ($case+' install folder is refused by name before setup changes anything') $report
+            Check ($report -match '(?m)^uninstall=0\r?$') ($case+' install folder is refused by uninstall too') $report
             $untouched=$(if($case -in $owned -or $case -in $layout){(Get-TreeState $top) -ceq $before}else{-not(Test-Path -LiteralPath (Join-Path $app 'proof-payload.txt'))})
             if($case -in 'link','under-link','child-link'){$untouched=$untouched -and (Test-RooIndustriesAdminCanary $canary) -and (Test-RooIndustriesAdminCanary $kept)}
             elseif($writers.ContainsKey($case)){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'setup\keep.txt'))}
@@ -435,7 +421,7 @@ $wrapper
             elseif($case -eq 'child-writable'){$untouched=$untouched -and [IO.File]::Exists((Join-Path $app 'backend\scripts\keep.txt'))}
             elseif($inheritOnly.ContainsKey($case)){$untouched=$untouched -and @(Get-ChildItem -LiteralPath (Join-Path $caseRoot $inheritOnly[$case]) -Force).Count -eq 0}
             elseif(-not($case -in $owned -or $case -in $layout)){$untouched=$untouched -and -not(Test-Path -LiteralPath $app)}
-            Check $untouched ($case+' install folder and anything it reaches stay as they were'+$mode) $run
+            Check $untouched ($case+' install folder and anything it reaches stay as they were') $run
             if($case -eq 'relaunch'){
                 $named='The app folder '+[regex]::Escape($app)+' passes through a link, or a standard Windows user owns it or can change it'
                 $logged=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
@@ -448,11 +434,11 @@ $wrapper
                 Remove-Item -LiteralPath $planted -Force
                 $before=Get-TreeState $top
                 $exit,$report=Start-ProofSetup ($run+'-again')
-                Check ($exit -ne 0 -and $report -match ('(?m)^result='+$refusal) -and $report -match '(?m)^uninstall=0\r?$' -and (Get-TreeState $top) -ceq $before) ('Run again after the link is removed, setup checks the whole folder again and the standard-user-writable file further in still refuses, with nothing changed'+$mode) $report
+                Check ($exit -ne 0 -and $report -match ('(?m)^result='+$refusal) -and $report -match '(?m)^uninstall=0\r?$' -and (Get-TreeState $top) -ceq $before) ('Run again after the link is removed, setup checks the whole folder again and the standard-user-writable file further in still refuses, with nothing changed') $report
                 icacls.exe (Join-Path $app 'backend\bin\keep.txt') /reset /Q|Out-Null
                 if($LASTEXITCODE -ne 0){throw 'The fixture file could not be limited to administrators again'}
                 $exit,$report=Start-ProofSetup ($run+'-fixed')
-                Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ('Once that file is limited to administrators too, the same folder installs'+$mode) $report
+                Check ($exit -eq 0 -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^uninstall=1\r?$' -and [IO.File]::ReadAllText((Join-Path $app 'proof-payload.txt')) -ceq 'replacement payload') ('Once that file is limited to administrators too, the same folder installs') $report
             }
         }catch{$ran--;Check $false ($run+' case runs to the end') $_.Exception.Message}
     }

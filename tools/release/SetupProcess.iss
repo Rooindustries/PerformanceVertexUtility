@@ -351,11 +351,6 @@ begin
   Result := RunProcess(FileName, Parameters, TempFolder, InstallFolder, '', TimeoutMilliseconds, True, ExitCode);
 end;
 
-function RunBoundedWith(const FileName, Parameters, TempFolder, InstallFolder, Values: String; const TimeoutMilliseconds: DWORD; var ExitCode: DWORD): Boolean;
-begin
-  Result := RunProcess(FileName, Parameters, TempFolder, InstallFolder, Values, TimeoutMilliseconds, True, ExitCode);
-end;
-
 function CloseEnumProcesses(Ids: String; Size: DWORD; var Needed: DWORD): BOOL; external 'K32EnumProcesses@kernel32.dll stdcall';
 function CloseImageName(Process: THandle; Flags: DWORD; Buffer: String; var Size: DWORD): BOOL; external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
 function CloseCompareOrdinal(First: String; FirstLength: Integer; Second: String; SecondLength: Integer; IgnoreCase: BOOL): Integer; external 'CompareStringOrdinal@kernel32.dll stdcall';
@@ -547,4 +542,187 @@ begin
   for Index := 0 to GetArrayLength(Names) - 1 do
     SetEnvironmentVariable(Names[Index], '0');
   SetEnvironmentVariable('PSModulePath', ExpandConstant('{commonpf64}\WindowsPowerShell\Modules;{sys}\WindowsPowerShell\v1.0\Modules'));
+end;
+
+type
+  TFileInformation = record
+    Attributes: DWORD;
+    CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh: DWORD;
+    VolumeSerial: DWORD;
+    SizeHigh, SizeLow: DWORD;
+    Links: DWORD;
+    IndexHigh, IndexLow: DWORD;
+  end;
+  TAclSize = record
+    AceCount, BytesInUse, BytesFree: DWORD;
+  end;
+  TAceStart = record
+    Header, Mask: DWORD;
+  end;
+
+function OpenEntry(Name: String; Access, Share, Security, Disposition, Flags, Template: DWORD): DWORD; external 'CreateFileW@kernel32.dll stdcall';
+function ReadEntry(Handle: DWORD; var Information: TFileInformation): BOOL; external 'GetFileInformationByHandle@kernel32.dll stdcall';
+function CloseEntry(Handle: DWORD): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+function EntryDriveType(Root: String): DWORD; external 'GetDriveTypeW@kernel32.dll stdcall';
+function EntrySecurity(Handle, Kind, Wanted: DWORD; var Owner, Group, Dacl, Sacl, Descriptor: DWORD): DWORD; external 'GetSecurityInfo@advapi32.dll stdcall';
+function EntryAclSize(Acl: DWORD; var Size: TAclSize; Length, Kind: DWORD): BOOL; external 'GetAclInformation@advapi32.dll stdcall';
+function EntryAce(Acl, Index: DWORD; var Ace: DWORD): BOOL; external 'GetAce@advapi32.dll stdcall';
+procedure EntryAceStart(var Target: TAceStart; Source, Size: DWORD); external 'RtlMoveMemory@kernel32.dll stdcall';
+function EntrySidText(Sid: DWORD; var Text: DWORD): BOOL; external 'ConvertSidToStringSidW@advapi32.dll stdcall';
+function EntryFree(Memory: DWORD): DWORD; external 'LocalFree@kernel32.dll stdcall';
+
+function EntrySid(const Sid: DWORD): String;
+var
+  Text: DWORD;
+  Size: Integer;
+begin
+  Result := '';
+  if (Sid = 0) or not EntrySidText(Sid, Text) then
+    exit;
+  try
+    Size := lstrlenW(Text);
+    SetLength(Result, Size + 1);
+    lstrcpynW(Result, Text, Size + 1);
+    SetLength(Result, Size);
+  finally
+    EntryFree(Text);
+  end;
+end;
+
+function TrustedSid(const Sid: String): Boolean;
+begin
+  Result := (Sid = 'S-1-5-18') or (Sid = 'S-1-5-32-544') or (Sid = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464');
+end;
+
+function EntryProblem(const Path: String; const Rights: DWORD; const PassedOn: Boolean; var Found: Boolean; var Information: TFileInformation): String;
+var
+  Handle, Owner, Group, Dacl, Sacl, Descriptor, Ace: DWORD;
+  Size: TAclSize;
+  Start: TAceStart;
+  Index: DWORD;
+  Sid: String;
+begin
+  Found := False;
+  Result := Path + ' could not be checked';
+  Handle := OpenEntry(Path, $20080, 7, 0, 3, $02200000, 0);
+  if Handle = $FFFFFFFF then
+  begin
+    if (DLLGetLastError = 2) or (DLLGetLastError = 3) then
+      Result := '';
+    exit;
+  end;
+  Found := True;
+  try
+    if not ReadEntry(Handle, Information) then
+      exit;
+    if (Information.Attributes and $400) <> 0 then
+    begin
+      Result := Path + ' is a link';
+      exit;
+    end;
+    if ((Information.Attributes and $10) = 0) and (Information.Links <> 1) then
+    begin
+      Result := Path + ' has another hard link';
+      exit;
+    end;
+    Descriptor := 0;
+    if EntrySecurity(Handle, 1, 5, Owner, Group, Dacl, Sacl, Descriptor) <> 0 then
+      exit;
+    try
+      Sid := EntrySid(Owner);
+      if not TrustedSid(Sid) then
+      begin
+        Result := Path + ' is owned by ' + Sid;
+        exit;
+      end;
+      if (Dacl = 0) or not EntryAclSize(Dacl, Size, 12, 2) then
+      begin
+        Result := Path + ' has no permission list';
+        exit;
+      end;
+      Index := 0;
+      while Index < Size.AceCount do
+      begin
+        if not EntryAce(Dacl, Index, Ace) then
+          exit;
+        Index := Index + 1;
+        EntryAceStart(Start, Ace, 8);
+        if (((Start.Header and $FF) <> 0) and ((Start.Header and $FF) <> 9)) or ((Start.Mask and Rights) = 0) then
+          continue;
+        Sid := EntrySid(Ace + 8);
+        if TrustedSid(Sid) or (((Start.Header and $800) <> 0) and (not PassedOn or (Sid = 'S-1-3-0'))) then
+          continue;
+        Result := Sid + ' can change ' + Path;
+        exit;
+      end;
+      Result := '';
+    finally
+      EntryFree(Descriptor);
+    end;
+  finally
+    CloseEntry(Handle);
+  end;
+end;
+
+function EntriesProblem(const Folder: String): String;
+var
+  Found: TFindRec;
+  Information: TFileInformation;
+  Exists: Boolean;
+  Path: String;
+begin
+  Result := Folder + ' could not be listed';
+  if not FindFirst(Folder + '\*', Found) then
+    exit;
+  Result := '';
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') then
+      begin
+        Path := Folder + '\' + Found.Name;
+        Result := EntryProblem(Path, $500D0156, True, Exists, Information);
+        if (Result = '') and not Exists then
+          Result := Path + ' could not be checked';
+        if (Result = '') and ((Information.Attributes and $10) <> 0) then
+          Result := EntriesProblem(Path);
+      end;
+    until (Result <> '') or not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function AppFolderProblem(const Folder: String): String;
+var
+  Path, Parent, Top: String;
+  Information: TFileInformation;
+  Found: Boolean;
+  Rights: DWORD;
+begin
+  if (Copy(Folder, 2, 2) <> ':\') or (EntryDriveType(Copy(Folder, 1, 3)) <> 3) then
+  begin
+    Result := Folder + ' is not on a local fixed drive';
+    exit;
+  end;
+  Path := RemoveBackslashUnlessRoot(Folder);
+  Top := '';
+  Rights := $500D0156;
+  repeat
+    Result := EntryProblem(Path, Rights, Top = '', Found, Information);
+    if Result <> '' then
+      exit;
+    if Found and (Top = '') then
+    begin
+      Top := Path;
+      Rights := $100D0040;
+    end;
+    Parent := ExtractFileDir(Path);
+    if Parent = Path then
+      break;
+    Path := Parent;
+  until False;
+  if Top = '' then
+    Result := Folder + ' could not be found on its drive'
+  else if Top = RemoveBackslashUnlessRoot(Folder) then
+    Result := EntriesProblem(Top);
 end;

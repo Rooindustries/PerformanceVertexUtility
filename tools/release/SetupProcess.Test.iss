@@ -63,6 +63,13 @@ begin
     Result := False;
     exit;
   end;
+  if ExpandConstant('{param:appfolder}') <> '' then
+  begin
+    Note('problem=' + AppFolderProblem(ExpandConstant('{param:appfolder}')));
+    SaveStringsToFile(Work + '\app-folder-report.txt', Report, False);
+    Result := False;
+    exit;
+  end;
   if ExpandConstant('{param:migration}') = '1' then
   begin
     Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
