@@ -64,6 +64,39 @@ function Stop-Helpers{
     }
     $script:helpers.Clear()
 }
+function Start-App{
+    $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
+    New-OwnedProcess $script:app
+}
+function Select-Nav([string]$Name){
+    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $item=@($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem})[0]
+    if(-not $item){return $false}
+    try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    $true
+}
+function Get-LogLine([string]$Like){@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName}|Where-Object {$_ -like $Like})}
+function Get-Crashes{Get-LogLine '*`[crash`]*'}
+function Get-SignInStart{@(Get-ScheduledTask -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -and $_.Description -like ('Performance Vertex Utility saved launch settings | *'+(Split-Path $work -Leaf)+'*')})}
+function Write-Json([string]$Path,$Value){[IO.File]::WriteAllText($Path,(ConvertTo-Json $Value -Depth 8),[Text.UTF8Encoding]::new($false))}
+function New-SavedSettings{
+    $id=[guid]::NewGuid().ToString('N')
+    $owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+    $folder=Join-Path $data ('operations\launch-profile-'+$id)
+    New-Item -ItemType Directory -Force -Path $folder|Out-Null
+    $preview=Join-Path $folder 'reviewed-preview.json'
+    Write-Json $preview ([ordered]@{
+        schemaVersion=1;operationId=$id;owner=$owner
+        launcher=[ordered]@{processId=4;creationTimeFileTimeUtc='1';executablePath=(Join-Path $work 'launcher.exe')}
+        launcherHash='A'*64;gamePath=(Join-Path $work 'game.exe');gameHash='B'*64;gameLength=1
+        gameModifiedAtUtc='2026-01-01T00:00:00Z';topologyHash='C'*64
+        originalAffinity=[ordered]@{group=0;mask='0x1'};controls=[ordered]@{cpuPriority='High'}
+        originalLaunchSettings=[ordered]@{imageKeyExisted=$false;optionsKeyExisted=$false;values=@{}}
+        launcherChanges=$null;acceptLauncherScope=$true
+    })
+    $hash=(Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash
+    Write-Json (Join-Path $folder 'profile.json') ([ordered]@{schemaVersion=1;profileId=$id;owner=$owner;enabled=$true;reviewHash=$hash})
+}
 function Stop-App{
     if(-not $script:app -or $script:app.HasExited){return}
     $script:app.CloseMainWindow()|Out-Null
@@ -125,9 +158,57 @@ try {
         Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends, the app ended '+$ended+' ms after its window closed) and the app ends with exit code 0'+$closed)
     }
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
+    $receipt=Start-App
+    Wait-Settled
+    $read=Start-Read
+    $left=(Select-Nav 'Home') -and -not $read.HasExited
+    if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
+    Start-Sleep -Seconds 2
+    $back=Select-Nav 'Windows tweaks'
+    $settled=try{Wait-Settled;$true}catch{$false}
+    Check ($left -and $back -and $settled -and -not $app.HasExited) 'Home opens while the Windows tweaks read runs, the read ends with the page away, and Windows tweaks shows its settings again when opened'
+    $pages=@('Games','Remove apps','Startup & services','Graphics drivers','Memory','Timer & cache','Tools','Undo changes','Report a bug','Settings','Home','Windows tweaks')
+    foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
+    $stuck=@(foreach($name in $pages){
+        $null=Select-Nav $name
+        $loaded=try{Wait-Until {$window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id));-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
+        if(-not $loaded){$name}
+    })
+    Check (-not $stuck.Count -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')}))
+    @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
+    try{Stop-OwnedValidationApp $app $receipt;$closed=''}catch{$closed=': '+$_.Exception.Message}
+    Stop-Helpers
+    Check (-not $closed) ('Stop-OwnedValidationApp closes the window after every page was left while loading and the app ends with exit code 0'+$closed)
+    New-SavedSettings
+    foreach($offset in @(150,350)){
+        $receipt=Start-App
+        Wait-Settled
+        $read=Start-Read
+        if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
+        $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
+        Wait-Settled
+        $read=Start-Read
+        Start-Sleep -Milliseconds ([Math]::Max(0,[int]($read.StartTime.AddMilliseconds($length-$offset)-(Get-Date)).TotalMilliseconds))
+        $crashes=(Get-Crashes).Count
+        $stays=@(Get-LogLine '*saved launch settings stay on in the background*').Count
+        $reading=-not $read.HasExited
+        $app.CloseMainWindow()|Out-Null
+        $null=$read.WaitForExit(60000)
+        Start-Sleep -Seconds 5
+        Stop-Helpers
+        $alive=-not $app.HasExited
+        $kept=@(Get-LogLine '*saved launch settings stay on in the background*').Count -gt $stays
+        $crashed=(Get-Crashes).Count -gt $crashes
+        Check ($reading -and $alive -and $kept -and -not $crashed) ('With saved launch settings on, the window closes while the Windows tweaks read runs (aimed '+$offset+' ms before a '+$length+' ms read ends, read running: '+$reading+'), the app stays on in the background 5 s past the read (alive: '+$alive+', logged: '+$kept+') and logs no crash (crash logged: '+$crashed+')')
+        @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
+        Stop-OwnedProcess $receipt
+        $null=$app.WaitForExit(10000)
+        Stop-Helpers
+    }
+    Check (-not (Get-SignInStart).Count) 'No sign-in start is left for the test saved launch settings'
 } finally {
     try {
-        try{Stop-App}finally{Stop-Helpers}
+        try{Stop-App}finally{try{Stop-Helpers}finally{Get-SignInStart|Unregister-ScheduledTask -Confirm:$false}}
     } finally {
         Restore-RooIndustriesEnvironment $savedEnvironment
         try {
