@@ -102,6 +102,9 @@ public sealed class ProcessControlEngine
                 catch (Exception error) { existing.Status = "needsReconciliation"; change.Error = error.Message; }
                 change.Observed = observation.Value;
             }
+#if GOVERNOR_TEST_HOOKS
+            Reached?.Invoke("rechecked");
+#endif
             if (existing.Status == "needsReconciliation" && observedTarget.HasExited) existing.Status = "expired";
             if (before != JsonSerializer.Serialize(existing, OperationFiles.Json)) Save(journalPath, existing);
             return existing;
@@ -169,6 +172,9 @@ public sealed class ProcessControlEngine
 
     private static ProcessControlJournal Execute(ProcessTarget target, ProcessControlJournal journal, string journalPath)
     {
+#if GOVERNOR_TEST_HOOKS
+        Reached?.Invoke("applying");
+#endif
         var failed = false;
         foreach (var change in journal.Changes)
         {
@@ -258,7 +264,7 @@ public sealed class ProcessControlEngine
 
     internal ProcessControlJournal RestoreGovernor(string journalPath, bool relinquished) => Restore(journalPath, false, true, relinquished, null);
 #if GOVERNOR_TEST_HOOKS
-    internal static Action? Restoring { get; set; }
+    internal static Action<string>? Reached { get; set; }
 #endif
 
     private sealed record Ownership(string DataRoot, string? RepoRoot, string JournalPath)
@@ -291,6 +297,9 @@ public sealed class ProcessControlEngine
         }
         using (target)
         {
+#if GOVERNOR_TEST_HOOKS
+            Reached?.Invoke("opened");
+#endif
             var identity = target.Identity();
             if (identity.CreationTimeFileTimeUtc != journal.Preview.Identity.CreationTimeFileTimeUtc)
             {
@@ -301,7 +310,7 @@ public sealed class ProcessControlEngine
             journal.Preview.Identity.Verify(identity);
             target.RequireUnprotected();
 #if GOVERNOR_TEST_HOOKS
-            Restoring?.Invoke();
+            Reached?.Invoke("restoring");
 #endif
             var conflicts = false;
             JsonElement Release(string name, string[] holders)
