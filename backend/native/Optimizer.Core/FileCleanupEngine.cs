@@ -311,16 +311,11 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 try { staging = FileLease.Open(entry.RestoreStagingPath, writable: true); }
                 catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3)
                 {
-                    FileIdentity written;
-                    using (var writer = FileLease.Create(entry.RestoreStagingPath, false))
-                    {
-                        try { writer.RestoreStreams(entry.BackupPath); written = writer.Identity(); }
-                        catch { writer.MarkDelete(); throw; }
-                    }
-                    staging = FileLease.OpenForRestore(entry.RestoreStagingPath);
-                    created = staging.Identity() == written;
+                    staging = FileLease.Create(entry.RestoreStagingPath, false);
+                    created = true;
+                    staging.RestoreStreams(entry.BackupPath);
                 }
-                keeper = FileLease.OpenAttributes(entry.RestoreStagingPath);
+                using (PrivilegeScope.FilePolicy()) keeper = FileLease.OpenAttributes(entry.RestoreStagingPath);
                 if (created) staging.RestoreMetadata(entry.Original);
                 var snapshot = staging.Capture();
                 if (!entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("An unfinished restore file needs review before retrying.");

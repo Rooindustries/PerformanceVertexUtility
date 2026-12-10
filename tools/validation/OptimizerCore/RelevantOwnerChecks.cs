@@ -50,6 +50,7 @@ static class RelevantOwnerChecks
         ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive, mapped: true);
         ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive, integrity: true);
         ReadExecuteOnlyFiles(check);
+        ModifyOnlyFolder(check);
         ManyApps(check, 51);
         ManyApps(check, 120);
         ManyApps(check, 3, lockFirst: true);
@@ -932,6 +933,59 @@ static class RelevantOwnerChecks
                 open.SetAccessRuleProtection(false, false);
                 new FileInfo(path).SetAccessControl(open);
             }
+            Directory.Delete(root, true);
+        }
+    }
+
+    static void ModifyOnlyFolder(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("modify-only-cleanup");
+        var app = Path.Combine(root, "app");
+        var file = Path.Combine(app, "settings.txt");
+        var attributes = FileAttributes.ReadOnly | FileAttributes.Hidden;
+        var authority = new CleanupAuthority
+        {
+            AppId = "fixture:modify-only-cleanup", ProviderIdentityHash = new string('D', 64), Owner = OperationOwner.Current(),
+            ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+        };
+        var engine = new FileCleanupEngine(() => authority);
+        string Acl(string path) => new FileInfo(path).GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
+        try
+        {
+            Directory.CreateDirectory(app);
+            var security = new System.Security.AccessControl.DirectorySecurity();
+            security.SetAccessRuleProtection(true, false);
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null),
+                System.Security.AccessControl.FileSystemRights.Modify, System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            new DirectoryInfo(app).SetAccessControl(security);
+            File.WriteAllText(file, "modify only");
+            File.SetAttributes(file, attributes);
+            var acl = Acl(file);
+            var review = Path.Combine(root, "review.json");
+            var journal = Path.Combine(root, "journal.json");
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
+            var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
+            var gone = !File.Exists(file);
+            var restored = engine.Restore(journal);
+            var found = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
+            var back = found == attributes && File.ReadAllText(file) == "modify only" && Acl(file) == acl;
+            var left = Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)
+                .Where(path => Path.GetFileName(path).StartsWith(".roo-industries-restore-", StringComparison.Ordinal) || path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)).Select(Path.GetFileName).ToArray();
+            check(applied.Status == "applied" && gone && restored.Status == "restored" && back && left.Length == 0,
+                "A reviewed cleanup of a read-only hidden file in a folder whose inherited permissions give administrators only Modify finishes, and Undo puts it back with its attributes and permissions, leaving no restore file or operation lock behind: applied " +
+                applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", attributes after undo " + found + ", left " + string.Join(", ", left) +
+                ", reason " + string.Join("; ", applied.Entries.Select(entry => entry.Error).Where(error => error is not null)) + ", undo reason " + string.Join(" | ", restored.Entries.Select(entry => entry.Error).OfType<string>()));
+        }
+        finally
+        {
+            if (Directory.Exists(app))
+            {
+                var open = new System.Security.AccessControl.DirectorySecurity();
+                open.SetAccessRuleProtection(false, false);
+                new DirectoryInfo(app).SetAccessControl(open);
+            }
+            foreach (var path in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)) File.SetAttributes(path, File.GetAttributes(path).HasFlag(FileAttributes.Directory) ? FileAttributes.Directory : FileAttributes.Normal);
             Directory.Delete(root, true);
         }
     }
