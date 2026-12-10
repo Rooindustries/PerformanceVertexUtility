@@ -159,9 +159,9 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
         CommandLine = line;
     }
     static bool Ended(SafeProcessHandle h) {
-        long created, exited, kernel, user;
-        return WaitForSingleObject(h, 0) == 0
-            || (GetProcessTimes(h, out created, out exited, out kernel, out user) && exited != 0);
+        var wait = WaitForSingleObject(h, 0);
+        if (wait == 0xFFFFFFFF) throw new System.ComponentModel.Win32Exception();
+        return wait == 0;
     }
     static RooIndustriesGovernorHandle Read(SafeProcessHandle handle, int id, bool terminate) {
         long created, exited, kernel, user;
@@ -189,7 +189,6 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
             var length = (ushort)Marshal.ReadInt16(buffer) / 2;
             line = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length);
         } finally { Marshal.FreeHGlobal(buffer); }
-        if (Ended(handle)) return null;
         return new RooIndustriesGovernorHandle(handle, id, created, name.ToString(), line);
     }
     public static RooIndustriesGovernorHandle Open(int id, bool terminate) {
@@ -288,13 +287,15 @@ function Test-RooIndustriesGovernorArguments {
     param([string]$CommandLine, [string]$PolicyRoot)
     $parts = [RooIndustriesGovernorHandle]::SplitArguments($CommandLine)
     if ($parts.Count -ne 3 -or -not [string]::Equals($parts[1], 'policy-run', [StringComparison]::Ordinal)) { return $false }
-    return Test-RooIndustriesSameFile $parts[2] (Join-Path $PolicyRoot 'worker-request.json')
+    try { $named = [RooIndustriesGovernorHandle]::FileKey($parts[2]) } catch { $named = $null }
+    $request = [RooIndustriesGovernorHandle]::FileKey((Join-Path $PolicyRoot 'worker-request.json'))
+    return [string]::Equals($named, $request, [StringComparison]::Ordinal)
 }
 
 function Test-RooIndustriesGovernorIdentity {
     param([object]$Governor, [string]$PolicyRoot, [string]$HostExecutable)
-    $image = Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable
-    return $image -and (Test-RooIndustriesGovernorArguments $Governor.CommandLine $PolicyRoot) -and -not $Governor.Exited
+    if (-not (Test-RooIndustriesGovernorArguments $Governor.CommandLine $PolicyRoot)) { return $false }
+    return (Test-RooIndustriesSameFile $Governor.ImagePath $HostExecutable) -and -not $Governor.Exited
 }
 
 function Open-RooIndustriesResidentGovernor {
