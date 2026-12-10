@@ -45,6 +45,7 @@ static class RelevantOwnerChecks
         GoldenInventoryHash(check);
         ReadOnlyFile(check, mapped: false);
         ReadOnlyFile(check, mapped: true);
+        ReadExecuteOnlyFiles(check);
         ManyApps(check, 51);
         ManyApps(check, 120);
         ManyApps(check, 3, lockFirst: true);
@@ -851,6 +852,61 @@ static class RelevantOwnerChecks
         {
             if (image != IntPtr.Zero) FreeLibrary(image);
             foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(root, true);
+        }
+    }
+
+    static void ReadExecuteOnlyFiles(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("read-execute-cleanup");
+        var reviewed = Path.Combine(root, "app", "settings.txt");
+        var tree = Path.Combine(root, "tree", "settings.txt");
+        var matched = Path.Combine(root, "matched", "settings.txt");
+        var authority = new CleanupAuthority
+        {
+            AppId = "fixture:read-execute-cleanup", ProviderIdentityHash = new string('E', 64), Owner = OperationOwner.Current(),
+            ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
+        };
+        var engine = new FileCleanupEngine(() => authority);
+        string Acl(string path) => new FileInfo(path).GetAccessControl().GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access);
+        try
+        {
+            var security = new System.Security.AccessControl.FileSecurity();
+            security.SetAccessRuleProtection(true, false);
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null),
+                System.Security.AccessControl.FileSystemRights.ReadAndExecute, System.Security.AccessControl.AccessControlType.Allow));
+            foreach (var path in new[] { reviewed, tree, matched })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "read and execute only");
+                new FileInfo(path).SetAccessControl(security);
+            }
+            var acl = Acl(reviewed);
+            var review = Path.Combine(root, "review.json");
+            var journal = Path.Combine(root, "journal.json");
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [reviewed], true));
+            var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
+            var gone = !File.Exists(reviewed);
+            var restored = engine.Restore(journal);
+            var back = File.Exists(reviewed) && File.ReadAllText(reviewed) == "read and execute only" && Acl(reviewed) == acl;
+            check(applied.Status == "applied" && gone && restored.Status == "restored" && back,
+                "A reviewed cleanup of a file whose own permissions grant only read and execute, in a folder it may delete from, finishes, and Undo puts it back with those permissions: applied " +
+                applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", reason " + string.Join("; ", applied.Entries.Select(entry => entry.Error).Where(error => error is not null)));
+            string? treeError = null;
+            try { FileLease.DeleteTree(tree); } catch (Exception error) { treeError = error.Message; }
+            check(treeError is null && !File.Exists(tree), "A tree delete removes a file whose own permissions grant only read and execute: " + (treeError ?? (File.Exists(tree) ? "kept" : "gone")));
+            var folder = Path.GetDirectoryName(matched)!;
+            var left = FileLease.DeleteMatching(folder, FileLease.Entries(folder));
+            check(left.Count == 0 && !Directory.Exists(folder), "A matching delete removes a file whose own permissions grant only read and execute: left " + string.Join(", ", left));
+        }
+        finally
+        {
+            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                var open = new System.Security.AccessControl.FileSecurity();
+                open.SetAccessRuleProtection(false, false);
+                new FileInfo(path).SetAccessControl(open);
+            }
             Directory.Delete(root, true);
         }
     }

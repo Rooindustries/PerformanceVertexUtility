@@ -198,26 +198,36 @@ internal static class NativeFiles
     public static bool DeleteHandle(SafeFileHandle handle)
     {
         var flags = 0x11u;
-        return SetFileInformationByHandle(handle, 21, ref flags, 4) || DispositionRefused() && ClassicDelete(handle);
+        return SetFileInformationByHandle(handle, 21, ref flags, 4) || DispositionRefused() && ClassicDelete(handle) is null;
     }
 
-    public static bool ClassicDelete(SafeFileHandle handle)
+    public static Win32Exception? ClassicDelete(SafeFileHandle handle)
     {
         var size = (uint)Marshal.SizeOf<BasicInformation>();
-        if (!GetFileInformationByHandleEx(handle, 0, out BasicInformation original, size)) return false;
-        var readOnly = (original.Attributes & 1) != 0;
+        if (!GetFileInformationByHandleEx(handle, 0, out BasicInformation original, size)) return Win32Error("GetFileInformationByHandleEx(FileBasicInfo)");
+        if ((original.Attributes & 1) == 0) return Disposition(handle);
+        using var attributes = ReOpenFile(handle, WriteAttributes | Synchronize, ShareAll, BackupSemantics | OpenReparsePoint);
+        if (attributes.IsInvalid) return Win32Error("ReOpenFile(FILE_WRITE_ATTRIBUTES)");
         var cleared = new BasicInformation { Attributes = original.Attributes == 1 ? (uint)FileAttributes.Normal : original.Attributes & ~1u };
-        if (readOnly && !SetFileInformationByHandle(handle, 0, ref cleared, size)) return false;
+        if (!SetFileInformationByHandle(attributes, 0, ref cleared, size)) return Win32Error("SetFileInformationByHandle(FileBasicInfo) clearing read-only");
+        var deleted = Disposition(handle);
+        if (deleted is null && DeletePendingOn(handle)) return null;
+        var back = new BasicInformation { Attributes = original.Attributes };
+        if (SetFileInformationByHandle(attributes, 0, ref back, size)) return deleted;
+        var restore = Win32Error("SetFileInformationByHandle(FileBasicInfo) putting the original attributes back");
+        return deleted is null ? restore : new Win32Exception(deleted.NativeErrorCode, deleted.Message + " The original attributes could not be put back: " + restore.Message);
+    }
+
+    private static Win32Exception? Disposition(SafeFileHandle handle)
+    {
         var disposition = 1u;
-        var deleted = SetFileInformationByHandle(handle, 4, ref disposition, 4);
+        return SetFileInformationByHandle(handle, 4, ref disposition, 4) ? null : Win32Error("SetFileInformationByHandle(FileDispositionInfo)");
+    }
+
+    private static Win32Exception Win32Error(string api)
+    {
         var error = Marshal.GetLastWin32Error();
-        if (readOnly && !(deleted && DeletePendingOn(handle)))
-        {
-            var back = new BasicInformation { Attributes = original.Attributes };
-            SetFileInformationByHandle(handle, 0, ref back, size);
-            Marshal.SetLastPInvokeError(error);
-        }
-        return deleted;
+        return new Win32Exception(error, api + " failed with Win32 " + error + ": " + new Win32Exception(error).Message);
     }
 
     private static bool DeletePendingOn(SafeFileHandle handle)
@@ -455,6 +465,8 @@ internal static class NativeFiles
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, byte[] buffer, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInformation value, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeFileHandle ReOpenFile(SafeFileHandle handle, uint access, uint share, uint flags);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
