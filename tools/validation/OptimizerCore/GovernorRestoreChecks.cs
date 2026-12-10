@@ -79,7 +79,8 @@ static class GovernorRestoreChecks
                     Closing(check, store, held, listed);
             Watched(check, store);
             foreach (var removal in new[] { false, true })
-                Exiting(check, store, removal);
+                foreach (var reused in new[] { false, true })
+                    Exiting(check, store, removal, reused);
 #endif
         }
         finally
@@ -286,12 +287,13 @@ static class GovernorRestoreChecks
         }
     }
 
-    private static void Exiting(Action<bool, string> check, ProcessPolicyStore store, bool removal)
+    private static void Exiting(Action<bool, string> check, ProcessPolicyStore store, bool removal, bool reused)
     {
         var rule = Rule();
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
-        var name = (removal ? "Rule removal" : "Stopping the governor") + ", the process exits while its restore reads it: the record expires, not a conflict";
+        var name = (removal ? "Rule removal" : "Stopping the governor") + ", the process exits while its restore reads it"
+            + (reused ? " and its PID goes to a process the governor cannot open" : "") + ": the record expires, not a conflict";
         try
         {
             probeJob.ReadLine(60000, "The ready probe");
@@ -299,7 +301,12 @@ static class GovernorRestoreChecks
             store.Save(rule);
             var host = Host(store);
             if (host.Tick().Instances.Single(item => item.Process.ProcessId == probe.Id).Status != "active") throw new InvalidOperationException("the rule was not applied");
-            ProcessControlEngine.Restoring = () => { probe.Kill(); probe.WaitForExit(); };
+            ProcessControlEngine.Restoring = () =>
+            {
+                probe.Kill();
+                probe.WaitForExit();
+                if (reused) ProcessPolicyStore.ReusedPid = probe.Id;
+            };
             if (removal) store.Delete(rule.RuleId);
             var state = removal ? host.Tick() : host.Stop();
             var left = state.Instances.Single(item => item.Process.ProcessId == probe.Id);
@@ -313,6 +320,7 @@ static class GovernorRestoreChecks
         finally
         {
             ProcessControlEngine.Restoring = null;
+            ProcessPolicyStore.ReusedPid = null;
             Clean(store, probe, rule);
         }
     }

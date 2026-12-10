@@ -452,8 +452,14 @@ public sealed class ProcessPolicyStore
         return DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale; it may be busy or unresponsive." : null;
     }
 
+#if GOVERNOR_TEST_HOOKS
+    internal static int? ReusedPid { get; set; }
+#endif
     internal static bool Exited(RunningProcess host)
     {
+#if GOVERNOR_TEST_HOOKS
+        if (host.ProcessId == ReusedPid) return false;
+#endif
         try
         {
             using var process = Process.GetProcessById(host.ProcessId);
@@ -1350,12 +1356,12 @@ public sealed partial class ProcessPolicyHost
                 Finish(instance, restored.Status, restored);
                 return;
             }
-            if (ProcessPolicyStore.Exited(instance.Process)) { Finish(instance, "expired"); return; }
             var failed = restored.Changes.FirstOrDefault(change => change.Error is not null);
             instance.Status = "conflict";
             instance.ErrorKind = failed?.ErrorKind ?? "error";
             instance.Error = failed?.Error;
         }
+        catch (ProcessEndedException) { Finish(instance, "expired"); }
         catch (Exception error)
         {
             if (ProcessPolicyStore.Exited(instance.Process)) { Finish(instance, "expired"); return; }

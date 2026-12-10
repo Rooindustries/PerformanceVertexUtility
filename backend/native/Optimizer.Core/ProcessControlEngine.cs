@@ -102,6 +102,7 @@ public sealed class ProcessControlEngine
                 catch (Exception error) { existing.Status = "needsReconciliation"; change.Error = error.Message; }
                 change.Observed = observation.Value;
             }
+            if (existing.Status == "needsReconciliation" && observedTarget.HasExited) existing.Status = "expired";
             if (before != JsonSerializer.Serialize(existing, OperationFiles.Json)) Save(journalPath, existing);
             return existing;
         }
@@ -201,7 +202,7 @@ public sealed class ProcessControlEngine
                 Save(journalPath, journal);
             }
         }
-        journal.Status = failed ? "needsReconciliation" : "applied";
+        journal.Status = failed ? (target.HasExited ? "expired" : "needsReconciliation") : "applied";
         Save(journalPath, journal);
         return journal;
     }
@@ -396,7 +397,7 @@ public sealed class ProcessControlEngine
                 if (!early && int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 10000));
 #endif
             }
-            journal.Status = conflicts ? "needsReconciliation" : journal.Changes.Any(IsAttempted) ? journal.Status : "restored";
+            journal.Status = conflicts ? (target.HasExited ? "expired" : "needsReconciliation") : journal.Changes.Any(IsAttempted) ? journal.Status : "restored";
             Save(journalPath, journal);
         }
         return journal;
