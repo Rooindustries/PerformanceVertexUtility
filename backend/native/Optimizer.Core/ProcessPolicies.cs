@@ -1327,13 +1327,20 @@ public sealed partial class ProcessPolicyHost
         {
             if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
             if (!Recorded(instance)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
+            if (File.Exists(instance.JournalPath) && OperationFiles.Read<ProcessControlJournal>(instance.JournalPath) is { Status: "restored" or "expired" } saved)
+            {
+                Finish(instance, saved.Status, saved);
+                return;
+            }
             processes ??= ProcessSnapshot.Take();
-            if (!processes.TryGetValue(instance.Process.ProcessId, out var running) || running.CreationTimeFileTimeUtc != instance.Process.CreationTimeFileTimeUtc)
+            var gate = processes.TryGetValue(instance.Process.ProcessId, out var running) && running.CreationTimeFileTimeUtc == instance.Process.CreationTimeFileTimeUtc
+                ? GetGate(running).Kind : "ended";
+            if (gate == "ended")
             {
                 Finish(instance, "expired");
                 return;
             }
-            if (GetGate(running).Kind == "otherAccount")
+            if (gate == "otherAccount")
             {
                 instance.Status = "conflict";
                 instance.ErrorKind = "error";

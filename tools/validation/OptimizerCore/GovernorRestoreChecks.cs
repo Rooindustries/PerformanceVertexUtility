@@ -77,6 +77,8 @@ static class GovernorRestoreChecks
             foreach (var listed in new[] { true, false })
                 foreach (var held in Open)
                     Closing(check, store, held, listed);
+            foreach (var way in new[] { "Stopping the governor", "Rule removal" })
+                Closing(check, store, Open.Single(held => held.Young), true, way);
             Watched(check, store);
             foreach (var removal in new[] { false, true })
                 foreach (var reused in new[] { false, true })
@@ -202,12 +204,13 @@ static class GovernorRestoreChecks
     }
 
 #if GOVERNOR_TEST_HOOKS
-    private static void Closing(Action<bool, string> check, ProcessPolicyStore store, Held held, bool listed)
+    private static void Closing(Action<bool, string> check, ProcessPolicyStore store, Held held, bool listed, string? way = null)
     {
         var rule = Rule();
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
-        var name = Closed + (listed ? ", still listed" : ", already gone") + ", its record " + held.Name + ": " + Gone;
+        var name = (way is null ? Closed : way + " on a fresh worker, the app closed") + (listed ? ", still listed" : ", already gone")
+            + (way is null ? "" : ", its PID given to a process the governor cannot open") + ", its record " + held.Name + ": " + Gone;
         try
         {
             probeJob.ReadLine(60000, "The ready probe");
@@ -235,7 +238,10 @@ static class GovernorRestoreChecks
                 if (listed) found[entry.ProcessId] = entry;
                 else found.Remove(entry.ProcessId);
             };
-            var left = Host(store).Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
+            if (way is not null) ProcessPolicyStore.ReusedPid = probe.Id;
+            if (way == "Rule removal") store.Delete(rule.RuleId);
+            var host = Host(store);
+            var left = (way == "Stopping the governor" ? host.Stop() : host.Tick()).Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
             var finished = held.Recorded ? left.Length == 1 && left[0].Status == "expired" : left.Length == 0;
             check(finished, name + (finished ? "" : " (got " + string.Join(", ", left.Select(item => item.Status + " " + item.ErrorKind)) + ")"));
         }
@@ -246,6 +252,7 @@ static class GovernorRestoreChecks
         finally
         {
             ProcessSnapshot.Taken = null;
+            ProcessPolicyStore.ReusedPid = null;
             Clean(store, probe, rule);
         }
     }
