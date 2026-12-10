@@ -92,13 +92,21 @@ screen() {
   echo "$OUT/screens/$name.png"
 }
 reboot_wait() {
-  local before after
+  local before after gate marker
+  load_run
+  gate=". $(ps_literal "$REMOTE_STAGE\\tools\\validation\\Shared\\RegistryRedirect.ps1"); Assert-RooIndustriesDisposableMachine; 'disposable test VM session confirmed'"
+  marker="\$m=Join-Path \$env:ProgramData 'RooIndustries-disposable-test-vm.txt'; [IO.File]::WriteAllText(\$m,'disposable test VM session'); \$a=Get-Acl -LiteralPath \$m; \$a.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544'); Set-Acl -LiteralPath \$m -AclObject \$a; $gate"
+  [[ "$(winps_text "$gate" | tail -1)" == 'disposable test VM session confirmed' ]] || { echo 'This PC is not a disposable test VM session; it was not restarted.' >&2; return 1; }
   before="$(winps_text '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString("o")' | tail -1)"
   winps_text 'Restart-Computer -Force' > /dev/null 2>&1 || true
   sleep 45
   for _ in $(seq 1 90); do
     after="$(winps_text '$b=(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString("o"); $e=@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -ge 1).Count; "$b|$e"' 2>/dev/null | tail -1)" || true
-    if [[ "$after" == *"|"* && "${after%%|*}" != "$before" && "${after##*|}" -ge 1 ]]; then sleep 60; echo "rebooted: $before -> ${after%%|*}"; return 0; fi
+    if [[ "$after" == *"|"* && "${after%%|*}" != "$before" && "${after##*|}" -ge 1 ]]; then
+      sleep 60
+      [[ "$(winps_text "$marker" | tail -1)" == 'disposable test VM session confirmed' ]] || { echo 'The disposable test VM marker was not renewed after the restart.' >&2; return 1; }
+      echo "rebooted: $before -> ${after%%|*}"; return 0
+    fi
     sleep 10
   done
   echo 'The PC did not return with a desktop session'; return 1
@@ -175,6 +183,7 @@ lifecycle() {
   phase install-other -OtherInstaller "$new" -Label reinstall-resumes
   gi verify-running-after-reinstall verify-running
   gi cleanup cleanup
+  phase cleanup
 }
 step="${1:-}"; shift || true
 case "$step" in

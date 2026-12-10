@@ -220,6 +220,8 @@ function Preserved($Snapshot=$null){
  Save 'preservation.json' @{allFilesMatch=$true;files=$seed.files;themeId=$settings.themeId}
 }
 if($HelpersOnly){return}
+. (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1'))
+Assert-RooIndustriesDisposableMachine
 $script:scenarioStatus='running'
 if(-not$ExpectedVersion){
  $project=[xml][IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj')))

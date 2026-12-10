@@ -15,6 +15,8 @@ PS_DELETES = [
     (re.compile(r'\.DeleteSubKey(?:Tree)?\(\s*|\.DeleteTask\(\s*|\[(?:System\.)?IO\.(?:Directory|File)\]::Delete\(\s*', re.I), None),
     (re.compile(r'schtasks(?:\.exe)?\W[^;\n]*?/Delete\b[^;\n]*?/TN\s+|(?<![\w-])sc(?:\.exe)?\'?\)?\s+delete\s+|(?<![\w-])powercfg(?:\.exe)?\'?\)?\s+[-/](?:delete|d)\s+|(?<![\w-])net(?:\.exe)?\s+user\s+(?=\S+\s+/delete)', re.I), ()),
 ]
+MACHINE_KEYS = re.compile(r'OptimizationSuite\\+(?:GovernorRoots|SuspendedForMove)|PolicyRootSecurity\.MarkerKey|DataFolder\.SuspendKey', re.I)
+REGISTRY_DELETES = re.compile(r'\.Delete(SubKey(?:Tree)?|Value)\(\s*', re.I)
 CS_DELETES = re.compile(r'\b(?:Directory|File)\.Delete\(\s*|\.DeleteSubKey(?:Tree)?\(\s*|\.DeleteTask\(\s*|"sc(?:\.exe)?",\s*"delete",\s*|/Delete /TN \\"" \+\s*')
 PS_ATOMS = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"`$]|`.|\"\"|\$env:\w+)*\"|\$env:\w+|\[(?:System\.)?Environment\]::GetFolderPath\([^()]*\)|\[(?:System\.)?IO\.Path\]::GetTempPath\(\)", re.I)
 CS_ATOMS = re.compile(r'@"(?:[^"]|"")*"|"(?:[^"\\]|\\.)*"|Environment\.GetFolderPath\(Environment\.SpecialFolder\.\w+\)|Path\.GetTempPath\(\)')
@@ -80,7 +82,7 @@ def items(expr, ps):
 
 class Source:
     def __init__(self, text, ps, constants):
-        self.ps, self.constants = ps, constants
+        self.ps, self.constants, self.text = ps, constants, text
         self.assigned, self.loops = {}, {}
         self.aliases = dict(re.findall(r'^\s*using\s+(\w+)\s*=\s*([\w.]+)\s*;', text, re.M)) if not ps else {}
         if ps:
@@ -106,6 +108,19 @@ class Source:
         residue = SYNTAX.sub(' ', (PS_ATOMS if self.ps else CS_ATOMS).sub(' ', expr))
         residue = (PS_NAME if self.ps else CS_NAME).sub(lambda m: ' ' if self.named(m, seen) else m.group(0), residue)
         return not re.sub(r'[@+,()\[\]{}\s]', '', residue)
+
+    def per_run(self, expr, seen=frozenset()):
+        expr = (PS_ATOMS if self.ps else CS_ATOMS).sub(' ', expr)
+        if re.search(r'NewGuid|New-Guid|OwnedRegistryKey', expr, re.I):
+            return True
+        for name in set(re.findall(r'[A-Za-z_]\w*', expr)):
+            key = name.lower() if self.ps else name
+            if key in seen:
+                continue
+            values = self.assigned.get(key, []) + [scan(self.text, m.end(), ';', False)[0] for m in re.finditer(r'\bvar\s+' + re.escape(name) + r'\s*=(?![=>])', self.text)]
+            if values and all(self.per_run(value, seen | {key}) for value in values):
+                return True
+        return False
 
     def named(self, match, seen):
         name, members = match.group(1), match.group(2)
@@ -160,6 +175,23 @@ def ps_target(text, end, names):
     return items(positional, True) if positional else []
 
 
+def receiver(text, end):
+    i = end
+    while i > 0:
+        if text[i - 1] == ')':
+            depth = 0
+            while i > 0:
+                i -= 1
+                depth += {')': 1, '(': -1}.get(text[i], 0)
+                if depth == 0:
+                    break
+        elif re.match(r'[\w$:.?\[\]]', text[i - 1]):
+            i -= 1
+        else:
+            break
+    return text[i:end]
+
+
 def findings(relative, text, constants):
     ps = relative.endswith('.ps1')
     source = Source(text, ps, constants)
@@ -201,6 +233,14 @@ def findings(relative, text, constants):
     else:
         for match in CS_DELETES.finditer(text):
             add(match.start(), scan(text, match.end(), ',', False)[0])
+    if MACHINE_KEYS.search(text):
+        for match in REGISTRY_DELETES.finditer(text):
+            target = scan(text, match.end(), ',', ps)[0]
+            if source.per_run(receiver(text, match.start())) or match.group(1).lower() != 'value' and source.per_run(target):
+                continue
+            entry = (relative, text.count('\n', 0, match.start()) + 1, ' '.join(target.split()))
+            if entry not in found:
+                found.append(entry)
     return found
 
 

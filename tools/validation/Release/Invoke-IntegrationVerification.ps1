@@ -20,6 +20,8 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+if($Phase -cne 'summary'){Assert-RooIndustriesDisposableMachine}
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -1107,7 +1109,7 @@ if($Phase -in 'install-old','install-other','upgrade','uninstall','cleanup','val
     $baselinePath=Join-Path $backup 'machine-state.json'
     if(-not (Test-Path -LiteralPath $baselinePath)){throw 'No baseline machine-state.json; this phase refuses to alter the PC.'}
     $baseline=Get-Content -LiteralPath $baselinePath -Raw|ConvertFrom-Json
-    $requiredState='backupFormat','appFolder','uninstallEntries','localSiblings','tasks','productKeys','enableTransparency','ifeoProbeKey','downloadBlockerFolder','userEnvironmentNames','tweakStateKey','rooHklmFingerprint','hypervisorlaunchtype','vbsStatus','vbsRunning','rebootPendingCbs','rebootRequiredUpdate','pendingFileRenames'
+    $requiredState='backupFormat','appFolder','uninstallEntries','localSiblings','tasks','productKeys','enableTransparency','ifeoProbeKey','downloadBlockerFolder','userEnvironmentNames','tweakStateKey','rooHklmFingerprint','machineKeys','hypervisorlaunchtype','vbsStatus','vbsRunning','rebootPendingCbs','rebootRequiredUpdate','pendingFileRenames'
     if(@($requiredState|Where-Object {$baseline.PSObject.Properties.Name -notcontains $_}).Count){throw 'The baseline is incomplete; this phase keeps the PC unchanged.'}
     if($baseline.appFolder -isnot [bool] -or $baseline.ifeoProbeKey -isnot [bool] -or $baseline.downloadBlockerFolder -isnot [bool]){throw 'The baseline has invalid state fields; this phase keeps the PC unchanged.'}
     foreach($name in 'RooIndustriesOptimizationSuite',('RooIndustriesOptimizationSuite' -replace 'Industries',''),'RooIndustriesOptimizationSuite.Timer'){if(@($baseline.localSiblings) -contains $name -and (-not (Test-Path -LiteralPath (Join-Path $backup $name)) -or -not (Test-Path -LiteralPath ((Join-Path $backup $name)+'.manifest.json')))){throw ('The backup of '+$name+' is missing; no live data will be touched.')}}
@@ -1130,6 +1132,7 @@ switch($Phase){
             $state=Get-MachineState
             $state.tweakStateKey=Get-RegistryFingerprint $stateKey
             $state.rooHklmFingerprint=Get-RegistryFingerprint $rooHklm
+            $state.machineKeys=Get-RooIndustriesMachineKeySnapshot
             New-RecoveryScope $state
             Log ('Baseline and sealed recovery scope created at '+$backup)
         } catch {Log ('Backup incomplete; kept at '+$backup+' for inspection.');throw}
@@ -1332,6 +1335,9 @@ switch($Phase){
         if($workspace -cne $backup){Invoke-EpochRecovery -Uninstall {Invoke-VerifiedUninstall;Retain-RecoveryRemnants}}
         else{foreach($f in (Read-RecoveryScope).folders){Assert-RecoveryEqual @($f.expected) @(Get-TreeFingerprint (Join-Path $local $f.name)) 'no-open-epoch baseline'}}
         Restore-RecoveryAuxiliaryFields
+        try {foreach($row in Remove-RooIndustriesRecordedAbsentNames $baseline.machineKeys $app {$true}){Log $row}} catch {Check $false 'the product is stopped before the names this run created are removed' $_.Exception.Message}
+        $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $baseline.machineKeys (Get-RooIndustriesMachineKeySnapshot))
+        Check ($keyRows.Count -eq 0) 'the real GovernorRoots and SuspendedForMove keys are exactly as before the run' ($keyRows -join '; ')
         if(Test-Path -LiteralPath $backup){
             $before=$baseline
             if($before){

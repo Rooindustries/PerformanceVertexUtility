@@ -282,7 +282,12 @@ def fixture_cleanup_negative_controls():
     ps = 'backend/scripts/Test-Example.ps1'
     parent = 'hive.DeleteSubKey("Software\\\\RooIndustriesExampleTests", false);'
     entry = {'file': cs, 'target': '"Software\\\\RooIndustriesExampleTests"', 'reason': 'fixture'}
+    machine = "$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\RooIndustries\\OptimizationSuite\\GovernorRoots',$true)\nforeach($name in $key.GetValueNames()){$key.DeleteValue($name,$false)}"
     cases = {
+        'unlisted real machine key delete': ([], {ps: machine}, [f'{ps}:2:']),
+        'listed real machine key delete': ([{'file': ps, 'target': '$name', 'reason': 'fixture'}], {ps: machine}, []),
+        'unlisted marker key delete': ([], {cs: 'using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);\nmarkers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);'}, [f'{cs}:2:']),
+        'per-run machine key fixture': ([], {ps: "$root='Software\\RooIndustriesCoreFixture-'+[Guid]::NewGuid().ToString('N')\n[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($root+'\\OptimizationSuite\\GovernorRoots',$false)"}, []),
         'fixed registry parent': ([], {cs: parent}, [f'{cs}:1:']),
         'unique registry key': ([], {cs: 'var name = "Software\\\\X\\\\" + Guid.NewGuid().ToString("N");\nhive.DeleteSubKeyTree(name, false);'}, []),
         'helper-owned registry key': ([], {cs: 'owned?.Dispose();\nhive.DeleteSubKey(created[index], false);'}, []),

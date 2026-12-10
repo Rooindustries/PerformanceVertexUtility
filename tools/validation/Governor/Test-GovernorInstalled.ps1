@@ -41,6 +41,7 @@ function Assert-GiState {
  if($state.protocol -cne 'roo-industries-gi/v1' -or $state.fixtureId -cne $fixtureOwner.fixtureId -or $state.ownerSha256 -ine $fixtureOwnerHash -or -not$state.PSObject.Properties['probes']){throw 'Missing or substituted GI state; retained'}
 }
 Assert-GiState
+Assert-RooIndustriesDisposableMachine
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $hostExe=Join-Path $app 'backend\bin\optimizer\Optimizer.Host.exe'
 $workerScript=Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
@@ -405,6 +406,8 @@ switch($Phase){
     }
     'cleanup' {
         try {Invoke-GiCleanup} catch {Check $false $_.Exception.Message}
+        $booking=Join-Path $runRoot 'recovery\machine-state.json'
+        if(Test-Path -LiteralPath $booking){Check ([bool](Get-Content -Raw -LiteralPath $booking|ConvertFrom-Json).machineKeys) ('The release run compares the real GovernorRoots and SuspendedForMove keys in its closing cleanup phase, after the final uninstall, against '+$booking);break}
         $keyRows=@(if($state.machineKeys){Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot)}else{'initialize left no record of them'})
         if($state.machineKeys -and $keyRows.Count){
             try {$markers=@(foreach($root in $dataRoot,$policyRoot,(Join-Path $dataRoot 'operations')){$root.ToUpperInvariant();$root.ToUpperInvariant()+'|protected-at'});foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app {param($path,$name)$path.EndsWith('\GovernorRoots') -and $name -cin $markers}){Check $true $row}} catch {Check $false $_.Exception.Message}

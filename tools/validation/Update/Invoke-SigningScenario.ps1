@@ -5,6 +5,8 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $subject='CN=Roo Industries Test Signing'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')
+. (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1'))
+Assert-RooIndustriesDisposableMachine
 $nonce=Initialize-HarnessInvocation ('signing-'+$Scenario) $OutRoot
 Enter-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot
