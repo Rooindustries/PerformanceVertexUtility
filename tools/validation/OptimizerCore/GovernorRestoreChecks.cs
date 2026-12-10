@@ -87,8 +87,9 @@ static class GovernorRestoreChecks
             foreach (var recheck in new[] { false, true })
                 Checking(check, store, recheck);
             Siblings(check, store);
-            foreach (var missing in new[] { false, true })
-                Unreadable(check, store, missing);
+            foreach (var live in new[] { false, true })
+                foreach (var missing in new[] { false, true })
+                    Unreadable(check, store, missing, live);
 #endif
         }
         finally
@@ -425,13 +426,14 @@ static class GovernorRestoreChecks
         }
     }
 
-    private static void Unreadable(Action<bool, string> check, ProcessPolicyStore store, bool missing)
+    private static void Unreadable(Action<bool, string> check, ProcessPolicyStore store, bool missing, bool live)
     {
         var rule = Rule();
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
         var name = "Stopping the governor on a fresh worker, the app's record " + (missing ? "missing" : "held unreadable")
-            + ", the app closed and the snapshot listing its PID with another start time, a process the governor cannot open: the record expires, not a conflict";
+            + (live ? ", the app still running and the snapshot listing its PID with the same start time: the record stays in conflict, never expired"
+                : ", the app closed and the snapshot listing its PID with another start time, a process the governor cannot open: the record expires, not a conflict");
         FileStream? hold = null;
         try
         {
@@ -441,16 +443,21 @@ static class GovernorRestoreChecks
             var instance = Host(store).Tick().Instances.Single(item => item.Process.ProcessId == probe.Id);
             if (instance.Status != "active") throw new InvalidOperationException("the rule was not applied");
             var entry = ProcessSnapshot.Take()[probe.Id];
-            probe.Kill();
-            probe.WaitForExit();
-            ProcessPolicyStore.ReusedPid = probe.Id;
-            ProcessSnapshot.Taken = found => found[entry.ProcessId] = entry with { CreationTimeFileTimeUtc = "1" };
+            if (!live)
+            {
+                probe.Kill();
+                probe.WaitForExit();
+                ProcessPolicyStore.ReusedPid = probe.Id;
+                entry = entry with { CreationTimeFileTimeUtc = "1" };
+            }
+            ProcessSnapshot.Taken = found => found[entry.ProcessId] = entry;
             if (missing) File.Delete(instance.JournalPath);
             else hold = new FileStream(instance.JournalPath, FileMode.Open, FileAccess.Read, FileShare.None);
             var state = Host(store).Stop();
             var left = state.Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
-            var expired = left.Length == 1 && left[0].Status == "expired" && state.Status == "stopped";
-            check(expired, name + (expired ? "" : " (got " + state.Status + ": " + string.Join(", ", left.Select(item => item.Status + " " + item.ErrorKind)) + ")"));
+            var settled = left.Length == 1 && left[0].Status == (live ? "conflict" : "expired")
+                && state.Status == (live ? "stoppedWithConflicts" : "stopped");
+            check(settled, name + (settled ? "" : " (got " + state.Status + ": " + string.Join(", ", left.Select(item => item.Status + " " + item.ErrorKind)) + ")"));
         }
         catch (Exception error)
         {
