@@ -81,6 +81,7 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Invoke-Element($e) {
+    WaitFor { $e.Current.IsEnabled } 60 ($(if ($e.Current.AutomationId) { $e.Current.AutomationId } else { $e.Current.Name }) + ' to be enabled') | Out-Null
     try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
     try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
     $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()

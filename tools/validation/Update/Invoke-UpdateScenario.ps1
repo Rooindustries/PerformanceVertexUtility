@@ -61,6 +61,7 @@ function ByName([string]$name){$script:window.FindFirst($TS::Descendants,[Window
 function ByNameControl([string]$name,$type){@($script:window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$name))|Where-Object {$_.Current.ControlType -eq $type -or ($type -eq $CT::Button -and $_.Current.ClassName -in @('TNewButton','Button'))})|Select-Object -First 1}
 function Activate($element){
  if(-not(Test-OwnedDescendant ([int]$element.Current.ProcessId))){throw 'Control belongs to a foreign window; retained.'}
+ WaitFor {$element.Current.IsEnabled} 90 ($(if($element.Current.AutomationId){$element.Current.AutomationId}else{$element.Current.Name})+' to be enabled')|Out-Null
  try{$element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{}
  try{$element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();return}catch{}
  $expander=$element

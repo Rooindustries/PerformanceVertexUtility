@@ -55,6 +55,7 @@ function Named([string]$name, $type) {
     @($script:Win.FindAll($TS::Descendants, $condition) | Where-Object { -not $_.Current.IsOffscreen })
 }
 function Invoke-Element($e) {
+    WaitFor { $e.Current.IsEnabled } 60 ($(if ($e.Current.AutomationId) { $e.Current.AutomationId } else { $e.Current.Name }) + ' to be enabled') | Out-Null
     try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
     try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
     $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()

@@ -51,6 +51,7 @@ function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.Pro
 function HasText([string]$pattern) { [bool](@(Texts) -match $pattern) }
 function Enabled($id) { $e = ById $id; $e -and $e.Current.IsEnabled -and -not $e.Current.IsOffscreen }
 function Activate($e) {
+    WaitFor { $e.Current.IsEnabled } 30 ($(if ($e.Current.AutomationId) { $e.Current.AutomationId } else { $e.Current.Name }) + ' to be enabled') | Out-Null
     try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
     try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
     $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
