@@ -1142,11 +1142,6 @@ public sealed partial class ProcessPolicyHost
             {
                 _processOpens++;
                 var applied = _engine.Apply(instance.PreviewPath, instance.ReviewHash, instance.JournalPath);
-                if (applied.Status == "expired")
-                {
-                    Finish(instance, "expired");
-                    break;
-                }
                 if (applied.Status != "applied")
                 {
                     var failed = applied.Changes.FirstOrDefault(change => change.Error is not null);
