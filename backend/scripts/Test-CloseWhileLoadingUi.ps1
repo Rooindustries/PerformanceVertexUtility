@@ -250,11 +250,16 @@ $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT='PLAIN_REGISTRY'
 $env:ROO_INDUSTRIES_BACKEND_ROOT='PLAIN_BACKEND'
 $env:ROO_INDUSTRIES_DOTNET_EXE='PLAIN_DOTNET'
 $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
-$plain=Start-Process -FilePath 'PLAIN_APP' -PassThru
-[IO.File]::WriteAllText('PLAIN_PID',[string]$plain.Id)
-$plain.WaitForExit()
+$medium=Start-Process -FilePath 'PLAIN_CMD' -ArgumentList '/c','"PLAIN_APP"' -WindowStyle Hidden -PassThru
+while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($medium.Id) AND Name='RooIndustries.OptimizationSuite.App.exe'")){Start-Sleep -Milliseconds 100}
+[IO.File]::WriteAllText('PLAIN_PID',[string]$plain.ProcessId)
+(Get-Process -Id $plain.ProcessId).WaitForExit()
 '@
-    $null=Start-RooIndustriesLimited $work (Format-RooIndustriesScript $plainScript @{PLAIN_DATA=$data;PLAIN_REGISTRY=$markerKey;PLAIN_BACKEND=$appRoot;PLAIN_DOTNET=$DotNetPath;PLAIN_APP=(Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe');PLAIN_PID=$plainPid}) $limitedLaunches
+    $plainCmd=Join-Path $work 'cmd.exe'
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $plainCmd
+    $null=icacls.exe $plainCmd /setintegritylevel medium
+    if($LASTEXITCODE -ne 0){throw 'The medium integrity command shell could not be labeled'}
+    $null=Start-RooIndustriesLimited $work (Format-RooIndustriesScript $plainScript @{PLAIN_DATA=$data;PLAIN_REGISTRY=$markerKey;PLAIN_BACKEND=$appRoot;PLAIN_DOTNET=$DotNetPath;PLAIN_APP=(Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe');PLAIN_CMD=$plainCmd;PLAIN_PID=$plainPid}) $limitedLaunches
     $plain=Get-Process -Id ([int](Wait-Until {[IO.File]::ReadAllText($plainPid)} 'the copy without administrator rights to start' 60))
     $null=$plain.Handle
     Wait-Until {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$plain.Id))} 'the window of the copy without administrator rights' 120|Out-Null
