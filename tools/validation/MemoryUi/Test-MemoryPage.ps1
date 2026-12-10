@@ -124,7 +124,7 @@ function LimitedRead([string]$Script){
  [IO.Directory]::CreateDirectory($work)|Out-Null
  try{
   $json=Join-Path $work 'read.json';$who=Join-Path $work 'who.txt'
-  $command="[IO.File]::WriteAllText('"+$who+"',[string]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)+' '+(whoami /groups /fo csv|ConvertFrom-Csv|Where-Object {`$_.'Group Name' -like 'Mandatory Label\*'}).'Group Name');`$text=(& '"+$Script+"' 2>`$null|Out-String);[IO.File]::WriteAllText('"+$json+"',`$text);exit `$LASTEXITCODE"
+  $command="[IO.File]::WriteAllText('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($who)+"',[string]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)+' '+(whoami /groups /fo csv|ConvertFrom-Csv|Where-Object {`$_.'Group Name' -like 'Mandatory Label\*'}).'Group Name');`$text=(& '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Script)+"' 2>`$null|Out-String);[IO.File]::WriteAllText('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($json)+"',`$text);exit `$LASTEXITCODE"
   $shell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $code=[RooIndustriesMemoryUser]::Run('"'+$shell+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)),$work,240000)
   $parsed=$null;try{$parsed=[IO.File]::ReadAllText($json)|ConvertFrom-Json}catch{}
@@ -135,7 +135,7 @@ function Named($Read){@($Read.processes|Where-Object {$_.fileDescription}|ForEac
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail'
+$app=$null;$status='fail';$failure=$null
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this check does not take over another window.'}
  MendAll
@@ -216,20 +216,15 @@ try{
  $script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
  $status=if(@($evidence.checks|Where-Object {-not $_.pass}).Count){'fail'}else{'pass'}
-}catch{
- $evidence.error=$_.Exception.Message
- throw
+}catch{$evidence.error=$_.Exception.Message;$failure=$_}
+try{
+Invoke-HarnessFinish $failure @(
+ {try{if($app){Stop-HarnessProcess $app}}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}},
+ {try{MendAll}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}},
+ {param($f) Complete-HarnessInvocation $(if($f -or $status -ne 'pass'){'fail'}else{'pass'}) -Cleanup|Out-Null},
+ {param($f) if($f){$script:status='fail'};$evidence.status=$script:status;Write-HarnessResult $directory 'memory-page.json' $evidence|Out-Null})
 }finally{
- try{
-  try{if($app){Stop-HarnessProcess $app}}finally{MendAll}
- }catch{
-  $status='fail';$evidence.cleanupError=$_.Exception.Message
-  throw
- }finally{
-  $evidence.status=$status
-  Write-HarnessResult $directory 'memory-page.json' $evidence|Out-Null
-  foreach($check in $evidence.checks){Write-Output ('CHECK '+$(if($check.pass){'PASS '}else{'FAIL '})+$check.name+$(if($check.detail){' :: '+$check.detail}else{''}))}
-  Write-Output ('ROO_INDUSTRIES_MEMORY_PAGE '+$status+' '+$directory)
- }
+ foreach($check in $evidence.checks){Write-Output ('CHECK '+$(if($check.pass){'PASS '}else{'FAIL '})+$check.name+$(if($check.detail){' :: '+$check.detail}else{''}))}
+ Write-Output ('ROO_INDUSTRIES_MEMORY_PAGE '+$status+' '+$directory)
 }
 if($status -ne 'pass'){exit 1}

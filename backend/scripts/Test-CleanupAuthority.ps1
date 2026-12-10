@@ -13,7 +13,7 @@ try {
     $marker=Join-Path $root 'registration.txt'
     $script:journalPath=Join-Path $root 'journal.json'
     $exitGate=Join-Path $root 'finish.txt'
-    $command="while(-not(Test-Path -LiteralPath '"+$exitGate.Replace("'","''")+"')){Start-Sleep -Milliseconds 50};exit 0"
+    $command="while(-not(Test-Path -LiteralPath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($exitGate)+"')){Start-Sleep -Milliseconds 50};exit 0"
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),('-NoProfile -NonInteractive -EncodedCommand '+$encoded))
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true

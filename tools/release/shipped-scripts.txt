@@ -6,6 +6,7 @@ BrandCompatibility.Common.ps1
 Build-StandbyMemoryHelper.ps1
 BulkUninstall.Common.ps1
 CpuSets.Common.ps1
+FullLanguage.Common.ps1
 GameTuneSession.Common.ps1
 Get-AppClassification.ps1
 Get-BugReportDiskKind.ps1
@@ -47,6 +48,7 @@ Preview-NvidiaNipProfile.ps1
 Preview-OfficialUninstall.ps1
 Preview-ProcessProfile.ps1
 Preview-StutterOptimization.ps1
+Remove-RooIndustriesAppx.ps1
 ProcessGovernor.Common.ps1
 ProcessProfile.Common.ps1
 ResidentSessionHost.Common.ps1
@@ -58,6 +60,7 @@ Start-GameTuneSession.ps1
 Start-ProcessGovernorSession.ps1
 Start-RooIndustriesHelper.cmd
 Start-RooIndustriesResidentSessionHost.ps1
+Start-RooIndustriesTimer.ps1
 Stop-GameTuneSession.ps1
 Stop-ProcessGovernorSession.ps1
 StutterOptimization.Common.ps1

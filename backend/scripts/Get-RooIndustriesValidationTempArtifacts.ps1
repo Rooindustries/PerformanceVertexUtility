@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 
 function Test-PathInsideRoot {

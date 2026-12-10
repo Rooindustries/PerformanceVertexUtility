@@ -13,7 +13,7 @@ $data=Get-RooIndustriesLocalDataRoot
 $utf8=[Text.UTF8Encoding]::new($false)
 function Save([string]$name,$value){Write-HarnessResult $directory $name $value|Out-Null}
 function Core([string]$action,[hashtable]$fields){Assert-HarnessHostLease;$request=@{schemaVersion=1;repoRoot=$install;confirm=$true};foreach($key in $fields.Keys){$request[$key]=$fields[$key]};$result=Invoke-HarnessHost $hostExe $action $request;if($result.status -ne 'completed'){throw ($result|ConvertTo-Json -Depth 30)};$result.data}
-$state='fail'
+$state='fail';$failure=$null
 try{
 switch($Action){
  'contract-probe' {
@@ -94,9 +94,9 @@ public static class RooIndustriesUpdatePermissions {
 '@
   $probeName='roo-ota-write-'+[Guid]::NewGuid().ToString('N')+'.tmp'
   $control=Join-Path (Join-Path (Get-RooIndustriesLocalAppData) 'Temp') $probeName;$sealed=Join-Path (Join-Path $data 'updates') $probeName
-  try{$result=[RooIndustriesUpdatePermissions]::Check((Get-HarnessLongPath $control),(Get-HarnessLongPath $sealed));if($result[0] -eq 0){$controlEntry=Register-HarnessFile $control 'restricted-write' 'invocation'};if($result[1] -eq 0){$sealedEntry=Register-HarnessFile $sealed 'restricted-write' 'invocation'};Save 'update-folder-write-probe.json' @{administratorGroupDisabled=$true;privilegesRemoved=$true;controlWin32=$result[0];updatesWin32=$result[1]};if($result[0] -ne 0 -or $result[1] -ne 5){throw 'Update-folder permission control failed'}}finally{foreach($entry in @($controlEntry,$sealedEntry)){if($entry){Remove-HarnessEntry $entry}}}
+  $probeFailure=$null;try{$result=[RooIndustriesUpdatePermissions]::Check((Get-HarnessLongPath $control),(Get-HarnessLongPath $sealed));if($result[0] -eq 0){$controlEntry=Register-HarnessFile $control 'restricted-write' 'invocation'};if($result[1] -eq 0){$sealedEntry=Register-HarnessFile $sealed 'restricted-write' 'invocation'};Save 'update-folder-write-probe.json' @{administratorGroupDisabled=$true;privilegesRemoved=$true;controlWin32=$result[0];updatesWin32=$result[1]};if($result[0] -ne 0 -or $result[1] -ne 5){throw 'Update-folder permission control failed'}}catch{$probeFailure=$_}finally{Invoke-HarnessFinish $probeFailure @({if($controlEntry){Remove-HarnessEntry $controlEntry}},{if($sealedEntry){Remove-HarnessEntry $sealedEntry}})}
  }
 }
 
 $state='pass'
-}finally{$state=Complete-HarnessInvocation $state -Cleanup;Save 'invocation.json' @{status=$state;nonce=$nonce}}
+}catch{$failure=$_}finally{Invoke-HarnessFinish $failure @({$script:state=Complete-HarnessInvocation $state -Cleanup},{param($f) Save 'invocation.json' @{status=$(if($f){'fail'}else{$state});nonce=$nonce}})}

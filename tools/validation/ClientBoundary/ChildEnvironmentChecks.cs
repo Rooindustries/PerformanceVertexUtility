@@ -1,9 +1,11 @@
 using System.Text;
+using System.Text.Json;
+using RooIndustries.OptimizationSuite.Models;
 using RooIndustries.OptimizationSuite.Services;
 
 static class ChildEnvironmentChecks
 {
-    public static readonly string[] Scenarios = ["app-host", "app-script", "app-live-script", "app-live-script-failure"];
+    public static readonly string[] Scenarios = ["app-host", "app-script", "app-live-script", "app-live-script-failure", "app-script-constrained", "app-host-constrained"];
 
     static void Check(bool condition, string message)
     {
@@ -11,11 +13,14 @@ static class ChildEnvironmentChecks
         Console.WriteLine("PASS " + message);
     }
 
-    public static async Task Run(string scenario, string mode)
+    static string work = "";
+
+    public static async Task Run(string scenario, string mode, string folder)
     {
+        work = Path.GetFullPath(folder);
         switch (scenario)
         {
-            case "app-host": await AppHost(mode); break;
+            case "app-host": await AppHost(mode, null); break;
             case "app-script": await Script(mode, "Invoke-ProcessCpuSets.ps1", "The app's script runner", async (backend, service) =>
             {
                 var result = await service.ReadCpuSetsAsync(Environment.ProcessId);
@@ -42,6 +47,8 @@ static class ChildEnvironmentChecks
                 }
                 finally { AppLog.Observer = null; }
             }); break;
+            case "app-script-constrained": await Constrained(mode); break;
+            case "app-host-constrained": await AppHost(mode, "FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can't run. Nothing was changed."); break;
             default: throw new ArgumentException("Unknown child-environment scenario " + scenario);
         }
     }
@@ -63,7 +70,7 @@ static class ChildEnvironmentChecks
         finally { File.Delete(Marker); File.Delete(values); }
     }
 
-    static string Temporary(string label) => Path.Combine(Path.GetTempPath(), "roo-industries-child-env-" + label + "-" + Guid.NewGuid().ToString("N"));
+    static string Temporary(string label) => Path.Combine(work, "roo-industries-child-env-" + label + "-" + Guid.NewGuid().ToString("N"));
 
     static List<string> Verify(ChildEnv env, ChildObservation seen, string image, IEnumerable<KeyValuePair<string, string?>>? product = null, params string[] tolerated)
     {
@@ -108,7 +115,46 @@ static class ChildEnvironmentChecks
         Check(!Directory.Exists(top), "The scenario leaves no files behind");
     }
 
-    static async Task AppHost(string mode)
+    static async Task Constrained(string mode)
+    {
+        var root = Temporary("constrained");
+        var scripts = Path.Combine(root, "backend", "scripts");
+        var ran = Path.Combine(root, "ran.txt");
+        Directory.CreateDirectory(Path.Combine(root, "backend", "samples"));
+        Directory.CreateDirectory(scripts);
+        try
+        {
+            File.WriteAllText(Path.Combine(scripts, "Invoke-ProcessCpuSets.ps1"), "param([string]$Action,[int]$TargetProcessId)\nSet-Content -LiteralPath " + RooIndustriesPowerShellText.Literal(ran) + " -Value ran\n'{\"status\":\"success\",\"errors\":[]}'\n");
+            var overrides = new Dictionary<string, string> { ["ROO_INDUSTRIES_BACKEND_ROOT"] = root, ["ROO_INDUSTRIES_TEST_LANGUAGE_MODE"] = "ConstrainedLanguage" };
+            await ChildEnv.RunAsync(Check, mode, overrides, async env =>
+            {
+                var failed = new List<string>();
+                void Each(bool condition, string message)
+                {
+                    Console.WriteLine((condition ? "PASS " : "FAIL ") + message);
+                    if (!condition) failed.Add(message);
+                }
+                string? shown = null;
+                var operations = Path.Combine(root, "operations");
+                var service = new OptimizerService(new BackendLocator(), operations);
+                try { await service.ReadCpuSetsAsync(Environment.ProcessId); }
+                catch (InvalidOperationException error) { shown = error.Message; }
+                Each(shown == AppLog.FullLanguageRequired && !File.Exists(ran), "With its PowerShell locked down, OptimizerService.RunScriptAsync shows the readable refusal and the script never runs: " + shown);
+                var pointer = Path.Combine(operations, "cpu-active.txt");
+                Directory.CreateDirectory(operations);
+                File.WriteAllText(pointer, "earlier journal");
+                shown = null;
+                try { await service.ApplyCpuSetsAsync(new CpuSetReview(new CpuSetPlan(), Path.Combine(root, "preview.json"), "", Path.Combine(operations, "cpu-next", "journal.json"))); }
+                catch (Exception error) { shown = error.Message; }
+                Each(shown == AppLog.FullLanguageRequired && File.ReadAllText(pointer) == "earlier journal" && !Directory.Exists(Path.Combine(operations, "cpu-next")), "With its PowerShell locked down, OptimizerService.ApplyCpuSetsAsync refuses before it saves a recovery pointer: " + shown);
+                if (failed.Count > 0) throw new InvalidOperationException(string.Join("; ", failed));
+            });
+        }
+        finally { Directory.Delete(root, true); }
+        Check(!Directory.Exists(root), "The scenario leaves no files behind");
+    }
+
+    static async Task AppHost(string mode, string? refusal)
     {
         var root = Temporary("app-host");
         var hostDirectory = Path.Combine(root, "backend", "bin", "optimizer");
@@ -119,6 +165,7 @@ static class ChildEnvironmentChecks
             foreach (var file in Directory.GetFiles(AppContext.BaseDirectory, "*.dll").Where(file => Path.GetFileName(file) != "ClientBoundary.dll")) File.Copy(file, Path.Combine(hostDirectory, Path.GetFileName(file)));
             File.Copy(Path.Combine(AppContext.BaseDirectory, "ClientBoundary.dll"), Path.Combine(hostDirectory, "Optimizer.Host.dll"));
             File.Copy(Path.Combine(AppContext.BaseDirectory, "ClientBoundary.runtimeconfig.json"), Path.Combine(hostDirectory, "Optimizer.Host.runtimeconfig.json"));
+            if (refusal is not null) File.WriteAllText(Path.Combine(hostDirectory, "refusal.txt"), refusal);
             var muxer = ChildEnv.DotNetMuxer();
             var overrides = new Dictionary<string, string> { ["ROO_INDUSTRIES_BACKEND_ROOT"] = root, ["ROO_INDUSTRIES_DOTNET_EXE"] = muxer };
             await ChildEnv.RunAsync(Check, mode, overrides, async env =>
@@ -126,6 +173,14 @@ static class ChildEnvironmentChecks
                 var started = DateTime.UtcNow.AddSeconds(-1);
                 var backend = new BackendLocator();
                 Check(backend.RepoRoot == root, "The app locates the fixture backend root");
+                if (refusal is not null)
+                {
+                    string? shown = null;
+                    try { await new OptimizerService(backend, Path.Combine(root, "operations")).ReadRulesAsync(); }
+                    catch (InvalidOperationException error) { shown = error.Message; }
+                    Check(shown == AppLog.FullLanguageRequired, "When the Host refuses in Constrained Language, OptimizerService.RunHostAsync shows the readable refusal: " + shown);
+                    return;
+                }
                 var rules = await new OptimizerService(backend, Path.Combine(root, "operations")).ReadRulesAsync();
                 Check(rules.Length == 0, "The app accepted the Host fixture's JSON answer through OptimizerService.RunHostAsync");
                 var seen = ChildEnv.ReadDump(Path.Combine(hostDirectory, "host-env.txt"), started, "the Host fixture's own report");
@@ -153,6 +208,13 @@ static class HostFixture
         };
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) report.Add(entry.Key + "=" + entry.Value);
         File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, "host-env.txt"), report, new UTF8Encoding(false));
+        var refusal = Path.Combine(AppContext.BaseDirectory, "refusal.txt");
+        if (File.Exists(refusal))
+        {
+            Console.Out.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = "RuntimeException", message = File.ReadAllText(refusal) } }));
+            Environment.ExitCode = 1;
+            return;
+        }
         Console.Out.WriteLine("{\"schemaVersion\":1,\"status\":\"completed\",\"data\":[]}");
     }
 }

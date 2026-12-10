@@ -109,6 +109,7 @@ public sealed partial class OptimizerService
         using (await HoldProfilesAsync().ConfigureAwait(false))
         {
             var entry = ReadLaunchProfile(root);
+            await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
             OperationFiles.Write(Path.Combine(root, "profile.json"), entry.Profile with { Enabled = false });
             var problems = new List<string>();
             foreach (var session in (await ReadGameSessionsAsync().ConfigureAwait(false)).Where(session => session.ProfileId == entry.Profile.ProfileId && !GameSessionDisplay.Restored(session.Worker)))
@@ -249,7 +250,7 @@ public sealed partial class OptimizerService
             if (!entry.Profile.Enabled || !Due(entry.State, launcher)) return false;
             var attempts = entry.State?.Launcher == launcher ? entry.State.Attempts + 1 : 1;
             try { SaveProfileState(root, await ArmProfileAsync(entry, launcher).ConfigureAwait(false)); }
-            catch (Exception error) { SaveProfileState(root, new(launcher, attempts < ProfileAttempts ? "retrying" : "failed", null, error.Message, attempts, DateTime.UtcNow)); }
+            catch (Exception error) { SaveProfileState(root, new(launcher, attempts < ProfileAttempts && error.Message != AppLog.FullLanguageRequired ? "retrying" : "failed", null, error.Message, attempts, DateTime.UtcNow)); }
             return true;
         }
     }

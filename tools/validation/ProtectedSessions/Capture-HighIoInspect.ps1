@@ -186,7 +186,8 @@ function Explorer([int]$GamePid,[string]$Label){
  return $result
 }
 $evidence=[ordered]@{inspectSeconds=$InspectSeconds;pauses=@()}
-$test=$null;$taskManager=$null;$explorer=$null;$explorerWindow=[IntPtr]::Zero;$status='fail'
+$test=$null;$taskManager=$null;$explorer=$null;$explorerWindow=[IntPtr]::Zero;$status='fail';$failure=$null
+function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
 $settingsPath='Software\Sysinternals\Process Explorer';$parentPath='Software\Sysinternals'
 $parentExisted=$null -ne [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($parentPath)
 $settingsExisted=$null -ne [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($settingsPath)
@@ -199,12 +200,12 @@ try{
  $signature=Get-AuthenticodeSignature -LiteralPath $ProcessExplorer
  if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation'){throw 'Process Explorer needs a valid Microsoft signature.'}
  $evidence.processExplorer=[ordered]@{version=(Get-Item -LiteralPath $ProcessExplorer).VersionInfo.FileVersion;signer=$signature.SignerCertificate.Subject;elevated=$false}
- $copy=Join-Path $directory 'procexp64.exe';Copy-HarnessFile $ProcessExplorer $copy 'process-explorer'|Out-Null
+ $copy=Join-Path $directory 'procexp64.exe';Copy-HarnessFile $ProcessExplorer $copy 'process-explorer'|Out-Null;Grant-HarnessExplorerRead $copy
  $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
  if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
  $log=Join-Path $directory 'high-io.log';$runner=Join-Path $directory 'run-high-io.ps1'
  $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
- New-HarnessText $runner ("`$ErrorActionPreference='Continue'`n& '"+$shell+"' -NoProfile -ExecutionPolicy Bypass -File '"+(Join-Path $Source 'backend\scripts\Test-ProtectedGameSessions.ps1')+"' -DotNetPath '"+$dotnet[0]+"' -HighIo -InspectSeconds "+$InspectSeconds+" 2>&1|ForEach-Object {[IO.File]::AppendAllText('"+$log+"',[string]`$_+[Environment]::NewLine)}`n[IO.File]::AppendAllText('"+$log+"','RUNNER EXIT '+`$LASTEXITCODE+[Environment]::NewLine)") 'high-io-runner'|Out-Null
+ New-HarnessText $runner ("`$ErrorActionPreference='Continue'`n& '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($shell)+"' -NoProfile -ExecutionPolicy Bypass -File '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $Source 'backend\scripts\Test-ProtectedGameSessions.ps1'))+"' -DotNetPath '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($dotnet[0])+"' -HighIo -InspectSeconds "+$InspectSeconds+" 2>&1|ForEach-Object {[IO.File]::AppendAllText('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($log)+"',[string]`$_+[Environment]::NewLine)}`n[IO.File]::AppendAllText('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($log)+"','RUNNER EXIT '+`$LASTEXITCODE+[Environment]::NewLine)") 'high-io-runner'|Out-Null
  $test=Start-OwnedProcess (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$runner+'"') 'Hidden' 'high-io-test'
  $taskManager=Start-OwnedProcess (Join-Path ([Environment]::SystemDirectory) 'Taskmgr.exe') '' 'Normal' 'task-manager'
  WaitFor {@(Windows ([int]$taskManager.Identity.pid)|Where-Object {$_.Current.ClassName -eq 'TaskManagerWindow'})[0]} 30 'Task Manager'|Out-Null
@@ -234,22 +235,23 @@ try{
  $evidence.testPassed=[bool](@($lines|Where-Object {$_ -match '^High I/O session assertions: \d+'}).Count)
  $failed=@($evidence.pauses|Where-Object {$_.taskManagerError -or $_.processExplorerError -or -not $_.taskManager.matches})
  if($evidence.pauses.Count -eq 3 -and -not$failed.Count -and $evidence.testPassed){$status='pass'}
-}catch{
- $evidence.error=$_.Exception.Message
-}finally{
- foreach($owned in @($explorer,$taskManager)){try{if($owned -and -not$owned.process.HasExited){Stop-HarnessProcess $owned}}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- if($test -and -not$test.process.HasExited){$test.process.WaitForExit(600000)|Out-Null}
- if(-not$settingsExisted -and [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($settingsPath)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($settingsPath);$evidence.removedSettings=$settingsPath}
- $parent=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($parentPath)
- if(-not$parentExisted -and $parent -and -not$parent.SubKeyCount -and -not$parent.ValueCount){$parent.Dispose();[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($parentPath);$evidence.removedSettings=$parentPath}elseif($parent){$parent.Dispose()}
- $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($taskManagerPath,$true)
- if($key){
-  foreach($name in $key.GetValueNames()){if(-not$taskManagerBefore.ContainsKey($name)){$key.DeleteValue($name);$evidence.taskManagerRestored+=@($name)}}
-  foreach($name in $taskManagerBefore.Keys){$old=$taskManagerBefore[$name];$now=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames');if(($now -join ',') -cne ($old.data -join ',') -or $key.GetValueKind($name) -ne $old.kind){$key.SetValue($name,$old.data,$old.kind);$evidence.taskManagerRestored+=@($name)}}
-  $key.Dispose()
- }
- $evidence.status=$status
- Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
- Write-Output ('ROO_INDUSTRIES_INSPECT_CAPTURE '+$status+' '+$directory)
-}
+}catch{$failure=$_;$evidence.error=$_.Exception.Message}
+try{
+ Invoke-HarnessFinish $failure @(
+  {foreach($owned in @($explorer,$taskManager)){try{if($owned -and -not$owned.process.HasExited){Stop-HarnessProcess $owned}}catch{$evidence.cleanupError+=@($_.Exception.Message)}}},
+  {Clean {if($test -and -not$test.process.HasExited){$test.process.WaitForExit(600000)|Out-Null}}},
+  {Clean {if(-not$settingsExisted -and [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($settingsPath)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($settingsPath);$evidence.removedSettings=$settingsPath}}},
+  {Clean {
+   $parent=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($parentPath)
+   if(-not$parentExisted -and $parent -and -not$parent.SubKeyCount -and -not$parent.ValueCount){$parent.Dispose();[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($parentPath);$evidence.removedSettings=$parentPath}elseif($parent){$parent.Dispose()}
+  }},
+  {Clean {
+   $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($taskManagerPath,$true)
+   if($key){try{
+    foreach($name in $key.GetValueNames()){if(-not$taskManagerBefore.ContainsKey($name)){try{$key.DeleteValue($name);$evidence.taskManagerRestored+=@($name)}catch{$evidence.cleanupError+=@($_.Exception.Message)}}}
+    foreach($name in $taskManagerBefore.Keys){try{$old=$taskManagerBefore[$name];$now=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames');if($null -eq $now -or ($now -join ',') -cne ($old.data -join ',') -or $key.GetValueKind($name) -ne $old.kind){$key.SetValue($name,$old.data,$old.kind);$evidence.taskManagerRestored+=@($name)}}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
+   }finally{$key.Dispose()}}
+  }},
+  {param($f) if($f -or $evidence.cleanupError){$script:status='fail'};$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_INSPECT_CAPTURE '+$status+' '+$directory)}
 if($status -ne 'pass'){exit 1}

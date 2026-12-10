@@ -30,7 +30,7 @@ public static class RooIndustriesSavedSettingsUi {
 '@
 [RooIndustriesSavedSettingsUi]::SetProcessDPIAware()|Out-Null
 $A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope];$CT=[Windows.Automation.ControlType]
-$evidence=[ordered]@{label=$Label;steps=@();chooseWays=@();unexpected=@()};$status='fail';$imageLock=$null
+$evidence=[ordered]@{label=$Label;steps=@();chooseWays=@();unexpected=@()};$status='fail';$imageLock=$null;$failure=$null
 $link=$null;$app=$null;$limited=$null;$window=$null;$recorder=$null;$owned=[Collections.Generic.List[object]]::new();$roots=[Collections.Generic.List[string]]::new();$copies=[Collections.Generic.List[object]]::new()
 # The app's data folder: an older folder name stays in use where it already exists.
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
@@ -286,8 +286,10 @@ try{
  # elevated, and then this part is recorded as not possible here instead of checked.
  $limitedTask='RooIndustriesSavedSettingsLimited_'+[Guid]::NewGuid().ToString('N')
  Register-ScheduledTask -TaskName $limitedTask -Action (New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'runas.exe') -Argument ('/trustlevel:0x20000 "'+$exe[0].FullName+'"')) -Principal (New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -LogonType Interactive -RunLevel Limited)|Out-Null
+ $limitedFailure=$null
  try{Start-ScheduledTask -TaskName $limitedTask;$limited=WaitFor {@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $exe[0].FullName})[0]} 60 'the copy without administrator rights'}
- finally{Unregister-ScheduledTask -TaskName $limitedTask -Confirm:$false}
+ catch{$limitedFailure=$_}
+ Invoke-HarnessFinish $limitedFailure @({Unregister-ScheduledTask -TaskName $limitedTask -Confirm:$false})
  $limitedWindow=WaitFor {AppWindow $limited.Id} 120 'the window of the copy without administrator rights'
  $restricted=-not [RooIndustriesSavedSettingsUi]::Elevated($limited.Id)
  if(-not $restricted){$evidence.steps+=@([ordered]@{step='not-admin';atUtc=[DateTime]::UtcNow.ToString('o');checked=$false;why='this PC runs every copy elevated (UAC is off)'});$limited.Kill();[void]$limited.WaitForExit(15000);$limited=$null}
@@ -376,42 +378,47 @@ try{
  if($evidence.unexpected.Count){throw ('Unexpected: '+($evidence.unexpected -join '; '))}
  $status='pass'
 }catch{
- $evidence.error=$_.Exception.Message
+ $failure=$_;$evidence.error=$_.Exception.Message
  if($window){try{Step 'failure' @{}|Out-Null}catch{}}
-}finally{
- if($imageLock){try{$imageLock.ReleaseMutex()}catch{};$imageLock.Dispose()}
- if($link -and [IO.Directory]::Exists($link)){try{[IO.Directory]::Delete($link)}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- try{Stop-Recorder $recorder}catch{$evidence.recorderError=$_.Exception.Message}
- foreach($folder in $roots){if([IO.Directory]::Exists($folder)){[IO.File]::WriteAllText((Join-Path $folder 'stop-launcher'),'')}}
- Start-Sleep -Seconds 3
- if($limited -and -not $limited.HasExited){try{$limited.Kill()}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- if($app -and -not $app.process.HasExited){try{$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app}}catch{try{Stop-HarnessProcess $app}catch{$evidence.cleanupError+=@($_.Exception.Message)}}}
- foreach($task in @(Get-ScheduledTask -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -and $_.Description -ieq ('Performance Vertex Utility saved launch settings | '+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+' | '+$operations)})){$evidence.leftTasks+=@($task.TaskName);try{Unregister-ScheduledTask -TaskName $task.TaskName -Confirm:$false}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- foreach($process in $owned){try{if(-not$process.process.WaitForExit(15000)){Stop-HarnessProcess $process}}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- $created=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)|Where-Object {$before -notcontains $_ -and [IO.Path]::GetFileName($_) -match '^(game-session|launch-profile)-'}})
- $evidence.createdOperations=@($created|ForEach-Object {[IO.Path]::GetFileName($_)})
- foreach($folder in $created){
-  $session=Join-Path $folder 'session'
-  if([IO.Directory]::Exists($session)){
-   $state=Join-Path $session 'session.json'
-   if([IO.File]::Exists($state)){
-    try{$recovered=& (Join-Path $Source 'backend\scripts\Invoke-ProtectedGameSession.ps1') -Action Recover -SessionRoot $session -DotNetPath $dotnet -ConfirmApply|ConvertFrom-Json}catch{$evidence.cleanupError+=@('recover '+$session+': '+$_.Exception.Message);continue}
-    # Keep the operation and its task when recovery didn't finish, so its saved state stays recoverable.
-    if($recovered.data.worker.restored -ne $true){$evidence.cleanupError+=@('recover '+$session+': not restored');continue}
-   }
-   $task=TaskName $session
-   if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){$evidence.leftTasks+=@($task);try{Unregister-ScheduledTask -TaskName $task -Confirm:$false}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
-  }
- }
- foreach($copy in $copies){try{Remove-HarnessEntry $copy}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
- if(Test-Path -LiteralPath $ifeo){$evidence.cleanupError+=@('The fixture game still has launch priorities after cleanup.')}
- $settled=-not$evidence.cleanupError
- if($evidence.leftTasks){$status='fail'}
- foreach($folder in $created){if($settled){try{[IO.Directory]::Delete($folder,$true)}catch{$settled=$false;$evidence.cleanupError+=@($_.Exception.Message)}}}
- $evidence.removedOperations=$settled
- if(-not$settled){$status='fail'}
- $evidence.status=$status
- Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
- Write-Output ('ROO_INDUSTRIES_SAVED_SETTINGS_UI '+$status+' '+$directory)
 }
+function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
+try{
+ Invoke-HarnessFinish $failure @(
+  {Clean {if($imageLock){try{$imageLock.ReleaseMutex()}catch{};$imageLock.Dispose()}}},
+  {Clean {if($link -and [IO.Directory]::Exists($link)){[IO.Directory]::Delete($link)}}},
+  {try{Stop-Recorder $recorder}catch{$evidence.recorderError=$_.Exception.Message}},
+  {foreach($folder in $roots){try{if([IO.Directory]::Exists($folder)){[IO.File]::WriteAllText((Join-Path $folder 'stop-launcher'),'')}}catch{$evidence.cleanupError+=@($_.Exception.Message)}};Start-Sleep -Seconds 3},
+  {Clean {if($limited -and -not $limited.HasExited){$limited.Kill()}}},
+  {Clean {if($app -and -not $app.process.HasExited){try{$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app}}catch{Stop-HarnessProcess $app}}}},
+  {Clean {foreach($task in @(Get-ScheduledTask -ErrorAction SilentlyContinue|Where-Object {$_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' -and $_.Description -ieq ('Performance Vertex Utility saved launch settings | '+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value+' | '+$operations)})){$evidence.leftTasks+=@($task.TaskName);try{Unregister-ScheduledTask -TaskName $task.TaskName -Confirm:$false}catch{$evidence.cleanupError+=@($_.Exception.Message)}}}},
+  {foreach($process in $owned){try{if(-not$process.process.WaitForExit(15000)){Stop-HarnessProcess $process}}catch{$evidence.cleanupError+=@($_.Exception.Message)}}},
+  {Clean {
+   $script:created=@()
+   $script:created=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)|Where-Object {$before -notcontains $_ -and [IO.Path]::GetFileName($_) -match '^(game-session|launch-profile)-'}})
+   $evidence.createdOperations=@($created|ForEach-Object {[IO.Path]::GetFileName($_)})
+   foreach($folder in $created){
+    $session=Join-Path $folder 'session'
+    try{
+     if([IO.Directory]::Exists($session)){
+      $state=Join-Path $session 'session.json'
+      if([IO.File]::Exists($state)){
+       try{$recovered=& (Join-Path $Source 'backend\scripts\Invoke-ProtectedGameSession.ps1') -Action Recover -SessionRoot $session -DotNetPath $dotnet -ConfirmApply|ConvertFrom-Json}catch{$evidence.cleanupError+=@('recover '+$session+': '+$_.Exception.Message);continue}
+       # Keep the operation and its task when recovery didn't finish, so its saved state stays recoverable.
+       if($recovered.data.worker.restored -ne $true){$evidence.cleanupError+=@('recover '+$session+': not restored');continue}
+      }
+      $task=TaskName $session
+      if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){$evidence.leftTasks+=@($task);try{Unregister-ScheduledTask -TaskName $task -Confirm:$false}catch{$evidence.cleanupError+=@($_.Exception.Message)}}
+     }
+    }catch{$evidence.cleanupError+=@('recover '+$session+': '+$_.Exception.Message)}
+   }
+  }},
+  {foreach($copy in $copies){try{Remove-HarnessEntry $copy}catch{$evidence.cleanupError+=@($_.Exception.Message)}}},
+  {Clean {if(Test-Path -LiteralPath $ifeo){$evidence.cleanupError+=@('The fixture game still has launch priorities after cleanup.')}}},
+  {
+   $settled=-not$evidence.cleanupError
+   foreach($folder in $created){if($settled){try{[IO.Directory]::Delete($folder,$true)}catch{$settled=$false;$evidence.cleanupError+=@($_.Exception.Message)}}}
+   $evidence.removedOperations=$settled
+  },
+  {param($f) if($f -or $evidence.leftTasks -or -not$evidence.removedOperations){$script:status='fail'};$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence|Out-Null})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_SAVED_SETTINGS_UI '+$status+' '+$directory)}
 if($status -ne 'pass'){exit 1}

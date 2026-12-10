@@ -101,7 +101,7 @@
                     <ProgressRing IsActive="{x:Bind ViewModel.ShowReading, Mode=OneWay}" Width="20" Height="20" />
                     <TextBlock Text="Reading this PC" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                 </StackPanel>
-                <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind ViewModel.ErrorMessage, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
+                <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind ViewModel.ErrorMessage, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="DashboardError" />
                 <StackPanel Spacing="20" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <views:AdaptivePanel MinColumnWidth="240" MaxColumns="3">
                     <Border Style="{StaticResource PanelBorderStyle}">

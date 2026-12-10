@@ -8,8 +8,9 @@ param(
     [switch]$AllowReadOnlyNvpiProbe,
     [switch]$PreserveProbeArtifacts
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'NvidiaNip.Common.ps1')
 . (Join-Path $PSScriptRoot 'BackendExecutor.Common.ps1')
 

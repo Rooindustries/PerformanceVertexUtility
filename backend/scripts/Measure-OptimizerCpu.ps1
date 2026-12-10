@@ -4,7 +4,8 @@ param(
     [ValidateRange(3,60)][int]$Seconds=9,
     [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent

@@ -2,13 +2,14 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
 $root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-exclusion-policy-'+[Guid]::NewGuid().ToString('N'))
+$scripts=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-exclusion-scripts-'+[Guid]::NewGuid().ToString('N'))
 try {
     New-RooIndustriesFixtureFolder $root
-    $scripts=Join-Path $root 'scripts'
     [IO.Directory]::CreateDirectory($scripts)|Out-Null
     foreach($name in 'UninstallCleanup.Common.ps1','BrandCompatibility.Common.ps1','OperationState.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts}
     $calls=Join-Path $root 'calls.log'
-    [IO.File]::WriteAllText((Join-Path $scripts 'Invoke-CleanupExclusions.ps1'),"param([string]`$Action,[string[]]`$FileTarget)`n[IO.File]::AppendAllText('$calls',(`$FileTarget -join ';')+[Environment]::NewLine)`n")
+    [IO.File]::WriteAllText((Join-Path $scripts 'Invoke-CleanupExclusions.ps1'),"param([string]`$Action,[string[]]`$FileTarget)`n[IO.File]::AppendAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($calls))',(`$FileTarget -join ';')+[Environment]::NewLine)`n")
+    Assert-RooIndustriesValidationScript (Join-Path $scripts 'UninstallCleanup.Common.ps1')
     . (Join-Path $scripts 'UninstallCleanup.Common.ps1')
 
     $localData=Join-Path $root 'local'
@@ -47,6 +48,7 @@ try {
     $linked=Join-Path $root 'linked-data'
     [IO.Directory]::CreateDirectory($outside)|Out-Null
     New-Item -ItemType Junction -Path $linked -Target $outside|Out-Null
+    Assert ((Assert-RooIndustriesBulkFixtureRoot $outside) -eq $outside) 'The same fixture data folder reached without a link is accepted'
     $refused=$false
     try {$null=Assert-RooIndustriesBulkFixtureRoot $linked} catch {$refused=$_.Exception.Message -like '*without reparse paths*'}
     [IO.Directory]::Delete($linked)
@@ -70,6 +72,6 @@ try {
     $product='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
     Assert ($markers -ceq $product) 'A script started with the old test registry setting still reads the app''s protection markers'
 } finally {
-    if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
+    try{if(Test-Path -LiteralPath $scripts){Remove-Item -LiteralPath $scripts -Recurse -Force}}finally{if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}}
 }
-Assert (-not(Test-Path -LiteralPath $root)) 'Exclusion policy validation removes its fixture'
+Assert (-not(Test-Path -LiteralPath $root) -and -not(Test-Path -LiteralPath $scripts)) 'Exclusion policy validation removes its fixture'

@@ -10,7 +10,7 @@ function Copy-Sources([string]$Target) {
     foreach ($entry in @(
         @('backend\native\Optimizer.Core', @('*.cs')), @('backend\native\Optimizer.Host', @('*.cs')), @('backend\native\Optimizer.SessionHost', @('*.cs')),
         @('docs\internal\frontend', @('*.cs', '*.xaml')), @('backend\capabilities', @('*.json')), @('backend\profiles', @('*.json')),
-        @('backend\catalogs', @('*.json')), @('backend\samples', @('*.json')), @('backend\uninstall', @('*.json')), @('modules', @('*.json')), @('tools\release', @('*.iss', '*.txt')), @('backend\scripts', @('*.ps1', '*.cmd')))) {
+        @('backend\catalogs', @('*.json')), @('backend\samples', @('*.json')), @('backend\uninstall', @('*.json')), @('modules', @('*.json')), @('tools\release', @('*.iss', '*.txt')), @('tools\validation', @('language-guard-exempt.txt')), @('backend\scripts', @('*.ps1', '*.cmd')))) {
         $source = Join-Path $repoRoot $entry[0]
         foreach ($file in (Get-ChildItem -LiteralPath $source -Include $entry[1] -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' })) {
             $destination = Join-Path $Target $file.FullName.Substring($repoRoot.Length).TrimStart('\', '/')
@@ -68,11 +68,14 @@ try {
     $kept = [IO.File]::ReadAllBytes($gone)
     Remove-Item -LiteralPath $gone
     try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'missing Invoke-ProcessPolicyWorker.ps1') 'The build refuses a stage that lost a listed script' } finally { [IO.File]::WriteAllBytes($gone, $kept) }
+    $entry = Join-Path $stage 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
+    [IO.File]::WriteAllText($entry, [IO.File]::ReadAllText($entry).Replace(". (Join-Path `$PSScriptRoot 'FullLanguage.Common.ps1')", ''))
+    try { Assert (Refuses { Assert-ReleaseScripts $repoRoot $stage } 'Invoke-ProcessPolicyWorker.ps1:\d+: LanguageGuard') 'The build refuses a staged entry script that does not load the guard first' } finally { [IO.File]::WriteAllBytes($entry, $kept) }
     $copy = Join-Path $work 'repo'
     Copy-Sources $copy
     $list = Join-Path $copy 'tools\release\shipped-scripts.txt'
     $all = [IO.File]::ReadAllText($list)
-    foreach ($called in @(@('Invoke-ProcessPolicyWorker.ps1', 'application code'), @('OperationState.Common.ps1', 'a shipped script'), @('Start-RooIndustriesHelper.cmd', 'a shipped script'), @('Get-AppClassification.ps1', 'application code'))) {
+    foreach ($called in @(@('Invoke-ProcessPolicyWorker.ps1', 'application code'), @('OperationState.Common.ps1', 'a shipped script'), @('Start-RooIndustriesHelper.cmd', 'a shipped script'), @('Get-AppClassification.ps1', 'application code'), @('FullLanguage.Common.ps1', 'every guarded shipped script'))) {
         $name = $called[0]
         [IO.File]::WriteAllText($list, (($all -split "`r?`n" | Where-Object { $_ -and $_ -ne $name }) -join "`n") + "`n")
         $short = New-Stage $copy ('short-' + $name)

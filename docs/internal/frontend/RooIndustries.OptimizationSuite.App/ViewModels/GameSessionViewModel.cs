@@ -90,6 +90,7 @@ public partial class GameSessionViewModel : ObservableObject
     private string? _sessionRoot;
     private string? _pendingAffinity;
     private int _version;
+    private int _outcomes;
     private bool _observing;
     private bool _matching;
     private bool _customPreset;
@@ -198,7 +199,7 @@ public partial class GameSessionViewModel : ObservableObject
         OnPropertyChanged(nameof(PresetPlaceholder)); OnPropertyChanged(nameof(PresetHint));
     }
 
-    partial void OnBusyChanged(bool value) => NotifyState();
+    partial void OnBusyChanged(bool value) { _outcomes++; NotifyState(); }
     partial void OnGamePathChanged(string value) => Invalidate();
     partial void OnKeepArmedChanged(bool value) => Invalidate();
     public void NoteChanged()
@@ -245,9 +246,11 @@ public partial class GameSessionViewModel : ObservableObject
         LoadPresets();
         await RefreshAsync();
         await RefreshProfilesAsync();
-        if (SelectedSession is null && Sessions.Count > 0)
+        if (SelectedSession is null && Sessions.Count > 0 && Untouched)
             SelectedSession = Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) ?? Sessions[0];
     }
+
+    private bool Untouched => !Busy && _review is null && (_sessionRoot is not null || SelectedLauncher is null && string.IsNullOrWhiteSpace(GamePath));
 
     private void LoadPresets()
     {
@@ -280,8 +283,10 @@ public partial class GameSessionViewModel : ObservableObject
         return controls;
     }
 
+    public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
+
     [RelayCommand]
-    private Task RefreshAsync() => TryRefreshAsync();
+    private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
 
     public async Task<bool> TryRefreshAsync()
     {
@@ -346,24 +351,28 @@ public partial class GameSessionViewModel : ObservableObject
     private async Task ReadLauncherAsync(GameLauncherChoice? choice, int version)
     {
         if (choice is null) { NotifyState(); return; }
+        var outcome = _outcomes;
         try
         {
             var snapshot = await App.Operations.ReadProcessControlsAsync(choice.Id);
             if (version != _version || _sessionRoot is not null) return;
             if (!string.IsNullOrWhiteSpace(GamePath) && string.Equals(Path.GetFileName(snapshot.Identity.ExecutablePath), Path.GetFileName(GamePath.Trim()), StringComparison.OrdinalIgnoreCase))
             {
-                Status = "That's the game, not its launcher."; Detail = ProtectedSessions.LauncherIsGame; return;
+                if (outcome == _outcomes) { Status = "That's the game, not its launcher."; Detail = ProtectedSessions.LauncherIsGame; }
+                return;
             }
             LoadCores(snapshot, snapshot.Controls["affinity"].Require().Deserialize<AffinityState>(OperationFiles.Json)!);
-            _launcher = snapshot; Status = "Choose priorities and CPU cores, then review your changes."; Detail = "";
+            _launcher = snapshot;
+            if (outcome == _outcomes) { Status = "Choose priorities and CPU cores, then review your changes."; Detail = ""; }
         }
-        catch (Exception error) { if (version == _version) { Status = "Couldn't read this launcher."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : error.Message; } }
+        catch (Exception error) { if (version == _version && outcome == _outcomes) { Status = "Couldn't read this launcher."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : error.Message; } }
         finally { if (version == _version) NotifyState(); }
     }
 
     private async Task ReadSessionLauncherAsync(GameSessionEntry entry, int version)
     {
         if (entry.Worker.HostRunning != true || entry.Worker.State is not { } state) return;
+        var outcome = _outcomes;
         try
         {
             var snapshot = await App.Operations.ReadProcessControlsAsync(state.Preview.Launcher.ProcessId);
@@ -374,7 +383,7 @@ public partial class GameSessionViewModel : ObservableObject
             SetCores(Mask(state.DesiredAffinity.Mask));
             MatchPreset();
         }
-        catch (Exception error) { if (version == _version) Detail = error.Message; }
+        catch (Exception error) { if (version == _version && outcome == _outcomes) Detail = error.Message; }
         finally { if (version == _version) NotifyState(); }
     }
 
@@ -474,6 +483,7 @@ public partial class GameSessionViewModel : ObservableObject
         await RefreshAsync();
         await RefreshProfilesAsync();
         if (saved is not null) Detail = saved;
+        _outcomes++;
     }
 
     public async Task RefreshProfilesAsync()
@@ -507,14 +517,14 @@ public partial class GameSessionViewModel : ObservableObject
         await RefreshAsync();
         await RefreshProfilesAsync();
         Status = status; Detail = detail;
+        _outcomes++;
     }
 
     public async Task SessionsChangedAsync()
     {
         await RefreshProfilesAsync();
-        if (Busy || _review is not null || _sessionRoot is null && (SelectedLauncher is not null || !string.IsNullOrWhiteSpace(GamePath))) return;
-        if (!await TryRefreshAsync()) return;
-        if (SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
+        if (!Untouched || !await RefreshThrough(TryRefreshAsync)) return;
+        if (!Untouched || SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
         if (Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) is { } armed) SelectedSession = armed;
     }
 
@@ -550,15 +560,15 @@ public partial class GameSessionViewModel : ObservableObject
     public async Task ObserveAsync()
     {
         if (Busy || _observing || _sessionRoot is null) return;
-        _observing = true; var root = _sessionRoot; var version = _version;
+        _observing = true; var root = _sessionRoot; var version = _version; var outcome = _outcomes;
         try
         {
             var result = await App.Operations.ReadGameSessionAsync(root);
-            if (!Busy && version == _version && root == _sessionRoot) ShowStatus(result);
+            if (outcome == _outcomes && version == _version && root == _sessionRoot) ShowStatus(result);
         }
         catch (Exception error)
         {
-            if (!Busy && version == _version) { _current = new(_current?.State, null, error.Message); Status = "Session status unavailable."; Detail = error.Message; Fields.Clear(); NotifyState(); }
+            if (outcome == _outcomes && version == _version) { _current = new(_current?.State, null, error.Message); Status = "Session status unavailable."; Detail = error.Message; Fields.Clear(); NotifyState(); }
         }
         finally { _observing = false; }
     }

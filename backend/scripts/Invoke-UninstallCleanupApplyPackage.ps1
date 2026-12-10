@@ -23,8 +23,9 @@ param(
     [string]$FixtureRoot = '',
     [switch]$AllowFixtureClaims
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'UninstallCleanup.Common.ps1')
 . (Join-Path $PSScriptRoot 'UninstallOutcome.Common.ps1')
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')

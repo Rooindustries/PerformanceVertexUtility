@@ -37,8 +37,9 @@ $dotnet=$dotnet[0]
 $parent='Software\RooIndustriesTweakTests';$fixture=$parent+'\'+[Guid]::NewGuid().ToString('N');$recovery=$fixture+'\Recovery'
 $parentExisted=Test-Path -LiteralPath ('HKCU:\'+$parent)
 $states=Join-Path $directory 'feature-states.json'
-$app=$null;$status='fail'
+$app=$null;$status='fail';$failure=$null
 $evidence.bootMarkerRestored=$false
+function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
 $bootMarkerBefore=Get-TweakBootMarkerSnapshot
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
@@ -90,22 +91,14 @@ try{
  $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
  $status='pass'
-}finally{
- try{
- if($app){Stop-HarnessProcess $app}
- if(Test-Path -LiteralPath ('HKCU:\'+$fixture)){Remove-Item -LiteralPath ('HKCU:\'+$fixture) -Recurse -Force}
- if(-not$parentExisted -and (Test-Path -LiteralPath ('HKCU:\'+$parent))){$left=Get-Item -LiteralPath ('HKCU:\'+$parent);if($left.SubKeyCount -eq 0 -and $left.ValueCount -eq 0){Remove-Item -LiteralPath ('HKCU:\'+$parent) -Force}}
- $evidence.fixtureRemoved=-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))
- }catch{$status='fail';throw}finally{
- try{
- Restore-TweakBootMarkerSnapshot $bootMarkerBefore
- $evidence.bootMarkerRestored=$true
- }finally{
- if(-not$evidence.bootMarkerRestored){$status='fail'}
- $evidence.status=$status
- Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
- Write-Output ('ROO_INDUSTRIES_RESTART_CAPTURE '+$status+' '+$directory)
- }
- }
-}
-if($status -ne 'pass' -or -not$evidence.fixtureRemoved -or -not$evidence.bootMarkerRestored){exit 1}
+}catch{$failure=$_;$evidence.error=$_.Exception.Message}
+try{
+ Invoke-HarnessFinish $failure @(
+  {Clean {if($app){Stop-HarnessProcess $app}}},
+  {Clean {if(Test-Path -LiteralPath ('HKCU:\'+$fixture)){Remove-Item -LiteralPath ('HKCU:\'+$fixture) -Recurse -Force}}},
+  {Clean {if(-not$parentExisted -and (Test-Path -LiteralPath ('HKCU:\'+$parent))){$left=Get-Item -LiteralPath ('HKCU:\'+$parent);if($left.SubKeyCount -eq 0 -and $left.ValueCount -eq 0){Remove-Item -LiteralPath ('HKCU:\'+$parent) -Force}}}},
+  {Clean {$evidence.fixtureRemoved=-not(Test-Path -LiteralPath ('HKCU:\'+$fixture))}},
+  {Clean {Restore-TweakBootMarkerSnapshot $bootMarkerBefore;$evidence.bootMarkerRestored=$true}},
+  {param($f) $script:status=$(if($f -or -not$evidence.fixtureRemoved -or -not$evidence.bootMarkerRestored){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_RESTART_CAPTURE '+$status+' '+$directory)}
+if($status -ne 'pass'){exit 1}

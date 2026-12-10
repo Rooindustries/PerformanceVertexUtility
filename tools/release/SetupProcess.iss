@@ -356,31 +356,126 @@ begin
   Result := RunProcess(FileName, Parameters, TempFolder, InstallFolder, Values, TimeoutMilliseconds, True, ExitCode);
 end;
 
+function CloseEnumProcesses(Ids: String; Size: DWORD; var Needed: DWORD): BOOL; external 'K32EnumProcesses@kernel32.dll stdcall';
+function CloseImageName(Process: THandle; Flags: DWORD; Buffer: String; var Size: DWORD): BOOL; external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function CloseCompareOrdinal(First: String; FirstLength: Integer; Second: String; SecondLength: Integer; IgnoreCase: BOOL): Integer; external 'CompareStringOrdinal@kernel32.dll stdcall';
+function CloseOpenFile(Path: String; Access, Share, Security, Disposition, Flags, Template: DWORD): Longint; external 'CreateFileW@kernel32.dll stdcall';
+function CloseFileInfo(File: Longint; Kind: Integer; Buffer: Longint; Size: DWORD): BOOL; external 'GetFileInformationByHandleEx@kernel32.dll stdcall';
+function CloseFinalPath(File: Longint; Buffer: String; Size, Flags: DWORD): DWORD; external 'GetFinalPathNameByHandleW@kernel32.dll stdcall';
+function CloseNextWindow(Parent, After: HWND; ClassName, WindowName: Longint): HWND; external 'FindWindowExW@user32.dll stdcall';
+function CloseWindowProcess(Window: HWND; var ProcessId: DWORD): DWORD; external 'GetWindowThreadProcessId@user32.dll stdcall';
+function CloseWindowVisible(Window: HWND): Boolean; external 'IsWindowVisible@user32.dll stdcall';
+function CloseWindowOwner(Window: HWND; Command: DWORD): HWND; external 'GetWindow@user32.dll stdcall';
+
+function SameOrdinal(const First, Second: String): Boolean;
+begin
+  Result := CloseCompareOrdinal(First, Length(First), Second, Length(Second), True) = 2;
+end;
+
+function FileIdentity(const Path: String; var Identity: String): Boolean;
+var
+  File, Address, Offset: Longint;
+  Info, Name: String;
+  Size: DWORD;
+begin
+  Result := False;
+  File := CloseOpenFile(Path, 0, 7, 0, 3, 0, 0);
+  if File = -1 then exit;
+  try
+    SetLength(Info, 16);
+    Address := CastStringToInteger(Info);
+    Offset := (8 - (Address and 7)) and 7;
+    if not CloseFileInfo(File, 18, Address + Offset, 24) then exit;
+    Info := Copy(Info, Offset div 2 + 5, 8);
+    if Info = StringOfChar(#0, 8) then exit;
+    SetLength(Name, 32768);
+    Size := CloseFinalPath(File, Name, 32768, 1);
+    if (Size = 0) or (Size >= 32768) then exit;
+    Name := Copy(Name, 1, Size);
+    Size := Pos('\', Copy(Name, 5, Length(Name)));
+    if Size > 0 then Name := Copy(Name, 1, Size + 3);
+    Identity := Name + #0 + Info;
+    Result := True;
+  finally
+    CloseHandle(File);
+  end;
+end;
+
+function HasMainWindow(const ProcessId: DWORD): Boolean;
+var
+  Window: HWND;
+  Owner: DWORD;
+begin
+  Result := False;
+  Window := CloseNextWindow(0, 0, 0, 0);
+  while Window <> 0 do
+  begin
+    Owner := 0;
+    CloseWindowProcess(Window, Owner);
+    if (Owner = ProcessId) and CloseWindowVisible(Window) and (CloseWindowOwner(Window, 4) = 0) then
+    begin
+      Result := True;
+      exit;
+    end;
+    Window := CloseNextWindow(0, Window, 0, 0);
+  end;
+end;
+
+function StopWindowlessCopy(const ProcessId: DWORD; const AppPath: String; var AppIdentity: String): Boolean;
+var
+  Process: THandle;
+  Image, Identity: String;
+  Size, Started: DWORD;
+begin
+  Result := False;
+  Process := OpenProcess($101001, False, ProcessId);
+  if Process = 0 then exit;
+  try
+    if WaitForSingleObject(Process, 0) = 0 then exit;
+    Size := 32768;
+    SetLength(Image, Size);
+    if not CloseImageName(Process, 0, Image, Size) then exit;
+    Image := Copy(Image, 1, Size);
+    if not SameOrdinal(ChangeFileExt(ExtractFileName(Image), ''), ChangeFileExt(ExtractFileName(AppPath), '')) then exit;
+    if not SameOrdinal(Image, AppPath) then
+    begin
+      if (AppIdentity = '') and not FileIdentity(AppPath, AppIdentity) then exit;
+      if not FileIdentity(Image, Identity) or (Identity <> AppIdentity) then exit;
+    end;
+    if HasMainWindow(ProcessId) then exit;
+    if not TerminateProcess(Process, 1) then
+    begin
+      Result := WaitForSingleObject(Process, 0) = 0;
+      exit;
+    end;
+    Started := GetTickCount;
+    repeat
+      Size := WaitForSingleObject(Process, 200);
+      PumpMessages;
+    until (Size <> WAIT_TIMEOUT) or (GetTickCount - Started > 15000);
+    Result := Size = 0;
+  finally
+    CloseHandle(Process);
+  end;
+end;
+
 function CloseWindowlessCopy(const AppPath: String): Boolean;
 var
-  Code: DWORD;
+  Ids, AppIdentity: String;
+  Needed: DWORD;
+  Index: Integer;
 begin
   Result := False;
   if not FileExists(AppPath) then exit;
-  Code := 0;
-  try
-    ExtractTemporaryFile('RooIndustriesProcessStop.cs');
-    RunBoundedWith(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=''Stop'';' +
-      '$a=$env:ROO_INDUSTRIES_SETUP_APP;$t=''RooIndustries.Optimization.ProcessOutput.ProcessStop'';$n=0;' +
-      'foreach($p in @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($a)) -ErrorAction SilentlyContinue)){' +
-      'if(-not ($t -as [type])){Add-Type -Path $env:ROO_INDUSTRIES_SETUP_STOP};$s=$t -as [type];' +
-      'try{$c=$p.StartTime.ToUniversalTime().ToFileTimeUtc()}catch{continue};$w=$p.MainWindowHandle;$h=$null;$e=0;' +
-      'if($s::Open($p.Id,$c,1,$a,[ref]$h,[ref]$e) -ne ''Running''){continue};' +
-      'if($w -eq 0 -and $s::Terminate($p.Id,$h,15000,[ref]$e) -in ''Stopped'',''Gone''){$n++};' +
-      '$h.Dispose()};exit (4096+[int]($n -gt 0))"',
-      ExpandConstant('{tmp}'), ExtractFileDir(ExtractFileDir(AppPath)),
-      EnvironmentEntry('ROO_INDUSTRIES_SETUP_APP', AppPath) + EnvironmentEntry('ROO_INDUSTRIES_SETUP_STOP', ExpandConstant('{tmp}\RooIndustriesProcessStop.cs')),
-      60000, Code);
-  except
-    Log('The app running for saved launch settings could not be checked: ' + GetExceptionMessage);
+  SetLength(Ids, 32768);
+  if not CloseEnumProcesses(Ids, 65536, Needed) then
+  begin
+    Log('The app running for saved launch settings could not be checked: error ' + IntToStr(DLLGetLastError));
+    exit;
   end;
-  Result := Code = 4097;
+  for Index := 0 to Needed div 4 - 1 do
+    if StopWindowlessCopy(Ord(Ids[Index * 2 + 1]) + Ord(Ids[Index * 2 + 2]) * 65536, AppPath, AppIdentity) then
+      Result := True;
 end;
 
 function SetEnvironmentVariable(Name: String; Value: String): Boolean; external 'SetEnvironmentVariableW@kernel32.dll stdcall';

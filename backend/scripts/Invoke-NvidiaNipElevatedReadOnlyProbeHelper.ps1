@@ -4,8 +4,9 @@ param(
     [int]$TimeoutSeconds = 10,
     [string]$OutputPath = ''
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 
 # This helper is intentionally a normal script: the caller decides whether to
 # launch it from an elevated host. It keeps the read-only NVPI probe path exact.

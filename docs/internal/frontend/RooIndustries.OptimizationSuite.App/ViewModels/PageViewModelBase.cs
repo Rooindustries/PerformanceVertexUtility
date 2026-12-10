@@ -145,7 +145,7 @@ public abstract partial class PageViewModelBase : ObservableObject
         {
             threw = true;
             AppLog.Write(GetType().Name, ex.ToString());
-            ErrorMessage = ex.Message;
+            ErrorMessage = AppLog.Refusal(ex.Message) ?? ex.Message;
         }
         finally
         {

@@ -32,8 +32,9 @@ static class PrivateRegistry
         using var version = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")!;
         var build = version.GetValue("CurrentBuildNumber") as string ?? throw new InvalidDataException("Missing Windows build.");
         var edition = version.GetValue("EditionID") as string ?? throw new InvalidDataException("Missing Windows edition.");
-        Require(RegLoadAppKeyW(Path.Combine(work, "machine-" + Guid.NewGuid().ToString("N") + ".hive"), out _machine, 0xF003F, 1, 0));
-        Require(RegLoadAppKeyW(Path.Combine(work, "users-" + Guid.NewGuid().ToString("N") + ".hive"), out _users, 0xF003F, 1, 0));
+        RooIndustriesTaskSchedulerTypeInfo.Load("RooIndustriesFixtureWarmUp_" + Guid.NewGuid().ToString("N"), sid);
+        Require(RegLoadAppKeyW(Path.Combine(work, "machine.hive"), out _machine, 0xF003F, 0, 0));
+        Require(RegLoadAppKeyW(Path.Combine(work, "users.hive"), out _users, 0xF003F, 0, 0));
         using (var machine = RegistryKey.FromHandle(new SafeRegistryHandle(_machine, false), RegistryView.Registry64))
         {
             using var values = machine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");

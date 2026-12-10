@@ -6,7 +6,8 @@ param(
     [ValidateRange(3,60)][int]$Seconds=9,
     [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE
 )
-$ErrorActionPreference='Stop'
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 if(Test-Path -LiteralPath $OutputPath){throw 'Choose a new result path for this experiment.'}
 if((Get-Service ProcessGovernor).Status -ne 'Stopped'){throw 'The installed governor must be stopped under an approved recovery guard before comparison.'}
 if(-not(Test-Path -LiteralPath $RecoveryHeartbeatPath -PathType Leaf)){throw 'The active service-recovery heartbeat is missing.'}

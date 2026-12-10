@@ -39,5 +39,5 @@ $name='RooIndustries-OptimizationSuite-'+$version+'-setup'
 $arguments=@('/Q',('/DAppVersion='+$version),('/DAppNumericVersion='+$numericVersion),('/DGovernorSetupHash='+$hash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$Stage),('/DOutputDir='+$OutRoot),('/DOutputName='+$name),$script)|ForEach-Object {'"'+$_+'"'}
 Invoke-HarnessProcess $iscc ($arguments -join ' ') 'copy-failure-build'|Out-Null
 $exe=Join-Path $OutRoot ($name+'.exe')
-Write-HarnessResult $OutRoot 'fixture.json' @{path=$exe;size=(Get-HarnessItem $exe).Length;sha256=(Get-HarnessFileSha256 $exe);failureMode='After three copied files, silent only, executable destination is a directory';sourceScriptHash=(Get-HarnessFileSha256 $script)}|Out-Null
 Complete-HarnessInvocation 'pass' -Cleanup|Out-Null
+Write-HarnessResult $OutRoot 'fixture.json' @{path=$exe;size=(Get-HarnessItem $exe).Length;sha256=(Get-HarnessFileSha256 $exe);failureMode='After three copied files, silent only, executable destination is a directory';sourceScriptHash=(Get-HarnessFileSha256 $script)}|Out-Null

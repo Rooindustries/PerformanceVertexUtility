@@ -225,6 +225,7 @@ class Measurement:
         w = self.windows
         checks, errors = [], []
         restored = True
+        dead = False
         result = {'status': 'fail', 'checks': checks, 'cleanupErrors': errors, 'completedInstallerDownloads': 0}
         try:
             self.frame = w.upload_frame(self.args.host, self.args.expected_machine, 'roo-industries-m', True, r'C:\RooBuild')
@@ -267,11 +268,14 @@ class Measurement:
             checks.extend(gate(summary, logs))
             result['status'] = 'pass' if all(c['passed'] for c in checks) else 'fail'
         except BaseException as error:
+            dead = isinstance(error, (self.windows.HostUnreachable, self.windows.RemoteTimeout))
             result['failure'] = describe_error(error)
             if isinstance(error, subprocess.CalledProcessError):
                 (self.out / 'failure.log').write_text((error.stdout or '') + (error.stderr or ''))
         finally:
-            if self.frame:
+            if self.frame and dead:
+                result['retainedFrame'] = self.frame['runRoot']
+            elif self.frame:
                 if self.modified_install and self.before:
                     try:
                         self.restore()
@@ -282,13 +286,15 @@ class Measurement:
                     self.collect()
                 except BaseException as error:
                     errors.append('Evidence: ' + describe_error(error))
-                if restored:
+                if restored and not any(e.startswith('Evidence:') for e in errors):
                     try:
                         self.clear()
                     except BaseException as error:
                         errors.append('Frame cleanup: ' + describe_error(error))
                 else:
                     result['retainedFrame'] = self.frame['runRoot']
+                    if restored:
+                        errors.append('Frame cleanup: ' + describe_error(self.windows.kept_frame(self.frame['runRoot'])))
                 if self.before:
                     try:
                         after = self.final_snapshot()

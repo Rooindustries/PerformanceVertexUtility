@@ -28,7 +28,7 @@ $setupStarted = $false
 $utf8 = [Text.UTF8Encoding]::new($false)
 
 function Note([string]$Row, [string]$Step, $Detail) {
-    $steps.Add([ordered]@{ row = $Row; step = $Step; timeUtc = [DateTime]::UtcNow.ToString('o'); detail = $Detail })
+    $script:steps.Add([ordered]@{ row = $Row; step = $Step; timeUtc = [DateTime]::UtcNow.ToString('o'); detail = $Detail })
     [Console]::Out.WriteLine($Row + ' ' + $Step + ' :: ' + (ConvertTo-Json $Detail -Compress -Depth 6))
 }
 
@@ -102,7 +102,7 @@ function Build {
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     $script = Join-Path $copy 'tools\scripts\Build-Release.ps1'
     $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -Command "& ''' + $script + ''' -UpdateFeedUrl ''''"'
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -Command "& ''' + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($script) + ''' -UpdateFeedUrl ''''"'
     $log = Invoke-HarnessProcess $powershell $arguments 'release-build'
     [IO.File]::WriteAllText((Join-Path $out 'release-build.log'), $log, $utf8)
     $release = Join-Path $copy 'artifacts\release'
@@ -244,23 +244,32 @@ function WalkWizard($Row, $Build, $Owned, [string]$License, $Pages) {
 function CloseSetup($Row, $Owned) {
     $cancel = $Row['cancel']
     $Row.Remove('cancel')
-    $cancelled = $false
-    if ($cancel -and -not $Owned.process.HasExited) {
-        Invoke $cancel ([int]$cancel.Current.ProcessId)
-        $cancelled = $true
-        $dialogs = [Windows.Automation.PropertyCondition]::new($A::ClassNameProperty, '#32770')
-        $yesCondition = [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Yes')
-        $yes = Poll {
-            $owned = $A::RootElement.FindAll($TS::Children, $dialogs) | Where-Object {
-                Test-OwnedDescendant ([int]$_.Current.ProcessId) -Ancestor $Owned
+    $state = @{ cancelled = $false; exited = $false }
+    Invoke-HarnessFinish $null @(
+        {
+            if ($cancel -and -not $Owned.process.HasExited) {
+                Invoke $cancel ([int]$cancel.Current.ProcessId)
+                $state.cancelled = $true
             }
-            @($owned | ForEach-Object { $_.FindFirst($TS::Descendants, $yesCondition) } | Where-Object { $_ })[0]
-        } 15
-        if ($yes) { Invoke $yes ([int]$yes.Current.ProcessId) }
-    }
-    $exited = $Owned.process.WaitForExit(30000)
-    if (-not $exited) { Stop-HarnessProcess $Owned }
-    if ($cancelled -and $exited) { return }
+        },
+        {
+            if (-not $state.cancelled) { return }
+            $dialogs = [Windows.Automation.PropertyCondition]::new($A::ClassNameProperty, '#32770')
+            $yesCondition = [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Yes')
+            $yes = Poll {
+                $owned = $A::RootElement.FindAll($TS::Children, $dialogs) | Where-Object {
+                    Test-OwnedDescendant ([int]$_.Current.ProcessId) -Ancestor $Owned
+                }
+                @($owned | ForEach-Object { $_.FindFirst($TS::Descendants, $yesCondition) } | Where-Object { $_ })[0]
+            } 15
+            if ($yes) { Invoke $yes ([int]$yes.Current.ProcessId) }
+        },
+        {
+            $state.exited = $Owned.process.WaitForExit(30000)
+            if (-not $state.exited) { Stop-HarnessProcess $Owned }
+        }
+    )
+    if ($state.cancelled -and $state.exited) { return }
     $Row.result = 'invalid'
     $Row.reason = (@($Row['reason'], 'Setup did not close on Cancel.') | Where-Object { $_ }) -join ' '
 }
@@ -275,37 +284,57 @@ function RowS1($Build) {
     $owned = Start-OwnedProcess -FilePath $Build.installer -WindowStyle Normal -Purpose 'hand-run-setup'
     $script:setupStarted = $true
     $pages = [Collections.Generic.List[object]]::new()
+    $walkError = $null
     try {
         WalkWizard $row $Build $owned $license $pages
+    } catch {
+        $walkError = $_
     } finally {
         $row.pages = @($pages)
-        CloseSetup $row $owned
-        $row.installedAfter = Installed
-        $closed = [ordered]@{
-            exited = $owned.process.HasExited
-            installedBefore = $row.installedBefore
-            installedAfter = $row.installedAfter
-        }
-        Note 'S1' 'setup closed' $closed
-        if (($row.installedAfter | ConvertTo-Json) -cne ($row.installedBefore | ConvertTo-Json)) {
-            $row.result = 'invalid'
-            $row.reason = 'Setup changed the install state.'
-        }
+        Invoke-HarnessFinish $walkError @(
+            { CloseSetup $row $owned },
+            {
+                $row.installedAfter = Installed
+                $closed = [ordered]@{
+                    exited = $owned.process.HasExited
+                    installedBefore = $row.installedBefore
+                    installedAfter = $row.installedAfter
+                }
+                Note 'S1' 'setup closed' $closed
+                if (($row.installedAfter | ConvertTo-Json) -cne ($row.installedBefore | ConvertTo-Json)) {
+                    $row.result = 'invalid'
+                    $row.reason = 'Setup changed the install state.'
+                }
+            }
+        )
     }
 }
 
+$failure = $null
 try {
     $build = Build
     RowS1 $build
 } catch {
     $results.S1.result = if ($setupStarted) { 'invalid' } else { 'not run' }
-    $results.S1.reason = $_.Exception.Message
+    $results.S1.reason = (@($results.S1['reason'], $_.Exception.Message) | Where-Object { $_ }) -join ' '
     Note 'S1' 'error' $_.ScriptStackTrace
+    $failure = $_
 } finally {
-    $json = ConvertTo-Json @{ label = $Label; rows = $results; steps = $steps } -Depth 10
-    [IO.File]::WriteAllText((Join-Path $out 'results.json'), $json, $utf8)
+    if (-not $failure -and $results.S1.result -ne 'passed') {
+        $failure = [Management.Automation.ErrorRecord]::new([Exception]::new('Row S1 ' + $results.S1.result), 'RowS1', 'NotSpecified', $null)
+    }
     $reason = if ($results.S1.reason) { ' :: ' + $results.S1.reason } else { '' }
     Write-Output ('ROW S1 ' + $results.S1.result + $reason)
-    Complete-HarnessInvocation $(if ($results.S1.result -ne 'passed') { 'fail' } else { 'pass' }) -Cleanup | Out-Null
+    Invoke-HarnessFinish $failure @(
+        { param($f) Complete-HarnessInvocation $(if ($f) { 'fail' } else { 'pass' }) -Cleanup | Out-Null },
+        {
+            param($f)
+            if ($f -and $results.S1.result -eq 'passed') {
+                $results.S1.result = 'invalid'
+                $results.S1.reason = $f.Exception.Message
+            }
+            $json = ConvertTo-Json @{ label = $Label; rows = $results; steps = $script:steps } -Depth 10
+            [IO.File]::WriteAllText((Join-Path $out 'results.json'), $json, $utf8)
+        }
+    )
 }
-if ($results.S1.result -ne 'passed') { throw ('Row S1 ' + $results.S1.result) }

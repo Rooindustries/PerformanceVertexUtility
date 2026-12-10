@@ -19,7 +19,8 @@ public sealed record ControlAddress([property: JsonRequired] string Kind, [prope
     [JsonIgnore] public bool PerDevice => Kind is "network-adapter" or "device-power";
 }
 public sealed record ControlAssignment([property: JsonRequired] ControlAddress Address, [property: JsonRequired] JsonElement Value, bool Patch = false);
-public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null)
+public sealed record TweakControlRead([property: JsonRequired] ControlAddress Address, [property: JsonRequired] string Identity, [property: JsonRequired] string Binding, [property: JsonRequired] JsonElement Value, string? DisplayName = null, JsonElement[]? AllowedValues = null, Dictionary<string, string[]>? Parents = null, bool RestartPending = false, bool LostLease = false, string? EvidenceHash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NeedsRepair = null)
 {
     public JsonElement Expand(JsonElement value, bool allowPending = false)
     {
@@ -37,6 +38,7 @@ public sealed record TweakControlRead([property: JsonRequired] ControlAddress Ad
         (AllowedValues is null || AllowedValues.Any(allowed => ControlValues.Equal(allowed, value)));
     [JsonIgnore] public string Id => OperationFiles.Hash(System.Text.Encoding.UTF8.GetBytes(Identity.ToUpperInvariant()));
     public bool Same(TweakControlRead other) => Id == other.Id && Binding == other.Binding && ControlValues.Equal(Value, other.Value) && EvidenceHash == other.EvidenceHash;
+    public bool Unchanged(TweakControlRead other) => Same(other) && LostLease == other.LostLease;
     public void Validate()
     {
         Address.Validate();
@@ -184,7 +186,7 @@ public static class ControlPlanning
             if (observed.RestartPending) throw new InvalidDataException("Restart Windows before changing or restoring pending Windows features.");
             expected.Add(observed);
             left.AddRange(composed.LeftAsChanged ?? []);
-            if (!ControlValues.Equal(observed.Value, composed.Desired) || observed.Address.Kind is "timer" or "timer-startup" or "download-blocker" && observed.LostLease && claims is null) changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
+            if (asks && observed.NeedsRepair is not null || !ControlValues.Equal(observed.Value, composed.Desired) || observed.LostLease && (observed.Address.Kind is "timer-startup" or "download-blocker" || observed.Address.Kind == "timer" && claims is null)) changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
             if (claims is not null) next.Add(Hold(new(original is null ? observed : original.Original with { Address = observed.Address }, composed.Applied ?? composed.Desired, composed.Restore), claims,
                 device => !observed.Value.TryGetProperty(device, out _) || moved.Contains(device)));
             else if (original is not null && changes.All(change => change.Before.Id != observed.Id))
@@ -286,6 +288,7 @@ public static class ControlExecution
         ? change.After.EnumerateObject().Where(device => !change.Before.Value.TryGetProperty(device.Name, out var was) || !ControlValues.Equal(was, device.Value)).Select(device => device.Name).Order(StringComparer.Ordinal).ToArray()
         : null;
     public const string Unwritten = "RooIndustriesControlUnwritten";
+    public static T Refused<T>(T error) where T : Exception { error.Data[Unwritten] = true; return error; }
     public static ControlPlan Fullest(ControlPlan plan) => plan with { Changes = plan.Changes.Select(change => Devices(change) is { } devices ? change with { Fields = devices } : change).ToArray() };
     public static ControlPlan Intended(ControlPlan plan, int index, string[] devices) =>
         plan with { Changes = plan.Changes.Select((change, at) => at == index ? change with { Fields = devices } : change).ToArray() };
@@ -293,14 +296,14 @@ public static class ControlExecution
     {
         var pending = false;
         foreach (var expected in plan.Owned)
-            if (!store.Read(expected.Address).Same(expected)) throw new InvalidDataException("A Windows control changed after review: " + expected.Address.Target);
+            if (!store.Read(expected.Address).Unchanged(expected)) throw new InvalidDataException("A Windows control changed after review: " + expected.Address.Target);
         plan.CheckReleased(store.Read);
         for (var index = 0; index < plan.Changes.Length; index++)
         {
             var change = plan.Changes[index]; var devices = Devices(change);
-            if (devices is null) saveAttempt(index + 1);
             var current = store.Read(change.Before.Address);
-            if (!current.Same(change.Before)) throw new InvalidDataException("A Windows control changed before its write: " + current.Address.Target);
+            if (!current.Unchanged(change.Before)) throw new InvalidDataException("A Windows control changed before its write: " + current.Address.Target);
+            if (devices is null) saveAttempt(index + 1);
             var expected = current; var intent = new List<string>();
             foreach (var device in devices ?? [])
             {
@@ -315,7 +318,9 @@ public static class ControlExecution
                 }
                 expected = expected with { Value = ControlValues.From(expected.Value.EnumerateObject().ToDictionary(item => item.Name, item => item.Name == device ? change.After.GetProperty(device) : item.Value, StringComparer.Ordinal)) };
             }
-            if (devices is null) store.Write(current, change.After);
+            if (devices is null)
+                try { store.Write(current, change.After); }
+                catch (Exception error) when (error.Data[Unwritten] is true) { saveAttempt(index); throw; }
             var after = store.Read(current.Address);
             pending |= after.RestartPending;
             if (after.Id != current.Id || after.Binding != current.Binding || !ControlValues.Equal(after.Value, change.After))

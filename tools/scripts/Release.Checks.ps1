@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot '..\validation\LanguageGuard.Common.ps1')
 if (-not ('RooIndustriesReleasePathNative' -as [type])) {
     Add-Type @'
 using System;
@@ -109,6 +110,11 @@ function Copy-ReleaseScripts([string]$RepoRoot, [string]$Stage) {
         if (-not (Test-Path -LiteralPath (Get-ReleaseToolPath $file) -PathType Leaf)) { throw "shipped-scripts.txt lists $name, which is not in backend\scripts." }
         Copy-Item -LiteralPath (Get-ReleaseToolPath $file) -Destination (Get-ReleaseToolPath (Join-Path $target $name))
     }
+    $common = Get-ReleaseToolPath (Join-Path $target 'BrandCompatibility.Common.ps1')
+    $text = [IO.File]::ReadAllText($common)
+    $stamped = $text.Replace('$script:RooIndustriesRelease = $false', '$script:RooIndustriesRelease = $true')
+    if ($stamped -ceq $text) { throw 'BrandCompatibility.Common.ps1 has no release-mode line to stamp.' }
+    [IO.File]::WriteAllText($common, $stamped, [Text.UTF8Encoding]::new($false))
 }
 
 function Copy-ReleaseData([string]$RepoRoot, [string]$Stage) {
@@ -169,6 +175,8 @@ function Assert-ReleaseScripts([string]$RepoRoot, [string]$Stage, [switch]$TestH
     foreach ($name in $listed) { if ($staged -notcontains $name) { throw "The release stage is missing $name, which shipped-scripts.txt lists." } }
     $calls = Get-ReleaseScriptCalls $RepoRoot $Stage
     foreach ($name in ($calls.Keys | Sort-Object)) { if ($staged -notcontains $name) { throw "The product calls $name (see $($calls[$name])), but the release stage does not contain it." } }
+    $unguarded = @(Get-LanguageGuardFailures -Root $Stage -ExemptRoot $RepoRoot)
+    if ($unguarded.Count) { throw ('A staged script does not refuse Constrained Language first: ' + ($unguarded -join '; ')) }
 }
 
 function Assert-ReleaseAssembliesWithoutTestHooks([string[]]$Assemblies, [switch]$AllowAppHooks) {

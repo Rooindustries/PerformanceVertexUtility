@@ -26,7 +26,6 @@ public static class LauncherCheckEnv {
  }
 }
 '@
-function Quote-Literal([string]$value) { "'" + $value.Replace("'", "''") + "'" }
 function Invoke-Ps51([string]$command) {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $previous = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -34,12 +33,12 @@ function Invoke-Ps51([string]$command) {
     finally { $ErrorActionPreference = $previous }
 }
 function Product-Launcher([string]$executable, [string[]]$argumentList, [string]$workingDirectory) {
-    $command = '. ' + (Quote-Literal (Join-Path $scripts 'BrandCompatibility.Common.ps1')) + '; $a = New-RooIndustriesElevatedTaskAction -Executable ' + (Quote-Literal $executable) + ' -ArgumentList @(' + (($argumentList | ForEach-Object { Quote-Literal $_ }) -join ',') + ') -WorkingDirectory ' + (Quote-Literal $workingDirectory) + '; @{ Command = $a.Execute; Arguments = $a.Arguments; WorkingDirectory = $a.WorkingDirectory } | ConvertTo-Json -Compress'
+    $command = '. ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $scripts 'BrandCompatibility.Common.ps1'))+"'") + '; $a = New-RooIndustriesElevatedTaskAction -Executable ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($executable)+"'") + ' -ArgumentList @(' + (($argumentList | ForEach-Object { "'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_)+"'" }) -join ',') + ') -WorkingDirectory ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($workingDirectory)+"'") + '; @{ Command = $a.Execute; Arguments = $a.Arguments; WorkingDirectory = $a.WorkingDirectory } | ConvertTo-Json -Compress'
     $text = Invoke-Ps51 $command
     try { $text | ConvertFrom-Json } catch { Log ('could not build the expected action: ' + $text); $null }
 }
 function Product-ClearedNames {
-    $command = '. ' + (Quote-Literal (Join-Path $scripts 'BrandCompatibility.Common.ps1')) + '; ConvertTo-Json -InputObject @($script:RooIndustriesClearedPrefixes) -Compress'
+    $command = '. ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $scripts 'BrandCompatibility.Common.ps1'))+"'") + '; ConvertTo-Json -InputObject @($script:RooIndustriesClearedPrefixes) -Compress'
     $decoded = Invoke-Ps51 $command | ConvertFrom-Json
     $prefixes = @($decoded)
     if (-not $prefixes.Count -or @($prefixes | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count) { throw 'The installed cleared-prefix list is null, empty or malformed.' }

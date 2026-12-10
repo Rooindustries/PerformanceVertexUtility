@@ -12,7 +12,7 @@ if (-not $DotNetPath) {
 }
 if (Test-Path -LiteralPath $OutRoot) { throw 'The timer startup evidence directory must be new.' }
 [void][IO.Directory]::CreateDirectory($OutRoot)
-$build = Join-Path (Join-Path $OutRoot ('O' + [char]0x2019 + 'Neil caf' + [char]0xe9)) 'host'
+$build = Join-Path (Join-Path $OutRoot ('Data 100% O' + [char]0x2019 + 'Neil caf' + [char]0xe9)) 'host'
 $succeeded = $false
 try {
     & $DotNetPath publish (Join-Path $root 'tools\validation\Tweaks\Tweaks.csproj') --configuration Release --runtime win-x64 --self-contained true -p:TimerStartupFixture=true -p:GovernorTestHooks=true -p:UseSharedCompilation=false --output $build 2>&1 | Tee-Object -FilePath (Join-Path $OutRoot 'publish.log')

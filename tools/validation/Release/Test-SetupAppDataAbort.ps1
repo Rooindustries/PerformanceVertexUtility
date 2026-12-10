@@ -97,6 +97,7 @@ try {
     }
     $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
     if(-not$iscc){throw 'Inno Setup 6 was not found'}
+    & (Join-Path $Source 'tools\validation\Shared\Initialize-SetupModuleCache.ps1') -IsccPath $iscc
     [IO.File]::WriteAllText((Join-Path $OutDir 'compiler.txt'),$iscc+"`n"+(Get-Item -LiteralPath $iscc).VersionInfo.FileVersion)
     $folders=Join-Path $work 'folders';New-Item -ItemType Directory -Path $folders|Out-Null
     'private setup AppData fixture'|Set-Content -LiteralPath (Join-Path $work 'fixture-owner.txt')

@@ -31,7 +31,7 @@ public sealed partial class OptimizerService
 
     public async Task<CpuSetReview> PreviewCpuSetsAsync(int processId, uint[] ids, bool resetDefault)
     {
-        var directory = await NewOperationDirectoryAsync("cpu");
+        var directory = await NewScriptOperationDirectoryAsync("cpu");
         var preview = Path.Combine(directory, "preview.json");
         var request = new { schemaVersion = 1, targetProcessId = processId, cpuSetIds = ids, resetDefault, outputPath = preview };
         var result = await RequestAsync<CpuSetPlan>("CpuSets", "Preview", request, directory);
@@ -40,6 +40,7 @@ public sealed partial class OptimizerService
 
     public async Task<OptimizerResult<CpuSetJournal>> ApplyCpuSetsAsync(CpuSetReview review)
     {
+        await LanguageCheck.RequireFullLanguageAsync();
         await RememberAsync("cpu", review.JournalPath);
         return await RequestAsync<CpuSetJournal>("CpuSets", "Apply", new
         {
@@ -74,7 +75,7 @@ public sealed partial class OptimizerService
 
     public async Task<BulkRemovalReview> PreviewRemovalAsync(string[] appIds, bool includeAllAppxUsers = false)
     {
-        var directory = await NewOperationDirectoryAsync("removal");
+        var directory = await NewScriptOperationDirectoryAsync("removal");
         var preview = Path.Combine(directory, "preview.json");
         var result = await RequestAsync<BulkRemovalPlan>("BulkUninstall", "Preview", new { schemaVersion = 1, appIds, includeAllAppxUsers, outputPath = preview }, directory);
         return new BulkRemovalReview(RequireData(result), preview, Hash(preview), Path.Combine(directory, "journal.json"));
@@ -84,6 +85,7 @@ public sealed partial class OptimizerService
     {
         if (PolicyRootSecurity.SavedBeforeProtection(review.JournalPath))
             throw new EarlierVersionException("This removal list was saved by an older version of the app, before its data folder was protected, so it cannot be resumed. Choose the apps again to start a new removal.");
+        await LanguageCheck.RequireFullLanguageAsync();
         await RememberAsync("removal", review.JournalPath);
         var operation = RequestAsync<BulkRemovalJournal>("BulkUninstall", "Apply", new
         {
@@ -140,7 +142,7 @@ public sealed partial class OptimizerService
     public async Task<RemovalCleanupReview> PreviewRemovedFilesAsync(string journal, string appId, string[] itemIds)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        var path = Path.Combine(await NewOperationDirectoryAsync("files"), "review.json");
+        var path = Path.Combine(await NewScriptOperationDirectoryAsync("files"), "review.json");
         var result = await RunAsync<RemovalCleanupPlan>("Invoke-RemovalLeftovers.ps1",
             [("-Action", "Preview"), ("-QueueJournalPath", journal), ("-AppId", appId), ("-ItemId", itemIds), ("-OutputPath", path)]);
         return new RemovalCleanupReview(RequireData(result), path, Hash(path), journal);
@@ -148,7 +150,9 @@ public sealed partial class OptimizerService
 
     public async Task<OptimizerResult<FileCleanupResult>> ApplyRemovedFilesAsync(RemovalCleanupReview review, bool reviewed)
     {
-        WritePointer(Path.Combine(await EnsureStorageAsync(), "files-active.json"), JsonSerializer.Serialize(review));
+        var storage = await EnsureStorageAsync();
+        await LanguageCheck.RequireFullLanguageAsync();
+        WritePointer(Path.Combine(storage, "files-active.json"), JsonSerializer.Serialize(review));
         var arguments = CleanupArguments("Apply", review);
         return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", reviewed ? [.. arguments, ("-ManualReviewApproved", true)] : arguments, waitForRemoval: true);
     }
@@ -193,6 +197,12 @@ public sealed partial class OptimizerService
         var path = Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), kind + "-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private async Task<string> NewScriptOperationDirectoryAsync(string kind)
+    {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        return await NewOperationDirectoryAsync(kind).ConfigureAwait(false);
     }
 
     public async Task<string> EnsureStorageAsync()
@@ -251,16 +261,8 @@ public sealed partial class OptimizerService
         if (confirmed) await EnsureStorageAsync().ConfigureAwait(false);
         using var change = confirmed ? DataGeneration.BeginChange() : null;
         var scriptPath = Path.Combine(_locator.ScriptsDirectory ?? throw new InvalidOperationException(AppLog.MissingFiles), script);
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            WorkingDirectory = _locator.RepoRoot!,
-        };
-        RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
-        var command = RooIndustries.Optimizer.RuntimeEnvironment.PowerShellPrelude + "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " +
-            RooIndustries.Optimizer.RuntimeEnvironment.PowerShellCall(RooIndustries.Optimizer.RuntimeEnvironment.PowerShellScript(start, scriptPath, arguments));
-        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) }) start.ArgumentList.Add(argument);
+        var start = RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(scriptPath, arguments);
+        start.WorkingDirectory = _locator.RepoRoot!;
         using var process = new Process { StartInfo = start };
         if (!process.Start())
         {

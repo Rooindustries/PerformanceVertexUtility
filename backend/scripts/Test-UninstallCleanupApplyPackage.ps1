@@ -585,7 +585,7 @@ function global:Start-Sleep {
     Assert ($holderRun.status -eq 'needs-reconciliation' -and $holderClaim -and -not $holderRun.summary.officialRunnerCompleted) "A remover whose untracked child still holds its output keeps its claim and needs checking ($($holderRun.status))"
     $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
     $case=New-HandoffCase 'host-killed-before-resume' 'hang'; $a=$case.args
-    $killBeforeResume="Add-Type -Path '$treeSource'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterJobReleaseForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
+    $killBeforeResume="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterJobReleaseForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
     [void](Invoke-ChildApply $a $killBeforeResume $case.root)
     $suspendedClaim=if (Test-Path -LiteralPath $claimPath) { (Read-RooIndustriesOperationJson $claimPath).data } else { $null }
     Import-RooIndustriesBulkProcessTypes
@@ -600,7 +600,7 @@ function global:Start-Sleep {
     Assert ($null -ne $suspendedClaim -and [int]$suspendedClaim.invocation.processId -gt 0 -and -not $suspendedClaim.launchConfirmed) 'A remover recorded but never resumed is claimed as not yet confirmed'
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $suspendedLeft.Count -eq 0 -and $clearedSuspended.status -eq 'cleanup-review-required' -and -not (Test-Path -LiteralPath $claimPath)) "A recorded remover that never ran is ended and its claim cleared by the next run ($($suspendedLeft.Count) left, $($clearedSuspended.status))"
     $case=New-HandoffCase 'resume-fails' 'hang'; $a=$case.args
-    $failResume="Add-Type -Path '$treeSource'`n[RooIndustries.Optimization.ProcessOutput.Launch]::SimulateResumeFailureForTests=[Func[bool]]{ `$true }"
+    $failResume="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::SimulateResumeFailureForTests=[Func[bool]]{ `$true }"
     $resumeOutput=Invoke-ChildApply $a $failResume $case.root
     Start-Sleep -Seconds 1
     $resumeLeft=@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) })
@@ -608,7 +608,7 @@ function global:Start-Sleep {
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $resumeLeft.Count -eq 0 -and -not (Test-Path -LiteralPath $claimPath) -and (($resumeOutput -join ' ') -like '*The remover could not be started*')) "A remover that fails to resume is ended before it runs and reported as not started ($($resumeLeft.Count) left)"
     $case=New-HandoffCase 'host-killed-after-create' 'hang'; $a=$case.args
     $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
-    $killAfterCreate="Add-Type -Path '$treeSource'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterCreateForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
+    $killAfterCreate="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterCreateForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
     [void](Invoke-ChildApply $a $killAfterCreate $case.root)
     $settle=[DateTime]::UtcNow.AddSeconds(10)
     while (@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) }).Count -gt 0 -and [DateTime]::UtcNow -lt $settle) { Start-Sleep -Milliseconds 100 }
@@ -665,7 +665,7 @@ function global:Start-Sleep {
 Import-Module Microsoft.PowerShell.Utility
 function global:Get-FileHash {
     [CmdletBinding()] param([string]$LiteralPath, [string]$Algorithm)
-    $value = Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+    $value = Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
     if ($LiteralPath -like '*Roo Industries Swapped Remover.exe') { [IO.File]::AppendAllText($LiteralPath, 'swapped after the gate') }
     return $value
 }
@@ -698,7 +698,7 @@ Add-Type -TypeDefinition 'namespace RooIndustries.Optimization.ProcessOutput { p
 Import-Module Microsoft.PowerShell.Utility
 function global:Get-FileHash {
     [CmdletBinding()] param([string]$LiteralPath, [string]$Algorithm)
-    $value = Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $LiteralPath -Algorithm $Algorithm
+    $value = Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
     if ($LiteralPath -like '*\linked-inside-lease\bin\remover.exe' -and -not $global:RooIndustriesLinked) {
         $global:RooIndustriesLinked = $true
         $bin = Split-Path $LiteralPath -Parent
@@ -713,7 +713,7 @@ function global:Get-FileHash {
     cmd.exe /c rmdir "$binDir" | Out-Null
     Assert ($linkedJunction -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path -LiteralPath $claimPath) -and (($linkedOutput -join ' ') -like '*reached through a link*')) 'A remover path that becomes a link after the review gate is refused inside the launch lease'
     $waitShell=[powershell]::Create()
-    [void]$waitShell.AddScript(". '" + (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1') + "'`n" + '$tree=[pscustomobject]@{Count=1}; $tree | Add-Member ScriptMethod Refresh { $this.Count++ }; $tree | Add-Member ScriptMethod Live { ,@() }; Wait-RooIndustriesRemoverTree ([pscustomobject]@{Id=0;HasExited=$true}) $tree 2 $null; $tree.Count')
+    [void]$waitShell.AddScript(". '" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')) + "'`n" + '$tree=[pscustomobject]@{Count=1}; $tree | Add-Member ScriptMethod Refresh { $this.Count++ }; $tree | Add-Member ScriptMethod Live { ,@() }; Wait-RooIndustriesRemoverTree ([pscustomobject]@{Id=0;HasExited=$true}) $tree 2 $null; $tree.Count')
     $waitWatch=[Diagnostics.Stopwatch]::StartNew()
     $waitHandle=$waitShell.BeginInvoke()
     $waitFinished=$waitHandle.AsyncWaitHandle.WaitOne(30000)
@@ -780,7 +780,7 @@ try {
     if ($refreshErrors) { $refreshNote+=", errors: $refreshErrors" }
     Assert $refreshLimited "One tree refresh that finds a new member on every pass stops at its 2 s limit ($refreshNote)"
     $simulateMember='[RooIndustries.Optimization.ProcessOutput.Tree]::SimulateNewMemberForTests=[Func[bool]]{ $true }'
-    $newMemberEachPass="Add-Type -Path '$treeSource'`n$simulateMember"
+    $newMemberEachPass="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n$simulateMember"
     $case=New-HandoffCase 'endless-helpers' 'spawner' @([DateTime]::UtcNow.AddSeconds(90).Ticks.ToString()); $a=$case.args; $a.TimeoutSeconds=3
     $watch=[Diagnostics.Stopwatch]::StartNew()
     $endless=Read-Result (Invoke-ChildApply $a $newMemberEachPass $case.root)

@@ -41,6 +41,60 @@ function Assert-RooIndustriesFixtureKey([string]$Key) {
     return $Key
 }
 
+function Assert-RooIndustriesPathSegment([string]$Value,[string]$Name) {
+    $problem=if($Value -notmatch '\S' -or $Value -eq ''){'is empty'}
+    elseif($Value -match '[\\/]'){'holds a folder separator'}
+    elseif($Value -match ':'){'holds a drive or stream colon'}
+    elseif($Value -match '[\x00-\x1F<>"|?*]'){'holds a character Windows does not allow in a name'}
+    elseif($Value -match '^ '){'starts with a space'}
+    elseif($Value -match '[. ]\z'){'ends in a dot or space'}
+    elseif($Value.ToUpperInvariant() -cmatch '^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9\u00B9\u00B2\u00B3]) *(\.|\z)'){'is a Windows device name'}
+    elseif($Value.Length -gt 255){'is longer than a Windows name can be'}
+    if($problem){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' '+$problem+', so it was not used as a folder name.')}
+    return $Value
+}
+
+function Join-RooIndustriesPathSegment([string]$Parent,[string]$Value,[string]$Name,[int]$Reserve=30) {
+    $path=Join-Path $Parent (Assert-RooIndustriesPathSegment $Value $Name)
+    if($path.Length+$Reserve -gt 259){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' makes a path longer than Windows allows, so it was not used as a folder name.')}
+    $entry=@(Get-ChildItem -LiteralPath $Parent -Filter $Value -Force -ErrorAction SilentlyContinue|Where-Object{[string]::CompareOrdinal($_.Name,$Value) -eq 0})
+    if((Test-Path -LiteralPath $path) -and -not $entry.Count){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' is another spelling of a folder with a different name, so it was not used as a folder name.')}
+    if(@($entry|Where-Object{[int]$_.Attributes -band 1024}).Count){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' names a link to another place, so it was not used as a folder name.')}
+    return $path
+}
+
+function Join-RooIndustriesSessionFile([string]$SessionDirectory,[string]$Name) {
+    return Join-RooIndustriesPathSegment $SessionDirectory $Name ('The session file '+$Name) 0
+}
+
+function Get-RooIndustriesSessionFilePaths([string]$SessionDirectory) {
+    return [pscustomobject]@{
+        Session = Join-RooIndustriesSessionFile $SessionDirectory 'session.json'
+        Backup = Join-RooIndustriesSessionFile $SessionDirectory 'backup.json'
+        Events = Join-RooIndustriesSessionFile $SessionDirectory 'events.jsonl'
+    }
+}
+
+function Resolve-RooIndustriesSessionBackupFile([string]$SessionPath,[string]$SavedPath) {
+    if ([string]::IsNullOrWhiteSpace($SavedPath)) { return '' }
+    $expected = Join-RooIndustriesSessionFile (Split-Path $SessionPath -Parent) 'backup.json'
+    if (-not [string]::Equals([IO.Path]::GetFullPath($SavedPath), [IO.Path]::GetFullPath($expected), [StringComparison]::OrdinalIgnoreCase)) { throw 'STATE_ID_MISMATCH: The backup this session names is outside its session folder, so nothing was restored.' }
+    return $expected
+}
+
+function Get-RooIndustriesSessionFiles([string]$StateRoot) {
+    if (-not (Test-Path -LiteralPath $StateRoot -PathType Container)) { return @() }
+    return @(foreach ($folder in @(Get-ChildItem -LiteralPath $StateRoot -Directory -Force)) {
+        try { $path = Join-RooIndustriesSessionFile (Join-RooIndustriesPathSegment $StateRoot $folder.Name 'The session id' 0) 'session.json' } catch { continue }
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Get-Item -LiteralPath $path -Force }
+    })
+}
+
+function Assert-RooIndustriesGuidSegment([string]$Value,[string]$Name) {
+    if($Value -cnotmatch '^[0-9a-f]{32}\z'){throw ('STATE_ID_NOT_SEGMENT: '+$Name+' is not an id the app generated, so it was not used as a folder name.')}
+    return $Value
+}
+
 function Test-RooIndustriesCleanupReparsePath {
     param([string]$Path, [switch]$Recurse)
     $current = [System.IO.Path]::GetFullPath($Path)
@@ -154,7 +208,7 @@ function Test-RooIndustriesWrittenAfterProtection([string]$Path,[string]$Fixture
 function Get-RooIndustriesUserFolder {
     param([switch]$Roaming,[string]$Sid=([Security.Principal.WindowsIdentity]::GetCurrent().User.Value),[string]$Profile=([Environment]::GetFolderPath('UserProfile')))
     $problem="The app could not use this Windows user's AppData folder settings. Choose an existing local folder on a fixed drive outside Windows and the app's install folder."
-    if($Profile -notmatch '^[A-Za-z]:\\' -or -not [IO.Directory]::Exists($Profile)){throw $problem}
+    if($Profile -cnotmatch '^[A-Za-z]:\\' -or -not [IO.Directory]::Exists($Profile)){throw $problem}
     $hive=Get-Item -LiteralPath ('Registry::HKEY_USERS\'+$Sid) -ErrorAction SilentlyContinue
     if(-not $hive){throw "The app could not read that Windows user's folder settings."}
     $key=Get-Item -LiteralPath ('Registry::HKEY_USERS\'+$Sid+'\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') -ErrorAction SilentlyContinue
@@ -171,7 +225,7 @@ function Get-RooIndustriesUserFolder {
         if($parts.Count -lt 2 -or @($parts|Where-Object {-not $_ -or $_ -in @('.','..') -or $_.Contains(':')}).Count){throw $problem}
         return $path.TrimEnd('\')
     }
-    if($path -notmatch '^[A-Za-z]:\\.+' -or $path.Substring(3).Contains(':') -or $path.TrimEnd('\').Substring(3) -match '(^|\\)\.{1,2}(\\|$)|\\{2}|[. ](\\|$)'){throw $problem}
+    if($path -cnotmatch '^[A-Za-z]:\\.+' -or $path.Substring(3).Contains(':') -or $path.TrimEnd('\').Substring(3) -match '(^|\\)\.{1,2}(\\|$)|\\{2}|[. ](\\|$)'){throw $problem}
     $path=[IO.Path]::GetFullPath($path).TrimEnd('\')
     if(-not $Roaming){
         if(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))).DriveType -ne 'Fixed' -or -not [IO.Directory]::Exists($path)){throw $problem}
@@ -251,6 +305,7 @@ $script:RooIndustriesClearedPrefixes=@('DOTNET_','COMPlus_','CORECLR_','COR_','C
 $script:RooIndustriesPinnedVariables=@('DOTNET_EnableDiagnostics','COMPlus_EnableDiagnostics','DOTNET_EnableDiagnostics_IPC','COMPlus_EnableDiagnostics_IPC','DOTNET_EnableDiagnostics_Debugger','COMPlus_EnableDiagnostics_Debugger','DOTNET_EnableDiagnostics_Profiler','COMPlus_EnableDiagnostics_Profiler')
 
 $script:RooIndustriesScriptsRoot=$PSScriptRoot
+$script:RooIndustriesRelease = $false
 
 function Get-RooIndustriesLaunchProblem([string]$Text,[switch]$Bare) {
     if([string]::IsNullOrEmpty($Text)){return 'is empty'}
@@ -299,17 +354,18 @@ function ConvertTo-RooIndustriesFileTime($Created) {
     -1L
 }
 
+function Import-RooIndustriesProcessStop {
+    if('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]){return}
+    $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
+    if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
+    Add-Type -Path $source
+}
+
 function Stop-RooIndustriesProcesses($Targets,[int]$TimeoutMilliseconds) {
     if(@($Targets).Count -eq 0){return}
     $clock=[Diagnostics.Stopwatch]::StartNew()
     $loadError=$null
-    if(-not ('RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type])){
-        try {
-            $source=Join-Path $PSScriptRoot 'RooIndustriesProcessStop.cs'
-            if(-not (Test-Path -LiteralPath $source)){$source=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessStop.cs'}
-            Add-Type -Path $source
-        } catch {$loadError=$_}
-    }
+    try {Import-RooIndustriesProcessStop} catch {$loadError=$_}
     $outcomes=@(foreach($target in @($Targets)){
         $outcome=[pscustomobject]@{target=$target;handle=$null;result='Error';code=0;exception=$loadError}
         if(-not $loadError){
@@ -347,7 +403,7 @@ function Get-RooIndustriesTemporaryPrefix([string]$Path) {
 
 function New-RooIndustriesTemporaryPath([string]$Path) {
     $name = (Get-RooIndustriesTemporaryPrefix $Path) + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.tmp'
-    return Join-Path ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name
+    return Join-RooIndustriesPathSegment ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name 'The temporary file' 0
 }
 
 function New-RooIndustriesTemporaryFile([string]$Path) {
@@ -470,4 +526,98 @@ function Read-RooIndustriesSharedText([string]$Path) {
     $stream = Open-RooIndustriesSharedRead (Convert-Path -LiteralPath $Path)
     $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
+function Test-RooIndustriesHelperTempLevel([string]$Path, [bool]$Leaf) {
+    $attributes = [IO.File]::GetAttributes($Path)
+    if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $trusted = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $security = Get-Acl -LiteralPath $Path
+    if ($trusted -notcontains $security.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+    $rights = if ($Leaf) { 0x50000000 -bor [int]([Security.AccessControl.FileSystemRights]'WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, WriteAttributes, Delete, ChangePermissions, TakeOwnership') } else { 0x10000000 -bor [int]([Security.AccessControl.FileSystemRights]'DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership') }
+    foreach ($rule in $security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $inheritOnly = $rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly
+        if ($rule.AccessControlType -ne 'Allow' -or $trusted -contains $rule.IdentityReference.Value -or ($inheritOnly -and (-not $Leaf -or $rule.IdentityReference.Value -eq 'S-1-3-0'))) { continue }
+        if ([int]$rule.FileSystemRights -band $rights) { return $false }
+    }
+    return $true
+}
+
+function Get-RooIndustriesProgramData {
+    $drive = [IO.Path]::GetPathRoot([Environment]::GetFolderPath('Windows')).TrimEnd('\')
+    $raw = $null
+    try {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        try {
+            $key = $machine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList')
+            if ($key) { try { $raw = $key.GetValue('ProgramData', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $key.Dispose() } }
+        } finally { $machine.Dispose() }
+    } catch [IO.IOException], [UnauthorizedAccessException], [Security.SecurityException] { $raw = $null }
+    if ($raw -is [string] -and $raw.Length) {
+        $path = $raw -ireplace '%SystemDrive%', $drive.Replace('$', '$$')
+        if ($path.Split('%').Count -le 2 -and $path -cmatch '^(?:[\\/][\\/?]|[A-Za-z]:[\\/])') { return $path }
+    }
+    return [IO.Path]::Combine($drive + '\', 'ProgramData')
+}
+
+function Get-RooIndustriesHelperTemp {
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return $null }
+    $folder = [IO.Path]::Combine((Get-RooIndustriesProgramData), 'RooIndustriesOptimizationSuite', 'temp')
+    $levels = [Collections.Generic.List[string]]::new()
+    for ($entry = $folder; $entry; $entry = Split-Path -Path $entry) { $levels.Insert(0, $entry) }
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    try {
+        for ($index = 0; $index -lt $levels.Count; $index++) {
+            $own = $index -ge $levels.Count - 2
+            if ($own -and -not [IO.Directory]::Exists($levels[$index]) -and -not [IO.File]::Exists($levels[$index])) {
+                if ($PSVersionTable.PSEdition -eq 'Core') { [void][IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($levels[$index]), $security) } else { [void][IO.Directory]::CreateDirectory($levels[$index], $security) }
+            }
+            if (-not (Test-RooIndustriesHelperTempLevel $levels[$index] $own)) { throw 'unsafe' }
+        }
+    } catch {
+        throw ('Another account created or can change ' + $folder + ", so the app did not use it for its helpers' temporary files. Delete that folder, then try again.")
+    }
+    return $folder
+}
+
+function Test-RooIndustriesProtectedScript([string]$Path) {
+    if (-not $script:RooIndustriesRelease) { return $true }
+    $trusted = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    try {
+        $entry = [IO.Path]::GetFullPath($Path)
+        if ($entry.StartsWith('\\') -or [IO.DriveInfo]::new([IO.Path]::GetPathRoot($entry)).DriveType -eq 'Network') { return $false }
+        $directory = $false
+        while ($true) {
+            $root = $null -eq [IO.Path]::GetDirectoryName($entry)
+            $item = Get-Item -LiteralPath $entry -Force -ErrorAction Stop
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+            if (-not $root -and $item.PSIsContainer -ne $directory) { return $false }
+            $security = $item.GetAccessControl()
+            if ($trusted -notcontains $security.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return $false }
+            foreach ($rule in $security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                $inheritOnly = $rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly
+                if ($rule.AccessControlType -ne 'Allow' -or $trusted -contains $rule.IdentityReference.Value) { continue }
+                if ($root) { if (-not $inheritOnly -and ([int64]$rule.FileSystemRights -band 0x100D0040)) { return $false } }
+                elseif (-not ($inheritOnly -and $rule.IdentityReference.Value -eq 'S-1-3-0') -and ([int64]$rule.FileSystemRights -band 0x500D0156)) { return $false }
+            }
+            if ($root) { return $true }
+            $entry = [IO.Path]::GetDirectoryName($entry)
+            $directory = $true
+        }
+    } catch { return $false }
+}
+
+function Get-RooIndustriesPowerShellStart {
+    param([Parameter(Mandatory = $true)][string]$Script, [string[]]$Arguments = @())
+    if (-not (Split-Path -Path $Script -IsAbsolute)) { throw 'PowerShell helpers run by full path.' }
+    if (-not (Test-RooIndustriesProtectedScript $Script)) { throw ("The app's PowerShell helper " + $Script + ' is not in an administrator-only folder, so it was not run. Install the app again.') }
+    $all = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + @($Arguments)
+    $temp = Get-RooIndustriesHelperTemp
+    return @{
+        filePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+        arguments = $all
+        environment = $(if ($temp) { @{ TEMP = $temp; TMP = $temp } } else { @{} })
+        commandLine = (@($all | ForEach-Object { if ($_ -match '^$|[\s"]') { '"' + [regex]::Replace([regex]::Replace($_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' ')
+    }
 }

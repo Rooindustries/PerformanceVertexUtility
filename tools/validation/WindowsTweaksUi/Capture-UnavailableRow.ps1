@@ -44,7 +44,7 @@ function Shot($Window,[string]$Path,[string]$Format='png'){
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$status='fail'
+$app=$null;$status='fail';$failure=$null
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
  Initialize-HarnessBuildFolders $Source
@@ -66,14 +66,14 @@ try{
  $modules=@(Get-Command -Name $names -ErrorAction SilentlyContinue|Where-Object {$_.Module.Path -and $_.ModuleName -notin $hidden}|ForEach-Object {$_.ModuleName}|Sort-Object -Unique)
  if(-not$modules.Count){throw 'No helper command providers were found.'}
  $evidence.importedModules=$modules
- $prelude="`$ErrorActionPreference='Stop';`$ProgressPreference='SilentlyContinue';Import-Module "+(($modules|ForEach-Object {"'"+$_.Replace("'","''")+"'"}) -join ',')+";`$global:PSModuleAutoLoadingPreference='None';`$env:PSModulePath='"+(Join-Path $directory 'no-modules')+"';"
- $probeScript=$prelude+"[bool](Get-Command '"+$HiddenCommand.Replace("'","''")+"' -ErrorAction SilentlyContinue);[bool](Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue)"
+ $prelude="`$ErrorActionPreference='Stop';`$ProgressPreference='SilentlyContinue';Import-Module "+(($modules|ForEach-Object {"'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_)+"'"}) -join ',')+";`$global:PSModuleAutoLoadingPreference='None';`$env:PSModulePath='"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $directory 'no-modules'))+"';"
+ $probeScript=$prelude+"[bool](Get-Command '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($HiddenCommand)+"' -ErrorAction SilentlyContinue);[bool](Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue)"
  $probe=@(& (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probeScript))))
  $evidence.hiddenCommandFound=$probe[0];$evidence.firewallCommandFound=$probe[1]
  if($LASTEXITCODE -ne 0 -or $probe.Count -ne 2 -or $probe[0] -ne 'False' -or $probe[1] -ne 'True'){throw ('The helper providers must hide '+$HiddenCommand+' and keep the other modules: '+($probe -join ','))}
  if($BrokenModule){
   $broken=[IO.Directory]::CreateDirectory((Join-Path $directory 'modules\BrokenCommands')).FullName
-  [IO.File]::WriteAllText((Join-Path $broken 'BrokenCommands.psd1'),("@{RootModule='BrokenCommands.psm1';ModuleVersion='1.0';FunctionsToExport=@('"+$HiddenCommand.Replace("'","''")+"')}"))
+  [IO.File]::WriteAllText((Join-Path $broken 'BrokenCommands.psd1'),("@{RootModule='BrokenCommands.psm1';ModuleVersion='1.0';FunctionsToExport=@('"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($HiddenCommand)+"')}"))
   [IO.File]::WriteAllText((Join-Path $broken 'BrokenCommands.psm1'),"throw 'The command provider dependency could not be loaded.'")
   $env:ROO_INDUSTRIES_TEST_MODULE_PATH=Split-Path $broken -Parent
  }
@@ -120,19 +120,9 @@ try{
  $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
  if(-not$app.process.WaitForExit(20000)){Stop-HarnessProcess $app};$app=$null
  $status='pass'
-}catch{
- $evidence.error=$_.Exception.Message
- throw
-}finally{
- try{
-  if($app){Stop-HarnessProcess $app}
- }catch{
-  $status='fail';$evidence.cleanupError=$_.Exception.Message
-  throw
- }finally{
-  $evidence.status=$status
-  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
-  Write-Output ('ROO_INDUSTRIES_ROW_CAPTURE '+$status+' '+$directory)
- }
-}
-if($status -ne 'pass'){exit 1}
+}catch{$failure=$_;$evidence.error=$_.Exception.Message}
+try{
+ Invoke-HarnessFinish $failure @(
+  {try{if($app){Stop-HarnessProcess $app}}catch{$evidence.cleanupError=$_.Exception.Message;throw}},
+  {param($f) $script:status=$(if($f){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_ROW_CAPTURE '+$status+' '+$directory)}

@@ -4,11 +4,13 @@ param(
     [string]$StateRoot = '',
     [string]$OutputPath = ''
 )
-
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+
 . (Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1')
 
 try {
+    $selectedId = if ($PSBoundParameters.ContainsKey('SessionId')) { Assert-RooIndustriesPathSegment $SessionId 'The process policy session id' }
     $resolvedStateRoot = Resolve-RooIndustriesProcessPolicyStateRoot $StateRoot
     $resolvedSessionPath = Resolve-RooIndustriesProcessPolicySessionFile $SessionId $SessionPath $StateRoot
     if ([string]::IsNullOrWhiteSpace($resolvedSessionPath) -or -not (Test-Path -LiteralPath $resolvedSessionPath)) {
@@ -46,7 +48,7 @@ try {
         exit 0
     }
 
-    $session = Read-RooIndustriesJsonFile $resolvedSessionPath
+    $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $selectedId -Found:([string]::IsNullOrWhiteSpace($SessionPath))
     $sessionDirectory = Split-Path $resolvedSessionPath -Parent
     $rawStatus = [string](Get-RooIndustriesPropertyValue $session 'sessionStatus' (Get-RooIndustriesPropertyValue $session 'status' 'completed'))
     $isRunning = $rawStatus -eq 'running'
@@ -55,7 +57,7 @@ try {
     $status = if ($isRunning) { 'active' } elseif ($isFailed) { 'failed' } elseif ($isRestorable) { 'restorable' } else { 'completed' }
 
     $latestLogs = New-Object System.Collections.Generic.List[object]
-    $logPath = Join-Path $sessionDirectory 'events.jsonl'
+    $logPath = Join-RooIndustriesSessionFile $sessionDirectory 'events.jsonl'
     if (Test-Path -LiteralPath $logPath) {
         foreach ($line in @(Get-Content -LiteralPath $logPath -Tail 20)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }

@@ -164,10 +164,11 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         var listed = inventory?.Apps is { Count: > 0 };
         var complete = listed && inventory!.Complete != false;
         var apps = inventory?.Apps ?? new List<InstalledApp>();
-        InventoryNotice = !listed && saved.Count > 0 ? "We couldn't read your installed apps, so only saved cleanups you can restore are listed. Close and reopen to try again." : "";
+        var refusal = listed ? null : AppLog.Refusal(App.Live.LastError);
+        InventoryNotice = !listed && saved.Count > 0 ? refusal ?? "We couldn't read your installed apps, so only saved cleanups you can restore are listed. Close and reopen to try again." : "";
         if (!listed && saved.Count == 0)
         {
-            ErrorMessage = "We couldn't read your installed apps yet. Close and reopen to try again.";
+            ErrorMessage = refusal ?? "We couldn't read your installed apps yet. Close and reopen to try again.";
             return;
         }
 
@@ -926,13 +927,13 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     {
         if (detail is AppLog.MissingFiles or AppLog.TimedOut or RunningChanges.Installing) return detail;
         AppLog.Write(nameof(UninstallCleanupViewModel), detail);
-        return message;
+        return AppLog.Refusal(detail) ?? message;
     }
 
     private static string Plain(string message, Exception error)
     {
         AppLog.Write(nameof(UninstallCleanupViewModel), error.ToString());
-        return error.Message is AppLog.MissingFiles or AppLog.TimedOut or RunningChanges.Installing ? error.Message : message;
+        return AppLog.Refusal(error.Message) ?? (error.Message is AppLog.MissingFiles or AppLog.TimedOut or RunningChanges.Installing ? error.Message : message);
     }
 
     private static bool HasBlockingErrors(IEnumerable<IssueModel>? errors)

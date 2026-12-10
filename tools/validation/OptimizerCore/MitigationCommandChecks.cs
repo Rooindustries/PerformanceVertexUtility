@@ -113,7 +113,7 @@ static class MitigationCommandChecks
         var rows = catalog.Settings.Where(row => row.Options.Any(option => option.Controls?.Any(control => control.Address == Address) == true)).ToArray();
         var baseline = Snapshot(); var results = new List<object>(); var restored = false;
         var root = Parent + "\\" + Guid.NewGuid().ToString("N");
-        var folder = Directory.CreateTempSubdirectory("roo-industries-mitigation-rows-");
+        var folder = TestFixtures.ScriptFolder("roo-industries-mitigation-rows-");
         OwnedRegistryKey? owned = null;
         RegistryTweakStore? activeStore = null;
         try
@@ -165,7 +165,7 @@ static class MitigationCommandChecks
             finally
             {
                 if (restored || activeStore is null) { owned?.Dispose(); folder.Delete(true); }
-                else Console.Error.WriteLine("Retained mitigation recovery at " + root + " and the Windows temp folder " + folder.Name);
+                else Console.Error.WriteLine("Retained mitigation recovery at " + root + " and the folder " + folder.FullName);
             }
         }
     }

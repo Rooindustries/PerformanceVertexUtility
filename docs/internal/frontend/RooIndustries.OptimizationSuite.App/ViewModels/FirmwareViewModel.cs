@@ -90,6 +90,12 @@ public partial class FirmwareViewModel : ObservableObject
     partial void OnChangedCountChanged(int value) { OnPropertyChanged(nameof(ChangesSummary)); RefreshActions(); }
     partial void OnSearchChanged(string value) => Filter();
     partial void OnChangedOnlyChanged(bool value) => Filter();
+    partial void OnMessageChanged(string value)
+    {
+        if (AppLog.Refusal(value) is not { } refusal) return;
+        AppLog.Write("firmware", value);
+        Message = refusal;
+    }
     private void RefreshActions()
     {
         foreach (var name in new[] { nameof(CanLoad), nameof(CanCancelSetup), nameof(LoadLabel), nameof(CanReview), nameof(CanApply), nameof(CanRestart), nameof(CanVerify), nameof(CanOpenFiles), nameof(CanStartOver), nameof(HasUnsavedPicks), nameof(ApplyLabel) }) OnPropertyChanged(name);

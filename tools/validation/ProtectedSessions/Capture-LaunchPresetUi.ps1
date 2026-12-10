@@ -94,7 +94,8 @@ function ClaimReviews{
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null).Count}|Select-Object -First 1)
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$app=$null;$launcher=$null;$appStarted=$null;$window=$null;$recorder=$null;$recording=$null;$status='fail'
+$app=$null;$launcher=$null;$appStarted=$null;$window=$null;$recorder=$null;$recording=$null;$status='fail';$failure=$null
+function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
 $stopFile=Join-Path $directory 'frames.stop'
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The app is already open; this capture does not take over another window.'}
@@ -216,22 +217,15 @@ try{
  ClaimReviews
  $status='pass'
 }catch{
- $evidence.error=$_.Exception.Message
+ $failure=$_;$evidence.error=$_.Exception.Message
  if($window){try{Shot 'failure'}catch{}}
- throw
-}finally{
- try{
-  if($recorder){if(-not(Test-Path -LiteralPath $stopFile)){[IO.File]::WriteAllText($stopFile,'stop')};if($recording){try{[void]$recorder.EndInvoke($recording)}catch{}};$recorder.Dispose()}
-  if($launcher -and $appStarted){try{ClaimReviews}catch{$evidence.claimError=$_.Exception.Message}}
-  if($app){Stop-HarnessProcess $app}
-  if($launcher){Stop-HarnessProcess $launcher}
- }catch{
-  $status='fail';$evidence.cleanupError=$_.Exception.Message
-  throw
- }finally{
-  $evidence.status=$status
-  Write-HarnessResult $directory 'capture.json' $evidence|Out-Null
-  Write-Output ('ROO_INDUSTRIES_PRESET_CAPTURE '+$status+' '+$directory)
- }
 }
+try{
+ Invoke-HarnessFinish $failure @(
+  {Clean {if($recorder){if(-not(Test-Path -LiteralPath $stopFile)){[IO.File]::WriteAllText($stopFile,'stop')};if($recording){try{[void]$recorder.EndInvoke($recording)}catch{}};$recorder.Dispose()}}},
+  {if($launcher -and $appStarted){try{ClaimReviews}catch{$evidence.claimError=$_.Exception.Message}}},
+  {Clean {if($app){Stop-HarnessProcess $app}}},
+  {Clean {if($launcher){Stop-HarnessProcess $launcher}}},
+  {param($f) $script:status=$(if($f){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
+}catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_PRESET_CAPTURE '+$status+' '+$directory)}
 if($status -ne 'pass'){exit 1}

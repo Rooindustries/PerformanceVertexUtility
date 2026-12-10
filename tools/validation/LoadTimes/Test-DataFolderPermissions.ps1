@@ -55,8 +55,8 @@ try {
 
     $results = Join-Path $env:TEMP ('roo-industries-standard-token-' + [Guid]::NewGuid().ToString('N') + '.json')
     $inner = Join-Path $env:TEMP 'roo-industries-standard-token.ps1'
-    $targets = ($paths.Keys | ForEach-Object { "'" + $_ + "'='" + $paths[$_].Replace("'", "''") + "'" }) -join ';'
-    $log = (Join-Path $paths['logs'] 'app.log').Replace("'", "''")
+    $targets = ($paths.Keys | ForEach-Object { "'" + $_ + "'='" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($paths[$_]) + "'" }) -join ';'
+    $log = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $paths['logs'] 'app.log'))
     @"
 `$ErrorActionPreference='Stop'
 `$out=[ordered]@{groups=@(whoami /groups | Select-String 'S-1-5-32-544' | ForEach-Object { [string]`$_ })}
@@ -67,7 +67,7 @@ foreach(`$key in `$targets.Keys){
   try { `$out[`$key+'List']='LISTED '+@(Get-ChildItem -LiteralPath `$targets[`$key] -Force -ErrorAction Stop).Count } catch { `$out[`$key+'List']='LIST FAILED '+`$_.Exception.Message }
 }
 try { `$out['logRead']='READ '+@(Get-Content -LiteralPath '$log' -TotalCount 1 -ErrorAction Stop).Count } catch { `$out['logRead']='FAILED '+`$_.Exception.Message }
-`$out | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '$results' -Encoding UTF8
+`$out | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($results))' -Encoding UTF8
 "@ | Set-Content -LiteralPath $inner -Encoding UTF8
     & runas.exe /trustlevel:0x20000 ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $inner + '"')
     Log ('runas exit=' + $LASTEXITCODE)
