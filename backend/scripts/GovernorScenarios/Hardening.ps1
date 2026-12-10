@@ -632,16 +632,17 @@ function Test-ScenarioMachineKeyCleanupRemovesOnlyRecordedAbsentNames {
     $fixture=New-RooIndustriesRegistryRedirect 'Scenario'
     try {
         $roots=$fixture.Key+'\Roots';$absent=$fixture.Key+'\Absent'
-        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('kept','before')} finally {$key.Dispose()}
+        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('kept','before');$key.SetValue('list',[string[]]@('a','b'),'MultiString')} finally {$key.Dispose()}
         $before=Get-RooIndustriesMachineKeySnapshot @($roots,$absent)
-        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('created','owned');$key.SetValue('kept','after');$key.SetValue('stray','other')} finally {$key.Dispose()}
+        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('created','owned');$key.SetValue('kept','after');$key.SetValue('stray','other');$key.SetValue('list',[string[]]@('a b'),'MultiString');$key.SetValue('','other')} finally {$key.Dispose()}
         $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($absent);try {$key.SetValue('made','owned')} finally {$key.Dispose()}
         $removed=@(Remove-RooIndustriesRecordedAbsentNames $before (Join-Path $script:scenarioRoot 'stopped-product') {param($path,$name,$value) $value -ceq 'owned'})
         Note 'removedNames' ($removed -join "`n")
         $rows=@(Compare-RooIndustriesMachineKeySnapshot $before (Get-RooIndustriesMachineKeySnapshot @($roots,$absent)))
         Note 'remainingRows' ($rows -join "`n")
         Assert ($removed.Count -eq 3 -and ($removed -join "`n").Contains($roots+' value created') -and ($removed -join "`n").Contains($absent+', which')) 'Cleanup removes and logs only the names the snapshot recorded as absent, the key it recorded as absent included'
-        Assert ($rows.Count -eq 2 -and ($rows -join "`n").Contains($roots+' kept before "String:before", after "String:after"')) 'A value that existed before and changed fails with its before and after values and stays'
-        Assert (($rows -join "`n").Contains($roots+' stray before "absent", after "String:other"')) 'A new name nobody expected fails and stays'
+        Assert ($rows.Count -eq 4 -and ($rows -join "`n").Contains($roots+' value ''kept'' before String "before", after String "after"')) 'A value that existed before and changed fails with its before and after values and stays'
+        Assert (($rows -join "`n").Contains($roots+' value ''stray'' before absent, after String "other"')) 'A new name nobody expected fails and stays'
+        Assert (($rows -join "`n").Contains($roots+' value ''list'' before MultiString ["a","b"], after MultiString ["a b"]') -and ($rows -join "`n").Contains($roots+' value '''' before absent, after String "other"')) 'Each row names its value and registry kind, keeps multi-string values as arrays and never reads the unnamed default value as the key itself'
     } finally {Remove-RooIndustriesRegistryRedirect $fixture}
 }

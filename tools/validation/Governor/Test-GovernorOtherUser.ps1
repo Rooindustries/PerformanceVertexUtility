@@ -166,4 +166,4 @@ if($Phase -eq 'cleanup'){
     Check ($null -ne $keysBefore -and $keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before setup'+$(if($null -eq $keysBefore){': setup left no record of them'}elseif($keyRows.Count){': '+($keyRows -join '; ')}))
 }
 $out|ConvertTo-Json -Depth 8
-if($Phase -eq 'cleanup' -and ($null -eq $keysBefore -or $keyRows.Count)){exit 1}
+if(@($out.checks|Where-Object {-not $_.passed}).Count){exit 1}

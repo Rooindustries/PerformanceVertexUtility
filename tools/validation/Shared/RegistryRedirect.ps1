@@ -24,27 +24,29 @@ function Remove-RooIndustriesRegistryRedirect($Redirect) {
 }
 
 function Get-RooIndustriesMachineKeySnapshot([string[]]$Paths=@('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots','SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove')) {
-    return (@(foreach($path in $Paths){
+    return (ConvertTo-Json -Compress -Depth 4 -InputObject @(foreach($path in $Paths){
         $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path)
-        if(-not $key){$path+"`t`tabsent";continue}
+        if(-not $key){[ordered]@{path=$path;key='absent'};continue}
         try {
-            $path+"`t`tkeys "+$key.SubKeyCount
-            foreach($name in @($key.GetValueNames()|Sort-Object)){$path+"`t"+$name+"`t"+$key.GetValueKind($name)+':'+[string]$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}
+            [ordered]@{path=$path;key='subkeys '+$key.SubKeyCount}
+            foreach($name in @($key.GetValueNames()|Sort-Object)){[ordered]@{path=$path;name=$name;kind=[string]$key.GetValueKind($name);data=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)}}
         }
         finally {$key.Dispose()}
-    }) -join "`n")
+    }))
 }
 
 function ConvertFrom-RooIndustriesMachineKeySnapshot([string]$Snapshot) {
     $names=[ordered]@{}
-    foreach($line in $Snapshot -split "`n"){$field=$line.Split("`t",3);$names[$field[0]+"`t"+$field[1]]=$field[2]}
+    foreach($row in (ConvertFrom-Json $Snapshot)){
+        if($row.PSObject.Properties['key']){$names[$row.path+' key']=$row.key}else{$names[$row.path+" value '"+$row.name+"'"]=$row.kind+' '+(ConvertTo-Json -Compress -Depth 2 -InputObject $row.data)}
+    }
     return $names
 }
 
 function Compare-RooIndustriesMachineKeySnapshot([string]$Before,[string]$After) {
     $old=ConvertFrom-RooIndustriesMachineKeySnapshot $Before;$new=ConvertFrom-RooIndustriesMachineKeySnapshot $After
     foreach($name in @($old.Keys)+@($new.Keys|Where-Object {-not $old.Contains($_)})){
-        if($new[$name] -cne $old[$name]){$name.Replace("`t",' ').TrimEnd()+' before "'+$(if($old.Contains($name)){$old[$name]}else{'absent'})+'", after "'+$(if($new.Contains($name)){$new[$name]}else{'absent'})+'"'}
+        if($new[$name] -cne $old[$name]){$name+' before '+$(if($old.Contains($name)){$old[$name]}else{'absent'})+', after '+$(if($new.Contains($name)){$new[$name]}else{'absent'})}
     }
 }
 
@@ -54,16 +56,16 @@ function Remove-RooIndustriesRecordedAbsentNames([string]$Before,[string]$Produc
     $tasks=@(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.|^Roo Protected Session |^Roo Industries Protected Session |^RooIndustries\.Timer\.' -and $_.State -in 'Running','Queued'})
     if($processes.Count -or $tasks.Count){throw ('A product process or task from '+$folder+' is still running, so the machine keys it could write to were kept.')}
     $old=ConvertFrom-RooIndustriesMachineKeySnapshot $Before
-    foreach($path in @($old.Keys|Where-Object {$_.EndsWith("`t")}|ForEach-Object {$_.TrimEnd("`t")})){
+    foreach($path in @($old.Keys|Where-Object {$_.EndsWith(' key')}|ForEach-Object {$_.Substring(0,$_.Length-4)})){
         $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path,$true)
         if(-not $key){continue}
         try {
             foreach($name in @($key.GetValueNames())){
-                if(-not $old.Contains($path+"`t"+$name) -and (& $Created $path $name ([string]$key.GetValue($name)))){$key.DeleteValue($name);'Removed '+$path+' value '+$name+', which the snapshot recorded as absent'}
+                if(-not $old.Contains($path+" value '"+$name+"'") -and (& $Created $path $name ([string]$key.GetValue($name)))){$key.DeleteValue($name);'Removed '+$path+' value '+$name+', which the snapshot recorded as absent'}
             }
             $empty=$key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0
         } finally {$key.Dispose()}
-        if($empty -and $old[$path+"`t"] -ceq 'absent'){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKey($path);'Removed '+$path+', which the snapshot recorded as absent'}
+        if($empty -and $old[$path+' key'] -ceq 'absent'){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKey($path);'Removed '+$path+', which the snapshot recorded as absent'}
     }
 }
 

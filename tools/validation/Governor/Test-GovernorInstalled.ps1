@@ -407,7 +407,7 @@ switch($Phase){
         try {Invoke-GiCleanup} catch {Check $false $_.Exception.Message}
         $keyRows=@(if($state.machineKeys){Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot)}else{'initialize left no record of them'})
         if($state.machineKeys -and $keyRows.Count){
-            try {$marker=$dataRoot.ToUpperInvariant();foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app {param($path,$name)$path.EndsWith('\GovernorRoots') -and $name -cin @($marker,$marker+'|protected-at')}){Check $true $row}} catch {Check $false $_.Exception.Message}
+            try {$markers=@(foreach($root in $dataRoot,$policyRoot,(Join-Path $dataRoot 'operations')){$root.ToUpperInvariant();$root.ToUpperInvariant()+'|protected-at'});foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app {param($path,$name)$path.EndsWith('\GovernorRoots') -and $name -cin $markers}){Check $true $row}} catch {Check $false $_.Exception.Message}
             $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot))
         }
         Check ($keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($keyRows.Count){': '+($keyRows -join '; ')}))
