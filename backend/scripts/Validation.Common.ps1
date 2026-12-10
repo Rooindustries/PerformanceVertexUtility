@@ -179,3 +179,64 @@ foreach($folder in @($plan.folders)){
     $started=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$line}
     if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
 }
+
+function New-RooIndustriesAdminCanary([string]$Path) {
+    New-Item -ItemType Directory -Path $Path -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $Path 'keep.txt'), 'canary')
+    if (-not $script:RooIndustriesCanaryIds) { $script:RooIndustriesCanaryIds = @{} }
+    $script:RooIndustriesCanaryIds[[IO.Path]::GetFullPath($Path)] = Get-RooIndustriesFileId (Join-Path $Path 'keep.txt')
+    icacls.exe $Path /setowner '*S-1-5-32-544' /T /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be given to administrators: ' + $Path) }
+    icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be limited to administrators: ' + $Path) }
+}
+
+function Get-RooIndustriesFileId([string]$Path) {
+    $text = @(fsutil.exe file queryfileid $Path) -join ' '
+    if ($LASTEXITCODE -ne 0 -or $text -notmatch '0x[0-9a-fA-F]+') { throw ('The fixture file identity could not be read: ' + $Path) }
+    return $Matches[0]
+}
+
+function Test-RooIndustriesAdminCanary([string]$Path) {
+    $file = Join-Path $Path 'keep.txt'
+    $expected = $script:RooIndustriesCanaryIds[[IO.Path]::GetFullPath($Path)]
+    return ($expected -and [IO.File]::Exists($file) -and (Get-RooIndustriesFileId $file) -eq $expected)
+}
+
+function New-RooIndustriesJunction([string]$Path, [string]$Target) {
+    New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
+    cmd.exe /d /c ('mklink /J "' + $Path + '" "' + $Target + '"') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('The fixture link could not be made: ' + $Path) }
+}
+
+function New-RooIndustriesWalledLink([string]$Wall, [string]$Target) {
+    $link = Join-Path $Wall 'linked'
+    New-RooIndustriesJunction $link $Target
+    icacls.exe $link /deny '*S-1-5-32-544:(RA)' /L | Out-Null
+    $denied = $LASTEXITCODE
+    icacls.exe $Wall /deny '*S-1-5-32-544:(RD)' | Out-Null
+    if ($denied -ne 0 -or $LASTEXITCODE -ne 0) { throw ('The fixture link could not be hidden from administrators: ' + $link) }
+    try { [void][IO.File]::GetAttributes($link) } catch { return $link }
+    throw ('The fixture link can still be read by administrators: ' + $link)
+}
+
+function Block-RooIndustriesFolderDelete([string]$Folder) {
+    icacls.exe $Folder /deny '*S-1-5-32-544:(DC)' '*S-1-5-32-544:(CI)(NP)(IO)(DE)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('Folders made in this folder could not be kept from deletion: ' + $Folder) }
+}
+
+function Remove-RooIndustriesFixtureLinks([string]$Root) {
+    if (-not [IO.Directory]::Exists($Root)) { return }
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($Root)
+    while ($pending.Count -gt 0) {
+        $folder = $pending.Pop()
+        icacls.exe $folder /remove:d '*S-1-5-32-544' | Out-Null
+        foreach ($child in ([IO.DirectoryInfo]$folder).GetDirectories()) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                icacls.exe $child.FullName /remove:d '*S-1-5-32-544' /L | Out-Null
+                cmd.exe /d /c ('rmdir "' + $child.FullName + '"') | Out-Null
+            } else { $pending.Push($child.FullName) }
+        }
+    }
+}

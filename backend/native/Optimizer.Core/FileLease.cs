@@ -153,42 +153,39 @@ public sealed class FileLease : IDisposable
     internal static (string Name, FileAttributes Attributes)[] DirectoryEntries(SafeFileHandle directory)
     {
         var names = new List<(string Name, FileAttributes Attributes)>();
+        for (var restart = true; ReadBatch(directory, restart, names); restart = false)
+            if (names.Count > 100000) throw new InvalidDataException("Directory exceeds the cleanup enumeration limit.");
+        return names.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static bool ReadBatch(SafeFileHandle directory, bool restart, List<(string Name, FileAttributes Attributes)> names)
+    {
         const int capacity = 65536;
         var buffer = Marshal.AllocHGlobal(capacity);
         try
         {
-            var restart = true;
+            if (!GetFileInformationByHandleEx(directory, restart ? 20 : 19, buffer, capacity))
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (error == 18) return false;
+                throw new Win32Exception(error, "Directory-handle enumeration failed: " + error);
+            }
+            var offset = 0;
             while (true)
             {
-                if (!GetFileInformationByHandleEx(directory, restart ? 20 : 19, buffer, capacity))
-                {
-                    var error = Marshal.GetLastWin32Error();
-                    if (error == 18) break;
-                    throw new Win32Exception(error, "Directory-handle enumeration failed: " + error);
-                }
-                restart = false;
-                var offset = 0;
-                while (true)
-                {
-                    if (offset < 0 || offset > capacity - 88) throw new InvalidDataException("Invalid directory record boundary.");
-                    var entry = buffer + offset;
-                    var next = Marshal.ReadInt32(entry);
-                    var length = Marshal.ReadInt32(entry, 60);
-                    if (length < 0 || length % 2 != 0 || length > capacity - offset - 88) throw new InvalidDataException("Invalid directory filename length.");
-                    var name = Marshal.PtrToStringUni(entry + 88, length / 2)!;
-                    if (name is not ("." or ".."))
-                    {
-                        names.Add((name, (FileAttributes)Marshal.ReadInt32(entry, 56)));
-                        if (names.Count > 100000) throw new InvalidDataException("Directory exceeds the cleanup enumeration limit.");
-                    }
-                    if (next == 0) break;
-                    if (next < 88) throw new InvalidDataException("Invalid directory record offset.");
-                    offset = checked(offset + next);
-                }
+                if (offset < 0 || offset > capacity - 88) throw new InvalidDataException("Invalid directory record boundary.");
+                var entry = buffer + offset;
+                var next = Marshal.ReadInt32(entry);
+                var length = Marshal.ReadInt32(entry, 60);
+                if (length < 0 || length % 2 != 0 || length > capacity - offset - 88) throw new InvalidDataException("Invalid directory filename length.");
+                var name = Marshal.PtrToStringUni(entry + 88, length / 2)!;
+                if (name is not ("." or "..")) names.Add((name, (FileAttributes)Marshal.ReadInt32(entry, 56)));
+                if (next == 0) return true;
+                if (next < 88) throw new InvalidDataException("Invalid directory record offset.");
+                offset = checked(offset + next);
             }
         }
         finally { Marshal.FreeHGlobal(buffer); }
-        return names.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     public void Backup(string destination)
@@ -247,16 +244,269 @@ public sealed class FileLease : IDisposable
     public void MarkDelete()
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot delete a file.");
-        uint flags = 1 | 0x10;
-        if (!SetDispositionInformation(_handle, 21, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
-        if (!Standard(_handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
+        MarkDeleted(_handle);
+    }
+
+    private static bool MarkDeleted(SafeFileHandle handle)
+    {
+        uint flags = 1 | 2 | 0x10;
+        var immediate = SetDispositionInformation(handle, 21, ref flags, 4);
+        flags = 1 | 0x10;
+        if (!immediate && !SetDispositionInformation(handle, 21, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        if (!Standard(handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
+        return immediate;
+    }
+
+    private static void RequireGone(SafeFileHandle parent, string name)
+    {
+        try { OpenRelative(parent, name, ReadAttributes | Synchronize, 7, 1, 0x00200020).Dispose(); }
+        catch (Win32Exception error) when (error.NativeErrorCode == 2) { return; }
+        catch (Win32Exception error) { throw new IOException("Windows still lists " + name + " after deleting it: " + error.Message, error); }
+        throw new IOException("Windows still lists " + name + " after deleting it.");
+    }
+
+    public static FileIdentity IdentityOf(string path) => Walk(path, (parent, name) =>
+    {
+        using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize, 7, 1, 0x00200020);
+        return Identity(entry);
+    });
+
+    public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
+    {
+        using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
+        if (expected is not null && Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be removed.");
+        Remove(parent, name, entry, keep);
+        return true;
+    });
+
+    public static bool DeleteEmptyFolder(string path) => Walk(path, (parent, name) =>
+    {
+        using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 3, 1, 0x00200021))
+        {
+            if ((Basic(entry).FileAttributes & 0x410) != 0x10) throw new InvalidDataException("The folder was replaced before it could be removed.");
+            try { MarkDeleted(entry); }
+            catch (Win32Exception error) when (error.NativeErrorCode == 145) { return false; }
+        }
+        RequireGone(parent, name);
+        return true;
+    });
+
+    public static List<TreeEntry> Entries(string path) => Listing(path).Where(item => item.Entry is not null).Select(item => item.Entry!).ToList();
+
+    public static List<string> DeleteMatching(string path, IEnumerable<TreeEntry> expected)
+    {
+        var entries = expected.ToArray();
+        foreach (var entry in entries.Where(item => item.Relative.Length > 0)) foreach (var part in entry.Relative.Split('\\')) RequireComponent(part);
+        foreach (var entry in entries.OrderByDescending(item => item.Relative.Length == 0 ? 0 : item.Relative.Count(c => c == '\\') + 1))
+        {
+            try { DeleteMatch(Under(path, entry.Relative), entry); }
+            catch (Exception error) when (error is Win32Exception or IOException) { }
+        }
+        return Listing(path).Select(item => item.Relative).ToList();
+    }
+
+    private static List<(string Relative, TreeEntry? Entry)> Listing(string path)
+    {
+        var found = new List<(string Relative, TreeEntry? Entry)>();
+        try { found.Add(("", Walk(path, (parent, name) => Describe(parent, name, "")))); }
+        catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { return found; }
+        var gone = new HashSet<int>();
+        var folders = new Stack<int>();
+        if (found[0].Entry is { Folder: true }) folders.Push(0);
+        while (folders.TryPop(out var index))
+        {
+            var relative = found[index].Relative;
+            try
+            {
+                Walk(Under(path, relative), (parent, name) =>
+                {
+                    using var folder = OpenRelative(parent, name, ReadData | Synchronize, 7, 1, 0x00200021);
+                    var names = new List<(string Name, FileAttributes Attributes)>();
+                    for (var restart = true; ReadBatch(folder, restart, names); restart = false)
+                    {
+                        foreach (var child in names)
+                        {
+                            TreeEntry? entry;
+                            try { entry = Describe(folder, child.Name, Under(relative, child.Name)); }
+                            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { continue; }
+                            found.Add((Under(relative, child.Name), entry));
+                            if (entry is { Folder: true }) folders.Push(found.Count - 1);
+                        }
+                        names.Clear();
+                    }
+                    return true;
+                });
+            }
+            catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { gone.Add(index); }
+            catch (Win32Exception) { found[index] = (relative, null); }
+        }
+        return found.Where((_, index) => !gone.Contains(index)).ToList();
+    }
+
+    private static string Under(string path, string relative) => relative.Length == 0 ? path : System.IO.Path.Combine(path, relative);
+
+    private static TreeEntry? Describe(SafeFileHandle parent, string name, string relative)
+    {
+        try
+        {
+            using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize, 7, 1, 0x00200020);
+            var basic = Basic(entry);
+            if ((basic.FileAttributes & 0x400) != 0) return null;
+            var folder = (basic.FileAttributes & 0x10) != 0;
+            return new TreeEntry(relative, Identity(entry), folder ? 0 : Standard(entry).EndOfFile, folder ? 0 : basic.LastWriteTime, folder);
+        }
+        catch (Win32Exception error) when (error.NativeErrorCode is not (2 or 3)) { return null; }
+    }
+
+    private static bool DeleteMatch(string path, TreeEntry expected) => Walk(path, (parent, name) =>
+    {
+        using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 1, 1, 0x00200020))
+        {
+            var basic = Basic(entry);
+            var folder = (basic.FileAttributes & 0x10) != 0;
+            if ((basic.FileAttributes & 0x400) != 0 || folder != expected.Folder || Identity(entry) != expected.Identity
+                || !folder && (basic.LastWriteTime != expected.LastWriteTime || Standard(entry).EndOfFile != expected.Length)) return false;
+            try { if (MarkDeleted(entry)) return true; }
+            catch (Win32Exception error) when (error.NativeErrorCode == 145) { return false; }
+        }
+        RequireGone(parent, name);
+        return true;
+    });
+
+    public static void Move(string path, FileIdentity expected, string destination) => Walk(path, (parent, name) =>
+    {
+        try
+        {
+            using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 7, 1, 0x00200020);
+            if ((Basic(entry).FileAttributes & 0x400) != 0 || Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be moved.");
+            Rename(entry, NormalizePath(destination));
+        }
+        catch (Win32Exception error) { throw new IOException(error.Message, error); }
+        return true;
+    });
+
+    public static IDisposable Hold(string path, FileIdentity expected)
+    {
+        var held = new List<SafeFileHandle>();
+        try
+        {
+            Walk(path, (parent, name) =>
+            {
+                var entry = OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize, 3, 1, 0x00200021);
+                held.Add(entry);
+                if ((Basic(entry).FileAttributes & 0x400) != 0 || Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be used.");
+                return true;
+            }, held);
+            return new Held(held);
+        }
+        catch { foreach (var handle in held.AsEnumerable().Reverse()) handle.Dispose(); throw; }
+    }
+
+    private sealed class Held(List<SafeFileHandle> handles) : IDisposable
+    {
+        public void Dispose() { foreach (var handle in handles.AsEnumerable().Reverse()) handle.Dispose(); }
+    }
+
+    private static T Walk<T>(string path, Func<SafeFileHandle, string, T> final, List<SafeFileHandle>? hold = null)
+    {
+        path = NormalizePath(path);
+        var root = System.IO.Path.GetPathRoot(path)!;
+        if (GetDriveType(root) == 4) throw new InvalidDataException("Network drives are outside this file recovery contract.");
+        var held = hold ?? new List<SafeFileHandle>();
+        try
+        {
+            var parent = CreateFile("\\\\?\\" + root, ReadData | ReadAttributes | Synchronize, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+            held.Add(parent);
+            if (parent.IsInvalid) Fail("CreateFile(root)");
+            var parts = path[root.Length..].Split('\\');
+            foreach (var part in parts[..^1])
+            {
+                parent = OpenRelative(parent, part, ReadData | ReadAttributes | Synchronize, 3, 1, 0x00200021);
+                held.Add(parent);
+                if ((Basic(parent).FileAttributes & 0x400) != 0) throw new InvalidDataException("A link replaced a path ancestor.");
+            }
+            return final(parent, parts[^1]);
+        }
+        finally { if (hold is null) foreach (var handle in held.AsEnumerable().Reverse()) handle.Dispose(); }
+    }
+
+    private sealed class RemoveStep(SafeFileHandle entry, string name, string relative, Func<string, bool>? keep, bool owned)
+    {
+        public readonly SafeFileHandle Entry = entry;
+        public readonly string Name = name;
+        public readonly string Relative = relative;
+        public readonly Func<string, bool>? Keep = keep;
+        public readonly bool Owned = owned;
+        public SafeFileHandle? Folder;
+        public readonly List<(string Name, FileAttributes Attributes)> Children = new();
+        public int Next;
+        public bool Started, Ended;
+
+        public void Close()
+        {
+            Folder?.Dispose();
+            if (Owned) Entry.Dispose();
+        }
+    }
+
+    private static void Remove(SafeFileHandle parent, string name, SafeFileHandle entry, Func<string, bool>? keep)
+    {
+        var steps = new Stack<RemoveStep>();
+        try
+        {
+            Enter(steps, parent, name, new RemoveStep(entry, name, "", keep, true));
+            while (steps.Count > 0)
+            {
+                var step = steps.Peek();
+                if (step.Next == step.Children.Count && step.Folder is not null && !step.Ended)
+                {
+                    step.Children.Clear();
+                    step.Next = 0;
+                    step.Ended = !ReadBatch(step.Folder, !step.Started, step.Children);
+                    step.Started = true;
+                    continue;
+                }
+                if (step.Next < step.Children.Count)
+                {
+                    var child = step.Children[step.Next++].Name;
+                    var path = step.Relative.Length == 0 ? child : step.Relative + "\\" + child;
+                    var kept = step.Keep?.Invoke(path) == true;
+#if GOVERNOR_TEST_HOOKS
+                    TestStorage.DeleteStep?.Invoke(CanonicalName(step.Folder!), child);
+#endif
+                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
+                    Enter(steps, step.Folder!, child, new RemoveStep(handle, child, path, kept ? step.Keep : null, true));
+                    continue;
+                }
+                step.Folder?.Dispose();
+                step.Folder = null;
+                var confirm = step.Keep is null && !MarkDeleted(step.Entry);
+                steps.Pop();
+                step.Close();
+                if (confirm) RequireGone(steps.Count > 0 ? steps.Peek().Folder! : parent, step.Name);
+            }
+        }
+        finally { foreach (var step in steps) step.Close(); }
+    }
+
+    private static void Enter(Stack<RemoveStep> steps, SafeFileHandle parent, string name, RemoveStep step)
+    {
+        steps.Push(step);
+        if ((Basic(step.Entry).FileAttributes & 0x410) != 0x10) return;
+        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00200021);
+        if (Identity(step.Folder) != Identity(step.Entry)) throw new InvalidDataException("The folder was replaced before it could be removed.");
     }
 
     public void RenameToSibling(string name)
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot rename a file.");
         RequireComponent(name);
-        var bytes = Encoding.Unicode.GetBytes(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, name));
+        Rename(_handle, System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, name));
+    }
+
+    private static void Rename(SafeFileHandle handle, string target)
+    {
+        var bytes = Encoding.Unicode.GetBytes(target);
         var offset = IntPtr.Size == 8 ? 20 : 12;
         var size = offset + 4 + bytes.Length;
         var buffer = Marshal.AllocHGlobal(size);
@@ -265,7 +515,7 @@ public sealed class FileLease : IDisposable
             Marshal.Copy(new byte[size], 0, buffer, size);
             Marshal.WriteInt32(buffer, offset - 4, bytes.Length);
             Marshal.Copy(bytes, 0, buffer + offset, bytes.Length);
-            if (!SetRenameInformation(_handle, 3, buffer, size)) Fail("SetFileInformationByHandle(FileRenameInfo)");
+            if (!SetRenameInformation(handle, 3, buffer, size)) Fail("SetFileInformationByHandle(FileRenameInfo)");
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }

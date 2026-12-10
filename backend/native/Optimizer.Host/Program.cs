@@ -292,6 +292,26 @@ try
             data = new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Save(
                 request.Exclusions ?? throw new InvalidDataException("An explicit exclusion list is required."), request.ExpectedRevision);
             break;
+        case "tree-delete":
+            RequireConfirmation(request);
+            if (request.FileTargets is not { Length: > 0 } deleteTargets) throw new InvalidDataException("Explicit file targets are required.");
+            foreach (var path in deleteTargets) FileLease.DeleteTree(path);
+            data = new { deleted = true };
+            break;
+        case "tree-entries":
+            if (request.FileTargets is not [var listed]) throw new InvalidDataException("Exactly one target is required.");
+            data = new { entries = FileLease.Entries(listed) };
+            break;
+        case "matching-delete":
+            RequireConfirmation(request);
+            if (request.FileTargets is not [var matched] || request.Entries is not { } expected) throw new InvalidDataException("Exactly one target and its backed-up entries are required.");
+            data = new { kept = FileLease.DeleteMatching(matched, expected) };
+            break;
+        case "empty-folder-delete":
+            RequireConfirmation(request);
+            if (request.FileTargets is not [var emptyFolder]) throw new InvalidDataException("Exactly one folder is required.");
+            data = new { deleted = FileLease.DeleteEmptyFolder(emptyFolder) };
+            break;
         case "cleanup-exclusions-check":
             var exclusions = new CleanupExclusionMatcher(new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read().Exclusions);
             foreach (var path in request.FileTargets ?? throw new InvalidDataException("Explicit file targets are required."))
@@ -521,5 +541,6 @@ sealed record HostRequest
     public CleanupExclusions? Exclusions { get; init; }
     public string? ExpectedRevision { get; init; }
     public string[]? FileTargets { get; init; }
+    public TreeEntry[]? Entries { get; init; }
     public string[]? RestoreAppIds { get; init; }
 }

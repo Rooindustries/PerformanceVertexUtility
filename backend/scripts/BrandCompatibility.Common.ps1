@@ -97,25 +97,67 @@ function Assert-RooIndustriesGuidSegment([string]$Value,[string]$Name) {
 
 function Test-RooIndustriesCleanupReparsePath {
     param([string]$Path, [switch]$Recurse)
-    $current = [System.IO.Path]::GetFullPath($Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Split-Path $Path -IsAbsolute)) { return $true }
+    $current = $Path
+    $target = $null
+    $found = $false
     while (-not [string]::IsNullOrWhiteSpace($current)) {
-        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
-        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $true }
+        try { $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { if ($found) { return $true }; $item = $null }
+        catch { return $true }
+        if ($null -ne $item) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+            if ($current -eq $Path) { $target = $item }
+            $found = $true
+        }
         $parent = Split-Path $current -Parent
         if ($parent -eq $current) { break }
         $current = $parent
     }
-    if ($Recurse -and (Test-Path -LiteralPath $Path -PathType Container)) {
-        $pending = New-Object System.Collections.Generic.Stack[string]
-        $pending.Push($Path)
-        while ($pending.Count -gt 0) {
-            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+    if ($Recurse -and $null -ne $target -and $target.PSIsContainer) {
+        $pending = @{ 0 = $Path }
+        $count = 1
+        for ($index = 0; $index -lt $count; $index++) {
+            try { $children = @(Get-ChildItem -LiteralPath $pending[$index] -Force -ErrorAction Stop) } catch { return $true }
+            $pending.Remove($index)
+            foreach ($child in $children) {
                 if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
-                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+                if ($child.PSIsContainer) { $pending[$count] = $child.FullName; $count++ }
             }
         }
     }
     return $false
+}
+
+function Invoke-RooIndustriesFileHost([string]$Command, [string]$Path, [hashtable]$Request = @{}, [string]$DevelopmentHost = '', [string]$DevelopmentDotNet = '') {
+    $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    $hostDirectory = Join-Path $repoRoot 'backend\bin\optimizer'
+    $checkout = Test-Path -LiteralPath (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -PathType Leaf
+    $dotNet = ''
+    if ($checkout -and $DevelopmentHost) { $hostDirectory = $DevelopmentHost; $dotNet = $DevelopmentDotNet }
+    elseif ($checkout) { $dotNet = $env:ROO_INDUSTRIES_DOTNET_EXE }
+    $hostArgs = @(Join-Path $hostDirectory 'Optimizer.Host.dll')
+    if ((Test-Path -LiteralPath (Join-Path $hostDirectory 'hostpolicy.dll') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.exe') -PathType Leaf)) { $dotNet = Join-Path $hostDirectory 'Optimizer.Host.exe'; $hostArgs = @() }
+    elseif (-not $checkout) { throw 'App files are missing or damaged. Install the app again.' }
+    if (-not $dotNet) { $dotNet = Get-RooIndustriesDevelopmentDotNet $hostDirectory }
+    $Request.schemaVersion = 1; $Request.repoRoot = $repoRoot; $Request.confirm = $true; $Request.fileTargets = @([System.IO.Path]::GetFullPath($Path))
+    $json = $Request | ConvertTo-Json -Compress -Depth 8
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $previousRoot = [Environment]::GetEnvironmentVariable('DOTNET_ROOT', 'Process')
+    try {
+        if ($hostArgs.Count -gt 0) { $env:DOTNET_ROOT = Split-Path $dotNet -Parent }
+        $output = @($json | & $dotNet @hostArgs $Command '-') -join "`n"
+        $code = $LASTEXITCODE
+    } finally { [Environment]::SetEnvironmentVariable('DOTNET_ROOT', $previousRoot, 'Process') }
+    $result = $null
+    try { $result = $output | ConvertFrom-Json } catch { }
+    if ($code -ne 0 -or $null -eq $result -or $result.status -ne 'completed') { throw ('Cleanup could not finish with ' + $Path + ': ' + $(if ($result.error.message) { [string]$result.error.message } else { 'exit ' + $code })) }
+    return $result.data
+}
+
+function Remove-RooIndustriesTree([string]$Path, [string]$DevelopmentHost = '', [string]$DevelopmentDotNet = '', [switch]$EmptyOnly) {
+    $data = Invoke-RooIndustriesFileHost $(if ($EmptyOnly) { 'empty-folder-delete' } else { 'tree-delete' }) $Path @{} $DevelopmentHost $DevelopmentDotNet
+    if ($EmptyOnly) { return [bool]$data.deleted }
 }
 
 function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {
@@ -234,8 +276,8 @@ function Test-RooIndustriesDataRootMigrationInFlight([string]$Parent,[string]$Na
             $acl=$folder.GetAccessControl();$trusted=@('S-1-5-32-544','S-1-5-18')
             if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){continue}
             if(@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.AccessControlType -eq 'Allow' -and $trusted -notcontains $_.IdentityReference.Value -and (([int64]$_.FileSystemRights -band 0x500D0156) -ne 0)}).Count){continue}
-            foreach($name in @('.migrating','.migrated')){
-                $file=Get-Item -LiteralPath (Join-Path $folder.FullName $name) -Force -ErrorAction SilentlyContinue
+            foreach($marker in @('.migrating','.migrated')){
+                $file=Get-Item -LiteralPath (Join-Path $folder.FullName $marker) -Force -ErrorAction SilentlyContinue
                 if(-not $file -or $file.PSIsContainer -or ($file.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Device)) -or $file.Length -gt 65536){continue}
                 $stream=Open-RooIndustriesSharedRead $file.FullName
                 try {

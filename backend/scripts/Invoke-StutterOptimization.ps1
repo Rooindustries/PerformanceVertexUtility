@@ -117,7 +117,7 @@ try {
         foreach ($record in @($backupRecords.ToArray())) {
             $deleting = [string]$record.source
             if (Test-RooIndustriesCleanupReparsePath $deleting) { throw "Shader cache target is reached through a link: $deleting" }
-            Remove-Item -LiteralPath $record.source -Force
+            Remove-RooIndustriesTree $record.source
             $deletedRecords.Add([pscustomobject]@{
                 itemId = $record.itemId
                 path = $record.source
@@ -128,7 +128,7 @@ try {
             if ($dir.FullName -eq $resolvedBackupRoot -or $dir.FullName.StartsWith($resolvedBackupRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
             if (Test-RooIndustriesCleanupReparsePath $dir.FullName) { throw "Shader cache folder is reached through a link: $dir" }
             if (@(Get-ChildItem -LiteralPath $dir.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-                Remove-Item -LiteralPath $dir.FullName -Force
+                $null = Remove-RooIndustriesTree $dir.FullName -EmptyOnly
             }
         }
     }
