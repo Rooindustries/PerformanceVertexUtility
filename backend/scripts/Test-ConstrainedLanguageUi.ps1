@@ -171,6 +171,16 @@ function Remove-Made([string]$Folder,$Before){
     $kept=@{};foreach($line in @($Before|Where-Object {$_})){$kept[(Get-Path $line)]=$true}
     Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName}|Where-Object {-not $kept.ContainsKey($_)}|Sort-Object Length -Descending|ForEach-Object {Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction SilentlyContinue}
 }
+function Remove-DataRoot([string]$Folder){
+    try{
+        $name=Get-RooIndustriesDataRootMarkerName $Folder
+        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
+        if($key){
+            try{foreach($value in @($key.GetValueNames()|Where-Object {$_ -eq $name -or $_.StartsWith($name+'\',[StringComparison]::OrdinalIgnoreCase) -or $_.StartsWith($name+'|',[StringComparison]::OrdinalIgnoreCase)})){$key.DeleteValue($value,$false)}}
+            finally{$key.Dispose()}
+        }
+    } finally {Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue}
+}
 function Wait-Result{try{Wait-Until @args}catch{$_.Exception.Message}}
 function Test-SavedSettingsOff([switch]$WithSession){
     Close-App
@@ -271,7 +281,7 @@ function Test-RuleClick([string]$Button){
         if($script:status -cne 'Couldn''t update the rule.' -or $script:detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. '+$seen)}
         Assert-Unchanged 'The rules folder' $before $after
     } finally {
-        try{Close-App}finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
+        try{Close-App}finally{Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue;Remove-DataRoot $policy}
     }
 }
 function Set-LanguageMode([string]$Mode){
@@ -410,7 +420,6 @@ try {
     $languageFile=Join-Path $work 'language-mode.txt'
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_FILE=$languageFile
     $operations=Join-Path $data 'operations'
-    $freshData=Join-Path $work 'fresh-data'
     $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
         Open-App 'dashboard'
@@ -508,6 +517,7 @@ try {
         }
     }
     Test-Arm 'A scripted Windows setting is refused at review before the operations folder is made, and one the helper reads itself still checks' {
+        $freshData=Join-Path $work 'scripted-review-data'
         try{
             New-Item -ItemType Directory -Force -Path $freshData|Out-Null
             $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
@@ -534,7 +544,7 @@ try {
             try{Close-App}finally{
                 $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
                 Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
-                Remove-Item -LiteralPath $freshData -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-DataRoot $freshData
             }
         }
     }
@@ -557,7 +567,7 @@ try {
         } finally {
             try{Close-App}finally{
                 $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
-                Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-DataRoot $root
             }
         }
     }
@@ -585,6 +595,7 @@ try {
     Test-Arm 'Turning a saved process rule on is refused before the rule file changes' {Test-RuleClick 'ProcessToggleRule'}
     Test-Arm 'Deleting a saved process rule is refused before the rule file changes' {Test-RuleClick 'ProcessDeleteRule'}
     Test-Arm 'Applying a process profile is refused before its recovery folder or lock file is made' {
+        $freshData=Join-Path $work 'profile-apply-data'
         try{
             New-Item -ItemType Directory -Force -Path $freshData|Out-Null
             $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
@@ -618,7 +629,7 @@ try {
             try{Close-App}finally{
                 $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
                 Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
-                Remove-Item -LiteralPath $freshData -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-DataRoot $freshData
             }
         }
     }
@@ -657,7 +668,7 @@ try {
         } finally {
             try{Close-App}finally{
                 try{if($problem=Stop-RooIndustriesTestProcess $process){throw $problem}}
-                finally{Remove-Item -LiteralPath $policy,$target,$languageFile -Recurse -Force -ErrorAction SilentlyContinue}
+                finally{Remove-Item -LiteralPath $target,$languageFile -Force -ErrorAction SilentlyContinue;Remove-DataRoot $policy}
             }
         }
     }
