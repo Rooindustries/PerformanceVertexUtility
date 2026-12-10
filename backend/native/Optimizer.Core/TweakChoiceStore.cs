@@ -49,8 +49,7 @@ public sealed class TweakChoiceStore(string path)
         }
         if (!kept.Folder)
             try { if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
-            catch (DirectoryNotFoundException) { }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { folderLeft = error; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { if (Directory.Exists(folder)) folderLeft = error; }
         return true;
     }
     private TweakChoiceFile Write(TweakChoiceFile file, IEnumerable<TweakSavedChoices> profiles)
