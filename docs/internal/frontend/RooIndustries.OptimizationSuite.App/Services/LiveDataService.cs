@@ -218,6 +218,7 @@ public sealed partial class LiveDataService
 
     public async Task<LiveDataResult<string>> ApplyProcessProfileResultAsync(CancellationToken ct = default, string preset = "lower")
     {
+        if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } early) return new(null, early);
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         try

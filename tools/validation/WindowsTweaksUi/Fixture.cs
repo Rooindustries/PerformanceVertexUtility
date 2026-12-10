@@ -20,6 +20,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public bool Missing { get; set; } = true;
         public bool FailRead { get; set; }
         public bool FailApply { get; set; }
+        public string? RefuseAt { get; set; }
         public TweakFixture? Held { get; set; }
         public Func<RegistryAddress, Exception?>? RegistryReadError { get; set; }
         public Func<ControlAddress, Exception?>? ControlReadError { get; set; }
@@ -40,7 +41,7 @@ namespace RooIndustries.OptimizationSuite.Services
             var setting = new TweakDefinition("setting", "Office setting", "Apps", "Fixture", 10240, 26200, ["*"], "none",
                 [new("on", "On", [new(address, 1)]), new("off", "Off", [new(address, 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
             Catalog = catalog ?? new(1, "fixture", [setting], [new("fixture-preset", "Fixture preset", [new("setting", "off")])]);
-            Choices = new(Path.Combine(root, "choices.json")); Windows = FileTweakStore.Create(Path.Combine(root, "windows.json"), build, edition);
+            Choices = new(Path.Combine(root, "settings", "choices.json")); Windows = FileTweakStore.Create(Path.Combine(root, "windows.json"), build, edition);
             if (catalog is not null)
             {
                 var path = Path.Combine(root, "windows.json");
@@ -63,6 +64,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) => Task.FromResult(new TweakCatalogResult(Catalog, Catalog.Digest));
         public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromResult(Choices.Read());
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision) => Task.FromResult(Choices.Save(catalog, id, selections, revision));
+        public Task<TweakChoiceKept> KeepWindowsChoicesAsync() => Task.FromResult(Choices.Keep());
+        public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept, string? revision) { Choices.PutBack(kept, revision); return Task.CompletedTask; }
         public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false)
         {
             RecoveryReads++;
@@ -96,11 +99,14 @@ namespace RooIndustries.OptimizationSuite.Services
             var plan = Engine.Preview(id, selections); var path = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(path, plan);
             return new(plan, path, OperationFiles.HashFile(path));
         }
-        public Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool accepted)
+        public async Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool accepted, Func<Task>? beforeChange = null)
         {
             Applies++;
+            if (RefuseAt == "check") throw new InvalidOperationException(AppLog.FullLanguageRequired);
+            if (beforeChange is not null) await beforeChange();
+            if (RefuseAt == "helper") throw new InvalidOperationException(AppLog.Refusal("Windows control helper exited 1: FULL_LANGUAGE_REQUIRED")!);
             if (FailApply) throw new IOException("Controlled native apply failure");
-            using (DataGeneration.BeginChange()) { var result = Engine.Apply(review.Path, review.Hash, accepted); AfterApply?.Invoke(); return Task.FromResult(result); }
+            using (DataGeneration.BeginChange()) { var result = Engine.Apply(review.Path, review.Hash, accepted); AfterApply?.Invoke(); return result; }
         }
         public Task<JsonElement> RecoverWindowsTweaksAsync(string hash, bool scripted) => throw new InvalidOperationException("Unexpected recovery call");
         public Task<WindowsTweakReview> PreviewOwnershipAsync(string path)

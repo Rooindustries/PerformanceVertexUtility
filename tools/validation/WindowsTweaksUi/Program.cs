@@ -173,10 +173,29 @@ try
     await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
     Check(fixture.Choices.Read().Profiles.Length == 0 && fixture.Applies == 0 && model.Status == "Saved choices removed", "Saved-only restore removes preferences without a Windows restore call");
 
+    string[] Tree(string folder) => Directory.EnumerateFileSystemEntries(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+        .Select(path => path + "=" + (File.Exists(path) ? Convert.ToBase64String(File.ReadAllBytes(path)) : "")).ToArray();
+    foreach (var refuseAt in new[] { "check", "helper", "never" })
+        foreach (var earlier in new[] { false, true })
+        {
+            var folder = Path.Combine(root, "language-" + refuseAt + (earlier ? "-saved" : "-new"));
+            var order = new Fixture(folder) { Missing = false, RefuseAt = refuseAt };
+            if (earlier) order.Choices.Save(order.Catalog, "kept", [new("setting", "on")], null);
+            var ordered = await Load(order);
+            ordered.Rows[0].ToggleOn = true; await ordered.ReviewCommand.ExecuteAsync(null); ordered.Approved = true;
+            var profile = ordered.ProfileId.Trim(); var before = Tree(folder);
+            await ordered.ApplyCommand.ExecuteAsync(null);
+            var after = Tree(folder);
+            Check(refuseAt == "never"
+                    ? !before.SequenceEqual(after) && order.Choices.Read().Profiles.Any(saved => saved.Id == profile) && order.Windows.ReadState()?.Profiles.Length == 1 && ordered.Status == "Windows settings saved"
+                    : before.SequenceEqual(after) && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed" && ordered.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
+                "With Constrained Language switched on " + (refuseAt == "never" ? "after the helper's check" : refuseAt == "check" ? "before the app's own check" : "after the app's check and before the helper's")
+                + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,") + (refuseAt == "never" ? " the Windows apply saves the choices" : " the Windows apply leaves the choices file and its folder as they were and shows the refusal"));
+        }
     fixture = new Fixture(Path.Combine(root, "apply-failure")) { Missing = false, FailApply = true }; model = await Load(fixture);
     model.Rows[0].ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
-    Check(fixture.Choices.Read().Profiles.Length == 0 && fixture.Windows.ReadState() is null && model.Status == "Settings were not confirmed" && !model.CanApply,
-        "A failed Windows apply saves no choices and never reports them applied");
+    Check(fixture.Choices.Read().Profiles.Length == 1 && fixture.Windows.ReadState() is null && model.Status == "Choices saved; Windows changes were not confirmed" && !model.CanApply,
+        "A failed Windows apply retains the requested choices and never reports them applied");
     fixture.FailApply = false; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
     Check(fixture.Windows.ReadState()?.Profiles.Length == 1, "The reviewed ready choice reaches the real file-backed transaction");
     var appliedPreviews = fixture.Previews;

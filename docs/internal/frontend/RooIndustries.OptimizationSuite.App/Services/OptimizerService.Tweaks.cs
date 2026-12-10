@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +19,9 @@ public sealed partial class OptimizerService
     public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.Run(_windowsChoices.Read);
     public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
         => Task.Run(() => { using var change = DataGeneration.BeginChange(); return _windowsChoices.Save(catalog, profileId, selections, revision); });
+    public Task<TweakChoiceKept> KeepWindowsChoicesAsync() => Task.Run(_windowsChoices.Keep);
+    public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept, string? savedRevision)
+        => Task.Run(() => { using var change = DataGeneration.BeginChange(); _windowsChoices.PutBack(kept, savedRevision); });
     private readonly SharedReads _tweakReads = new();
     private static readonly TimeSpan TweakStateAge = TimeSpan.FromSeconds(60);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, BackgroundPriority> _backgroundTweakReads = new(StringComparer.Ordinal);
@@ -102,12 +106,22 @@ public sealed partial class OptimizerService
     public TimeSpan TweakPreviewTimeout { get; set; } = TimeSpan.FromMinutes(3);
     public TimeSpan TweakApplyTimeout { get; set; } = TimeSpan.FromMinutes(10);
     private static bool RecoverableByJournal(TweakPlan plan) => plan.Controls is null || plan.Controls.Changes.All(change => change.Before.Address.Kind is "service" or "scheduled-task");
-    public async Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool acceptDataLoss = false)
+    public async Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool acceptDataLoss = false, Func<Task>? beforeChange = null)
     {
-        if (!string.Equals(Hash(review.Path), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed settings changed. Review them again.");
         var restoring = review.Plan.Restore;
-        var earlier = restoring && await EarlierReceiptsConfirmedAsync().ConfigureAwait(false);
-        if (await WindowsTweaksScriptedAsync(review).ConfigureAwait(false)) await ScriptStorageAsync().ConfigureAwait(false);
+        var earlier = false;
+        string? refusal = null;
+        ExceptionDispatchInfo? failed = null;
+        try
+        {
+            if (!string.Equals(Hash(review.Path), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed settings changed. Review them again.");
+            earlier = restoring && await EarlierReceiptsConfirmedAsync().ConfigureAwait(false);
+            if (await WindowsTweaksScriptedAsync(review).ConfigureAwait(false)) refusal = await StorageRefusalAsync().ConfigureAwait(false);
+        }
+        catch (Exception error) when (AppLog.Refusal(error.Message) is null) { failed = ExceptionDispatchInfo.Capture(error); }
+        if (refusal is not null) throw new InvalidOperationException(refusal);
+        if (beforeChange is not null) await beforeChange().ConfigureAwait(false);
+        failed?.Throw();
         return await RunCoreAsync<TweakApplyResult>(restoring ? "tweak-restore" : "tweak-apply",
             new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["confirm"] = true, ["acceptDataLoss"] = acceptDataLoss, ["acceptEarlierVersion"] = earlier }, timeout: RecoverableByJournal(review.Plan) ? TweakApplyTimeout : null).ConfigureAwait(false);
     }

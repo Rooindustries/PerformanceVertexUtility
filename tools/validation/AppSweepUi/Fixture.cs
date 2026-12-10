@@ -453,8 +453,13 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<JsonElement> RecoverWindowsTweaksAsync(string hash, bool scripted) => throw new InvalidOperationException("Unexpected Windows settings recovery.");
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
             => ServiceSteps.Then(selections.Length == 0 ? "remove saved choices" : "save choices", () => new TweakChoiceFile(1, WindowsContext.Owner, "fixture-revision", []));
-        public Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool accepted)
-            => ServiceSteps.Then("Windows helper", () => new TweakApplyResult(new TweakState { SchemaVersion = 1, Context = WindowsContext, Revision = "fixture-revision", Profiles = [], Held = [], CreatedKeys = [], History = [], Notices = [] }, true, false));
+        public Task<TweakChoiceKept> KeepWindowsChoicesAsync() => Task.FromResult(new TweakChoiceKept(null, true));
+        public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept, string? revision) => throw new InvalidOperationException("Unexpected saved choices put-back.");
+        public async Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool accepted, Func<Task>? beforeChange = null)
+        {
+            if (beforeChange is not null) await beforeChange();
+            return await ServiceSteps.Then("Windows helper", () => new TweakApplyResult(new TweakState { SchemaVersion = 1, Context = WindowsContext, Revision = "fixture-revision", Profiles = [], Held = [], CreatedKeys = [], History = [], Notices = [] }, true, false));
+        }
     }
 
     public sealed record WindowsTweakReview(TweakPlan Plan, string Path, string Hash);

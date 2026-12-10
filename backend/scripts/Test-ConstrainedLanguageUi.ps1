@@ -553,6 +553,44 @@ try {
     }
     Test-Arm 'Turning a saved process rule on is refused before the rule file changes' {Test-RuleClick 'ProcessToggleRule'}
     Test-Arm 'Deleting a saved process rule is refused before the rule file changes' {Test-RuleClick 'ProcessDeleteRule'}
+    Test-Arm 'Applying a process profile is refused before its recovery folder or lock file is made' {
+        try{
+            New-Item -ItemType Directory -Force -Path $freshData|Out-Null
+            $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
+            $settings=Join-Path $freshData 'settings'
+            $lock=Join-Path $settings 'process-profile-operation.lock'
+            $logs=Join-Path $freshData 'logs'
+            $files={@(Get-Tree $freshData|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
+            Set-LanguageMode 'ConstrainedLanguage'
+            Open-App 'profiles'
+            $script:apply=$null
+            Wait-Until {
+                $script:apply=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply'),(Has $A::ControlTypeProperty $CT::Button)))
+                $script:apply -and $script:apply.Current.IsEnabled
+            } {'The Apply button was not ready. Texts: '+((Get-Texts) -join ' | ')}
+            $hadSettings=Test-Path -LiteralPath $settings
+            $before=& $files
+            $script:apply.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $script:made=$false
+            $script:texts=@()
+            $waited=Wait-Result {
+                if((Test-Path -LiteralPath $lock) -or (-not $hadSettings -and (Test-Path -LiteralPath $settings))){$script:made=$true}
+                $script:texts=@(Get-Texts)
+                $script:texts -ccontains 'Process priorities not confirmed' -and @($script:texts|Where-Object {$_ -clike ($sentence+'*')}).Count
+            } {'Texts: '+($script:texts -join ' | ')}
+            Close-App
+            $after=& $files
+            if($script:made -or (-not $hadSettings -and (Test-Path -LiteralPath $settings))){throw ('The refused Apply made the recovery folder or its lock file'+$(if($waited){' || '+$waited}))}
+            if($waited){Assert-Unchanged 'The data folder' $before $after $waited}
+            Assert-Unchanged 'The data folder' $before $after
+        } finally {
+            try{Close-App}finally{
+                $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
+                Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $freshData -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
     Test-Arm 'Saving a new process rule is refused before a rule file is made' {
         $name='roo-industries-constrained-'+[guid]::NewGuid().ToString('N')
         $target=Join-Path $work ($name+'.exe')
@@ -888,7 +926,7 @@ try {
             Remove-Item -LiteralPath $fixture,$preview -Force -ErrorAction SilentlyContinue
         }
     }
-    Test-Arm 'A Windows apply the helper refuses after the click saves no choices and leaves the data folder unchanged' {
+    Test-Arm 'A Windows apply that fails in Full Language after the click keeps the requested choices, as before' {
         $fixture=Join-Path $work 'windows-fixture.json'
         $changed=Join-Path $work 'changed-preview.json'
         $start=Get-Tree $operations
@@ -907,9 +945,7 @@ try {
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='my-settings';selections=@(@{settingId='windows.3ea6b90b43ac0657';optionId='choice-95a6ed84299d0109'});outputPath=$changed}
             Invoke-Host 'tweak-apply' @{fixturePath=$fixture;previewPath=$changed;reviewHash=(Get-Sha $changed)}
-            $logs=Join-Path $data 'logs'
-            $files={@(Get-Tree $data|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
-            $before=& $files
+            $choices=Join-Path $data 'settings\windows-choices.json'
             $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
             $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
             $script:clicked=$false
@@ -922,10 +958,9 @@ try {
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
-            $after=& $files
-            if($waited){Assert-Unchanged 'The data folder' $before $after $waited}
-            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike '*Settings changed since review*'){throw ('The helper refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
-            Assert-Unchanged 'The data folder' $before $after
+            if($waited){throw $waited}
+            if($script:status -cne 'Choices saved; Windows changes were not confirmed' -or $detail -cnotlike '*Settings changed since review*'){throw ('The failed apply was not shown with the choices kept. Status: '+$script:status+' || detail: '+$detail)}
+            if(-not (Test-Path -LiteralPath $choices) -or (Get-Content -LiteralPath $choices -Raw -Encoding UTF8) -notlike '*explorer.file-extensions*'){throw 'The requested choices were not kept after the failed apply'}
         } finally {
             try{Close-App}finally{
                 Remove-Item Env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE -ErrorAction SilentlyContinue

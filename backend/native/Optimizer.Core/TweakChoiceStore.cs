@@ -7,6 +7,7 @@ namespace RooIndustries.Optimizer;
 public sealed record TweakSavedChoices([property: JsonRequired] string Id, [property: JsonRequired] TweakSelection[] Selections);
 public sealed record TweakChoiceFile([property: JsonRequired] int SchemaVersion, [property: JsonRequired] OperationOwner Owner, [property: JsonRequired] string? Revision, [property: JsonRequired] TweakSavedChoices[] Profiles);
 
+public sealed record TweakChoiceKept(byte[]? Bytes, bool Folder);
 public sealed class TweakChoiceStore(string path)
 {
     public TweakChoiceFile Read()
@@ -41,6 +42,18 @@ public sealed class TweakChoiceStore(string path)
         if (JsonSerializer.SerializeToUtf8Bytes(next, OperationFiles.Json).Length > 8388608) throw new InvalidDataException("Saved Windows choices exceed 8 MiB.");
         OperationFiles.Write(path, next);
         return next;
+    }
+    public TweakChoiceKept Keep() => new(File.Exists(path) ? File.ReadAllBytes(path) : null, Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path))));
+    public void PutBack(TweakChoiceKept kept, string? savedRevision)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        using (OperationFiles.Lock(path))
+        {
+            if (Read().Revision != savedRevision) throw new InvalidDataException("Saved choices changed in another window. Refresh before saving.");
+            if (kept.Bytes is null) File.Delete(path);
+            else OperationFiles.WriteBytes(path, kept.Bytes);
+        }
+        if (!kept.Folder && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
     }
     private static void Validate(string profileId, TweakSelection[] selections)
     {

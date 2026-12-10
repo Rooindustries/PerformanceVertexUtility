@@ -757,13 +757,27 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 }
                 else
                 {
-                    result = _review is null ? null : await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss);
-                    windowsApplied = result is not null;
-                    if (_reviewedChoices is not null)
+                    TweakChoiceKept? kept = null;
+                    async Task SaveChoicesAsync()
                     {
-                        _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);
+                        kept = await App.Operations.KeepWindowsChoicesAsync();
+                        _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices!, _savedChoices?.Revision);
                         choicesSaved = true;
                     }
+                    var saving = !restoring && _reviewedChoices is not null;
+                    if (_review is null) { if (saving) await SaveChoicesAsync(); }
+                    else
+                    {
+                        try { result = await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss, saving ? SaveChoicesAsync : null); }
+                        catch (Exception error) when (choicesSaved && AppLog.Refusal(error.Message) is not null)
+                        {
+                            await App.Operations.PutBackWindowsChoicesAsync(kept!, _savedChoices!.Revision);
+                            choicesSaved = false;
+                            throw;
+                        }
+                        windowsApplied = true;
+                    }
+                    if (restoring && _reviewedChoices is not null) _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);
                 }
             }
             if (recovering) { Invalidate(); Busy = false; await RefreshAsync(); await WaitForLoadAsync(); return; }
