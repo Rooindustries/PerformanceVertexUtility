@@ -1,0 +1,12 @@
+diff --git a/backend/native/Optimizer.Core/FileCleanupEngine.cs b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+index 33fb7a00d..56a403909 100644
+--- a/backend/native/Optimizer.Core/FileCleanupEngine.cs
++++ b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+@@ -364,7 +364,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
+         {
+             try
+             {
+-                restored.Protect();
+ #if GOVERNOR_TEST_HOOKS
+                 Verifying?.Invoke(path);
+ #endif
