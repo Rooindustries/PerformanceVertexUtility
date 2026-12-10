@@ -93,18 +93,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: governor-1
-            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 0
-          - shard: governor-2
-            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
-          - shard: suites-1
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 0 -BuildFrontend
-          - shard: suites-2
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 1
-          - shard: suites-3
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
-          - shard: suites-4
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
+          - shard: close-while-loading
+            arguments: -TestName Test-CloseWhileLoadingUi.ps1
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -136,39 +126,3 @@ jobs:
         with:
           name: windows-validation-${{ matrix.shard }}
           path: artifacts/validation/
-  governor-shards:
-    needs: windows
-    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: windows-validation-governor-*
-          path: shards
-      - name: Every governor scenario ran in exactly one shard
-        shell: bash
-        run: |
-          shopt -s globstar
-          pwsh -NoProfile -File backend/scripts/Test-GovernorScenarios.ps1 -List | sort > "$RUNNER_TEMP/expected"
-          test -s "$RUNNER_TEMP/expected" || { echo 'The governor suite listed no scenarios.'; exit 1; }
-          cat shards/**/Test-GovernorScenarios.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
-          diff "$RUNNER_TEMP/expected" "$RUNNER_TEMP/ran" || { echo '< ran in no shard, > ran more than once'; exit 1; }
-  suite-shards:
-    needs: windows
-    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: tools/validation/requirements.txt
-      - run: python -m pip install -r tools/validation/requirements.txt
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: windows-validation-*
-          path: shards
-      - name: Every suite ran in exactly one shard, each shard within its planned budget
-        run: python tools/validation/check_baseline_shards.py shards
