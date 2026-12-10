@@ -603,15 +603,23 @@ try {
             $lock=Join-Path $settings 'process-profile-operation.lock'
             $logs=Join-Path $freshData 'logs'
             $files={@(Get-Tree $freshData|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
-            Set-LanguageMode 'ConstrainedLanguage'
+            Set-LanguageMode 'FullLanguage'
             Open-App 'profiles'
+            Wait-Until {Invoke-Element 'BackgroundTab'} {'The Background apps tab did not open.'}
             $script:apply=$null
             Wait-Until {
-                $script:apply=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply'),(Has $A::ControlTypeProperty $CT::Button)))
+                $script:apply=$null
+                $panel=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Review process changes'),(Has $A::ControlTypeProperty $CT::Button)))
+                while($panel -and -not $script:apply){
+                    $panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($panel)
+                    $found=@(if($panel){$panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply'),(Has $A::ControlTypeProperty $CT::Button)))})
+                    if($found.Count -eq 1){$script:apply=$found[0]}
+                }
                 $script:apply -and $script:apply.Current.IsEnabled
             } {'The Apply button was not ready. Texts: '+((Get-Texts) -join ' | ')}
             $hadSettings=Test-Path -LiteralPath $settings
             $before=& $files
+            Set-LanguageMode 'ConstrainedLanguage'
             $script:apply.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
             $script:made=$false
             $script:texts=@()
