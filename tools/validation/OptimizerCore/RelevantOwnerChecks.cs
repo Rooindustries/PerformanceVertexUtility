@@ -45,6 +45,8 @@ static class RelevantOwnerChecks
         GoldenInventoryHash(check);
         ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive);
         ReadOnlyFile(check, FileAttributes.ReadOnly);
+        ReadOnlyFile(check, FileAttributes.ReadOnly, folder: FileAttributes.Hidden);
+        ReadOnlyFile(check, FileAttributes.ReadOnly, folder: FileAttributes.ReadOnly);
         ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive, mapped: true);
         ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive, integrity: true);
         ReadExecuteOnlyFiles(check);
@@ -813,7 +815,7 @@ static class RelevantOwnerChecks
             "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
     }
 
-    static void ReadOnlyFile(Action<bool, string> check, FileAttributes attributes, bool mapped = false, bool integrity = false)
+    static void ReadOnlyFile(Action<bool, string> check, FileAttributes attributes, bool mapped = false, bool integrity = false, FileAttributes folder = 0)
     {
         var root = TestFixtures.InheritingRoot("read-only-cleanup");
         if ((mapped || integrity) && PosixDelete(root)) { Directory.Delete(root); return; }
@@ -833,32 +835,37 @@ static class RelevantOwnerChecks
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllBytes(file, content);
             File.SetAttributes(file, attributes);
+            var app = Path.GetDirectoryName(file)!;
+            if (folder != 0) File.SetAttributes(app, folder | FileAttributes.Directory);
+            var folderBefore = File.GetAttributes(app);
             var review = Path.Combine(root, "review.json");
             var journal = Path.Combine(root, "journal.json");
-            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [folder != 0 ? app : file], true));
             if (mapped && (image = LoadLibraryExW(file, IntPtr.Zero, 1)) == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
             var first = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var kept = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
             if (mapped) { FreeLibrary(image); image = IntPtr.Zero; }
             var applied = mapped ? engine.Apply(review, OperationFiles.HashFile(review), journal) : first;
-            var gone = !File.Exists(file);
+            var gone = !File.Exists(file) && (folder == 0 || !Directory.Exists(app));
             var restored = engine.Restore(journal);
             var found = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
-            var back = found == expected && File.ReadAllBytes(file).SequenceEqual(content);
+            var folderAfter = Directory.Exists(app) ? File.GetAttributes(app) : (FileAttributes?)null;
+            var back = found == expected && File.ReadAllBytes(file).SequenceEqual(content) && folderAfter == folderBefore;
             var locks = Directory.EnumerateFiles(root, "*.lock", SearchOption.AllDirectories).Count();
             var stopped = first.Status == "needsReconciliation" && first.Entries[0].Error == FileCleanupEngine.StoppedAt + file + ": " + new System.ComponentModel.Win32Exception(5).Message;
             check((!mapped || stopped && kept == expected) && applied.Status == "applied" && gone && restored.Status == "restored" && back && locks == 0,
                 (mapped ? "A reviewed read-only hidden file loaded as an image, on a volume that only deletes the classic way, stops naming that file and access denied and keeps its attributes, finishes once the image is unloaded"
                     : integrity ? "A reviewed cleanup of a read-only hidden integrity-stream file, on a volume that only deletes the classic way, finishes"
+                    : folder != 0 ? "A reviewed cleanup of a " + (folder == FileAttributes.ReadOnly ? "read-only" : "hidden") + " folder holding a read-only file finishes"
                     : attributes == FileAttributes.ReadOnly ? "A reviewed cleanup of a file whose only attribute is read-only finishes"
                     : "A reviewed cleanup of a read-only hidden file finishes") +
-                ", and Undo puts it back " + (attributes == FileAttributes.ReadOnly ? "read-only" : "read-only and hidden") + ", leaving no operation lock behind: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", attributes after undo " + found + ", locks left " + locks +
+                ", and Undo puts " + (folder == 0 ? "it" : "the folder back " + (folder == FileAttributes.ReadOnly ? "read-only" : "hidden") + " and the file") + " back " + (attributes == FileAttributes.ReadOnly ? "read-only" : "read-only and hidden") + ", leaving no operation lock behind: first " + first.Status + ", attributes kept " + kept + ", applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back + ", attributes after undo " + found + ", folder " + folder + " before " + folderBefore + " after " + folderAfter + ", locks left " + locks +
                 ", reason " + first.Entries[0].Error + ", undo reason " + string.Join(" | ", restored.Entries.Select(entry => entry.Error).OfType<string>()));
         }
         finally
         {
             if (image != IntPtr.Zero) FreeLibrary(image);
-            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(path, FileAttributes.Normal);
+            foreach (var path in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories)) File.SetAttributes(path, File.GetAttributes(path).HasFlag(FileAttributes.Directory) ? FileAttributes.Directory : FileAttributes.Normal);
             Directory.Delete(root, true);
         }
     }

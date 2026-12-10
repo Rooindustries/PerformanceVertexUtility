@@ -206,8 +206,10 @@ internal static class NativeFiles
         var size = (uint)Marshal.SizeOf<BasicInformation>();
         if (!GetFileInformationByHandleEx(handle, 0, out BasicInformation original, size)) return Win32Error("GetFileInformationByHandleEx(FileBasicInfo)");
         if ((original.Attributes & 1) == 0) return Disposition(handle);
-        using var attributes = ReOpenFile(handle, WriteAttributes | Synchronize, ShareAll, BackupSemantics | OpenReparsePoint);
-        if (attributes.IsInvalid) return Win32Error("ReOpenFile(FILE_WRITE_ATTRIBUTES)");
+        SafeFileHandle reopened;
+        try { reopened = FileLease.Reopen(handle, WriteAttributes | Synchronize); }
+        catch (Win32Exception error) { return error; }
+        using var attributes = reopened;
         var cleared = new BasicInformation { Attributes = Settable(original.Attributes & ~1u) };
         if (!SetFileInformationByHandle(attributes, 0, ref cleared, size)) return Win32Error("SetFileInformationByHandle(FileBasicInfo) clearing read-only");
         var deleted = Disposition(handle);
@@ -219,7 +221,7 @@ internal static class NativeFiles
             (Exception?)deleted ?? restore);
     }
 
-    private static uint Settable(uint attributes) => (attributes & 0x31A7) is 0 ? (uint)FileAttributes.Normal : attributes & 0x31A7;
+    private static uint Settable(uint attributes) => attributes is 0 ? (uint)FileAttributes.Normal : attributes;
 
     private static Win32Exception? Disposition(SafeFileHandle handle)
     {
@@ -468,8 +470,6 @@ internal static class NativeFiles
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, byte[] buffer, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInformation value, uint size);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern SafeFileHandle ReOpenFile(SafeFileHandle handle, uint access, uint share, uint flags);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]

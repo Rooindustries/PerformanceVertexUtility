@@ -596,9 +596,16 @@ public sealed class FileLease : IDisposable
     internal static SafeFileHandle OpenDirectoryChild(SafeFileHandle parent, string name)
         => OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize, 7, 1, 0x00600020);
 
+    internal static SafeFileHandle Reopen(SafeFileHandle handle, uint access) => OpenAt(handle, "", access, 7, 1, 0x00200020);
+
     private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options)
     {
         RequireComponent(name);
+        return OpenAt(parent, name, access, sharing, disposition, options);
+    }
+
+    private static SafeFileHandle OpenAt(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options)
+    {
         var buffer = Marshal.StringToHGlobalUni(name);
         var unicode = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
         try
