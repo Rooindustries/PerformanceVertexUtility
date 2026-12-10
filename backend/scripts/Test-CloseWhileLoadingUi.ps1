@@ -12,10 +12,10 @@ $work=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-close-while-loading-
 $appRoot=Join-Path $work 'root'
 $appOut=Join-Path $work 'app\'
 $markerKey='Software\RooIndustriesCloseWhileLoadingFixture-'+[guid]::NewGuid().ToString('N')
-$fixture=Join-Path $work 'windows.json'
 $data=Join-Path $work 'data'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
+$helpers=[Collections.Generic.List[object]]::new()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A=[Windows.Automation.AutomationElement]
 $TS=[Windows.Automation.TreeScope]
@@ -44,6 +44,23 @@ function Get-Helper{
     $filter="ParentProcessId=$($app.Id) AND CommandLine LIKE '%tweak-status%'"
     Get-CimInstance Win32_Process -Filter $filter|Select-Object -First 1
 }
+function Wait-Settled{
+    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^\d+ settings' -and $status -notmatch 'checking'} 'the Windows tweaks page to finish reading' 300|Out-Null
+}
+function Start-Read{
+    (Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $found=Wait-Until {Get-Helper} 'the Windows tweaks read to start' 60
+    $script:helpers.Add($found)
+    $found
+}
+function Stop-Helpers{
+    foreach($helper in $script:helpers){
+        $deadline=[DateTime]::UtcNow.AddSeconds(60)
+        while([DateTime]::UtcNow -lt $deadline -and (Get-CimInstance Win32_Process -Filter ('ProcessId='+$helper.ProcessId))){Start-Sleep -Milliseconds 200}
+        Stop-OwnedRow $helper
+    }
+    $script:helpers.Clear()
+}
 function Stop-App{
     if(-not $script:app -or $script:app.HasExited){return}
     $script:app.CloseMainWindow()|Out-Null
@@ -52,8 +69,7 @@ function Stop-App{
     if($problem){throw $problem}
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
-$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
-$setNames+=@('ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
+$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -73,41 +89,43 @@ try {
     if($LASTEXITCODE -ne 0){throw 'The helper test build failed'}
     & $DotNetPath build $appProject -c Debug -p:Platform=x64 -p:WindowsAppSDKSelfContained=true "-p:OutDir=$appOut" @hooks
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
-    $request=@{schemaVersion=1;repoRoot=$appRoot;fixturePath=$fixture;confirm=$true}|ConvertTo-Json
-    $output=$request|& $DotNetPath (Join-Path $appRoot 'backend\bin\optimizer\Optimizer.Host.dll') 'tweak-fixture-create' '-'
-    if($LASTEXITCODE -ne 0){throw ('The tweak fixture could not be made: '+($output -join ' '))}
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
-    $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
-    $delays=@(0,150,300,600)
+    $offsets=@(100,300,500,700)
     $counted=0
-    for($attempt=0;$counted -lt $Tries -and $attempt -lt 3*$Tries;$attempt++){
-        $delay=$delays[$attempt%$delays.Count]
+    for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
+        $offset=$offsets[$attempt%$offsets.Count]
         $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
         $receipt=New-OwnedProcess $app
-        Wait-Until {Find-Id 'WindowsTweaksList'} 'the Windows tweaks page' 240|Out-Null
-        $helper=Wait-Until {$found=Get-Helper;if($found){$found}elseif((Find-Id 'WindowsTweaksRefresh').Current.IsEnabled){'loaded'}} 'the Windows tweaks read to start' 120
-        Start-Sleep -Milliseconds $delay
-        $reading=$helper -isnot [string] -and [bool](Get-CimInstance Win32_Process -Filter ('ProcessId='+$helper.ProcessId))
+        Wait-Settled
+        $read=Start-Read
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        Wait-Until {-not (Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))} 'the measured Windows tweaks read to end' 300|Out-Null
+        $length=[int]$watch.ElapsedMilliseconds
+        Wait-Settled
+        $read=Start-Read
+        Start-Sleep -Milliseconds ([Math]::Max(0,$length-$offset))
+        $reading=[bool](Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))
         try{
             Stop-OwnedValidationApp $app $receipt
             $closed=''
         }catch{$closed=': '+$_.Exception.Message}
+        Stop-Helpers
         if($reading){$counted++}
-        $when=if($reading){'while the Windows tweaks read ran'}else{'after the Windows tweaks read had finished'}
-        Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' ('+$delay+' ms after it started) and the app ends with exit code 0'+$closed)
+        $when=if($reading){'while the Windows tweaks read ran'}else{'after the Windows tweaks read had ended'}
+        Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends) and the app ends with exit code 0'+$closed)
     }
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
 } finally {
     try {
-        Stop-App
+        try{Stop-App}finally{Stop-Helpers}
     } finally {
         Restore-RooIndustriesEnvironment $savedEnvironment
         try {
             [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
         } finally {
-            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $work -Recurse -Force
         }
     }
 }
