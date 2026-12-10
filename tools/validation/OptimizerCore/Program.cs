@@ -7,6 +7,7 @@ using RooIndustries.Optimizer;
 var machineKeys = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is not { Length: > 0 } && PolicyRootSecurity.Elevated() ? MachineKeyBaseline.Snapshot() : null;
 var markerKey = @"Software\RooIndustriesCoreFixture-" + Guid.NewGuid().ToString("N");
 using var markerFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.LocalMachine, markerKey);
+using var receiptFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.CurrentUser, markerKey);
 if (markerFixture is not null) Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", markerKey);
 #endif
 try
