@@ -9,6 +9,10 @@ public sealed record SnapshotProcess(int ProcessId, string CreationTimeFileTimeU
 
 public static class ProcessSnapshot
 {
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<Dictionary<int, SnapshotProcess>>? Taken { get; set; }
+
+#endif
     public static Dictionary<int, SnapshotProcess> Take()
     {
         if (IntPtr.Size != 8) return Fallback();
@@ -40,6 +44,9 @@ public static class ProcessSnapshot
                     if (next == 0) break;
                     offset += next;
                 }
+#if GOVERNOR_TEST_HOOKS
+                Taken?.Invoke(found);
+#endif
                 return found;
             }
             finally { Marshal.FreeHGlobal(buffer); }
