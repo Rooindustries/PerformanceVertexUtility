@@ -6,7 +6,7 @@ $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 if($Release){. (Join-Path $root 'tools\validation\Shared\RegistryRedirect.ps1');Assert-RooIndustriesDisposableMachine;$machineKeys=Get-RooIndustriesMachineKeySnapshot}
 $mode=if($Release){'release'}else{'dev'}
 $properties=@();if($Release){$properties+='-p:RooIndustriesRelease=true'}
-$hooks=if($Release){@()}else{@('-p:GovernorTestHooks=true')}
+$hooks=@();if(-not$Release){$hooks+='-p:GovernorTestHooks=true'}
 $core=Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj'
 $boundary=Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'
 $scenarios=if($Scenario -eq 'all'){@('control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','firmware-provider','firmware-extractor','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','registry-hook','test-modules','app-script-constrained','app-host-constrained')}else{@($Scenario)}
