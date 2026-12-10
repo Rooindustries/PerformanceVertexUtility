@@ -214,6 +214,7 @@ begin
   Calls := '';
   if SetupFolder <> '' then LoadStringFromFile(SetupFolder + '\calls.txt', Calls);
   SaveStringToFile(ProofWork + '\calls.txt', String(Calls), False);
+  SaveStringToFile(ProofWork + '\phase.txt', 'finish', False);
   ProductDeinitializeSetup();
   ProofOverride(HKCU, 0);
   ProofClose(ProofUserKey);
@@ -422,7 +423,8 @@ $wrapper
                 for($i=0;$i -lt 40 -and -not(Test-Path -LiteralPath $started);$i++){Start-Sleep -Milliseconds 250}
                 $logged=[IO.File]::ReadAllText((Join-Path $OutDir ($run+'-inno.log')))
                 if($case -eq 'skip-relaunch'){Check ($exit -eq $prepareRefusedExit -and $report -match '(?m)^returned=0' -and (Test-Path -LiteralPath $started) -and $logged.Contains('Relaunched the app after update setup.')) 'A silent update that stops before its app folder check checks the folder at the end and relaunches the app when it passes' ($report+$logged)}
-                else{Check ($exit -eq $prepareRefusedExit -and $report -match '(?m)^returned=0' -and $logged.Contains('APP_FOLDER_REFUSED '+$app) -and -not(Test-Path -LiteralPath $started) -and (Get-TreeState $top) -ceq $before) 'A silent update that stops before its app folder check starts nothing when the check at the end refuses the folder' ($report+$logged)}
+                else{Check ($exit -eq $prepareRefusedExit -and $report -match '(?m)^returned=0' -and $logged.Contains('APP_FOLDER_REFUSED '+$app) -and -not(Test-Path -LiteralPath $started) -and (Get-TreeState $top) -ceq $before) 'A silent update that stops before its app folder check starts nothing when the check at the end refuses the folder' ($report+$logged)
+                    Check (@(($report -split '\r?\n') -like 'finish-box=*').Count -eq 1 -and $report -match ('(?m)^finish-box=The app folder '+[regex]::Escape($app)+' passes through a link')) 'A silent update that stops before its app folder check shows the refusal at the end once, in a message box the silent switches do not hide' $report}
                 continue
             }
             if($case -eq 'retry-relaunch'){

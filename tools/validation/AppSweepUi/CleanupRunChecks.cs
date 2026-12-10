@@ -257,6 +257,27 @@ static class CleanupRunChecks
                 return wrong.Count == 0 ? null : string.Join(" | ", wrong);
             });
 
+            await Scenario("A removal that safety checks block still names the linked folder it left in place", async () =>
+            {
+                var (model, remover, _, run) = StartApply(appA);
+                remover.SetResult(JsonSerializer.Serialize(new
+                {
+                    actionId = "apps.invokeUninstallCleanupApplyPackage",
+                    appId = appA.AppId,
+                    dryRun = true,
+                    status = "blocked",
+                    executionMode = "preview-or-blocked",
+                    gates = new[] { new { gateId = "confirm-apply", required = true, satisfied = false, blocking = true } },
+                    errors = Array.Empty<object>(),
+                    skipped = new[] { new { target = @"C:\Fixture\Linked" } },
+                    summary = new { deletedCount = 0, cleanupItemCount = 1, blockingGateCount = 2 },
+                }));
+                await run;
+                return model.CleanupExecutionState == "Not ready to remove yet."
+                    && model.CleanupExecutionDetail == "2 safety checks haven't passed. Nothing was removed. Left in place because it changed after its backup, a link is in the way, or it couldn't be checked: C:\\Fixture\\Linked."
+                    ? null : model.CleanupExecutionState + " | " + model.CleanupExecutionDetail;
+            });
+
             await Scenario("A saved restore for another app shows while a cleanup runs, and Restore unlocks only when the run ends", async () =>
             {
                 var runs = Path.Combine(root, "runs-" + Guid.NewGuid().ToString("N"));

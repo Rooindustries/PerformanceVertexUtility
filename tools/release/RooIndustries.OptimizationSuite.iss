@@ -310,7 +310,7 @@ end;
 
 procedure DeinitializeSetup();
 var
-  AppPath: String;
+  AppPath, Refusal: String;
   Code: Integer;
 begin
   if GovernorSuspended and not GovernorResumed then
@@ -327,7 +327,10 @@ begin
   end;
   if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') and not AppFolderChecked then
     try
-      AppFolderPassed := AppFolderRefusal = '';
+      Refusal := AppFolderRefusal;
+      if Refusal <> '' then
+        MsgBox(Refusal, mbError, MB_OK);
+      AppFolderPassed := Refusal = '';
     except
       Log('APP_FOLDER_REFUSED ' + GetExceptionMessage);
     end;

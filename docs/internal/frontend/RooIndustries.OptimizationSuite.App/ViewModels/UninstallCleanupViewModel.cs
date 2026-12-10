@@ -733,6 +733,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || (applied && (status == "preview" || dryRun && status is ("success" or "partial" or "cleanup-review-required"))))
             {
                 NotConfirmed("The response mode did not match the requested operation.");
+                CleanupExecutionDetail += LeftUnderLink(root);
                 return;
             }
 
@@ -740,6 +741,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || (status == "success" && (mode != "real" || !GatesPermit(root, false))))
             {
                 NotConfirmed("The response contains missing or conflicting completion checks.");
+                CleanupExecutionDetail += LeftUnderLink(root);
                 return;
             }
 
@@ -791,7 +793,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 CleanupExecutionDetail = FinalCheckPassed
                     ? "Checked " + cleanupItems.ToString(CultureInfo.InvariantCulture) + (cleanupItems == 1 ? " file or folder" : " files and folders") + ". Nothing was removed yet."
                     : "Nothing was removed. Make the list again, then run the final check.";
-                if (FinalCheckPassed) CleanupExecutionDetail += LeftUnderLink(root);
+                CleanupExecutionDetail += LeftUnderLink(root);
                 SetSelectedRecovery(expectedAppId);
                 return;
             }
@@ -802,6 +804,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             CleanupExecutionDetail = blocking > 0
                 ? blocking.ToString(CultureInfo.InvariantCulture) + (blocking == 1 ? " safety check hasn't" : " safety checks haven't") + " passed. Nothing was removed."
                 : "Nothing was removed.";
+            CleanupExecutionDetail += LeftUnderLink(root);
             SetSelectedRecovery(expectedAppId);
         }
         catch (Exception error)
