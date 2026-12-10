@@ -17,10 +17,7 @@ $data=Join-Path $work 'data'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
 $helpers=[Collections.Generic.List[object]]::new()
-$limitedLaunches=[Collections.Generic.List[object]]::new()
-$signIn=$null
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-Add-Type 'using System;using System.Runtime.InteropServices;public static class RooIndustriesCloseWhileLoading{[DllImport("ntdll.dll")]public static extern int NtSuspendProcess(IntPtr h);[DllImport("ntdll.dll")]public static extern int NtResumeProcess(IntPtr h);}'
 $A=[Windows.Automation.AutomationElement]
 $TS=[Windows.Automation.TreeScope]
 function Check([bool]$Condition,[string]$Name){
@@ -243,58 +240,10 @@ try {
         $null=$app.WaitForExit(10000)
         Stop-Helpers
     }
-    $plainPid=Join-Path $work 'plain-app.pid'
-    $plainScript=@'
-$env:ROO_INDUSTRIES_TEST_DATA_ROOT='PLAIN_DATA'
-$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT='PLAIN_REGISTRY'
-$env:ROO_INDUSTRIES_BACKEND_ROOT='PLAIN_BACKEND'
-$env:ROO_INDUSTRIES_DOTNET_EXE='PLAIN_DOTNET'
-$env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
-$medium=Start-Process -FilePath 'PLAIN_CMD' -ArgumentList '/c','"PLAIN_APP"' -WindowStyle Hidden -PassThru
-while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($medium.Id) AND Name='RooIndustries.OptimizationSuite.App.exe'")){Start-Sleep -Milliseconds 100}
-[IO.File]::WriteAllText('PLAIN_PID',[string]$plain.ProcessId)
-(Get-Process -Id $plain.ProcessId).WaitForExit()
-'@
-    $plainCmd=Join-Path $work 'cmd.exe'
-    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $plainCmd
-    $null=icacls.exe $plainCmd /setintegritylevel medium
-    if($LASTEXITCODE -ne 0){throw 'The medium integrity command shell could not be labeled'}
-    $null=Start-RooIndustriesLimited $work (Format-RooIndustriesScript $plainScript @{PLAIN_DATA=$data;PLAIN_REGISTRY=$markerKey;PLAIN_BACKEND=$appRoot;PLAIN_DOTNET=$DotNetPath;PLAIN_APP=(Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe');PLAIN_CMD=$plainCmd;PLAIN_PID=$plainPid}) $limitedLaunches
-    $plain=Get-Process -Id ([int](Wait-Until {[IO.File]::ReadAllText($plainPid)} 'the copy without administrator rights to start' 60))
-    $null=$plain.Handle
-    Wait-Until {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$plain.Id))} 'the window of the copy without administrator rights' 120|Out-Null
-    $flag=Join-Path $work 'hold-sign-in.flag'
-    $starts=@(Get-LogLine '*Started at sign-in for saved launch settings*').Count
-    $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag
-    $signIn=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -ArgumentList '--saved-settings' -PassThru
-    $signInReceipt=New-OwnedProcess $signIn
-    $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
-    $null=$signIn.Handle
-    Wait-Until {@(Get-LogLine '*Started at sign-in for saved launch settings*').Count -gt $starts} 'the sign-in copy to start' 120|Out-Null
-    New-Item -ItemType File -Path $flag|Out-Null
-    Start-Sleep -Seconds 1
-    if([RooIndustriesCloseWhileLoading]::NtSuspendProcess($signIn.Handle) -ne 0){throw 'The sign-in copy could not be paused'}
-    try{
-        $plain.CloseMainWindow()|Out-Null
-        $plainEnded=$plain.WaitForExit(20000) -and $plain.ExitCode -eq 0
-        $receipt=Start-App
-        Wait-Until {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))} 'the window of the copy with administrator rights' 120|Out-Null
-    }finally{
-        if([RooIndustriesCloseWhileLoading]::NtResumeProcess($signIn.Handle) -ne 0){throw 'The sign-in copy could not be resumed'}
-    }
-    $stayed=-not $signIn.WaitForExit(12000)
-    Remove-Item -LiteralPath $flag
-    $ended=$signIn.WaitForExit(20000) -and $signIn.ExitCode -eq 0
-    if(-not $ended){Stop-OwnedProcess $signInReceipt}
-    Check ($plainEnded -and $stayed -and $ended) ('With a change running in the sign-in copy, the copy without administrator rights closes (ended: '+$plainEnded+') and one with them takes the single-window key, the sign-in copy stays open 12 s while the change runs (stayed: '+$stayed+') and ends with exit code 0 once it finishes (ended: '+$ended+')')
-    @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
-    Stop-OwnedProcess $receipt
-    $null=$app.WaitForExit(10000)
-    Stop-Helpers
     Check (-not (Get-SignInStart).Count) 'No sign-in start is left for the test saved launch settings'
 } finally {
     try {
-        try{Stop-App}finally{try{if($signIn -and -not $signIn.HasExited){Stop-OwnedProcess $signInReceipt}}finally{try{foreach($problem in @(Close-RooIndustriesLimited $limitedLaunches 30)){$failures.Add('Cleanup: '+$problem)}}finally{try{Stop-Helpers}finally{Get-SignInStart|Unregister-ScheduledTask -Confirm:$false}}}}
+        try{Stop-App}finally{try{Stop-Helpers}finally{Get-SignInStart|Unregister-ScheduledTask -Confirm:$false}}
     } finally {
         Restore-RooIndustriesEnvironment $savedEnvironment
         try {

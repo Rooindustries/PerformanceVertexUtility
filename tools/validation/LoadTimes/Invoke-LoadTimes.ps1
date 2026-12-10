@@ -9,7 +9,7 @@
     [int]$ColdTweaksRuns = 2,
     [int]$Minutes = 45,
     [switch]$SkipAdvanced,
-    [ValidateSet('loadtimes', 'invalidation', 'modes', 'migration-before', 'migration-after', 'migration-undo-blocker', 'migration-timer-on', 'migration-clm-remove', 'permissions', 'hardware', 'launchers', 'launchers-session', 'override', 'incomplete', 'incomplete-before')][string]$Scenario = 'loadtimes',
+    [ValidateSet('loadtimes', 'invalidation', 'modes', 'migration-before', 'migration-after', 'migration-undo-blocker', 'migration-timer-on', 'migration-clm-remove', 'permissions', 'hardware', 'launchers', 'launchers-session', 'sign-in-hold', 'override', 'incomplete', 'incomplete-before')][string]$Scenario = 'loadtimes',
     [int]$MemoryPasses = 0,
     [string]$GcDump,
     [switch]$Uninstall,
@@ -75,7 +75,7 @@ $ruleTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Obj
 $sessionTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'Roo Industries Protected Session *' } | ForEach-Object { $_.TaskPath + $_.TaskName })
 if ($SetupPath -and $installedBefore) { throw 'The app is already installed; no verified rollback installer was supplied, so replacement is refused.' }
 $task = 'RooIndustries_LoadTimes'
-$standalone = 'loadtimes', 'invalidation', 'modes', 'hardware', 'launchers', 'launchers-session', 'override', 'incomplete', 'incomplete-before'
+$standalone = 'loadtimes', 'invalidation', 'modes', 'sign-in-hold', 'hardware', 'launchers', 'launchers-session', 'override', 'incomplete', 'incomplete-before'
 $ifeoProbe = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesProtectedGameProbe.exe'
 try {
 if ($SetupPath) {
@@ -97,7 +97,7 @@ if (-not $explorer) { throw 'No interactive desktop session.' }
 $sid = (Invoke-CimMethod -InputObject $explorer -MethodName GetOwnerSid).Sid
 if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { throw 'A previous load-times task exists; recover it before starting this run.' }
 $ps = Join-Path $PSHOME 'powershell.exe'
-$scenarioScript = @{ invalidation = 'Test-CacheInvalidation.ps1'; modes = 'Test-ModesAndErrors.ps1'; 'migration-before' = 'Test-UpgradeMigration.ps1'; 'migration-after' = 'Test-UpgradeMigration.ps1'; 'migration-undo-blocker' = 'Test-UpgradeMigration.ps1'; 'migration-timer-on' = 'Test-UpgradeMigration.ps1'; 'migration-clm-remove' = 'Test-UpgradeMigration.ps1'; permissions = 'Test-DataFolderPermissions.ps1'; hardware = 'Test-HardwareAge.ps1'; launchers = 'Test-ElevatedLaunchers.ps1'; 'launchers-session' = 'Test-ElevatedLaunchers.ps1'; override = 'Test-HelperStart.ps1'; incomplete = 'Test-HelperStart.ps1'; 'incomplete-before' = 'Test-HelperStart.ps1' }[$Scenario]
+$scenarioScript = @{ invalidation = 'Test-CacheInvalidation.ps1'; modes = 'Test-ModesAndErrors.ps1'; 'migration-before' = 'Test-UpgradeMigration.ps1'; 'migration-after' = 'Test-UpgradeMigration.ps1'; 'migration-undo-blocker' = 'Test-UpgradeMigration.ps1'; 'migration-timer-on' = 'Test-UpgradeMigration.ps1'; 'migration-clm-remove' = 'Test-UpgradeMigration.ps1'; permissions = 'Test-DataFolderPermissions.ps1'; hardware = 'Test-HardwareAge.ps1'; launchers = 'Test-ElevatedLaunchers.ps1'; 'launchers-session' = 'Test-ElevatedLaunchers.ps1'; 'sign-in-hold' = 'Test-SignInHold.ps1'; override = 'Test-HelperStart.ps1'; incomplete = 'Test-HelperStart.ps1'; 'incomplete-before' = 'Test-HelperStart.ps1' }[$Scenario]
 $scenarioExtra = @{ 'migration-before' = ' -Phase before'; 'migration-after' = ' -Phase after'; 'migration-undo-blocker' = ' -Phase undo-blocker'; 'migration-timer-on' = ' -Phase timer-on'; 'migration-clm-remove' = ' -Phase clm-remove'; 'launchers-session' = ' -Part session'; override = ' -Check override'; incomplete = ' -Check incomplete'; 'incomplete-before' = ' -Check incomplete -Before' }[$Scenario]
 $arguments = if ($scenarioScript) { '--headless "' + $ps + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot $scenarioScript) + '" -OutDir "' + $out + '" -Exe "' + $exe + '"' + $scenarioExtra }
 else { '--headless "' + $ps + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Measure-AppLoadTimes.ps1') + '" -Label "' + $Label + '" -OutDir "' + $out + '" -ColdRuns ' + $ColdRuns + ' -Tours ' + $Tours + ' -ColdTweaksRuns ' + $ColdTweaksRuns + ' -MemoryPasses ' + $MemoryPasses + $(if ($GcDump) { ' -GcDump "' + $GcDump + '"' } else { '' }) + ' -Exe "' + $exe + '"' + $(if ($SkipAdvanced) { ' -SkipAdvanced' } else { '' }) }
