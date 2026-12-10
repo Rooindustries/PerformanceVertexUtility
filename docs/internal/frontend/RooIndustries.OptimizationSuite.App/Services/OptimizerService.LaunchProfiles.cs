@@ -87,6 +87,7 @@ public sealed partial class OptimizerService
 
     public async Task<LaunchProfileEntry> SaveLaunchProfileAsync(GameSessionReview review)
     {
+        await ScriptStorageAsync().ConfigureAwait(false);
         var root = Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), "launch-profile-" + review.Plan.OperationId);
         using (await HoldProfilesAsync().ConfigureAwait(false))
         {
@@ -106,6 +107,7 @@ public sealed partial class OptimizerService
 
     public async Task<string?> DisableLaunchProfileAsync(string root)
     {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
         using (await HoldProfilesAsync().ConfigureAwait(false))
         {
             var entry = ReadLaunchProfile(root);
@@ -158,6 +160,7 @@ public sealed partial class OptimizerService
     // On while any saved settings are on, so they turn on after a restart too; off once there are certainly none.
     public async Task KeepSavedSettingsAtSignInAsync()
     {
+        await ScriptStorageAsync().ConfigureAwait(false);
         await EnsureStorageAsync().ConfigureAwait(false);
         using (await HoldProfilesAsync().ConfigureAwait(false))
             switch (SavedLaunchSettingsState())

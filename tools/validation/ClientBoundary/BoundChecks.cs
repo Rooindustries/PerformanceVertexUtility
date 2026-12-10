@@ -562,6 +562,18 @@ static class BoundChecks
                 var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log"));
                 return finished && error is null && calls.Length == 1 && calls[0].EndsWith(" tweak-apply", StringComparison.Ordinal);
             });
+            await Scenario("A Windows settings Apply whose check for PowerShell fails keeps its saved choices, runs no apply and names the failed check", async () =>
+            {
+                var state = NewState("apply-recheck-failed");
+                var review = Review(state, Plan("bounds")) with { Requested = [new("setting", "option")] };
+                OperationFiles.Write(Path.Combine(state, "plan.json"), Plan("bounds"));
+                File.WriteAllText(Path.Combine(state, "preview-fail"), "");
+                var saved = false;
+                var (error, _, finished) = await Call(() => Service(state).ApplyWindowsTweaksAsync(review, beforeChange: () => { saved = true; return Task.CompletedTask; }));
+                var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log"));
+                return finished && saved && error?.Message == "Couldn't check whether these Windows changes need PowerShell, so none were made. " + FakeHost.PreviewFailure
+                    && calls is [var only] && only.EndsWith(" tweak-preview", StringComparison.Ordinal) && !DataGeneration.Changing;
+            });
             await Scenario("Applying Windows features is not stopped by the apply bound because killing the feature servicing is not proven recoverable", async () =>
             {
                 var state = NewState("apply-features-unbounded");
