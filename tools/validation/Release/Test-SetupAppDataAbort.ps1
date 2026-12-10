@@ -281,7 +281,7 @@ $wrapper
     $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','unreadable-entry','retry','relaunch','retry-relaunch')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
     function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){try{(Get-FileHash -LiteralPath $_.FullName).Hash}catch{'unreadable'}})}) -join "`n"}
-    function Open-LockedEntry{if(-not $script:locked){return $true};icacls.exe $script:locked /setowner '*S-1-5-32-544' /Q|Out-Null;$given=$LASTEXITCODE;icacls.exe $script:locked /reset /Q|Out-Null;if($given -ne 0 -or $LASTEXITCODE -ne 0){return $false};$script:locked=$null;$true}
+    function Open-LockedEntry{if(-not $script:locked){return $true};takeown.exe /F $script:locked /A|Out-Null;$given=$LASTEXITCODE;icacls.exe $script:locked /reset /Q|Out-Null;if($given -ne 0 -or $LASTEXITCODE -ne 0){return $false};$script:locked=$null;$true}
     function Start-ProofSetup([string]$Name,[string]$Extra=''){
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+'  /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'+$Extra))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
