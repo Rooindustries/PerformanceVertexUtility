@@ -22,7 +22,7 @@ try {
     }
     $project=Join-Path $backend 'native\Optimizer.Host\Optimizer.Host.csproj'
     $hostOutput=Join-Path $source 'bin\optimizer'
-    & $DotNetPath publish $project -c Release --self-contained false -p:GovernorTestHooks=true -o $hostOutput|Out-Null
+    & $DotNetPath publish $project -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o $hostOutput|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Cleanup host build failed'}
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder
     $original=(& $command -Action Status -DotNetPath $DotNetPath)|ConvertFrom-Json

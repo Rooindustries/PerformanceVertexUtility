@@ -389,7 +389,7 @@ try {
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }
-    Assert ($partial.status -eq 'success' -and -not $partial.dryRun -and $partial.summary.deletedCount -eq 1 -and $partial.summary.restoreReady -and $partial.summary.skippedCount -eq 1 -and $partial.skipped[0].target -eq $case.targets[1] -and (Test-Path -LiteralPath $case.targets[1])) 'A target another program holds open is kept and named while the other target is removed'
+    Assert ($partial.status -eq 'success' -and -not $partial.dryRun -and $partial.summary.deletedCount -eq 1 -and $partial.summary.partlyRemovedCount -eq 0 -and $partial.summary.restoreReady -and $partial.summary.skippedCount -eq 1 -and $partial.skipped[0].target -eq $case.targets[1] -and (Test-Path -LiteralPath $case.targets[1])) 'A target another program holds open is kept and named while the other target is removed'
     $partialJournal=Get-Content $a.RollbackManifestPath -Raw | ConvertFrom-Json
     Assert ($partialJournal.fileBackups[1].deleteAttempted -and -not $partialJournal.fileBackups[1].deleted) 'Failed deletion remains distinguishable from successful deletion'
     $retry=Read-Result (& $applyScript @a)
