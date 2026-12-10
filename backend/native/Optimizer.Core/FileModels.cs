@@ -5,6 +5,7 @@ namespace RooIndustries.Optimizer;
 
 public sealed record FileIdentity([property: JsonRequired] ulong Volume, [property: JsonRequired] string Id);
 public sealed record FileStreamDigest(string Name, long Length, string Sha256);
+public sealed record TreeEntry([property: JsonRequired] string Relative, [property: JsonRequired] FileIdentity Identity, [property: JsonRequired] long Length, [property: JsonRequired] long LastWriteTime, [property: JsonRequired] bool Folder);
 
 public sealed record FileSnapshot
 {

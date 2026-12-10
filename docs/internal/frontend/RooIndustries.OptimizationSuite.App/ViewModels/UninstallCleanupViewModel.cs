@@ -703,6 +703,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         if (string.IsNullOrWhiteSpace(json) || operationError is not null)
         {
             NotConfirmed(operationError);
+            CleanupExecutionDetail += LeftUnderLink(json, expectedAppId);
             return;
         }
 
@@ -725,6 +726,12 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             var hasDryRun = TryExtractBool(root, out var dryRun, "dryRun");
             var blocking = ExtractInt(root, "summary", "blockingGateCount");
             var deleted = ExtractInt(root, "summary", "deletedCount");
+            var partly = ExtractInt(root, "summary", "partlyRemovedCount");
+            static string Items(int count) => count.ToString(CultureInfo.InvariantCulture) + (count == 1 ? " item" : " items");
+            var removed = deleted > 0 && partly > 0 ? Items(deleted) + " removed and " + partly.ToString(CultureInfo.InvariantCulture) + " partly removed"
+                : deleted > 0 ? Items(deleted) + " removed"
+                : partly > 0 ? Items(partly) + " partly removed"
+                : "";
             var cleanupItems = ExtractInt(root, "summary", "cleanupItemCount");
 
             if (!hasDryRun
@@ -732,6 +739,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || (applied && (status == "preview" || dryRun && status is ("success" or "partial" or "cleanup-review-required"))))
             {
                 NotConfirmed("The response mode did not match the requested operation.");
+                CleanupExecutionDetail += LeftUnderLink(root);
                 return;
             }
 
@@ -739,13 +747,14 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || (status == "success" && (mode != "real" || !GatesPermit(root, false))))
             {
                 NotConfirmed("The response contains missing or conflicting completion checks.");
+                CleanupExecutionDetail += LeftUnderLink(root);
                 return;
             }
 
             if (status == "cleanup-review-required")
             {
                 CleanupExecutionState = "App removed. The old list wasn't used.";
-                CleanupExecutionDetail = "Its uninstaller may have changed things. To clean up what it left, start again from Check.";
+                CleanupExecutionDetail = "Its uninstaller may have changed things. To clean up what it left, start again from Check." + LeftUnderLink(root);
                 StartAgain();
                 SetSelectedRecovery(expectedAppId);
                 return;
@@ -753,12 +762,13 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if (status == "success")
             {
                 SetSelectedRecovery(expectedAppId);
-                CleanupExecutionState = deleted > 0
-                    ? "Done: " + deleted.ToString(CultureInfo.InvariantCulture) + " item" + (deleted == 1 ? "" : "s") + " removed."
+                CleanupExecutionState = removed.Length > 0 ? "Done: " + removed + "."
+                    : ExtractInt(root, "summary", "skippedCount") > 0 ? "Done. Nothing was removed."
                     : "Done. Nothing needed removing.";
                 CleanupExecutionDetail = CleanupRestoreAvailable
                     ? "Restore can put them back."
                     : "No backup was confirmed, so Restore isn't offered.";
+                CleanupExecutionDetail += LeftUnderLink(root);
                 StartAgain();
                 return;
             }
@@ -766,7 +776,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if (status == "needs-reconciliation")
             {
                 CleanupExecutionState = "Check whether the app is gone.";
-                CleanupExecutionDetail = "Its uninstaller was still running, so it was left to finish. When it's done, start again from Check.";
+                CleanupExecutionDetail = "Its uninstaller was still running, so it was left to finish. When it's done, start again from Check." + LeftUnderLink(root);
                 StartAgain();
                 SetSelectedRecovery(expectedAppId);
                 return;
@@ -774,7 +784,8 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if (status is "partial" or "failed")
             {
                 CleanupExecutionState = !applied ? "Final check failed." : status == "partial" ? "Removal stopped partway." : "Removal failed.";
-                CleanupExecutionDetail = !applied ? RetryFinalCheck : deleted.ToString(CultureInfo.InvariantCulture) + (deleted == 1 ? " item was" : " items were") + " removed. " + RetryRemoval;
+                CleanupExecutionDetail = !applied ? RetryFinalCheck : (removed.Length > 0 ? removed : "Nothing was removed") + ". " + RetryRemoval;
+                CleanupExecutionDetail += LeftUnderLink(root);
                 if (applied) StartAgain();
                 else FinalCheckPassed = false;
                 SetSelectedRecovery(expectedAppId);
@@ -788,6 +799,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 CleanupExecutionDetail = FinalCheckPassed
                     ? "Checked " + cleanupItems.ToString(CultureInfo.InvariantCulture) + (cleanupItems == 1 ? " file or folder" : " files and folders") + ". Nothing was removed yet."
                     : "Nothing was removed. Make the list again, then run the final check.";
+                CleanupExecutionDetail += LeftUnderLink(root);
                 SetSelectedRecovery(expectedAppId);
                 return;
             }
@@ -798,6 +810,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             CleanupExecutionDetail = blocking > 0
                 ? blocking.ToString(CultureInfo.InvariantCulture) + (blocking == 1 ? " safety check hasn't" : " safety checks haven't") + " passed. Nothing was removed."
                 : "Nothing was removed.";
+            CleanupExecutionDetail += LeftUnderLink(root);
             SetSelectedRecovery(expectedAppId);
         }
         catch (Exception error)
@@ -1099,6 +1112,32 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         }
 
         return command.CommandType is "msi-uninstall-string" or "registry-uninstall-string";
+    }
+
+    private static string LeftUnderLink(string? json, string expectedAppId)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json ?? "");
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && ExtractString(root, "actionId") == "apps.invokeUninstallCleanupApplyPackage"
+                && ExtractString(root, "appId") == expectedAppId
+                ? LeftUnderLink(root)
+                : "";
+        }
+        catch (JsonException)
+        {
+            return "";
+        }
+    }
+
+    private static string LeftUnderLink(JsonElement root)
+    {
+        var targets = root.TryGetProperty("skipped", out var skipped) && skipped.ValueKind == JsonValueKind.Array
+            ? skipped.EnumerateArray().Select(item => ExtractString(item, "target")).OfType<string>().ToArray()
+            : Array.Empty<string>();
+        return targets.Length == 0 ? "" : " Left in place because it changed after its backup, a link is in the way, or it couldn't be checked: " + string.Join("; ", targets) + ".";
     }
 
     private static string? ExtractString(JsonElement root, params string[] path)

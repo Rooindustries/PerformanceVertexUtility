@@ -19,6 +19,8 @@ public static class TestStorage
 
     public static string? DataTree => DataRoot is { } root ? Tree(root) : null;
 
+    public static Action<string, string>? DeleteStep { get; set; }
+
     public static string Unlinked(string path)
     {
         var full = Path.GetFullPath(path);

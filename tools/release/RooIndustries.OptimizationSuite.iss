@@ -101,6 +101,8 @@ var
   GovernorResumed: Boolean;
   SetupFolder: String;
   SavedSettingsCopyClosed: Boolean;
+  AppFolderPassed: Boolean;
+  AppFolderChecked: Boolean;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 
@@ -171,10 +173,33 @@ begin
   Result := True;
 end;
 
+function AppFolderRefusal: String;
+var
+  Problem: String;
+begin
+  Result := '';
+  try
+    Problem := AppFolderProblem(ExpandConstant('{app}'));
+  except
+    Problem := GetExceptionMessage;
+  end;
+  if Problem = '' then
+    exit;
+  Result := 'The app folder ' + ExpandConstant('{app}') + ' passes through a link, could not be fully checked, or a standard Windows user owns it or can change it, so it was left unchanged. Remove the link, make Administrators the owner and limit the folder to administrators, then run this again.';
+  Log('APP_FOLDER_REFUSED ' + ExpandConstant('{app}'));
+  Log(Problem);
+  Log(Result);
+end;
+
 function InitializeUninstall(): Boolean;
+var
+  Refusal: String;
 begin
   ClearCodeLoading;
-  Result := True;
+  Refusal := AppFolderRefusal;
+  if Refusal <> '' then
+    MsgBox(Refusal, mbError, MB_OK);
+  Result := Refusal = '';
 end;
 
 function PrepareSetupFolder: Boolean;
@@ -220,7 +245,7 @@ begin
     Result := RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + SetupFolder + '\Invoke-GovernorSetup.ps1" -Action ' + Action +
       ' -AppRoot "' + ExpandConstant('{app}') + '" -StatePath "' + SetupFolder + '\governor-suspended.json" -LogPath "' + LogPath + '" -SetupProcessId ' + IntToStr(GetCurrentProcessId()),
-      SetupFolder, GovernorSetupTimeout, Code) and (Code = 0);
+      SetupFolder, ExpandConstant('{app}'), GovernorSetupTimeout, Code) and (Code = 0);
   except
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
     Result := False;
@@ -239,7 +264,20 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
+  AppFolderChecked := True;
+  AppFolderPassed := False;
+  SetupFolder := '';
+  SavedSettingsCopyClosed := False;
+  GovernorSuspended := False;
+  GovernorResumed := False;
+  Result := AppFolderRefusal;
+  if Result <> '' then
+  begin
+    if WizardSilent then
+      MsgBox(Result, mbError, MB_OK);
+    exit;
+  end;
+  AppFolderPassed := True;
   SavedSettingsCopyClosed := CloseSavedSettingsCopy();
   if not PrepareSetupFolder then
   begin
@@ -272,14 +310,14 @@ end;
 
 procedure DeinitializeSetup();
 var
-  AppPath: String;
+  AppPath, Refusal: String;
   Code: Integer;
 begin
   if GovernorSuspended and not GovernorResumed then
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
-  if SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
+  if AppFolderPassed and SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) and Exec(AppPath, '--saved-settings', ExpandConstant('{app}\app'), SW_HIDE, ewNoWait, Code) then
@@ -287,7 +325,16 @@ begin
     else
       Log('Could not start the app again for saved launch settings; it starts at the next sign-in or when opened.');
   end;
-  if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
+  if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') and not AppFolderChecked then
+    try
+      Refusal := AppFolderRefusal;
+      if Refusal <> '' then
+        MsgBox(Refusal, mbError, MB_OK);
+      AppFolderPassed := Refusal = '';
+    except
+      Log('APP_FOLDER_REFUSED ' + GetExceptionMessage);
+    end;
+  if AppFolderPassed and WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) then
@@ -322,7 +369,7 @@ begin
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-ProtectedGameSession.ps1') + '" -Action RemoveAll -ConfirmApply',
-        ExpandConstant('{app}'), GovernorSetupTimeout, Code);
+        ExpandConstant('{app}'), ExpandConstant('{app}'), GovernorSetupTimeout, Code);
     except
       Log('Game session cleanup could not start: ' + GetExceptionMessage);
       Code := 1;
@@ -337,7 +384,7 @@ begin
     try
       RunBounded(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
         '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\backend\scripts\Invoke-GovernorSetup.ps1') + '" -Action Remove -AppRoot "' +
-        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, GovernorSetupTimeout, Code);
+        ExpandConstant('{app}') + '" -LogPath "' + LogPath + '"', Folder, ExpandConstant('{app}'), GovernorSetupTimeout, Code);
     except
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;
