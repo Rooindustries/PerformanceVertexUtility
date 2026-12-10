@@ -3,6 +3,8 @@ param([Parameter(Mandatory)][string]$OutRoot,
  [Parameter(Mandatory)][DateTimeOffset]$StartUtc,
  [Parameter(Mandatory)][DateTimeOffset]$EndUtc)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong evidence machine.'}
 if($EndUtc -le $StartUtc -or ($EndUtc-$StartUtc).TotalHours -gt 1){throw 'Supply an increasing evidence window no longer than one hour.'}
 . (Join-Path $PSScriptRoot 'Harness.Common.ps1')
