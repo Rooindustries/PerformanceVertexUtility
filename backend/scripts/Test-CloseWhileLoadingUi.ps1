@@ -52,7 +52,9 @@ function Start-Read{
     (Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     $found=Wait-Until {Get-Helper} 'the Windows tweaks read to start' 60
     $script:helpers.Add($found)
-    $found
+    $process=Get-Process -Id $found.ProcessId
+    $null=$process.Handle
+    $process
 }
 function Stop-Helpers{
     foreach($helper in $script:helpers){
@@ -105,13 +107,12 @@ try {
         $receipt=New-OwnedProcess $app
         Wait-Settled
         $read=Start-Read
-        $watch=[Diagnostics.Stopwatch]::StartNew()
-        Wait-Until {-not (Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))} 'the timed Windows tweaks read to end' 60|Out-Null
-        $length=[int]$watch.ElapsedMilliseconds
+        if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
+        $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
         Wait-Settled
         $read=Start-Read
-        Start-Sleep -Milliseconds ([Math]::Max(0,$length-$offset))
-        $reading=[bool](Get-CimInstance Win32_Process -Filter ('ProcessId='+$read.ProcessId))
+        Start-Sleep -Milliseconds ([Math]::Max(0,[int]($read.StartTime.AddMilliseconds($length-$offset)-(Get-Date)).TotalMilliseconds))
+        $reading=-not $read.HasExited
         $watch=[Diagnostics.Stopwatch]::StartNew()
         try{
             Stop-OwnedValidationApp $app $receipt
