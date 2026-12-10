@@ -90,6 +90,7 @@ static class GovernorRestoreChecks
             foreach (var live in new[] { false, true })
                 foreach (var missing in new[] { false, true })
                     Unreadable(check, store, missing, live);
+            Applying(check, store);
 #endif
         }
         finally
@@ -422,6 +423,46 @@ static class GovernorRestoreChecks
         {
             ProcessSnapshot.Taken = null;
             ProcessPolicyStore.ReusedPid = null;
+            Clean(store, probe, rule);
+        }
+    }
+
+    private static void Applying(Action<bool, string> check, ProcessPolicyStore store)
+    {
+        var rule = Rule();
+        rule.Controls["memoryPriority"] = JsonSerializer.SerializeToElement(3);
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = "The app closes while the governor applies the first of its rule's two controls: the record expires, with no issue and no record for the other control, and stopping reports stopped";
+        try
+        {
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            ProcessControlEngine.Reached = stage =>
+            {
+                if (stage != "applying" || probe.HasExited) return;
+                probe.Kill();
+                probe.WaitForExit();
+            };
+            var host = Host(store);
+            var state = host.Tick();
+            ProcessControlEngine.Reached = null;
+            var left = state.Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
+            var issues = state.Issues.Where(issue => issue.RuleId == rule.RuleId).ToArray();
+            var journals = Directory.GetFiles(Path.Combine(store.Root, "operations"), "journal.json", SearchOption.AllDirectories).Length;
+            var stopped = host.Stop().Status;
+            var settled = left.Length == 1 && left[0].Status == "expired" && issues.Length == 0 && journals == 1 && stopped == "stopped";
+            check(settled, name + (settled ? "" : " (got " + stopped + ", " + journals + " records, " + issues.Length + " issues: "
+                + string.Join(", ", left.Select(item => item.Field + " " + item.Status + " " + item.ErrorKind)) + ")"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            ProcessControlEngine.Reached = null;
             Clean(store, probe, rule);
         }
     }
