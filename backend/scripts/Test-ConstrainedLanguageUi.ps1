@@ -314,6 +314,17 @@ try {
         if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
         if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
     }
+    Test-Arm 'The Windows settings review folder has the owner and access rules of a folder the app makes itself' {
+        $sections=[Security.AccessControl.AccessControlSections]'Owner, Access'
+        $made=[IO.Directory]::CreateDirectory((Join-Path $operations ('windows-settings-'+[guid]::NewGuid().ToString('N'))))
+        try{$expected=(Get-Acl -LiteralPath $made.FullName).GetSecurityDescriptorSddlForm($sections)}finally{$made.Delete()}
+        $reviews=@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'windows-settings-*')
+        if(-not $reviews.Count){throw 'The review left no folder to compare'}
+        foreach($review in $reviews){
+            $actual=(Get-Acl -LiteralPath $review.FullName).GetSecurityDescriptorSddlForm($sections)
+            if($actual -cne $expected){throw ('Review folder: '+$actual+' || app folder: '+$expected)}
+        }
+    }
     Test-Arm 'The last saved settings stay on and say why when turning them off is refused' {Test-SavedSettingsOff}
     Test-Arm 'Saved settings with a running session stay on, the session keeps running, and the refusal is shown' {Test-SavedSettingsOff -WithSession}
     Close-App
