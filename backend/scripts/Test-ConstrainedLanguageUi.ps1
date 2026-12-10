@@ -225,6 +225,21 @@ function Select-Page([string]$Name){
 function Get-Tree([string]$Folder){
     @(Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|Sort-Object FullName|ForEach-Object {$_.FullName+'='+$(if(-not $_.PSIsContainer){Get-Sha $_.FullName})})
 }
+function Switch-Constrained([string]$Page,[scriptblock]$Ready){
+    Set-LanguageMode 'ConstrainedLanguage'
+    $script:shown=@()
+    $script:step=0
+    Wait-Until {
+        if($script:step -eq 0 -and (Select-Page 'Undo changes')){$script:step=1}
+        $script:shown=@(Get-Texts)
+        $script:step -eq 1 -and $script:shown -ccontains $sentence
+    } {'The switch to Constrained Language was not seen. Undo changes shows: '+($script:shown -join ' | ')}
+    $script:step=0
+    Wait-Until {
+        if($script:step -eq 0 -and (Select-Page $Page)){$script:step=1}
+        $script:step -eq 1 -and (& $Ready)
+    } {'Back on '+$Page+', step '+$script:step+': '+((Get-Texts) -join ' | ')}
+}
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
@@ -574,20 +589,10 @@ try {
                 $approval=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $script:step -eq 3 -and $approval -and $approval.Current.IsEnabled
             } {'Step: '+$script:step+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
-            Set-LanguageMode 'ConstrainedLanguage'
-            $script:shown=@()
-            $script:step=0
-            Wait-Until {
-                if($script:step -eq 0 -and (Select-Page 'Undo changes')){$script:step=1}
-                $script:shown=@(Get-Texts)
-                $script:step -eq 1 -and $script:shown -ccontains $sentence
-            } {'The switch to Constrained Language was not seen. Undo changes shows: '+($script:shown -join ' | ')}
-            $script:step=0
-            Wait-Until {
-                if($script:step -eq 0 -and (Select-Page 'Windows tweaks')){$script:step=1}
+            Switch-Constrained 'Windows tweaks' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
-                $script:step -eq 1 -and $approval -and $approval.Current.IsEnabled
-            } {'Step: '+$script:step+' || status: '+(Get-Name 'WindowsTweaksStatus')}
+                $approval -and $approval.Current.IsEnabled
+            }
             $saved=if(Test-Path -LiteralPath $choices){Get-Sha $choices}
             $before=Get-Tree $operations
             $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
@@ -606,6 +611,68 @@ try {
             if(Compare-Object $before (Get-Tree $operations) -CaseSensitive){throw ('The operations folder changed: '+((Get-Tree $operations) -join ' | '))}
         } finally {
             try{Close-App}finally{Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue}
+        }
+    }
+    Test-Arm 'A saved app cleanup is refused at Restore after the mode switches, then restores in Full Language' {
+        $run=Join-Path $operations ('cleanup-runs\'+[guid]::NewGuid().ToString('N'))
+        $root=Join-Path $work 'removed-app'
+        $backups=Join-Path $work 'removed-app-backup'
+        $target=Join-Path $root 'settings.ini'
+        $backup=Join-Path $backups 'settings.ini'
+        $name='Constrained restore fixture'
+        Set-LanguageMode 'FullLanguage'
+        try{
+            New-Item -ItemType Directory -Force -Path $root,$backups|Out-Null
+            [IO.File]::WriteAllText($backup,'restored')
+            Invoke-Host 'operations-secure' ([ordered]@{operationsRoot=$operations})
+            New-Item -ItemType Directory -Force -Path $run|Out-Null
+            Write-Json (Join-Path $run 'rollback-manifest.json') ([ordered]@{
+                appId='constrained-restore-fixture';displayName=$name;executionStarted=$true;restoreSupported=$true;realSystemRollback=$false
+                fixtureRoot=$root;backupRoot=$backups;fileBackups=@([ordered]@{itemId='settings';type='file';source=$target;backupPath=$backup;copied=$true})
+            })
+            Open-App 'uninstall'
+            $ready={
+                $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupRestoreFromBackupButton'))
+                $button -and $button.Current.IsEnabled
+            }
+            $script:step=0
+            Wait-Until {
+                $window=Get-Window
+                if($script:step -eq 0){
+                    $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupSearchBox'))
+                    if($search -and $search.Current.IsEnabled){$search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($name);$script:step=1}
+                }
+                if($script:step -eq 1){
+                    $item=@($window.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|Where-Object {@(Get-Names $_ $CT::Text) -ccontains $name})
+                    if($item.Count){$item[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();$script:step=2}
+                }
+                $script:step -eq 2 -and (& $ready)
+            } {'Step: '+$script:step+' || shown: '+((Get-Texts) -join ' | ')}
+            Switch-Constrained 'Remove apps' $ready
+            $before=Get-Tree $run
+            $states=@('Restore failed.','Couldn''t confirm the restore.')
+            $script:clicked=$false
+            $script:shown=@()
+            Wait-Until {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'AppsCleanupRestoreFromBackupButton'}
+                $script:shown=@(Get-Texts)
+                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Restore complete*'}).Count
+            } {'Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
+            $at=[array]::IndexOf($script:shown,$states[1])
+            if($at -lt 0 -or $script:shown[$at+1] -cne $sentence){throw ('The refusal was not shown: '+($script:shown -join ' | '))}
+            if(Test-Path -LiteralPath $target){throw 'The removed file was put back while PowerShell was locked down'}
+            if(Compare-Object $before (Get-Tree $run) -CaseSensitive){throw ('The saved cleanup changed: '+((Get-Tree $run) -join ' | '))}
+            Set-LanguageMode 'FullLanguage'
+            $script:clicked=$false
+            Wait-Until {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'AppsCleanupRestoreFromBackupButton'}
+                $script:shown=@(Get-Texts)
+                $script:clicked -and $script:shown -ccontains 'Restore complete: 1 item put back.'
+            } {'The refused restore did not finish in Full Language. Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
+            Close-App
+            if([IO.File]::ReadAllText($target) -cne 'restored'){throw 'The removed file was not put back'}
+        } finally {
+            try{Close-App}finally{Remove-Item -LiteralPath $languageFile,$run,$root,$backups -Recurse -Force -ErrorAction SilentlyContinue}
         }
     }
     Close-App
