@@ -409,7 +409,7 @@ try {
     Test-Arm 'Turning a saved process rule on is refused before the rule file changes' {Test-RuleClick 'ProcessToggleRule'}
     Test-Arm 'Deleting a saved process rule is refused before the rule file changes' {Test-RuleClick 'ProcessDeleteRule'}
     Test-Arm 'Saving a new process rule is refused before a rule file is made' {
-        $name='roo-constrained-'+[guid]::NewGuid().ToString('N').Substring(0,8)
+        $name='roo-industries-constrained-'+[guid]::NewGuid().ToString('N')
         $target=Join-Path $work ($name+'.exe')
         Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\PING.EXE') -Destination $target
         $process=Start-Process -FilePath $target -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru

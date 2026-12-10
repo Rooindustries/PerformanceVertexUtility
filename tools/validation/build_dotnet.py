@@ -120,7 +120,10 @@ def main():
             print(f'FAILED {project}\n{result.stdout}{result.stderr}')
         else:
             print(f'ok {project}')
-    for dll in sorted((ROOT / 'backend/native/Optimizer.Core/bin/Release').rglob('Optimizer.Core.dll')):
+    dlls = sorted((ROOT / 'backend/native/Optimizer.Core/bin/Release').rglob('Optimizer.Core.dll'))
+    if not dlls:
+        failures.append('backend/native/Optimizer.Core/bin/Release: no release Optimizer.Core.dll to check for the test language mode file')
+    for dll in dlls:
         if 'ROO_INDUSTRIES_TEST_LANGUAGE_FILE'.encode('utf-16-le') in dll.read_bytes():
             failures.append(f'{dll.relative_to(ROOT).as_posix()}: the release build reads the test language mode file')
     for failure in failures:
