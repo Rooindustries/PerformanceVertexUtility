@@ -1,4 +1,4 @@
-param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('all','branding','data-folder','operation-files','files','registry','policies','discovery','path-spelling','cleanup','batch','cleanup-undo','governor-restore','firmware','control-reads','process-controls')][string]$Area='all',[string[]]$Scenario=@(),[string]$Evidence='')
+param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('all','branding','data-folder','operation-files','files','registry','policies','discovery','path-spelling','cleanup','batch','cleanup-undo','governor-restore','firmware','control-reads','process-controls','tree-delete')][string]$Area='all',[string[]]$Scenario=@(),[string]$Evidence='')
 $ErrorActionPreference='Stop'
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
