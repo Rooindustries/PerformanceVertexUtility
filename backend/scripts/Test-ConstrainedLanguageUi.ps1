@@ -240,6 +240,38 @@ function Switch-Constrained([string]$Page,[scriptblock]$Ready){
         $script:step -eq 1 -and (& $Ready)
     } {'Back on '+$Page+', step '+$script:step+': '+((Get-Texts) -join ' | ')}
 }
+function Select-LastAccess{
+    $setting='windows.d0b3259eb0b79e83'
+    $names=@('Update timestamps','Do not update timestamps')
+    Open-App 'windows'
+    $script:step=0
+    Wait-Until {
+        $window=Get-Window
+        if($script:step -eq 0){
+            $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+            $refresh=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksRefresh'))
+            if(-not $search -or -not $refresh -or -not $refresh.Current.IsEnabled){return $false}
+            $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('NTFS last-access')
+            $script:step=1
+        }
+        if($script:step -eq 1){
+            $picker=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.value')))
+            $select=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.select')))
+            if(-not $picker -or -not $select -or -not $picker.Current.IsEnabled -or -not $select.Current.IsEnabled){return $false}
+            $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+            $item=@($picker.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|Where-Object {
+                ($_.Current.Name -cin $names -or @(Get-Names $_ $CT::Text|Where-Object {$_ -cin $names}).Count) -and
+                -not $_.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+            })
+            if(-not $item.Count){return $false}
+            $item[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            $toggle=$select.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+            if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+            $script:step=2
+        }
+        $script:step -eq 2
+    } {'Step: '+$script:step+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
+}
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
@@ -271,6 +303,7 @@ try {
     $languageFile=Join-Path $work 'language-mode.txt'
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_FILE=$languageFile
     $operations=Join-Path $data 'operations'
+    $freshData=Join-Path $work 'fresh-data'
     $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
         Open-App 'dashboard'
@@ -371,45 +404,71 @@ try {
             if(@($row.texts|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*'}).Count){throw ('The row shows the raw code: '+$seen)}
         }
     }
-    Test-Arm 'A Windows setting the helper reads itself still checks in the mode' {
-        Open-App 'windows'
-        $script:step=0
-        $script:status=''
-        $script:shown=@()
-        $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
-        Wait-Until {
-            $window=Get-Window
-            if($script:step -eq 0){
-                $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
-                $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('AI-generated themes in Edge')
-                $script:step=1
+    Test-Arm 'A scripted Windows setting is refused at review before the operations folder is made, and one the helper reads itself still checks' {
+        New-Item -ItemType Directory -Force -Path $freshData|Out-Null
+        $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
+        Set-LanguageMode 'FullLanguage'
+        try{
+            Select-LastAccess
+            Switch-Constrained 'Windows tweaks' {
+                $preview=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
+                $preview -and $preview.Current.IsEnabled
             }
-            if($script:step -eq 1){
-                $row=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'windows.447cb476fb1e7015.select'))
-                if(-not $row){return $false}
-                $toggle=$row.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                $script:step=2
+            $script:clicked=$false
+            $script:status=''
+            $before=Get-Name 'WindowsTweaksStatus'
+            Wait-Until {
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                $script:status=Get-Name 'WindowsTweaksStatus'
+                $script:clicked -and $script:status -cne $before -and ($script:status -clike '*attention' -or $script:status -clike '*review' -or $script:status -ceq 'Selected values already match' -or $script:status -ceq "Couldn't prepare these changes.")
+            } {'Clicked: '+$script:clicked+' || status: '+$script:status}
+            $detail=[string](Get-Name 'WindowsTweaksDetail')
+            if($script:status -cne 'Save choices; Windows review needs attention' -or -not $detail.Contains($sentence)){throw ('The review was not refused. Status: '+$script:status+' || detail: '+$detail)}
+            if(Test-Path -LiteralPath (Join-Path $freshData 'operations')){throw 'The refused review made the operations folder'}
+            Open-App 'windows'
+            $script:step=0
+            $script:status=''
+            $script:shown=@()
+            $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
+            Wait-Until {
+                $window=Get-Window
+                if($script:step -eq 0){
+                    $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
+                    $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('AI-generated themes in Edge')
+                    $script:step=1
+                }
+                if($script:step -eq 1){
+                    $row=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'windows.447cb476fb1e7015.select'))
+                    if(-not $row){return $false}
+                    $toggle=$row.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+                    if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
+                    $script:step=2
+                }
+                if($script:step -eq 2){
+                    $check=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
+                    if(-not $check.Current.IsEnabled){return $false}
+                    $check.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $script:step=3
+                }
+                $script:status=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksStatus')).Current.Name
+                $script:shown=Get-Texts
+                $script:step -eq 3 -and ($script:status -in @('1 change ready to review','Selected values already match') -or @($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count)
+            } {'Step: '+$script:step+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
+            $seen='Status: '+$script:status+' || shown: '+($script:shown -join ' | ')
+            if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
+            if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
+        } finally {
+            try{Close-App}finally{
+                $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$data
+                Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue
             }
-            if($script:step -eq 2){
-                $check=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
-                if(-not $check.Current.IsEnabled){return $false}
-                $check.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                $script:step=3
-            }
-            $script:status=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksStatus')).Current.Name
-            $script:shown=Get-Texts
-            $script:step -eq 3 -and ($script:status -in @('1 change ready to review','Selected values already match') -or @($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count)
-        } {'Step: '+$script:step+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
-        $seen='Status: '+$script:status+' || shown: '+($script:shown -join ' | ')
-        if($script:status -notin @('1 change ready to review','Selected values already match')){throw ('The check did not finish: '+$seen)}
-        if(@($script:shown|Where-Object {$text=$_;@($refused|Where-Object {$text -like $_}).Count}).Count){throw ('The check was refused: '+$seen)}
+        }
     }
     Test-Arm 'The Windows settings review folder has the owner and access rules of a folder the app makes itself' {
         $sections=[Security.AccessControl.AccessControlSections]'Owner, Access'
-        $made=[IO.Directory]::CreateDirectory((Join-Path $operations ('windows-settings-'+[guid]::NewGuid().ToString('N'))))
+        $made=[IO.Directory]::CreateDirectory((Join-Path $freshData ('operations\windows-settings-'+[guid]::NewGuid().ToString('N'))))
         try{$expected=(Get-Acl -LiteralPath $made.FullName).GetSecurityDescriptorSddlForm($sections)}finally{$made.Delete()}
-        $reviews=@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'windows-settings-*')
+        $reviews=@(Get-ChildItem -LiteralPath (Join-Path $freshData 'operations') -Directory -Filter 'windows-settings-*')
         if(-not $reviews.Count){throw 'The review left no folder to compare'}
         foreach($review in $reviews){
             $actual=(Get-Acl -LiteralPath $review.FullName).GetSecurityDescriptorSddlForm($sections)
@@ -464,7 +523,10 @@ try {
             $made=@(Get-ChildItem -LiteralPath $policy -Recurse -File -ErrorAction SilentlyContinue)
             if($made.Count){throw ('A rule file was made: '+($made.FullName -join ' | '))}
         } finally {
-            try{Close-App}finally{Stop-RooIndustriesTestProcess $process|Out-Null;Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
+            try{Close-App}finally{
+                try{if($problem=Stop-RooIndustriesTestProcess $process){throw $problem}}
+                finally{Remove-Item -LiteralPath $policy,$target -Recurse -Force -ErrorAction SilentlyContinue}
+            }
         }
     }
     Test-Arm 'Restoring a saved app cleanup is refused before its journal changes' {
@@ -554,41 +616,16 @@ try {
         }
     }
     Test-Arm 'A Windows setting reviewed before PowerShell is locked down is refused at Apply and saves nothing' {
-        $setting='windows.d0b3259eb0b79e83'
-        $names=@('Update timestamps','Do not update timestamps')
         $choices=Join-Path $data 'settings\windows-choices.json'
         Set-LanguageMode 'FullLanguage'
         try{
-            Open-App 'windows'
-            $script:step=0
+            Select-LastAccess
+            $script:clicked=$false
             Wait-Until {
-                $window=Get-Window
-                if($script:step -eq 0){
-                    $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksSearch'))
-                    $refresh=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksRefresh'))
-                    if(-not $search -or -not $refresh -or -not $refresh.Current.IsEnabled){return $false}
-                    $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('NTFS last-access')
-                    $script:step=1
-                }
-                if($script:step -eq 1){
-                    $picker=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.value')))
-                    $select=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty ($setting+'.select')))
-                    if(-not $picker -or -not $select -or -not $picker.Current.IsEnabled -or -not $select.Current.IsEnabled){return $false}
-                    $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-                    $item=@($picker.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|Where-Object {
-                        ($_.Current.Name -cin $names -or @(Get-Names $_ $CT::Text|Where-Object {$_ -cin $names}).Count) -and
-                        -not $_.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
-                    })
-                    if(-not $item.Count){return $false}
-                    $item[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-                    $toggle=$select.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                    if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                    $script:step=2
-                }
-                if($script:step -eq 2 -and (Invoke-Element 'WindowsTweaksPreview')){$script:step=3}
-                $approval=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
-                $script:step -eq 3 -and $approval -and $approval.Current.IsEnabled
-            } {'Step: '+$script:step+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
+                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
+                $script:clicked -and $approval -and $approval.Current.IsEnabled
+            } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
             Switch-Constrained 'Windows tweaks' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
