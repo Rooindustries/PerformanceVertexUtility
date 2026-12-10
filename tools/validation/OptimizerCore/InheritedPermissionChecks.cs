@@ -49,6 +49,7 @@ static class InheritedPermissionChecks
         var data = Path.Combine(app, "data");
         var file = Path.Combine(data, "settings.txt");
         var made = Path.Combine(app, "defaults.txt");
+        var target = Path.Combine(root, "target");
         var authority = Authority("inherited-" + name);
         var engine = new FileCleanupEngine(() => authority);
         try
@@ -68,9 +69,25 @@ static class InheritedPermissionChecks
             var journal = Path.Combine(operations, "journal.json");
             var preview = engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true);
             OperationFiles.Write(review, preview);
+            var before = probe ? DataRootHarness.Standard("open-write", operations) : "";
 #if GOVERNOR_TEST_HOOKS
             var during = "not run";
-            if (probe) FileCleanupEngine.Verifying = path => { if (during == "not run" && File.Exists(path)) during = DataRootHarness.Standard("open-write", operations); };
+            var late = "not run";
+            var scratch = "";
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "kept.txt"), "kept");
+            if (probe) FileCleanupEngine.Verifying = path =>
+            {
+                if (during == "not run" && File.Exists(path)) during = DataRootHarness.Standard("open-write", operations);
+                if (path == scratch && late == "not run")
+                {
+                    late = DataRootHarness.Standard("plant", path, "late.txt|late");
+                    File.WriteAllText(Path.Combine(path, "planted.txt"), "planted");
+                    File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(path, "sub")).FullName, "inner.txt"), "inner");
+                    AliasOwnershipChecks.Junction(Path.Combine(path, "link"), target);
+                }
+                else if (scratch.Length == 0 && Directory.Exists(path)) scratch = path;
+            };
 #endif
             var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var after = probe ? DataRootHarness.Standard("open-write", operations) : "";
@@ -86,7 +103,12 @@ static class InheritedPermissionChecks
             {
 #if GOVERNOR_TEST_HOOKS
                 check(Closed(during), "A standard account cannot open any file in operations for write while Apply checks a backup copy of a ProgramData app file: " + during);
+                var left = Directory.GetFileSystemEntries(operations, "verify-*");
+                var kept = Directory.GetFiles(target).Length == 1 && File.ReadAllText(Path.Combine(target, "kept.txt")) == "kept";
+                check(late.StartsWith("DENIED", StringComparison.Ordinal) && left.Length == 0 && kept && applied.Status == "applied",
+                    "A standard account cannot write into a ProgramData folder's backup check copy after the compare, and a file, a folder and a junction left in it are all removed without touching the junction's target: after the compare " + late + ", left " + string.Join(", ", left.Select(Path.GetFileName)) + ", target kept " + kept + ", applied " + applied.Status);
 #endif
+                check(Closed(before), "A standard account cannot open any file in operations for write before Apply of a ProgramData app folder: " + before);
                 check(Closed(after), "A standard account cannot open any file in operations for write after Apply of a ProgramData app folder: " + after);
             }
         }

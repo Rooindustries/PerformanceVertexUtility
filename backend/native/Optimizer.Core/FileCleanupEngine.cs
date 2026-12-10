@@ -349,7 +349,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static void VerifyBackup(FileBackupEntry entry, string directory)
     {
         var path = Path.Combine(directory, "verify-" + Guid.NewGuid().ToString("N"));
-        using var restored = FileLease.Create(path, entry.Original.Directory);
+        using var restored = FileLease.CreateProtected(path, entry.Original.Directory);
         try
         {
             restored.RestoreData(entry.BackupPath, entry.Original);
@@ -360,7 +360,17 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             var differences = entry.Original.Differences(readback);
             if (differences.Length != 0) throw new InvalidDataException("Backup verification differs in " + string.Join(", ", differences) + ".");
         }
-        finally { restored.MarkDelete(); }
+        finally
+        {
+            try
+            {
+                restored.Protect();
+#if GOVERNOR_TEST_HOOKS
+                Verifying?.Invoke(path);
+#endif
+            }
+            finally { restored.DeleteTree(); }
+        }
     }
 
     private static FileSnapshot[] CaptureTree(string[] roots)
