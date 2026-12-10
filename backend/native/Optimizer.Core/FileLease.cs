@@ -12,13 +12,14 @@ public sealed class FileLease : IDisposable
 {
     private const uint ReadData = 1, ReadAttributes = 0x80, WriteAttributes = 0x100, Delete = 0x10000,
         ReadControl = 0x20000, WriteDacl = 0x40000, WriteOwner = 0x80000, Synchronize = 0x100000;
+    private static readonly GCHandle AdminsOnly = GCHandle.Alloc(Descriptor("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"), GCHandleType.Pinned);
     private readonly List<SafeFileHandle> _ancestors = new();
     private readonly Dictionary<string, SafeFileHandle> _streams = new(StringComparer.OrdinalIgnoreCase);
     private readonly SafeFileHandle _handle;
     private readonly bool _writable;
     public string Path { get; }
 
-    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false, bool attributes = false)
+    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false, bool attributes = false, bool protect = false)
     {
         Path = NormalizePath(path);
         _writable = writable;
@@ -41,7 +42,7 @@ public sealed class FileLease : IDisposable
                 if (final && content) access = ReadData | ReadAttributes | ReadControl | Synchronize | (writable ? 2u | WriteAttributes : 0u);
                 if (final && attributes) access = ReadAttributes | WriteAttributes | Synchronize;
                 var handle = OpenRelative(parent, parts[index], access, shareDelete ? 7u : final ? 1u : 3u, final && create ? 2u : 1u,
-                    0x00200020 | (policy || restore && !create ? 0x4000u : 0u) | (final && create ? directory ? 1u : 0x40u : 0u));
+                    0x00200020 | (policy || restore && !create ? 0x4000u : 0u) | (final && create ? directory ? 1u : 0x40u : 0u), final && protect);
                 try { RequireOrdinary(handle); } catch { handle.Dispose(); throw; }
                 if (final) { _handle = handle; return; }
                 if ((Basic(handle).FileAttributes & 0x10) == 0) { handle.Dispose(); throw new InvalidDataException("A file replaced a path ancestor."); }
@@ -55,6 +56,8 @@ public sealed class FileLease : IDisposable
 
     public static FileLease Open(string path, bool writable = false) => new(path, writable, false, false, false);
     public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
+    public static FileLease CreateProtected(string path, bool directory) => new(path, true, true, directory, true, protect: true);
+    public void Protect() { if (!SetKernelObjectSecurity(_handle, 5, (byte[])AdminsOnly.Target!)) Fail("SetKernelObjectSecurity(protect)"); }
     public static FileLease OpenForRestore(string path) => WithBackupRights(() => new FileLease(path, true, false, false, true));
     public static FileLease OpenAttributes(string path) => new(path, false, false, false, false, shareDelete: true, policy: true, attributes: true);
     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
@@ -296,6 +299,12 @@ public sealed class FileLease : IDisposable
         return true;
     });
 
+    public void DeleteTree()
+    {
+        try { using (PrivilegeScope.FilePolicy()) Remove(_ancestors[^1], System.IO.Path.GetFileName(Path), _handle, null); }
+        catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException) { throw new IOException("Windows could not remove " + Path + ": " + error.Message, error); }
+    }
+
     public static bool DeleteEmptyFolder(string path) => Walk(path, (parent, name) =>
     {
         using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 3, 1, 0x00200021))
@@ -491,7 +500,7 @@ public sealed class FileLease : IDisposable
 #if GOVERNOR_TEST_HOOKS
                     TestStorage.DeleteStep?.Invoke(CanonicalName(step.Folder!), child);
 #endif
-                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
+                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00204020);
                     Enter(steps, step.Folder!, child, new RemoveStep(handle, child, path, kept ? step.Keep : null, true));
                     continue;
                 }
@@ -510,7 +519,7 @@ public sealed class FileLease : IDisposable
     {
         steps.Push(step);
         if ((Basic(step.Entry).FileAttributes & 0x410) != 0x10) return;
-        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00200021);
+        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00204021);
         if (Identity(step.Folder) != Identity(step.Entry)) throw new InvalidDataException("The folder was replaced before it could be removed.");
     }
 
@@ -609,20 +618,20 @@ public sealed class FileLease : IDisposable
         }
     }
 
-    private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options)
+    private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options, bool protect = false)
     {
         RequireComponent(name);
-        return OpenAt(parent, name, access, sharing, disposition, options);
+        return OpenAt(parent, name, access, sharing, disposition, options, protect);
     }
 
-    private static SafeFileHandle OpenAt(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options)
+    private static SafeFileHandle OpenAt(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options, bool protect = false)
     {
         var buffer = Marshal.StringToHGlobalUni(name);
         var unicode = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
         try
         {
             Marshal.StructureToPtr(new UnicodeString { Length = checked((ushort)(name.Length * 2)), MaximumLength = checked((ushort)((name.Length + 1) * 2)), Buffer = buffer }, unicode, false);
-            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40, SecurityDescriptor = protect ? AdminsOnly.AddrOfPinnedObject() : IntPtr.Zero };
             var status = NtCreateFile(out var handle, access, ref attributes, out _, IntPtr.Zero, 0, sharing, disposition, options, IntPtr.Zero, 0);
             if (status < 0) { handle?.Dispose(); throw new Win32Exception((int)RtlNtStatusToDosError(status), "NtCreateFile failed with NTSTATUS 0x" + unchecked((uint)status).ToString("X8")); }
             return handle;
@@ -680,6 +689,7 @@ public sealed class FileLease : IDisposable
         if (!GetKernelObjectSecurity(handle, 7, bytes, needed, out _)) Fail("GetKernelObjectSecurity(data)");
         return bytes;
     }
+    private static byte[] Descriptor(string sddl) { var descriptor = new RawSecurityDescriptor(sddl); var bytes = new byte[descriptor.BinaryLength]; descriptor.GetBinaryForm(bytes, 0); return bytes; }
     private static void Fail(string api)
     {
         var error = Marshal.GetLastWin32Error();

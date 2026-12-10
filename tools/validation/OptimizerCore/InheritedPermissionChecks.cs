@@ -15,6 +15,7 @@ static class InheritedPermissionChecks
         RoundTrip(check, "ProgramData", Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), explicitDefault: false, probe: true);
         RoundTrip(check, "Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), explicitDefault: false, probe: false);
         UnfilledRestoreFile(check);
+        TrustedInstallerFile(check);
     }
 
     static CleanupAuthority Authority(string name) => new()
@@ -49,6 +50,7 @@ static class InheritedPermissionChecks
         var data = Path.Combine(app, "data");
         var file = Path.Combine(data, "settings.txt");
         var made = Path.Combine(app, "defaults.txt");
+        var target = Path.Combine(root, "target");
         var authority = Authority("inherited-" + name);
         var engine = new FileCleanupEngine(() => authority);
         try
@@ -68,9 +70,24 @@ static class InheritedPermissionChecks
             var journal = Path.Combine(operations, "journal.json");
             var preview = engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true);
             OperationFiles.Write(review, preview);
+            var before = probe ? DataRootHarness.Standard("open-write", operations) : "";
 #if GOVERNOR_TEST_HOOKS
             var during = "not run";
-            if (probe) FileCleanupEngine.Verifying = path => { if (during == "not run" && File.Exists(path)) during = DataRootHarness.Standard("open-write", operations); };
+            var planted = "not run";
+            var late = "not run";
+            var scratch = "";
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "kept.txt"), "kept");
+            if (probe) FileCleanupEngine.Verifying = path =>
+            {
+                if (during == "not run" && File.Exists(path)) during = DataRootHarness.Standard("open-write", operations);
+                if (path == scratch && late == "not run") late = DataRootHarness.Standard("plant", path, "late.txt|late");
+                if (scratch.Length == 0 && Directory.Exists(path))
+                {
+                    scratch = path;
+                    planted = DataRootHarness.Standard("plant", path, "planted.txt|planted", @"sub\inner.txt|inner") + " " + DataRootHarness.Standard("junction-new", Path.Combine(path, "link"), target);
+                }
+            };
 #endif
             var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var after = probe ? DataRootHarness.Standard("open-write", operations) : "";
@@ -86,7 +103,13 @@ static class InheritedPermissionChecks
             {
 #if GOVERNOR_TEST_HOOKS
                 check(Closed(during), "A standard account cannot open any file in operations for write while Apply checks a backup copy of a ProgramData app file: " + during);
+                var left = Directory.GetFileSystemEntries(operations, "verify-*");
+                var kept = Directory.GetFiles(target).Length == 1 && File.ReadAllText(Path.Combine(target, "kept.txt")) == "kept";
+                check(planted.Contains("PLANTED", StringComparison.Ordinal) && planted.Contains("CONVERTED", StringComparison.Ordinal) && late.StartsWith("DENIED", StringComparison.Ordinal) && left.Length == 0 && kept && applied.Status == "applied",
+                    "A file, a folder and a junction a standard account plants in a ProgramData folder's backup check copy are all removed, the junction's target is untouched, the copy is closed again after the compare and nothing is left in operations: planted " +
+                    planted + ", after the compare " + late + ", left " + string.Join(", ", left.Select(Path.GetFileName)) + ", target kept " + kept + ", applied " + applied.Status);
 #endif
+                check(Closed(before), "A standard account cannot open any file in operations for write before Apply of a ProgramData app folder: " + before);
                 check(Closed(after), "A standard account cannot open any file in operations for write after Apply of a ProgramData app folder: " + after);
             }
         }
@@ -131,6 +154,34 @@ static class InheritedPermissionChecks
         finally { Directory.Delete(root, true); }
     }
 
+    static void TrustedInstallerFile(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("trusted-installer-owner");
+        var app = Path.Combine(root, "app");
+        var file = Path.Combine(app, "owned.txt");
+        var authority = Authority("trusted-installer-owner");
+        var engine = new FileCleanupEngine(() => authority);
+        try
+        {
+            Directory.CreateDirectory(app);
+            File.WriteAllText(file, "owned by TrustedInstaller");
+            using (PrivilegeScope.FilePolicy()) SetDacl(file, "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", 1);
+            var saved = Read(file);
+            var operations = Operations(root);
+            var review = Path.Combine(operations, "review.json");
+            var journal = Path.Combine(operations, "journal.json");
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
+            var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
+            var gone = !File.Exists(file);
+            var restored = engine.Restore(journal);
+            var back = File.Exists(file) && File.ReadAllText(file) == "owned by TrustedInstaller" && Read(file).SequenceEqual(saved);
+            check(applied.Status == "applied" && gone && restored.Status == "restored" && back,
+                "A reviewed cleanup removes a file owned by TrustedInstaller and Undo puts it back with that owner: applied " + applied.Status + ", gone " + gone + ", undo " + restored.Status + ", back " + back +
+                ", reason " + string.Join("; ", applied.Entries.Select(entry => entry.Error).OfType<string>()) + ", undo reason " + string.Join(" | ", restored.Entries.Select(entry => entry.Error).OfType<string>()));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     static bool Closed(string output) => !output.Contains("OPENED", StringComparison.Ordinal) && Regex.IsMatch(output, @"CHECKED [1-9]");
 
     static string Aces(string sddl, string drop)
@@ -157,15 +208,15 @@ static class InheritedPermissionChecks
         try { return Marshal.PtrToStringUni(text) ?? ""; } finally { LocalFree(text); }
     }
 
-    static void SetDacl(string path, string sddl)
+    static void SetDacl(string path, string sddl, uint information = 4)
     {
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out var descriptor, out var size)) throw new Win32Exception(Marshal.GetLastWin32Error());
         try
         {
             var bytes = new byte[size];
             Marshal.Copy(descriptor, bytes, 0, (int)size);
-            using var handle = Open(path, 0x40000);
-            if (!SetKernelObjectSecurity(handle, 4, bytes)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            using var handle = Open(path, information == 1 ? 0x80000u : 0x40000u);
+            if (!SetKernelObjectSecurity(handle, information, bytes)) throw new Win32Exception(Marshal.GetLastWin32Error());
         }
         finally { LocalFree(descriptor); }
     }
