@@ -28,6 +28,37 @@ function Get-Names($Element,$Type){
     @($Element.FindAll($TS::Descendants,(Has $A::ControlTypeProperty $Type))|ForEach-Object {$_.Current.Name})
 }
 function Get-Texts{Get-Names (Get-Window) $CT::Text}
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class RooIndustriesChildEnvironment {
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr[] info, int length, out int written);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
+    static byte[] Read(IntPtr process, IntPtr address, long size) {
+        byte[] buffer = new byte[size];
+        IntPtr read;
+        if (!ReadProcessMemory(process, address, buffer, (IntPtr)size, out read)) throw new Win32Exception();
+        return buffer;
+    }
+    static IntPtr Pointer(IntPtr process, IntPtr address) { return (IntPtr)BitConverter.ToInt64(Read(process, address, 8), 0); }
+    public static bool Has(int processId, int parentId, string entry, DateTime since) {
+        try {
+            using (Process child = Process.GetProcessById(processId)) {
+                IntPtr[] info = new IntPtr[6];
+                int written;
+                if (child.StartTime < since || NtQueryInformationProcess(child.Handle, 0, info, IntPtr.Size * info.Length, out written) != 0 || (long)info[5] != parentId) return false;
+                IntPtr parameters = Pointer(child.Handle, IntPtr.Add(info[1], 0x20));
+                long size = BitConverter.ToInt64(Read(child.Handle, IntPtr.Add(parameters, 0x3F0), 8), 0);
+                string block = Encoding.Unicode.GetString(Read(child.Handle, Pointer(child.Handle, IntPtr.Add(parameters, 0x80)), size));
+                return Array.Exists(block.Split('\0'), line => string.Equals(line, entry, StringComparison.OrdinalIgnoreCase));
+            }
+        } catch (ArgumentException) { return false; } catch (InvalidOperationException) { return false; } catch (Win32Exception) { return false; }
+    }
+}
+'@
 function Close-App{
     $open=$script:app
     $script:app=$null
@@ -865,19 +896,25 @@ try {
             $lock=[IO.File]::Open((Join-Path $operations 'launch-profiles.lock'),'OpenOrCreate','ReadWrite','None')
             $before=Get-Contents $saved.Folder
             Open-App 'profiles'
-            $probes={@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:app.Id)"|Where-Object {$_.CommandLine -like '*FullLanguage.Common.ps1*'})}
-            Wait-Until {
-                $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
-                $off -and $off.Current.IsEnabled -and -not (& $probes).Count
-            } {'The saved settings did not show. || status: '+(Get-Name 'GameSessionStatus')}
-            $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
-            $off.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-            $script:seen=$false
+            $entry='ROO_INDUSTRIES_VALUE_0='+(Join-Path $appOut 'FullLanguage.Common.ps1')
+            $probes={param($Since)@(Get-Process powershell -ErrorAction SilentlyContinue|Where-Object {[RooIndustriesChildEnvironment]::Has($_.Id,$script:app.Id,$entry,$Since)}|ForEach-Object Id)}
             $script:quiet=0
             Wait-Until {
-                if((& $probes).Count){$script:seen=$true;$script:quiet=0}elseif($script:seen){$script:quiet++}
+                $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
+                if($off -and $off.Current.IsEnabled -and -not (& $probes ([DateTime]::MinValue)).Count){$script:quiet++}else{$script:quiet=0}
                 $script:quiet -ge 8
-            } {'The first check did not run. Seen: '+$script:seen+' || status: '+(Get-Name 'GameSessionStatus')}
+            } {'The saved settings did not show, or the app kept checking PowerShell. || status: '+(Get-Name 'GameSessionStatus')}
+            $off=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionProfileOff'))
+            $clicked=[DateTime]::Now
+            $off.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $first=$null
+            $deadline=[DateTime]::UtcNow.AddSeconds(240)
+            while($true){
+                $running=@(& $probes $clicked)
+                if(-not $first){$first=$running|Select-Object -First 1}elseif($running -notcontains $first){break}
+                Start-Sleep -Milliseconds 20
+                if([DateTime]::UtcNow -gt $deadline){throw ('The first check did not '+$(if($first){'finish'}else{'run'})+'. || status: '+(Get-Name 'GameSessionStatus')+' || detail: '+(Get-Name 'GameSessionDetail'))}
+            }
             $early=Get-Name 'GameSessionStatus'
             if($early -clike 'Couldn''t turn off*' -or $early -clike 'Saved settings turned off*'){throw ('The app finished before the lock was released. Status: '+$early+' || detail: '+(Get-Name 'GameSessionDetail'))}
             Set-LanguageMode 'ConstrainedLanguage'

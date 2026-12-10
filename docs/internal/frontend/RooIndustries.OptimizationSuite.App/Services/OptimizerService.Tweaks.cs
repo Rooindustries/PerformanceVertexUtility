@@ -19,9 +19,10 @@ public sealed partial class OptimizerService
     public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.Run(_windowsChoices.Read);
     public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
         => Task.Run(() => { using var change = DataGeneration.BeginChange(); return _windowsChoices.Save(catalog, profileId, selections, revision); });
-    public Task<TweakChoiceKept> KeepWindowsChoicesAsync() => Task.Run(_windowsChoices.Keep);
-    public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept, string? savedRevision)
-        => Task.Run(() => { using var change = DataGeneration.BeginChange(); _windowsChoices.PutBack(kept, savedRevision); });
+    public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
+        => Task.Run(() => { using var change = DataGeneration.BeginChange(); var saved = _windowsChoices.Save(catalog, profileId, selections, revision, out var kept); return (saved, kept); });
+    public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept)
+        => Task.Run(() => { using var change = DataGeneration.BeginChange(); _windowsChoices.PutBack(kept); });
     private readonly SharedReads _tweakReads = new();
     private static readonly TimeSpan TweakStateAge = TimeSpan.FromSeconds(60);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, BackgroundPriority> _backgroundTweakReads = new(StringComparer.Ordinal);

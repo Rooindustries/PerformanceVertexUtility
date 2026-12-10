@@ -760,8 +760,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
                     TweakChoiceKept? kept = null;
                     async Task SaveChoicesAsync()
                     {
-                        kept = await App.Operations.KeepWindowsChoicesAsync();
-                        _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices!, _savedChoices?.Revision);
+                        (_savedChoices, kept) = await App.Operations.SaveWindowsChoicesKeepingAsync(_catalog!, ProfileId.Trim(), _reviewedChoices!, _savedChoices?.Revision);
                         choicesSaved = true;
                     }
                     var saving = !restoring && _reviewedChoices is not null;
@@ -771,7 +770,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
                         try { result = await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss, saving ? SaveChoicesAsync : null); }
                         catch (Exception error) when (choicesSaved && AppLog.Refusal(error.Message) is not null)
                         {
-                            await App.Operations.PutBackWindowsChoicesAsync(kept!, _savedChoices!.Revision);
+                            await App.Operations.PutBackWindowsChoicesAsync(kept!);
                             choicesSaved = false;
                             throw;
                         }

@@ -192,6 +192,17 @@ try
                 "With Constrained Language switched on " + (refuseAt == "never" ? "after the helper's check" : refuseAt == "check" ? "before the app's own check" : "after the app's check and before the helper's")
                 + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,") + (refuseAt == "never" ? " the Windows apply saves the choices" : " the Windows apply leaves the choices file and its folder as they were and shows the refusal"));
         }
+    var raceFolder = Path.Combine(root, "language-race");
+    var race = new Fixture(raceFolder) { Missing = false, RefuseAt = "helper" };
+    var raced = await Load(race);
+    raced.Rows[0].ToggleOn = true; await raced.ReviewCommand.ExecuteAsync(null); raced.Approved = true;
+    var otherWindow = new TweakChoiceStore(Path.Combine(raceFolder, "settings", "choices.json"));
+    var theirs = otherWindow.Save(race.Catalog, "theirs", [new("setting", "on")], null);
+    race.BeforeSave = () => otherWindow.Save(race.Catalog, "theirs", [], theirs.Revision);
+    await raced.ApplyCommand.ExecuteAsync(null);
+    Check(!File.Exists(Path.Combine(raceFolder, "settings", "choices.json")) && race.Windows.ReadState() is null && raced.Status == "Settings were not confirmed"
+            && raced.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
+        "When another window removes its last saved choices between the Windows apply starting and its save, a refused apply does not bring those removed choices back");
     fixture = new Fixture(Path.Combine(root, "apply-failure")) { Missing = false, FailApply = true }; model = await Load(fixture);
     model.Rows[0].ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
     Check(fixture.Choices.Read().Profiles.Length == 1 && fixture.Windows.ReadState() is null && model.Status == "Choices saved; Windows changes were not confirmed" && !model.CanApply,

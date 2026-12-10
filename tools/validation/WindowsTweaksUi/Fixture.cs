@@ -64,8 +64,14 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) => Task.FromResult(new TweakCatalogResult(Catalog, Catalog.Digest));
         public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromResult(Choices.Read());
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision) => Task.FromResult(Choices.Save(catalog, id, selections, revision));
-        public Task<TweakChoiceKept> KeepWindowsChoicesAsync() => Task.FromResult(Choices.Keep());
-        public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept, string? revision) { Choices.PutBack(kept, revision); return Task.CompletedTask; }
+        public Action? BeforeSave { get; set; }
+        public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision)
+        {
+            BeforeSave?.Invoke();
+            var saved = Choices.Save(catalog, id, selections, revision, out var kept);
+            return Task.FromResult((saved, kept));
+        }
+        public Task PutBackWindowsChoicesAsync(TweakChoiceKept kept) { Choices.PutBack(kept); return Task.CompletedTask; }
         public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false)
         {
             RecoveryReads++;
