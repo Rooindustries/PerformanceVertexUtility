@@ -230,7 +230,7 @@ try {
     [ModeCheckU32]::ShowWindow($firstWindow, 6) | Out-Null; Start-Sleep 1
     $second = Start-Process $Exe -PassThru
     $script:SecondaryAppReceipts.Add((New-OwnedProcess $second))
-    $secondExited = $second.WaitForExit(30000)
+    $secondExited = $second.WaitForExit(30000) -and $second.ExitCode -eq 0
     Start-Sleep 2
     $running = @(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue)
     $foreground = [ModeCheckU32]::GetForegroundWindow()
@@ -241,7 +241,7 @@ try {
     $script:OwnershipFileReceipt = New-OwnedTextFile $ownershipFile 'x'
     $third = Start-Process $Exe -ArgumentList '--ownership-review', ('"' + $ownershipFile + '"') -PassThru
     $script:SecondaryAppReceipts.Add((New-OwnedProcess $third))
-    $thirdExited = $third.WaitForExit(30000)
+    $thirdExited = $third.WaitForExit(30000) -and $third.ExitCode -eq 0
     $opened = Eventually { $status = ById 'WindowsTweaksStatus'; $status -and $status.Current.Name -eq 'Review file ownership' } 45
     Check ($thirdExited -and $opened) 'a second launch with --ownership-review opens that review in the open window' ("second exited=" + $thirdExited + " status=" + $(if (ById 'WindowsTweaksStatus') { (ById 'WindowsTweaksStatus').Current.Name } else { '<none>' }))
     Shot 'second-launch-ownership'

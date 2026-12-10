@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+. (Join-Path $root 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -84,21 +85,18 @@ try {
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 3*$Tries;$attempt++){
         $delay=$delays[$attempt%$delays.Count]
         $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
+        $receipt=New-OwnedProcess $app
         Wait-Until {Find-Id 'WindowsTweaksList'} 'the Windows tweaks page' 240|Out-Null
         $helper=Wait-Until {$found=Get-Helper;if($found){$found}elseif((Find-Id 'WindowsTweaksRefresh').Current.IsEnabled){'loaded'}} 'the Windows tweaks read to start' 120
         Start-Sleep -Milliseconds $delay
         $reading=$helper -isnot [string] -and [bool](Get-CimInstance Win32_Process -Filter ('ProcessId='+$helper.ProcessId))
-        $app.CloseMainWindow()|Out-Null
-        if(-not $app.WaitForExit(30000)){
-            $problem=Stop-RooIndustriesTestProcess $app
-            Check $false ('Closing the window ends the app; it was still running after 30 s and was stopped by force'+$(if($problem){': '+$problem}))
-            continue
-        }
-        $app.WaitForExit()
-        $code=$app.ExitCode
+        try{
+            Stop-OwnedValidationApp $app $receipt
+            $closed=''
+        }catch{$closed=': '+$_.Exception.Message}
         if($reading){$counted++}
         $when=if($reading){'while the Windows tweaks read ran'}else{'after the Windows tweaks read had finished'}
-        Check ($code -eq 0) ('Attempt '+($attempt+1)+': closing the window '+$when+' ('+$delay+' ms after it started) ends the app cleanly (exit code 0x'+$code.ToString('X8')+')')
+        Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' ('+$delay+' ms after it started) and the app ends with exit code 0'+$closed)
     }
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
 } finally {

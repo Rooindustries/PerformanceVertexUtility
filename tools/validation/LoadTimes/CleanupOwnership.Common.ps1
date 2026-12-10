@@ -181,7 +181,15 @@ function Stop-OwnedValidationApp($Process,$Receipt) {
     if($Process -and -not $Process.HasExited){
         if(-not $Receipt){throw 'CLEANUP NEEDED: app has no ownership receipt; retained'}
         $Process.CloseMainWindow() | Out-Null
-        if(-not $Process.WaitForExit(20000)){Stop-OwnedProcess $Receipt}
+        if(-not $Process.WaitForExit(20000)){
+            Stop-OwnedProcess $Receipt
+            Assert-NoUnownedAppProcess
+            throw 'The app was still running 20 s after its window was closed and was stopped by force'
+        }
     }
     Assert-NoUnownedAppProcess
+    if($Process){
+        $Process.WaitForExit()
+        if($Process.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$Process.ExitCode.ToString('X8')+' instead of 0')}
+    }
 }
