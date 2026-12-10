@@ -148,7 +148,7 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
             $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
             try {$owned=@(if($markers){$markers.GetValueNames()|Where-Object {$markers.GetValue($_) -ceq $sid}})} finally {if($markers){$markers.Dispose()}}
             if($null -ne $keysBefore){
-                $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in $owned){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]={param($value) $value -ceq $sid};$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"|protected-at'"]=$null}
+                $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in $owned){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]={param($value) $value -ceq $sid};$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"|protected-at'"]={param($value) Test-RooIndustriesProtectedAtValue $value}}
                 try {foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $keysBefore $app $created)){Check $row.Passed $row.Row}}
                 catch {Check $false $_.Exception.Message}
             }

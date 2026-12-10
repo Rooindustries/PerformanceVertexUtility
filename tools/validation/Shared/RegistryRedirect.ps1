@@ -50,6 +50,10 @@ function Compare-RooIndustriesMachineKeySnapshot([string]$Before,[string]$After)
     }
 }
 
+function Test-RooIndustriesProtectedAtValue($Value) {
+    return $Value -is [long] -and $Value -gt 0 -and $Value -le [DateTime]::UtcNow.ToFileTimeUtc()
+}
+
 function Remove-RooIndustriesRecordedAbsentNames([string]$Before,[string]$ProductFolder,[System.Collections.IDictionary]$Expected) {
     $folder=$ProductFolder.TrimEnd('\')+'\'
     $processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase)})
@@ -65,7 +69,7 @@ function Remove-RooIndustriesRecordedAbsentNames([string]$Before,[string]$Produc
                 $id=$path+" value '"+$name+"'"
                 if($old.Contains($id)){continue}
                 $value=$key.GetValue($name,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                if($id -cin $listed -and ($null -eq $Expected[$id] -or (& $Expected[$id] $value))){$key.DeleteValue($name);[pscustomobject]@{Passed=$true;Row='Removed '+$id+', which the snapshot recorded as absent and the run is expected to create'}}
+                if($id -cin $listed -and $null -ne $Expected[$id] -and (& $Expected[$id] $value)){$key.DeleteValue($name);[pscustomobject]@{Passed=$true;Row='Removed '+$id+', which the snapshot recorded as absent and the run is expected to create'}}
                 else{[pscustomobject]@{Passed=$false;Row=$id+' was absent before the run and is now '+[string]$key.GetValueKind($name)+' '+(ConvertTo-Json -Compress -Depth 2 -InputObject $value)+', which is not a name the run is expected to create, so it was kept'}}
             }
             $empty=$key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0

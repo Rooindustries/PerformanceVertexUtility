@@ -1335,7 +1335,7 @@ switch($Phase){
         if($workspace -cne $backup){Invoke-EpochRecovery -Uninstall {Invoke-VerifiedUninstall;Retain-RecoveryRemnants}}
         else{foreach($f in (Read-RecoveryScope).folders){Assert-RecoveryEqual @($f.expected) @(Get-TreeFingerprint (Join-Path $local $f.name)) 'no-open-epoch baseline'}}
         Restore-RecoveryAuxiliaryFields
-        $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in Get-RecoveryMarkerNames){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]=$null}
+        $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null;'SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove key'=$null};$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;foreach($n in Get-RecoveryMarkerNames){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]=$(if($n.EndsWith('|protected-at')){{param($value) Test-RooIndustriesProtectedAtValue $value}}else{{param($value) $value -ceq $sid}})}
         try {foreach($row in Remove-RooIndustriesRecordedAbsentNames $baseline.machineKeys $app $created){Check $row.Passed $row.Row}} catch {Check $false 'the product is stopped before the names this run created are removed' $_.Exception.Message}
         $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $baseline.machineKeys (Get-RooIndustriesMachineKeySnapshot))
         Check ($keyRows.Count -eq 0) 'the real GovernorRoots and SuspendedForMove keys are exactly as before the run' ($keyRows -join '; ')

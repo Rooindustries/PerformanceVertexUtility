@@ -632,22 +632,26 @@ function Test-ScenarioOtherUserKeyDifferenceExitsNonZero {
 function Test-ScenarioMachineKeyCleanupRemovesOnlyRecordedAbsentNames {
     $fixture=New-RooIndustriesRegistryRedirect 'Scenario'
     try {
-        $roots=$fixture.Key+'\Roots';$absent=$fixture.Key+'\Absent'
+        $roots=$fixture.Key+'\Roots';$absent=$fixture.Key+'\Absent';$stranger=$fixture.Key+'\Stranger'
         $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('kept','before');$key.SetValue('list',[string[]]@('a','b'),'MultiString')} finally {$key.Dispose()}
-        $before=Get-RooIndustriesMachineKeySnapshot @($roots,$absent)
-        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('created','owned');$key.SetValue('claimed','other');$key.SetValue('kept','after');$key.SetValue('stray','other');$key.SetValue('list',[string[]]@('a b'),'MultiString');$key.SetValue('','other')} finally {$key.Dispose()}
+        $before=Get-RooIndustriesMachineKeySnapshot @($roots,$absent,$stranger)
+        $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($roots);try {$key.SetValue('created','owned');$key.SetValue('claimed','other');$key.SetValue('kept','after');$key.SetValue('stray','other');$key.SetValue('list',[string[]]@('a b'),'MultiString');$key.SetValue('','other');$key.SetValue('unruled','owned')} finally {$key.Dispose()}
         $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($absent);try {$key.SetValue('made','owned')} finally {$key.Dispose()}
-        $created=[ordered]@{($roots+" value 'created'")={param($value) $value -ceq 'owned'};($roots+" value 'claimed'")={param($value) $value -ceq 'owned'};($absent+' key')=$null;($absent+" value 'made'")=$null}
+        [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($stranger).Dispose()
+        $created=[ordered]@{($roots+" value 'created'")={param($value) $value -ceq 'owned'};($roots+" value 'claimed'")={param($value) $value -ceq 'owned'};($roots+" value 'unruled'")=$null;($absent+' key')=$null;($absent+" value 'made'")={param($value) $value -ceq 'owned'}}
         $cleanup=@(Remove-RooIndustriesRecordedAbsentNames $before (Join-Path $script:scenarioRoot 'stopped-product') $created)
         $removed=@($cleanup|Where-Object {$_.Passed}|ForEach-Object {$_.Row});$refused=@($cleanup|Where-Object {-not $_.Passed}|ForEach-Object {$_.Row})
         Note 'removedNames' ($removed -join "`n")
         Note 'refusedNames' ($refused -join "`n")
-        $rows=@(Compare-RooIndustriesMachineKeySnapshot $before (Get-RooIndustriesMachineKeySnapshot @($roots,$absent)))
+        $rows=@(Compare-RooIndustriesMachineKeySnapshot $before (Get-RooIndustriesMachineKeySnapshot @($roots,$absent,$stranger)))
         Note 'remainingRows' ($rows -join "`n")
-        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($roots);try {$survivors=@($key.GetValue('stray'),$key.GetValue('claimed'))} finally {$key.Dispose()}
+        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($roots);try {$survivors=@($key.GetValue('stray'),$key.GetValue('claimed'),$key.GetValue('unruled'))} finally {$key.Dispose()}
+        $strangerKept=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($stranger);if($strangerKept){$strangerKept.Dispose()}
+        Assert (($refused -join "`n").Contains($roots+" value 'unruled' was absent before the run and is now String `"owned`"") -and $survivors[2] -ceq 'owned') 'A listed value with no exact rule for its value fails with its key and value and stays'
+        Assert (($refused -join "`n").Contains($stranger+' key was absent before the run and now exists, which is not a key the run is expected to create, so it was kept') -and $strangerKept) 'A new key that is not listed fails and stays'
         Assert ($removed.Count -eq 3 -and ($removed -join "`n").Contains($roots+" value 'created'") -and ($removed -join "`n").Contains($absent+" value 'made'") -and ($removed -join "`n").Contains($absent+' key, which')) 'Cleanup removes and passes only the listed names the snapshot recorded as absent, the listed key it recorded as absent included'
-        Assert ($refused.Count -eq 3 -and ($refused -join "`n").Contains($roots+" value 'stray' was absent before the run and is now String `"other`", which is not a name the run is expected to create, so it was kept") -and ($refused -join "`n").Contains($roots+" value 'claimed' was absent before the run and is now String `"other`"") -and $survivors[0] -ceq 'other' -and $survivors[1] -ceq 'other') 'A new name that is not listed, or is listed with another value, fails with its key and value and stays'
-        Assert ($rows.Count -eq 5 -and ($rows -join "`n").Contains($roots+' value ''kept'' before String "before", after String "after"')) 'A value that existed before and changed fails with its before and after values and stays'
+        Assert ($refused.Count -eq 5 -and ($refused -join "`n").Contains($roots+" value 'stray' was absent before the run and is now String `"other`", which is not a name the run is expected to create, so it was kept") -and ($refused -join "`n").Contains($roots+" value 'claimed' was absent before the run and is now String `"other`"") -and $survivors[0] -ceq 'other' -and $survivors[1] -ceq 'other') 'A new name that is not listed, or is listed with another value, fails with its key and value and stays'
+        Assert ($rows.Count -eq 7 -and ($rows -join "`n").Contains($roots+' value ''kept'' before String "before", after String "after"')) 'A value that existed before and changed fails with its before and after values and stays'
         Assert (($rows -join "`n").Contains($roots+' value ''stray'' before absent, after String "other"')) 'A new name nobody expected fails and stays'
         Assert (($rows -join "`n").Contains($roots+' value ''list'' before MultiString ["a","b"], after MultiString ["a b"]') -and ($rows -join "`n").Contains($roots+' value '''' before absent, after String "other"')) 'Each row names its value and registry kind, keeps multi-string values as arrays and never reads the unnamed default value as the key itself'
     } finally {Remove-RooIndustriesRegistryRedirect $fixture}
