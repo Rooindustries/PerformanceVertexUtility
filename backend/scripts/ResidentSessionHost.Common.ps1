@@ -151,38 +151,58 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     public readonly long CreationFileTime;
     public readonly string CommandLine;
     public readonly string ImagePath;
-    RooIndustriesGovernorHandle(SafeProcessHandle opened, int id) {
+    RooIndustriesGovernorHandle(SafeProcessHandle opened, int id, long created, string image, string line) {
         handle = opened;
         ProcessId = id;
-        long created, exited, kernel, user;
-        if (!GetProcessTimes(handle, out created, out exited, out kernel, out user))
-            throw new System.ComponentModel.Win32Exception();
         CreationFileTime = created;
+        ImagePath = image;
+        CommandLine = line;
+    }
+    static bool Ended(SafeProcessHandle h) {
+        long created, exited, kernel, user;
+        return WaitForSingleObject(h, 0) == 0
+            || (GetProcessTimes(h, out created, out exited, out kernel, out user) && exited != 0);
+    }
+    static RooIndustriesGovernorHandle Read(SafeProcessHandle handle, int id, bool terminate) {
+        long created, exited, kernel, user;
+        if (!GetProcessTimes(handle, out created, out exited, out kernel, out user)) {
+            var error = Marshal.GetLastWin32Error();
+            if (Ended(handle)) return null;
+            throw new System.ComponentModel.Win32Exception(error);
+        }
         var name = new System.Text.StringBuilder(32768);
         var size = name.Capacity;
-        if (!QueryFullProcessImageName(handle, 0, name, ref size))
-            throw new System.ComponentModel.Win32Exception(
-                Marshal.GetLastWin32Error(), "The program path could not be read");
-        ImagePath = name.ToString();
+        if (!QueryFullProcessImageName(handle, 0, name, ref size)) {
+            var error = Marshal.GetLastWin32Error();
+            if (Ended(handle) || (error == 31 && !terminate)) return null;
+            throw new System.ComponentModel.Win32Exception(error, "The program path could not be read");
+        }
+        string line;
         var buffer = Marshal.AllocHGlobal(65536);
         try {
             int returned;
             var status = NtQueryInformationProcess(handle, 60, buffer, 65536, out returned);
-            if (status != 0)
+            if (status != 0) {
+                if (Ended(handle)) return null;
                 throw new InvalidOperationException("The command line could not be read (NTSTATUS 0x" + status.ToString("X8") + ").");
+            }
             var length = (ushort)Marshal.ReadInt16(buffer) / 2;
-            CommandLine = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length);
+            line = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buffer, IntPtr.Size), length);
         } finally { Marshal.FreeHGlobal(buffer); }
+        if (Ended(handle)) return null;
+        return new RooIndustriesGovernorHandle(handle, id, created, name.ToString(), line);
     }
     public static RooIndustriesGovernorHandle Open(int id, bool terminate) {
         var opened = OpenProcess(0x00101000u | (terminate ? 1u : 0u), false, id);
         if (opened.IsInvalid) {
             var error = Marshal.GetLastWin32Error();
-            if (error == 87) return null;
+            if (error == 87 || (error == 5 && !terminate)) return null;
             throw new System.ComponentModel.Win32Exception(error);
         }
-        try { return new RooIndustriesGovernorHandle(opened, id); }
-        catch { opened.Dispose(); throw; }
+        RooIndustriesGovernorHandle governor = null;
+        try { governor = Read(opened, id, terminate); }
+        finally { if (governor == null) opened.Dispose(); }
+        return governor;
     }
     public static string[] SplitArguments(string line) {
         if (string.IsNullOrEmpty(line)) return new string[0];
@@ -226,7 +246,7 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
         var code = Marshal.GetLastWin32Error();
         return new System.ComponentModel.Win32Exception(code, call + " failed for " + path + " (Win32 " + code + ")");
     }
-    public bool Exited { get { return WaitForSingleObject(handle, 0) == 0; } }
+    public bool Exited { get { return Ended(handle); } }
     public double CpuSeconds {
         get {
             long created, exited, kernel, user;
@@ -311,14 +331,21 @@ function Get-RooIndustriesResidentGovernors {
 
 function Get-RooIndustriesGovernorMeasurement {
     param([object]$Governor)
-    $counters = $Governor.MemoryCounters()
+    try {
+        $counters = $Governor.MemoryCounters()
+        $cpuSeconds = [math]::Round($Governor.CpuSeconds, 6)
+        $handleCount = $Governor.HandleCount()
+    } catch {
+        if ($Governor.Exited) { throw 'The governor exited during the measurement.' }
+        throw
+    }
     return [pscustomobject]@{
         processId = $Governor.ProcessId
         processName = [IO.Path]::GetFileNameWithoutExtension($Governor.ImagePath)
         workingSetBytes = $counters[4]
         privateBytes = $counters[11]
-        cpuSeconds = [math]::Round($Governor.CpuSeconds, 6)
-        handleCount = $Governor.HandleCount()
+        cpuSeconds = $cpuSeconds
+        handleCount = $handleCount
         handleCountAvailable = $true
     }
 }
