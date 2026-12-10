@@ -708,11 +708,15 @@ static class RelevantOwnerChecks
                 var heldLines = (heldUndo?.Entries[0].Error ?? "").Split(Environment.NewLine).Concat((heldAgain?.Entries[0].Error ?? "").Split(Environment.NewLine)).ToArray();
                 bool StillHeld(CleanupBatchJournal? state) => state is null || state.Status == "needsReconciliation" && (state.Entries[0].Error ?? "").Split(Environment.NewLine) is var lines &&
                     lines.Contains(FileCleanupEngine.StoppedAt + Path.Combine(apps, "Roo Industries Batch 0") + ": " + FileCleanupEngine.StillHeld) && !lines.Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal));
-                var plain = StillHeld(heldUndo) && StillHeld(heldAgain);
-                check(failed && held && resumed.Status == "applied" && plain && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                var unlinked = failAt == "held" && PosixDelete(apps);
+                bool PutBack(CleanupBatchJournal? state) => state is { Status: "partiallyRestored" } && state.Entries[0] is { Status: "restored", Error: null };
+                var undone = unlinked ? PutBack(heldUndo) && PutBack(heldAgain) && folders == 1 : StillHeld(heldUndo) && StillHeld(heldAgain) && gone;
+                check(failed && held && resumed.Status == "applied" && undone && mapsLeft == 0 && restored.Status == "restored" && back,
                     "R-" + failAt + ": a batch " + (failAt == "held" ? "stopped after its first delete and resumed" : "whose last delete was never recorded, resumed") +
-                    " while another program holds its folder open, finishes" + (failAt == "held" ? ", Undo and Restore again while it is still held each stop naming that folder in plain words" : "") +
-                    ", the folder is gone once that program lets go, and Undo puts everything back: failed " +
+                    " while another program holds its folder open, finishes" + (failAt != "held" ? ", the folder is gone once that program lets go" : unlinked ?
+                    ", on a volume that removes a held folder at once Undo of that app while it is still held puts it back and Restore again keeps it" :
+                    ", on a volume that leaves a held folder pending Undo and Restore again while it is still held each stop naming that folder in plain words, the folder is gone once that program lets go") +
+                    ", and Undo puts everything back: failed " +
                     failed + ", held " + held + ", resumed " + resumed.Status + ", undo while held " + heldUndo?.Status + " " + string.Join(" / ", heldLines) + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
                 return;
             }
@@ -726,9 +730,13 @@ static class RelevantOwnerChecks
                 bool Stops(CleanupBatchJournal state) => state.Status == "needsReconciliation" && Lines(state).Contains(stop) && Plain(state);
                 bool UndoStops(CleanupBatchJournal? state) => state?.Status == "needsReconciliation" && Lines(state).Contains(FileCleanupEngine.StoppedAt + folder + ": " + open) && Plain(state);
                 var undoHeld = failAt == "child" || busyHeld && UndoStops(busyUndo) && UndoStops(busyAgain);
-                check(held && Stops(applied) && Stops(resumed) && again?.Status == "applied" && gone && mapsLeft == 0 && undoHeld && restored.Status == "restored" && back,
+                var unlinked = failAt == "child" && PosixDelete(apps);
+                var outcome = unlinked ? applied.Status == "applied" && resumed.Status == "applied" : Stops(applied) && Stops(resumed);
+                check(held && outcome && again?.Status == "applied" && gone && mapsLeft == 0 && undoHeld && restored.Status == "restored" && back,
                     "R-" + failAt + ": a batch whose " + (failAt == "busy" ? "folder another program holds open without letting it be deleted" : "deleted file another program still holds open") +
-                    " stops naming " + (failAt == "busy" ? "that folder" : "that file, not its folder,") + " in plain words, stops the same way when resumed while it is held, finishes once that program lets go" +
+                    (unlinked ? ", on a volume that removes a held file at once, finishes while that file is held" :
+                    (failAt == "child" ? ", on a volume that leaves a held file pending," : "") + " stops naming " + (failAt == "busy" ? "that folder" : "that file, not its folder,") +
+                    " in plain words, stops the same way when resumed while it is held, finishes once that program lets go") +
                     (failAt == "busy" ? ", Undo and Restore again while a new folder at that path is held open each stop naming it in plain words" : "") + ", and Undo puts everything back: applied " + applied.Status +
                     ", resumed " + resumed.Status + ", again " + again?.Status + ", undo while held " + busyUndo?.Status + ", restore again while held " + busyAgain?.Status + ", folders gone " + gone + ", undo " + restored.Status +
                     ", reasons " + string.Join(" / ", Lines(applied).Concat(Lines(resumed)).Concat(Lines(busyUndo)).Where(line => line.Length != 0)));
@@ -799,6 +807,11 @@ static class RelevantOwnerChecks
         check(hash == "529B7C1995D75E9A9B8E95D0A371B9E83FC5AD8AC0D82167F833BB38B6532C02",
             "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
     }
+
+    static bool PosixDelete(string path) => GetVolumeInformationW(Path.GetPathRoot(Path.GetFullPath(path))!, null, 0, out _, out _, out var flags, null, 0) && (flags & 0x400) != 0;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern bool GetVolumeInformationW(string root, System.Text.StringBuilder? name, int nameSize, out uint serial, out uint length, out uint flags, System.Text.StringBuilder? fileSystem, int fileSystemSize);
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);

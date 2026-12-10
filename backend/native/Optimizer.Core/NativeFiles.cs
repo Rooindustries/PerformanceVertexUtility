@@ -199,11 +199,14 @@ internal static class NativeFiles
     {
         var flags = 0x11u;
         if (SetFileInformationByHandle(handle, 21, ref flags, 4)) return true;
+        if (!DispositionRefused()) return false;
         var info = new BasicInformation { Attributes = (uint)FileAttributes.Normal };
         SetFileInformationByHandle(handle, 0, ref info, (uint)Marshal.SizeOf<BasicInformation>());
         var disposition = 1u;
         return SetFileInformationByHandle(handle, 4, ref disposition, 4);
     }
+
+    public static bool DispositionRefused() => Marshal.GetLastWin32Error() is 1 or 50 or 87;
 
     public static FileStream OpenLock(string path)
     {

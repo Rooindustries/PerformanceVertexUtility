@@ -252,11 +252,10 @@ public sealed class FileLease : IDisposable
         uint flags = 1 | 2 | 0x10;
         var immediate = SetDispositionInformation(handle, 21, ref flags, 4);
         flags = 1 | 0x10;
-        if (!immediate && !SetDispositionInformation(handle, 21, ref flags, 4))
-        {
-            flags = 1;
-            if (!SetDispositionInformation(handle, 4, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfo)");
-        }
+        var marked = immediate || SetDispositionInformation(handle, 21, ref flags, 4);
+        if (!marked && !NativeFiles.DispositionRefused()) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        flags = 1;
+        if (!marked && !SetDispositionInformation(handle, 4, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfo)");
         if (!Standard(handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
         return immediate;
     }
