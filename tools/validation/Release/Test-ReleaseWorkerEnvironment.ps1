@@ -1,6 +1,8 @@
 param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][string]$OutDir)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 New-Item -ItemType Directory -Path $OutDir|Out-Null
 $checks=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){

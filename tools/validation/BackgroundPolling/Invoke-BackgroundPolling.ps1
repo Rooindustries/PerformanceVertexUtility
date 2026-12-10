@@ -6,6 +6,8 @@ param(
     [ValidatePattern('^[0-9a-f]{32}$')][string]$LeaseFrame
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $Source 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
