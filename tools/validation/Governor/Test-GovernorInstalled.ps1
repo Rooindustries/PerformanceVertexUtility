@@ -404,7 +404,7 @@ switch($Phase){
         if($probe){Check (Same (Read-Controls $probe) $state.original) 'Uninstall gave the running probe its original 8 controls back'}else{Check $false 'The long-running probe is still alive to verify restoration'}
     }
     'cleanup' {
-        Invoke-GiCleanup
+        try {Invoke-GiCleanup} catch {Check $false $_.Exception.Message}
         $keyRows=@(if($state.machineKeys){Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot)}else{'initialize left no record of them'})
         if($state.machineKeys -and $keyRows.Count){
             try {$marker=$dataRoot.ToUpperInvariant();foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app {param($path,$name)$path.EndsWith('\GovernorRoots') -and $name -cin @($marker,$marker+'|protected-at')}){Check $true $row}} catch {Check $false $_.Exception.Message}
