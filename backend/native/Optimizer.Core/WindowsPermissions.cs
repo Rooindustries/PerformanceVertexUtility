@@ -18,7 +18,9 @@ internal static class WindowsPermissions
             if (!present) throw new InvalidDataException("An absent DACL requires a separate recovery contract.");
             if (objectType == 1)
             {
-                if (!SetKernelObjectSecurity(handle, 7, security)) throw Error("SetKernelObjectSecurity");
+                var exact = (byte[])security.Clone();
+                exact[3] |= 0x01;
+                if (!SetKernelObjectSecurity(handle, 7, exact)) throw Error("SetKernelObjectSecurity");
                 return;
             }
             var control = unchecked((ushort)Marshal.ReadInt16(descriptor, 2));

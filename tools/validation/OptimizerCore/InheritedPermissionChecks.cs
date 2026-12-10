@@ -39,7 +39,7 @@ static class InheritedPermissionChecks
         var parent = location;
         var own = Sddl(location);
         var inheritable = Regex.IsMatch(own, @"\(A;[A-Z]*OI") && Regex.IsMatch(own, @"\(A;[A-Z]*CI");
-        if (!inheritable || !string.Equals(Path.GetPathRoot(Path.GetFullPath(location)), Path.GetPathRoot(Path.GetFullPath(root)), StringComparison.OrdinalIgnoreCase))
+        if (!inheritable || (BitConverter.ToUInt16(Read(location), 2) & 0x400) == 0 || !string.Equals(Path.GetPathRoot(Path.GetFullPath(location)), Path.GetPathRoot(Path.GetFullPath(root)), StringComparison.OrdinalIgnoreCase))
         {
             parent = Path.Combine(root, "location");
             var mirror = new DirectorySecurity();
@@ -86,9 +86,9 @@ static class InheritedPermissionChecks
             if (probe)
             {
 #if GOVERNOR_TEST_HOOKS
-                check(during.StartsWith("CHECKED ", StringComparison.Ordinal) && during != "CHECKED 0", "A standard account cannot open any file in operations for write while Apply checks a backup copy of a ProgramData app file: " + during);
+                check(Closed(during), "A standard account cannot open any file in operations for write while Apply checks a backup copy of a ProgramData app file: " + during);
 #endif
-                check(after.StartsWith("CHECKED ", StringComparison.Ordinal) && after != "CHECKED 0", "A standard account cannot open any file in operations for write after Apply of a ProgramData app folder: " + after);
+                check(Closed(after), "A standard account cannot open any file in operations for write after Apply of a ProgramData app folder: " + after);
             }
         }
         finally
@@ -152,6 +152,8 @@ static class InheritedPermissionChecks
         }
         finally { Directory.Delete(root, true); }
     }
+
+    static bool Closed(string output) => !output.Contains("OPENED", StringComparison.Ordinal) && Regex.IsMatch(output, @"CHECKED [1-9]");
 
     static string Aces(string sddl, string drop)
     {
