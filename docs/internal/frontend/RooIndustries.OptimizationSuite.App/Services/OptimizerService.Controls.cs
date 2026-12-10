@@ -83,10 +83,16 @@ public sealed partial class OptimizerService
     public TimeSpan GovernorTimeout { get; set; } = TimeSpan.FromMinutes(3);
     public Task<PolicyHostState> RetryGovernorRestoreAsync()
         => RunCoreAsync<PolicyHostState>("policy-run", new() { ["policyRoot"] = PolicyRoot, ["durationSeconds"] = 0, ["confirm"] = true }, timeout: GovernorTimeout);
-    public Task<SavedProcessRule> SaveRuleAsync(SavedProcessRule rule)
-        => RunCoreAsync<SavedProcessRule>("rule-save", new() { ["policyRoot"] = PolicyRoot, ["rule"] = rule, ["confirm"] = true });
-    public Task<JsonElement> DeleteRuleAsync(string ruleId)
-        => RunCoreAsync<JsonElement>("rule-delete", new() { ["policyRoot"] = PolicyRoot, ["ruleId"] = ruleId, ["confirm"] = true });
+    public async Task<SavedProcessRule> SaveRuleAsync(SavedProcessRule rule)
+    {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        return await RunCoreAsync<SavedProcessRule>("rule-save", new() { ["policyRoot"] = PolicyRoot, ["rule"] = rule, ["confirm"] = true }).ConfigureAwait(false);
+    }
+    public async Task<JsonElement> DeleteRuleAsync(string ruleId)
+    {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        return await RunCoreAsync<JsonElement>("rule-delete", new() { ["policyRoot"] = PolicyRoot, ["ruleId"] = ruleId, ["confirm"] = true }).ConfigureAwait(false);
+    }
 
     public async Task<PolicyWorkerRegistration> PolicyWorkerAsync(string action)
     {
@@ -128,6 +134,7 @@ public sealed partial class OptimizerService
 
     public async Task<CleanupBatchJournal> ApplyCleanupBatchAsync(CleanupBatchReview review, string? cancellationId, IProgress<CleanupBatchJournal> progress)
     {
+        await LanguageCheck.RequireFullLanguageAsync();
         var accept = await EarlierVersionConsent.RequireAsync(review.JournalPath);
         var operation = RunCoreAsync<CleanupBatchJournal>("cleanup-batch-apply", new()
         {
@@ -152,8 +159,11 @@ public sealed partial class OptimizerService
     public Task<CleanupBatchCancellation> CancelCleanupBatchAsync(string journalPath)
         => RunCoreAsync<CleanupBatchCancellation>("cleanup-batch-cancel", new() { ["journalPath"] = journalPath, ["confirm"] = true });
 
-    public Task<CleanupBatchJournal> RestoreCleanupBatchAsync(string journalPath)
-        => RunCoreAsync<CleanupBatchJournal>("cleanup-batch-restore", new() { ["journalPath"] = journalPath, ["confirm"] = true });
+    public async Task<CleanupBatchJournal> RestoreCleanupBatchAsync(string journalPath)
+    {
+        await LanguageCheck.RequireFullLanguageAsync();
+        return await RunCoreAsync<CleanupBatchJournal>("cleanup-batch-restore", new() { ["journalPath"] = journalPath, ["confirm"] = true });
+    }
 
     public Task<CleanupBatchSession[]> ReadCleanupHistoryAsync() => Task.Run(() =>
     {

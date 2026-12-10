@@ -87,6 +87,7 @@ public sealed partial class OptimizerService
 
     public async Task<LaunchProfileEntry> SaveLaunchProfileAsync(GameSessionReview review)
     {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
         var root = Path.Combine(await EnsureStorageAsync().ConfigureAwait(false), "launch-profile-" + review.Plan.OperationId);
         using (await HoldProfilesAsync().ConfigureAwait(false))
         {
@@ -106,10 +107,10 @@ public sealed partial class OptimizerService
 
     public async Task<string?> DisableLaunchProfileAsync(string root)
     {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
         using (await HoldProfilesAsync().ConfigureAwait(false))
         {
             var entry = ReadLaunchProfile(root);
-            await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
             OperationFiles.Write(Path.Combine(root, "profile.json"), entry.Profile with { Enabled = false });
             var problems = new List<string>();
             foreach (var session in (await ReadGameSessionsAsync().ConfigureAwait(false)).Where(session => session.ProfileId == entry.Profile.ProfileId && !GameSessionDisplay.Restored(session.Worker)))
@@ -158,6 +159,7 @@ public sealed partial class OptimizerService
     // On while any saved settings are on, so they turn on after a restart too; off once there are certainly none.
     public async Task KeepSavedSettingsAtSignInAsync()
     {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
         await EnsureStorageAsync().ConfigureAwait(false);
         using (await HoldProfilesAsync().ConfigureAwait(false))
             switch (SavedLaunchSettingsState())

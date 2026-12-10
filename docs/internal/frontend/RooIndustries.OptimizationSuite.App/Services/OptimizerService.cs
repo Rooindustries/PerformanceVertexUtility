@@ -150,8 +150,8 @@ public sealed partial class OptimizerService
 
     public async Task<OptimizerResult<FileCleanupResult>> ApplyRemovedFilesAsync(RemovalCleanupReview review, bool reviewed)
     {
-        var storage = await EnsureStorageAsync();
         await LanguageCheck.RequireFullLanguageAsync();
+        var storage = await EnsureStorageAsync();
         WritePointer(Path.Combine(storage, "files-active.json"), JsonSerializer.Serialize(review));
         var arguments = CleanupArguments("Apply", review);
         return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", reviewed ? [.. arguments, ("-ManualReviewApproved", true)] : arguments, waitForRemoval: true);
@@ -258,7 +258,11 @@ public sealed partial class OptimizerService
     private async Task<OptimizerResult<T>> RunScriptAsync<T>(string script, (string Name, object Value)[] arguments, CancellationToken cancellationToken, bool waitForRemoval, TimeSpan? limit = null)
     {
         var confirmed = arguments.Any(argument => argument.Name == "-ConfirmApply");
-        if (confirmed) await EnsureStorageAsync().ConfigureAwait(false);
+        if (confirmed)
+        {
+            await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+            await EnsureStorageAsync().ConfigureAwait(false);
+        }
         using var change = confirmed ? DataGeneration.BeginChange() : null;
         var scriptPath = Path.Combine(_locator.ScriptsDirectory ?? throw new InvalidOperationException(AppLog.MissingFiles), script);
         var start = RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(scriptPath, arguments);

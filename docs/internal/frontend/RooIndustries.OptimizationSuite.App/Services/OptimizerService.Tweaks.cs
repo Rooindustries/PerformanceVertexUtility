@@ -111,9 +111,13 @@ public sealed partial class OptimizerService
     public Task<WindowsRestorePoint[]> ReadRestorePointsAsync() => RunCoreAsync<WindowsRestorePoint[]>("restore-point-list", new());
     public async Task<WindowsRestorePointReview> PreviewRestorePointAsync(bool allowFresh)
     {
-        var directory = await NewOperationDirectoryAsync("restore-point"); var path = Path.Combine(directory, "preview.json");
+        var directory = await NewScriptOperationDirectoryAsync("restore-point"); var path = Path.Combine(directory, "preview.json");
         var plan = await RunCoreAsync<RestorePointPreview>("restore-point-preview", new() { ["allowFreshRestorePoint"] = allowFresh, ["outputPath"] = path });
         return new(plan, path, Hash(path), Path.Combine(directory, "journal.json"));
     }
-    public Task<RestorePointResult> CreateRestorePointAsync(WindowsRestorePointReview review) => RunCoreAsync<RestorePointResult>("restore-point-create", new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["journalPath"] = review.JournalPath, ["confirm"] = true });
+    public async Task<RestorePointResult> CreateRestorePointAsync(WindowsRestorePointReview review)
+    {
+        await LanguageCheck.RequireFullLanguageAsync().ConfigureAwait(false);
+        return await RunCoreAsync<RestorePointResult>("restore-point-create", new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["journalPath"] = review.JournalPath, ["confirm"] = true }).ConfigureAwait(false);
+    }
 }
