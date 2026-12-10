@@ -285,6 +285,24 @@ try {
    Assert (-not$unrelated.HasExited) 'Drain stopped the unrelated same-name process'
   }finally{foreach($e in $events.Values){$e.Set()|Out-Null};foreach($r in $processes){Stop-OwnedProcess $r};foreach($e in $events.Values){$e.Dispose()};foreach($copy in $appCopy,$hostCopy){if($copy){$file=Open-OwnedProbe $copy;try{Remove-OwnedProbe $file}finally{$file.Dispose()}}}}
  }
+ Case 'drain-decides-every-member-state' {
+  $orderRoot=Join-Path $OutDir 'drain-order';[IO.Directory]::CreateDirectory("$orderRoot\bin")|Out-Null
+  $file=Copy-OwnedProbe (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') "$orderRoot\bin\RooIndustriesDrainOrder.exe";$members=[Collections.Generic.List[object]]::new();$calls=@{exiting=0;reused=0}
+  function Start-OrderMember{$p=Start-Process $file.Identity.path -ArgumentList '-n','300','127.0.0.1' -WindowStyle Hidden -PassThru;$r=New-OwnedAppProcess $p;Assert ($null -ne $r) 'Drain order member exited before its receipt';$members.Add($r);$r}
+  try{
+   $live=Start-OrderMember;$left=@($live.tree.Drain(1500))
+   Assert ($left.Count -eq 1 -and $left[0].pid -eq $live.Identity.pid -and $left[0].creationTimeFileTimeUtc -eq $live.Identity.creationTimeFileTimeUtc -and -not$left[0].error) ('live: '+(ConvertTo-Json -InputObject $left -Compress))
+   $gone=Start-OrderMember;$gone.tree.Opening=[Func[int,int]]{param($id)Stop-OwnedProcess $gone|Out-Null;0}
+   $left=@($gone.tree.Drain(30000));Assert ($left.Count -eq 0) ('exited and gone: '+(ConvertTo-Json -InputObject $left -Compress))
+   $exiting=Start-OrderMember;$exiting.tree.Opening=[Func[int,int]]{param($id)$calls.exiting++;if($calls.exiting -eq 2){Stop-OwnedProcess $exiting|Out-Null};if($calls.exiting -gt 2){0}else{5}}
+   $clock=[Diagnostics.Stopwatch]::StartNew();$left=@($exiting.tree.Drain(30000));Assert ($left.Count -eq 0 -and $calls.exiting -eq 2 -and $clock.ElapsedMilliseconds -lt 30000) ('refusing while it exits: calls '+$calls.exiting+', '+(ConvertTo-Json -InputObject $left -Compress))
+   $reused=Start-OrderMember;$reused.tree.Opening=[Func[int,int]]{param($id)$calls.reused++;if(-not$reused.process.HasExited){Stop-OwnedProcess $reused|Out-Null};5}
+   $clock.Restart();$left=@($reused.tree.Drain(30000));Assert ($left.Count -eq 0 -and $calls.reused -eq 1 -and $clock.ElapsedMilliseconds -lt 30000) ('reused by a refusing process: calls '+$calls.reused+', '+(ConvertTo-Json -InputObject $left -Compress))
+   $stuck=Start-OrderMember;$stuck.tree.Opening=[Func[int,int]]{param($id)5}
+   $clock.Restart();$left=@($stuck.tree.Drain(1500))
+   Assert ($left.Count -eq 1 -and $left[0].pid -eq $stuck.Identity.pid -and $left[0].error -like ('OpenProcess failed for PID '+$stuck.Identity.pid+' with Win32 error 5:*') -and $left[0].imageName -eq 'RooIndustriesDrainOrder' -and $clock.ElapsedMilliseconds -ge 1500 -and -not$stuck.process.HasExited) ('still listed and refusing at the budget end: '+(ConvertTo-Json -InputObject $left -Compress))
+  }finally{foreach($r in $members){Stop-OwnedProcess $r};Remove-OwnedProbe $file}
+ }
  Case 'entry-wiring-has-no-broad-cleanup' {foreach($f in 'Invoke-LoadTimes.ps1','Test-UpgradeMigration.ps1','Test-ElevatedLaunchers.ps1','Test-HelperStart.ps1','Test-HardwareAge.ps1','Test-ModesAndErrors.ps1','Test-CacheInvalidation.ps1','Measure-AppLoadTimes.ps1','../Governor/Capture-GovernorUi.ps1'){$text=[IO.File]::ReadAllText((Join-Path $Source $f));Assert ($text -notmatch 'Get-Process RooIndustries[^\r\n]+Stop-Process|Remove-Item[^\r\n]+\$ifeo[^\r\n]+-Recurse') ('Broad cleanup '+$f);Assert ($text.Contains('CleanupOwnership.Common.ps1')) ('Helper disconnected '+$f)};$text=[IO.File]::ReadAllText((Join-Path $Source 'Test-UpgradeMigration.ps1'));Assert ($text.Contains('creationTimeFileTimeUtc') -and $text.Contains('Remove-MigrationProbe')) 'Migration persisted receipt absent'}
 } finally {
  $root.Dispose();[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($private,$false)

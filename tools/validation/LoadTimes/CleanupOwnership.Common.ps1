@@ -61,7 +61,7 @@ namespace RooIndustriesValidationOwnership {
   public string ReadText(){CheckIdentity();stream.Position=0;using(var reader=new StreamReader(stream,new UTF8Encoding(false),true,4096,true)){return reader.ReadToEnd();}}
   public void Dispose(){if(stream!=null){stream.Dispose();stream=null;}}
  }
- public sealed class AppHelper {public int pid{get;set;}public string creationTimeFileTimeUtc{get;set;}public string imagePath{get;set;}public string commandLine{get;set;}public string commandLineError{get;set;}}
+ public sealed class AppHelper {public int pid{get;set;}public string creationTimeFileTimeUtc{get;set;}public string imagePath{get;set;}public string commandLine{get;set;}public string commandLineError{get;set;}public string imageName{get;set;}public string error{get;set;}}
  public sealed class AppTree {
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateJobObjectW(IntPtr security,string name);
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
@@ -75,32 +75,40 @@ namespace RooIndustriesValidationOwnership {
   [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process,int kind,IntPtr info,int size,out int needed);
   static string CommandLine(IntPtr h){for(int size=1024;;){IntPtr info=Marshal.AllocHGlobal(size);try{int needed;int status=NtQueryInformationProcess(h,60,info,size,out needed);if(status==0)return Marshal.PtrToStringUni(Marshal.ReadIntPtr(info,IntPtr.Size),(ushort)Marshal.ReadInt16(info,0)/2);if(status!=unchecked((int)0xC0000004)||needed<=size)throw new InvalidOperationException("NtQueryInformationProcess(command line) failed with NTSTATUS 0x"+status.ToString("X8"));size=needed;}finally{Marshal.FreeHGlobal(info);}}}
   readonly IntPtr job; readonly string root;
+  public Func<int,int> Opening;
+  static Win32Exception Failure(string call,int pid,int error){return new Win32Exception(error,call+" failed for PID "+pid+" with Win32 error "+error+": "+new Win32Exception(error).Message);}
+  static string ImageName(int pid){try{using(var process=System.Diagnostics.Process.GetProcessById(pid))return process.ProcessName;}catch(ArgumentException){return null;}catch(InvalidOperationException){return null;}}
   public AppTree(IntPtr app,string image){string folder=image.Substring(0,image.LastIndexOf('\\'));root=folder.Substring(0,folder.LastIndexOf('\\')+1);job=CreateJobObjectW(IntPtr.Zero,null);if(job==IntPtr.Zero)throw new Win32Exception();var limits=new Limits{flags=0x800};if(!SetInformationJobObject(job,9,ref limits,Marshal.SizeOf(typeof(Limits)))||!AssignProcessToJobObject(job,app)){int error=Marshal.GetLastWin32Error();CloseHandle(job);throw new Win32Exception(error);}}
   ~AppTree(){CloseHandle(job);}
-  int[] Members(){for(int count=64;;count*=2){int size=8+count*IntPtr.Size;IntPtr info=Marshal.AllocHGlobal(size);try{if(QueryInformationJobObject(job,3,info,size,IntPtr.Zero)){int listed=Marshal.ReadInt32(info,4);if(listed==Marshal.ReadInt32(info,0)){var ids=new int[listed];for(int i=0;i<listed;i++)ids[i]=Marshal.ReadIntPtr(info,8+i*IntPtr.Size).ToInt32();return ids;}}else if(Marshal.GetLastWin32Error()!=234)throw new Win32Exception();}finally{Marshal.FreeHGlobal(info);}}}
+  int[] Members(){for(int count=64;;count*=2){int size=8+count*IntPtr.Size;IntPtr info=Marshal.AllocHGlobal(size);try{if(QueryInformationJobObject(job,3,info,size,IntPtr.Zero)){int listed=Marshal.ReadInt32(info,4);if(listed==Marshal.ReadInt32(info,0)){var ids=new int[listed];for(int i=0;i<listed;i++)ids[i]=Marshal.ReadIntPtr(info,8+i*IntPtr.Size).ToInt32();return ids;}}else{int error=Marshal.GetLastWin32Error();if(error!=234)throw new Win32Exception(error,"QueryInformationJobObject(process list) failed with Win32 error "+error+": "+new Win32Exception(error).Message);}}finally{Marshal.FreeHGlobal(info);}}}
   public int Started(){IntPtr info=Marshal.AllocHGlobal(48);try{if(!QueryInformationJobObject(job,1,info,48,IntPtr.Zero))throw new Win32Exception();return Marshal.ReadInt32(info,36);}finally{Marshal.FreeHGlobal(info);}}
-  bool Live(IntPtr h){uint state=WaitForSingleObject(h,0);if(state==0xFFFFFFFF)throw new Win32Exception();return state!=0;}
+  bool Live(IntPtr h,int pid){uint state=WaitForSingleObject(h,0);if(state==0xFFFFFFFF)throw Failure("WaitForSingleObject",pid,Marshal.GetLastWin32Error());return state!=0;}
   public AppHelper[] Drain(int budget){
    var clock=System.Diagnostics.Stopwatch.StartNew();
    while(true){
-    var held=new List<KeyValuePair<IntPtr,AppHelper>>();
+    var held=new List<KeyValuePair<IntPtr,AppHelper>>();var refused=new List<AppHelper>();
     try{
      foreach(int id in Members()){
-      IntPtr h=OpenProcess(0x00101000,false,id);
-      if(h==IntPtr.Zero){if(Marshal.GetLastWin32Error()==87)continue;throw new Win32Exception();}
+      int error=Opening==null?0:Opening(id);IntPtr h=IntPtr.Zero;
+      if(error==0){h=OpenProcess(0x00101000,false,id);if(h==IntPtr.Zero)error=Marshal.GetLastWin32Error();}
+      if(error==87)continue;
+      if(error!=0){refused.Add(new AppHelper{pid=id,imageName=ImageName(id),error=Failure("OpenProcess",id,error).Message});continue;}
       try{
-       bool member;if(!IsProcessInJob(h,job,out member))throw new Win32Exception();
-       if(!member||!Live(h))continue;
-       string image;try{image=Native.Image(h);}catch(Win32Exception){if(Live(h))throw;continue;}
+       bool member;if(!IsProcessInJob(h,job,out member))throw Failure("IsProcessInJob",id,Marshal.GetLastWin32Error());
+       if(!member||!Live(h,id))continue;
+       string image;try{image=Native.Image(h);}catch(Win32Exception failure){if(Live(h,id))throw Failure("QueryFullProcessImageName",id,failure.NativeErrorCode);continue;}
        if(!image.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;
-       var helper=new AppHelper{pid=id,creationTimeFileTimeUtc=Native.Created(h).ToString(),imagePath=image};
-       try{helper.commandLine=CommandLine(h);}catch(Exception error){helper.commandLineError=error.Message;}
+       long created;try{created=Native.Created(h);}catch(Win32Exception failure){throw Failure("GetProcessTimes",id,failure.NativeErrorCode);}
+       var helper=new AppHelper{pid=id,creationTimeFileTimeUtc=created.ToString(),imagePath=image};
+       try{helper.commandLine=CommandLine(h);}catch(Exception failure){helper.commandLineError=failure.Message;}
        held.Add(new KeyValuePair<IntPtr,AppHelper>(h,helper));h=IntPtr.Zero;
       }finally{if(h!=IntPtr.Zero)CloseHandle(h);}
      }
-     if(held.Count==0)return new AppHelper[0];
-     var retained=new List<AppHelper>();
-     foreach(var helper in held){uint state=WaitForSingleObject(helper.Key,(uint)Math.Max(0L,budget-clock.ElapsedMilliseconds));if(state==0xFFFFFFFF)throw new Win32Exception();if(state!=0)retained.Add(helper.Value);}
+     if(held.Count==0&&refused.Count==0)return new AppHelper[0];
+     long left=Math.Max(0L,budget-clock.ElapsedMilliseconds);
+     if(refused.Count>0&&left>0){System.Threading.Thread.Sleep((int)Math.Min(100L,left));continue;}
+     var retained=new List<AppHelper>(refused);
+     foreach(var helper in held){uint state=WaitForSingleObject(helper.Key,(uint)Math.Max(0L,budget-clock.ElapsedMilliseconds));if(state==0xFFFFFFFF)throw Failure("WaitForSingleObject",helper.Value.pid,Marshal.GetLastWin32Error());if(state!=0)retained.Add(helper.Value);}
      if(retained.Count>0)return retained.ToArray();
     }finally{foreach(var helper in held)CloseHandle(helper.Key);}
    }
