@@ -314,7 +314,7 @@ public static class SecondAccountNative {
         $dir = Join-Path $OutDir ('runner-' + $Label)
         [IO.Directory]::CreateDirectory($dir) | Out-Null
         if ($Phase -ceq 'upgrade') {
-            Copy-Item -LiteralPath (Join-Path $OutDir 'runner-install-old\installed-old.json') -Destination (Join-Path $dir 'installed-old.json')
+            Copy-Item -LiteralPath $script:InstalledFingerprint -Destination (Join-Path $dir 'installed-old.json')
         }
         $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $runner,
             '-Phase', $Phase, '-Source', $Source, '-Evidence', $dir, '-BackupRoot', $BackupRoot)
@@ -348,6 +348,8 @@ public static class SecondAccountNative {
                 $result.logSha256 -ceq (Get-FileHash -LiteralPath (Join-Path $dir ($Phase + '.log'))).Hash) 'runner preflight result JSON records this successful invocation' $resultPath
         }
         Require ($process.ExitCode -eq 0 -and $errors.Count -eq 0 -and ($named.Count -gt 0 -or $Phase -eq 'preflight')) ('runner ' + $Label + ' completed its named checks') ('exit=' + $process.ExitCode + ' log=' + $dir)
+        if ($Phase -ceq 'install-old') { $script:InstalledFingerprint = Join-Path $dir 'installed-old.json' }
+        if ($Phase -ceq 'upgrade') { $script:InstalledFingerprint = Join-Path $dir 'installed-new.json' }
         $dir
     }
     function Run-OldHost([string]$Action, [hashtable]$Fields) {
