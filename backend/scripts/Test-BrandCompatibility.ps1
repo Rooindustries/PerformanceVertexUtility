@@ -22,7 +22,7 @@ $script:fixtureTasks=@([pscustomobject]@{TaskName=$legacy;Description=$oldDescri
 $rejected=$false;try{Find-RooIndustriesCompatibleTask $current $legacy $description $oldDescription|Out-Null}catch{$rejected=$true}
 Check $rejected 'Ambiguous old and new registrations cannot silently select a worker'
 $common=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'),[ref]$null,[ref]$null)
-$functions=@($common.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Assert-RooIndustriesPathSegment','Join-RooIndustriesPathSegment','Assert-RooIndustriesGuidSegment'},$true)|ForEach-Object {$_.Extent.Text})
+$functions=@($common.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -in 'Assert-RooIndustriesPathSegment','Join-RooIndustriesPathSegment','Assert-RooIndustriesGuidSegment','Test-RooIndustriesCleanupReparsePath'},$true)|ForEach-Object {$_.Extent.Text})
 $guid='0123456789abcdef0123456789abcdef'
 $rules=[ordered]@{
     'a generated id'=@('game-tune-overwatch-stream-session-20261208-101500','process-governor-probalance-governor-20261208-101500','process-policy-persistent-policy-20261208-101500','process-profile-overwatch-stream-session-20261208-101500',$guid,'console','com10','nul-session',('n'*255))
@@ -70,6 +70,8 @@ foreach($set in @(@{rules=$rules;check='Assert-RooIndustriesPathSegment';ok='a g
         }
     }
 }
+$quotedParent=[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($aliasParent)
+$lines+="try{'link|'+(Test-RooIndustriesCleanupReparsePath '$quotedParent\alias-session')+'|'+(Test-RooIndustriesCleanupReparsePath '$quotedParent\alias-session' -Recurse)+'|'+(Test-RooIndustriesCleanupReparsePath '$quotedParent\link-session')}catch{'link|'+`$_.Exception.Message}"
 $lines+='[string]$ExecutionContext.SessionState.LanguageMode'
 $probe=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-segment-'+[Guid]::NewGuid().ToString('N')+'.ps1')
 try{
@@ -82,4 +84,5 @@ foreach($rule in @($rules.Keys)+@($pathRules.Keys)+@($guidRules.Keys)+@($aliasRu
     if($bad.Count -gt 0){$failed+=$rule;Write-Output ('FAIL The id rule '+$rule+': '+($bad -join '; '))}else{Write-Output ('PASS The id rule: '+$rule)}
 }
 Check ([string]$out[-1] -ceq 'ConstrainedLanguage') 'The id rules ran under Constrained Language'
+Check ([string]$out[-2] -ceq 'link|False|False|True') ('Under Constrained Language a plain folder is not a link and a junction is: '+$out[-2])
 Check ($failed.Count -eq 0) ('Every id rule holds '+($failed -join ', '))

@@ -97,24 +97,24 @@ function Assert-RooIndustriesGuidSegment([string]$Value,[string]$Name) {
 
 function Test-RooIndustriesCleanupReparsePath {
     param([string]$Path, [switch]$Recurse)
-    $current = [System.IO.Path]::GetFullPath($Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Split-Path $Path -IsAbsolute)) { return $true }
+    $current = $Path
     while (-not [string]::IsNullOrWhiteSpace($current)) {
-        try { $attributes = [System.IO.File]::GetAttributes($current) }
-        catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { $attributes = 0 }
+        try { $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { $item = $null }
         catch { return $true }
-        if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { return $true }
         $parent = Split-Path $current -Parent
         if ($parent -eq $current) { break }
         $current = $parent
     }
     if ($Recurse -and (Test-Path -LiteralPath $Path -PathType Container)) {
-        $pending = New-Object System.Collections.Generic.Stack[string]
-        $pending.Push($Path)
-        while ($pending.Count -gt 0) {
-            try { $children = @(Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop) } catch { return $true }
+        $pending = @($Path)
+        for ($index = 0; $index -lt $pending.Count; $index++) {
+            try { $children = @(Get-ChildItem -LiteralPath $pending[$index] -Force -ErrorAction Stop) } catch { return $true }
             foreach ($child in $children) {
                 if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
-                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+                if ($child.PSIsContainer) { $pending += $child.FullName }
             }
         }
     }
