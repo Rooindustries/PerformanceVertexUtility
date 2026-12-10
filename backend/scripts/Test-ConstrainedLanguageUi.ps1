@@ -213,6 +213,7 @@ function Test-RuleClick([string]$Button){
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
+$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -237,6 +238,8 @@ try {
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE='ConstrainedLanguage'
+    $languageFile=Join-Path $work 'language-mode.txt'
+    $env:ROO_INDUSTRIES_TEST_LANGUAGE_FILE=$languageFile
     $operations=Join-Path $data 'operations'
     $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
