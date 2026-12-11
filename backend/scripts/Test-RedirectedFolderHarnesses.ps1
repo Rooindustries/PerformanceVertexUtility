@@ -9,6 +9,8 @@ $machine=Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) ('ro
 $before=Join-Path $scratch 'live-before.json'
 $after=Join-Path $scratch 'live-after.json'
 $failures=New-Object System.Collections.Generic.List[string]
+$iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
+if(-not $iscc){throw 'Inno Setup 6 was not found.'}
 function Read-LiveState([string]$Path){@((Get-Content -LiteralPath $Path -Raw|ConvertFrom-Json).PSObject.Properties|ForEach-Object {$_.Name+'='+$_.Value}|Sort-Object)}
 function Invoke-Harness([string]$Name,[string]$Phase,[int]$Rows,[string[]]$Key,[string[]]$Arguments){
     $ErrorActionPreference='Continue'
@@ -16,11 +18,12 @@ function Invoke-Harness([string]$Name,[string]$Phase,[int]$Rows,[string[]]$Key,[
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $harness ($Name+'.ps1')) -Repo $root -Scratch $scratch @Arguments|Tee-Object -Variable answer
     $exit=$LASTEXITCODE
     $skipped=@($answer) -cmatch '^SKIP'
+    $result=@($answer) -cmatch '^RESULT '
     $file=Join-Path $scratch ($Phase+'.jsonl')
     $found=@(if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file -Encoding UTF8|Where-Object {$_}|ForEach-Object {$_|ConvertFrom-Json}})
     $cases=@($found|ForEach-Object {$row=$_;@($Key|ForEach-Object {$row.$_}) -join '|'}|Sort-Object -Unique)
     $failed=@($found|Where-Object {$_.passed -ne $true}|ForEach-Object {$_|ConvertTo-Json -Compress})
-    if($exit -ne 0 -or $found.Count -ne $Rows -or $cases.Count -ne $Rows -or $failed.Count -or $skipped.Count){$failures.Add($Name+': exit '+$exit+', '+$cases.Count+' of '+$Rows+' cases'+$(if($failed.Count){', failed '+($failed -join ', ')})+$(if($skipped.Count){', '+($skipped -join ', ')}))}
+    if($exit -ne 0 -or $found.Count -ne $Rows -or $cases.Count -ne $Rows -or $failed.Count -or $skipped.Count -or $result.Count -ne 1){$failures.Add($Name+': exit '+$exit+', '+$cases.Count+' of '+$Rows+' cases'+$(if($failed.Count){', failed '+($failed -join ', ')})+$(if($skipped.Count){', '+($skipped -join ', ')})+$(if($result.Count -ne 1){', '+$result.Count+' RESULT lines'}))}
 }
 try {
     [IO.Directory]::CreateDirectory($scratch)|Out-Null
@@ -36,6 +39,7 @@ try {
     foreach($name in 'Local','Roaming'){[IO.Directory]::CreateDirectory((Join-Path $folders ('redir\'+$name)))|Out-Null}
     & (Join-Path $harness 'Capture-LiveState.ps1') -Out $before
     Invoke-Harness 'Test-RedirectedFolders' 'after' 89 @('host','scenario') @('-ExpectedMachine',$env:COMPUTERNAME)
+    Invoke-Harness 'Test-RedirectedSetup' 'after-setup' 30 @('host','scenario') @('-ExpectedMachine',$env:COMPUTERNAME,'-IsccPath',$iscc)
     Invoke-Harness 'Test-InstallOverlap' 'overlap' 8 @('host','scenario','layout') @()
 } finally {
     try {
@@ -54,4 +58,4 @@ try {
     }
 }
 if($failures.Count){throw ('Redirected folder harnesses failed: '+($failures -join '; '))}
-'Completed 2 redirected folder harnesses.'
+'Completed 3 redirected folder harnesses.'
