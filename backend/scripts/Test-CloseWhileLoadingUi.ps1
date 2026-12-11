@@ -144,8 +144,9 @@ function Close-WithEvidence($Process,$Receipt,[int]$Round){
         $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$Process.Id))
         if($window){@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.Name -and -not $_.Current.IsOffscreen}|ForEach-Object {$_.Current.ControlType.ProgrammaticName+' '+$_.Current.Name})|Select-Object -First 150|ForEach-Object {Write-Output ('SLOW ui: '+$_)}}
         Get-LogLine '*'|Select-Object -Last 60|ForEach-Object {Write-Output ('SLOW log: '+$_)}
+        @(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log*' -ErrorAction SilentlyContinue|Sort-Object Name -Descending|ForEach-Object {Get-Content -LiteralPath $_.FullName}|Where-Object {$_ -like '*change-probe*'})|ForEach-Object {Write-Output ('SLOW change: '+$_)}
         $running=@(& $tool analyze $dump -c 'dumpheap -short -type RooIndustries.OptimizationSuite.Services.RunningChanges+Running' -c 'exit' 2>&1|Where-Object {$_ -match '^[0-9a-f]{12,16}$'})
-        $commands=@('dumpasync -stacks')+@($running|ForEach-Object {'dumpobj '+$_;'gcroot '+$_})
+        $commands=@('dumpasync --stacks')+@($running|ForEach-Object {'dumpobj '+$_;'gcroot '+$_})
         $arguments=@('analyze',$dump)+@($commands|ForEach-Object {'-c';$_})+@('-c','exit')
         & $tool @arguments 2>&1|ForEach-Object {Write-Output ('SLOW clr: '+$_)}
         $cdb='C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'

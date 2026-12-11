@@ -61,6 +61,7 @@ public static class RunningChanges
     private static readonly object Gate = new();
     private static int _count;
     private static bool _held;
+    private static long _probe;
     public static bool Any { get { lock (Gate) return _count > 0; } }
     public static event Action? Finished;
 
@@ -71,7 +72,9 @@ public static class RunningChanges
             if (_held) throw new InvalidOperationException(Installing);
             _count++;
         }
-        return new Running();
+        var probe = Interlocked.Increment(ref _probe);
+        AppLog.Write("change-probe", "begin " + probe + " " + Environment.StackTrace.Replace("\r", "").Replace("\n", " | "));
+        return new Running(probe);
     }
 
     public static IDisposable? TryHold()
@@ -84,12 +87,13 @@ public static class RunningChanges
         return new Hold();
     }
 
-    private sealed class Running : IDisposable
+    private sealed class Running(long probe) : IDisposable
     {
         private int _done;
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _done, 1) != 0) return;
+            AppLog.Write("change-probe", "end " + probe);
             bool idle;
             lock (Gate) idle = --_count == 0;
             if (!idle) return;
