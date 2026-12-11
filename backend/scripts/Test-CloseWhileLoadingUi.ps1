@@ -60,7 +60,7 @@ function Stop-Helpers{
     foreach($helper in $script:helpers){
         $deadline=[DateTime]::UtcNow.AddSeconds(60)
         while([DateTime]::UtcNow -lt $deadline -and (Get-CimInstance Win32_Process -Filter ('ProcessId='+$helper.ProcessId))){Start-Sleep -Milliseconds 200}
-        Stop-OwnedRow $helper
+        if(Get-CimInstance Win32_Process -Filter ('ProcessId='+$helper.ProcessId)){Stop-OwnedRow $helper}
     }
     $script:helpers.Clear()
 }
