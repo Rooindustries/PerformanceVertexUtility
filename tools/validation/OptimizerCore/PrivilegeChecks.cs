@@ -82,7 +82,7 @@ static class PrivilegeChecks
             File.WriteAllText(probe, "$ExecutionContext.SessionState.LanguageMode");
             var run = StartTimer(shipped, control);
             check(run.Exit == 7, "Timer startup from a non-ASCII install path reaches its launcher in FullLanguage" + (run.Exit == 7 ? "" : ": " + run.Output.Trim()));
-            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted") { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner"); return; }
+            if (!IsDisposableCiRunner()) { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner"); return; }
             if (!PolicyRootSecurity.Elevated()) { Console.WriteLine("SKIP Timer startup in ConstrainedLanguage: the app control policy that sets the mode needs an administrator session"); return; }
             var before = StartScript(probe).Output.Trim();
             var restore = LockDownScripts(root);
@@ -102,6 +102,18 @@ static class PrivilegeChecks
             }
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    static bool IsDisposableCiRunner()
+    {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return false;
+        var environment = Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT");
+        if (environment == "github-hosted") return true;
+        var runnerName = Environment.GetEnvironmentVariable("RUNNER_NAME");
+        return environment == "self-hosted"
+            && runnerName is not null
+            && runnerName.StartsWith("depot-", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DEPOT_ORG_ID"));
     }
 
     static (int Exit, string Output) StartScript(string file) =>
