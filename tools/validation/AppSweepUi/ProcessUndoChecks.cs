@@ -328,9 +328,9 @@ static class ProcessUndoChecks
             var started = startRefused is null && !store.Paused();
             var kept = Kept();
             Host().Tick();
-            var scripts = AppContext.BaseDirectory;
-            while (!File.Exists(Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(scripts))!;
-            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
+            var scripts = new DirectoryInfo(AppContext.BaseDirectory);
+            while (!File.Exists(Path.Combine(scripts.FullName, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = scripts.Parent ?? throw new DirectoryNotFoundException("backend\\scripts\\Restore-ProcessProfileBackup.ps1 not found above " + AppContext.BaseDirectory);
+            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts.FullName, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
             App.Live.ProcessProfileRecovery = new(backup, "legacy");
             App.Live.Classification = new() { Processes = [new ProcessItem { Pid = legacy.Id, Name = "roo-industries-legacy-snapshot", Category = "backgroundApp", WorkingSetBytes = 1024 }] };
             var profiles = new PerformanceProfilesViewModel();
