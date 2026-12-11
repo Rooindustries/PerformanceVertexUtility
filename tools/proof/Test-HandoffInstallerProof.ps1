@@ -61,6 +61,12 @@ function Step($Case,[string]$Step,[string]$Mode,[scriptblock]$After={}) {
     $out=Get-StepDirectory $Case $Step
     Invoke-HandoffInstallerStep $Case.context $Step $out $Case.app {Invoke-FakeSetup $Case $out $Mode;& $After}
 }
+function Get-Records([string]$Path) {
+    $raw=[IO.File]::ReadAllText($Path);$v=@((Read-HandoffJson $Path).value)
+    foreach($x in $v){Line ('LINE record '+$x.task+' step='+$x.step+' '+((@('Settings','Conditions','Triggers','Actions','Principals','RegistrationInfo','securityDescriptor')|ForEach-Object {$_+' '+$x.recorded.$_+' -> '+$x.live.$_}) -join '; '))|Out-Host}
+    [pscustomobject]@{records=$v;hashesOnly=(-not$raw.Contains($proofSid) -and -not$raw.Contains('D:') -and -not$raw.Contains($env:COMPUTERNAME))}
+}
+function Test-RecordHashes($Record){foreach($side in $Record.recorded,$Record.live){foreach($f in 'Settings','Conditions','Triggers','Actions','Principals','RegistrationInfo','securityDescriptor'){if([string]$side.$f -cnotmatch '^[0-9A-F]{64}$'){return $false}}};$true}
 function Ledger-Hash($Case){(Get-FileHash -LiteralPath $Case.context.ledgerPath -Algorithm SHA256).Hash}
 try{
     if(Test-Path -LiteralPath $OutDir){throw 'Existing proof output'}
@@ -79,6 +85,10 @@ try{
         $ledger=Read-HandoffLedger $case.context -Prune
         Check ((Test-HandoffTask $ledger $case.governor $case.taskPath) -and (Test-HandoffTask $ledger $case.timer $case.taskPath)) 'report after the upgrade re-registration accepts both re-recorded tasks'
         foreach($entry in @($ledger.entries)){Line ('LINE re-recorded '+$entry.resource.name+' source step='+$entry.source.step+' window='+$entry.source.fromUtc+'..'+$entry.source.toUtc)}
+        $file=Get-Records (Join-Path $case.case 'step-upgrade\handoff-rerecord.json')
+        $gov=@($file.records|Where-Object {$_.task -ceq ($case.taskPath+$case.governor)});$tim=@($file.records|Where-Object {$_.task -ceq ($case.taskPath+$case.timer)})
+        Check ($file.records.Count -eq 2 -and $gov.Count -eq 1 -and $tim.Count -eq 1 -and @($file.records|Where-Object {$_.step -cne 'upgrade' -or -not(Test-RecordHashes $_)}).Count -eq 0 -and $gov[0].recorded.Actions -cne $gov[0].live.Actions -and $tim[0].recorded.Actions -cne $tim[0].live.Actions) 'the upgrade step writes handoff-rerecord.json with the recorded and live section and security descriptor hashes of both re-recorded tasks'
+        Check $file.hashesOnly 'handoff-rerecord.json holds hashes only, no SDDL, user id or machine name'
         Step $case 'install-modes-hooks' 'sync'
         $ledger=Read-HandoffLedger $case.context -Prune
         Check ((@($ledger.entries|Where-Object {$_.resource.name -ceq $case.governor -and $_.source.step -ceq 'install-modes-hooks'}).Count -eq 1) -and (Test-HandoffTask $ledger $case.timer $case.taskPath)) 'a second installer step re-records the changed governor, keeps the unchanged timer, and the report passes'
@@ -88,6 +98,8 @@ try{
             $c=New-Case $fault.mode;$hash=Ledger-Hash $c
             Refuses {Step $c 'upgrade' $fault.mode} $fault.name $fault.expect
             Check ((Ledger-Hash $c) -ceq $hash) ($fault.mode+' refusal leaves the ledger unchanged')
+            $path=Join-Path $c.case 'step-upgrade\handoff-rerecord.json'
+            if(Test-Path -LiteralPath $path){$file=Get-Records $path;$gov=@($file.records|Where-Object {$_.task -ceq ($c.taskPath+$c.governor)});Check ($gov.Count -eq 1 -and (Test-RecordHashes $gov[0]) -and $file.hashesOnly) ($fault.mode+' refusal still wrote handoff-rerecord.json with the refused task first')}else{Check $false ($fault.mode+' refusal still wrote handoff-rerecord.json (missing)')}
         }
         $c=New-Case 'late';$hash=Ledger-Hash $c
         Refuses {Step $c 'upgrade' 'sync' {Start-Sleep -Seconds 3;Register-ProofGovernor $c.taskPath $c.app $c.policy}} 'a change made after the installer exits, before the re-record, is refused' 'refused: trigger start boundary is not between the installer start and its Resume sync line'
