@@ -108,14 +108,18 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
     })
     $system=[Environment]::GetFolderPath('System');$windows=[Environment]::GetFolderPath('Windows')
     $floor=[DateTime]::new($From.Ticks-($From.Ticks%[TimeSpan]::TicksPerSecond),[DateTimeKind]::Utc)
+    $recordPath=Join-Path (Split-Path $LogPath -Parent) 'handoff-rerecord.json';$records=[Collections.Generic.List[object]]::new()
+    $save={Save-HandoffJson $recordPath @($records) -Create:(-not(Test-Path -LiteralPath $recordPath))}
+    $hashes={param($Xml,$Sddl) $root=([xml]$Xml).DocumentElement;$h=[ordered]@{};foreach($s in 'Settings','Conditions','Triggers','Actions','Principals','RegistrationInfo'){$n=$root.SelectSingleNode("*[local-name()='$s']");$h[$s]=$(if($n){Get-HandoffHash $n.OuterXml})};$h.securityDescriptor=Get-HandoffHash $Sddl;$h}
     $entries=@(foreach($entry in @($ledger.entries)){
         $r=$entry.resource
         if($entry.kind -cne 'task'){$entry;continue}
         try{$task=(Get-OwnedTaskFolder $r.path).GetTask($r.name)}catch{if($_.Exception.HResult -eq -2147024894){$entry;continue};throw}
+        $label=$r.path+$r.name
+        $records.Add([ordered]@{task=$label;step=$Step;recorded=(& $hashes $r.xml $r.sddl);live=(& $hashes $task.Xml $task.GetSecurityDescriptor(7))})
         $difference=@(Get-HandoffTaskDifference $r $task)
         if(-not$difference.Count){$entry;continue}
-        $label=$r.path+$r.name
-        $refuse={param($Why) throw ('Handoff task '+$label+' re-registration by '+$Step+' refused: '+$Why)}
+        $refuse={param($Why) & $save;throw ('Handoff task '+$label+' re-registration by '+$Step+' refused: '+$Why)}
         $sd=@($difference|Where-Object {$_.StartsWith('security descriptor ',[StringComparison]::Ordinal)})
         if($sd.Count){& $refuse $sd[0]}
         $live=[ordered]@{name=[string]$task.Name;path=[string]$r.path;xml=[string]$task.Xml;sddl=[string]$task.GetSecurityDescriptor(7)}
@@ -149,6 +153,7 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
         }else{& $refuse 'not a governor or timer task'}
         [pscustomobject][ordered]@{producer=$entry.producer;childReceiptHash=$entry.childReceiptHash;kind=$entry.kind;index=$entry.index;resource=[pscustomobject]$live;source=[ordered]@{step=$Step;setupLogSha256=$logHash;fromUtc=$From.ToString('o');toUtc=$To.ToString('o')}}
     })
+    & $save
     $ledger.entries=$entries;Save-HandoffJson $Context.ledgerPath $ledger
 }
 function Invoke-HandoffInstallerStep($Context,[string]$Step,[string]$OutDir,[string]$AppDir,[scriptblock]$Installer,[string]$LogName='setup.log',[string]$RunName='setup-temp-acl.json') {
