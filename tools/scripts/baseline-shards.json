@@ -65,6 +65,7 @@
     "Test-ProcessGovernorRuntime.ps1": 48,
     "Test-ProcessInheritance.ps1": 11,
     "Test-ProcessPolicyRuntime.ps1": 87,
+    "Test-ProcessPolicySessionUndo.ps1": 180,
     "Test-ProcessPolicyWorker.ps1": 453,
     "Test-ProcessProfileBackend.ps1": 31,
     "Test-ProcessStopCallers.ps1": 112,
