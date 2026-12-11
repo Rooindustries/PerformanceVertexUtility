@@ -247,7 +247,9 @@ public sealed class ProcessTarget : IDisposable
         switch (name)
         {
             case "cpuPriority":
-                if (!SetPriorityClass(_handle, PriorityValue(value.GetString()!))) Fail("SetPriorityClass");
+                var priority = PriorityValue(value.GetString()!);
+                using (priority == 0x100 ? new PrivilegeScope("Realtime CPU priority", "SeIncreaseBasePriorityPrivilege") : null)
+                    if (!SetPriorityClass(_handle, priority)) Fail("SetPriorityClass");
                 break;
             case "affinity":
                 var affinity = value.Deserialize<AffinityState>(OperationFiles.Json) ?? throw new InvalidDataException("Affinity is missing.");

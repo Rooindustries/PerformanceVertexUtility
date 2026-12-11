@@ -198,7 +198,7 @@ try {
  throw
 } finally {
  if($dacl -and $denied){[RooIndustriesBackgroundOracle]::RestoreDacl($denied,$dacl)}
- if($app){Stop-OwnedValidationApp $app $receipt}
+ try{if($app){Stop-OwnedValidationApp $app $receipt}}finally{
  if($profileRecoveryOwned -and (Test-Path $recoveryPath)){
   $current=Get-Content -Raw $recoveryPath|ConvertFrom-Json
   if($current.id -eq $profileRecoveryOwned.id){
@@ -214,4 +214,5 @@ try {
  if($Scenario -eq 'priority' -and $previewFile){Save 'cleanup-journal.json' (HostCall 'process-restore' @{journalPath=(Join-Path $previewFile.DirectoryName 'journal.json');confirm=$true})}
  if($job -ne [IntPtr]::Zero){[RooIndustriesBackgroundOracle]::CloseHandle($job)|Out-Null}
  Save 'cleanup.json' @{appStopped=if($app){$app.HasExited}else{$true};fixtures=@($owned|ForEach-Object {@{pid=$_.Identity.pid;exited=$_.Process.HasExited}})}
+ }
 }

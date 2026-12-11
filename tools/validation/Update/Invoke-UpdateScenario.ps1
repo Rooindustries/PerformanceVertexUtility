@@ -191,7 +191,7 @@ function CacheLockRaces{
  }
  Launch;Settings;Click 'UpdateCheckButton';WaitStatus 'You have the latest version' 40|Out-Null
 }
-function StopApp{if($script:owned){if(-not$script:app.HasExited){$script:app.CloseMainWindow()|Out-Null;$script:app.WaitForExit(20000)|Out-Null};Stop-HarnessProcess $script:owned;$script:owned=$null;$script:app=$null;$script:window=$null}}
+function StopApp{if($script:owned){$app=$script:app;$forced=$false;if(-not$app.HasExited){$app.CloseMainWindow()|Out-Null;$forced=-not$app.WaitForExit(20000)};Stop-HarnessProcess $script:owned;$script:owned=$null;$script:app=$null;$script:window=$null;if($forced){throw 'The app was still running 20 s after its window was closed and was stopped by force'};if($app.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$app.ExitCode.ToString('X8')+' instead of 0')}}}
 function Version{(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1').DisplayVersion}
 function UpdateFiles{@(if(Test-HarnessPath $updates){Get-HarnessTree $updates -FilesOnly|Where-Object {Test-HarnessVisiblePath $_ $updates}|ForEach-Object {@{path=$_.FullName;bytes=$_.Length;sha256=(Get-HarnessFileSha256 $_.LongPath)}}})}
 function ProcessStarts{Receive-ProcessTrace -Drain;@(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce -and $_.identity.processName -match '(?i)RooIndustries|Optimizer\.|ProcessGovernor|powershell|setup'}|ForEach-Object {@{pid=$_.identity.processId;parentPid=$_.identity.parentProcessId;image=$_.identity.processName;time=$_.identity.timeCreatedFileTimeUtc;eventNonce=$_.identity.eventNonce}})}
@@ -374,7 +374,7 @@ try{
      $prior=0
      Set-HarnessOldReleaseEnd $script:defenderOld $script:owned (Join-Path (Join-Path $updates $NextVersion) ('RooIndustries-OptimizationSuite-'+$NextVersion+'-setup.exe'))
      $prior=$script:app.Id;Click 'UpdateInstallButton';WaitFor {ByName 'Install'} 60 'confirmation'|Out-Null;Shot 'confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle});Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install')
-      WaitFor {CollectOwnedStarts;if($script:app.HasExited){return $true};if((StatusText) -like "Couldn't install the update.*"){throw (StatusText)}} 90 'old app exits'|Out-Null
+      WaitFor {CollectOwnedStarts;if($script:app.HasExited){return $true};if((StatusText) -like "Couldn't install the update.*"){throw (StatusText)}} 90 'old app exits'|Out-Null;if($script:app.ExitCode -ne 0){throw ('The old app ended with exit code 0x'+$script:app.ExitCode.ToString('X8')+' instead of 0 when it handed over to the installer')}
      if($Scenario -eq 'copy-failure'){
       $script:window=WaitFor {$A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {($_.Current.Name -like '*Setup*Performance Vertex Utility*' -or $_.Current.Name -like '*Setup*Roo Industries*') -and $_.Current.ClassName -eq 'TWizardForm'}|ForEach-Object {Register-HarnessWindow $_}|Select-Object -First 1} 180 'interactive recovery setup'
       $setup=Get-Process -Id $script:window.Current.ProcessId;$script:setupReceipts.Add((Test-OwnedDescendant $setup.Id -PassThru))

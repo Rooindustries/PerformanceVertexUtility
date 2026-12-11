@@ -516,9 +516,10 @@ public static class SecondAccountNative {
             Start-Sleep -Seconds 60
         } finally {
             $children = @(Capture-AppChildren $app)
+            $appForced = $false
             if (-not $app.process.HasExited) {
                 $app.process.CloseMainWindow() | Out-Null
-                if (-not $app.process.WaitForExit(20000)) { Stop-Receipt $app }
+                if (-not $app.process.WaitForExit(20000)) { Stop-Receipt $app; $appForced = $true }
             }
             foreach ($child in $children) {
                 if (-not $child.process.WaitForExit(10000)) { Stop-Receipt $child }
@@ -527,6 +528,8 @@ public static class SecondAccountNative {
                 if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination (Join-Path $OutDir ($Name + '-after-' + [IO.Path]::GetFileName($path))) }
             }
         }
+        Check (-not $appForced) ($Name + ' app closes within 20 s of its window closing instead of being stopped by force')
+        Check ([SecondAccountNative]::Exit($app.handle) -eq 0) ($Name + ' app ends with exit code 0 when its window closes')
         $newLines = @(foreach ($path in $logPaths) {
             if (-not (Test-Path -LiteralPath $path)) { continue }
             $before = Join-Path $OutDir ($Name + '-before-' + [IO.Path]::GetFileName($path))

@@ -90,11 +90,12 @@ try {
  Save 'done' @{status='passed';label=$Label;cut=$cut;unconfirmed=($outcome -eq 'unconfirmed')}
 } catch {if($window){try{Shot 'failure'}catch{}};Save 'failure' @{error=$_.Exception.Message;stack=$_.ScriptStackTrace};throw}
 finally {
- if($app){Stop-OwnedValidationApp $app $receipt}
+ try{if($app){Stop-OwnedValidationApp $app $receipt}}finally{
  for($i=$owned.Count-1;$i -ge 0;$i--){try{Stop-OwnedProcess $owned[$i]}catch{}}
  [IO.File]::WriteAllBytes($profilePath,$profileBytes)
  foreach($path in $pointer,$journal){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path}}
  if($generationBytes){[IO.File]::WriteAllBytes($generation,$generationBytes)}elseif(Test-Path -LiteralPath $generation){Remove-Item -LiteralPath $generation}
  if(Test-Path -LiteralPath $backups){foreach($created in @(Get-ChildItem -LiteralPath $backups -Directory|Where-Object {$backupsBefore -notcontains $_.FullName})){Remove-Item -LiteralPath $created.FullName -Recurse};if(-not$backupsBefore.Count -and -not@(Get-ChildItem -LiteralPath $backups -Force).Count){Remove-Item -LiteralPath $backups}}
  Save 'cleanup' @{appStopped=if($app){$app.HasExited}else{$true};processes=@($owned|ForEach-Object {@{pid=$_.Identity.pid;exited=$_.process.HasExited}})}
+ }
 }

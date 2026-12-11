@@ -72,8 +72,7 @@ function Get-Descendants([int]$root) {
     return $found
 }
 function Stop-App {
-    Stop-OwnedValidationApp $script:App $script:AppReceipt
-    $script:App = $null; $script:AppReceipt = $null; $script:Win = $null
+    try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if (-not $script:App -or $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null; $script:Win = $null } }
     Start-Sleep -Milliseconds 800
 }
 function Start-App {
@@ -276,7 +275,7 @@ try {
     }
 } catch { Log ("FATAL " + ($_ | Out-String)) }
 finally {
-    try { Stop-App } catch { Log ('CLEANUP NEEDED: app retained: ' + $_.Exception.Message) }
+    try { Stop-App } catch { Log ("FATAL " + ($_ | Out-String)) }
     'x' | Set-Content (Join-Path $OutDir 'procmon.stop')
     if ($procmon) { $procmon.WaitForExit(15000) | Out-Null }
     $md = @("# App load times: $Label", '', "Machine: $env:COMPUTERNAME. Times in ms from navigation (Start rows: from process launch).", '', '| page | visit | usable ms (median) | state ms (median) | complete ms (median) | samples | timeouts or errors |', '|---|---|---|---|---|---|---|')

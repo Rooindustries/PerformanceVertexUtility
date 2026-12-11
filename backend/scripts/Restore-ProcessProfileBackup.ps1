@@ -11,48 +11,9 @@ $ErrorActionPreference = 'Stop'
 
 function Get-RestoreCandidate {
     param([object]$Snapshot)
-    $processId = [int](Get-RooIndustriesPropertyValue $Snapshot 'processId' 0)
-    $expectedName = [string](Get-RooIndustriesPropertyValue $Snapshot 'processName' '')
-    $expectedPath = Get-RooIndustriesPropertyValue $Snapshot 'executablePath' $null
-    $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
-    if ($null -eq $live) {
-        return [pscustomobject]@{
-            exists = $false
-            matches = $false
-            process = $null
-            currentPriorityClass = $null
-            currentPath = $null
-            instanceEnded = $true
-            blockedReason = 'This app was already closed. Nothing remains to restore.'
-        }
-    }
-
-    $currentPath = $null
-    try { $currentPath = $live.Path } catch { $currentPath = $null }
-    $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
-    $pathMatches = $true
-    if (-not [string]::IsNullOrWhiteSpace([string]$expectedPath)) {
-        $pathMatches = ([string]$expectedPath -eq [string]$currentPath)
-    }
-    $controlState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $Snapshot)
-    $savedStart = Get-RooIndustriesPropertyValue $Snapshot 'processStartTimeUtc' $null
-    $startMatches = Test-RooIndustriesProcessStartTime $savedStart $controlState.startTimeUtc
-    $savedTime = [datetime]::MinValue
-    $currentTime = [datetime]::MinValue
-    $knownStartMismatch = [datetime]::TryParse([string]$savedStart, [ref]$savedTime) -and [datetime]::TryParse([string]$controlState.startTimeUtc, [ref]$currentTime) -and -not $startMatches
-    $knownPathMismatch = -not $pathMatches -and -not [string]::IsNullOrWhiteSpace([string]$currentPath)
-    $instanceEnded = -not $nameMatches -or $knownPathMismatch -or $knownStartMismatch
-
-    return [pscustomobject]@{
-        exists = $true
-        matches = ($nameMatches -and $pathMatches -and $startMatches)
-        process = $live
-        currentPriorityClass = $controlState.priorityClass
-        currentControlState = $controlState
-        currentPath = $currentPath
-        instanceEnded = $instanceEnded
-        blockedReason = if ($instanceEnded) { 'This app was already closed or restarted. Nothing remains to restore for the saved instance.' } elseif (-not $startMatches) { 'This app was restarted, or its start time could not be verified. Nothing was restored.' } elseif ($nameMatches -and $pathMatches) { $null } else { 'Live process identity does not match the backup snapshot.' }
-    }
+    $identity = Get-RooIndustriesLiveProcessIdentity $Snapshot (Get-RooIndustriesPropertyValue $Snapshot 'processStartTimeUtc' $null) -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $Snapshot)
+    $blockedReason = if (-not $identity.exists) { 'This app was already closed. Nothing remains to restore.' } elseif ($identity.instanceEnded) { 'This app was already closed or restarted. Nothing remains to restore for the saved instance.' } elseif (-not $identity.verified) { 'Live process identity could not be verified.' } elseif (-not $identity.startTimeMatches) { 'This app was restarted, or its start time could not be verified. Nothing was restored.' } elseif ($identity.matches) { $null } else { 'Live process identity does not match the backup snapshot.' }
+    return $identity | Add-Member -PassThru -NotePropertyMembers ([ordered]@{ currentPriorityClass = $identity.currentControlState.priorityClass; blockedReason = $blockedReason })
 }
 
 function New-RestoreSkippedItem {
@@ -366,7 +327,7 @@ try {
                     }
                 }
                 if (-not $pair.closed -and -not $pair.stopControls -and $appliedControls.Count -gt 0) {
-                    $afterControls = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entry)
+                    $afterControls = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entry)
                     $existsProperty = if ($null -ne $afterControls) { $afterControls.PSObject.Properties['exists'] } else { $null }
                     if ($null -eq $existsProperty -or $existsProperty.Value -isnot [bool] -or -not $existsProperty.Value) {
                         throw 'Windows could not verify the restored process controls.'

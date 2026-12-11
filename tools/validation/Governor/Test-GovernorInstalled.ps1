@@ -335,7 +335,8 @@ switch($Phase){
         Start-Sleep -Seconds 20
         $during=Describe-State
         $process.CloseMainWindow()|Out-Null
-        if(-not $process.WaitForExit(20000)){Stop-OwnedProcess $appReceipt}
+        if(-not $process.WaitForExit(20000)){Stop-OwnedProcess $appReceipt;throw 'The app was still running 20 s after its window was closed and was stopped by force'}
+        if($process.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$process.ExitCode.ToString('X8')+' instead of 0')}
         Start-Sleep -Seconds 3
         $after=Describe-State
         $probe=Get-Probe $state.probePid

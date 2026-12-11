@@ -1,6 +1,9 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using RooIndustries.OptimizationSuite;
 using RooIndustries.OptimizationSuite.Models;
 using RooIndustries.OptimizationSuite.Services;
@@ -11,6 +14,7 @@ static class ProcessUndoChecks
 {
     public static async Task RunAsync(Action<bool, string> check)
     {
+        await NativePolicyAsync(check);
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-process-undo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })
@@ -146,4 +150,223 @@ static class ProcessUndoChecks
             Directory.Delete(root, true);
         }
     }
+
+    public static void WithoutBasePriority(string[] args)
+    {
+        if (!OpenProcessToken(Process.GetCurrentProcess().Handle, 0x28, out var token)) throw new Win32Exception();
+        using (token)
+        {
+            if (!LookupPrivilegeValue(null, "SeIncreaseBasePriorityPrivilege", out var luid)) throw new Win32Exception();
+            var removed = new TokenPrivilege { Count = 1, Luid = luid, Attributes = 4 };
+            if (!AdjustTokenPrivileges(token, false, ref removed, 0, IntPtr.Zero, IntPtr.Zero) || Marshal.GetLastWin32Error() is not (0 or 1300)) throw new Win32Exception();
+        }
+        if (args is ["stop", var policyRoot, var exe])
+            new ProcessPolicyHost(new ProcessPolicyStore(policyRoot), process => !SameFile(process.ExecutablePath, exe)).Run(CancellationToken.None, TimeSpan.Zero);
+        else if (args is ["apply", var preview, var hash, var journal])
+        {
+            var id = OperationFiles.Read<ProcessControlPreview>(preview).Identity.ProcessId;
+            new ProcessControlEngine(identity => identity.ProcessId != id).Apply(preview, hash, journal);
+        }
+    }
+
+    public static async Task NativePolicyAsync(Action<bool, string> check)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "roo-industries-native-policy-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var fixtures = new List<Process>();
+        var retry = App.Operations.RetryRestore;
+        var failures = new List<string>();
+        string? secured = null;
+        void Row(bool passed, string message)
+        {
+            Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
+            if (!passed) failures.Add(message);
+        }
+        Process Start(string name)
+        {
+            var exe = Path.Combine(root, name + ".exe");
+            File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), exe);
+            var fixture = Process.Start(new ProcessStartInfo(exe, "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true }) ?? throw new InvalidOperationException("The fixture did not start.");
+            fixtures.Add(fixture);
+            return fixture;
+        }
+        string PathOf(Process fixture)
+        {
+            using var target = new ProcessTarget(fixture.Id);
+            return target.Identity().ExecutablePath;
+        }
+        string Run(string file, params string[] args)
+        {
+            var info = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var arg in args) info.ArgumentList.Add(arg);
+            using var child = Process.Start(info)!;
+            var output = child.StandardOutput.ReadToEndAsync();
+            var error = child.StandardError.ReadToEndAsync();
+            if (!child.WaitForExit(120000)) { child.Kill(); throw new TimeoutException(Path.GetFileName(file) + " did not finish."); }
+            return output.Result + error.Result;
+        }
+        string Child(params string[] args) => Run(Environment.ProcessPath!, ["without-base-priority", .. args]);
+        try
+        {
+            var governed = Start("roo-industries-governed-" + Guid.NewGuid().ToString("N")[..8]);
+            var exe = PathOf(governed);
+            governed.PriorityClass = ProcessPriorityClass.RealTime;
+            governed.Refresh();
+            if (governed.PriorityClass != ProcessPriorityClass.RealTime) { Console.WriteLine("SKIP Realtime priority rows need an administrator token"); return; }
+            var policyRoot = Path.Combine(root, "process-rules");
+            Directory.CreateDirectory(policyRoot);
+            secured = policyRoot;
+            PolicyRootSecurity.Secure(policyRoot);
+            var store = new ProcessPolicyStore(policyRoot);
+            var ruleId = Guid.NewGuid().ToString("N");
+            OperationFiles.Write(Path.Combine(store.RulesDirectory, ruleId + ".json"), new SavedProcessRule
+            {
+                SchemaVersion = 1, RuleId = ruleId, Revision = ruleId, Owner = OperationOwner.Current(), Name = "Realtime fixture", Enabled = true, MatchMode = "filename",
+                ExecutablePath = exe, ExecutableHash = null, Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") }, CpuSelection = null,
+            });
+            ProcessPolicyHost Host() => new(store, process => !SameFile(process.ExecutablePath, exe));
+            Host().Tick();
+            governed.Refresh();
+            Row(governed.PriorityClass == ProcessPriorityClass.BelowNormal, "The governor lowers a Realtime fixture | got: " + governed.PriorityClass);
+            OperationFiles.Write(store.SettingsPath, new GovernorSettings(1, true));
+            var stop = Child("stop", policyRoot, exe);
+            governed.Refresh();
+            var instance = OperationFiles.Read<PolicyHostState>(store.StatePath).Instances.Single(item => item.Process.ProcessId == governed.Id);
+            App.Operations.GovernorRead = () => Task.FromResult(GovernorProbe.Read(policyRoot));
+            App.Operations.RetryRestore = () => Task.Run(() => Host().Run(CancellationToken.None, TimeSpan.Zero));
+            var rules = new ProcessControlsViewModel();
+            await rules.RefreshRulesCommand.ExecuteAsync(null);
+            Row(governed.PriorityClass == ProcessPriorityClass.BelowNormal && rules.RetryAvailable && instance.Error?.Contains("SeIncreaseBasePriorityPrivilege", StringComparison.Ordinal) == true,
+                "A governor stop without the privilege a Realtime original needs changes nothing, keeps Retry and names the privilege | got: " + governed.PriorityClass + " | " + instance.Status + " " + instance.Error + " | " + rules.GovernorDetail + " | " + stop.Trim());
+            var record = OperationFiles.Read<ProcessControlJournal>(instance.JournalPath);
+            var change = record.Changes.Single();
+            governed.PriorityClass = ProcessPriorityClass.High;
+            change.Status = "restoreIntent";
+            change.Observed = JsonSerializer.SerializeToElement("High");
+            change.Error = "Restoration readback did not match the saved original.";
+            change.ErrorKind = null;
+            OperationFiles.Write(instance.JournalPath, record);
+            await rules.RetryRestoreCommand.ExecuteAsync(null);
+            governed.Refresh();
+            Row(governed.PriorityClass == ProcessPriorityClass.RealTime && !rules.RetryAvailable,
+                "Retry after a restore Windows clamped to High puts the Realtime original back | got: " + governed.PriorityClass + " | " + rules.Status + " | " + rules.GovernorDetail);
+
+            var engine = new ProcessControlEngine(identity => !fixtures.Any(fixture => fixture.Id == identity.ProcessId));
+            var target = 0;
+            App.Operations.Review = desired =>
+            {
+                var directory = Path.Combine(root, Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(directory);
+                var preview = Path.Combine(directory, "preview.json");
+                var plan = engine.Preview(target, desired);
+                OperationFiles.Write(preview, plan);
+                return new(plan, preview, OperationFiles.HashFile(preview), Path.Combine(directory, "journal.json"));
+            };
+            App.Operations.Restores = journal => engine.RestoreApplyOnce(journal, root, null);
+            async Task<ProcessControlsViewModel> Open(Process fixture, string priority)
+            {
+                target = fixture.Id;
+                using (var read = new ProcessTarget(fixture.Id)) App.Operations.ProcessSnapshot = read.Snapshot();
+                var page = new ProcessControlsViewModel { SelectedProcess = new CpuProcessChoice(fixture.Id, "Undo fixture") };
+                await (Task)typeof(ProcessControlsViewModel).GetField("_readTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                var control = page.Controls.Single(row => row.Name == "cpuPriority");
+                control.Selected = control.Options.Single(option => option.Value?.GetString() == priority);
+                await page.PreviewCommand.ExecuteAsync(null);
+                await page.ApplyCommand.ExecuteAsync(null);
+                return page;
+            }
+
+            var lowered = Start("roo-industries-realtime-apply");
+            lowered.PriorityClass = ProcessPriorityClass.BelowNormal;
+            App.Operations.Applies = review => { var output = Child("apply", review.PreviewPath, review.Hash, review.JournalPath); return File.Exists(review.JournalPath) ? OperationFiles.Read<ProcessControlJournal>(review.JournalPath) : throw new InvalidOperationException(output); };
+            var realtime = await Open(lowered, "Realtime");
+            lowered.Refresh();
+            Row(lowered.PriorityClass == ProcessPriorityClass.BelowNormal && realtime.CanRestore && realtime.Detail.Contains("SeIncreaseBasePriorityPrivilege", StringComparison.Ordinal),
+                "Apply once to Realtime without the privilege changes nothing, keeps Undo and names the privilege | got: " + lowered.PriorityClass + " | " + realtime.Status + " | " + realtime.Detail);
+            await realtime.RestoreCommand.ExecuteAsync(null);
+            lowered.Refresh();
+            Row(lowered.PriorityClass == ProcessPriorityClass.BelowNormal && !realtime.CanRestore, "Undo of that refused Realtime change clears Undo | got: " + realtime.Status + " | " + realtime.Detail);
+
+            var legacy = Start("roo-industries-legacy-snapshot");
+            legacy.PriorityClass = ProcessPriorityClass.Normal;
+            var backup = Path.Combine(root, "process-profile-backup.json");
+            OperationFiles.Write(backup, new
+            {
+                actionId = "performance.applyProfile", backupId = "legacy", profileId = "legacy", dryRun = false,
+                snapshots = new[] { new { processId = legacy.Id, processName = "roo-industries-legacy-snapshot", executablePath = PathOf(legacy), originalPriorityClass = "Normal", appliedPriorityClass = "BelowNormal", startTimeUtc = legacy.StartTime.ToUniversalTime().ToString("O") } },
+            });
+            var pointer = Path.Combine(root, "settings", "process-profile-recovery.json");
+            OperationFiles.Write(pointer, new { path = backup, id = "legacy" });
+            var snapshotBytes = File.ReadAllBytes(backup);
+            var pointerBytes = File.ReadAllBytes(pointer);
+            bool Kept() => File.ReadAllBytes(backup).AsSpan().SequenceEqual(snapshotBytes) && File.ReadAllBytes(pointer).AsSpan().SequenceEqual(pointerBytes);
+            App.Operations.Applies = review => engine.Apply(review.PreviewPath, review.Hash, review.JournalPath);
+            var page = await Open(legacy, "AboveNormal");
+            legacy.PriorityClass = ProcessPriorityClass.BelowNormal;
+            var rule = new SavedProcessRule
+            {
+                SchemaVersion = 1, RuleId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(), Name = "Legacy fixture", Enabled = true, MatchMode = "path",
+                ExecutablePath = PathOf(legacy), ExecutableHash = null, Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("High") }, CpuSelection = null,
+            };
+            string? refused = null;
+            try { store.Save(rule); }
+            catch (Exception error) { refused = error.Message; }
+            var saved = store.ReadRules().Select(pair => pair.Rule).SingleOrDefault(item => item.RuleId == rule.RuleId);
+            Row(refused is null && saved is { Enabled: true } && saved.ExecutablePath == rule.ExecutablePath,
+                "A saved Background priorities change with no start time does not block a rule save for that app | got: " + (refused ?? saved?.ExecutablePath));
+            Row(Kept(),
+                "That rule save leaves the saved Background priorities change and its recovery pointer byte for byte");
+            var reopened = new ProcessControlsViewModel();
+            await reopened.InitializeAsync();
+            Row(page.CanRestore && reopened.CanRestore, "After that rule save the page still offers Undo for the direct change | got: " + reopened.Status + " | " + reopened.Detail);
+            await page.RestoreCommand.ExecuteAsync(null);
+            legacy.Refresh();
+            Row(legacy.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && page.Detail.Contains("has no start time", StringComparison.Ordinal),
+                "Undo refuses a value a saved Background priorities change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
+
+            string? startRefused = null;
+            try { store.SetPaused(false); }
+            catch (Exception error) { startRefused = error.Message; }
+            var started = startRefused is null && !store.Paused();
+            var kept = Kept();
+            Host().Tick();
+            var scripts = AppContext.BaseDirectory;
+            while (!File.Exists(Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(scripts))!;
+            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
+            App.Live.ProcessProfileRecovery = new(backup, "legacy");
+            App.Live.Classification = new() { Processes = [new ProcessItem { Pid = legacy.Id, Name = "roo-industries-legacy-snapshot", Category = "backgroundApp", WorkingSetBytes = 1024 }] };
+            var profiles = new PerformanceProfilesViewModel();
+            await profiles.InitializeAsync();
+            await profiles.RestoreProfileCommand.ExecuteAsync(null);
+            legacy.Refresh();
+            var still = Kept();
+            Row(started && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
+                "Governor start, a governor pass and a Restore while the governor runs leave that saved Background priorities change and its recovery pointer byte for byte, and that Restore refuses, names the start time and keeps Undo"
+                + " | got: " + (startRefused ?? "started " + started) + " | kept after start " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
+        }
+        finally
+        {
+            App.Operations.GovernorRead = null; App.Operations.RetryRestore = retry; App.Operations.Review = null; App.Operations.Applies = null; App.Operations.Restores = null;
+            App.Operations.ProcessSnapshot = null; App.Operations.ProcessPointer = null;
+            App.Live.ProcessRestore = null; App.Live.ProcessProfileRecovery = null; App.Live.Classification = null;
+            foreach (var fixture in fixtures) using (fixture) if (!fixture.HasExited) { fixture.Kill(); fixture.WaitForExit(); }
+            Directory.Delete(root, true);
+            if (secured is not null)
+            {
+                using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured), false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured) + PolicyRootSecurity.ProtectedAtSuffix, false);
+            }
+        }
+        check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
+    }
+
+    private static bool SameFile(string left, string right) => string.Equals(Path.GetFileName(left), Path.GetFileName(right), StringComparison.OrdinalIgnoreCase);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct TokenPrivilege { public uint Count; public long Luid; public uint Attributes; }
+
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out SafeFileHandle token);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool LookupPrivilegeValue(string? system, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool AdjustTokenPrivileges(SafeFileHandle token, bool disableAll, ref TokenPrivilege state, int length, IntPtr previous, IntPtr needed);
 }

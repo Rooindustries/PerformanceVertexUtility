@@ -73,7 +73,7 @@ function Start-RooIndustriesApp {
     WaitFor { Named 'Start here' } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
-    Stop-OwnedValidationApp $script:App $script:AppReceipt
+    try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
     Start-Sleep 1
 }
 function Stop-SecondaryApps {
@@ -233,7 +233,7 @@ try {
     [ModeCheckU32]::ShowWindow($firstWindow, 6) | Out-Null; Start-Sleep 1
     $second = Start-Process $Exe -PassThru
     $script:SecondaryAppReceipts.Add((New-OwnedProcess $second))
-    $secondExited = $second.WaitForExit(30000)
+    $secondExited = $second.WaitForExit(30000) -and $second.ExitCode -eq 0
     Start-Sleep 2
     $running = @(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue)
     $foreground = [ModeCheckU32]::GetForegroundWindow()
@@ -244,7 +244,7 @@ try {
     $script:OwnershipFileReceipt = New-OwnedTextFile $ownershipFile 'x'
     $third = Start-Process $Exe -ArgumentList '--ownership-review', ('"' + $ownershipFile + '"') -PassThru
     $script:SecondaryAppReceipts.Add((New-OwnedProcess $third))
-    $thirdExited = $third.WaitForExit(30000)
+    $thirdExited = $third.WaitForExit(30000) -and $third.ExitCode -eq 0
     $opened = Eventually { $status = ById 'WindowsTweaksStatus'; $status -and $status.Current.Name -eq 'Review file ownership' } 45
     Check ($thirdExited -and $opened) 'a second launch with --ownership-review opens that review in the open window' ("second exited=" + $thirdExited + " status=" + $(if (ById 'WindowsTweaksStatus') { (ById 'WindowsTweaksStatus').Current.Name } else { '<none>' }))
     Shot 'second-launch-ownership'
@@ -271,8 +271,8 @@ finally {
     try { Stop-SecondaryApps } catch { Log ('CLEANUP NEEDED: secondary app retained: ' + $_.Exception.Message) }
     foreach ($receipt in @($script:HangFlag, $script:OwnershipFileReceipt)) { try { Remove-OwnedProbe $receipt } catch { $script:Failures++; Log ('CLEANUP NEEDED: file retained: ' + $_.Exception.Message); if ($receipt) { $receipt.Dispose() } } }
     foreach ($receipt in @($script:Renamed)) { try { Restore-Script $receipt.Identity.path } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
-    if ($null -ne $wasSimple) { try { if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }; Set-Simple $wasSimple | Out-Null } catch { Log ('CLEANUP NEEDED: simple mode ' + $wasSimple) } }
-    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('CLEANUP NEEDED: app retained: ' + $_.Exception.Message) }
+    if ($null -ne $wasSimple) { try { Restart-ExitedValidationApp; Set-Simple $wasSimple | Out-Null } catch { $script:Failures++; Log ('CLEANUP NEEDED: simple mode ' + $wasSimple + ': ' + $_.Exception.Message) } }
+    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
     Log ('RESULT failures=' + $script:Failures + ' skipped=' + $script:Skipped)
     'x' | Set-Content (Join-Path $OutDir 'modes.done')
 }

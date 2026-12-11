@@ -83,10 +83,16 @@ public sealed partial class OptimizerService
     public TimeSpan GovernorTimeout { get; set; } = TimeSpan.FromMinutes(3);
     public Task<PolicyHostState> RetryGovernorRestoreAsync()
         => RunCoreAsync<PolicyHostState>("policy-run", new() { ["policyRoot"] = PolicyRoot, ["durationSeconds"] = 0, ["confirm"] = true }, timeout: GovernorTimeout);
-    public Task<SavedProcessRule> SaveRuleAsync(SavedProcessRule rule)
-        => RunCoreAsync<SavedProcessRule>("rule-save", new() { ["policyRoot"] = PolicyRoot, ["rule"] = rule, ["confirm"] = true });
-    public Task<JsonElement> DeleteRuleAsync(string ruleId)
-        => RunCoreAsync<JsonElement>("rule-delete", new() { ["policyRoot"] = PolicyRoot, ["ruleId"] = ruleId, ["confirm"] = true });
+    public async Task<SavedProcessRule> SaveRuleAsync(SavedProcessRule rule)
+    {
+        await ScriptStorageAsync().ConfigureAwait(false);
+        return await RunCoreAsync<SavedProcessRule>("rule-save", new() { ["policyRoot"] = PolicyRoot, ["rule"] = rule, ["confirm"] = true }).ConfigureAwait(false);
+    }
+    public async Task<JsonElement> DeleteRuleAsync(string ruleId)
+    {
+        await ScriptStorageAsync().ConfigureAwait(false);
+        return await RunCoreAsync<JsonElement>("rule-delete", new() { ["policyRoot"] = PolicyRoot, ["ruleId"] = ruleId, ["confirm"] = true }).ConfigureAwait(false);
+    }
 
     public async Task<PolicyWorkerRegistration> PolicyWorkerAsync(string action)
     {
@@ -129,6 +135,7 @@ public sealed partial class OptimizerService
     public async Task<CleanupBatchJournal> ApplyCleanupBatchAsync(CleanupBatchReview review, string? cancellationId, IProgress<CleanupBatchJournal> progress)
     {
         var accept = await EarlierVersionConsent.RequireAsync(review.JournalPath);
+        await ScriptStorageAsync();
         var operation = RunCoreAsync<CleanupBatchJournal>("cleanup-batch-apply", new()
         {
             ["previewPath"] = review.PreviewPath, ["reviewHash"] = review.Hash, ["journalPath"] = review.JournalPath, ["cancellationId"] = cancellationId, ["confirm"] = true, ["acceptEarlierVersion"] = accept,
@@ -152,8 +159,11 @@ public sealed partial class OptimizerService
     public Task<CleanupBatchCancellation> CancelCleanupBatchAsync(string journalPath)
         => RunCoreAsync<CleanupBatchCancellation>("cleanup-batch-cancel", new() { ["journalPath"] = journalPath, ["confirm"] = true });
 
-    public Task<CleanupBatchJournal> RestoreCleanupBatchAsync(string journalPath)
-        => RunCoreAsync<CleanupBatchJournal>("cleanup-batch-restore", new() { ["journalPath"] = journalPath, ["confirm"] = true });
+    public async Task<CleanupBatchJournal> RestoreCleanupBatchAsync(string journalPath)
+    {
+        await ScriptStorageAsync();
+        return await RunCoreAsync<CleanupBatchJournal>("cleanup-batch-restore", new() { ["journalPath"] = journalPath, ["confirm"] = true });
+    }
 
     public Task<CleanupBatchSession[]> ReadCleanupHistoryAsync() => Task.Run(() =>
     {
@@ -209,8 +219,9 @@ public sealed partial class OptimizerService
         var confirmed = request.TryGetValue("confirm", out var confirm) && confirm is true;
         if (!confirmed || action is "process-apply" or "process-restore" or "rule-save" or "rule-delete" or "cleanup-batch-cancel" or "tweak-custom-import")
             timeout ??= HostReadTimeout;
-        if (confirmed && action is not ("operations-secure" or "data-secure")) await EnsureStorageAsync().ConfigureAwait(false);
-        using var change = confirmed ? DataGeneration.BeginChange() : null;
+        var preparing = action is "operations-secure" or "data-secure";
+        if (confirmed && !preparing) await EnsureStorageAsync().ConfigureAwait(false);
+        using var change = confirmed ? DataGeneration.BeginChange(running: !preparing) : null;
         var root = _locator.RepoRoot ?? throw new InvalidOperationException(AppLog.MissingFiles);
         var host = Path.Combine(root, "backend", "bin", "optimizer", "Optimizer.Host.dll");
         if (!File.Exists(host))

@@ -208,7 +208,9 @@ static class DeviceWayBackChecks
                 apply("p", [off]); devices.Unplug("D1"); devices.Gone = true; apply("p", []);
                 var task = new TweakSelection("flag", "off");
                 var edited = Refusal(() => apply("p", [task]));
-                var again = Refusal(() => apply("p", [off, task]));
+                TweakPlan? kept = null;
+                var again = Refusal(() => kept = apply("p", [off, task]));
+                check(kept?.Scripted == true, "A review that keeps a gone device's claim still counts as one that starts PowerShell");
                 check(edited == "" && again == "" && devices.Flags.TryGetValue(flag.Key, out var set) && !set && Claims(store).Contains("{\"D1\":false}"), "Other settings in the profile can be reviewed and the gone device keeps its record: " + edited + again + " " + Claims(store));
                 devices.Gone = false; devices.Plug("D1"); apply("p", []);
                 check(devices.Show() == "D1=True" && devices.Flags.TryGetValue(flag.Key, out var restored) && restored && store.ReadState()!.Profiles.Length == 0, "Undo restores the device and the other setting (" + devices.Show() + ")");

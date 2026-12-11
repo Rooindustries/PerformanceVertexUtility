@@ -151,7 +151,6 @@ function Test-CompleteEnvelope {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $script:RouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCapability.ps1'
-$registryTestPath = Join-Path $repoRoot 'backend\scripts\Test-CapabilityRegistry.ps1'
 
 $stateBefore = Get-StateEntryCount $repoRoot
 Add-Check ($stateBefore -eq 0) 'backend/state is absent or empty before router validation' "backend/state is not empty before router validation: $stateBefore item(s)"
@@ -236,13 +235,6 @@ if ($null -ne $preview.json) {
     } catch {
         Add-Failure "Envelope JSON round-trip failed: $($_.Exception.Message)"
     }
-}
-
-$registryOutput = & powershell -NoProfile -ExecutionPolicy Bypass -File $registryTestPath 2>&1
-$registryExitCode = $LASTEXITCODE
-Add-Check ($registryExitCode -eq 0) 'Test-CapabilityRegistry.ps1 exits 0 after shared resolver refactor' "Test-CapabilityRegistry.ps1 exit code expected 0, got $registryExitCode"
-if ($registryExitCode -ne 0) {
-    Write-Host ($registryOutput | Out-String)
 }
 
 $stateAfter = Get-StateEntryCount $repoRoot

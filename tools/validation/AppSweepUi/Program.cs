@@ -13,6 +13,19 @@ void Check(bool condition, string message)
     Console.WriteLine("PASS " + message);
 }
 
+if (args is not ([] or ["firmware-fixture", _, _] or ["without-base-priority", "stop", _, _] or ["without-base-priority", "apply", _, _, _] or ["firmware", _] or ["governor-task", _, _, _, _, _, _]
+    or ["bug-report" or "game-session-presets" or "bug-report-account-forms" or "bug-report-folder" or "governor-actions"
+        or "governor-left-as-set" or "action-order" or "poll-guard" or "process-undo" or "native-policy-undo" or "update-install" or "revisit"
+        or "cleanup-run" or "game-tune-restore-skips" or "process" or "process-cores" or "game-session-setup" or "startup"
+        or "sessions" or "history" or "responses" or "cleanup" or "race"]
+    or (["restore-summary" or "restore-summary-setup-failure" or "restore-summary-body-failure" or "restore-summary-cleanup-failure"
+        or "restore-summary-body-cleanup-failure", ..] and { Length: <= 2 })))
+    throw new ArgumentException("Unknown AppSweepUi arguments: " + string.Join(" ", args));
+
+if (args is ["without-base-priority", .. var withoutBasePriority]) { ProcessUndoChecks.WithoutBasePriority(withoutBasePriority); return; }
+
+if (args is ["native-policy-undo"]) { await ProcessUndoChecks.NativePolicyAsync(Check); Console.WriteLine($"Completed {count} native process policy undo checks."); return; }
+
 if (args is ["bug-report"]) { await BugReportChecks.RunAsync(Check); Console.WriteLine($"Completed {count} bug report checks."); return; }
 
 if (args is ["game-session-presets"]) { await GameSessionPresetChecks.RunAsync(Check); Console.WriteLine($"Completed {count} game session preset checks."); return; }
@@ -581,8 +594,7 @@ if (args is ["governor-task", var taskRoot, var taskName, var registered, var en
 if (args is [] or ["game-tune-restore-skips"]) await GameTuneRestoreChecks.SkipReasonsAsync(Check);
 if (args is ["game-tune-restore-skips"]) { Console.WriteLine($"Completed {count} game restore explanation checks."); return; }
 
-if (args is [] or ["governor"]) await GovernorChecks.RunAsync(Check);
-if (args is ["governor"]) { Console.WriteLine($"Completed {count} governor status checks."); return; }
+if (args is []) await GovernorChecks.RunAsync(Check);
 
 if (args is [] or ["process"])
 {

@@ -142,6 +142,7 @@ public partial class FirmwareViewModel : ObservableObject
     {
         if (_packageDirectory is null)
         {
+            await LanguageCheck.RequireFullLanguageAsync();
             _setupCancellation = new CancellationTokenSource();
             RefreshActions();
             try

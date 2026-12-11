@@ -511,7 +511,7 @@ try{
    Check 'stand-in uses exact pending schema and installer launch' $handoff ($handoff.pending.FromVersion -eq $OldVersion -and $handoff.pending.ToVersion -eq $release.payload.version -and $handoff.Arguments -ceq ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="'+$handoff.pending.LogPath+'" /ROORELAUNCH=1 /ROOWAITPID='+$oldApp.Identity.pid) -and -not$handoff.UseShellExecute)
    if(-not$script:app.CloseMainWindow()){throw 'Owned app refused a clean window close'}
    if(-not$script:app.WaitForExit(20000)){throw 'Owned app did not close cleanly'}
-   Check 'stand-in closes the owned app cleanly' $oldApp.Identity $script:app.HasExited
+   Check 'stand-in closes the owned app cleanly' $oldApp.Identity ($script:app.HasExited -and $script:app.ExitCode -eq 0)
    $script:owned=$null;$script:app=$null;$script:window=$null;$script:launchAfter=$script:installPressed
    Attach;Settings;$updated=WaitStatus ('Updated to version '+$release.payload.version) 90;Shot 'candidate-ota-updated'
    Check 'candidate relaunch and updated banner' @{status=$updated;identity=$script:owned.Identity;proof=$script:owned.OwnershipProof} ($updated -ceq ('Updated to version '+$release.payload.version))

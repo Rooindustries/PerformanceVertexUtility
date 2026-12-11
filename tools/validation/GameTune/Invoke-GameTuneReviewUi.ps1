@@ -104,10 +104,11 @@ try {
  throw
 } finally {
  if($recorder){if(-not(Test-Path $stopFile)){[IO.File]::WriteAllText($stopFile,'stop')};try{[void]$recorder.EndInvoke($recording)}catch{};$recorder.Dispose()}
- if($app){Stop-OwnedValidationApp $app $receipt}
+ try{if($app){Stop-OwnedValidationApp $app $receipt}}finally{
  foreach($o in $owned){Stop-OwnedProcess $o}
  [IO.File]::WriteAllBytes($profilePath,$profileBytes)
  if($reviewExisted){[IO.File]::WriteAllBytes($reviewPath,$reviewBytes)}elseif(Test-Path -LiteralPath $reviewPath){Remove-Item -LiteralPath $reviewPath}
  if($app -and (Test-Path -LiteralPath (Join-Path $stateRoot 'game-tune-sessions'))){Remove-Item -LiteralPath (Join-Path $stateRoot 'game-tune-sessions') -Recurse -Force}
  Save 'cleanup.json' @{appStopped=if($app){$app.HasExited}else{$true};probesExited=@($owned|ForEach-Object {$_.process.HasExited});profileRestored=((Get-FileHash $profilePath).Hash -eq [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($profileBytes)).Replace('-',''));reviewFileRemoved=($reviewExisted -or -not(Test-Path -LiteralPath $reviewPath))}
+ }
 }

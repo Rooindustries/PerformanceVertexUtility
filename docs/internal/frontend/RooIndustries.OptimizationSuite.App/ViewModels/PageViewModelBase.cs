@@ -162,6 +162,7 @@ public abstract partial class PageViewModelBase : ObservableObject
             if (_keepStale) _seen.Invalidate();
             if (_keepStale && HasUserWork) StaleNotice = ChangedNotice;
             _keepStale = false;
+            if (ErrorMessage is not null) AppLog.Write(GetType().Name, "Page load failed: " + ErrorMessage);
             IsLoading = false;
             IsReady = ErrorMessage is null && !IsEmpty;
         }

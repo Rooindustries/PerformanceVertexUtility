@@ -119,8 +119,9 @@ try{
  Save 'done.json' @{status='completed';runs=3;samples=$script:samples.Count;utc=[DateTime]::UtcNow.ToString('o')}
  'Three memory baseline runs completed'
 }finally{
- if($script:app){Stop-OwnedValidationApp $script:app $script:receipt}
+ try{if($script:app){Stop-OwnedValidationApp $script:app $script:receipt}}finally{
  foreach($r in $script:ownedHelpers){Stop-OwnedProcess $r}
  foreach($s in $settings){[IO.File]::WriteAllBytes($s.path,$s.bytes);if((Get-FileHash $s.path).Hash -cne $s.hash){throw 'As-found settings bytes were not restored'}}
  Save 'cleanup.json' @{appStopped=(@(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue).Count -eq 0);helperProcesses=@($script:ownedHelpers|ForEach-Object {@{identity=$_.Identity;exited=$_.process.HasExited}});settingsRestored=@($settings|ForEach-Object {@{path=$_.path;expectedHash=$_.hash;actualHash=(Get-FileHash $_.path).Hash}})}
+ }
 }

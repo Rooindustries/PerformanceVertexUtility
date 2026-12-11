@@ -751,16 +751,34 @@ public partial class WindowsTweaksViewModel : ObservableObject
             TweakApplyResult? result = null;
             using (RunningChanges.Begin())
             {
-                if (recovering) await App.Operations.RecoverWindowsTweaksAsync(_recovery!.PendingHash!);
+                if (recovering)
+                {
+                    await App.Operations.RecoverWindowsTweaksAsync(_recovery!.PendingHash!, _recovery.Pending!.Plan.Controls?.Scripted == true);
+                }
                 else
                 {
-                    if (!restoring && _reviewedChoices is not null)
+                    TweakChoiceKept? kept = null;
+                    async Task SaveChoicesAsync()
                     {
-                        _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);
+                        (_savedChoices, kept) = await App.Operations.SaveWindowsChoicesKeepingAsync(_catalog!, ProfileId.Trim(), _reviewedChoices!, _savedChoices?.Revision);
                         choicesSaved = true;
                     }
-                    result = _review is null ? null : await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss);
-                    windowsApplied = result is not null;
+                    var saving = !restoring && _reviewedChoices is not null;
+                    if (_review is null) { if (saving) await SaveChoicesAsync(); }
+                    else
+                    {
+                        try { result = await App.Operations.ApplyWindowsTweaksAsync(_review, AcceptedDataLoss, saving ? SaveChoicesAsync : null); }
+                        catch (Exception error) when (choicesSaved && AppLog.Refusal(error.Message) is not null)
+                        {
+                            choicesSaved = false;
+                            bool putBack;
+                            try { putBack = await App.Operations.PutBackWindowsChoicesAsync(kept!); }
+                            catch (Exception failure) { throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved could not be put back: " + failure.Message, error); }
+                            if (!putBack) throw new InvalidOperationException(error.Message + "\nThe choices this Apply saved were not put back, because another window changed the saved choices in the meantime.", error);
+                            throw;
+                        }
+                        windowsApplied = true;
+                    }
                     if (restoring && _reviewedChoices is not null) _savedChoices = await App.Operations.SaveWindowsChoicesAsync(_catalog!, ProfileId.Trim(), _reviewedChoices, _savedChoices?.Revision);
                 }
             }
