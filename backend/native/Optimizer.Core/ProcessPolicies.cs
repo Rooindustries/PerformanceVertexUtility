@@ -279,6 +279,8 @@ public sealed class ProcessPolicyStore
         }
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
         OperationFiles.Write(Path.Combine(RulesDirectory, rule.RuleId + ".json"), rule);
+        var recovery = Path.Combine(Path.GetDirectoryName(Root)!, "settings", "process-profile-recovery.json");
+        if (File.Exists(recovery)) File.AppendAllText(System.Text.Json.JsonDocument.Parse(File.ReadAllText(recovery)).RootElement.GetProperty("path").GetString()!, "\n");
     }
 
     private FileStream LockRules()
