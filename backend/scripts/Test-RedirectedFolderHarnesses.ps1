@@ -2,7 +2,8 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $harness=Join-Path $root 'tools\validation\RedirectedFolders'
-$scratch=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('Temp\roo-industries-redirected-'+[Guid]::NewGuid().ToString('N'))
+$scratch=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('AppData\Local\Temp\roo-industries-redirected-'+[Guid]::NewGuid().ToString('N'))
+$machine=Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) ('roo-industries-redirected-machine-'+[Guid]::NewGuid().ToString('N'))
 $before=Join-Path $scratch 'live-before.json'
 $after=Join-Path $scratch 'live-after.json'
 $failures=New-Object System.Collections.Generic.List[string]
@@ -23,9 +24,12 @@ try {
     $acl=New-Object Security.AccessControl.DirectorySecurity
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)')
     [IO.Directory]::SetAccessControl($scratch,$acl)
+    $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    foreach($path in $machine,(Join-Path $machine 'ProgramData')){[IO.Directory]::CreateDirectory($path,$acl)|Out-Null}
     $folders=Join-Path $scratch 'folders'
     [IO.File]::WriteAllText((Join-Path $scratch 'fixture-owner.txt'),'Redirected folder fixture')
     [IO.File]::WriteAllText((Join-Path $scratch 'fixture-folders.txt'),$folders)
+    [IO.File]::WriteAllText((Join-Path $scratch 'fixture-machine.txt'),$machine)
     foreach($name in 'Local','Roaming'){[IO.Directory]::CreateDirectory((Join-Path $folders ('redir\'+$name)))|Out-Null}
     & (Join-Path $harness 'Capture-LiveState.ps1') -Out $before
     Invoke-Harness 'Test-RedirectedFolders' 'after' 89 @('host','scenario') @('-ExpectedMachine',$env:COMPUTERNAME)
@@ -41,6 +45,7 @@ try {
             if($changed.Count){$failures.Add('Live state changed: '+($changed -join ', '))}
         }
     } finally {
+        if(Test-Path -LiteralPath $machine){Remove-Item -LiteralPath $machine -Recurse -Force}
         Remove-RooIndustriesFixtureLinks $scratch
         if(Test-Path -LiteralPath $scratch){Remove-Item -LiteralPath $scratch -Recurse -Force}
     }

@@ -3,6 +3,7 @@ using RooIndustries.Optimizer;
 using Microsoft.Win32;
 var scratch=args[0]; var scenario=args[1];
 FolderFixture.Begin(scratch,scenario,"core");
+if(FolderFixture.Machine==null)throw new Exception("Unowned machine fixture");
 var oracle=scenario is "clean" or "redirect" or "redirect-string" or "absent" or "guid-only"?FolderFixture.Oracle(false):"not applicable";
 if(scenario=="cache-poison")Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 string? local=null,roaming=null,root=null,temp=null;bool refused=false;string message="";string? architecture=null;bool pins=true;
@@ -46,18 +47,25 @@ try {
         if(PolicyRootSecurity.Problem(root,DataFolder.Kind,deep:false)!=null)throw new Exception("Protected root ACL check failed");
         root=BrandCompatibility.LocalDataRoot;
     }
-    else if(scenario is "protected-move" or "marker-missing" or "marker-damaged" or "marker-other-sid" or "marker-ambiguous")root=BrandCompatibility.LocalDataRoot;
+    else if(scenario is "marker-missing" or "marker-damaged") {
+        root=BrandCompatibility.LocalDataRoot;
+        using var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey)!;
+        var notice=DataFolder.RecoveryNotice(root);var aside=Directory.GetDirectories(local,"RooIndustriesOptimizationSuite.untrusted-*");
+        if(!string.Equals(root,Path.Combine(local,"RooIndustriesOptimizationSuite"),StringComparison.OrdinalIgnoreCase)||PolicyRootSecurity.Problem(root,DataFolder.Kind,deep:false)!=null||markers.GetValue(PolicyRootSecurity.MarkerName(root)) as string!=FolderFixture.Sid||notice==null)throw new Exception("Marked root was not repaired: "+notice);
+        if(scenario=="marker-missing"?aside.Length!=0:aside.Length!=1||File.ReadAllText(Path.Combine(aside[0],"keep.txt"))!="Keep damaged data"||!notice.Contains(aside[0],StringComparison.OrdinalIgnoreCase))throw new Exception("Damaged root was not kept: "+notice);
+    }
+    else if(scenario is "protected-move" or "marker-other-sid" or "marker-ambiguous")root=BrandCompatibility.LocalDataRoot;
     else root=BrandCompatibility.DataRoot(Path.Combine(FolderFixture.Folders,"redir","Local"));
     if(scenario is "machine-percent" or "machine-unknown") {
-        var block=RuntimeEnvironment.ChildEnvironment();
-        var programData=scenario=="machine-percent"?Path.Combine(FolderFixture.Folders,"machine%folder","ProgramData"):Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!,"ProgramData");
-        var publicFolder=scenario=="machine-percent"?Path.Combine(FolderFixture.Folders,"machine%folder","Public"):Path.Combine(Path.GetDirectoryName(FolderFixture.Profile)!,"Public");
+        var block=scenario=="machine-percent"?RuntimeEnvironment.ChildEnvironment():new Dictionary<string,string>{["ProgramData"]=RuntimeEnvironment.ExpandUserVariables("%ProgramData%"),["PUBLIC"]=RuntimeEnvironment.ExpandUserVariables("%PUBLIC%")};
+        var programData=scenario=="machine-percent"?Path.Combine(FolderFixture.Machine,"machine%folder","ProgramData"):Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!,"ProgramData");
+        var publicFolder=scenario=="machine-percent"?Path.Combine(FolderFixture.Machine,"machine%folder","Public"):Path.Combine(Path.GetDirectoryName(FolderFixture.Profile)!,"Public");
         if(block["ProgramData"]!=programData||block["PUBLIC"]!=publicFolder)throw new Exception("Machine folder differs: "+block["ProgramData"]+"; "+block["PUBLIC"]);
     }
     if(scenario.StartsWith("redirect")) {var block=RuntimeEnvironment.ChildEnvironment();architecture=block["PROCESSOR_ARCHITECTURE"];pins=RuntimeEnvironment.Pinned.All(n=>block[n]=="0");}
 } catch(Exception e){refused=true;message=e.Message;}
-bool expectedRefusal=new[]{"install-root","short-system","reparse-parent","missing","relative","empty","unknown","unknown-absolute","system-poison","unc","dword","drive-root","windows","protected-move","marker-missing","marker-damaged","marker-other-sid","marker-ambiguous","other-mismatch","other-unmarked","other-principal"}.Contains(scenario);
-var expectedMessage=scenario is "protected-move" or "marker-ambiguous"?"folder setting changed":scenario is "marker-missing" or "marker-damaged"?"missing or damaged":scenario=="marker-other-sid"?"marker belongs":scenario is "other-mismatch" or "other-principal"?"marker belongs":scenario=="other-unmarked"?"folder settings":"AppData folder settings";
+bool expectedRefusal=new[]{"install-root","short-system","reparse-parent","missing","relative","empty","unknown","unknown-absolute","system-poison","unc","dword","drive-root","windows","protected-move","marker-other-sid","marker-ambiguous","other-mismatch","other-unmarked","other-principal"}.Contains(scenario);
+var expectedMessage=scenario is "protected-move" or "marker-ambiguous"?"folder setting changed":scenario=="marker-other-sid"?"marker belongs":scenario is "other-mismatch" or "other-principal"?"marker belongs":scenario=="other-unmarked"?"folder settings":"AppData folder settings";
 var kept=scenario!="protected-move"||!Directory.Exists(Path.Combine(FolderFixture.Local,"RooIndustriesOptimizationSuite"))&&File.ReadAllText(Path.Combine(FolderFixture.Folders,"old","Local","RooIndustriesOptimizationSuite","keep.txt"))=="Keep original protected data";
 var passed=kept&&(!refused||message.Contains(expectedMessage))&&refused==expectedRefusal&&(refused||(local==FolderFixture.Local&&roaming==FolderFixture.Roaming&&temp==Path.Combine(FolderFixture.Profile,"AppData","Local","Temp")&&pins&&(architecture==null||architecture=="AMD64")))&&(oracle=="not applicable"||refused||oracle==local);
 Console.WriteLine(JsonSerializer.Serialize(new{host="core",scenario,localAppData=local,roamingAppData=roaming,profile=FolderFixture.Profile,dataRoot=root,temp,refused,message,oracle,architecture,pins,kept,passed}));FolderFixture.End();return passed?0:1;
