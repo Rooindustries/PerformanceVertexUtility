@@ -16,6 +16,7 @@ $fixture=Join-Path $work 'windows.json'
 $data=Join-Path $work 'data'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
+$dumps=0
 $helpers=[Collections.Generic.List[object]]::new()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A=[Windows.Automation.AutomationElement]
@@ -60,7 +61,7 @@ function Stop-Helpers{
     foreach($helper in $script:helpers){
         $deadline=[DateTime]::UtcNow.AddSeconds(60)
         while([DateTime]::UtcNow -lt $deadline -and (Get-CimInstance Win32_Process -Filter ('ProcessId='+$helper.ProcessId))){Start-Sleep -Milliseconds 200}
-        Stop-OwnedRow $helper
+        if(Get-CimInstance Win32_Process -Filter ('ProcessId='+$helper.ProcessId)){Stop-OwnedRow $helper}
     }
     $script:helpers.Clear()
 }
@@ -130,22 +131,27 @@ function Close-WithEvidence($Process,$Receipt,[int]$Round){
     Write-Output ('PROBE round '+$Round+' main window before close: '+[HangProbe]::Describe($handle))
     foreach($line in [HangProbe]::Windows($Process.Id)){Write-Output ('PROBE round '+$Round+' window before close: '+$line)}
     $sent=$Process.CloseMainWindow()
+    $watch=[Diagnostics.Stopwatch]::StartNew()
     Write-Output ('PROBE round '+$Round+' CloseMainWindow returned '+$sent)
-    if($Process.WaitForExit(20000)){
+    if(-not $Process.WaitForExit(1500) -and $script:dumps -lt 3){
+        $script:dumps++
+        foreach($line in [HangProbe]::Windows($Process.Id)){Write-Output ('SLOW window: '+$line)}
+        Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Process.Id)"|ForEach-Object {Write-Output ('SLOW child: '+$_.ProcessId+' '+$_.ExecutablePath+' '+$_.CommandLine)}
+        $dump=Join-Path $env:RUNNER_TEMP ('slow-'+$Round+'.dmp')
+        [HangProbe]::Dump($Process.Id,$dump)
+        Write-Output ('SLOW dump taken at '+$watch.ElapsedMilliseconds+' ms')
+        $tool=Join-Path $env:USERPROFILE '.dotnet\tools\dotnet-dump.exe'
+        & $tool analyze $dump -c 'clrthreads' -c 'clrstack -all' -c 'exit' 2>&1|ForEach-Object {Write-Output ('SLOW clr: '+$_)}
+        $cdb='C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+        if(Test-Path $cdb){& $cdb -z $dump -c '.sympath srv*C:\sym*https://msdl.microsoft.com/download/symbols;.reload;~*kn 40;q' 2>&1|ForEach-Object {Write-Output ('SLOW native: '+$_)}}else{Write-Output 'SLOW native: no cdb'}
+        Remove-Item -LiteralPath $dump -Force
+    }
+    $exited=$Process.WaitForExit(20000)
+    Write-Output ('PROBE round '+$Round+' exited: '+$exited+' after '+$watch.ElapsedMilliseconds+' ms')
+    if($exited){
         if($Process.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$Process.ExitCode.ToString('X8')+' instead of 0')}
         return
     }
-    foreach($line in [HangProbe]::Windows($Process.Id)){Write-Output ('HANG window: '+$line)}
-    Write-Output ('HANG threads: '+$Process.Threads.Count)
-    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Process.Id)"|ForEach-Object {Write-Output ('HANG child: '+$_.ProcessId+' '+$_.CommandLine)}
-    Get-LogLine '*'|Select-Object -Last 80|ForEach-Object {Write-Output ('HANG log: '+$_)}
-    $dump=Join-Path $env:RUNNER_TEMP ('hang-'+$Round+'.dmp')
-    [HangProbe]::Dump($Process.Id,$dump)
-    $tool=Join-Path $env:USERPROFILE '.dotnet\tools\dotnet-dump.exe'
-    & $tool analyze $dump -c 'clrthreads' -c 'clrstack -all' -c 'exit' 2>&1|ForEach-Object {Write-Output ('HANG clr: '+$_)}
-    $cdb='C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
-    if(Test-Path $cdb){& $cdb -z $dump -c '.sympath srv*C:\sym*https://msdl.microsoft.com/download/symbols;.reload;~*kn 50;q' 2>&1|ForEach-Object {Write-Output ('HANG native: '+$_)}}else{Write-Output 'HANG native: no cdb'}
-    Remove-Item -LiteralPath $dump -Force
     Stop-OwnedProcess $Receipt
     throw 'The app was still running 20 s after its window was closed and was stopped by force'
 }

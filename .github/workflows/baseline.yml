@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        slot: [1, 2, 3, 4, 5, 6, 7, 8]
+        slot: [1, 2, 3, 4]
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -25,7 +25,7 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force -Path artifacts\validation | Out-Null
-          .\backend\scripts\Test-CloseWhileLoadingUi.ps1 -Repeat 4 *>&1 | Tee-Object -FilePath artifacts\validation\close-hang.log
+          .\backend\scripts\Test-CloseWhileLoadingUi.ps1 -Tries 0 -Repeat 8 *>&1 | Tee-Object -FilePath artifacts\validation\close-hang.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
