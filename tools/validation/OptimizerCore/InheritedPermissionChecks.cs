@@ -168,14 +168,18 @@ static class InheritedPermissionChecks
             else
             {
                 var untouched = File.Exists(file) && File.ReadAllText(file) == name;
+                var again = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                var kept = Directory.GetFileSystemEntries(operations, "*verify-*").Length;
                 File.WriteAllText(signal + ".release", "");
                 var released = holder?.Wait(60000) == true ? holder.Result : "not released";
-                var again = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                var last = engine.Apply(review, OperationFiles.HashFile(review), journal);
                 var rest = Directory.GetFileSystemEntries(operations, "*verify-*");
                 check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && reason.Contains(scratch, StringComparison.OrdinalIgnoreCase) && untouched,
                     "A standard account that plants a file in a ProgramData folder's backup check copy and holds it open without delete sharing makes Apply fail and name the copy, and the app is untouched: held " + planted + ", apply " + applied.Status + ", reason " + reason + ", copy " + scratch + ", left " + leftNames + ", app untouched " + untouched);
-                check(released.Contains("RELEASED", StringComparison.Ordinal) && again.Status == "applied" && rest.Length == 0 && !Directory.Exists(app),
-                    "After the holder exits, the next Apply of that cleanup removes the check copy it left and finishes: holder " + released + ", apply " + again.Status + ", left " + string.Join(", ", rest.Select(Path.GetFileName)) + ", reason " + string.Join("; ", again.Entries.Select(entry => entry.Error).OfType<string>()));
+                check(again.Status == "applied" && kept == 1 && !Directory.Exists(app),
+                    "While the planted file is still held, the next Apply of that cleanup finishes and keeps only the held check copy: apply " + again.Status + ", copies " + kept + ", reason " + string.Join("; ", again.Entries.Select(entry => entry.Error).OfType<string>()));
+                check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == "applied" && rest.Length == 0,
+                    "After the holder exits, the next Apply of that cleanup removes the check copy it left: holder " + released + ", apply " + last.Status + ", left " + string.Join(", ", rest.Select(Path.GetFileName)));
                 check(Closed(before), "A standard account cannot open any file in operations for write before Apply when it holds a file it planted in a ProgramData folder's backup check copy: " + before);
             }
         }

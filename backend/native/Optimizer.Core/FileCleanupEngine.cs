@@ -38,6 +38,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (preview.Roots.Any(root => Within(directory, root)) || string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Recovery files and the journal must stay outside deletion targets and reviewed inputs.");
         using var lease = OperationFiles.Lock(journalPath);
+        foreach (var stale in Directory.GetFileSystemEntries(directory, Path.GetFileNameWithoutExtension(journalPath) + "-verify-*")) try { using (PrivilegeScope.FilePolicy()) FileLease.DeleteTree(stale); } catch (IOException) { }
         var saved = OperationFiles.WriteStarted<FileCleanupJournal>(journalPath) ? ReadJournal(journalPath, reviewHash) : null;
         if (saved?.Status == "applied")
         {
@@ -65,7 +66,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         void Commit() { at = null; Save(journalPath, journal); }
         try
         {
-            foreach (var stale in Directory.GetFileSystemEntries(directory, Path.GetFileNameWithoutExtension(journalPath) + "-verify-*")) using (PrivilegeScope.FilePolicy()) FileLease.DeleteTree(stale);
             if (resuming) Reopen(journal, held);
             else foreach (var file in preview.Files)
             {
