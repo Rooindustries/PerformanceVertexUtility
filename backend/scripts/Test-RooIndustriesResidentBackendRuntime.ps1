@@ -867,6 +867,22 @@ try {
     Stop-RooIndustriesValidationProcess $locked
     Assert-Clean (Remove-Governor)
 
+    $requestPath = Join-Path $policyRoot 'worker-request.json'
+    $requestAway = Join-Path $tempRoot 'worker-request.away.json'
+    $namesRequest = New-Object RooIndustriesSuspendedProcess -ArgumentList $hostExe, ('policy-run "' + $requestPath + '"')
+    $suspended.Add($namesRequest)
+    Move-Item -LiteralPath $requestPath -Destination $requestAway
+    try { $requestGone = Remove-Governor } finally { Move-Item -LiteralPath $requestAway -Destination $requestPath }
+    $reported = @($requestGone.problems | Where-Object { $_ -like "process $($namesRequest.Id):*worker-request.json*" }).Count -gt 0
+    if (-not $requestGone.clean -and $reported -and -not $namesRequest.Exited) {
+        Add-Pass 'A process naming this fixture''s request file while that file cannot be read fails cleanup with the read error'
+    } else {
+        $seen = "clean=$($requestGone.clean) reported=$reported ended=$($namesRequest.Exited) $($requestGone.problems -join '; ')"
+        Add-Failure "A process naming this fixture's unreadable request file was left out of cleanup: $seen"
+    }
+    Assert-Clean (Remove-Governor)
+    $namesRequest.Dispose()
+
     Assert-GovernorStarted (Start-Governor) 'before its task launches again'
     $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
     if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }

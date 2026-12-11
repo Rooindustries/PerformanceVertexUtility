@@ -127,6 +127,8 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern uint WaitForSingleObject(SafeProcessHandle h, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetExitCodeProcess(SafeProcessHandle h, out int code);
+    [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool TerminateProcess(SafeProcessHandle h, uint code);
     [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr CommandLineToArgvW(string line, out int count);
@@ -161,7 +163,10 @@ public sealed class RooIndustriesGovernorHandle : IDisposable {
     static bool Ended(SafeProcessHandle h) {
         var wait = WaitForSingleObject(h, 0);
         if (wait == 0xFFFFFFFF) throw new System.ComponentModel.Win32Exception();
-        return wait == 0;
+        if (wait == 0) return true;
+        int code;
+        if (!GetExitCodeProcess(h, out code)) throw new System.ComponentModel.Win32Exception();
+        return code != 259;
     }
     static RooIndustriesGovernorHandle Read(SafeProcessHandle handle, int id, bool terminate) {
         long created, exited, kernel, user;
@@ -287,11 +292,13 @@ function Test-RooIndustriesGovernorArguments {
     param([string]$CommandLine, [string]$PolicyRoot)
     $parts = [RooIndustriesGovernorHandle]::SplitArguments($CommandLine)
     if ($parts.Count -ne 3 -or -not [string]::Equals($parts[1], 'policy-run', [StringComparison]::Ordinal)) { return $false }
-    try {
-        $named = [RooIndustriesGovernorHandle]::FileKey($parts[2])
-        $request = [RooIndustriesGovernorHandle]::FileKey((Join-Path $PolicyRoot 'worker-request.json'))
-    } catch { return $false }
-    return [string]::Equals($named, $request, [StringComparison]::Ordinal)
+    $request = Join-Path $PolicyRoot 'worker-request.json'
+    try { return Test-RooIndustriesSameFile $parts[2] $request }
+    catch {
+        $named = $parts[2] -as [IO.FileInfo]
+        if ($named -and [string]::Equals($named.FullName, [IO.Path]::GetFullPath($request), [StringComparison]::OrdinalIgnoreCase)) { throw }
+        return $false
+    }
 }
 
 function Test-RooIndustriesGovernorIdentity {
