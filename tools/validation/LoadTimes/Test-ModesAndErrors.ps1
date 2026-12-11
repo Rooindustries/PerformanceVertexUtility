@@ -268,7 +268,7 @@ finally {
     try { Stop-SecondaryApps } catch { Log ('CLEANUP NEEDED: secondary app retained: ' + $_.Exception.Message) }
     foreach ($receipt in @($script:HangFlag, $script:OwnershipFileReceipt)) { try { Remove-OwnedProbe $receipt } catch { $script:Failures++; Log ('CLEANUP NEEDED: file retained: ' + $_.Exception.Message); if ($receipt) { $receipt.Dispose() } } }
     foreach ($receipt in @($script:Renamed)) { try { Restore-Script $receipt.Identity.path } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
-    if ($null -ne $wasSimple) { try { if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }; Set-Simple $wasSimple | Out-Null } catch { Log ('CLEANUP NEEDED: simple mode ' + $wasSimple) } }
+    if ($null -ne $wasSimple) { try { Restart-ExitedValidationApp; Set-Simple $wasSimple | Out-Null } catch { $script:Failures++; Log ('CLEANUP NEEDED: simple mode ' + $wasSimple + ': ' + $_.Exception.Message) } }
     try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
     Log ('RESULT failures=' + $script:Failures + ' skipped=' + $script:Skipped)
     'x' | Set-Content (Join-Path $OutDir 'modes.done')

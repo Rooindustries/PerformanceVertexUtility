@@ -193,3 +193,8 @@ function Stop-OwnedValidationApp($Process,$Receipt) {
         if($Process.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$Process.ExitCode.ToString('X8')+' instead of 0')}
     }
 }
+function Restart-ExitedValidationApp {
+    if($script:App -and -not $script:App.HasExited){return}
+    try{Stop-RooIndustriesApp}catch{$script:Failures++;Log ('FATAL '+($_|Out-String))}
+    Start-RooIndustriesApp
+}

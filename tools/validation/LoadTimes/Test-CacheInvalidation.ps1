@@ -420,7 +420,7 @@ finally {
     foreach ($receipt in $script:ProbeReceipts) { try { Stop-OwnedProcess $receipt } catch { $script:Failures++; Log ('CLEANUP NEEDED: probe retained: ' + $_.Exception.Message) } }
     if ($script:GovernorRule) {
         try {
-            if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }
+            Restart-ExitedValidationApp
             Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
             try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
             Pick 'ProcessRulesList' ($ruleName + '*')
@@ -432,7 +432,7 @@ finally {
     }
     if ($script:RuleSaved) {
         try {
-            if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }
+            Restart-ExitedValidationApp
             Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
             Select-ComboItem 'ProcessRulesList' '*RooIndustriesLoadTimesProbe*'
             Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule')
@@ -448,7 +448,7 @@ finally {
             $current = Assert-OwnedRegistryFieldCurrent $script:RegistryBefore
             if ($current -cne $script:RegistryBefore.before) {
                 try {
-                    if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }
+                    Restart-ExitedValidationApp
                     Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
                     $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
                     Assert-OwnedRegistryFieldCurrent $script:RegistryBefore | Out-Null

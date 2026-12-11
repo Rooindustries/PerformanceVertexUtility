@@ -365,7 +365,7 @@ if ($Part -in 'both', 'governor') {
     finally {
         if ($script:RuleSaved) {
             try {
-                if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }
+                Restart-ExitedValidationApp
                 Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
                 try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
                 Pick 'ProcessRulesList' ($ruleName + '*')
