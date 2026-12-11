@@ -445,6 +445,7 @@ function Test-ScenarioClaimsUndoKeepsEarlierGameSession {
     Assert ($null -ne $raised) ('Game priority raised the CPU priority'+$(if($null -eq $raised){': '+$session.job.Output+$session.job.Error}))
     $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
     $polls={try {[int]([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).pollCount} catch {-1}}
+    Wait-Until {(& $polls) -ge 1} 30 100|Out-Null
     $before=& $polls
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
     $cpu=Read-Field $probe 'cpuPriority'
