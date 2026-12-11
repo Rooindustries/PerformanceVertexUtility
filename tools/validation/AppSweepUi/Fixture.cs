@@ -85,6 +85,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public string? ProcessPreviewText { get; set; }
         public string? ProcessApplyText { get; set; }
         public string? ProcessRestoreText { get; set; }
+        public Func<ProcessProfileRecovery, string>? ProcessRestore { get; set; }
         public string? LastProcessRestorePath { get; private set; }
         public string? GameTuneText { get; set; }
         public string? GameTuneStatusText { get; set; }
@@ -168,6 +169,7 @@ namespace RooIndustries.OptimizationSuite.Services
             LastProcessRestorePath = recovery.Path;
             return ServiceSteps.Then("background restore", () =>
             {
+                if (ProcessRestore is { } restore) ProcessRestoreText = restore(recovery);
                 var error = OperationError ?? (ProcessRestoreText is null ? LastError : null);
                 var completed = error is null && recovery.RestoreCompleted(ProcessRestoreText) && ProcessProfileRecovery == recovery;
                 if (completed) ProcessProfileRecovery = null;
