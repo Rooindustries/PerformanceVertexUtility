@@ -216,29 +216,34 @@ try {
     Check ([bool]$button -and $waited -and $ended) ('Closing the window while a change runs asks first (asked: '+[bool]$button+'), after Close when done the app stays open while the change runs (stayed: '+$waited+') and ends with exit code 0 once it finishes (ended: '+$ended+')')
     New-SavedSettings
     foreach($offset in @(150,350)){
-        $receipt=Start-App
-        Wait-Settled
-        $read=Start-Read
-        if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
-        $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
-        Wait-Settled
-        $read=Start-Read
-        Start-Sleep -Milliseconds ([Math]::Max(0,[int]($read.StartTime.AddMilliseconds($length-$offset)-(Get-Date)).TotalMilliseconds))
-        $crashes=(Get-Crashes).Count
-        $stays=@(Get-LogLine '*saved launch settings stay on in the background*').Count
-        $reading=-not $read.HasExited
-        $app.CloseMainWindow()|Out-Null
-        $null=$read.WaitForExit(60000)
-        Start-Sleep -Seconds 5
-        Stop-Helpers
-        $alive=-not $app.HasExited
-        $kept=@(Get-LogLine '*saved launch settings stay on in the background*').Count -gt $stays
-        $crashed=(Get-Crashes).Count -gt $crashes
-        Check ($reading -and $alive -and $kept -and -not $crashed) ('With saved launch settings on, the window closes while the Windows tweaks read runs (aimed '+$offset+' ms before a '+$length+' ms read ends, read running: '+$reading+'), the app stays on in the background 5 s past the read (alive: '+$alive+', logged: '+$kept+') and logs no crash (crash logged: '+$crashed+')')
-        @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
-        Stop-OwnedProcess $receipt
-        $null=$app.WaitForExit(10000)
-        Stop-Helpers
+        $landed=$false
+        for($attempt=1;-not $landed -and $attempt -le 3;$attempt++){
+            $receipt=Start-App
+            Wait-Settled
+            $read=Start-Read
+            if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
+            $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
+            Wait-Settled
+            $read=Start-Read
+            Start-Sleep -Milliseconds ([Math]::Max(0,[int]($read.StartTime.AddMilliseconds($length-$offset)-(Get-Date)).TotalMilliseconds))
+            $crashes=(Get-Crashes).Count
+            $stays=@(Get-LogLine '*saved launch settings stay on in the background*').Count
+            $landed=-not $read.HasExited
+            $app.CloseMainWindow()|Out-Null
+            $null=$read.WaitForExit(60000)
+            Start-Sleep -Seconds 5
+            Stop-Helpers
+            $alive=-not $app.HasExited
+            $kept=@(Get-LogLine '*saved launch settings stay on in the background*').Count -gt $stays
+            $crashed=(Get-Crashes).Count -gt $crashes
+            $when=if($landed){'while the Windows tweaks read runs'}else{'after the Windows tweaks read had ended'}
+            Check ($alive -and $kept -and -not $crashed) ('Attempt '+$attempt+': with saved launch settings on, the window closes '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends), the app stays on in the background 5 s past the read (alive: '+$alive+', logged: '+$kept+') and logs no crash (crash logged: '+$crashed+')')
+            @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
+            Stop-OwnedProcess $receipt
+            $null=$app.WaitForExit(10000)
+            Stop-Helpers
+        }
+        Check $landed ('With saved launch settings on, the window closed while the Windows tweaks read ran, aimed '+$offset+' ms before it ended, within 3 tries')
     }
     Check (-not (Get-SignInStart).Count) 'No sign-in start is left for the test saved launch settings'
 } finally {
