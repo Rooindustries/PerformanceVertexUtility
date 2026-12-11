@@ -296,11 +296,6 @@ try {
                     reason = [string](Get-RooIndustriesPropertyValue $entry 'reason' '')
                     sessionId = $sessionId
                 } }
-                $claimedNames = @(Get-RooIndustriesPropertyArray $snapshot 'appliedControls' | ForEach-Object { [string]$_.control })
-                foreach ($change in $entryChanges) {
-                    $field = 'original' + ([string]$change.control).Substring(0, 1).ToUpperInvariant() + ([string]$change.control).Substring(1)
-                    if ($null -ne $snapshot.PSObject.Properties[$field] -and $claimedNames -notcontains [string]$change.control) { $snapshot.$field = Get-RooIndustriesControlStateValue $originalState ([string]$change.control) }
-                }
                 $backupState = [pscustomobject]@{
                     priorityClass = $snapshot.originalPriorityClass
                     affinityMask = $snapshot.originalAffinityMask
