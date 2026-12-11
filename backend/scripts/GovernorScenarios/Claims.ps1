@@ -433,6 +433,38 @@ function Test-ScenarioClaimsUndoLiveGameSession {
     Assert ($stopped.restorable -eq $false -and $cpu -eq 'Normal' -and $io -eq 1) 'Game priority Stop closes, keeps the original CPU priority and puts the I/O priority back'
 }
 
+function Test-ScenarioClaimsUndoKeepsEarlierGameSession {
+    Initialize-ClaimsRedirect
+    $name='ClaimsUndoEarlierGame.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 150 -PollIntervalSeconds 20 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game' 'Normal');stateRoot=$state}
+    $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal'} 30 100
+    Note 'raised' ([ordered]@{seconds=$raised;cpuPriority=(Read-Field $probe 'cpuPriority')})
+    Assert ($null -ne $raised) ('Game priority raised the CPU priority'+$(if($null -eq $raised){': '+$session.job.Output+$session.job.Error}))
+    $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
+    $polls={try {[int]([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).pollCount} catch {-1}}
+    $before=& $polls
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'applied' ([ordered]@{status=$applied.status;cpuPriority=$cpu})
+    Assert ($applied.status -eq 'applied' -and $cpu -eq 'BelowNormal') 'Apply once lowered the CPU priority during the Game priority session'
+    $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
+    $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+    $cpu=Read-Field $probe 'cpuPriority'
+    $after=& $polls
+    Note 'undo' ([ordered]@{journal=$undo.status;change=$change.status;released=@($change.released|Where-Object {$null -ne $_});cpuPriority=$cpu;pollsAtApply=$before;pollsAtUndo=$after})
+    Assert ($after -eq $before) 'Undo ran before the next Game priority poll'
+    Assert ($undo.status -eq 'restored' -and $cpu -eq 'AboveNormal' -and @($change.released|Where-Object {$null -ne $_}).Count -eq 0) 'Undo put back the Game priority value and kept the session''s claim, which started before Apply once'
+    $live=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
+    $stopped=Invoke-ClaimsFeature 'Stop-GameTuneSession.ps1' @{SessionPath=$live.sessionPath;BackupPath=$live.backupManifestPath;StateRoot=$state;ConfirmApply=$true}
+    $result=Wait-ClaimsChild $session
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'stop' ([ordered]@{restorable=$stopped.restorable;session=$result.sessionStatus;cpuPriority=$cpu;errors=@($stopped.errors|ForEach-Object {$_.message})})
+    Assert ($stopped.restorable -eq $false -and $cpu -eq 'Normal') 'Game priority Stop puts the CPU priority from before the session back'
+}
+
 function Test-ScenarioClaimsUndoSetBackSession {
     Initialize-ClaimsRedirect
     $repo=New-ClaimsRepo
