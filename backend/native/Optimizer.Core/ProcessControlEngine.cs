@@ -281,6 +281,7 @@ public sealed class ProcessControlEngine
         public GovernorClaims.Own? Holders(RunningProcess identity, string name, JsonElement current) => GovernorClaims.OwnChange(identity, name, current, DataRoot, RepoRoot, JournalPath);
         public (string[] Journals, ReleasedClaim[] Released) SetBack(RunningProcess identity, string name, JsonElement current, JsonElement desired, DateTime appliedAt) =>
             GovernorClaims.SetBack(identity, name, current, desired, appliedAt, DataRoot, RepoRoot, JournalPath);
+        public ReleasedClaim[] Sessions(RunningProcess identity, string name) => GovernorClaims.Sessions(identity, name, DataRoot, RepoRoot, JournalPath);
     }
 
     private ProcessControlJournal Restore(string journalPath, bool overwrite, bool governor, bool relinquished, Ownership? owned, string? only = null)
@@ -350,11 +351,7 @@ public sealed class ProcessControlEngine
                         {
                             settled = true;
                             var (stacked, released) = owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, appliedAt);
-                            if (released.Length > 0)
-                            {
-                                change.Released = (change.Released ?? []).Concat(released).DistinctBy(claim => claim.Feature + "\n" + claim.Original.GetRawText() + "\n" + claim.Record).ToList();
-                                Save(journalPath, journal);
-                            }
+                            Keep(released);
                             if (stacked.Length > 0) { current = Release(change.Name, stacked); continue; }
                         }
                         Succeeded(change, "restored", current);
@@ -401,12 +398,20 @@ public sealed class ProcessControlEngine
                             continue;
                         }
                     }
+                    if (owned is not null) Keep(owned.Sessions(journal.Preview.Identity, change.Name));
                     target.Write(change.Name, change.Original);
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
                     if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
                     Succeeded(change, "restored", after);
+                    Save(journalPath, journal);
                     return false;
+                }
+                void Keep(ReleasedClaim[] released)
+                {
+                    if (released.Length == 0) return;
+                    change.Released = (change.Released ?? []).Concat(released).DistinctBy(claim => claim.Feature + "\n" + claim.Original.GetRawText() + "\n" + claim.Record).ToList();
+                    Save(journalPath, journal);
                 }
             }
             foreach (var change in journal.Changes.Where(change => IsAttempted(change) && (only is null || change.Name == only)).Reverse())

@@ -320,6 +320,8 @@ try {
                 }
 
                 $known = $snapshotsByKey[$snapshotKey]
+                $entryControlChanges = @($entryControlChanges | Where-Object { -not (Test-RooIndustriesSnapshotReleased $known $_.control 'Game priority') })
+                if ($entryControlChanges.Count -eq 0) { continue }
                 foreach ($change in $entryControlChanges) {
                     $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
                     $owned = @($earlier | ForEach-Object { Get-RooIndustriesOwnedControlValues $_ })
