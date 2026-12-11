@@ -1,7 +1,9 @@
 param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
-    throw 'This script protects the app data folder only on disposable GitHub-hosted runners.'
+$isDepotRunner = $env:RUNNER_ENVIRONMENT -eq 'self-hosted' -and $env:RUNNER_NAME -like 'depot-*' -and -not [string]::IsNullOrWhiteSpace($env:DEPOT_ORG_ID)
+$isDisposableRunner = $env:GITHUB_ACTIONS -eq 'true' -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted' -or $isDepotRunner)
+if (-not $isDisposableRunner -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+    throw 'This script protects the app data folder only on disposable CI runners.'
 }
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
