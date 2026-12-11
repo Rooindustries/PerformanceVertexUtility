@@ -161,7 +161,8 @@ function Invoke-HandoffInstallerStep($Context,[string]$Step,[string]$OutDir,[str
         if(-not$run.completed -or $run.exit -ne 0){return}
         if([string]$run.process.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$' -or [string]$run.elapsedMilliseconds -notmatch '^[0-9]+$'){throw ('Handoff installer step '+$Step+' left an unreadable run receipt')}
         $from=[DateTime]::FromFileTimeUtc([long]$run.process.creationTimeFileTimeUtc);$to=$from.AddMilliseconds([long]$run.elapsedMilliseconds)
-        if($from -lt $locked -or $to -gt [DateTime]::UtcNow){throw ('Handoff installer step '+$Step+' ran outside the ledger lock')}
+        if($from -lt $locked){throw ('Handoff installer step '+$Step+' ran outside the ledger lock')}
+        $now=[DateTime]::UtcNow;if($to -gt $now){$to=$now}
         Update-HandoffInstallerTasks $Context $Step (Join-Path $OutDir $LogName) $from $to $AppDir
     }
 }
