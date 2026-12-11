@@ -126,6 +126,7 @@ function Invoke-ConstrainedSetup([string]$Action) {
     $body = Join-Path $OutDir ('setup-clm-' + $Action.ToLowerInvariant() + '.body.txt')
     $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; ' + (Get-ConstrainedRun (Join-Path $scripts 'Invoke-GovernorSetup.ps1') ('-Action ' + $Action + ' -AppRoot ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($install)+"'") + ' -LogPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($log)+"'")) $body) + '; exit $LASTEXITCODE'
     $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -Wait -PassThru
+    [ordered]@{ completed=$true; exit=$run.ExitCode; process=[ordered]@{ creationTimeFileTimeUtc=$run.StartTime.ToFileTimeUtc() }; elapsedMilliseconds=[long][Math]::Ceiling(($run.ExitTime - $run.StartTime).TotalMilliseconds) } | ConvertTo-Json | Set-Content -LiteralPath ($log -replace '\.log$', '.run.json') -Encoding UTF8
     $run, $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' }), (Get-ConstrainedMode $body)
 }
 function Invoke-ConstrainedGameCleanup {

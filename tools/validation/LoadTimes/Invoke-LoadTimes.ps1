@@ -110,33 +110,36 @@ if($script:HandoffContext -and $Scenario -in 'migration-before','migration-timer
     $phase=if($Scenario -ceq 'migration-before'){'before'}else{'timer-on'}
     $null=New-HandoffProducerRequest $script:HandoffContext $Scenario $out (Join-Path $PSScriptRoot $scenarioScript) @{OutDir=$out;Exe=$exe;Phase=$phase} $taskReceipt
 }
-Start-ScheduledTask -TaskName $task
-$done = Join-Path $out $(if ($scenarioScript) { "$Scenario.done" } else { 'measure.done' })
-$deadline = (Get-Date).AddMinutes($Minutes)
-$started = Get-Date
-while ((Get-Date) -lt $deadline -and -not (Test-Path $done)) {
-    Start-Sleep 5
-    Assert-OwnedTaskUnchanged $taskReceipt
-    if (((Get-Date) - $started).TotalSeconds -gt 60 -and (Get-ScheduledTask -TaskName $task).State -ne 'Running' -and -not (Test-Path $done)) { "RESULT the scenario task ended without finishing"; break }
+$runScenario = {
+    Start-ScheduledTask -TaskName $task
+    $done = Join-Path $out $(if ($scenarioScript) { "$Scenario.done" } else { 'measure.done' })
+    $deadline = (Get-Date).AddMinutes($Minutes)
+    $started = Get-Date
+    while ((Get-Date) -lt $deadline -and -not (Test-Path $done)) {
+        Start-Sleep 5
+        Assert-OwnedTaskUnchanged $taskReceipt
+        if (((Get-Date) - $started).TotalSeconds -gt 60 -and (Get-ScheduledTask -TaskName $task).State -ne 'Running' -and -not (Test-Path $done)) { "RESULT the scenario task ended without finishing"; break }
+    }
+    if (-not (Test-Path $done) -and (Get-Date) -ge $deadline) {
+        "RESULT deadline passed; giving the scenario 5 more minutes to finish its cleanup"
+        $grace = (Get-Date).AddMinutes(5)
+        while ((Get-Date) -lt $grace -and -not (Test-Path $done)) { Start-Sleep 5 }
+    }
+    $exitDeadline = (Get-Date).AddSeconds(30)
+    do {
+        Assert-OwnedTaskUnchanged $taskReceipt
+        $taskState = (Get-ScheduledTask -TaskName $taskReceipt.name -TaskPath $taskReceipt.path).State
+        $info = Get-ScheduledTaskInfo -TaskName $taskReceipt.name -TaskPath $taskReceipt.path
+        $active = $taskState -in 'Running','Queued' -or $info.LastTaskResult -eq 267009
+        if (-not $active -or (Get-Date) -ge $exitDeadline) { break }
+        Start-Sleep -Milliseconds 100
+    } while ($true)
+    $script:ChildCompleted = (Test-Path -LiteralPath $done) -and -not $active -and $info.LastTaskResult -eq 0
+    "RESULT done=$(Test-Path $done) state=$taskState lastResult=$($info.LastTaskResult)"
 }
-if (-not (Test-Path $done) -and (Get-Date) -ge $deadline) {
-    "RESULT deadline passed; giving the scenario 5 more minutes to finish its cleanup"
-    $grace = (Get-Date).AddMinutes(5)
-    while ((Get-Date) -lt $grace -and -not (Test-Path $done)) { Start-Sleep 5 }
-}
-$exitDeadline = (Get-Date).AddSeconds(30)
-do {
-    Assert-OwnedTaskUnchanged $taskReceipt
-    $taskState = (Get-ScheduledTask -TaskName $taskReceipt.name -TaskPath $taskReceipt.path).State
-    $info = Get-ScheduledTaskInfo -TaskName $taskReceipt.name -TaskPath $taskReceipt.path
-    $active = $taskState -in 'Running','Queued' -or $info.LastTaskResult -eq 267009
-    if (-not $active -or (Get-Date) -ge $exitDeadline) { break }
-    Start-Sleep -Milliseconds 100
-} while ($true)
-$script:ChildCompleted = (Test-Path -LiteralPath $done) -and -not $active -and $info.LastTaskResult -eq 0
+if ($script:HandoffContext -and $Scenario -ceq 'migration-after') { Invoke-HandoffInstallerStep $script:HandoffContext $Scenario $out $appDir $runScenario 'setup-clm-resume.log' 'setup-clm-resume.run.json' } else { . $runScenario }
 $persistentPath = Join-Path $out 'persistent-resources.json'
 if ($script:ChildCompleted -and (Test-Path -LiteralPath $persistentPath)) { $script:PersistentResources = Get-Content -LiteralPath $persistentPath -Raw | ConvertFrom-Json }
-"RESULT done=$(Test-Path $done) state=$taskState lastResult=$($info.LastTaskResult)"
 if($script:ChildCompleted -and $script:HandoffContext -and $Scenario -in 'migration-before','migration-timer-on'){Add-HandoffProducer $script:HandoffContext $Scenario $out}
 if (-not $script:ChildCompleted) { throw 'The scenario did not finish with exit 0; child-owned resources are retained for recovery.' }
 }

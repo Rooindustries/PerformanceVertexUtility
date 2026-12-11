@@ -21,6 +21,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -93,6 +94,12 @@ function Get-DataFolderState {
     $key=Get-Item -LiteralPath ('Registry::'+$markerKey) -ErrorAction SilentlyContinue
     $marks=if($key){@($key.GetValueNames()|Sort-Object|ForEach-Object {$_+'='+$key.GetValue($_)})}else{@('<no marker key>')}
     return [pscustomobject][ordered]@{state=(@($parts)+@($marks)) -join "`n";rows=@($rows|Sort-Object root,relative);markers=@($marks)}
+}
+function Get-InstallerHandoff {
+    $lease=Join-Path (Get-RecoveryWorkspace) 'lease.json';$root=Join-Path $Evidence 'scenarios'
+    if(-not(Test-Path -LiteralPath $lease) -or -not(Test-Path -LiteralPath $root)){return $null}
+    $context=New-HandoffContext $root $lease
+    if(Test-Path -LiteralPath $context.ledgerPath){$context}
 }
 function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -1212,7 +1219,7 @@ switch($Phase){
         $payload=if($PayloadHashes){Get-Content -LiteralPath $PayloadHashes -Raw|ConvertFrom-Json};if($payload.data){$payload=$payload.data}
         if($payload.installerSha256 -ne $incoming){throw ('-PayloadHashes '''+$PayloadHashes+''' does not describe the incoming installer '+$NewInstaller+' sha256='+$incoming)}
         $version=(Get-Item -LiteralPath $NewInstaller).VersionInfo.ProductVersion.TrimEnd(' ')
-        Run 'upgrade' {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $NewInstaller -OutDir (Join-Path $Evidence 'upgrade')}
+        Invoke-HandoffInstallerStep (Get-InstallerHandoff) 'upgrade' (Join-Path $Evidence 'upgrade') $app {Run 'upgrade' {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $NewInstaller -OutDir (Join-Path $Evidence 'upgrade')}}
         Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
         $fingerprint|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence 'installed-new.json') -Encoding UTF8
@@ -1226,8 +1233,10 @@ switch($Phase){
         Check ($fingerprint.files.Count -gt 0 -and $stale.Count -eq 0) 'every installed product DLL matches the incoming installer''s payload, unchanged ones included' $(if($stale.Count){$stale -join '; '}else{[string]$fingerprint.files.Count+' product DLLs'})
     }
     'install-other' {
-        Invoke-RecoveryUninstall
-        Run ('install-'+$Label) {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $OtherInstaller -OutDir (Join-Path $Evidence ('install-'+$Label))}
+        Invoke-HandoffInstallerStep (Get-InstallerHandoff) ('install-'+$Label) (Join-Path $Evidence ('install-'+$Label)) $app {
+            Invoke-RecoveryUninstall
+            Run ('install-'+$Label) {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $OtherInstaller -OutDir (Join-Path $Evidence ('install-'+$Label))}
+        }
         Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
         $fingerprint|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence ('installed-'+$Label+'.json')) -Encoding UTF8
