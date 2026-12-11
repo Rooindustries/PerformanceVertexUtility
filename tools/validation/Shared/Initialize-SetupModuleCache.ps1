@@ -1,7 +1,9 @@
 param([Parameter(Mandatory = $true)][string]$IsccPath)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-    Write-Output 'Setup module cache warm-up skipped: this is not a GitHub-hosted runner.'
+$isDepotRunner = $env:RUNNER_ENVIRONMENT -eq 'self-hosted' -and $env:RUNNER_NAME -like 'depot-*' -and -not [string]::IsNullOrWhiteSpace($env:DEPOT_ORG_ID)
+$isDisposableRunner = $env:GITHUB_ACTIONS -eq 'true' -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted' -or $isDepotRunner)
+if (-not $isDisposableRunner) {
+    Write-Output 'Setup module cache warm-up skipped: this is not a disposable CI runner.'
     return
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
