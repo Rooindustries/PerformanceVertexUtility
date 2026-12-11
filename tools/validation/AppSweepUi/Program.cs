@@ -13,6 +13,15 @@ void Check(bool condition, string message)
     Console.WriteLine("PASS " + message);
 }
 
+if (args is not ([] or ["firmware-fixture", _, _] or ["firmware", _] or ["governor-task", _, _, _, _, _, _]
+    or ["bug-report" or "game-session-presets" or "bug-report-account-forms" or "bug-report-folder" or "governor-actions"
+        or "governor-left-as-set" or "action-order" or "poll-guard" or "process-undo" or "update-install" or "revisit"
+        or "cleanup-run" or "game-tune-restore-skips" or "process" or "process-cores" or "game-session-setup" or "startup"
+        or "sessions" or "history" or "responses" or "cleanup" or "race"]
+    or (["restore-summary" or "restore-summary-setup-failure" or "restore-summary-body-failure" or "restore-summary-cleanup-failure"
+        or "restore-summary-body-cleanup-failure", ..] and { Length: <= 2 })))
+    throw new ArgumentException("Unknown AppSweepUi arguments: " + string.Join(" ", args));
+
 if (args is ["bug-report"]) { await BugReportChecks.RunAsync(Check); Console.WriteLine($"Completed {count} bug report checks."); return; }
 
 if (args is ["game-session-presets"]) { await GameSessionPresetChecks.RunAsync(Check); Console.WriteLine($"Completed {count} game session preset checks."); return; }
