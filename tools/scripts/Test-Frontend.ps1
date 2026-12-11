@@ -7,8 +7,7 @@ if($LASTEXITCODE -ne 0){throw 'Memory display checks failed'}
 & (Join-Path $PSScriptRoot 'Build-Frontend.ps1') -DotNetPath $DotNetPath
 if($LASTEXITCODE -ne 0){throw 'Frontend build failed'}
 
-& $DotNetPath run --project (Join-Path $root 'tools/validation/AppSweepUi/AppSweepUi.csproj') --configuration Release
-if($LASTEXITCODE -ne 0){throw 'App state checks failed'}
+& (Join-Path $root 'backend/scripts/Test-AppSweepUi.ps1') -DotNetPath $DotNetPath
 & (Join-Path $root 'tools/validation/AppSweepUi/Test-GovernorTask.ps1') -DotNetPath $DotNetPath
 & (Join-Path $root 'tools/validation/AppSweepUi/Test-FirmwarePage.ps1') -DotNetPath $DotNetPath
 & $DotNetPath run --project (Join-Path $root 'tools/validation/WindowsTweaksUi/WindowsTweaksUi.csproj') --configuration Release -- $root

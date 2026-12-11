@@ -5,7 +5,7 @@
   "buildFrontendSeconds": 70,
   "testSeconds": {
     "Test-ActionRunner.ps1": 42,
-    "Test-AppSweepUi.ps1": 134,
+    "Test-AppSweepUi.ps1": 194,
     "Test-AppxScopes.ps1": 4,
     "Test-BackendContracts.ps1": 28,
     "Test-BrandCompatibility.ps1": 2,
