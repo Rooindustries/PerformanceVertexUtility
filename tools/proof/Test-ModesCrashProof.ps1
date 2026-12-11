@@ -9,6 +9,7 @@ $out=Join-Path $root 'artifacts\modes'
 $misses=0
 function Check([bool]$Condition,[string]$Name){if($Condition){Write-Output ('PASS '+$Name)}else{Write-Output ('FAIL '+$Name);$script:misses++}}
 New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend'),$data,$out|Out-Null
+[IO.File]::WriteAllText((Join-Path $work 'roo-industries-fixture.marker'),'')
 try{
     Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory|Where-Object Name -notin 'native','bin','state'|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
     $hooks=@('-p:RooIndustriesTestHooks=true','-p:GovernorTestHooks=true','-p:UseSharedCompilation=false','--disable-build-servers','-v','q')
