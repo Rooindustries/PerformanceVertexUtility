@@ -329,7 +329,6 @@ try {
                 }
                 $changeNames = @($entryChanges | ForEach-Object { [string]$_.control })
                 $ownedBefore = @(Get-RooIndustriesPropertyArray $snapshot 'appliedControls')
-                $snapshot | Add-Member -NotePropertyName appliedControls -NotePropertyValue (@($ownedBefore | Where-Object { $changeNames -notcontains [string]$_.control }) + @($entryChanges | ForEach-Object { [pscustomobject]@{ control = [string]$_.control; proposedValue = $_.proposedValue } })) -Force
                 $backupManifest.snapshots = @($snapshots.ToArray())
                 Write-RooIndustriesProcessPolicyJsonFile $backupManifest $backupPath
                 $state.backupManifestPath = $backupPath
@@ -345,7 +344,7 @@ try {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
                     }
                 }
-                if ($appliedControls.Count -lt $entryChanges.Count) {
+                if ($appliedControls.Count -ge 0) {
                     $appliedNames = @($appliedControls | ForEach-Object { [string]$_.control })
                     $snapshot | Add-Member -NotePropertyName appliedControls -NotePropertyValue (@($ownedBefore | Where-Object { $appliedNames -notcontains [string]$_.control }) + @($appliedControls | ForEach-Object { [pscustomobject]@{ control = [string]$_.control; proposedValue = $_.proposedValue } })) -Force
                     $backupManifest.snapshots = @($snapshots.ToArray())
