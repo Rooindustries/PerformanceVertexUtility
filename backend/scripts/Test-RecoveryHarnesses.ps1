@@ -53,8 +53,10 @@ try {
 } finally {
     foreach ($path in $frame, $discovery, $longPaths) {
         $native = '\\?\' + $path
-        Remove-RooIndustriesFixtureLinks $native
-        if ([IO.Directory]::Exists($native)) { Remove-Item -LiteralPath $native -Recurse -Force }
+        try {
+            Remove-RooIndustriesFixtureLinks $native
+            if ([IO.Directory]::Exists($native)) { Remove-Item -LiteralPath $native -Recurse -Force }
+        } catch { $message = 'cleanup ' + $path + ': ' + $_.Exception.Message; $failures.Add($message); $message }
     }
     if ($createdFrameRoot -and -not @([IO.Directory]::EnumerateFileSystemEntries($frameRoot)).Count) { [IO.Directory]::Delete($frameRoot) }
 }
