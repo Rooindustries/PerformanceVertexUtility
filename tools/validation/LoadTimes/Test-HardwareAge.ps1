@@ -50,7 +50,7 @@ function Start-RooIndustriesApp {
     WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here')) } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
-    Stop-OwnedValidationApp $script:App $script:AppReceipt
+    try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
     Start-Sleep 1
 }
 function App-Log {
@@ -83,7 +83,7 @@ try {
     Check $reread 'Home reads the hardware summary again on a visit more than 10 minutes after the last read' ("reads before=$quick after=" + (Hardware-Reads))
 } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
 finally {
-    Stop-RooIndustriesApp
+    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
     Log ('RESULT failures=' + $script:Failures)
     'x' | Set-Content (Join-Path $OutDir 'hardware.done')
 }

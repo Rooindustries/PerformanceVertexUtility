@@ -3,11 +3,14 @@ $ErrorActionPreference='Stop'
 [IO.Directory]::CreateDirectory($OutDir)|Out-Null
 $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($Script,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Launcher source does not parse'}
-foreach($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){if($node.Name -in @('Get-UserEnvironmentValue','Use-UserEnvironment','Set-UserEnvironment')){. ([scriptblock]::Create($node.Extent.Text))}}
+$common=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path $Script -Parent) 'Scenario.Common.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'Scenario helper source does not parse'}
+$isFunction={param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]}
+foreach($node in @($ast.FindAll($isFunction,$false))+@($common.FindAll($isFunction,$false))){if($node.Name -in @('Get-UserEnvironmentValue','Use-UserEnvironment','Set-UserEnvironment','Initialize-EnvironmentOracle','Assert','Note','Same','Test-Exact','Test-SameText','Test-Listed')){. ([scriptblock]::Create($node.Extent.Text))}}
+$script:current=[pscustomobject]@{checks=[Collections.Generic.List[object]]::new();measurements=@{}}
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-public static class RooIndustriesGovernorEnvBroadcast { public static void Send() {} }
 public sealed class RooIndustriesEnvironmentFixture : IDisposable {
  [DllImport("advapi32.dll",CharSet=CharSet.Unicode)] static extern int RegLoadAppKeyW(string path,out IntPtr key,int access,int options,int reserved);
  [DllImport("advapi32.dll")] static extern int RegOverridePredefKey(IntPtr root,IntPtr replacement);
@@ -18,7 +21,6 @@ public sealed class RooIndustriesEnvironmentFixture : IDisposable {
  public void Dispose(){RegOverridePredefKey(CurrentUser,IntPtr.Zero);if(key!=IntPtr.Zero){RegCloseKey(key);key=IntPtr.Zero;}}
 }
 '@
-function Initialize-EnvironmentBroadcast {}
 function Fingerprint($Key){
  $rows=foreach($name in @($Key.GetValueNames()|Sort-Object)){@{name=$name;kind=[string]$Key.GetValueKind($name);value=$Key.GetValue($name,$null,'DoNotExpandEnvironmentNames')}}
  $bytes=[Text.Encoding]::UTF8.GetBytes(($rows|ConvertTo-Json -Depth 4 -Compress));[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes))
@@ -48,7 +50,7 @@ try {
    }
    if($case -eq 'owned-only-restore'){Set-UserEnvironment ([ordered]@{original='fixture-again'}) -Remove @('Created');Set-UserEnvironment ([ordered]@{Created='fixture-final'})}
    $message=''
-   try {foreach($cleanup in $script:cleanups){& $cleanup}}catch{$message=$_.Exception.Message}
+   try {foreach($cleanup in $script:cleanups){$null=& $cleanup}}catch{$message=$_.Exception.Message}
    $hasOriginal=$key.GetValueNames() -contains 'Original'
    $original=$key.GetValue('Original',$null,'DoNotExpandEnvironmentNames')
    $restored=$hasOriginal -and $key.GetValueKind('Original') -eq 'MultiString' -and @($original).Count -eq 2 -and $original[0] -ceq 'first' -and $original[1] -ceq 'second'

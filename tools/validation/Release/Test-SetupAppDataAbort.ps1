@@ -8,6 +8,7 @@ function Check([bool]$Passed,[string]$Name,[string]$Detail=''){$rows.Add(@{passe
 $setupLimit=125000
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
+. (Join-Path $Source 'tools\validation\LoadTimes\LoadTimesHandoff.Common.ps1')
 function Stop-Tree($Root,$Processes){
     $tree=[Collections.Generic.List[object]]::new()
     $tree.Add($Root)
@@ -135,9 +136,10 @@ return found.ToArray();}}}
     New-Item -ItemType Directory -Path (Join-Path $stage 'app')|Out-Null
     foreach($name in 'unins000.dat','app\RooIndustries.OptimizationSuite.App.exe'){[IO.File]::WriteAllText((Join-Path $stage $name),'installed layout')}
     $recorder=@'
-param([string]$Action,[string]$AppRoot)
+param([string]$Action,[string]$AppRoot,[string]$LogPath)
 [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'),$Action+"`r`n")
 if($Action -eq 'Suspend' -and (Test-Path -LiteralPath (Join-Path $AppRoot 'suspend-fails.txt'))){exit 1}
+if($Action -eq 'Resume'){Add-Content -LiteralPath $LogPath -Value ([DateTime]::UtcNow.ToString('o')+' Resume Governor synced for '+$AppRoot+'\Daten-'+[char]0xF6+[char]0x6771+[char]0x4EAC+': registered=True enabled=True running=False paused=False') -Encoding UTF8}
 exit 0
 '@
     [IO.File]::WriteAllText((Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1'),$recorder)
@@ -269,6 +271,9 @@ $wrapper
         if($case -eq 'valid'){
             Check ($exit -eq 0 -and $report -match '(?m)^returned=1' -and $report -match '(?m)^result=\r?$' -and $report -match '(?m)^suspended=1' -and $calls -match '(?m)^Suspend\r?$' -and $report -match '(?m)^uninstall=1\r?$') 'Valid AppData reaches the real Suspend and marks GovernorSuspended, and uninstall goes ahead from that folder' $report
             Check ($payload -ceq 'replacement payload' -and $calls -match '(?m)^Resume\r?$') 'Valid AppData installs the fixture payload and resumes after install' $calls
+            $synced=@(([Text.UTF8Encoding]::new($false).GetString([IO.File]::ReadAllBytes((Join-Path $OutDir 'valid-inno.log'))) -split '\r?\n')|Where-Object {$_.Contains('Governor synced for')})
+            $expected='Governor synced for '+$app+'\Daten-'+[char]0xF6+[char]0x6771+[char]0x4EAC+': registered=True enabled=True running=False paused=False'
+            Check (@(Get-HandoffResumeLines ([IO.File]::ReadAllBytes((Join-Path $OutDir 'valid-inno.log')))|Where-Object {$_.text -ceq $expected}).Count -eq 1) 'Setup logs the governor''s UTF-8 Resume line with a non-ASCII root exactly, and the hand-off re-record reads it' ($synced -join ' | ')
         }else{
             Check ($exit -ne 0 -and $report -match '(?m)^returned=1' -and $report -match "(?m)^result=The app needs this Windows user's AppData folder.* No files were changed\.") ($case+' PrepareToInstall returns the refusal and stops installation') $report
             Check ($payload -ceq 'original payload' -and $report -match '(?m)^suspended=0' -and $calls -eq '') ($case+' keeps the existing file and never suspends or resumes') ($payload+' '+$calls)

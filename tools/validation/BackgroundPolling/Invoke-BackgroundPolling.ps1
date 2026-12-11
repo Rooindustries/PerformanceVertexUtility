@@ -214,7 +214,7 @@ try {
     if ($window) { try { Shot 'failure' } catch {} }
     throw
 } finally {
-    if ($app) { Stop-OwnedValidationApp $app $receipt }
+    try { if ($app) { Stop-OwnedValidationApp $app $receipt } } finally {
     if ($watch) { Save 'children.json' ([ordered]@{ polled = @($watch.Polled() | ForEach-Object { [ordered]@{ pid = $_.Pid; name = $_.Name; created = $_.Created; seen = $_.Seen; action = Action $_.CommandLine } }); traced = @($watch.Traced() | ForEach-Object { [ordered]@{ pid = $_.Pid; name = $_.Name; created = $_.Created } }) }); $watch.Dispose() }
     if ($app -and $gamePath) {
         $sessionCleanup = [Collections.Generic.List[object]]::new()
@@ -234,6 +234,7 @@ try {
     foreach ($r in $owned) { Stop-OwnedProcess $r }
     Save 'cases.json' $cases
     Save 'focus.json' $focusLog
+    }
 }
 $failed = @($cases | Where-Object { -not $_.passed })
 $cases | ForEach-Object { Write-Output (('{0}: {1} host starts in {2}s (expected {3}-{4}) {5}' -f $_.case, $_.hostStarts, $_.seconds, $_.expectedMinimum, $_.expectedMaximum, $(if ($_.passed) { 'PASS' } else { 'FAIL' }))) }
