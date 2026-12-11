@@ -581,8 +581,7 @@ if (args is ["governor-task", var taskRoot, var taskName, var registered, var en
 if (args is [] or ["game-tune-restore-skips"]) await GameTuneRestoreChecks.SkipReasonsAsync(Check);
 if (args is ["game-tune-restore-skips"]) { Console.WriteLine($"Completed {count} game restore explanation checks."); return; }
 
-if (args is [] or ["governor"]) await GovernorChecks.RunAsync(Check);
-if (args is ["governor"]) { Console.WriteLine($"Completed {count} governor status checks."); return; }
+if (args is []) await GovernorChecks.RunAsync(Check);
 
 if (args is [] or ["process"])
 {
