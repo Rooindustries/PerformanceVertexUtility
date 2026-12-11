@@ -66,7 +66,8 @@ function Invoke-FakeSetup($Case,[string]$Out,[string]$Mode) {
     $request=Join-Path $Out 'fake-request.json'
     @{mode=$Mode;taskPath=$Case.taskPath;app=$Case.app;policy=$Case.policy;log=(Join-Path $Out 'setup.log')}|ConvertTo-Json|Set-Content -LiteralPath $request
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $PSScriptRoot 'Invoke-FakeGovernorInstaller.ps1')+'" -RequestPath "'+$request+'"') -Wait -PassThru -WindowStyle Hidden
+    $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $PSScriptRoot 'Invoke-FakeGovernorInstaller.ps1')+'" -RequestPath "'+$request+'"') -PassThru -WindowStyle Hidden
+    $null=$p.Handle;if(-not$p.WaitForExit(180000)){throw 'Fake installer timeout'}
     $clock.Stop()
     [ordered]@{installer='fake';exit=$p.ExitCode;status='done';completed=$true;process=[ordered]@{pid=$p.Id;creationTimeFileTimeUtc=$p.StartTime.ToFileTimeUtc()};elapsedMilliseconds=$clock.ElapsedMilliseconds}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Out 'setup-temp-acl.json')
     if($p.ExitCode -ne 0){throw ('Fake installer failed with '+$p.ExitCode)}
