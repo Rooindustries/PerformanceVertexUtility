@@ -1,0 +1,21 @@
+name: Native policy undo proof
+on:
+  push:
+    branches:
+      - 'proof/native-policy-undo-*'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run native policy undo rows
+        shell: powershell
+        run: |
+          dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- native-policy-undo
+          if ($LASTEXITCODE -ne 0) { throw "native-policy-undo exited $LASTEXITCODE" }
