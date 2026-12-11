@@ -125,13 +125,15 @@ run_all() {
       setup-fallbacks) MINUTES=30 phase setup-fallbacks ;;
       summary) phase summary ;;
       modes)
-        local hook_release="$RUN_ROOT\release-test-hooks" modes_status=0
+        local hook_release="$RUN_ROOT\release-test-hooks" modes_status=0 hold_status=0
         local hook_installer="$hook_release\\$(installer "$NEW_VERSION")"
         script 'tools\scripts' Build-Release.ps1 40 -TestHooks -OutputRoot "$hook_release" || return 1
         phase install-other -OtherInstaller "$hook_installer" -Label modes-hooks || return 1
         MINUTES=45 phase scenario -Scenario modes || modes_status=$?
+        MINUTES=20 phase scenario -Scenario sign-in-hold -Minutes 10 || hold_status=$?
         phase install-other -OtherInstaller "$new" -Label production-after-modes || return 1
         [[ "$modes_status" -eq 0 ]] || return "$modes_status"
+        [[ "$hold_status" -eq 0 ]] || return "$hold_status"
         ;;
       loadtimes) MINUTES=90 phase scenario -Scenario loadtimes -Minutes 80 ;;
       *) MINUTES=45 phase scenario -Scenario "$name" ;;

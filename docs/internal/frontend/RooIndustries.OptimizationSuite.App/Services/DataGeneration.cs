@@ -23,17 +23,17 @@ public static class DataGeneration
     public static OwnChanges BeginOwn() { var own = new OwnChanges(); Owner.Value = own; return own; }
     public static void EndOwn() => Owner.Value = null;
     public static bool OwnAccepted(long before, OwnChanges own) => before >= 0 && !Changing && Current == before + own.Bumps;
-    public static IDisposable BeginChange()
+    public static IDisposable BeginChange(bool running = true)
     {
-        var running = RunningChanges.Begin();
+        var held = running ? RunningChanges.Begin() : null;
         Interlocked.Increment(ref _changing);
         Interlocked.Increment(ref _value);
-        return new Change(Owner.Value, running);
+        return new Change(Owner.Value, held);
     }
     public static bool IsCurrent(long generation) => !Changing && generation == Current;
     public static long Snapshot() => Changing ? -1 : Current;
     public static event Action? Settled;
-    private sealed class Change(OwnChanges? own, IDisposable running) : IDisposable
+    private sealed class Change(OwnChanges? own, IDisposable? running) : IDisposable
     {
         private int _done;
         public void Dispose()
@@ -50,7 +50,7 @@ public static class DataGeneration
                     catch (Exception error) { AppLog.Write("refresh", error.ToString()); }
                 }
             }
-            running.Dispose();
+            running?.Dispose();
         }
     }
 }
