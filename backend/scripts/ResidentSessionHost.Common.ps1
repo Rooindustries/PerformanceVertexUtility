@@ -287,8 +287,10 @@ function Test-RooIndustriesGovernorArguments {
     param([string]$CommandLine, [string]$PolicyRoot)
     $parts = [RooIndustriesGovernorHandle]::SplitArguments($CommandLine)
     if ($parts.Count -ne 3 -or -not [string]::Equals($parts[1], 'policy-run', [StringComparison]::Ordinal)) { return $false }
-    try { $named = [RooIndustriesGovernorHandle]::FileKey($parts[2]) } catch { $named = $null }
-    $request = [RooIndustriesGovernorHandle]::FileKey((Join-Path $PolicyRoot 'worker-request.json'))
+    try {
+        $named = [RooIndustriesGovernorHandle]::FileKey($parts[2])
+        $request = [RooIndustriesGovernorHandle]::FileKey((Join-Path $PolicyRoot 'worker-request.json'))
+    } catch { return $false }
     return [string]::Equals($named, $request, [StringComparison]::Ordinal)
 }
 
