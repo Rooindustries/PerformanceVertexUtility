@@ -141,9 +141,15 @@ function Close-WithEvidence($Process,$Receipt,[int]$Round){
         [HangProbe]::Dump($Process.Id,$dump)
         Write-Output ('SLOW dump taken at '+$watch.ElapsedMilliseconds+' ms')
         $tool=Join-Path $env:USERPROFILE '.dotnet\tools\dotnet-dump.exe'
-        & $tool analyze $dump -c 'clrthreads' -c 'clrstack -all' -c 'exit' 2>&1|ForEach-Object {Write-Output ('SLOW clr: '+$_)}
+        $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$Process.Id))
+        if($window){@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.Name -and -not $_.Current.IsOffscreen}|ForEach-Object {$_.Current.ControlType.ProgrammaticName+' '+$_.Current.Name})|Select-Object -First 150|ForEach-Object {Write-Output ('SLOW ui: '+$_)}}
+        Get-LogLine '*'|Select-Object -Last 60|ForEach-Object {Write-Output ('SLOW log: '+$_)}
+        $running=@(& $tool analyze $dump -c 'dumpheap -short -type RooIndustries.OptimizationSuite.Services.RunningChanges+Running' -c 'exit' 2>&1|Where-Object {$_ -match '^[0-9a-f]{12,16}$'})
+        $commands=@('dumpasync -stacks')+@($running|ForEach-Object {'dumpobj '+$_;'gcroot '+$_})
+        $arguments=@('analyze',$dump)+@($commands|ForEach-Object {'-c';$_})+@('-c','exit')
+        & $tool @arguments 2>&1|ForEach-Object {Write-Output ('SLOW clr: '+$_)}
         $cdb='C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
-        if(Test-Path $cdb){& $cdb -z $dump -c '.sympath srv*C:\sym*https://msdl.microsoft.com/download/symbols;.reload;~*kn 40;q' 2>&1|ForEach-Object {Write-Output ('SLOW native: '+$_)}}else{Write-Output 'SLOW native: no cdb'}
+        if(Test-Path $cdb){& $cdb -z $dump -c '~0kn 30;q' 2>&1|ForEach-Object {Write-Output ('SLOW native: '+$_)}}else{Write-Output 'SLOW native: no cdb'}
         Remove-Item -LiteralPath $dump -Force
     }
     $exited=$Process.WaitForExit(20000)
