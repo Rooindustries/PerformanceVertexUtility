@@ -72,7 +72,79 @@ static class ToolLauncherChecks
         }
         check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "Tool launcher verification removes its executable, cache and package fixture");
         PlainErrors(check);
+        HeldMove(check, fixture);
         UtilitiesFallback(check, fixture);
+    }
+
+    private static void HeldMove(Action<bool, string> check, string fixture)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "roo-industries-tool-held-" + Guid.NewGuid().ToString("N"));
+        var cacheRoot = Path.Combine(Path.GetTempPath(), "roo-industries-tool-held-cache-" + Guid.NewGuid().ToString("N"));
+        var id = "fixture-" + Guid.NewGuid().ToString("N");
+        var relative = "Utilities/Other/Fixture/SCEWIN64.exe";
+        var tool = new ToolDefinition(id, "File fixture", "File-only CLI", "Diagnostics", "https://example.invalid/", relative, [], "open", null);
+        var oldRoot = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT");
+        var (held, waited, release) = (false, false, false);
+        Task? holder = null;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "vendor"));
+            Directory.CreateDirectory(Path.Combine(root, "modules"));
+            File.WriteAllText(Path.Combine(root, "modules", "tool-launchers.json"), JsonSerializer.Serialize(new { tools = new[] { tool } }));
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", Path.Combine(root, "absent"));
+            using (var zip = ZipFile.Open(Path.Combine(root, "vendor", "Utilities.zip"), ZipArchiveMode.Create))
+            {
+                zip.CreateEntryFromFile(Path.Combine(fixture, "SCEWIN64.exe"), relative);
+                zip.CreateEntryFromFile(Path.Combine(fixture, "fixture-authority.txt"), "Utilities/Other/Fixture/fixture-authority.txt");
+                using var padding = zip.CreateEntry("Utilities/Other/Fixture/padding.bin", CompressionLevel.Fastest).Open();
+                var block = new byte[1 << 20];
+                for (var index = 0; index < 256; index++) padding.Write(block);
+            }
+            var service = new ToolLauncherService(root, cacheRoot, () => RooIndustries.Optimizer.OperationsFolder.Ensure(cacheRoot));
+            holder = Task.Run(() =>
+            {
+                var until = DateTime.UtcNow.AddSeconds(60);
+                while (!release && DateTime.UtcNow < until)
+                {
+                    var staging = Directory.Exists(cacheRoot) ? Directory.GetDirectories(cacheRoot, id + ".*.tmp").FirstOrDefault() : null;
+                    FileStream open;
+                    try { open = new FileStream(Path.Combine(staging ?? cacheRoot, "Utilities", "Other", "Fixture", "fixture-authority.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Thread.Sleep(1); continue; }
+                    using (open)
+                    {
+                        held = true;
+                        while (!release && !File.Exists(Path.Combine(staging!, ".complete")) && DateTime.UtcNow < until) Thread.Sleep(1);
+                        Thread.Sleep(500);
+                        waited = Directory.Exists(staging);
+                    }
+                    return;
+                }
+            });
+            string outcome;
+            try { service.OpenAsync(tool).GetAwaiter().GetResult(); outcome = "opened"; }
+            catch (Exception error) { outcome = error.GetType().Name + " 0x" + error.HResult.ToString("X8") + ": " + error.Message; }
+            release = true;
+            holder.Wait(60000);
+            var folder = Path.Combine(cacheRoot, id, "Utilities", "Other", "Fixture");
+            var calls = Path.Combine(folder, "calls.log");
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (outcome == "opened" && !File.Exists(calls) && DateTime.UtcNow < until) Thread.Sleep(50);
+            check(held && waited && outcome == "opened" && File.Exists(calls) && File.Exists(Path.Combine(folder, "padding.bin")),
+                "A tool whose extracted folder Windows refuses to move into place while a file inside it is open waits and opens once the file closes: held " + held + ", still waiting after 500 ms " + waited + ", " + outcome);
+            Thread.Sleep(150);
+        }
+        finally
+        {
+            release = true;
+            holder?.ContinueWith(_ => { }).Wait(60000);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", oldRoot);
+            if (Directory.Exists(cacheRoot)) Directory.Delete(cacheRoot, recursive: true);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
+            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
+            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+        }
+        check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "The held tool folder check removes its cache and package fixture");
     }
 
     private static void PlainErrors(Action<bool, string> check)

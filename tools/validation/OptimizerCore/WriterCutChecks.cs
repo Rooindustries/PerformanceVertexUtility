@@ -178,11 +178,11 @@ static class WriterCutChecks
             check(saved, $"{label}: {name} saves its record when given a bare file name");
         if (marked is not null)
             check(marked == "new", $"{label}: setup fallback saves its record in a folder named with &, %, ^ and )");
-        if (label == "NTFS") Mapped(check, shell, governor, method, directory);
+        if (label is "NTFS" or "FAT32") Mapped(check, label, shell, governor, method, directory);
         if (setups && label == "NTFS") SetupMapped(check, suspend(alone), directory);
     }
 
-    private static void Mapped(Action<bool, string> check, string shell, string governor, string method, string directory)
+    private static void Mapped(Action<bool, string> check, string label, string shell, string governor, string method, string directory)
     {
         var clock = new Stopwatch();
         ProcessStartInfo Writer(string path) => Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
@@ -192,13 +192,13 @@ static class WriterCutChecks
         Row(path =>
         {
             var outcome = Held(Writer(path), clock, () => ReplaceRaceChecks.Image(path, 300));
-            check(outcome == "done" && Outcome(path) == "new", $"NTFS: a governor writer waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}");
+            check(outcome == "done" && Outcome(path) == "new", $"{label}: a governor writer waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}");
         });
         Row(path =>
         {
             var outcome = Held(Writer(path), clock, () => ReplaceRaceChecks.Image(path, 8000));
             check(outcome?.Contains("0x80070005") == true && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, File.ReadAllBytes(Environment.ProcessPath!)),
-                $"NTFS: a governor writer that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: {outcome} after {clock.ElapsedMilliseconds} ms");
+                $"{label}: a governor writer that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: {outcome} after {clock.ElapsedMilliseconds} ms");
         });
         Row(path =>
         {
@@ -207,7 +207,7 @@ static class WriterCutChecks
                 var before = Array.Empty<byte>();
                 var outcome = Held(Writer(path), clock, () => { before = File.ReadAllBytes(path); File.SetAttributes(path, FileAttributes.ReadOnly); return null; });
                 check(outcome?.Contains("0x80070005") == true && clock.Elapsed < TimeSpan.FromSeconds(1) && Outcome(path) == "old" && Kept(path, before),
-                    $"NTFS: a governor writer refuses a read-only file at once with access denied and keeps it whole: {outcome} after {clock.ElapsedMilliseconds} ms");
+                    $"{label}: a governor writer refuses a read-only file at once with access denied and keeps it whole: {outcome} after {clock.ElapsedMilliseconds} ms");
             }
             finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
         });
