@@ -8,6 +8,6 @@ jobs:
       - name: Show the Inno compiler version
         shell: pwsh
         run: |
-          $iscc=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          (Get-Item $iscc).VersionInfo.ProductVersion
-          & $iscc '/?' 2>&1 | Select-Object -First 3
+          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -like 'Inno Setup*' | ForEach-Object { $_.DisplayName + ' = ' + $_.DisplayVersion }
+          Set-Content probe.iss "[Setup]`nAppName=P`nAppVersion=1`nDefaultDirName={tmp}\p`nOutputDir=out`n[Code]`nfunction InitializeSetup(): Boolean; begin Log(UTF8Decode('x')); Result := False; end;"
+          & (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe') probe.iss 2>&1 | Select-String 'version|Successful'
