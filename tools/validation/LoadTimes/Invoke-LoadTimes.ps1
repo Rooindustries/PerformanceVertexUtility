@@ -37,7 +37,7 @@ if($InstalledEpochLease){$script:HandoffContext=New-HandoffContext $OutRoot $Ins
 
 function Uninstall-App {
     $uninstaller = Get-ChildItem $appDir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $uninstaller) { return 'not installed' }
+    if (-not $uninstaller) { return "not installed remaining=$(Test-Path $exe)" }
     $debug = $false; $readError = $null
     try { $debug = -not [RooIndustriesValidationOwnership.Native]::DebugEnabled(); [Diagnostics.Process]::EnterDebugMode() } catch { $debug = $false; $readError = $_.Exception.Message }
     try {
@@ -168,7 +168,7 @@ finally {
         $log = Get-ChildItem $out -Filter '*.log' -ErrorAction SilentlyContinue | Select-String 'CLEANUP NEEDED' | ForEach-Object { $_.Line }
         foreach ($line in @($log)) { "RESULT $line" }
     }
-    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { $uninstall = Uninstall-App; if ($uninstall -cin 'exit=0 remaining=False', 'not installed') { "RESULT uninstall $uninstall" } else { "RESULT CLEANUP NEEDED: uninstall the test build ended with $uninstall" } } }
+    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { $uninstall = Uninstall-App; if ($uninstall -cin 'exit=0 remaining=False', 'not installed remaining=False') { "RESULT uninstall $uninstall" } else { "RESULT CLEANUP NEEDED: uninstall the test build ended with $uninstall" } } }
     )
     $cleanup
 }
