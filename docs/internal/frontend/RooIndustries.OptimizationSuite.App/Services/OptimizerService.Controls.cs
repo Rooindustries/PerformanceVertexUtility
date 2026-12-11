@@ -219,7 +219,7 @@ public sealed partial class OptimizerService
         var confirmed = request.TryGetValue("confirm", out var confirm) && confirm is true;
         if (!confirmed || action is "process-apply" or "process-restore" or "rule-save" or "rule-delete" or "cleanup-batch-cancel" or "tweak-custom-import")
             timeout ??= HostReadTimeout;
-        var preparing = action is "operations-secure" or "data-secure";
+        var preparing = action is "data-secure";
         if (confirmed && !preparing) await EnsureStorageAsync().ConfigureAwait(false);
         using var change = confirmed ? DataGeneration.BeginChange(running: !preparing) : null;
         if (action == "operations-secure") { AppLog.Write("proof", "securing"); await Task.Delay(5000, cancellationToken).ConfigureAwait(false); }
