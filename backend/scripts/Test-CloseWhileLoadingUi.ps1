@@ -164,6 +164,7 @@ try {
         Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends, the app ended '+$ended+' ms after its window closed) and the app ends with exit code 0'+$closed)
     }
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
+    Write-Output ('LOGSIZE before-reopen '+(@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log*' -File -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName.Substring($data.Length)+' '+$_.Length+' bytes '+@(Get-Content -LiteralPath $_.FullName).Count+' lines'}) -join ' | '))
     $failedBefore=@(Get-LogLine '* Page load failed: *').Count
     $receipt=Start-App
     Wait-Settled
@@ -258,7 +259,7 @@ try {
         try {
             [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
         } finally {
-            Remove-Item -LiteralPath $work -Recurse -Force
+            try{Write-Output ('LOGSIZE finally '+(@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log*' -File -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName.Substring($data.Length)+' '+$_.Length+' bytes '+@(Get-Content -LiteralPath $_.FullName).Count+' lines'}) -join ' | '))}finally{Remove-Item -LiteralPath $work -Recurse -Force}
         }
     }
 }
