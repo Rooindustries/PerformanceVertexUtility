@@ -202,7 +202,7 @@ public sealed class ProcessControlEngine
                 target.Write(change.Name, change.Desired);
                 var after = target.Read(change.Name).Require();
                 change.Observed = after;
-                if (!ProcessTarget.Equivalent(change.Name, after, change.Desired)) throw new InvalidOperationException("Windows readback differs from the requested value.");
+                if (!ProcessTarget.Equivalent(change.Name, after, change.Desired)) throw new InvalidOperationException(ApplyReadback);
                 Succeeded(change, "applied", after);
                 change.AppliedAtUtc ??= DateTime.UtcNow;
                 Save(journalPath, journal);
@@ -240,8 +240,7 @@ public sealed class ProcessControlEngine
         foreach (var change in journal.Changes)
         {
             var current = target.Read(change.Name).Require();
-            change.Observed = current;
-            if (ProcessTarget.Equivalent(change.Name, current, change.Desired)) { if (change.Status == "applyIntent") change.Status = "applied"; change.AppliedAtUtc ??= DateTime.UtcNow; change.Error = null; change.ErrorKind = null; continue; }
+            if (ProcessTarget.Equivalent(change.Name, current, change.Desired)) { change.Observed = current; if (change.Status == "applyIntent") change.Status = "applied"; change.AppliedAtUtc ??= DateTime.UtcNow; change.Error = null; change.ErrorKind = null; continue; }
             change.Status = "applyIntent";
             Save(journalPath, journal);
             target.Write(change.Name, change.Desired);
@@ -250,7 +249,7 @@ public sealed class ProcessControlEngine
             change.Observed = after;
             if (!ProcessTarget.Equivalent(change.Name, after, change.Desired))
             {
-                change.Error = "Windows readback differs from the requested value.";
+                change.Error = ApplyReadback;
                 journal.Status = "needsReconciliation";
                 Save(journalPath, journal);
                 return journal;
@@ -263,6 +262,9 @@ public sealed class ProcessControlEngine
         Save(journalPath, journal);
         return journal;
     }
+
+    private const string ApplyReadback = "Windows readback differs from the requested value.";
+    private const string RestoreReadback = "Restoration readback did not match the saved original.";
 
     public ProcessControlJournal Restore(string journalPath, bool overwrite = false) => Restore(journalPath, overwrite, false, false, null);
 
@@ -334,6 +336,8 @@ public sealed class ProcessControlEngine
             {
                 var incoming = change.Status;
                 var confirmed = incoming == "applied";
+                var clamped = incoming is "applyIntent" or "restoreIntent" && change.Error is ApplyReadback or RestoreReadback ? change.Observed : null;
+                bool Ours(JsonElement value) => ProcessTarget.Equivalent(change.Name, value, change.Desired) || clamped is { } seen && ProcessTarget.Equivalent(change.Name, value, seen);
                 var settled = false;
                 var current = target.Read(change.Name).Require();
                 for (var round = 0; ; round++)
@@ -356,12 +360,12 @@ public sealed class ProcessControlEngine
                         return true;
                     }
                     if (ProcessTarget.Equivalent(change.Name, current, change.Desired)) confirmed = true;
-                    if (governor && (relinquished || !ProcessTarget.Equivalent(change.Name, current, change.Desired)))
+                    if (governor && (relinquished || !Ours(current)))
                     {
                         LeaveAsSet(change, current);
                         return true;
                     }
-                    if (!overwrite && !ProcessTarget.Equivalent(change.Name, current, change.Desired))
+                    if (!overwrite && !Ours(current))
                     {
                         var holders = owned?.Holders(journal.Preview.Identity, change.Name, current);
                         if (holders is null)
@@ -398,7 +402,7 @@ public sealed class ProcessControlEngine
                     target.Write(change.Name, change.Original);
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
-                    if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException("Restoration readback did not match the saved original.");
+                    if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
                     Succeeded(change, "restored", after);
                     return false;
                 }
