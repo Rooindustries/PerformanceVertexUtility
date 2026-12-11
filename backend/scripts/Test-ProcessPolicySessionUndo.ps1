@@ -351,7 +351,10 @@ try {
     $governorStart = Invoke-PolicyScript 'Start-ProcessGovernorSession.ps1' @('-ProfilePath', $governorProfilePath, '-StateRoot', (Join-Path $liveRoot 'state-Governor'), '-ConfirmApply', '-MaxDurationSeconds', '3', '-PollIntervalSeconds', '1', '-SampleIntervalMilliseconds', '250')
     $governorBackupPath = [string]$governorStart.backup.location
     $governorBackup = Get-Content -LiteralPath $governorBackupPath -Raw | ConvertFrom-Json
-    @($governorBackup.snapshots)[0].processStartTimeUtc = $null
+    $governorSnapshot = @($governorBackup.snapshots)[0]
+    foreach ($holder in @($governorSnapshot, $governorSnapshot.currentState)) {
+        foreach ($name in @('processStartTimeUtc', 'startTimeUtc')) { if ($null -ne $holder -and $null -ne $holder.PSObject.Properties[$name]) { $holder.$name = $null } }
+    }
     Write-PolicyJson $governorBackupPath $governorBackup
     $governorApplied = Get-ProbeControls $governorProbe
     $governorStop = Invoke-PolicyScript 'Stop-ProcessGovernorSession.ps1' @('-BackupPath', $governorBackupPath, '-StateRoot', (Join-Path $liveRoot 'state-Governor'), '-ConfirmApply')
