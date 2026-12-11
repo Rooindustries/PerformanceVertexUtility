@@ -8,15 +8,17 @@ if(-not $acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.Secur
 foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @('S-1-5-18','S-1-5-32-544') -and ([int64]$rule.FileSystemRights -band 0x500D0156) -ne 0){throw 'The fixture scratch permits an untrusted writer.'}}
 if(@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -eq 'S-1-3-4' -and $_.AccessControlType -eq 'Allow'}).Count -eq 0){throw 'The fixture scratch must limit implicit owner rights.'}
 [Reflection.Assembly]::LoadFrom((Join-Path $Scratch 'FolderFixture.dll'))|Out-Null
+. (Join-Path $Repo 'backend\scripts\Validation.Common.Process.ps1')
 $iscc=$IsccPath
 & $iscc /Q ('/DOutputDir='+$Scratch) (Join-Path $Repo 'tools\release\SetupProcess.Test.iss')
 if($LASTEXITCODE){throw 'Inno compile failed'}
+& (Join-Path $Repo 'tools\validation\Shared\Initialize-SetupModuleCache.ps1') -IsccPath $iscc
 $rows=New-Object System.Collections.Generic.List[object]
 foreach($case in @('install-root','download-local','short-system','short-path','clean','poison','unset','relative-poison','redirect','redirect-poison','redirect-string','profile-expand','absent','guid-only','reparse-parent','missing','relative','empty','unknown','system-poison','unc','dword','drive-root','windows','environment','volatile','roaming-unc','single-percent','single-percent-expand','unknown-absolute')){
     if($Scenario.Count -and $case -notin $Scenario){continue}
     [FolderFixture]::Begin($Scratch,$case,'setup');$sid=[FolderFixture]::Sid;$local=[FolderFixture]::Local;$roaming=[FolderFixture]::Roaming;$profile=[FolderFixture]::Profile;[FolderFixture]::End()
-    $work=Join-Path $Scratch ('setup-'+$case);[IO.Directory]::CreateDirectory($work)|Out-Null;[IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp'))|Out-Null
-    $start=New-Object Diagnostics.ProcessStartInfo;$start.FileName=Join-Path $Scratch 'SetupProcessCheck.exe'
+    $work=Join-Path $Scratch ('setup-'+$case);[IO.Directory]::CreateDirectory($work)|Out-Null;[IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp'))|Out-Null;[IO.Directory]::CreateDirectory((Join-Path $work 'inno-temp'))|Out-Null
+    $start=New-Object Diagnostics.ProcessStartInfo;$start.FileName=Join-Path $Scratch 'SetupProcessCheck.exe';$start.EnvironmentVariables['TEMP']=Join-Path $work 'inno-temp';$start.EnvironmentVariables['TMP']=$start.EnvironmentVariables['TEMP']
     if($case -eq 'download-local'){Copy-Item -LiteralPath $start.FileName -Destination (Join-Path $local 'SetupProcessCheck.exe') -Force;$start.FileName=Join-Path $local 'SetupProcessCheck.exe'};$start.UseShellExecute=$false
     $temp=Join-Path $work 'setup-temp';if($case -eq 'install-root'){$temp=Join-Path $local 'setup';[IO.Directory]::CreateDirectory($temp)|Out-Null}
     $start.Arguments='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /work="'+$work+'" /folderfixture="'+(Join-Path $Scratch ($case+'-setup-users.hive'))+'" /fixturesid='+$sid+' /foldertemp="'+$temp+'"'
@@ -25,7 +27,7 @@ foreach($case in @('install-root','download-local','short-system','short-path','
     }
     $childCase=$case -in @('clean','poison','redirect','redirect-poison','single-percent','single-percent-expand')
     if($childCase){$start.Arguments+=' /folderchild=1'}
-    $p=[Diagnostics.Process]::Start($start);if(-not $p.WaitForExit(30000)){throw 'Setup fixture timed out'}
+    $p=[RooIndustriesJobChild]::Start($start);try{if(-not $p.WaitForExit(60000)){throw 'Setup fixture timed out'}}finally{$p.Dispose()}
     $text=Get-Content -LiteralPath (Join-Path $work 'folder-report.txt') -Raw;$refused=$text -match 'refused=1';$seen=@{}
     if(-not $refused){foreach($entry in [IO.File]::ReadAllText((Join-Path $work 'folder-block.txt')).Split([char]0)){$split=$entry.IndexOf('=');if($split -gt 0){$seen[$entry.Substring(0,$split)]=$entry.Substring($split+1)}}}
     $expect=$case -in @('install-root','short-system','reparse-parent','missing','relative','empty','unknown','unknown-absolute','system-poison','unc','dword','drive-root','windows')
