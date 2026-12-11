@@ -14,6 +14,7 @@ static class ProcessUndoChecks
 {
     public static async Task RunAsync(Action<bool, string> check)
     {
+        await NativePolicyAsync(check);
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-process-undo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })
@@ -176,6 +177,7 @@ static class ProcessUndoChecks
         var fixtures = new List<Process>();
         var retry = App.Operations.RetryRestore;
         var failures = new List<string>();
+        string? secured = null;
         void Row(bool passed, string message)
         {
             Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
@@ -214,6 +216,7 @@ static class ProcessUndoChecks
             if (governed.PriorityClass != ProcessPriorityClass.RealTime) { Console.WriteLine("SKIP Realtime priority rows need an administrator token"); return; }
             var policyRoot = Path.Combine(root, "process-rules");
             Directory.CreateDirectory(policyRoot);
+            secured = policyRoot;
             PolicyRootSecurity.Secure(policyRoot);
             var store = new ProcessPolicyStore(policyRoot);
             var ruleId = Guid.NewGuid().ToString("N");
@@ -349,6 +352,12 @@ static class ProcessUndoChecks
             App.Live.ProcessRestore = null; App.Live.ProcessProfileRecovery = null; App.Live.Classification = null;
             foreach (var fixture in fixtures) using (fixture) if (!fixture.HasExited) { fixture.Kill(); fixture.WaitForExit(); }
             Directory.Delete(root, true);
+            if (secured is not null)
+            {
+                using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured), false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured) + PolicyRootSecurity.ProtectedAtSuffix, false);
+            }
         }
         check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
     }
