@@ -689,10 +689,12 @@ try {
     $suspended.Add($sealed)
     $sealed.Deny(0x1FFFFF)
     $csrss = @(Get-Process -Name csrss)[0]
-    $service = @(Get-Process -Name svchost -IncludeUserName | Where-Object { $_.UserName -eq 'NT AUTHORITY\SYSTEM' })[0]
-    $closed = @(@('a process the app cannot open', $sealed.Id), @('csrss.exe', $csrss.Id),
-        @('a SYSTEM svchost.exe', $service.Id), @('System', 4))
+    $service = @(Get-CimInstance Win32_Service -Filter "State = 'Running' AND StartName = 'LocalSystem'" -ErrorAction Stop |
+        Where-Object { (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'svchost' })[0]
+    $closed = @(@('a process the app cannot open', $sealed.Id), @('csrss.exe', $csrss.Id), @('System', 4))
     $answers = New-Object System.Collections.Generic.List[string]
+    if ($service) { $closed += ,@('a SYSTEM svchost.exe', $service.ProcessId) }
+    else { $answers.Add('a SYSTEM svchost.exe: no running LocalSystem service is hosted in svchost.exe') }
     $notGovernor = @()
     $killRefused = $false
     $tokenBefore = [RooIndustriesSuspendedProcess]::DebugPrivilegeAttributes()
