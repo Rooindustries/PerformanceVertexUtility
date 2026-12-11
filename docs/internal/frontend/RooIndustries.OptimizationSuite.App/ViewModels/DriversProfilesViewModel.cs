@@ -105,6 +105,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
 
     protected override async Task LoadCoreAsync()
     {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT"))) throw new InvalidOperationException("Graphics drivers read fault.");
         try
         {
             await LoadHardwareAsync();
