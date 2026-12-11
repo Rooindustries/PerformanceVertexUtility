@@ -20,6 +20,7 @@ public partial class StartupServicesViewModel : PageViewModelBase
 
     protected override async Task LoadCoreAsync()
     {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_DATA_ROOT"))) throw new InvalidOperationException("Startup and services read fault.");
         var read = await App.Live.GetProcessClassificationResultAsync(fresh: Fresh, allowStale: !Fresh);
         if (read.Stale) RevalidateAfterLoad();
         var classification = read.Value;
