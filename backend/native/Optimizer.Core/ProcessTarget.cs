@@ -248,7 +248,7 @@ public sealed class ProcessTarget : IDisposable
         {
             case "cpuPriority":
                 var priority = PriorityValue(value.GetString()!);
-                using (priority == 0x100 ? new PrivilegeScope("Realtime CPU priority", "SeIncreaseBasePriorityPrivilege") : null)
+                using ((IDisposable?)null)
                     if (!SetPriorityClass(_handle, priority)) Fail("SetPriorityClass");
                 break;
             case "affinity":
