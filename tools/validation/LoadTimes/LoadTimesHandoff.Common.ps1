@@ -104,7 +104,7 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
         $m=[regex]::Match($line,'^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})?\s*(?:\u00EF\u00BB\u00BF|\uFEFF)?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z) Resume (.+?)\s*$')
         if(-not$m.Success){continue}
         $at=[DateTime]::Parse($m.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]'AssumeUniversal,AdjustToUniversal')
-        if($at -ge $From -and $at -le $To){$m.Groups[2].Value}
+        if($at -ge $From -and $at -le $To){[pscustomobject]@{at=$at;text=$m.Groups[2].Value}}
     })
     $system=[Environment]::GetFolderPath('System');$windows=[Environment]::GetFolderPath('Windows')
     $floor=[DateTime]::new($From.Ticks-($From.Ticks%[TimeSpan]::TicksPerSecond),[DateTimeKind]::Utc)
@@ -136,15 +136,17 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
             $expected='--headless "'+(Join-Path $system 'cmd.exe')+'" /d /e:on /v:off /c set "SystemRoot='+$windows+'"&call "'+(Join-Path $AppDir 'backend\scripts\Start-RooIndustriesHelper.cmd')+'" " ?'+(Join-Path $AppDir 'backend\bin\optimizer\Optimizer.Host.exe')+'?policy-run?'+(Join-Path $root 'worker-request.json')+'"'
             if($arguments -cne $expected -or $directory -cne (Join-Path $AppDir 'backend\bin\optimizer')){& $refuse 'action is outside the installed app'}
             $prefix='Governor synced for '+$root+': '
-            if(-not@($resume|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal) -and $_.Substring($prefix.Length) -cmatch '^registered=True enabled=(True|False) running=(True|False) paused=(True|False)$'}).Count){& $refuse 'no Resume sync line for this task in this run'}
+            $synced=@($resume|Where-Object {$_.text.StartsWith($prefix,[StringComparison]::Ordinal) -and $_.text.Substring($prefix.Length) -cmatch '^registered=True enabled=(True|False) running=(True|False) paused=(True|False)$'})
+            if(-not$synced.Count){& $refuse 'no Resume sync line for this task in this run'}
             if(-not$times.Count){& $refuse 'no clock trigger'}
+            foreach($time in $times){if($time -lt $floor -or $time -gt $synced[-1].at){& $refuse 'trigger start boundary is not between the installer start and its Resume sync line'}}
         }elseif($r.name -cmatch '^RooIndustries\.Timer\.[0-9A-F]{16}$'){
             $timerScript=Join-Path $AppDir 'backend\scripts\Start-RooIndustriesTimer.ps1'
             $prefix=(@('--headless',(Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'),'-WindowStyle','Hidden','-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$timerScript)|ForEach-Object {if($_.Contains(' ')){'"'+$_+'"'}else{$_}}) -join ' '
             if(-not$arguments.StartsWith($prefix+' ',[StringComparison]::Ordinal) -or $arguments.Substring($prefix.Length+1) -cnotmatch '^(?:[0-9A-F]{4})+$' -or $directory){& $refuse 'action is outside the installed app'}
-            if(-not@($resume|Where-Object {$_ -ceq ('Timer startup: refreshed: timer startup '+$r.name)}).Count){& $refuse 'no Resume refresh line for this task in this run'}
+            if($times.Count){& $refuse 'timer has a clock trigger'}
+            if(-not@($resume|Where-Object {$_.text -ceq ('Timer startup: refreshed: timer startup '+$r.name)}).Count){& $refuse 'no Resume refresh line for this task in this run'}
         }else{& $refuse 'not a governor or timer task'}
-        foreach($time in $times){if($time -lt $floor -or $time -gt $To){& $refuse 'trigger start is outside the installer run window'}}
         [pscustomobject][ordered]@{producer=$entry.producer;childReceiptHash=$entry.childReceiptHash;kind=$entry.kind;index=$entry.index;resource=[pscustomobject]$live;source=[ordered]@{step=$Step;setupLogSha256=$logHash;fromUtc=$From.ToString('o');toUtc=$To.ToString('o')}}
     })
     $ledger.entries=$entries;Save-HandoffJson $Context.ledgerPath $ledger
@@ -162,7 +164,6 @@ function Invoke-HandoffInstallerStep($Context,[string]$Step,[string]$OutDir,[str
         if([string]$run.process.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$' -or [string]$run.elapsedMilliseconds -notmatch '^[0-9]+$'){throw ('Handoff installer step '+$Step+' left an unreadable run receipt')}
         $from=[DateTime]::FromFileTimeUtc([long]$run.process.creationTimeFileTimeUtc);$to=$from.AddMilliseconds([long]$run.elapsedMilliseconds)
         if($from -lt $locked){throw ('Handoff installer step '+$Step+' ran outside the ledger lock')}
-        $now=[DateTime]::UtcNow;if($to -gt $now){$to=$now}
         Update-HandoffInstallerTasks $Context $Step (Join-Path $OutDir $LogName) $from $to $AppDir
     }
 }
