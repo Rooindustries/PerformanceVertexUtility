@@ -1,7 +1,12 @@
 import yaml
 
 RUNNERS = {"ubuntu-24.04", "windows-2025"}
-ALLOWED = "use exactly ubuntu-24.04 or windows-2025"
+DEPOT_RUNNERS = {
+    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}",
+    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || 'depot-windows-2025-4' }}",
+}
+SAFE_DEPOT_TRIGGERS = {"push", "pull_request", "workflow_dispatch", "merge_group", "schedule"}
+ALLOWED = "use exactly ubuntu-24.04, windows-2025, or an allowlisted fork-guarded Depot runner expression"
 STRING = "tag:yaml.org,2002:str"
 
 
@@ -12,6 +17,28 @@ def entries(node):
     if len(names) < len(node.value) or len(set(names)) < len(names):
         return None
     return {key.value: (key, value) for key, value in node.value}
+
+
+def triggers(node):
+    if isinstance(node, yaml.ScalarNode) and node.tag == STRING:
+        return {node.value}
+    if isinstance(node, yaml.SequenceNode):
+        if all(isinstance(item, yaml.ScalarNode) and item.tag == STRING for item in node.value):
+            return {item.value for item in node.value}
+        return None
+    mapping = entries(node)
+    if mapping is None:
+        return None
+    for event, (_, value) in mapping.items():
+        if event == "schedule":
+            if not isinstance(value, yaml.SequenceNode) or not value.value or any(entries(item) is None for item in value.value):
+                return None
+            continue
+        if isinstance(value, yaml.ScalarNode) and value.style is None and value.value in {"", "null", "Null", "NULL", "~"}:
+            continue
+        if entries(value) is None:
+            return None
+    return set(mapping)
 
 
 def check(root):
@@ -29,6 +56,7 @@ def check(root):
         if workflow is None or "jobs" not in workflow:
             failures.append(f"{relative}:1: has no jobs mapping with unique plain names; {ALLOWED}")
             continue
+        workflow_triggers = triggers(workflow["on"][1]) if "on" in workflow else None
         jobs_key, jobs_node = workflow["jobs"]
         jobs = entries(jobs_node)
         if jobs is None:
@@ -44,8 +72,17 @@ def check(root):
                 failures.append(f"{where} has no runs-on; {ALLOWED}")
                 continue
             runs_on_key, runs_on = job["runs-on"]
-            if isinstance(runs_on, yaml.ScalarNode) and runs_on.tag == STRING and runs_on.value in RUNNERS:
-                continue
+            if isinstance(runs_on, yaml.ScalarNode) and runs_on.tag == STRING:
+                if runs_on.value in RUNNERS:
+                    continue
+                if runs_on.value in DEPOT_RUNNERS:
+                    if workflow_triggers and workflow_triggers.issubset(SAFE_DEPOT_TRIGGERS):
+                        continue
+                    failures.append(
+                        f"{relative}:{runs_on_key.start_mark.line + 1}: job {name} uses Depot runner with unsafe or unreadable triggers; "
+                        f"Depot runners require triggers in {sorted(SAFE_DEPOT_TRIGGERS)}"
+                    )
+                    continue
             value = " ".join(text[runs_on.start_mark.index:runs_on.end_mark.index].split())
             failures.append(f"{relative}:{runs_on_key.start_mark.line + 1}: job {name} runs on {value}; {ALLOWED}")
     return failures
