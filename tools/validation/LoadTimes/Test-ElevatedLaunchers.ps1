@@ -173,8 +173,9 @@ function Stop-RooIndustriesApp {
         if ($waitRows.Count) { $waitRows.ToArray() | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir ('app-child-wait-'+[Guid]::NewGuid().ToString('N')+'.json')) -Encoding UTF8 }
     }
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'CLEANUP NEEDED: another app process remains; retained without an ownership receipt.' }
+    $app = $script:App; if ($appForced -or ($app -and $app.ExitCode -ne 0)) { $script:App = $null; $script:AppReceipt = $null }
     if ($appForced) { throw 'The app was still running 20 s after its window was closed and was stopped by force' }
-    if ($script:App -and $script:App.ExitCode -ne 0) { throw ('The app ended with exit code 0x' + $script:App.ExitCode.ToString('X8') + ' instead of 0') }
+    if ($app -and $app.ExitCode -ne 0) { throw ('The app ended with exit code 0x' + $app.ExitCode.ToString('X8') + ' instead of 0') }
     Start-Sleep 1
 }
 function Data-Root {

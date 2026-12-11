@@ -70,7 +70,7 @@ function Start-RooIndustriesApp {
     WaitFor { Named 'Start here' } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
-    Stop-OwnedValidationApp $script:App $script:AppReceipt
+    try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
     Start-Sleep 1
 }
 function Stop-SecondaryApps {
@@ -269,7 +269,7 @@ finally {
     foreach ($receipt in @($script:HangFlag, $script:OwnershipFileReceipt)) { try { Remove-OwnedProbe $receipt } catch { $script:Failures++; Log ('CLEANUP NEEDED: file retained: ' + $_.Exception.Message); if ($receipt) { $receipt.Dispose() } } }
     foreach ($receipt in @($script:Renamed)) { try { Restore-Script $receipt.Identity.path } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
     if ($null -ne $wasSimple) { try { if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }; Set-Simple $wasSimple | Out-Null } catch { Log ('CLEANUP NEEDED: simple mode ' + $wasSimple) } }
-    Stop-RooIndustriesApp
+    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
     Log ('RESULT failures=' + $script:Failures + ' skipped=' + $script:Skipped)
     'x' | Set-Content (Join-Path $OutDir 'modes.done')
 }

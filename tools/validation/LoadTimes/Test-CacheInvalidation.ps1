@@ -182,7 +182,7 @@ function Start-RooIndustriesApp {
     WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here')) } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
-    Stop-OwnedValidationApp $script:App $script:AppReceipt
+    try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
 }
 function Select-ComboItem([string]$id, [string]$like) {
     for ($attempt = 1; $attempt -le 4; $attempt++) {

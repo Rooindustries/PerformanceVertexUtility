@@ -69,8 +69,7 @@ function Get-Descendants([int]$root) {
     return $found
 }
 function Stop-App {
-    Stop-OwnedValidationApp $script:App $script:AppReceipt
-    $script:App = $null; $script:AppReceipt = $null; $script:Win = $null
+    try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if (-not $script:App -or $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null; $script:Win = $null } }
     Start-Sleep -Milliseconds 800
 }
 function Start-App {
