@@ -221,8 +221,6 @@ try {
             continue
         }
         try {
-            $stopRecord = Get-PolicySessionStopRecord $sessionStatePath $sessionId
-            if ($null -ne $stopRecord) { break }
             foreach ($entry in @(Get-RooIndustriesPropertyArray $previewState 'preview')) {
                 $entryKey = Get-RooIndustriesProcessPolicyEntryKey $entry
                 $seenKeys.Add($entryKey) | Out-Null
