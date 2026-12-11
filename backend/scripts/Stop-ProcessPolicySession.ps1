@@ -48,7 +48,7 @@ function New-PolicyRestorePreview {
             gpuPriority = $null
         }
     } else {
-        Get-RooIndustriesProcessControlState $processId $null
+        $Candidate.currentControlState
     }
     $restoreChanges = if ($blocked) { @() } else { @(Get-RooIndustriesProcessPolicyRestoreChanges $Snapshot $currentState) }
     $restoreChanges = @($restoreChanges)
@@ -140,22 +140,22 @@ try {
     $startedAtUtc = Get-RooIndustriesUtcStamp
 
     $preview = New-Object System.Collections.Generic.List[object]
+    $candidates = New-Object System.Collections.Generic.List[object]
     foreach ($snapshot in @(Get-RooIndustriesPropertyArray $backup 'snapshots')) {
-        $candidate = Get-RooIndustriesProcessPolicyLiveIdentity ([pscustomobject]@{
-            processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
-            processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
-            executablePath = Get-RooIndustriesPropertyValue $snapshot 'executablePath' $null
-        })
+        $candidate = Get-RooIndustriesProcessPolicyLiveIdentity $snapshot
+        $candidates.Add($candidate) | Out-Null
         $preview.Add((New-PolicyRestorePreview $snapshot $candidate)) | Out-Null
     }
 
     $changed = New-Object System.Collections.Generic.List[object]
     $skipped = New-Object System.Collections.Generic.List[object]
     $restored = New-Object System.Collections.Generic.List[object]
+    $failed = New-Object System.Collections.Generic.List[int]
     $auditRows = New-Object System.Collections.Generic.List[object]
     $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
     if ($ConfirmApply) {
-        foreach ($entry in @($preview.ToArray())) {
+        for ($index = 0; $index -lt $preview.Count; $index++) {
+            $entry = $preview[$index]
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
                 $skip = [pscustomobject]@{
                     processId = Get-RooIndustriesPropertyValue $entry 'processId' 0
@@ -168,7 +168,7 @@ try {
                 continue
             }
             $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
-            $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
+            $live = $candidates[$index].process
             if ($null -eq $live) {
                 $skipped.Add([pscustomobject]@{
                     processId = $processId
@@ -192,7 +192,7 @@ try {
                 }
             }
             if ($appliedControls.Count -gt 0) {
-                $afterControls = Get-RooIndustriesProcessControlState $processId $null
+                $afterControls = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entry)
                 $restoreItem = [pscustomobject]@{
                     processId = $processId
                     processName = Get-RooIndustriesPropertyValue $entry 'processName' ''
@@ -211,6 +211,7 @@ try {
                 }
             }
             if ($failedControls.Count -gt 0) {
+                $failed.Add($processId) | Out-Null
                 $skipped.Add([pscustomobject]@{
                     processId = $processId
                     processName = Get-RooIndustriesPropertyValue $entry 'processName' ''
@@ -279,7 +280,7 @@ try {
         sessionPath = $resolvedSessionPath
         backupManifestPath = $resolvedBackupPath
         auditPath = $auditPath
-        restorable = (-not $ConfirmApply)
+        restorable = (-not $ConfirmApply -or $failed.Count -gt 0)
         preview = @($preview.ToArray())
         changedItems = @($changed.ToArray())
         skippedItems = @($skipped.ToArray())
@@ -295,8 +296,8 @@ try {
         $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
-        $session.restorable = $false
-        $session.activeApplications = @()
+        $session.restorable = ($failed.Count -gt 0)
+        $session.activeApplications = @(Get-RooIndustriesPropertyArray $session 'activeApplications' | Where-Object { $failed.Contains([int](Get-RooIndustriesPropertyValue $_ 'processId' 0)) })
         $session.restoredItems = @($restored.ToArray())
         $session.skippedItems = @($skipped.ToArray())
         $session.completedAtUtc = Get-RooIndustriesUtcStamp

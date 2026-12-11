@@ -85,9 +85,12 @@ public static class RooIndustriesProcessPolicyCommandLineReader {
         return BitConverter.ToUInt16(buffer, 0);
     }
 
-    public static string TryGetCommandLine(int processId) {
+    public static string TryGetCommandLine(int processId, long expectedStartTimeUtcTicks) {
         try {
             Process process = Process.GetProcessById(processId);
+            if (process.Handle == IntPtr.Zero || process.StartTime.ToUniversalTime().Ticks != expectedStartTimeUtcTicks) {
+                return null;
+            }
             PROCESS_BASIC_INFORMATION info = new PROCESS_BASIC_INFORMATION();
             int returnLength;
             int status = NtQueryInformationProcess(process.Handle, 0, ref info, Marshal.SizeOf(typeof(PROCESS_BASIC_INFORMATION)), out returnLength);
@@ -123,10 +126,11 @@ public static class RooIndustriesProcessPolicyCommandLineReader {
 }
 
 function Get-RooIndustriesProcessPolicyCommandLineFallback {
-    param([int]$ProcessId)
+    param([int]$ProcessId,[string]$StartTimeUtc)
     try {
+        if ([string]::IsNullOrWhiteSpace($StartTimeUtc)) { return $null }
         Ensure-RooIndustriesProcessPolicyCommandLineReader
-        return [RooIndustriesProcessPolicyCommandLineReader]::TryGetCommandLine($ProcessId)
+        return [RooIndustriesProcessPolicyCommandLineReader]::TryGetCommandLine($ProcessId, [datetime]::Parse($StartTimeUtc).ToUniversalTime().Ticks)
     } catch {
         return $null
     }
@@ -288,7 +292,7 @@ function Get-RooIndustriesProcessPolicySnapshot {
         if ($IncludeCommandLine) {
             if ($cim) { $commandLineValue = $cim.CommandLine }
             if ([string]::IsNullOrWhiteSpace([string]$commandLineValue)) {
-                $commandLineValue = Get-RooIndustriesProcessPolicyCommandLineFallback $processIdValue
+                $commandLineValue = Get-RooIndustriesProcessPolicyCommandLineFallback $processIdValue $startTimeUtc
             }
         }
         $category = Get-RooIndustriesProcessPolicyCategory $name
@@ -854,7 +858,15 @@ function Get-RooIndustriesProcessPolicyLiveIdentity {
     $expectedName = [string](Get-RooIndustriesPropertyValue $Entry 'processName' '')
     $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
     $currentPath = $null
-    try { $currentPath = $live.Path } catch { $currentPath = $null }
+    try { $null = $live.Handle; $currentPath = $live.Path } catch {
+        return [pscustomobject]@{
+            exists = $true
+            matches = $false
+            process = $null
+            currentPath = $null
+            reason = 'Live process identity could not be verified.'
+        }
+    }
     $expectedPath = Get-RooIndustriesPropertyValue $Entry 'executablePath' $null
     $pathMatches = $true
     $pathReason = $null
@@ -867,12 +879,16 @@ function Get-RooIndustriesProcessPolicyLiveIdentity {
             if (-not $pathMatches) { $pathReason = 'Live process path does not match the policy entry.' }
         }
     }
-    $matches = ($nameMatches -and $pathMatches)
-    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the policy entry.' } else { $pathReason }
+    $controlState = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:((Test-RooIndustriesEntryHasGpuControl $Entry) -or -not [string]::IsNullOrWhiteSpace([string](Get-RooIndustriesPropertyValue $Entry 'originalGpuPriority' $null)))
+    $expectedStartTimeUtc = Get-RooIndustriesPropertyValue $Entry 'startTimeUtc' (Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $Entry 'currentState' $null) 'startTimeUtc' $null)
+    $startTimeMatches = Test-RooIndustriesProcessStartTime $expectedStartTimeUtc $controlState.startTimeUtc
+    $matches = ($nameMatches -and $pathMatches -and $startTimeMatches)
+    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the policy entry.' } elseif (-not $pathMatches) { $pathReason } else { 'Live process start time does not match the policy entry, so it is a different process.' }
     return [pscustomobject]@{
         exists = $true
         matches = $matches
         process = $live
+        currentControlState = $controlState
         currentPath = $currentPath
         reason = $reason
     }
@@ -974,13 +990,13 @@ function Get-RooIndustriesProcessPolicyRestoreChanges {
     $originalAffinity = Get-RooIndustriesPropertyValue $Snapshot 'originalAffinityMask' $null
     $originalIo = Get-RooIndustriesPropertyValue $Snapshot 'originalIoPriority' $null
     $originalGpu = Get-RooIndustriesPropertyValue $Snapshot 'originalGpuPriority' $null
-    if (-not [string]::IsNullOrWhiteSpace([string]$originalPriority) -and (Test-RooIndustriesPriorityAllowed ([string]$originalPriority)) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'priorityClass' $null) -ne [string]$originalPriority) {
+    if (-not [string]::IsNullOrWhiteSpace([string]$originalPriority) -and (Test-RooIndustriesPriorityAllowed ([string]$originalPriority) -Restoring) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'priorityClass' $null) -ne [string]$originalPriority) {
         $changes.Add((New-RooIndustriesControlChange 'priorityClass' (Get-RooIndustriesPropertyValue $CurrentState 'priorityClass' $null) $originalPriority 'restorePriority' 'Restore original process priority after policy session.')) | Out-Null
     }
     if ($null -ne $originalAffinity -and (Test-RooIndustriesAffinityMaskAllowed $originalAffinity) -and [int64](Get-RooIndustriesPropertyValue $CurrentState 'affinityMask' 0) -ne [int64]$originalAffinity) {
         $changes.Add((New-RooIndustriesControlChange 'affinityMask' (Get-RooIndustriesPropertyValue $CurrentState 'affinityMask' $null) ([int64]$originalAffinity) 'restoreAffinity' 'Restore original CPU affinity after policy session.')) | Out-Null
     }
-    if (-not [string]::IsNullOrWhiteSpace([string]$originalIo) -and (Test-RooIndustriesIoPriorityAllowed ([string]$originalIo)) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'ioPriority' $null) -ne [string]$originalIo) {
+    if (-not [string]::IsNullOrWhiteSpace([string]$originalIo) -and (Test-RooIndustriesIoPriorityAllowed ([string]$originalIo) -Restoring) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'ioPriority' $null) -ne [string]$originalIo) {
         $changes.Add((New-RooIndustriesControlChange 'ioPriority' (Get-RooIndustriesPropertyValue $CurrentState 'ioPriority' $null) $originalIo 'restoreIoPriority' 'Restore original I/O priority after policy session.')) | Out-Null
     }
     if (-not [string]::IsNullOrWhiteSpace([string]$originalGpu) -and (Test-RooIndustriesGpuPriorityAllowed ([string]$originalGpu)) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'gpuPriority' $null) -ne [string]$originalGpu) {

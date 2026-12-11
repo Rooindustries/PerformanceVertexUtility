@@ -110,7 +110,7 @@ function Get-RooIndustriesGameTuneLiveProcessIdentity {
         }
     }
 
-    $controlState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $PreviewEntry)
+    $controlState = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $PreviewEntry)
     $savedStart = Get-RooIndustriesPropertyValue $PreviewEntry 'processStartTimeUtc' $null
     $startMatches = Test-RooIndustriesProcessStartTime $savedStart $controlState.startTimeUtc
     $savedTime = [datetime]::MinValue
