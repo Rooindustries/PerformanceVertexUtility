@@ -18,7 +18,7 @@ try {
         $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($scriptFile,[ref]$tokens,[ref]$errors)
         $names=@('Get-GovernorProblem','Test-GovernorAction','Test-GovernorPayload','Test-GovernorDotNet','Get-GovernorArguments','Resolve-PathText','Test-StartsWith','Get-Sid','Test-GovernorRootMarker','Get-RawRegistryValue','Get-UserLocalFolder')
         foreach($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){if($node.Name -in $names){Invoke-Expression $node.Extent.Text}}
-        $full=$true;$me=[FolderFixture]::Sid;$nativeSystem=[Environment]::SystemDirectory;$appRootPath=$Scratch;$systemDirectories=@([Environment]::SystemDirectory)
+        $full=$true;$me=[FolderFixture]::Sid;$nativeSystem=[Environment]::SystemDirectory;$appRootPath=Join-Path $Scratch 'install';$script:RooIndustriesInstallRoot=$appRootPath;$script:SetupCommonLoaded=$true;$systemDirectories=@([Environment]::SystemDirectory)
         $root=Join-Path ([FolderFixture]::Folders) ('other-root\'+$Scenario+'\process-rules')
         if($Scenario -in @('other-default','other-loaded','other-percent')){
             $profilePath=Join-Path ([FolderFixture]::Folders) $(if($Scenario -eq 'other-percent'){'other%profile'}else{'other-profile'});$data=Join-Path $profilePath 'AppData\Local';[IO.Directory]::CreateDirectory($data)|Out-Null
@@ -31,7 +31,7 @@ try {
         $other=[FolderFixture]::OtherSid;$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
         if($Scenario -notin @('other-unmarked','other-default','other-loaded','other-percent')){$key.SetValue((Get-RooIndustriesDataRootMarkerName $root),$(if($Scenario -eq 'other-mismatch'){$me}else{$other}))}
         $parts=@('Roo Industries process rules',$other,$root)
-        $task=@{taskPath='\';taskName='RooIndustriesOptimizationSuite.ProcessRules.01234567890123456789';runLevel='Highest';userId=$(if($Scenario -eq 'other-principal'){$me}else{$other});actionCount=1;execute=($Scratch+'\backend\bin\optimizer\Optimizer.Host.exe');arguments=('policy-run "'+$root+'\worker-request.json"')}
+        $task=@{taskPath='\';taskName='RooIndustriesOptimizationSuite.ProcessRules.01234567890123456789';runLevel='Highest';userId=$(if($Scenario -eq 'other-principal'){$me}else{$other});actionCount=1;execute=($appRootPath+'\backend\bin\optimizer\Optimizer.Host.exe');arguments=('policy-run "'+$root+'\worker-request.json"')}
         $taskLocal=if($Scenario -in @('other-default','other-loaded','other-percent')){(Get-UserLocalFolder $other)+'\'}else{''}
         $problem=Get-GovernorProblem $task $parts $root $taskLocal
         if($problem){throw $problem}
@@ -59,7 +59,7 @@ if($Scenario -in @('single-percent','single-percent-expand','unknown-absolute'))
     $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($scriptFile,[ref]$tokens,[ref]$errors)
     $names=@('Get-UserLocalFolder','Get-RawRegistryValue','Resolve-PathText','Test-StartsWith')
     foreach($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){if($node.Name -in $names){Invoke-Expression $node.Extent.Text}}
-    $nativeSystem=[Environment]::SystemDirectory;$full=$false;$AppRoot=$Scratch
+    $nativeSystem=[Environment]::SystemDirectory;$full=$false;$AppRoot=Join-Path $Scratch 'install'
     $reg=Join-Path $nativeSystem 'reg.exe'
     Set-Item -LiteralPath ('Function:\'+$reg) -Value {
         param([string]$Verb,[string]$Key,[string]$Flag,[string]$Name)

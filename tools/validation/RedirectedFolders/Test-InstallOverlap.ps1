@@ -4,12 +4,12 @@ $ErrorActionPreference='Stop'
 [FolderFixture]::Begin($Scratch,'install-root','core');$folders=[FolderFixture]::Folders;[FolderFixture]::End()
 $scripts=Join-Path $folders 'custom-install\backend\scripts';[IO.Directory]::CreateDirectory($scripts)|Out-Null
 Copy-Item -LiteralPath (Join-Path $Repo 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $scripts -Force
-$dotnet=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.dotnet\dotnet.exe'
+$dotnet=$env:ROO_INDUSTRIES_DOTNET_EXE;if(-not $dotnet){$candidate=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.dotnet\dotnet.exe';$dotnet=if(Test-Path -LiteralPath $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}}
 $rows=@()
 foreach($case in @('install-root','short-system')){
 foreach($suffix in @('backend\bin\optimizer','backend\bin\optimizer\session','app')){
 $layout=Join-Path $folders ('custom-install\'+$suffix);[IO.Directory]::CreateDirectory($layout)|Out-Null
-Copy-Item -Path (Join-Path $Repo 'tools\validation\RedirectedFolders\bin\Debug\net8.0-windows\*') -Destination $layout -Force
+Copy-Item -Path (Join-Path $Scratch 'harness\*') -Destination $layout -Force
 $out=& $dotnet (Join-Path $layout 'RedirectedFolders.dll') $Scratch $case
 $row=$out|ConvertFrom-Json;$row|Add-Member -NotePropertyName layout -NotePropertyValue $suffix;$rows+=$row
 }
