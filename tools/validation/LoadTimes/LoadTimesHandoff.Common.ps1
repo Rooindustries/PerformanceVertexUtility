@@ -156,9 +156,10 @@ function Invoke-HandoffInstallerStep($Context,[string]$Step,[string]$OutDir,[str
         $locked=[DateTime]::UtcNow
         & $Installer
         $runPath=Join-Path $OutDir $RunName
-        if(-not(Test-Path -LiteralPath $runPath)){throw ('Handoff installer step '+$Step+' left no run receipt')}
+        if(-not(Test-Path -LiteralPath $runPath)){return}
         $run=Get-Content -LiteralPath $runPath -Raw|ConvertFrom-Json
-        if(-not$run.completed -or $run.exit -ne 0 -or [string]$run.process.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$' -or [string]$run.elapsedMilliseconds -notmatch '^[0-9]+$'){throw ('Handoff installer step '+$Step+' did not complete')}
+        if(-not$run.completed -or $run.exit -ne 0){return}
+        if([string]$run.process.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$' -or [string]$run.elapsedMilliseconds -notmatch '^[0-9]+$'){throw ('Handoff installer step '+$Step+' left an unreadable run receipt')}
         $from=[DateTime]::FromFileTimeUtc([long]$run.process.creationTimeFileTimeUtc);$to=$from.AddMilliseconds([long]$run.elapsedMilliseconds)
         if($from -lt $locked -or $to -gt [DateTime]::UtcNow){throw ('Handoff installer step '+$Step+' ran outside the ledger lock')}
         Update-HandoffInstallerTasks $Context $Step (Join-Path $OutDir $LogName) $from $to $AppDir

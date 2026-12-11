@@ -101,6 +101,7 @@ $scenarioScript = @{ invalidation = 'Test-CacheInvalidation.ps1'; modes = 'Test-
 $scenarioExtra = @{ 'migration-before' = ' -Phase before'; 'migration-after' = ' -Phase after'; 'migration-undo-blocker' = ' -Phase undo-blocker'; 'migration-timer-on' = ' -Phase timer-on'; 'migration-clm-remove' = ' -Phase clm-remove'; 'launchers-session' = ' -Part session'; override = ' -Check override'; incomplete = ' -Check incomplete'; 'incomplete-before' = ' -Check incomplete -Before' }[$Scenario]
 $arguments = if ($scenarioScript) { '--headless "' + $ps + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot $scenarioScript) + '" -OutDir "' + $out + '" -Exe "' + $exe + '"' + $scenarioExtra }
 else { '--headless "' + $ps + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'Measure-AppLoadTimes.ps1') + '" -Label "' + $Label + '" -OutDir "' + $out + '" -ColdRuns ' + $ColdRuns + ' -Tours ' + $Tours + ' -ColdTweaksRuns ' + $ColdTweaksRuns + ' -MemoryPasses ' + $MemoryPasses + $(if ($GcDump) { ' -GcDump "' + $GcDump + '"' } else { '' }) + ' -Exe "' + $exe + '"' + $(if ($SkipAdvanced) { ' -SkipAdvanced' } else { '' }) }
+if($script:HandoffContext -and $Scenario -ceq 'migration-after'){$arguments+=' -InstalledEpochLease "'+$InstalledEpochLease+'"'}
 if($script:HandoffContext -and $Scenario -in 'migration-before','migration-timer-on'){
     $requestPath=Join-Path $out 'producer-request.json'
     $arguments='--headless "'+$ps+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $PSScriptRoot 'Invoke-LoadTimesProducer.ps1')+'" -RequestPath "'+$requestPath+'" -Minutes '+$Minutes
@@ -110,36 +111,33 @@ if($script:HandoffContext -and $Scenario -in 'migration-before','migration-timer
     $phase=if($Scenario -ceq 'migration-before'){'before'}else{'timer-on'}
     $null=New-HandoffProducerRequest $script:HandoffContext $Scenario $out (Join-Path $PSScriptRoot $scenarioScript) @{OutDir=$out;Exe=$exe;Phase=$phase} $taskReceipt
 }
-$runScenario = {
-    Start-ScheduledTask -TaskName $task
-    $done = Join-Path $out $(if ($scenarioScript) { "$Scenario.done" } else { 'measure.done' })
-    $deadline = (Get-Date).AddMinutes($Minutes)
-    $started = Get-Date
-    while ((Get-Date) -lt $deadline -and -not (Test-Path $done)) {
-        Start-Sleep 5
-        Assert-OwnedTaskUnchanged $taskReceipt
-        if (((Get-Date) - $started).TotalSeconds -gt 60 -and (Get-ScheduledTask -TaskName $task).State -ne 'Running' -and -not (Test-Path $done)) { "RESULT the scenario task ended without finishing"; break }
-    }
-    if (-not (Test-Path $done) -and (Get-Date) -ge $deadline) {
-        "RESULT deadline passed; giving the scenario 5 more minutes to finish its cleanup"
-        $grace = (Get-Date).AddMinutes(5)
-        while ((Get-Date) -lt $grace -and -not (Test-Path $done)) { Start-Sleep 5 }
-    }
-    $exitDeadline = (Get-Date).AddSeconds(30)
-    do {
-        Assert-OwnedTaskUnchanged $taskReceipt
-        $taskState = (Get-ScheduledTask -TaskName $taskReceipt.name -TaskPath $taskReceipt.path).State
-        $info = Get-ScheduledTaskInfo -TaskName $taskReceipt.name -TaskPath $taskReceipt.path
-        $active = $taskState -in 'Running','Queued' -or $info.LastTaskResult -eq 267009
-        if (-not $active -or (Get-Date) -ge $exitDeadline) { break }
-        Start-Sleep -Milliseconds 100
-    } while ($true)
-    $script:ChildCompleted = (Test-Path -LiteralPath $done) -and -not $active -and $info.LastTaskResult -eq 0
-    "RESULT done=$(Test-Path $done) state=$taskState lastResult=$($info.LastTaskResult)"
+Start-ScheduledTask -TaskName $task
+$done = Join-Path $out $(if ($scenarioScript) { "$Scenario.done" } else { 'measure.done' })
+$deadline = (Get-Date).AddMinutes($Minutes)
+$started = Get-Date
+while ((Get-Date) -lt $deadline -and -not (Test-Path $done)) {
+    Start-Sleep 5
+    Assert-OwnedTaskUnchanged $taskReceipt
+    if (((Get-Date) - $started).TotalSeconds -gt 60 -and (Get-ScheduledTask -TaskName $task).State -ne 'Running' -and -not (Test-Path $done)) { "RESULT the scenario task ended without finishing"; break }
 }
-if ($script:HandoffContext -and $Scenario -ceq 'migration-after') { Invoke-HandoffInstallerStep $script:HandoffContext $Scenario $out $appDir $runScenario 'setup-clm-resume.log' 'setup-clm-resume.run.json' } else { . $runScenario }
+if (-not (Test-Path $done) -and (Get-Date) -ge $deadline) {
+    "RESULT deadline passed; giving the scenario 5 more minutes to finish its cleanup"
+    $grace = (Get-Date).AddMinutes(5)
+    while ((Get-Date) -lt $grace -and -not (Test-Path $done)) { Start-Sleep 5 }
+}
+$exitDeadline = (Get-Date).AddSeconds(30)
+do {
+    Assert-OwnedTaskUnchanged $taskReceipt
+    $taskState = (Get-ScheduledTask -TaskName $taskReceipt.name -TaskPath $taskReceipt.path).State
+    $info = Get-ScheduledTaskInfo -TaskName $taskReceipt.name -TaskPath $taskReceipt.path
+    $active = $taskState -in 'Running','Queued' -or $info.LastTaskResult -eq 267009
+    if (-not $active -or (Get-Date) -ge $exitDeadline) { break }
+    Start-Sleep -Milliseconds 100
+} while ($true)
+$script:ChildCompleted = (Test-Path -LiteralPath $done) -and -not $active -and $info.LastTaskResult -eq 0
 $persistentPath = Join-Path $out 'persistent-resources.json'
 if ($script:ChildCompleted -and (Test-Path -LiteralPath $persistentPath)) { $script:PersistentResources = Get-Content -LiteralPath $persistentPath -Raw | ConvertFrom-Json }
+"RESULT done=$(Test-Path $done) state=$taskState lastResult=$($info.LastTaskResult)"
 if($script:ChildCompleted -and $script:HandoffContext -and $Scenario -in 'migration-before','migration-timer-on'){Add-HandoffProducer $script:HandoffContext $Scenario $out}
 if (-not $script:ChildCompleted) { throw 'The scenario did not finish with exit 0; child-owned resources are retained for recovery.' }
 }

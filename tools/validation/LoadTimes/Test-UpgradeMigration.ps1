@@ -1,7 +1,8 @@
 ﻿param(
     [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on', 'clm-remove', 'timer-repair')][string]$Phase,
     [Parameter(Mandatory)][string]$OutDir,
-    [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
+    [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
+    [string]$InstalledEpochLease
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -49,6 +50,8 @@ $hostExe = Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe'
 $system = [Environment]::GetFolderPath('System')
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot 'LoadTimesHandoff.Common.ps1')
+$handoff = if ($InstalledEpochLease) { New-HandoffContext (Split-Path $OutDir -Parent) $InstalledEpochLease }
 . (Join-Path $PSScriptRoot '..\ConstrainedRun.Common.ps1')
 $script:MigrationProbe = $null
 $script:MigrationProbeIdentity = $null
@@ -791,7 +794,7 @@ try {
         $receiptBytes = [IO.File]::ReadAllBytes($receiptPath)
         try {
             [IO.File]::WriteAllText($receiptPath, [IO.File]::ReadAllText($receiptPath).Replace([string]$startupReceipt.verify[0].hash, '0' * 64))
-            $clmRun, $clmText, $clmMode = Invoke-ConstrainedSetup 'Resume'
+            $clmRun, $clmText, $clmMode = Invoke-HandoffInstallerStep $handoff 'migration-after' $OutDir $install { Invoke-ConstrainedSetup 'Resume' } 'setup-clm-resume.log' 'setup-clm-resume.run.json'
             $clmPinned = @((Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json).verify | ForEach-Object { $_.location + '|' + $_.hash }) -join ','
         } finally {
             [IO.File]::WriteAllBytes($receiptPath, $receiptBytes)
