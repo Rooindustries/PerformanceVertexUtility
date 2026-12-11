@@ -346,19 +346,32 @@ function Test-ScenarioClaimsApplyOnceUndoOwnRace {
     $name='ClaimsUndoGameRace.exe'
     $probe=Start-Probe (Copy-Probe $name)
     $repo=New-ClaimsRepo
+    $hookScripts=New-ClaimsScriptFixture $repo $true
     $state=Join-Path $repo 'backend\state'
+    $sessions=Join-Path $state 'game-tune-sessions'
+    [IO.Directory]::CreateDirectory($sessions)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $sessions 'test-pause-ms.txt'),'12000')
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
     $call=Invoke-HostLater 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='10000'}
     $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
     Assert ($null -ne $paused -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Undo saved its intent and paused before writing'
-    $session=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Start-GameTuneSession.ps1') -ProfilePath (New-ClaimsProfile $name 'game') -StateRoot $state -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply)
-    Assert ($session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority while Undo was paused'
+    $gate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorGate-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    $held=$gate.WaitOne(30000)
+    try {$session=Read-ClaimsOutput (& (Join-Path $hookScripts 'Start-GameTuneSession.ps1') -ProfilePath (New-ClaimsProfile $name 'game') -StateRoot $state -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply)}
+    finally {if($held){$gate.ReleaseMutex()};$gate.Dispose()}
+    $raised=Read-Field $probe 'cpuPriority'
+    $snapshot=@((Get-Content -LiteralPath $session.backupManifestPath -Raw|ConvertFrom-Json).snapshots)[0]
+    Note 'session' ([ordered]@{status=$session.sessionStatus;restorable=$session.restorable;cpuPriority=$raised;original=$snapshot.originalPriorityClass;errors=@($session.errors|ForEach-Object {$_.message})})
+    Assert ($held -and $session.restorable -eq $true -and $raised -eq 'AboveNormal') 'Game priority read the CPU priority while Undo was paused and raised it while Undo waited to write'
     $undo=Read-HostLater $call
-    Note 'undo' ([ordered]@{status=$undo.status;error=$undo.error.message;journal=$undo.data.status;changes=@($undo.data.changes|ForEach-Object {[ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}})})
-    Assert ($undo.status -eq 'completed' -and $undo.data.status -eq 'restored' -and (Get-ClaimsChange $undo.data 'cpuPriority')[0].status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo still puts the original back when Game priority set the value just before Undo wrote'
+    $restored=Read-Field $probe 'cpuPriority'
+    Note 'undo' ([ordered]@{status=$undo.status;error=$undo.error.message;journal=$undo.data.status;cpuPriority=$restored;changes=@($undo.data.changes|ForEach-Object {[ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}})})
+    Assert ($undo.status -eq 'completed' -and $undo.data.status -eq 'restored' -and (Get-ClaimsChange $undo.data 'cpuPriority')[0].status -eq 'restored' -and $restored -eq 'Normal') 'Undo still puts the original back when Game priority set the value just before Undo wrote'
     $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-GameTuneSession.ps1') -SessionPath $session.sessionPath -BackupPath $session.backupManifestPath -StateRoot $state -ConfirmApply)
-    Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Game priority Stop then closes and leaves the original in place'
+    $final=Read-Field $probe 'cpuPriority'
+    Note 'stop' ([ordered]@{status=$stopped.status;restorable=$stopped.restorable;cpuPriority=$final;errors=@($stopped.errors|ForEach-Object {$_.message})})
+    Assert ($stopped.restorable -eq $false -and $final -eq 'Normal') 'Game priority Stop then closes and leaves the original in place'
 }
 
 function Show-ClaimsJournal([string]$Name,$Journal){
