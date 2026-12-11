@@ -31,8 +31,15 @@ def triggers(node):
         return None
     for event, (_, value) in mapping.items():
         if event == "schedule":
-            if not isinstance(value, yaml.SequenceNode) or not value.value or any(entries(item) is None for item in value.value):
+            if not isinstance(value, yaml.SequenceNode) or not value.value:
                 return None
+            for item in value.value:
+                item_entries = entries(item)
+                if item_entries is None or "cron" not in item_entries:
+                    return None
+                _, cron_node = item_entries["cron"]
+                if not isinstance(cron_node, yaml.ScalarNode) or cron_node.tag != STRING or not cron_node.value.strip():
+                    return None
             continue
         if isinstance(value, yaml.ScalarNode) and value.style is None and value.value in {"", "null", "Null", "NULL", "~"}:
             continue
