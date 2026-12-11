@@ -59,6 +59,7 @@ try {
     $plainPid = Join-Path $work 'plain-app.pid'
     $plainScript = @'
 $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
+$env:__COMPAT_LAYER='RunAsInvoker'
 $medium=Start-Process -FilePath 'PLAIN_CMD' -ArgumentList '/c','"PLAIN_APP"' -WindowStyle Hidden -PassThru
 while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($medium.Id) AND Name='RooIndustries.OptimizationSuite.App.exe'")){Start-Sleep -Milliseconds 100}
 [IO.File]::WriteAllText('PLAIN_PID',[string]$plain.ProcessId)
@@ -68,10 +69,13 @@ while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($med
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $plainCmd
     $null = icacls.exe $plainCmd /setintegritylevel medium
     if ($LASTEXITCODE -ne 0) { throw 'The medium integrity command shell could not be labeled' }
+    $limitedStarts = Count-Log '*Version * without administrator rights'
     $null = Start-RooIndustriesLimited $work (Format-RooIndustriesScript $plainScript @{ PLAIN_APP = $Exe; PLAIN_CMD = $plainCmd; PLAIN_PID = $plainPid }) $launches
     $plain = Get-Process -Id ([int](WaitFor { [IO.File]::ReadAllText($plainPid) } 60 'the copy without administrator rights to start'))
     $null = $plain.Handle
+    $receipts.Add((New-OwnedProcess $plain))
     WaitFor { Find-Window $plain } 120 'the window of the copy without administrator rights' | Out-Null
+    if ((Count-Log '*Version * without administrator rights') -le $limitedStarts) { throw 'The copy meant to run without administrator rights started with them' }
 
     $hooks = Count-Log '*test hooks enabled*'
     $starts = Count-Log '*Started at sign-in for saved launch settings*'
