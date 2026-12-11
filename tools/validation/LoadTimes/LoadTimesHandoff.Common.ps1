@@ -95,17 +95,18 @@ function Get-HandoffTaskPrincipal([string]$Xml) {
 function Assert-HandoffSameIdentity($Recorded,$Live) {
     if($Live.name -cne $Recorded.name -or $Live.path -cne $Recorded.path -or $Live.sddl -cne $Recorded.sddl -or (Get-HandoffTaskPrincipal $Live.xml) -cne (Get-HandoffTaskPrincipal $Recorded.xml)){throw ('Handoff task '+$Recorded.path+$Recorded.name+' re-recorded identity differs from its producer')}
 }
+function Get-HandoffResumeLines([byte[]]$LogBytes) {
+    foreach($line in ([Text.UTF8Encoding]::new($false).GetString($LogBytes) -split '\r?\n')){
+        $m=[regex]::Match($line,'^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})?\s*\uFEFF?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z) Resume (.+?)\s*$')
+        if($m.Success){[pscustomobject]@{at=[DateTime]::Parse($m.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]'AssumeUniversal,AdjustToUniversal');text=$m.Groups[2].Value}}
+    }
+}
 function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[DateTime]$From,[DateTime]$To,[string]$AppDir) {
     if(-not(Test-Path -LiteralPath $Context.ledgerPath)){return}
     $ledger=Read-HandoffLedgerUnlocked $Context -ProvenanceOnly
     $logBytes=[IO.File]::ReadAllBytes($LogPath)
     $logHash=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($logBytes)).Replace('-','')
-    $resume=@(foreach($line in ([Text.UTF8Encoding]::new($false).GetString($logBytes) -split '\r?\n')){
-        $m=[regex]::Match($line,'^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})?\s*(?:\u00EF\u00BB\u00BF|\uFEFF)?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z) Resume (.+?)\s*$')
-        if(-not$m.Success){continue}
-        $at=[DateTime]::Parse($m.Groups[1].Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]'AssumeUniversal,AdjustToUniversal')
-        if($at -ge $From -and $at -le $To){[pscustomobject]@{at=$at;text=$m.Groups[2].Value}}
-    })
+    $resume=@(Get-HandoffResumeLines $logBytes|Where-Object {$_.at -ge $From -and $_.at -le $To})
     $system=[Environment]::GetFolderPath('System');$windows=[Environment]::GetFolderPath('Windows')
     $floor=[DateTime]::new($From.Ticks-($From.Ticks%[TimeSpan]::TicksPerSecond),[DateTimeKind]::Utc)
     $recordPath=Join-Path (Split-Path $LogPath -Parent) 'handoff-rerecord.json';$records=[Collections.Generic.List[object]]::new()
