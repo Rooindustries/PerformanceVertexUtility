@@ -106,7 +106,7 @@ jobs:
             arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
           - shard: suites-4
             arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || 'depot-windows-2025-4' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -139,7 +139,7 @@ jobs:
           path: artifacts/validation/
   windows-single:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.shard != '' || inputs.test_name != '') }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || 'depot-windows-2025-4' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

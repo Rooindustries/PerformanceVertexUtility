@@ -3,7 +3,7 @@ import yaml
 RUNNERS = {"ubuntu-24.04", "windows-2025"}
 DEPOT_RUNNERS = {
     "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}",
-    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || 'depot-windows-2025-4' }}",
+    "${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}",
 }
 SAFE_DEPOT_TRIGGERS = {"push", "pull_request", "workflow_dispatch", "merge_group", "schedule"}
 ALLOWED = "use exactly ubuntu-24.04, windows-2025, or an allowlisted fork-guarded Depot runner expression"
@@ -21,10 +21,11 @@ def entries(node):
 
 def triggers(node):
     if isinstance(node, yaml.ScalarNode) and node.tag == STRING:
-        return {node.value}
+        return None if node.value == "schedule" else {node.value}
     if isinstance(node, yaml.SequenceNode):
         if all(isinstance(item, yaml.ScalarNode) and item.tag == STRING for item in node.value):
-            return {item.value for item in node.value}
+            names = {item.value for item in node.value}
+            return None if "schedule" in names else names
         return None
     mapping = entries(node)
     if mapping is None:
