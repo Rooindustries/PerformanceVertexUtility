@@ -388,6 +388,49 @@ function New-ClaimsSessionRecord([Diagnostics.Process]$Process,[hashtable]$Contr
     return [pscustomobject]@{journal=$journal;status=$applied.status}
 }
 
+function Test-ScenarioClaimsUndoLiveGameSession {
+    Initialize-ClaimsRedirect
+    $name='ClaimsUndoLiveGame.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    Set-Field $probe 'ioPriority' 1
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
+    $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 150 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game' 'Normal');stateRoot=$state}
+    $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 2} 30 100
+    Note 'raised' ([ordered]@{seconds=$raised;cpuPriority=(Read-Field $probe 'cpuPriority');ioPriority=(Read-Field $probe 'ioPriority')})
+    Assert ($null -ne $raised) ('Game priority raised the CPU and I/O priority'+$(if($null -eq $raised){': '+$session.job.Output+$session.job.Error}))
+    $holder=Start-ClaimsGateHolder 35000
+    $waited=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
+    $change=(Get-ClaimsChange $waited 'cpuPriority')[0]
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'gateTimeout' ([ordered]@{journal=$waited.status;change=$change.status;error=$change.error;released=@($change.released);cpuPriority=$cpu})
+    Assert ($waited.status -eq 'needsReconciliation' -and $change.error -and @($change.released).Count -eq 0 -and $cpu -eq 'AboveNormal') 'Undo that timed out on the governor gate wrote nothing, released nothing and can be retried'
+    Wait-ClaimsChild $holder.child|Out-Null
+    $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
+    $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'retry' ([ordered]@{journal=$undo.status;change=$change.status;error=$change.error;released=@($change.released);cpuPriority=$cpu})
+    Assert ($undo.status -eq 'restored' -and $change.status -eq 'restored' -and $cpu -eq 'Normal') 'The retried Undo put the original CPU priority back'
+    $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
+    $polls={try {[int]([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).pollCount} catch {-1}}
+    $before=& $polls
+    $later=Wait-Until {(& $polls) -ge $before+2} 30 100
+    $cpu=Read-Field $probe 'cpuPriority'
+    $io=Read-Field $probe 'ioPriority'
+    Note 'afterUndo' ([ordered]@{pollsAtUndo=$before;polls=(& $polls);cpuPriority=$cpu;ioPriority=$io})
+    Assert ($null -ne $later -and $cpu -eq 'Normal' -and $io -eq 2) 'Polls after Undo leave the original CPU priority in place and keep the I/O boost'
+    Assert (@($change.released|Where-Object {$_.feature -eq 'Game priority'}).Count -ge 1) 'Undo released the Game priority claim on CPU priority'
+    $live=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
+    $stopped=Invoke-ClaimsFeature 'Stop-GameTuneSession.ps1' @{SessionPath=$live.sessionPath;BackupPath=$live.backupManifestPath;StateRoot=$state;ConfirmApply=$true}
+    $result=Wait-ClaimsChild $session
+    $cpu=Read-Field $probe 'cpuPriority'
+    $io=Read-Field $probe 'ioPriority'
+    Note 'stop' ([ordered]@{restorable=$stopped.restorable;session=$result.sessionStatus;cpuPriority=$cpu;ioPriority=$io;errors=@($stopped.errors|ForEach-Object {$_.message})})
+    Assert ($stopped.restorable -eq $false -and $cpu -eq 'Normal' -and $io -eq 1) 'Game priority Stop closes, keeps the original CPU priority and puts the I/O priority back'
+}
+
 function Test-ScenarioClaimsUndoSetBackSession {
     Initialize-ClaimsRedirect
     $repo=New-ClaimsRepo
