@@ -50,7 +50,7 @@ function New-PolicyRestorePreview {
     } else {
         $Candidate.currentControlState
     }
-    $restoreChanges = if ($blocked) { @() } else { @(Select-RooIndustriesProcessPolicyOwnedRestoreChanges $Snapshot @(Get-RooIndustriesProcessPolicyRestoreChanges $Snapshot $currentState)) }
+    $restoreChanges = if ($blocked) { @() } else { @(Get-RooIndustriesProcessPolicyRestoreChanges $Snapshot $currentState) }
     $keptControls = @($restoreChanges | Where-Object { $_.blocked } | ForEach-Object { [string]$_.control })
     $restoreChanges = @($restoreChanges | Where-Object { -not $_.blocked })
     $restoreChangeCount = @($restoreChanges).Count
