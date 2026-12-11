@@ -73,6 +73,7 @@
     {
       "text": "C:\\RooBuild",
       "files": [
+        "backend/scripts/Test-RecoveryHarnesses.ps1",
         "tools/validation/Background/README.md",
         "tools/validation/BackgroundPolling/Invoke-BackgroundPolling.ps1",
         "tools/validation/BackgroundPolling/README.md",
