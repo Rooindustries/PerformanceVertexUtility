@@ -14,7 +14,7 @@ REFUSED = 'PASS The cleanup test volume refuses POSIX delete'
 REFUSING_JOB = 'cleanup-refs'
 LAYOUT = (f'baseline.yml: every windows row but -TestName {GOVERNOR} must run only -ExcludeTestName {OWN}'
           ' -ShardCount N -ShardIndex I, I = 0..N-1 once each, with -BuildFrontend on index 0 only, and job'
-          f' {REFUSING_JOB} must run only -TestName {REFUSING} on windows-2022 before suite-shards')
+          f' {REFUSING_JOB} must run only -TestName {REFUSING} on windows-2022 before verify-shards')
 
 
 def plan(names, count, table):
@@ -43,7 +43,7 @@ def suites(root):
     runs = [step.get('run', '') for step in jobs.get(REFUSING_JOB, {}).get('steps', [])]
     refusing = [run for run in runs if 'Test-Baseline.ps1' in run]
     if (jobs.get(REFUSING_JOB, {}).get('runs-on') != 'windows-2022' or refusing != [rf'.\tools\scripts\Test-Baseline.ps1 -TestName {REFUSING}']
-            or REFUSING_JOB not in jobs['suite-shards']['needs']):
+            or REFUSING_JOB not in jobs['verify-shards']['needs']):
         return None
     rows, shared = [], set()
     for entry in workflow['jobs']['windows']['strategy']['matrix']['include']:
