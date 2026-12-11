@@ -301,6 +301,7 @@ public sealed class FileLease : IDisposable
 
     public void DeleteTree()
     {
+        foreach (var stream in _streams.Values) stream.Dispose();
         try { using (PrivilegeScope.FilePolicy()) Remove(_ancestors[^1], System.IO.Path.GetFileName(Path), _handle, null); }
         catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException) { throw new IOException("Windows could not remove " + Path + ": " + error.Message, error); }
     }
