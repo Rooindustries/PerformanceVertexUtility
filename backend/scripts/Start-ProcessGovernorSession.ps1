@@ -556,7 +556,7 @@ try {
                         }
                     }
                     if ($appliedControls.Count -gt 0) {
-                        $appliedState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entryToApply)
+                        $appliedState = Get-RooIndustriesProcessControlState $processId $null $identity.process -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entryToApply)
                         $changedItem = New-GovernorChangedItem $entryToApply $originalState $appliedState @($appliedControls.ToArray()) $pollIndex $sustainedSeconds
                         $changed.Add($changedItem) | Out-Null
                         $pollChanged.Add($changedItem) | Out-Null

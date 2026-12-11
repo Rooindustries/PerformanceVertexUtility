@@ -986,6 +986,46 @@ function Test-RooIndustriesProcessStartTime {
     } catch { return $false }
 }
 
+function Get-RooIndustriesLiveProcessIdentity {
+    param([object]$Entry, [object]$StartTimeUtc, [switch]$ReadGpu)
+    $processId = [int](Get-RooIndustriesPropertyValue $Entry 'processId' 0)
+    $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    if ($null -eq $live) {
+        return [pscustomobject]@{ exists = $false; verified = $false; matches = $false; instanceEnded = $true; process = $null; currentControlState = $null; currentPath = $null }
+    }
+    $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName ([string](Get-RooIndustriesPropertyValue $Entry 'processName' ''))
+    $currentPath = $null
+    try { $null = $live.get_Handle(); $currentPath = $live.Path } catch {
+        $gone = $false
+        try { $gone = $live.HasExited } catch { $gone = $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue) }
+        return [pscustomobject]@{ exists = $true; verified = $false; matches = $false; instanceEnded = $gone; process = $null; currentControlState = $null; currentPath = $null }
+    }
+    $expectedPath = [string](Get-RooIndustriesPropertyValue $Entry 'executablePath' $null)
+    $pathKnown = -not [string]::IsNullOrWhiteSpace([string]$currentPath)
+    $pathMatches = [string]::IsNullOrWhiteSpace($expectedPath) -or ($pathKnown -and $expectedPath -eq [string]$currentPath)
+    $controlState = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:$ReadGpu
+    $startTimeMatches = Test-RooIndustriesProcessStartTime $StartTimeUtc $controlState.startTimeUtc
+    $savedTime = [datetime]::MinValue
+    $currentTime = [datetime]::MinValue
+    $startTimeKnown = [datetime]::TryParse([string]$StartTimeUtc, [ref]$savedTime) -and [datetime]::TryParse([string]$controlState.startTimeUtc, [ref]$currentTime)
+    $exitedNow = -not $controlState.exists
+    if (-not $exitedNow) { try { $exitedNow = $live.HasExited } catch { $exitedNow = $false } }
+    return [pscustomobject]@{
+        exists = $true
+        verified = $true
+        matches = ($nameMatches -and $pathMatches -and $startTimeMatches)
+        nameMatches = $nameMatches
+        pathMatches = $pathMatches
+        pathKnown = $pathKnown
+        startTimeMatches = $startTimeMatches
+        startTimeKnown = $startTimeKnown
+        instanceEnded = ($exitedNow -or -not $nameMatches -or (-not $pathMatches -and $pathKnown) -or (-not $startTimeMatches -and $startTimeKnown))
+        process = $live
+        currentControlState = $controlState
+        currentPath = $currentPath
+    }
+}
+
 function Test-RooIndustriesEntryHasGpuControl {
     param([object]$Entry)
     return [bool](@(Get-RooIndustriesPreviewControlChanges $Entry | Where-Object { $_.control -eq 'gpuPriority' }).Count)

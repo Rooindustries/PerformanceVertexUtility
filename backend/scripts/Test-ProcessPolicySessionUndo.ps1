@@ -19,8 +19,37 @@ function Check([bool]$Condition, [string]$Message, [object]$Detail = $null) {
 
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+
+public static class RooIndustriesPolicyUndoReuse {
+    public static Process Start(string exe, string args) {
+        return Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
+    }
+
+    public static Process Spawn(string exe, string args, int targetPid, int maxAttempts) {
+        int attempts = 0;
+        while (attempts < maxAttempts) {
+            List<Process> wave = new List<Process>();
+            try {
+                for (int i = 0; i < 48 && attempts < maxAttempts; i++) {
+                    attempts++;
+                    Process candidate = Start(exe, args);
+                    if (candidate.Id == targetPid) return candidate;
+                    wave.Add(candidate);
+                }
+            } finally {
+                foreach (Process candidate in wave) {
+                    try { candidate.Kill(); candidate.WaitForExit(5000); } catch { }
+                    candidate.Dispose();
+                }
+            }
+        }
+        return null;
+    }
+}
 
 public static class RooIndustriesPolicyUndoJob {
     [StructLayout(LayoutKind.Sequential)]
@@ -129,7 +158,7 @@ function Write-PolicyJson([string]$Path, [object]$Value) {
     [IO.File]::WriteAllText($Path, ($Value | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding $false))
 }
 
-function New-PolicyProfile([string]$Name, [string[]]$Probes, [hashtable]$Controls) {
+function New-PolicyProfile([string]$Name, [string[]]$Probes, [hashtable]$Controls, [string[]]$CommandLines = @()) {
     $path = Join-Path $liveRoot "$Name.json"
     Write-PolicyJson $path ([ordered]@{
         schemaVersion = 1; productName = 'Roo Industries Optimization Suite'; profileId = "policy-undo-$Name"; name = "Policy undo $Name"; profileKind = 'persistent-process-policy'; risk = 'low'
@@ -140,7 +169,7 @@ function New-PolicyProfile([string]$Name, [string[]]$Probes, [hashtable]$Control
             protectedProcesses = @()
             rules = @([ordered]@{
                 ruleId = "policy-undo-$Name"; enabled = $true; allowConfirmedApply = $true
-                match = [ordered]@{ processNames = @($Probes | ForEach-Object { "RooIndustriesPolicyUndo$_.exe" }) }
+                match = [ordered]@{ processNames = @($Probes | ForEach-Object { "RooIndustriesPolicyUndo$_.exe" }); commandLinePatterns = $CommandLines }
                 controls = $Controls
                 reason = "Policy undo $Name"; risk = 'low'
             })
@@ -159,6 +188,32 @@ function Start-Probe([string]$Name) {
     $proc = Start-Process -FilePath $exe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile', '-WindowStyle', 'Hidden', '-Command', "`$marker='policy-undo-$Name'; Start-Sleep -Seconds 300")) -WindowStyle Hidden -PassThru
     $probes.Add($proc) | Out-Null
     return $proc
+}
+
+function New-ControlProfile([string]$Name) {
+    $path = Join-Path $liveRoot "$Name-controls.json"
+    Write-PolicyJson $path ([ordered]@{
+        schemaVersion = 1; productName = 'Roo Industries Optimization Suite'; profileId = "policy-undo-$($Name.ToLowerInvariant())"; name = "Policy undo $Name"; profileKind = 'process-controls'; risk = 'medium'
+        protectedCatalogPath = (Join-Path $repoRoot 'backend\profiles\protected-processes.json')
+        foregroundGame = [ordered]@{ ruleId = "policy-undo-$($Name.ToLowerInvariant())"; processNames = @("RooIndustriesPolicyUndo$Name.exe"); priorityClass = 'AboveNormal'; reason = "Policy undo $Name"; reasonCodes = @('LIVE_VALIDATION') }
+        targetGames = @(); protectedCompanions = @(); protectedPreviewProcessNames = @(); safeCandidates = @(); rules = @()
+        rollbackPolicy = [ordered]@{ supported = $true; scope = 'process-controls'; stateRoot = (Join-Path $liveRoot "state-$Name"); restoreOriginalPriorityClass = $true }
+        safety = [ordered]@{ confirmedApplyChanges = @('PriorityClass'); continuousEnforcement = $true; runtimeService = $false }
+    })
+    return $path
+}
+
+function Start-PingProbe([string]$Name, [string]$Address) {
+    $exe = Join-Path $liveRoot "RooIndustriesPolicyUndo$Name.exe"
+    Copy-Item -LiteralPath "$env:SystemRoot\System32\PING.EXE" -Destination $exe -Force
+    $proc = [RooIndustriesPolicyUndoReuse]::Start($exe, "-t $Address")
+    $probes.Add($proc) | Out-Null
+    return $proc
+}
+
+function Get-ProbeControls([System.Diagnostics.Process]$Process) {
+    $state = Get-RooIndustriesProcessControlState $Process.Id $null $Process
+    return "$($state.priorityClass)|$($state.affinityMask)|$($state.ioPriority)|$($state.memoryPriority)"
 }
 
 function Get-ProbePriority([System.Diagnostics.Process]$Process) {
@@ -191,6 +246,7 @@ function global:Step-PolicyStopOrder {
 $liveRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-policy-undo-$([guid]::NewGuid().ToString('N'))"
 $probes = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
 $job = [IntPtr]::Zero
+$failJob = [IntPtr]::Zero
 try {
     New-Item -ItemType Directory -Path $liveRoot -Force | Out-Null
     $gpuProbe = Start-Probe 'Gpu'
@@ -204,8 +260,12 @@ try {
     $keptProbe = Start-Probe 'Kept'
     $unreadProbe = Start-Probe 'Unread'
     $orderProbe = Start-Probe 'Order'
-    $cimMatchProbe = Start-Probe 'CimMatch'
-    $cimStaleProbe = Start-Probe 'CimStale'
+    $laterProbe = Start-Probe 'Later'
+    $failProbe = Start-Probe 'Fail'
+    $cimProbe = Start-PingProbe 'Cim' '127.0.0.2'
+    $governorProbe = Start-PingProbe 'Governor' '127.0.0.1'
+    $profileProbe = Start-PingProbe 'Profile' '127.0.0.1'
+    $tuneProbe = Start-PingProbe 'Tune' '127.0.0.1'
     Start-Sleep -Milliseconds 1500
 
     $gpuBefore = Get-RooIndustriesProcessGpuPriority $gpuProbe -ForControl
@@ -252,15 +312,10 @@ try {
     $savedStart = [string]@($reuseBackup.snapshots)[0].startTimeUtc
     @($reuseBackup.snapshots)[0].startTimeUtc = [datetime]::Parse($savedStart).ToUniversalTime().AddMinutes(-5).ToString('o')
     Write-PolicyJson $reuseBackupPath $reuseBackup
-    $reuseProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
     $reuseStop = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-BackupPath', $reuseBackupPath, '-StateRoot', (Join-Path $liveRoot 'state-Reuse'), '-ConfirmApply')
     $reuseAfter = Get-ProbePriority $reuseProbe
-    Check ($reuseAfter -eq 'AboveNormal' -and @($reuseStop.restoredItems).Count -eq 0) 'A process at a reused PID with a different start time is left alone' @{ after = $reuseAfter; restored = @($reuseStop.restoredItems).Count }
+    Check ($reuseAfter -eq 'BelowNormal' -and @($reuseStop.restoredItems).Count -eq 0) 'A process at a reused PID with a different start time is left alone' @{ after = $reuseAfter; restored = @($reuseStop.restoredItems).Count }
 
-    $liveStart = Get-RooIndustriesProcessStartTimeUtc $reuseProbe
-    $ownCommandLine = Get-RooIndustriesProcessPolicyCommandLineFallback $reuseProbe.Id $liveStart
-    $staleCommandLine = Get-RooIndustriesProcessPolicyCommandLineFallback $reuseProbe.Id ([datetime]::Parse($liveStart).ToUniversalTime().AddMinutes(-5).ToString('o'))
-    Check ([string]$ownCommandLine -like '*policy-undo-Reuse*' -and $null -eq $staleCommandLine) 'The command line reader refuses a process whose start time does not match' @{ own = $ownCommandLine; stale = $staleCommandLine }
     $sealedStart = Start-PolicySession 'Sealed' @('Sealed') @{ priorityClass = 'BelowNormal' }
     $null = $sealedProbe.Handle
     [RooIndustriesPolicyUndoSeal]::Deny($sealedProbe.Handle, 0x200)
@@ -270,9 +325,38 @@ try {
     $sealedReason = [string]@($sealedStop.skippedItems)[0].reason
     Check ($sealedStop.restorable -eq $true -and $sealedRecord.restorable -eq $true -and $sealedActive -contains $sealedProbe.Id -and $sealedReason -eq 'Live process identity could not be verified.' -and (Get-ProbePriority $sealedProbe) -eq 'BelowNormal') 'A stop keeps undo for a running process whose identity it cannot verify' @{ restorable = $sealedStop.restorable; record = $sealedRecord.restorable; active = $sealedActive; reason = $sealedReason }
 
-    $tuneEntry = [pscustomobject]@{ processId = $sealedProbe.Id; processName = 'RooIndustriesPolicyUndoSealed.exe'; executablePath = Join-Path $liveRoot 'RooIndustriesPolicyUndoSealed.exe'; processStartTimeUtc = Get-RooIndustriesProcessStartTimeUtc $sealedProbe }
-    $tuneIdentity = Invoke-WithoutDebug { . (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1'); Get-RooIndustriesGameTuneLiveProcessIdentity $tuneEntry }
-    Check ($tuneIdentity.matches -eq $false -and $null -eq $tuneIdentity.process -and $tuneIdentity.instanceEnded -eq $false -and $tuneIdentity.reason -eq 'Live process identity could not be verified.') 'Game tune refuses a process it cannot hold open' @{ matches = $tuneIdentity.matches; ended = $tuneIdentity.instanceEnded; reason = $tuneIdentity.reason }
+    $tuneStart = Invoke-PolicyScript 'Start-GameTuneSession.ps1' @('-ProfilePath', (New-ControlProfile 'Tune'), '-TargetGameProcessName', 'RooIndustriesPolicyUndoTune.exe', '-PollIntervalSeconds', '1', '-MaxDurationSeconds', '1', '-StateRoot', (Join-Path $liveRoot 'state-Tune'), '-ConfirmApply')
+    $tuneApplied = Get-ProbePriority $tuneProbe
+    [RooIndustriesPolicyUndoSeal]::Deny($tuneProbe.Handle, 0x200)
+    $tuneStop = Invoke-WithoutDebug { Invoke-PolicyScriptHere 'Stop-GameTuneSession.ps1' @{ SessionPath = [string]$tuneStart.sessionPath; ConfirmApply = $true } }
+    Check ($tuneApplied -eq 'AboveNormal' -and (Get-ProbePriority $tuneProbe) -eq 'AboveNormal' -and $tuneStop.restorable -eq $true -and ($tuneStop | ConvertTo-Json -Depth 20) -like '*Live process identity could not be verified.*') 'A game tune stop keeps undo for a running process it cannot hold open' @{ applied = $tuneApplied; after = (Get-ProbePriority $tuneProbe); restorable = $tuneStop.restorable; skipped = @($tuneStop.skippedItems) }
+
+    $profileApply = Invoke-PolicyScript 'Apply-ProcessProfile.ps1' @('-ProfilePath', (New-ControlProfile 'Profile'), '-TargetGameProcessName', 'RooIndustriesPolicyUndoProfile.exe', '-StateRoot', (Join-Path $liveRoot 'state-Profile'), '-ConfirmApply')
+    $profileApplied = Get-ProbePriority $profileProbe
+    [RooIndustriesPolicyUndoSeal]::Deny($profileProbe.Handle, 0x200)
+    $profileRestore = Invoke-WithoutDebug { Invoke-PolicyScriptHere 'Restore-ProcessProfileBackup.ps1' @{ BackupPath = [string]$profileApply.backup.location; ConfirmApply = $true } }
+    Check ($profileApplied -eq 'AboveNormal' -and (Get-ProbePriority $profileProbe) -eq 'AboveNormal' -and $profileRestore.result.restorePendingCount -ge 1 -and ($profileRestore | ConvertTo-Json -Depth 20) -like '*Live process identity could not be verified.*') 'A profile restore keeps undo for a running process it cannot hold open' @{ applied = $profileApplied; after = (Get-ProbePriority $profileProbe); pending = $profileRestore.result.restorePendingCount; skipped = @($profileRestore.skippedItems) }
+
+    $governorProfile = Get-Content -LiteralPath (Join-Path $repoRoot 'backend\profiles\probalance-governor.profile.json') -Raw | ConvertFrom-Json
+    $governorProfile.profileId = 'policy-undo-governor'
+    $governorProfile.protectedCatalogPath = Join-Path $repoRoot 'backend\profiles\protected-processes.json'
+    $governorProfile.governor.candidateSelectors = @([pscustomobject]@{ ruleId = 'policy-undo-governor'; enabled = $true; match = @{ processNames = @('RooIndustriesPolicyUndoGovernor.exe') } })
+    $governorProfile.governor.thresholds.totalCpuPressureThresholdPercent = 0
+    $governorProfile.governor.thresholds.perProcessCpuThresholdPercent = 0
+    $governorProfile.governor.thresholds.timeOverThresholdSeconds = 0
+    $governorProfile.governor.thresholds.minimumRestraintSeconds = 120
+    $governorProfilePath = Join-Path $liveRoot 'governor.json'
+    Write-PolicyJson $governorProfilePath $governorProfile
+    $governorBefore = Get-ProbeControls $governorProbe
+    $governorStart = Invoke-PolicyScript 'Start-ProcessGovernorSession.ps1' @('-ProfilePath', $governorProfilePath, '-StateRoot', (Join-Path $liveRoot 'state-Governor'), '-ConfirmApply', '-MaxDurationSeconds', '3', '-PollIntervalSeconds', '1', '-SampleIntervalMilliseconds', '250')
+    $governorBackupPath = [string]$governorStart.backup.location
+    $governorBackup = Get-Content -LiteralPath $governorBackupPath -Raw | ConvertFrom-Json
+    @($governorBackup.snapshots)[0].processStartTimeUtc = $null
+    Write-PolicyJson $governorBackupPath $governorBackup
+    $governorApplied = Get-ProbeControls $governorProbe
+    $governorStop = Invoke-PolicyScript 'Stop-ProcessGovernorSession.ps1' @('-BackupPath', $governorBackupPath, '-StateRoot', (Join-Path $liveRoot 'state-Governor'), '-ConfirmApply')
+    $governorReason = @($governorStop.skippedItems | Where-Object { [string]$_.reason -eq 'Live process start time could not be verified.' })
+    Check ($governorApplied -ne $governorBefore -and (Get-ProbeControls $governorProbe) -eq $governorApplied -and $governorReason.Count -ge 1 -and $governorStop.restorable -eq $true) 'A governor stop keeps undo and names the reason when the saved start time is missing' @{ before = $governorBefore; applied = $governorApplied; after = (Get-ProbeControls $governorProbe); restorable = $governorStop.restorable; skipped = @($governorStop.skippedItems) }
 
     $noStartStart = Start-PolicySession 'NoStart' @('NoStart') @{ priorityClass = 'BelowNormal' }
     $noStartBackup = Get-Content -LiteralPath ([string]$noStartStart.backupManifestPath) -Raw | ConvertFrom-Json
@@ -282,16 +366,62 @@ try {
     $noStartReason = [string]@($noStartStop.skippedItems)[0].reason
     Check ($noStartReason -eq 'Live process start time could not be verified.' -and $noStartStop.restorable -eq $true) 'A start time that cannot be checked is reported as unverified, not as a different process' @{ reason = $noStartReason; restorable = $noStartStop.restorable }
 
-    $cimRows = @(
-        [pscustomobject]@{ ProcessId = $cimMatchProbe.Id; CreationDate = $cimMatchProbe.StartTime; CommandLine = 'cim-row-match'; ExecutablePath = 'C:\cim-row-match.exe' },
-        [pscustomobject]@{ ProcessId = $cimStaleProbe.Id; CreationDate = $cimStaleProbe.StartTime.AddMinutes(-5); CommandLine = 'cim-row-stale'; ExecutablePath = 'C:\cim-row-stale.exe' })
-    $cimSnapshot = & {
-        function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) $cimRows }
-        Get-RooIndustriesProcessPolicySnapshot -IncludeCommandLine
+    $snapshotScript = Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1'
+    $itemsLine = @(Select-String -LiteralPath $snapshotScript -Pattern '^\s*\$items = New-Object System\.Collections\.Generic\.List\[object\]')[0].LineNumber
+    $global:RooIndustriesPolicyCimReuse = @{ probe = $cimProbe; exe = (Join-Path $liveRoot 'RooIndustriesPolicyUndoCim.exe'); done = $false; reused = $null; pid = $cimProbe.Id }
+    $cimBreak = Set-PSBreakpoint -Script $snapshotScript -Line $itemsLine -Action {
+        $reuse = $global:RooIndustriesPolicyCimReuse
+        if ($reuse.done) { return }
+        $reuse.done = $true
+        $reuse.probe.Kill()
+        $reuse.probe.WaitForExit(5000) | Out-Null
+        $reuse.probe.Dispose()
+        $reuse.reused = [RooIndustriesPolicyUndoReuse]::Spawn($reuse.exe, '-t 127.0.0.3', $reuse.pid, 3000)
     }
-    $cimMatch = @($cimSnapshot | Where-Object { $_.pid -eq $cimMatchProbe.Id })[0]
-    $cimStale = @($cimSnapshot | Where-Object { $_.pid -eq $cimStaleProbe.Id })[0]
-    Check ([string]$cimMatch.commandLine -eq 'cim-row-match' -and [string]$cimStale.commandLine -like '*policy-undo-CimStale*') 'The policy snapshot uses a command line only from the process instance it describes' @{ match = $cimMatch.commandLine; stale = $cimStale.commandLine }
+    try {
+        $cimStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = (New-PolicyProfile 'Cim' @('Cim') @{ priorityClass = 'BelowNormal' } @('*127.0.0.2*')); PollIntervalSeconds = 1; MaxDurationSeconds = 1; StateRoot = (Join-Path $liveRoot 'state-Cim'); IncludeCommandLine = $true; ConfirmApply = $true }
+    } finally { Remove-PSBreakpoint -Breakpoint $cimBreak }
+    $cimReused = $global:RooIndustriesPolicyCimReuse.reused
+    if ($cimReused) { $probes.Add($cimReused) | Out-Null }
+    Check ($null -ne $cimReused -and (Get-ProbePriority $cimReused) -eq 'Normal' -and $null -ne $cimStart) 'A process that takes over a matched PID after the command line query is not changed by a rule that matched the old command line' @{ reused = ($null -ne $cimReused); priority = $(if ($cimReused) { Get-ProbePriority $cimReused }); status = $cimStart.status }
+
+    Set-RooIndustriesProcessGpuPriority $laterProbe 'BelowNormal'
+    $laterRoot = Join-Path $liveRoot 'state-Later'
+    $laterScript = Join-Path $liveRoot 'later.ps1'
+    [IO.File]::WriteAllText($laterScript, @'
+param([string]$Scripts, [string]$ProfilePath, [string]$StateRoot, [int]$ProbeId)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Scripts 'ProcessPolicy.Common.ps1')
+$start = Join-Path $Scripts 'Start-ProcessPolicySession.ps1'
+$global:LaterProbe = Get-Process -Id $ProbeId
+$global:LaterMoved = $false
+$null = Set-PSBreakpoint -Command 'Exit-RooIndustriesGovernorGate' -Action {
+    $global:LaterProbe.Refresh()
+    if (-not $global:LaterMoved -and [string]$global:LaterProbe.PriorityClass -eq 'BelowNormal') { $global:LaterMoved = $true; Set-RooIndustriesProcessGpuPriority $global:LaterProbe 'Normal' }
+}
+$null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $start -Pattern '^\s*if \(\$appliedControls\.Count')[0].LineNumber -Action {
+    if ($global:LaterMoved -and (Get-RooIndustriesProcessGpuPriority $global:LaterProbe -ForControl).name -eq 'BelowNormal') { Stop-Process -Id $PID -Force }
+}
+& $start -ProfilePath $ProfilePath -PollIntervalSeconds 1 -MaxDurationSeconds 4 -StateRoot $StateRoot -ConfirmApply | Out-Null
+'@, (New-Object System.Text.UTF8Encoding $false))
+    $laterChild = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $laterScript, '-Scripts', $PSScriptRoot, '-ProfilePath', (New-PolicyProfile 'Later' @('Later') @{ priorityClass = 'BelowNormal'; gpuPriority = 'BelowNormal' }), '-StateRoot', $laterRoot, '-ProbeId', $laterProbe.Id)) -WindowStyle Hidden -PassThru -Wait
+    $laterApplied = (Get-RooIndustriesProcessGpuPriority $laterProbe -ForControl).name
+    $laterRecord = @(Get-ChildItem -LiteralPath $laterRoot -Recurse -Filter 'session.json')[0]
+    $laterStop = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', $laterRecord.FullName, '-ConfirmApply')
+    $laterAfter = (Get-RooIndustriesProcessGpuPriority $laterProbe -ForControl).name
+    Check ($laterChild.ExitCode -ne 0 -and $laterApplied -eq 'BelowNormal' -and $laterAfter -eq 'Normal' -and (Get-ProbePriority $laterProbe) -eq 'Normal' -and $laterStop.status -eq 'completed') 'A control first needed on a later poll is applied and undone even when the session dies right after applying it' @{ exit = $laterChild.ExitCode; applied = $laterApplied; after = $laterAfter; priority = (Get-ProbePriority $laterProbe); status = $laterStop.status }
+
+    $failMask = [int64]$failProbe.ProcessorAffinity
+    Check (($failMask -band 3) -eq 3) 'The failed-apply probe can run on the first two CPUs' $failMask
+    $failJob = [RooIndustriesPolicyUndoJob]::PinAffinity($failProbe.Handle, 1)
+    $failStart = Start-PolicySession 'Fail' @('Fail') @{ affinityMask = 2 }
+    $failProbe.Refresh()
+    $failApplied = [int64]$failProbe.ProcessorAffinity
+    [RooIndustriesPolicyUndoJob]::Release($failJob)
+    $failProbe.ProcessorAffinity = [IntPtr]2
+    $failStop = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', [string]$failStart.sessionPath, '-ConfirmApply')
+    $failProbe.Refresh()
+    Check ($failApplied -eq 1 -and [int64]$failProbe.ProcessorAffinity -eq 2) 'A stop leaves alone a control the session tried but failed to change' @{ applied = $failApplied; affinity = [int64]$failProbe.ProcessorAffinity; status = $failStop.status }
 
     $ownStart = Start-PolicySession 'Own' @('Own', 'Kept') @{ priorityClass = 'BelowNormal' }
     $ownMask = [int64]$ownProbe.ProcessorAffinity
@@ -346,7 +476,7 @@ try {
         try { if (-not $probe.HasExited) { $probe.Kill(); $probe.WaitForExit(5000) | Out-Null } } catch { }
         $probe.Dispose()
     }
-    if ($job -ne [IntPtr]::Zero) { [RooIndustriesPolicyUndoJob]::CloseHandle($job) | Out-Null }
+    foreach ($handle in @($job, $failJob)) { if ($handle -ne [IntPtr]::Zero) { [RooIndustriesPolicyUndoJob]::CloseHandle($handle) | Out-Null } }
     Remove-Item -LiteralPath $liveRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 Check (-not (Test-Path -LiteralPath $liveRoot)) 'The disposable policy folder was removed'

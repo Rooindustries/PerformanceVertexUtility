@@ -148,7 +148,8 @@ try {
 
     $preview = New-Object System.Collections.Generic.List[object]
     $candidates = New-Object System.Collections.Generic.List[object]
-    foreach ($snapshot in @(Get-RooIndustriesPropertyArray $backup 'snapshots')) {
+    $snapshotList = @(Get-RooIndustriesPropertyArray $backup 'snapshots')
+    foreach ($snapshot in $snapshotList) {
         $candidate = Get-RooIndustriesProcessPolicyLiveIdentity $snapshot
         $candidates.Add($candidate) | Out-Null
         $preview.Add((New-PolicyRestorePreview $snapshot $candidate)) | Out-Null
@@ -157,15 +158,16 @@ try {
     $changed = New-Object System.Collections.Generic.List[object]
     $skipped = New-Object System.Collections.Generic.List[object]
     $restored = New-Object System.Collections.Generic.List[object]
-    $failed = New-Object System.Collections.Generic.List[int]
+    $failed = New-Object System.Collections.Generic.List[string]
     $auditRows = New-Object System.Collections.Generic.List[object]
     $auditStateRoot = Resolve-PolicyRestoreAuditStateRoot $StateRoot $session
     if ($ConfirmApply) {
         for ($index = 0; $index -lt $preview.Count; $index++) {
             $entry = $preview[$index]
+            $instanceKey = "$([int](Get-RooIndustriesPropertyValue $snapshotList[$index] 'processId' 0))|$([string](Get-RooIndustriesPropertyValue $snapshotList[$index] 'startTimeUtc' ''))"
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
                 $stillRunning = -not [bool](Get-RooIndustriesPropertyValue $candidates[$index] 'instanceEnded' $true)
-                if ($stillRunning) { $failed.Add([int](Get-RooIndustriesPropertyValue $entry 'processId' 0)) | Out-Null }
+                if ($stillRunning) { $failed.Add($instanceKey) | Out-Null }
                 $skip = [pscustomobject]@{
                     processId = Get-RooIndustriesPropertyValue $entry 'processId' 0
                     processName = Get-RooIndustriesPropertyValue $entry 'processName' ''
@@ -220,7 +222,7 @@ try {
                 }
             }
             if ($failedControls.Count -gt 0) {
-                $failed.Add($processId) | Out-Null
+                $failed.Add($instanceKey) | Out-Null
                 $skipped.Add([pscustomobject]@{
                     processId = $processId
                     processName = Get-RooIndustriesPropertyValue $entry 'processName' ''
@@ -309,7 +311,7 @@ try {
         $session.sessionStatus = $sessionStatus
         $session.status = $sessionStatus
         $session.restorable = ($failed.Count -gt 0)
-        $session.activeApplications = @(Get-RooIndustriesPropertyArray $session 'activeApplications' | Where-Object { $failed.Contains([int](Get-RooIndustriesPropertyValue $_ 'processId' 0)) })
+        $session.activeApplications = @(Get-RooIndustriesPropertyArray $session 'activeApplications' | Where-Object { $failed.Contains("$([int](Get-RooIndustriesPropertyValue $_ 'processId' 0))|$([string](Get-RooIndustriesPropertyValue $_ 'startTimeUtc' ''))") })
         $session.restoredItems = @($restored.ToArray())
         $session.skippedItems = @($skipped.ToArray())
         $session.completedAtUtc = Get-RooIndustriesUtcStamp

@@ -845,63 +845,10 @@ function Test-RooIndustriesProcessPolicyConfirmedAllowed {
 
 function Get-RooIndustriesProcessPolicyLiveIdentity {
     param([object]$Entry)
-    $processId = [int](Get-RooIndustriesPropertyValue $Entry 'processId' 0)
-    $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
-    if ($null -eq $live) {
-        return [pscustomobject]@{
-            exists = $false
-            matches = $false
-            instanceEnded = $true
-            process = $null
-            currentPath = $null
-            reason = 'Process is no longer running.'
-        }
-    }
-    $expectedName = [string](Get-RooIndustriesPropertyValue $Entry 'processName' '')
-    $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
-    $currentPath = $null
-    try { $null = $live.get_Handle(); $currentPath = $live.Path } catch {
-        $gone = $false
-        try { $gone = $live.HasExited } catch { $gone = $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue) }
-        return [pscustomobject]@{
-            exists = $true
-            matches = $false
-            instanceEnded = $gone
-            process = $null
-            currentPath = $null
-            reason = 'Live process identity could not be verified.'
-        }
-    }
-    $expectedPath = Get-RooIndustriesPropertyValue $Entry 'executablePath' $null
-    $pathMatches = $true
-    $pathReason = $null
-    if (-not [string]::IsNullOrWhiteSpace([string]$expectedPath)) {
-        if ([string]::IsNullOrWhiteSpace([string]$currentPath)) {
-            $pathMatches = $false
-            $pathReason = 'Live process path could not be verified.'
-        } else {
-            $pathMatches = ([string]$expectedPath -eq [string]$currentPath)
-            if (-not $pathMatches) { $pathReason = 'Live process path does not match the policy entry.' }
-        }
-    }
-    $controlState = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:((Test-RooIndustriesEntryHasGpuControl $Entry) -or -not [string]::IsNullOrWhiteSpace([string](Get-RooIndustriesPropertyValue $Entry 'originalGpuPriority' $null)))
     $expectedStartTimeUtc = Get-RooIndustriesPropertyValue $Entry 'startTimeUtc' (Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $Entry 'currentState' $null) 'startTimeUtc' $null)
-    $startTimeMatches = Test-RooIndustriesProcessStartTime $expectedStartTimeUtc $controlState.startTimeUtc
-    $startTimeKnown = -not [string]::IsNullOrWhiteSpace([string]$expectedStartTimeUtc) -and -not [string]::IsNullOrWhiteSpace([string]$controlState.startTimeUtc)
-    $matches = ($nameMatches -and $pathMatches -and $startTimeMatches)
-    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the policy entry.' } elseif (-not $pathMatches) { $pathReason } elseif (-not $startTimeKnown) { 'Live process start time could not be verified.' } else { 'Live process start time does not match the policy entry, so it is a different process.' }
-    $exitedNow = -not $controlState.exists
-    if (-not $exitedNow) { try { $exitedNow = $live.HasExited } catch { $exitedNow = $false } }
-    $knownPathMismatch = -not $pathMatches -and -not [string]::IsNullOrWhiteSpace([string]$currentPath)
-    return [pscustomobject]@{
-        exists = $true
-        matches = $matches
-        instanceEnded = ($exitedNow -or -not $nameMatches -or $knownPathMismatch -or (-not $startTimeMatches -and $startTimeKnown))
-        process = $live
-        currentControlState = $controlState
-        currentPath = $currentPath
-        reason = $reason
-    }
+    $identity = Get-RooIndustriesLiveProcessIdentity $Entry $expectedStartTimeUtc -ReadGpu:((Test-RooIndustriesEntryHasGpuControl $Entry) -or -not [string]::IsNullOrWhiteSpace([string](Get-RooIndustriesPropertyValue $Entry 'originalGpuPriority' $null)))
+    $reason = if (-not $identity.exists) { 'Process is no longer running.' } elseif (-not $identity.verified) { 'Live process identity could not be verified.' } elseif ($identity.matches) { $null } elseif (-not $identity.nameMatches) { 'Live process name does not match the policy entry.' } elseif (-not $identity.pathMatches -and -not $identity.pathKnown) { 'Live process path could not be verified.' } elseif (-not $identity.pathMatches) { 'Live process path does not match the policy entry.' } elseif (-not $identity.startTimeKnown) { 'Live process start time could not be verified.' } else { 'Live process start time does not match the policy entry, so it is a different process.' }
+    return $identity | Add-Member -NotePropertyName reason -NotePropertyValue $reason -PassThru
 }
 
 function New-RooIndustriesProcessPolicyChangedItem {

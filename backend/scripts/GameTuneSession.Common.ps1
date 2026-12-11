@@ -79,77 +79,20 @@ function Resolve-RooIndustriesGameTuneSessionFile {
 
 function Get-RooIndustriesGameTuneLiveProcessIdentity {
     param([object]$PreviewEntry)
-    $processId = [int](Get-RooIndustriesPropertyValue $PreviewEntry 'processId' 0)
-    $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
-    if ($null -eq $live) {
-        return [pscustomobject]@{
-            exists = $false
-            matches = $false
-            instanceEnded = $true
-            process = $null
-            currentPriorityClass = $null
-            currentPath = $null
-            reason = 'Process is no longer running.'
-        }
-    }
-
-    $expectedName = [string](Get-RooIndustriesPropertyValue $PreviewEntry 'processName' '')
-    $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
-    $currentPath = $null
-    try { $null = $live.get_Handle(); $currentPath = $live.Path } catch {
-        $gone = $false
-        try { $gone = $live.HasExited } catch { $gone = $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue) }
-        return [pscustomobject]@{
-            exists = $true
-            matches = $false
-            instanceEnded = $gone
-            process = $null
-            currentPriorityClass = $null
-            currentPath = $null
-            reason = 'Live process identity could not be verified.'
-        }
-    }
-    $expectedPath = Get-RooIndustriesPropertyValue $PreviewEntry 'executablePath' $null
-    $pathMatches = $true
-    $pathReason = $null
-    if (-not [string]::IsNullOrWhiteSpace([string]$expectedPath)) {
-        if ([string]::IsNullOrWhiteSpace([string]$currentPath)) {
-            $pathMatches = $false
-            $pathReason = 'Live process path could not be verified.'
-        } else {
-            $pathMatches = ([string]$expectedPath -eq [string]$currentPath)
-            if (-not $pathMatches) { $pathReason = 'Live process path does not match the preview entry.' }
-        }
-    }
-
-    $controlState = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $PreviewEntry)
-    $savedStart = Get-RooIndustriesPropertyValue $PreviewEntry 'processStartTimeUtc' $null
-    $startMatches = Test-RooIndustriesProcessStartTime $savedStart $controlState.startTimeUtc
-    $savedTime = [datetime]::MinValue
-    $currentTime = [datetime]::MinValue
-    $knownStartMismatch = -not $startMatches -and [datetime]::TryParse([string]$savedStart, [ref]$savedTime) -and [datetime]::TryParse([string]$controlState.startTimeUtc, [ref]$currentTime)
-    $knownPathMismatch = -not $pathMatches -and -not [string]::IsNullOrWhiteSpace([string]$currentPath)
-    $exitedNow = -not $controlState.exists
-    if (-not $exitedNow) { try { $exitedNow = $live.HasExited } catch { $exitedNow = $false } }
-    $currentPriority = $controlState.priorityClass
-    if (-not $exitedNow) { try { $currentPriority = [string]$live.PriorityClass } catch { $currentPriority = $controlState.priorityClass } }
-    $matches = ($nameMatches -and $pathMatches -and $startMatches)
-    $reason = if (-not $startMatches) { 'This app was restarted, or its start time could not be verified. Nothing was changed or restored.' } elseif ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the preview entry.' } else { $pathReason }
-    return [pscustomobject]@{
-        exists = $true
-        matches = $matches
-        instanceEnded = ($exitedNow -or -not $nameMatches -or $knownPathMismatch -or $knownStartMismatch)
-        process = $live
+    $identity = Get-RooIndustriesLiveProcessIdentity $PreviewEntry (Get-RooIndustriesPropertyValue $PreviewEntry 'processStartTimeUtc' $null) -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $PreviewEntry)
+    $state = $identity.currentControlState
+    $currentPriority = $state.priorityClass
+    if ($identity.verified -and -not $identity.instanceEnded) { try { $currentPriority = [string]$identity.process.PriorityClass } catch { $currentPriority = $state.priorityClass } }
+    $reason = if (-not $identity.exists) { 'Process is no longer running.' } elseif (-not $identity.verified) { 'Live process identity could not be verified.' } elseif (-not $identity.startTimeMatches) { 'This app was restarted, or its start time could not be verified. Nothing was changed or restored.' } elseif ($identity.matches) { $null } elseif (-not $identity.nameMatches) { 'Live process name does not match the preview entry.' } elseif (-not $identity.pathKnown) { 'Live process path could not be verified.' } else { 'Live process path does not match the preview entry.' }
+    return $identity | Add-Member -PassThru -NotePropertyMembers ([ordered]@{
         currentPriorityClass = $currentPriority
-        currentControlState = $controlState
-        currentAffinityMask = $controlState.affinityMask
-        currentIoPriority = $controlState.ioPriority
-        currentMemoryPriority = $controlState.memoryPriority
-        currentGpuPriority = $controlState.gpuPriority
-        processStartTimeUtc = $controlState.startTimeUtc
-        currentPath = $currentPath
+        currentAffinityMask = $state.affinityMask
+        currentIoPriority = $state.ioPriority
+        currentMemoryPriority = $state.memoryPriority
+        currentGpuPriority = $state.gpuPriority
+        processStartTimeUtc = $state.startTimeUtc
         reason = $reason
-    }
+    })
 }
 
 function Test-RooIndustriesGameTuneEntryAllowed {
