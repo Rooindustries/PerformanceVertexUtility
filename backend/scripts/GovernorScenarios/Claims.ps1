@@ -407,13 +407,13 @@ function Test-ScenarioClaimsUndoLiveGameSession {
     $waited=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
     $change=(Get-ClaimsChange $waited 'cpuPriority')[0]
     $cpu=Read-Field $probe 'cpuPriority'
-    Note 'gateTimeout' ([ordered]@{journal=$waited.status;change=$change.status;error=$change.error;released=@($change.released);cpuPriority=$cpu})
-    Assert ($waited.status -eq 'needsReconciliation' -and $change.error -and @($change.released).Count -eq 0 -and $cpu -eq 'AboveNormal') 'Undo that timed out on the governor gate wrote nothing, released nothing and can be retried'
+    Note 'gateTimeout' ([ordered]@{journal=$waited.status;change=$change.status;error=$change.error;released=@($change.released|Where-Object {$null -ne $_});cpuPriority=$cpu})
+    Assert ($waited.status -eq 'needsReconciliation' -and $change.error -and @($change.released|Where-Object {$null -ne $_}).Count -eq 0 -and $cpu -eq 'AboveNormal') 'Undo that timed out on the governor gate wrote nothing, released nothing and can be retried'
     Wait-ClaimsChild $holder.child|Out-Null
     $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
     $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
     $cpu=Read-Field $probe 'cpuPriority'
-    Note 'retry' ([ordered]@{journal=$undo.status;change=$change.status;error=$change.error;released=@($change.released);cpuPriority=$cpu})
+    Note 'retry' ([ordered]@{journal=$undo.status;change=$change.status;error=$change.error;released=@($change.released|Where-Object {$null -ne $_});cpuPriority=$cpu})
     Assert ($undo.status -eq 'restored' -and $change.status -eq 'restored' -and $cpu -eq 'Normal') 'The retried Undo put the original CPU priority back'
     $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
     $polls={try {[int]([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).pollCount} catch {-1}}
