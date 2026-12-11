@@ -18,7 +18,7 @@ $work = Join-Path $env:TEMP ('roo-industries-sign-in-hold-' + [Guid]::NewGuid().
 $profileId = [Guid]::NewGuid().ToString('N')
 $profileRoot = Join-Path $data ('operations\launch-profile-' + $profileId)
 $flag = Join-Path $work 'hold.flag'
-$launches = [Collections.Generic.List[object]]::new()
+$plainTask = 'RooIndustriesSignInHoldLimited_' + [Guid]::NewGuid().ToString('N')
 $receipts = [Collections.Generic.List[object]]::new()
 $helpers = [Collections.Generic.List[object]]::new()
 $owned = $false
@@ -56,21 +56,12 @@ try {
     })
     Write-Json (Join-Path $profileRoot 'profile.json') ([ordered]@{ schemaVersion = 1; profileId = $profileId; owner = $owner; enabled = $true; reviewHash = (Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash })
 
-    $plainPid = Join-Path $work 'plain-app.pid'
-    $plainScript = @'
-$env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
-$env:__COMPAT_LAYER='RunAsInvoker'
-$medium=Start-Process -FilePath 'PLAIN_CMD' -ArgumentList '/c','"PLAIN_APP"' -WindowStyle Hidden -PassThru
-while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($medium.Id) AND Name='RooIndustries.OptimizationSuite.App.exe'")){Start-Sleep -Milliseconds 100}
-[IO.File]::WriteAllText('PLAIN_PID',[string]$plain.ProcessId)
-(Get-Process -Id $plain.ProcessId).WaitForExit()
-'@
-    $plainCmd = Join-Path $work 'cmd.exe'
-    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $plainCmd
-    $null = icacls.exe $plainCmd /setintegritylevel medium
-    if ($LASTEXITCODE -ne 0) { throw 'The medium integrity command shell could not be labeled' }
-    $null = Start-RooIndustriesLimited $work (Format-RooIndustriesScript $plainScript @{ PLAIN_APP = $Exe; PLAIN_CMD = $plainCmd; PLAIN_PID = $plainPid }) $launches
-    $plain = Get-Process -Id ([int](WaitFor { [IO.File]::ReadAllText($plainPid) } 60 'the copy without administrator rights to start'))
+    $before = @(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue | ForEach-Object Id)
+    $plainAction = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') -Argument ('/d /c "set __COMPAT_LAYER=RunAsInvoker&& "' + $Exe + '""')
+    $plainPrincipal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $plainTask -Action $plainAction -Principal $plainPrincipal | Out-Null
+    Start-ScheduledTask -TaskName $plainTask
+    $plain = WaitFor { @(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $before -and $_.Path -ieq $Exe })[0] } 60 'the copy without administrator rights to start'
     $null = $plain.Handle
     $receipts.Add((New-OwnedProcess $plain))
     WaitFor { Find-Window $plain } 120 'the window of the copy without administrator rights' | Out-Null
@@ -120,7 +111,7 @@ finally {
             }
         }
         Step 'stop the copies this row started' { foreach ($receipt in $receipts) { if ($receipt -and -not $receipt.process.HasExited) { Stop-OwnedProcess $receipt } } }
-        Step 'close the copy without administrator rights' { foreach ($problem in @(Close-RooIndustriesLimited $launches 30)) { throw $problem } }
+        Step 'remove the task that started the copy without administrator rights' { Get-ScheduledTask -TaskName $plainTask -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
         Step 'remove the sign-in start' { Get-SignInStart | Unregister-ScheduledTask -Confirm:$false }
         Step 'remove the saved launch settings fixture' { if (Test-Path -LiteralPath $profileRoot) { Remove-Item -LiteralPath $profileRoot -Recurse -Force } }
         Step 'remove the work folder' { if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force } }
