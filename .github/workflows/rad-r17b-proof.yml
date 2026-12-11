@@ -1,45 +1,45 @@
 name: rad-r17b-proof
 on:
   push:
-    branches: [servi/proof-rad-r17b-1]
+    branches: [servi/proof-rad-r17b-2]
 jobs:
   proof:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arm: head-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: '', os: windows-2025, run: ntfs }
-          - { arm: head-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: '', os: windows-2022, run: refs }
+          - { arm: head-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: '', os: windows-2025, run: ntfs }
+          - { arm: head-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: '', os: windows-2022, run: refs }
           - { arm: base-ntfs, ref: 8efead0f66f16130a3d7448b7f10505aa3806e1b, patch: red-base.patch, os: windows-2025, run: ntfs }
           - { arm: base-refs, ref: 8efead0f66f16130a3d7448b7f10505aa3806e1b, patch: red-base.patch, os: windows-2022, run: refs }
-          - { arm: F39-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F39-classic-delete-fallback.patch, os: windows-2025, run: ntfs }
-          - { arm: F39-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F39-classic-delete-fallback.patch, os: windows-2022, run: refs }
-          - { arm: F40-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F40-no-read-only-clear.patch, os: windows-2025, run: ntfs }
-          - { arm: F40-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F40-no-read-only-clear.patch, os: windows-2022, run: refs }
-          - { arm: F41-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F41-no-attribute-put-back.patch, os: windows-2025, run: ntfs }
-          - { arm: F41-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F41-no-attribute-put-back.patch, os: windows-2022, run: refs }
-          - { arm: F42-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F42-delete-opens-write-attributes.patch, os: windows-2025, run: ntfs }
-          - { arm: F42-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F42-delete-opens-write-attributes.patch, os: windows-2022, run: refs }
-          - { arm: F44-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F44-read-only-only-no-change.patch, os: windows-2025, run: ntfs }
-          - { arm: F44-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F44-read-only-only-no-change.patch, os: windows-2022, run: refs }
-          - { arm: F45-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F45-no-delete-handle-fallback.patch, os: windows-2025, run: ntfs }
-          - { arm: F45-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F45-no-delete-handle-fallback.patch, os: windows-2022, run: refs }
-          - { arm: F46-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F46-restore-one-handle.patch, os: windows-2025, run: ntfs }
-          - { arm: F46-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F46-restore-one-handle.patch, os: windows-2022, run: refs }
-          - { arm: F47-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F47-folder-reopen-with-reopenfile.patch, os: windows-2025, run: ntfs }
-          - { arm: F47-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F47-folder-reopen-with-reopenfile.patch, os: windows-2022, run: refs }
-          - { arm: F48-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F48-restore-reopen-by-path.patch, os: windows-2025, run: ntfs }
-          - { arm: F48-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F48-restore-reopen-by-path.patch, os: windows-2022, run: refs }
-          - { arm: F49-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F49-no-reprotect-after-compare.patch, os: windows-2025, run: ntfs }
-          - { arm: F49-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F49-no-reprotect-after-compare.patch, os: windows-2022, run: refs }
-          - { arm: F50-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F50-delete-follows-junction.patch, os: windows-2025, run: ntfs }
-          - { arm: F50-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F50-delete-follows-junction.patch, os: windows-2022, run: refs }
-          - { arm: F51-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F51-leftover-not-named.patch, os: windows-2025, run: ntfs }
-          - { arm: F51-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F51-leftover-not-named.patch, os: windows-2022, run: refs }
-          - { arm: F52-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F52-leftover-path-not-named.patch, os: windows-2025, run: ntfs }
-          - { arm: F52-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: F52-leftover-path-not-named.patch, os: windows-2022, run: refs }
-          - { arm: S1-ntfs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: S1-unfilled-needs-review.patch, os: windows-2025, run: ntfs }
-          - { arm: S1-refs, ref: 5e9b5b733a5dd04bd4fe21bc2ce97a0b7cd2e50f, patch: S1-unfilled-needs-review.patch, os: windows-2022, run: refs }
+          - { arm: F39-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F39-classic-delete-fallback.patch, os: windows-2025, run: ntfs }
+          - { arm: F39-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F39-classic-delete-fallback.patch, os: windows-2022, run: refs }
+          - { arm: F40-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F40-no-read-only-clear.patch, os: windows-2025, run: ntfs }
+          - { arm: F40-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F40-no-read-only-clear.patch, os: windows-2022, run: refs }
+          - { arm: F41-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F41-no-attribute-put-back.patch, os: windows-2025, run: ntfs }
+          - { arm: F41-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F41-no-attribute-put-back.patch, os: windows-2022, run: refs }
+          - { arm: F42-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F42-delete-opens-write-attributes.patch, os: windows-2025, run: ntfs }
+          - { arm: F42-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F42-delete-opens-write-attributes.patch, os: windows-2022, run: refs }
+          - { arm: F44-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F44-read-only-only-no-change.patch, os: windows-2025, run: ntfs }
+          - { arm: F44-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F44-read-only-only-no-change.patch, os: windows-2022, run: refs }
+          - { arm: F45-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F45-no-delete-handle-fallback.patch, os: windows-2025, run: ntfs }
+          - { arm: F45-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F45-no-delete-handle-fallback.patch, os: windows-2022, run: refs }
+          - { arm: F46-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F46-restore-one-handle.patch, os: windows-2025, run: ntfs }
+          - { arm: F46-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F46-restore-one-handle.patch, os: windows-2022, run: refs }
+          - { arm: F47-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F47-folder-reopen-with-reopenfile.patch, os: windows-2025, run: ntfs }
+          - { arm: F47-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F47-folder-reopen-with-reopenfile.patch, os: windows-2022, run: refs }
+          - { arm: F48-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F48-restore-reopen-by-path.patch, os: windows-2025, run: ntfs }
+          - { arm: F48-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F48-restore-reopen-by-path.patch, os: windows-2022, run: refs }
+          - { arm: F49-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F49-no-reprotect-after-compare.patch, os: windows-2025, run: ntfs }
+          - { arm: F49-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F49-no-reprotect-after-compare.patch, os: windows-2022, run: refs }
+          - { arm: F50-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F50-delete-follows-junction.patch, os: windows-2025, run: ntfs }
+          - { arm: F50-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F50-delete-follows-junction.patch, os: windows-2022, run: refs }
+          - { arm: F51-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F51-leftover-not-named.patch, os: windows-2025, run: ntfs }
+          - { arm: F51-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F51-leftover-not-named.patch, os: windows-2022, run: refs }
+          - { arm: F52-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F52-leftover-path-not-named.patch, os: windows-2025, run: ntfs }
+          - { arm: F52-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: F52-leftover-path-not-named.patch, os: windows-2022, run: refs }
+          - { arm: S1-ntfs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: S1-unfilled-needs-review.patch, os: windows-2025, run: ntfs }
+          - { arm: S1-refs, ref: e78cf50cccc4251100c1ae0d98812b5ea3eab690, patch: S1-unfilled-needs-review.patch, os: windows-2022, run: refs }
     name: ${{ matrix.arm }}
     runs-on: ${{ matrix.os }}
     env:
