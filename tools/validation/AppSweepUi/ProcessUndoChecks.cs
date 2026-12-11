@@ -195,17 +195,17 @@ static class ProcessUndoChecks
             using var target = new ProcessTarget(fixture.Id);
             return target.Identity().ExecutablePath;
         }
-        string Child(params string[] args)
+        string Run(string file, params string[] args)
         {
-            var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            info.ArgumentList.Add("without-base-priority");
+            var info = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             foreach (var arg in args) info.ArgumentList.Add(arg);
             using var child = Process.Start(info)!;
             var output = child.StandardOutput.ReadToEndAsync();
             var error = child.StandardError.ReadToEndAsync();
-            if (!child.WaitForExit(120000)) { child.Kill(); throw new TimeoutException("The child without the base priority privilege did not finish."); }
+            if (!child.WaitForExit(120000)) { child.Kill(); throw new TimeoutException(Path.GetFileName(file) + " did not finish."); }
             return output.Result + error.Result;
         }
+        string Child(params string[] args) => Run(Environment.ProcessPath!, ["without-base-priority", .. args]);
         try
         {
             var governed = Start("roo-industries-governed-" + Guid.NewGuid().ToString("N")[..8]);
@@ -292,13 +292,14 @@ static class ProcessUndoChecks
             var backup = Path.Combine(root, "process-profile-backup.json");
             OperationFiles.Write(backup, new
             {
-                actionId = "performance.applyProfile", backupId = "legacy", dryRun = false,
+                actionId = "performance.applyProfile", backupId = "legacy", profileId = "legacy", dryRun = false,
                 snapshots = new[] { new { processId = legacy.Id, processName = "roo-industries-legacy-snapshot", executablePath = PathOf(legacy), originalPriorityClass = "Normal", appliedPriorityClass = "BelowNormal", startTimeUtc = legacy.StartTime.ToUniversalTime().ToString("O") } },
             });
             var pointer = Path.Combine(root, "settings", "process-profile-recovery.json");
             OperationFiles.Write(pointer, new { path = backup, id = "legacy" });
             var snapshotBytes = File.ReadAllBytes(backup);
             var pointerBytes = File.ReadAllBytes(pointer);
+            bool Kept() => File.ReadAllBytes(backup).AsSpan().SequenceEqual(snapshotBytes) && File.ReadAllBytes(pointer).AsSpan().SequenceEqual(pointerBytes);
             App.Operations.Applies = review => engine.Apply(review.PreviewPath, review.Hash, review.JournalPath);
             var page = await Open(legacy, "AboveNormal");
             legacy.PriorityClass = ProcessPriorityClass.BelowNormal;
@@ -313,7 +314,7 @@ static class ProcessUndoChecks
             var saved = store.ReadRules().Select(pair => pair.Rule).SingleOrDefault(item => item.RuleId == rule.RuleId);
             Row(refused is null && saved is { Enabled: true } && saved.ExecutablePath == rule.ExecutablePath,
                 "A saved Background priorities change with no start time does not block a rule save for that app | got: " + (refused ?? saved?.ExecutablePath));
-            Row(File.ReadAllBytes(backup).AsSpan().SequenceEqual(snapshotBytes) && File.ReadAllBytes(pointer).AsSpan().SequenceEqual(pointerBytes),
+            Row(Kept(),
                 "That rule save leaves the saved Background priorities change and its recovery pointer byte for byte");
             var reopened = new ProcessControlsViewModel();
             await reopened.InitializeAsync();
@@ -322,11 +323,32 @@ static class ProcessUndoChecks
             legacy.Refresh();
             Row(legacy.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && page.Detail.Contains("has no start time", StringComparison.Ordinal),
                 "Undo refuses a value a saved Background priorities change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
+
+            string? startRefused = null;
+            try { store.SetPaused(false); }
+            catch (Exception error) { startRefused = error.Message; }
+            var started = startRefused is null && !store.Paused();
+            var kept = Kept();
+            Host().Tick();
+            var scripts = AppContext.BaseDirectory;
+            while (!File.Exists(Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(scripts))!;
+            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
+            App.Live.ProcessProfileRecovery = new(backup, "legacy");
+            App.Live.Classification = new() { Processes = [new ProcessItem { Pid = legacy.Id, Name = "roo-industries-legacy-snapshot", Category = "backgroundApp", WorkingSetBytes = 1024 }] };
+            var profiles = new PerformanceProfilesViewModel();
+            await profiles.InitializeAsync();
+            await profiles.RestoreProfileCommand.ExecuteAsync(null);
+            legacy.Refresh();
+            var still = Kept();
+            Row(started && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
+                "Governor start, a governor pass and a Restore while the governor runs leave that saved Background priorities change and its recovery pointer byte for byte, and that Restore refuses, names the start time and keeps Undo"
+                + " | got: " + (startRefused ?? "started " + started) + " | kept after start " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
         }
         finally
         {
             App.Operations.GovernorRead = null; App.Operations.RetryRestore = retry; App.Operations.Review = null; App.Operations.Applies = null; App.Operations.Restores = null;
             App.Operations.ProcessSnapshot = null; App.Operations.ProcessPointer = null;
+            App.Live.ProcessRestore = null; App.Live.ProcessProfileRecovery = null; App.Live.Classification = null;
             foreach (var fixture in fixtures) using (fixture) if (!fixture.HasExited) { fixture.Kill(); fixture.WaitForExit(); }
             Directory.Delete(root, true);
             if (secured is not null)
