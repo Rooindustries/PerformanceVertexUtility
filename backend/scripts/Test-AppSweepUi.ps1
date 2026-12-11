@@ -12,7 +12,9 @@ $redirect = New-RooIndustriesRegistryRedirect 'Sweep'
 $policyCode = $null
 try {
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $redirect.Key
-    & $DotNetPath run --project $project --configuration Release --artifacts-path $build -p:GovernorTestHooks=true -- native-policy-undo | Tee-Object -Variable policy
+    & $DotNetPath build $project --configuration Release --artifacts-path $build -p:GovernorTestHooks=true
+    if ($LASTEXITCODE -ne 0) { throw 'The native process policy undo build did not pass' }
+    & $DotNetPath (Join-Path $build 'bin\AppSweepUi\release\AppSweepUi.dll') native-policy-undo | Tee-Object -Variable policy
     $policyCode = $LASTEXITCODE
 } finally {
     Remove-Item Env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT -ErrorAction SilentlyContinue
