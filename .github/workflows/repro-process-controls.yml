@@ -1,0 +1,33 @@
+name: Process controls repro
+on:
+  push:
+    branches:
+      - 'proof/process-controls-repro-*'
+permissions:
+  contents: read
+jobs:
+  repro:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Initialize CI data folder
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Build optimizer host
+        shell: powershell
+        run: |
+          $dotnet = (Get-Command dotnet.exe -ErrorAction Stop).Source
+          & $dotnet publish backend\native\Optimizer.Host\Optimizer.Host.csproj -c Release --self-contained false -o backend\bin\optimizer -p:UseSharedCompilation=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run process controls repro
+        shell: powershell
+        run: .\tools\validation\Repro-ProcessControls.ps1 -ReportPath artifacts\repro-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: process-controls-repro-report
+          path: artifacts\repro-report.json
