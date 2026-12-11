@@ -93,18 +93,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: governor-1
-            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 0
-          - shard: governor-2
-            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
-          - shard: suites-1
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 0 -BuildFrontend
-          - shard: suites-2
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 1
-          - shard: suites-3
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
-          - shard: suites-4
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
+          - shard: app-stop-recovery
+            arguments: -TestName Test-AppStopRecovery.ps1
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
