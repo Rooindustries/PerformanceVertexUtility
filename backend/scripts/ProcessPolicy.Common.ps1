@@ -279,7 +279,7 @@ function Get-RooIndustriesProcessPolicySnapshot {
             $name = "$name.exe"
         }
         $cim = $cimById[$processIdValue]
-        try { if ([Math]::Abs($cim.CreationDate.ToUniversalTime().Ticks - $live.StartTime.ToUniversalTime().Ticks) -ge 10) { $cim = $null } } catch { $cim = $null }
+        
         $path = $null
         try { $path = $live.Path } catch { $path = $null }
         if ([string]::IsNullOrWhiteSpace([string]$path) -and $cim) { $path = $cim.ExecutablePath }
