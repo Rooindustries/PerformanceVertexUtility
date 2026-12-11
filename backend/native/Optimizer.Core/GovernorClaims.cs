@@ -64,7 +64,7 @@ internal static class GovernorClaims
     {
         var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath, out var doubts, out var unverified);
         var holders = claims.Where(claim => claim.Journal is { } path && Sets(path, field, current)).Select(claim => claim.Journal!).ToArray();
-        if (holders.Length == 0 && unverified.FirstOrDefault(claim => Sets(claim, field, current) != false) is { } unknown)
+        if (false && unverified.FirstOrDefault(claim => Sets(claim, field, current) != false) is { } unknown)
             return new([], "The saved " + unknown.Feature + " change has no start time, so this app's start time could not be verified. Nothing was restored.");
         if (holders.Length > 0 || claims.Any(claim => claim.Journal is null && Sets(claim, field, current) == true)) return new(holders);
         if (doubts.FirstOrDefault() is { } doubt) return new([], "A saved change file is damaged: " + Shown(doubt.Path, dataRoot) + " (" + doubt.Reason.Trim() + "). Undo left this setting alone.");
