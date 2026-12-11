@@ -50,11 +50,12 @@ function New-PolicyRestorePreview {
     } else {
         $Candidate.currentControlState
     }
-    $restoreChanges = if ($blocked) { @() } else { @(Get-RooIndustriesProcessPolicyRestoreChanges $Snapshot $currentState) }
-    $restoreChanges = @($restoreChanges)
+    $restoreChanges = if ($blocked) { @() } else { @(Select-RooIndustriesProcessPolicyOwnedRestoreChanges $Snapshot @(Get-RooIndustriesProcessPolicyRestoreChanges $Snapshot $currentState)) }
+    $keptControls = @($restoreChanges | Where-Object { $_.blocked } | ForEach-Object { [string]$_.control })
+    $restoreChanges = @($restoreChanges | Where-Object { -not $_.blocked })
     $restoreChangeCount = @($restoreChanges).Count
     if (-not $blocked -and $restoreChangeCount -eq 0) {
-        $reason = 'Process already matches the persistent policy backup.'
+        $reason = if ($keptControls.Count -gt 0) { 'A recorded control changed externally; its current value was preserved.' } else { 'Process already matches the persistent policy backup.' }
     }
     $proposedAction = if ($blocked -or $restoreChangeCount -eq 0) {
         'noChange'
@@ -81,6 +82,7 @@ function New-PolicyRestorePreview {
         proposedGpuPriority = if ($blocked) { Get-RooIndustriesPropertyValue $currentState 'gpuPriority' $null } else { Get-RooIndustriesPropertyValue $Snapshot 'originalGpuPriority' $null }
         proposedAction = $proposedAction
         controlChanges = @($restoreChanges)
+        keptControls = $keptControls
         ruleId = [string](Get-RooIndustriesPropertyValue $Snapshot 'ruleId' '')
         reason = $reason
         reasonCodes = if ($blocked) { @('PROCESS_POLICY_RESTORE_SKIPPED') } else { @('PROCESS_POLICY_RESTORE') }
@@ -115,7 +117,12 @@ function New-PolicyRestorePreview {
     }
 }
 
+$stopGate = $null
 try {
+    if ($ConfirmApply) {
+        $stopGate = Enter-RooIndustriesGovernorGate
+        if ($null -eq $stopGate) { throw 'PROCESS_POLICY_GOVERNOR_BUSY: A rule change kept the governor busy, so nothing was restored.' }
+    }
     $selectedId = if ($PSBoundParameters.ContainsKey('SessionId')) { Assert-RooIndustriesPathSegment $SessionId 'The process policy session id' }
     $session = $null
     $resolvedSessionPath = $null
@@ -157,6 +164,8 @@ try {
         for ($index = 0; $index -lt $preview.Count; $index++) {
             $entry = $preview[$index]
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
+                $stillRunning = -not [bool](Get-RooIndustriesPropertyValue $candidates[$index] 'instanceEnded' $true)
+                if ($stillRunning) { $failed.Add([int](Get-RooIndustriesPropertyValue $entry 'processId' 0)) | Out-Null }
                 $skip = [pscustomobject]@{
                     processId = Get-RooIndustriesPropertyValue $entry 'processId' 0
                     processName = Get-RooIndustriesPropertyValue $entry 'processName' ''
@@ -164,7 +173,7 @@ try {
                     skippedAtUtc = Get-RooIndustriesUtcStamp
                 }
                 $skipped.Add($skip) | Out-Null
-                $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionRestore' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionIdValue -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason ([string](Get-RooIndustriesPropertyValue $entry 'blockedReason' 'Restore entry is blocked.')) -ProtectionCategory 'rollbackCandidate' -RestorePath $resolvedBackupPath -RestoreAvailable $true -Outcome 'skipped' -DryRun $false -Source 'processPolicySession')) | Out-Null
+                $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionRestore' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionIdValue -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason ([string](Get-RooIndustriesPropertyValue $entry 'blockedReason' 'Restore entry is blocked.')) -ProtectionCategory 'rollbackCandidate' -RestorePath $resolvedBackupPath -RestoreAvailable $true -Outcome $(if ($stillRunning) { 'failed' } else { 'skipped' }) -DryRun $false -Source 'processPolicySession')) | Out-Null
                 continue
             }
             $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
@@ -244,6 +253,9 @@ try {
     }
     $sessionStatus = if ($status -eq 'partial') { 'completed' } else { $status }
     $warnings = New-Object System.Collections.Generic.List[object]
+    foreach ($entry in @($preview.ToArray() | Where-Object { @($_.keptControls).Count -gt 0 })) {
+        $warnings.Add((New-RooIndustriesIssue 'PROCESS_POLICY_RESTORE_KEPT_EXTERNAL' "$($entry.processName) ($($entry.processId)): $(@($entry.keptControls) -join ', ') changed externally; its current value was preserved." 'info' 'performance.policy' $resolvedBackupPath $false 'No action is needed.' $null)) | Out-Null
+    }
     if (-not $ConfirmApply) {
         $warnings.Add((New-RooIndustriesIssue 'PROCESS_POLICY_RESTORE_PREVIEW_ONLY' 'Persistent policy restore preview did not change any process because -ConfirmApply was omitted.' 'info' 'performance.policy' $resolvedBackupPath $false 'Rerun with -ConfirmApply only after reviewing the restore preview.' $null)) | Out-Null
     }
@@ -334,4 +346,6 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
+} finally {
+    Exit-RooIndustriesGovernorGate $stopGate
 }

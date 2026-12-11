@@ -22,6 +22,36 @@ function Write-PolicySessionState {
     Write-RooIndustriesProcessPolicyJsonFile $State (Join-RooIndustriesSessionFile $SessionDirectory 'session.json')
 }
 
+function Get-PolicySessionStopRecord {
+    param(
+        [string]$SessionPath,
+        [string]$SessionId
+    )
+    $saved = Read-RooIndustriesSessionRecord $SessionPath $SessionId
+    if ([string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -eq 'running') { return $null }
+    return $saved
+}
+
+function Write-PolicySessionStateWhileRunning {
+    param(
+        [object]$State,
+        [string]$SessionDirectory,
+        [switch]$Required
+    )
+    $gate = Enter-RooIndustriesGovernorGate
+    if ($null -eq $gate) {
+        if ($Required) { throw 'PROCESS_POLICY_GOVERNOR_BUSY: A rule change kept the governor busy, so the session record was not saved.' }
+        return $null
+    }
+    try {
+        $stopRecord = Get-PolicySessionStopRecord (Join-RooIndustriesSessionFile $SessionDirectory 'session.json') $State.sessionId
+        if ($null -eq $stopRecord) { Write-PolicySessionState $State $SessionDirectory }
+        return $stopRecord
+    } finally {
+        Exit-RooIndustriesGovernorGate $gate
+    }
+}
+
 try {
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\persistent-policy.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
@@ -151,7 +181,7 @@ try {
         pollCount = 0
         stateRoot = $resolvedPolicyStateRoot
         sessionPath = $sessionStatePath
-        backupManifestPath = $null
+        backupManifestPath = $backupPath
         restorable = $false
         activeApplications = @()
         changedItems = @()
@@ -162,8 +192,10 @@ try {
         errors = @()
         logs = @()
     }
+    Write-RooIndustriesProcessPolicyJsonFile $backupManifest $backupPath
     Write-PolicySessionState $state $sessionDirectory
     Add-RooIndustriesProcessPolicyLogFileEntry $sessionFiles.Events (New-RooIndustriesLog 'Confirmed persistent policy session state initialized.')
+    $stopRecord = $null
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $pollIndex = 0
@@ -189,6 +221,8 @@ try {
             continue
         }
         try {
+            $stopRecord = Get-PolicySessionStopRecord $sessionStatePath $sessionId
+            if ($null -ne $stopRecord) { break }
             foreach ($entry in @(Get-RooIndustriesPropertyArray $previewState 'preview')) {
                 $entryKey = Get-RooIndustriesProcessPolicyEntryKey $entry
                 $seenKeys.Add($entryKey) | Out-Null
@@ -303,6 +337,13 @@ try {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
                     }
                 }
+                if ($appliedControls.Count -gt 0) {
+                    $appliedNames = @($appliedControls | ForEach-Object { [string]$_.control })
+                    $ownedControls = @(Get-RooIndustriesPropertyArray $snapshot 'appliedControls' | Where-Object { $appliedNames -notcontains [string]$_.control }) + @($appliedControls | ForEach-Object { [pscustomobject]@{ control = [string]$_.control; proposedValue = $_.proposedValue } })
+                    $snapshot | Add-Member -NotePropertyName appliedControls -NotePropertyValue $ownedControls -Force
+                    $backupManifest.snapshots = @($snapshots.ToArray())
+                    Write-RooIndustriesProcessPolicyJsonFile $backupManifest $backupPath
+                }
 
                 if ($appliedControls.Count -gt 0) {
                     $appliedState = Get-RooIndustriesProcessControlState $processId $null $identity.process -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $entry)
@@ -379,7 +420,8 @@ try {
         $state.warnings = @($warnings.ToArray())
         $state.errors = @($errors.ToArray())
         $state.logs = @($logs.ToArray())
-        Write-PolicySessionState $state $sessionDirectory
+        $stopRecord = Write-PolicySessionStateWhileRunning $state $sessionDirectory
+        if ($null -ne $stopRecord) { break }
 
         if ($stopwatch.Elapsed.TotalSeconds -ge [double]$config.maxSessionDurationSeconds) { break }
         if (($stopwatch.Elapsed.TotalSeconds + [int]$config.pollIntervalSeconds) -gt [double]$config.maxSessionDurationSeconds) { break }
@@ -452,7 +494,10 @@ try {
     $state.warnings = @($warnings.ToArray())
     $state.errors = @($errors.ToArray())
     $state.logs = @($logs.ToArray())
-    Write-PolicySessionState $state $sessionDirectory
+    if ($null -eq $stopRecord) { $stopRecord = Write-PolicySessionStateWhileRunning $state $sessionDirectory -Required }
+    if ($null -ne $stopRecord) {
+        foreach ($name in @('sessionStatus', 'status', 'completedAtUtc', 'restorable', 'activeApplications', 'restoredItems', 'skippedItems')) { $envelope.$name = Get-RooIndustriesPropertyValue $stopRecord $name $null }
+    }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
 } catch {

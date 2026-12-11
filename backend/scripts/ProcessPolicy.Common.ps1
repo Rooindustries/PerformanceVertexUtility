@@ -279,6 +279,7 @@ function Get-RooIndustriesProcessPolicySnapshot {
             $name = "$name.exe"
         }
         $cim = $cimById[$processIdValue]
+        try { if ([Math]::Abs($cim.CreationDate.ToUniversalTime().Ticks - $live.StartTime.ToUniversalTime().Ticks) -ge 10) { $cim = $null } } catch { $cim = $null }
         $path = $null
         try { $path = $live.Path } catch { $path = $null }
         if ([string]::IsNullOrWhiteSpace([string]$path) -and $cim) { $path = $cim.ExecutablePath }
@@ -850,6 +851,7 @@ function Get-RooIndustriesProcessPolicyLiveIdentity {
         return [pscustomobject]@{
             exists = $false
             matches = $false
+            instanceEnded = $true
             process = $null
             currentPath = $null
             reason = 'Process is no longer running.'
@@ -859,9 +861,12 @@ function Get-RooIndustriesProcessPolicyLiveIdentity {
     $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
     $currentPath = $null
     try { $null = $live.Handle; $currentPath = $live.Path } catch {
+        $gone = $false
+        try { $gone = $live.HasExited } catch { $gone = $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue) }
         return [pscustomobject]@{
             exists = $true
             matches = $false
+            instanceEnded = $gone
             process = $null
             currentPath = $null
             reason = 'Live process identity could not be verified.'
@@ -882,11 +887,16 @@ function Get-RooIndustriesProcessPolicyLiveIdentity {
     $controlState = Get-RooIndustriesProcessControlState $processId $null $live -ReadGpu:((Test-RooIndustriesEntryHasGpuControl $Entry) -or -not [string]::IsNullOrWhiteSpace([string](Get-RooIndustriesPropertyValue $Entry 'originalGpuPriority' $null)))
     $expectedStartTimeUtc = Get-RooIndustriesPropertyValue $Entry 'startTimeUtc' (Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $Entry 'currentState' $null) 'startTimeUtc' $null)
     $startTimeMatches = Test-RooIndustriesProcessStartTime $expectedStartTimeUtc $controlState.startTimeUtc
+    $startTimeKnown = -not [string]::IsNullOrWhiteSpace([string]$expectedStartTimeUtc) -and -not [string]::IsNullOrWhiteSpace([string]$controlState.startTimeUtc)
     $matches = ($nameMatches -and $pathMatches -and $startTimeMatches)
-    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the policy entry.' } elseif (-not $pathMatches) { $pathReason } else { 'Live process start time does not match the policy entry, so it is a different process.' }
+    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the policy entry.' } elseif (-not $pathMatches) { $pathReason } elseif (-not $startTimeKnown) { 'Live process start time could not be verified.' } else { 'Live process start time does not match the policy entry, so it is a different process.' }
+    $exitedNow = -not $controlState.exists
+    if (-not $exitedNow) { try { $exitedNow = $live.HasExited } catch { $exitedNow = $false } }
+    $knownPathMismatch = -not $pathMatches -and -not [string]::IsNullOrWhiteSpace([string]$currentPath)
     return [pscustomobject]@{
         exists = $true
         matches = $matches
+        instanceEnded = ($exitedNow -or -not $nameMatches -or $knownPathMismatch -or (-not $startTimeMatches -and $startTimeKnown))
         process = $live
         currentControlState = $controlState
         currentPath = $currentPath
@@ -977,6 +987,21 @@ function New-RooIndustriesProcessPolicyBackupMetadata {
             keepLatestCount = 10
             minimumDays = 14
         }
+    }
+}
+
+function Select-RooIndustriesProcessPolicyOwnedRestoreChanges {
+    param([object]$Snapshot, [object[]]$Changes)
+    $recorded = if ($null -ne $Snapshot.PSObject.Properties['appliedControls']) { @(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls') } else { @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges') }
+    foreach ($change in $Changes) {
+        $control = [string]$change.control
+        $owned = @($recorded | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $control })
+        if ($owned.Count -ne 1) { continue }
+        if (-not (Test-RooIndustriesControlValueEqual $control $change.currentValue (Get-RooIndustriesPropertyValue $owned[0] 'proposedValue' $null))) {
+            $change.blocked = $true
+            $change.blockedReason = 'The control changed externally; its current value was preserved.'
+        }
+        $change
     }
 }
 

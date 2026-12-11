@@ -96,7 +96,19 @@ function Get-RooIndustriesGameTuneLiveProcessIdentity {
     $expectedName = [string](Get-RooIndustriesPropertyValue $PreviewEntry 'processName' '')
     $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName $expectedName
     $currentPath = $null
-    try { $currentPath = $live.Path } catch { $currentPath = $null }
+    try { $null = $live.Handle; $currentPath = $live.Path } catch {
+        $gone = $false
+        try { $gone = $live.HasExited } catch { $gone = $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue) }
+        return [pscustomobject]@{
+            exists = $true
+            matches = $false
+            instanceEnded = $gone
+            process = $null
+            currentPriorityClass = $null
+            currentPath = $null
+            reason = 'Live process identity could not be verified.'
+        }
+    }
     $expectedPath = Get-RooIndustriesPropertyValue $PreviewEntry 'executablePath' $null
     $pathMatches = $true
     $pathReason = $null
