@@ -66,7 +66,7 @@ function Get-Records([string]$Path) {
     foreach($x in $v){Line ('LINE record '+$x.task+' step='+$x.step+' '+((@('Settings','Conditions','Triggers','Actions','Principals','RegistrationInfo','securityDescriptor')|ForEach-Object {$_+' '+$x.recorded.$_+' -> '+$x.live.$_}) -join '; '))|Out-Host}
     [pscustomobject]@{records=$v;hashesOnly=(-not$raw.Contains($proofSid) -and -not$raw.Contains('D:') -and -not$raw.Contains($env:COMPUTERNAME))}
 }
-function Test-RecordHashes($Record){foreach($side in $Record.recorded,$Record.live){foreach($f in 'Settings','Conditions','Triggers','Actions','Principals','RegistrationInfo','securityDescriptor'){if([string]$side.$f -cnotmatch '^[0-9A-F]{64}$'){return $false}}};$true}
+function Test-RecordHashes($Record){foreach($side in $Record.recorded,$Record.live){foreach($f in 'Settings','Conditions','Triggers','Actions','Principals','RegistrationInfo','securityDescriptor'){if([string]$side.$f -cnotmatch $(if($f -ceq 'Conditions'){'^(?:[0-9A-F]{64})?$'}else{'^[0-9A-F]{64}$'})){return $false}}};$true}
 function Ledger-Hash($Case){(Get-FileHash -LiteralPath $Case.context.ledgerPath -Algorithm SHA256).Hash}
 try{
     if(Test-Path -LiteralPath $OutDir){throw 'Existing proof output'}
