@@ -281,7 +281,6 @@ public sealed class ProcessControlEngine
         public GovernorClaims.Own? Holders(RunningProcess identity, string name, JsonElement current) => GovernorClaims.OwnChange(identity, name, current, DataRoot, RepoRoot, JournalPath);
         public (string[] Journals, ReleasedClaim[] Released) SetBack(RunningProcess identity, string name, JsonElement current, JsonElement desired, DateTime appliedAt) =>
             GovernorClaims.SetBack(identity, name, current, desired, appliedAt, DataRoot, RepoRoot, JournalPath);
-        public ReleasedClaim[] Sessions(RunningProcess identity, string name) => GovernorClaims.Sessions(identity, name, DataRoot, RepoRoot, JournalPath);
     }
 
     private ProcessControlJournal Restore(string journalPath, bool overwrite, bool governor, bool relinquished, Ownership? owned, string? only = null)
@@ -398,12 +397,12 @@ public sealed class ProcessControlEngine
                             continue;
                         }
                     }
-                    if (owned is not null) Keep(owned.Sessions(journal.Preview.Identity, change.Name));
                     target.Write(change.Name, change.Original);
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
                     if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
                     Succeeded(change, "restored", after);
+                    if (owned is not null && change.AppliedAtUtc is { } applied) Keep(owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released);
                     Save(journalPath, journal);
                     return false;
                 }

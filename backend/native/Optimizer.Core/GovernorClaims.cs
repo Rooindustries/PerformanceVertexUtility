@@ -91,11 +91,6 @@ internal static class GovernorClaims
         return (journals, released);
     }
 
-    public static ReleasedClaim[] Sessions(RunningProcess identity, string field, string dataRoot, string? repoRoot, string journalPath) =>
-        Overlapping(identity, field, dataRoot, repoRoot, journalPath, out _, out _).Where(claim => claim.Journal is null && claim.Checks is not null && claim.Record is not null)
-            .SelectMany(claim => claim.Checks!.Where(check => check.Field == field && check.Original is not null).Select(check => new ReleasedClaim(claim.Feature, check.Original!.Value, claim.Record!)))
-            .ToArray();
-
     private static Claim[] Overlapping(RunningProcess identity, string field, string dataRoot, string? repoRoot, string journalPath, out Doubt[] doubts, out Claim[] unverified)
     {
         var self = Path.GetFullPath(journalPath);
