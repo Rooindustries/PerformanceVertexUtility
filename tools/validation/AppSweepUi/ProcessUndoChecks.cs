@@ -295,20 +295,29 @@ static class ProcessUndoChecks
                 actionId = "performance.applyProfile", backupId = "legacy", dryRun = false,
                 snapshots = new[] { new { processId = legacy.Id, processName = "roo-industries-legacy-snapshot", executablePath = PathOf(legacy), originalPriorityClass = "Normal", appliedPriorityClass = "BelowNormal", startTimeUtc = legacy.StartTime.ToUniversalTime().ToString("O") } },
             });
-            OperationFiles.Write(Path.Combine(root, "settings", "process-profile-recovery.json"), new { path = backup, id = "legacy" });
+            var pointer = Path.Combine(root, "settings", "process-profile-recovery.json");
+            OperationFiles.Write(pointer, new { path = backup, id = "legacy" });
+            var snapshotBytes = File.ReadAllBytes(backup);
+            var pointerBytes = File.ReadAllBytes(pointer);
             App.Operations.Applies = review => engine.Apply(review.PreviewPath, review.Hash, review.JournalPath);
             var page = await Open(legacy, "AboveNormal");
             legacy.PriorityClass = ProcessPriorityClass.BelowNormal;
             var rule = new SavedProcessRule
             {
-                SchemaVersion = 1, RuleId = ruleId, Revision = ruleId, Owner = OperationOwner.Current(), Name = "Legacy fixture", Enabled = true, MatchMode = "path",
+                SchemaVersion = 1, RuleId = Guid.NewGuid().ToString("N"), Owner = OperationOwner.Current(), Name = "Legacy fixture", Enabled = true, MatchMode = "path",
                 ExecutablePath = PathOf(legacy), ExecutableHash = null, Controls = new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("High") }, CpuSelection = null,
             };
-            var claims = typeof(ProcessControlEngine).Assembly.GetType("RooIndustries.Optimizer.GovernorClaims")!.GetMethod("RequireUnclaimed", [typeof(SavedProcessRule), typeof(string), typeof(string)])!;
             string? refused = null;
-            try { claims.Invoke(null, [rule, root, null]); }
-            catch (TargetInvocationException error) { refused = error.InnerException?.Message; }
-            Row(refused is null, "A saved Background priorities change with no start time does not block a rule save for that app | got: " + refused);
+            try { store.Save(rule); }
+            catch (Exception error) { refused = error.Message; }
+            var saved = store.ReadRules().Select(pair => pair.Rule).SingleOrDefault(item => item.RuleId == rule.RuleId);
+            Row(refused is null && saved is { Enabled: true } && saved.ExecutablePath == rule.ExecutablePath,
+                "A saved Background priorities change with no start time does not block a rule save for that app | got: " + (refused ?? saved?.ExecutablePath));
+            Row(File.ReadAllBytes(backup).AsSpan().SequenceEqual(snapshotBytes) && File.ReadAllBytes(pointer).AsSpan().SequenceEqual(pointerBytes),
+                "That rule save leaves the saved Background priorities change and its recovery pointer byte for byte");
+            var reopened = new ProcessControlsViewModel();
+            await reopened.InitializeAsync();
+            Row(page.CanRestore && reopened.CanRestore, "After that rule save the page still offers Undo for the direct change | got: " + reopened.Status + " | " + reopened.Detail);
             await page.RestoreCommand.ExecuteAsync(null);
             legacy.Refresh();
             Row(legacy.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && page.Detail.Contains("has no start time", StringComparison.Ordinal),
