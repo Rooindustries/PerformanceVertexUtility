@@ -177,4 +177,5 @@ Get-Content (Join-Path $out $(if ($scenarioScript) { "$Scenario.log" } else { 'L
 $scenarioLog = Join-Path $out $(if ($scenarioScript) { "$Scenario.log" } else { 'loadtimes.log' })
 $lines = @(if (Test-Path -LiteralPath $scenarioLog) { Get-Content -LiteralPath $scenarioLog })
 $result = @($lines -match 'RESULT failures=')[-1]
-if (-not (Test-Path -LiteralPath $scenarioLog) -or @($lines -cmatch '^\s*(\d{4}-\d{2}-\d{2}T[^ ]+ +|\d{2}:\d{2}:\d{2}\.\d+Z +)?(FAIL|FATAL|ERROR|SKIP(PED)?|NOT RUN)(\s|:|$)').Count -or @($cleanup -match 'CLEANUP NEEDED').Count -or ($scenarioScript -and $result -notmatch 'RESULT failures=0(\s|$)')) { exit 1 }
+$rows = @(if (-not $scenarioScript -and (Test-Path -LiteralPath (Join-Path $out 'loadtimes.csv'))) { Import-Csv -LiteralPath (Join-Path $out 'loadtimes.csv') })
+if (-not (Test-Path -LiteralPath $scenarioLog) -or @($lines -cmatch '^\s*(\d{4}-\d{2}-\d{2}T[^ ]+ +|\d{2}:\d{2}:\d{2}\.\d+Z +)?(FAIL|FATAL|ERROR|SKIP(PED)?|NOT RUN)(\s|:|$)').Count -or @($cleanup -match 'CLEANUP NEEDED').Count -or ($scenarioScript -and $result -notmatch 'RESULT failures=0(\s|$)') -or (-not $scenarioScript -and (-not $rows.Count -or @($rows | Where-Object {$_.note -match 'timeout|error' -or -not $_.complete_ms -or -not $_.usable_ms}).Count))) { exit 1 }
