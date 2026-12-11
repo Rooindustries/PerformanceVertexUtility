@@ -38,7 +38,11 @@ if($InstalledEpochLease){$script:HandoffContext=New-HandoffContext $OutRoot $Ins
 function Uninstall-App {
     $uninstaller = Get-ChildItem $appDir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $uninstaller) { return 'not installed' }
-    if (@(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) }).Count) { throw 'CLEANUP NEEDED: installed processes remain; close them through their owner before uninstall.' }
+    $debug = $false; $readError = $null
+    try { $debug = -not [RooIndustriesValidationOwnership.Native]::DebugEnabled(); [Diagnostics.Process]::EnterDebugMode() } catch { $debug = $false; $readError = $_.Exception.Message }
+    try {
+        if (@(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $id = $_.Id; try { ([RooIndustriesValidationOwnership.Native]::ImageOf($id) -replace '^\\\\\?\\').StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) } catch { [bool](Get-Process -Id $id -ErrorAction SilentlyContinue) } }).Count) { throw 'CLEANUP NEEDED: installed processes remain; close them through their owner before uninstall.' + $(if ($readError) { ' The debug privilege could not be enabled for the process image reads: ' + $readError }) }
+    } finally { if ($debug) { [Diagnostics.Process]::LeaveDebugMode() } }
     $p = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
     for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
     return "exit=$($p.ExitCode) remaining=$(Test-Path $exe)"
@@ -63,19 +67,24 @@ function Report-UnownedLoadTimesResources {
             "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt"
         } catch { "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
     }
-    foreach ($process in @(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue)) {
-        $retained = "RESULT CLEANUP NEEDED: retained installed process $($process.Id)"
-        try {
-            $path = $process.Path
-            if ($path -and -not $path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
-            if ($path) { $retained += ' ' + $path.Substring($appDir.Length+1) }
-            $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })
-            if ($expected.Count -eq 1) { try { $handle=$process.Handle; if ([RooIndustriesValidationOwnership.Native]::Created($handle).ToString() -ceq [string]$expected[0].creationTimeFileTimeUtc -and [RooIndustriesValidationOwnership.Native]::Image($handle) -ieq $expected[0].imagePath) { continue } } catch {} }
-            if($ledger -and (Test-HandoffProcess $ledger $process)){continue}
-            $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.Id)
-            "$retained started $(if($row){$row.CreationDate.ToUniversalTime().ToString('o')}) command line $(if($row){$row.CommandLine}) without a matching completed-child receipt"
-        } catch { "$retained without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
-    }
+    $debug = $false
+    try { $debug = -not [RooIndustriesValidationOwnership.Native]::DebugEnabled(); [Diagnostics.Process]::EnterDebugMode() } catch { $debug = $false; 'RESULT the debug privilege could not be enabled for the process image reads: ' + $_.Exception.Message }
+    try {
+        foreach ($process in @(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue)) {
+            $retained = "RESULT CLEANUP NEEDED: retained installed process $($process.Id)"
+            try {
+                $path = $null
+                try { $path = [RooIndustriesValidationOwnership.Native]::ImageOf($process.Id) -replace '^\\\\\?\\' } catch { if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { continue }; $retained += ' ' + $process.ProcessName + ' with an unreadable image (' + $_.Exception.Message + ')' }
+                if ($path -and -not $path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($path) { $retained += ' ' + $path.Substring($appDir.Length+1) }
+                $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })
+                if ($expected.Count -eq 1) { try { $handle=$process.Handle; if ([RooIndustriesValidationOwnership.Native]::Created($handle).ToString() -ceq [string]$expected[0].creationTimeFileTimeUtc -and [RooIndustriesValidationOwnership.Native]::Image($handle) -ieq $expected[0].imagePath) { continue } } catch {} }
+                if($ledger -and (Test-HandoffProcess $ledger $process)){continue}
+                $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.Id)
+                "$retained started $(if($row){$row.CreationDate.ToUniversalTime().ToString('o')}) command line $(if($row){$row.CommandLine}) without a matching completed-child receipt"
+            } catch { "$retained without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
+        }
+    } finally { if ($debug) { [Diagnostics.Process]::LeaveDebugMode() } }
 }
 
 if (@(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue).Count) { throw 'The app is open; close it before measuring.' }
@@ -159,7 +168,7 @@ finally {
         $log = Get-ChildItem $out -Filter '*.log' -ErrorAction SilentlyContinue | Select-String 'CLEANUP NEEDED' | ForEach-Object { $_.Line }
         foreach ($line in @($log)) { "RESULT $line" }
     }
-    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { $uninstall = Uninstall-App; if ($uninstall -ceq 'exit=0 remaining=False') { "RESULT uninstall $uninstall" } else { "RESULT CLEANUP NEEDED: uninstall the test build ended with $uninstall" } } }
+    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { $uninstall = Uninstall-App; if ($uninstall -cin 'exit=0 remaining=False', 'not installed') { "RESULT uninstall $uninstall" } else { "RESULT CLEANUP NEEDED: uninstall the test build ended with $uninstall" } } }
     )
     $cleanup
 }
