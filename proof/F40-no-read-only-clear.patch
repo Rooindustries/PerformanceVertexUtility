@@ -1,0 +1,12 @@
+diff --git a/backend/native/Optimizer.Core/NativeFiles.cs b/backend/native/Optimizer.Core/NativeFiles.cs
+index 5396b9bf6..8723d33d3 100644
+--- a/backend/native/Optimizer.Core/NativeFiles.cs
++++ b/backend/native/Optimizer.Core/NativeFiles.cs
+@@ -211,7 +211,6 @@ internal static class NativeFiles
+         catch (Win32Exception error) { return error; }
+         using var attributes = reopened;
+         var cleared = new BasicInformation { Attributes = Settable(original.Attributes & ~1u) };
+-        if (!SetFileInformationByHandle(attributes, 0, ref cleared, size)) return Win32Error("SetFileInformationByHandle(FileBasicInfo) clearing read-only");
+         var deleted = Disposition(handle);
+         if (deleted is null && DeletePendingOn(handle)) return null;
+         var back = new BasicInformation { Attributes = Settable(original.Attributes) };

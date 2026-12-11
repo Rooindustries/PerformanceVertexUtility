@@ -1,0 +1,13 @@
+diff --git a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/ToolLauncherService.cs b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/ToolLauncherService.cs
+index 9868a2678..93c361f49 100644
+--- a/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/ToolLauncherService.cs
++++ b/docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/ToolLauncherService.cs
+@@ -155,7 +155,7 @@ public sealed class ToolLauncherService
+                 entry.ExtractToFile(destination);
+             }
+             File.WriteAllText(Path.Combine(staging, ".complete"), tool.ArchivePath);
+-            try { RooIndustries.Optimizer.OperationFiles.WhileDenied(directory, () => Directory.Move(staging, directory)); }
++            try { Directory.Move(staging, directory); }
+             catch (IOException) when (File.Exists(target) && File.Exists(Path.Combine(directory, ".complete"))) { }
+         }
+         finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }

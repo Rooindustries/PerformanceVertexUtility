@@ -1,0 +1,22 @@
+diff --git a/backend/native/Optimizer.Core/FileLease.cs b/backend/native/Optimizer.Core/FileLease.cs
+index a0b216de3..2bdcb38cf 100644
+--- a/backend/native/Optimizer.Core/FileLease.cs
++++ b/backend/native/Optimizer.Core/FileLease.cs
+@@ -500,7 +500,7 @@ public sealed class FileLease : IDisposable
+ #if GOVERNOR_TEST_HOOKS
+                     TestStorage.DeleteStep?.Invoke(CanonicalName(step.Folder!), child);
+ #endif
+-                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00204020);
++                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00004020);
+                     Enter(steps, step.Folder!, child, new RemoveStep(handle, child, path, kept ? step.Keep : null, true));
+                     continue;
+                 }
+@@ -519,7 +519,7 @@ public sealed class FileLease : IDisposable
+     {
+         steps.Push(step);
+         if ((Basic(step.Entry).FileAttributes & 0x410) != 0x10) return;
+-        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00204021);
++        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00004021);
+         if (Identity(step.Folder) != Identity(step.Entry)) throw new InvalidDataException("The folder was replaced before it could be removed.");
+     }
+ 

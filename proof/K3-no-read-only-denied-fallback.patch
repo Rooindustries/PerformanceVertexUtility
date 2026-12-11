@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/FileLease.cs b/backend/native/Optimizer.Core/FileLease.cs
+index a0b216de3..830517568 100644
+--- a/backend/native/Optimizer.Core/FileLease.cs
++++ b/backend/native/Optimizer.Core/FileLease.cs
+@@ -271,7 +271,7 @@ public sealed class FileLease : IDisposable
+         var immediate = SetDispositionInformation(handle, 21, ref flags, 4);
+         flags = 1 | 0x10;
+         var marked = immediate || SetDispositionInformation(handle, 21, ref flags, 4);
+-        if (!marked && !NativeFiles.DispositionRefused() && !(readOnly && Marshal.GetLastWin32Error() == 5)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
++        if (!marked && !NativeFiles.DispositionRefused()) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+         if (!marked && NativeFiles.ClassicDelete(handle) is { } failure) throw failure;
+         if (!Standard(handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
+         return immediate;

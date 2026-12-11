@@ -1,0 +1,29 @@
+diff --git a/backend/scripts/Invoke-GovernorSetup.ps1 b/backend/scripts/Invoke-GovernorSetup.ps1
+index 52c7e8503..4ab0f9552 100644
+--- a/backend/scripts/Invoke-GovernorSetup.ps1
++++ b/backend/scripts/Invoke-GovernorSetup.ps1
+@@ -74,19 +74,11 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
+     try {Set-Content -LiteralPath $item -Value $Text -Encoding UTF8 -ErrorAction Stop}
+     catch {if(Test-SetupTemporary $item $created $null){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue};throw}
+     $written=$Text+"`r`n"
+-    $started=[DateTime]::UtcNow;$wait=25;$denied=$null
+-    while($true){
+-        if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
+-        $env:RooIndustriesSetupMove='move /y "'+$temporary+'" "'+$Path+'"'
+-        try {$output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /v:off /c '%RooIndustriesSetupMove%' 2>&1)}
+-        finally {Remove-Item Env:RooIndustriesSetupMove -ErrorAction SilentlyContinue}
+-        if($LASTEXITCODE -eq 0){return}
+-        if($null -eq $denied){$denied=@(& (Join-Path $nativeSystem 'net.exe') helpmsg 5|Where-Object {$_})[0]}
+-        $left=5000-([DateTime]::UtcNow-$started).TotalMilliseconds
+-        if($left -le 0 -or (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue).IsReadOnly -or @($output|ForEach-Object {"$_".Trim()}) -notcontains $denied){break}
+-        Start-Sleep -Milliseconds $(if($left -lt $wait){$left}else{$wait})
+-        $wait=$wait*2;if($wait -gt 250){$wait=250}
+-    }
++    if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
++    $env:RooIndustriesSetupMove='move /y "'+$temporary+'" "'+$Path+'"'
++    try {$output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /v:off /c '%RooIndustriesSetupMove%' 2>&1)}
++    finally {Remove-Item Env:RooIndustriesSetupMove -ErrorAction SilentlyContinue}
++    if($LASTEXITCODE -eq 0){return}
+     if((Test-Path -LiteralPath $Path) -and (Test-SetupTemporary $item $created $written)){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue}
+     throw ('Setup could not save '+$Path+': '+($output -join ' '))
+ }

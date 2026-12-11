@@ -1,0 +1,13 @@
+diff --git a/backend/native/Optimizer.Core/FileCleanupEngine.cs b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+index cabf2021a..599eff5dd 100644
+--- a/backend/native/Optimizer.Core/FileCleanupEngine.cs
++++ b/backend/native/Optimizer.Core/FileCleanupEngine.cs
+@@ -377,7 +377,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
+     private static T Written<T>(string path, Func<T> write)
+     {
+         try { return write(); }
+-        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException) { throw new IOException("Windows could not write " + path + ": " + error.Message, error); }
++        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException) { throw new IOException("Windows could not write a check copy: " + error.Message, error); }
+     }
+ 
+     private static FileSnapshot[] CaptureTree(string[] roots)
