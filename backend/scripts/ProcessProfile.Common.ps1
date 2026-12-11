@@ -1013,7 +1013,7 @@ function Get-RooIndustriesLiveProcessIdentity {
     return [pscustomobject]@{
         exists = $true
         verified = $true
-        matches = ($nameMatches -and $pathMatches -and $startTimeMatches)
+        matches = ($nameMatches -and $pathMatches -and ($startTimeMatches -or $startTimeKnown))
         nameMatches = $nameMatches
         pathMatches = $pathMatches
         pathKnown = $pathKnown
