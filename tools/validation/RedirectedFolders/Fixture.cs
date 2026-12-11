@@ -9,7 +9,7 @@ using Microsoft.Win32.SafeHandles;
 public static class FolderFixture {
     public static string Profile, Local, Roaming, Sid, Scenario, Scratch;
     static IntPtr users, machine;
-    public static string Folders;
+    public static string Folders, Machine;
     const string Usf = @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] static extern int RegLoadAppKeyW(string path, out IntPtr key, int access, int options, int reserved);
     [DllImport("advapi32.dll")] static extern int RegOverridePredefKey(IntPtr root, IntPtr key);
@@ -32,6 +32,8 @@ public static class FolderFixture {
         Local=Path.Combine(Profile,"AppData","Local");Roaming=Path.Combine(Profile,"AppData","Roaming");
         if(!Directory.Exists(scratch)||!File.Exists(Path.Combine(scratch,"fixture-owner.txt")))throw new Exception("Unowned fixture");
         Folders=File.ReadAllText(Path.Combine(scratch,"fixture-folders.txt")).Trim();
+        var machineFile=Path.Combine(scratch,"fixture-machine.txt");Machine=File.Exists(machineFile)?File.ReadAllText(machineFile).Trim():null;
+        if(Machine!=null&&(Machine.Length==0||Path.GetFullPath(Machine)!=Machine||!Directory.Exists(Machine)))throw new Exception("Unowned fixture");
         users=Overlay(Path.Combine(scratch,scenario+"-"+host+"-users.hive"),0x80000003);
         using(var key=Registry.Users.CreateSubKey(Sid+"\\"+Usf)) {
             key.SetValue("Local AppData",@"%USERPROFILE%\AppData\Local",RegistryValueKind.ExpandString);key.SetValue("AppData",@"%USERPROFILE%\AppData\Roaming",RegistryValueKind.ExpandString);
@@ -67,8 +69,8 @@ public static class FolderFixture {
             if(scenario=="absent"||scenario=="guid-only") {key.DeleteValue("Local AppData");key.DeleteValue("AppData");if(scenario=="guid-only")key.SetValue("{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}",Path.Combine(Folders,"redir","Local"));}
             if(scenario=="profile-expand") {Local=Path.Combine(Folders,"redir","Local");key.SetValue("Local AppData","%uSeRpRoFiLe%"+Local.Substring(Profile.Length));}
             if(scenario=="protected-move"){Local=Path.Combine(Folders,"new-redirect","Local");Directory.CreateDirectory(Local);key.SetValue("Local AppData",Local);}
-            if(scenario=="marker-damaged"||scenario=="marker-other-sid"){Local=Path.Combine(Folders,scenario,"Local");Directory.CreateDirectory(Local);Directory.CreateDirectory(Path.Combine(Local,"RooIndustriesOptimizationSuite"));key.SetValue("Local AppData",Local);}
-            if(scenario=="marker-missing"){Local=Path.Combine(Folders,"missing-fixture","Local");Directory.CreateDirectory(Local);key.SetValue("Local AppData",Local);}
+            if(scenario=="marker-damaged"||scenario=="marker-other-sid"){Local=Path.Combine(Folders,scenario+"-"+host,"Local");Directory.CreateDirectory(Path.Combine(Local,"RooIndustriesOptimizationSuite"));File.WriteAllText(Path.Combine(Local,"RooIndustriesOptimizationSuite","keep.txt"),"Keep damaged data");key.SetValue("Local AppData",Local);}
+            if(scenario=="marker-missing"){Local=Path.Combine(Folders,scenario+"-"+host,"Local");Directory.CreateDirectory(Local);key.SetValue("Local AppData",Local);}
             if(scenario=="short-path"){Local=Path.Combine(Folders,"short-fixture","Local");Directory.CreateDirectory(Local);var shortPath=Short(Local);key.SetValue("Local AppData",shortPath);Local=Path.GetFullPath(shortPath);}
             if(scenario=="redirect-protected"){Local=Path.Combine(Folders,"protected-fixture","Local");Directory.CreateDirectory(Local);key.SetValue("Local AppData",Local);}
         }
@@ -78,9 +80,10 @@ public static class FolderFixture {
         machine=Overlay(Path.Combine(scratch,scenario+"-"+host+"-machine.hive"),0x80000002);
         using(var key=Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\"+Sid))key.SetValue("ProfileImagePath",Profile);
         if(scenario.StartsWith("other-")){var otherProfile=Path.Combine(Folders,scenario=="other-percent"?"other%profile":"other-profile");Directory.CreateDirectory(otherProfile);using(var key=Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\"+OtherSid))key.SetValue("ProfileImagePath",otherProfile);}
-        using(var key=Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")){key.SetValue("Public",Path.Combine(Path.GetDirectoryName(Profile),"Public"));key.SetValue("ProgramData",@"%SystemDrive%\ProgramData");}
+        using(var key=Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")){key.SetValue("Public",Path.Combine(Path.GetDirectoryName(Profile),"Public"));key.SetValue("ProgramData",Machine==null?@"%SystemDrive%\ProgramData":Path.Combine(Machine,"ProgramData"));}
         if(scenario=="machine-percent"||scenario=="machine-unknown")using(var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList",true)) {
-            var folder=Path.Combine(Folders,scenario=="machine-percent"?"machine%folder":"machine%ROO_F10_NOPE%folder");Directory.CreateDirectory(folder);
+            var folder=Path.Combine(Machine,scenario=="machine-percent"?"machine%folder":"machine%ROO_F10_NOPE%folder");
+            foreach(var path in new[]{folder,Path.Combine(folder,"ProgramData")}){Directory.CreateDirectory(path);var owner=new DirectorySecurity();owner.SetOwner(new SecurityIdentifier("S-1-5-32-544"));new DirectoryInfo(path).SetAccessControl(owner);}
             key.SetValue("Public",Path.Combine(folder,"Public"));key.SetValue("ProgramData",Path.Combine(folder,"ProgramData"));
         }
         using(var key=Registry.LocalMachine.CreateSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"))key.SetValue("PROCESSOR_ARCHITECTURE","ARM64");
