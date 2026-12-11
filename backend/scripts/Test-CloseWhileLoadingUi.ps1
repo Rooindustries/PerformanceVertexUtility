@@ -120,6 +120,8 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend')|Out-Null
     $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
     $backend|Where-Object Name -notin 'native','bin','state'|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
+    New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'modules')|Out-Null
+    Copy-Item -LiteralPath (Join-Path $root 'modules\tool-launchers.json') -Destination (Join-Path $appRoot 'modules')
     $env:MSBUILDDISABLENODEREUSE='1'
     $env:DOTNET_CLI_USE_MSBUILD_SERVER='0'
     $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
