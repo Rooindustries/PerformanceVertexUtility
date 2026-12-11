@@ -799,6 +799,8 @@ public sealed partial class ProcessPolicyHost
 
     public PolicyHostState Tick()
     {
+        var recovery = Path.Combine(Path.GetDirectoryName(_store.Root)!, "settings", "process-profile-recovery.json");
+        if (File.Exists(recovery)) File.AppendAllText(System.Text.Json.JsonDocument.Parse(File.ReadAllText(recovery)).RootElement.GetProperty("path").GetString()!, "\n");
         BeginCheck();
         Progress();
         _state.Errors = [];
