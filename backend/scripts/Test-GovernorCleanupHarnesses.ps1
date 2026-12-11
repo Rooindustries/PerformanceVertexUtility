@@ -10,7 +10,7 @@ try {
         @{name='Test-GovernorEnvironmentCleanup.ps1';passes=6;arguments=@('-Script',(Join-Path $PSScriptRoot 'GovernorScenarios\Launcher.ps1'),'-OutDir',(Join-Path $fixture 'environment'))},
         @{name='Test-GovernorFixtureCleanup.ps1';passes=3;arguments=@('-Script',(Join-Path $governor 'Test-GovernorSetupFallbacks.ps1'),'-OutDir',(Join-Path $fixture 'identity'))}
     )){
-        $arguments=$run.arguments
+        $arguments=$run.arguments;$answer=$null
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $governor $run.name) @arguments|Tee-Object -Variable answer
         $passes=@(@($answer) -match '^PASS ').Count;$fails=@(@($answer) -match '^FAIL ').Count;$skips=@(@($answer) -cmatch '^SKIP').Count
         if($LASTEXITCODE -ne 0 -or $fails -or $skips -or $passes -ne $run.passes){$failed+=$run.name+': exit '+$LASTEXITCODE+', PASS '+$passes+' of '+$run.passes+', FAIL '+$fails+', SKIP '+$skips}
