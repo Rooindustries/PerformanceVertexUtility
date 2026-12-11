@@ -4,54 +4,69 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Skip Linux checks and run Windows checks only
+        type: boolean
+        default: true
+      shard:
+        description: Optional single Windows matrix shard (governor-1, governor-2, suites-1..4)
+        type: string
+        default: ''
+      test_name:
+        description: Optional single backend/scripts PowerShell test file
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  contracts:
+  linux:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.windows_only }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - id: checkout
+        uses: actions/checkout@v4
+      - id: python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: 'pip'
           cache-dependency-path: tools/validation/requirements.txt
-      - uses: actions/setup-dotnet@v4
+      - id: dotnet
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - uses: actions/cache@v4
+      - if: ${{ !cancelled() && steps.dotnet.outcome == 'success' }}
+        uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-contracts-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
+          key: nuget-${{ runner.os }}-linux-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
           restore-keys: |
-            nuget-${{ runner.os }}-contracts-
+            nuget-${{ runner.os }}-linux-
             nuget-${{ runner.os }}-
-      - run: python -m pip install -r tools/validation/requirements.txt
-      - run: python tools/validation/check_baseline.py
-  python-tests:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: tools/validation/requirements.txt
-      - run: python -m pip install -r tools/validation/requirements.txt
-      - run: python -m unittest discover -s tools/validation -p 'test_*.py'
-      - run: python -I tools/validation/Update/check_publish_guard.py --local-only --out "$RUNNER_TEMP/publish-guard.json"
-  powershell:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/cache@v4
         with:
           path: ~/.local/share/powershell/Modules/PSScriptAnalyzer
           key: pssa-1.25.0-${{ runner.os }}
-      - name: Install PSScriptAnalyzer
+      - id: pip
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python -m pip install -r tools/validation/requirements.txt
+      - name: Contracts
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.dotnet.outcome == 'success' }}
+        run: python tools/validation/check_baseline.py
+      - name: Python tests
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
+        run: |
+          python -m unittest discover -s tools/validation -p 'test_*.py'
+          python -I tools/validation/Update/check_publish_guard.py --local-only --out "$RUNNER_TEMP/publish-guard.json"
+      - id: pssa
+        name: Install PSScriptAnalyzer
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         shell: pwsh
         run: |
           $import = {
@@ -66,28 +81,14 @@ jobs:
             }
           }
       - name: Parse and check Windows PowerShell 5.1 syntax
+        if: ${{ !cancelled() && steps.pssa.outcome == 'success' }}
         shell: pwsh
         run: ./tools/validation/check_powershell.ps1
-  dotnet-build:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-dotnet-build-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-dotnet-build-
-            nuget-${{ runner.os }}-
-      - run: python tools/validation/build_dotnet.py
+      - name: Build .NET projects
+        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.dotnet.outcome == 'success' }}
+        run: python tools/validation/build_dotnet.py
   windows:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.HOSTED_WINDOWS_CI == 'true')
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.shard == '' && inputs.test_name == '') || (github.event_name == 'push' && vars.HOSTED_WINDOWS_CI == 'true') }}
     name: windows (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -136,28 +137,10 @@ jobs:
         with:
           name: windows-validation-${{ matrix.shard }}
           path: artifacts/validation/
-  governor-shards:
-    needs: windows
-    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: windows-validation-governor-*
-          path: shards
-      - name: Every governor scenario ran in exactly one shard
-        shell: bash
-        run: |
-          shopt -s globstar
-          pwsh -NoProfile -File backend/scripts/Test-GovernorScenarios.ps1 -List | sort > "$RUNNER_TEMP/expected"
-          test -s "$RUNNER_TEMP/expected" || { echo 'The governor suite listed no scenarios.'; exit 1; }
-          cat shards/**/Test-GovernorScenarios.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
-          diff "$RUNNER_TEMP/expected" "$RUNNER_TEMP/ran" || { echo '< ran in no shard, > ran more than once'; exit 1; }
-  suite-shards:
-    needs: windows
-    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ubuntu-24.04
+  windows-single:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.shard != '' || inputs.test_name != '') }}
+    runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -165,10 +148,94 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
           cache-dependency-path: tools/validation/requirements.txt
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-single-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-single-
+            nuget-${{ runner.os }}-
       - run: python -m pip install -r tools/validation/requirements.txt
-      - uses: actions/download-artifact@v4
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Backend regression suite
+        shell: pwsh
+        env:
+          SHARD_NAME: ${{ inputs.shard }}
+          TEST_NAME: ${{ inputs.test_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import os, re, subprocess, sys
+          from pathlib import Path
+          import yaml
+
+          shard = os.environ.get('SHARD_NAME', '').strip()
+          test_name = os.environ.get('TEST_NAME', '').strip()
+          if shard and test_name:
+              sys.exit('Pass either shard or test_name, not both.')
+          if test_name:
+              if not re.fullmatch(r'Test-[A-Za-z0-9._-]+\.ps1', test_name):
+                  sys.exit(f'Invalid test_name: {test_name!r}')
+              if not (Path('backend/scripts') / test_name).is_file():
+                  sys.exit(f'Unknown test_name: {test_name!r}')
+              args = ['-TestName', test_name]
+          else:
+              wf = yaml.safe_load(Path('.github/workflows/baseline.yml').read_text(encoding='utf-8'))
+              by_shard = {
+                  row['shard']: row['arguments'].split()
+                  for row in wf['jobs']['windows']['strategy']['matrix']['include']
+              }
+              if shard not in by_shard:
+                  sys.exit(f'Unknown shard: {shard!r}. Expected one of: {", ".join(by_shard)}')
+              args = by_shard[shard]
+          rc = subprocess.call([
+              'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+              '-File', 'tools/scripts/Test-Baseline.ps1', *args,
+          ])
+          sys.exit(rc)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-validation-single
+          path: artifacts/validation/
+  verify-shards:
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - id: checkout
+        uses: actions/checkout@v4
+      - id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: tools/validation/requirements.txt
+      - id: pip
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python -m pip install -r tools/validation/requirements.txt
+      - id: download
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/download-artifact@v4
         with:
           pattern: windows-validation-*
           path: shards
+      - name: Every governor scenario ran in exactly one shard
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        shell: bash
+        run: |
+          shopt -s globstar
+          pwsh -NoProfile -File backend/scripts/Test-GovernorScenarios.ps1 -List | sort > "$RUNNER_TEMP/expected"
+          test -s "$RUNNER_TEMP/expected" || { echo 'The governor suite listed no scenarios.'; exit 1; }
+          cat shards/**/Test-GovernorScenarios.stdout.log | tr -d '\r' | grep '^RESULT ' | cut -d' ' -f2 | sort > "$RUNNER_TEMP/ran"
+          diff "$RUNNER_TEMP/expected" "$RUNNER_TEMP/ran" || { echo '< ran in no shard, > ran more than once'; exit 1; }
       - name: Every suite ran in exactly one shard, each shard within its planned budget
+        if: ${{ !cancelled() && steps.download.outcome == 'success' && steps.pip.outcome == 'success' }}
         run: python tools/validation/check_baseline_shards.py shards
