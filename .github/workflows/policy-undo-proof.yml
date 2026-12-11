@@ -1,0 +1,19 @@
+name: Policy undo proof
+on:
+  push:
+    branches:
+      - 'proof/policy-undo-*'
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize CI data folder
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Policy session undo
+        shell: powershell
+        run: .\backend\scripts\Test-ProcessPolicySessionUndo.ps1
