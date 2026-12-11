@@ -39,7 +39,7 @@ $knownSkips=@{
     'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
 }
 $requiredChecks=@{
-    'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
+    'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','tweak-routes exit 0','appx-scopes exit 0','windows-control-output exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
     'setup-fallbacks'=@('setup-fallbacks exit 0')
     'release-build'=@('the dynamic binding guard rejected its own fixture during the release build','the dynamic binding guard passed on the four release assemblies','the release build produced a production installer')
     'static-checks'=@('exactly the three shipped runtimeconfig files are installed','startup hooks are off in app\RooIndustries.OptimizationSuite.App.runtimeconfig.json','startup hooks are off in backend\bin\optimizer\Optimizer.Host.runtimeconfig.json','startup hooks are off in backend\bin\optimizer\session\RooIndustries.SessionHost.runtimeconfig.json','control: Optimizer.Host.exe without those variables','control: RooIndustries.SessionHost.exe without those variables','Optimizer.Host.exe refuses to start with DOTNET_STARTUP_HOOKS set','Optimizer.Host.exe refuses to start with CORECLR_ENABLE_PROFILING and CORECLR_PROFILER_PATH set','RooIndustries.SessionHost.exe refuses to start with DOTNET_STARTUP_HOOKS set','RooIndustries.SessionHost.exe refuses to start with CORECLR_ENABLE_PROFILING and CORECLR_PROFILER_PATH set','the installed product has exactly one uninstall entry')
@@ -1161,6 +1161,9 @@ switch($Phase){
             'optimizer-core'={Invoke-Suite 'backend\scripts\Test-OptimizerCore.ps1' @('-DotNetPath',$dotnet)}
             'build-host'={Invoke-Suite 'backend\scripts\Build-OptimizerHost.ps1' @('-DotNetPath',$dotnet)}
             'tweaks'={Invoke-Suite 'backend\scripts\Test-Tweaks.ps1' @('-DotNetPath',$dotnet)}
+            'tweak-routes'={Invoke-Suite 'backend\scripts\Test-TweakRoutes.ps1' @('-DotNetPath',$dotnet)}
+            'appx-scopes'={Invoke-Suite 'backend\scripts\Test-AppxScopes.ps1'}
+            'windows-control-output'={Invoke-Suite 'backend\scripts\Test-WindowsControlOutput.ps1'}
             'process-policy-worker'={Invoke-Suite 'backend\scripts\Test-ProcessPolicyWorker.ps1' @('-DotNetPath',$dotnet)}
             'protected-sessions'={Invoke-Suite 'backend\scripts\Test-ProtectedGameSessions.ps1' @('-DotNetPath',$dotnet)}
             'tool-launcher'={Invoke-Suite 'tools\scripts\Test-ToolLauncher.ps1' @('-DotNetPath',$dotnet)}
