@@ -165,7 +165,7 @@ try {
             $entry = $preview[$index]
             if ([bool](Get-RooIndustriesPropertyValue $entry 'blocked' $false)) {
                 $stillRunning = -not [bool](Get-RooIndustriesPropertyValue $candidates[$index] 'instanceEnded' $true)
-                if ($stillRunning) { $failed.Add([int](Get-RooIndustriesPropertyValue $entry 'processId' 0)) | Out-Null }
+                
                 $skip = [pscustomobject]@{
                     processId = Get-RooIndustriesPropertyValue $entry 'processId' 0
                     processName = Get-RooIndustriesPropertyValue $entry 'processName' ''
