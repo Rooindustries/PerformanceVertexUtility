@@ -995,7 +995,7 @@ function Get-RooIndustriesLiveProcessIdentity {
     }
     $nameMatches = Test-RooIndustriesProcessNameEquals $live.ProcessName ([string](Get-RooIndustriesPropertyValue $Entry 'processName' ''))
     $currentPath = $null
-    try { $null = $live.get_Handle(); $currentPath = $live.Path } catch {
+    try { $null = $live.Handle; $currentPath = $live.Path } catch {
         $gone = $false
         try { $gone = $live.HasExited } catch { $gone = $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue) }
         return [pscustomobject]@{ exists = $true; verified = $false; matches = $false; instanceEnded = $gone; process = $null; currentControlState = $null; currentPath = $null }
