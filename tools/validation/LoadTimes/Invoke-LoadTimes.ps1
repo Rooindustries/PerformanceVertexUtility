@@ -63,9 +63,12 @@ function Report-UnownedLoadTimesResources {
             "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt"
         } catch { "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
     }
-    foreach ($process in @(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) })) {
-        $retained = "RESULT CLEANUP NEEDED: retained installed process $($process.Id) $($process.Path.Substring($appDir.Length+1))"
+    foreach ($process in @(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue)) {
+        $retained = "RESULT CLEANUP NEEDED: retained installed process $($process.Id)"
         try {
+            $path = $process.Path
+            if ($path -and -not $path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($path) { $retained += ' ' + $path.Substring($appDir.Length+1) }
             $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })
             if ($expected.Count -eq 1) { try { $handle=$process.Handle; if ([RooIndustriesValidationOwnership.Native]::Created($handle).ToString() -ceq [string]$expected[0].creationTimeFileTimeUtc -and [RooIndustriesValidationOwnership.Native]::Image($handle) -ieq $expected[0].imagePath) { continue } } catch {} }
             if($ledger -and (Test-HandoffProcess $ledger $process)){continue}
@@ -156,7 +159,7 @@ finally {
         $log = Get-ChildItem $out -Filter '*.log' -ErrorAction SilentlyContinue | Select-String 'CLEANUP NEEDED' | ForEach-Object { $_.Line }
         foreach ($line in @($log)) { "RESULT $line" }
     }
-    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { "RESULT uninstall " + (Uninstall-App) } }
+    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { $uninstall = Uninstall-App; if ($uninstall -ceq 'exit=0 remaining=False') { "RESULT uninstall $uninstall" } else { "RESULT CLEANUP NEEDED: uninstall the test build ended with $uninstall" } } }
     )
     $cleanup
 }
