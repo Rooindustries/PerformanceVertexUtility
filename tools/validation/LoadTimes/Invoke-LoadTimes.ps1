@@ -56,17 +56,22 @@ function Report-UnownedLoadTimesResources {
     foreach ($candidate in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'ProcessRules' -or $_.TaskName -like 'Roo Industries Protected Session *' -or $_.TaskName -eq 'RooIndustries_EnvironmentControl' -or $_.TaskName -like 'RooIndustries.Timer.*' })) {
         $identity = $candidate.TaskPath + $candidate.TaskName
         if ($ruleTasksBefore -contains $identity -or $sessionTasksBefore -contains $identity) { continue }
-        $expected = @($persistent.tasks | Where-Object { $_.name -ceq $candidate.TaskName -and $_.path -ceq $candidate.TaskPath })
-        if ($expected.Count -eq 1) { try { Assert-OwnedTaskUnchanged $expected[0]; continue } catch {} }
-        if($ledger -and (Test-HandoffTask $ledger $candidate.TaskName $candidate.TaskPath)){continue}
-        "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt"
+        try {
+            $expected = @($persistent.tasks | Where-Object { $_.name -ceq $candidate.TaskName -and $_.path -ceq $candidate.TaskPath })
+            if ($expected.Count -eq 1) { try { Assert-OwnedTaskUnchanged $expected[0]; continue } catch {} }
+            if($ledger -and (Test-HandoffTask $ledger $candidate.TaskName $candidate.TaskPath)){continue}
+            "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt"
+        } catch { "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
     }
     foreach ($process in @(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) })) {
-        $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })
-        if ($expected.Count -eq 1) { try { $handle=$process.Handle; if ([RooIndustriesValidationOwnership.Native]::Created($handle).ToString() -ceq [string]$expected[0].creationTimeFileTimeUtc -and [RooIndustriesValidationOwnership.Native]::Image($handle) -ieq $expected[0].imagePath) { continue } } catch {} }
-        if($ledger -and (Test-HandoffProcess $ledger $process)){continue}
-        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.Id)
-        "RESULT CLEANUP NEEDED: retained installed process $($process.Id) $($process.Path.Substring($appDir.Length+1)) started $(if($row){$row.CreationDate.ToUniversalTime().ToString('o')}) command line $(if($row){$row.CommandLine}) without a matching completed-child receipt"
+        $retained = "RESULT CLEANUP NEEDED: retained installed process $($process.Id) $($process.Path.Substring($appDir.Length+1))"
+        try {
+            $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })
+            if ($expected.Count -eq 1) { try { $handle=$process.Handle; if ([RooIndustriesValidationOwnership.Native]::Created($handle).ToString() -ceq [string]$expected[0].creationTimeFileTimeUtc -and [RooIndustriesValidationOwnership.Native]::Image($handle) -ieq $expected[0].imagePath) { continue } } catch {} }
+            if($ledger -and (Test-HandoffProcess $ledger $process)){continue}
+            $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.Id)
+            "$retained started $(if($row){$row.CreationDate.ToUniversalTime().ToString('o')}) command line $(if($row){$row.CommandLine}) without a matching completed-child receipt"
+        } catch { "$retained without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
     }
 }
 
@@ -144,6 +149,7 @@ if (-not $script:ChildCompleted) { throw 'The scenario did not finish with exit 
 }
 finally {
     function Step([string]$what, [scriptblock]$body) { try { & $body } catch { "RESULT CLEANUP NEEDED: $what failed: " + $_.Exception.Message } }
+    $cleanup = @(
     Step 'remove the owned scheduled task' { Remove-OwnedTask $taskReceipt }
     Step 'report resources retained for their owner' { Report-UnownedLoadTimesResources }
     Step 'read the scenario log' {
@@ -151,6 +157,12 @@ finally {
         foreach ($line in @($log)) { "RESULT $line" }
     }
     if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { "RESULT uninstall " + (Uninstall-App) } }
+    )
+    $cleanup
 }
 "RESULT out=$out"
 Get-Content (Join-Path $out $(if ($scenarioScript) { "$Scenario.log" } else { 'LOADTIMES.md' })) -ErrorAction SilentlyContinue
+$scenarioLog = Join-Path $out $(if ($scenarioScript) { "$Scenario.log" } else { 'loadtimes.log' })
+$lines = @(if (Test-Path -LiteralPath $scenarioLog) { Get-Content -LiteralPath $scenarioLog })
+$result = @($lines -match 'RESULT failures=')[-1]
+if (-not (Test-Path -LiteralPath $scenarioLog) -or @($lines -cmatch '^\s*(\d{4}-\d{2}-\d{2}T[^ ]+ +|\d{2}:\d{2}:\d{2}\.\d+Z +)?(FAIL|FATAL|ERROR|SKIP(PED)?|NOT RUN)(\s|:|$)').Count -or @($cleanup -match 'CLEANUP NEEDED').Count -or ($scenarioScript -and $result -notmatch 'RESULT failures=0(\s|$)')) { exit 1 }
