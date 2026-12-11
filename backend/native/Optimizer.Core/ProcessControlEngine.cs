@@ -337,7 +337,7 @@ public sealed class ProcessControlEngine
                 var incoming = change.Status;
                 var confirmed = incoming == "applied";
                 var clamped = incoming is "applyIntent" or "restoreIntent" && change.Error is ApplyReadback or RestoreReadback ? change.Observed : null;
-                bool Ours(JsonElement value) => ProcessTarget.Equivalent(change.Name, value, change.Desired) || clamped is { } seen && ProcessTarget.Equivalent(change.Name, value, seen);
+                bool Ours(JsonElement value) => ProcessTarget.Equivalent(change.Name, value, change.Desired);
                 var settled = false;
                 var current = target.Read(change.Name).Require();
                 for (var round = 0; ; round++)
