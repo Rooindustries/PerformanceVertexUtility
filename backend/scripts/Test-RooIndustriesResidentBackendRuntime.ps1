@@ -384,10 +384,10 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
         process = info.process;
         Id = info.processId;
     }
-    public void DenyTermination() {
+    public void Deny(uint access) {
         IntPtr descriptor;
-        const string denyTerminate = "D:(D;;0x1;;;WD)(A;;0x1FFFFF;;;OW)(A;;0x1FFFFF;;;SY)(A;;0x1FFFFF;;;BA)";
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(denyTerminate, 1, out descriptor, IntPtr.Zero))
+        var deny = "D:(D;;0x" + access.ToString("X") + ";;;WD)(A;;0x1FFFFF;;;OW)(A;;0x1FFFFF;;;SY)(A;;0x1FFFFF;;;BA)";
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(deny, 1, out descriptor, IntPtr.Zero))
             throw new Win32Exception();
         try { if (!SetKernelObjectSecurity(process, 4, descriptor)) throw new Win32Exception(); }
         finally { LocalFree(descriptor); }
@@ -632,7 +632,7 @@ try {
     $denied = New-Object RooIndustriesSuspendedProcess -ArgumentList $hostExe, $fixtureArguments
     $suspended.Add($open)
     $suspended.Add($denied)
-    $denied.DenyTermination()
+    $denied.Deny(1)
     $limitedOut = Join-Path $tempRoot 'limited-open.txt'
     $limitedScript = Format-RooIndustriesScript (@(
         '$signature = ''[DllImport("kernel32.dll", SetLastError = true)]'''
@@ -663,7 +663,8 @@ try {
     $refused = $false
     try {
         if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege(0) }
-        try { ([RooIndustriesGovernorHandle]::Open($denied.Id, $true)).Dispose() } catch { $refused = $true }
+        try { $opened = [RooIndustriesGovernorHandle]::Open($denied.Id, $true); if ($opened) { $opened.Dispose() } }
+        catch { $refused = $_.Exception.InnerException.NativeErrorCode -eq 5 }
         $partial = Remove-Governor
     } finally {
         if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege($tokenBefore -band 2) }
@@ -682,6 +683,112 @@ try {
         Add-Failure "One governor that could not be opened stopped cleanup of the others: $seen"
     }
     $denied.Dispose()
+    Assert-Clean (Remove-Governor)
+
+    $sealed = New-Object RooIndustriesSuspendedProcess -ArgumentList $probeExe, ''
+    $suspended.Add($sealed)
+    $sealed.Deny(0x1FFFFF)
+    $csrss = @(Get-Process -Name csrss)[0]
+    $service = @(Get-CimInstance Win32_Service -Filter "State = 'Running' AND StartName = 'LocalSystem'" -ErrorAction Stop |
+        Where-Object { (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).ProcessName -eq 'svchost' })[0]
+    $closed = @(@('a process the app cannot open', $sealed.Id), @('csrss.exe', $csrss.Id), @('System', 4))
+    $answers = New-Object System.Collections.Generic.List[string]
+    if ($service) { $closed += ,@('a SYSTEM svchost.exe', $service.ProcessId) }
+    else { $answers.Add('a SYSTEM svchost.exe: no running LocalSystem service is hosted in svchost.exe') }
+    $notGovernor = @()
+    $killRefused = $false
+    $tokenBefore = [RooIndustriesSuspendedProcess]::DebugPrivilegeAttributes()
+    try {
+        if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege(0) }
+        $tokenDuring = [RooIndustriesSuspendedProcess]::DebugPrivilegeAttributes()
+        foreach ($case in $closed) {
+            $opens = @({ [RooIndustriesGovernorHandle]::Open($case[1], $false) },
+                { Open-RooIndustriesResidentGovernor $policyRoot $case[1] '' $hostExe })
+            foreach ($open in $opens) {
+                try {
+                    $found = & $open
+                    if ($null -ne $found) { $found.Dispose(); $answers.Add("$($case[0]): opened") }
+                } catch { $answers.Add("$($case[0]): $($_.Exception.Message)") }
+            }
+        }
+        try { $opened = [RooIndustriesGovernorHandle]::Open($sealed.Id, $true); if ($opened) { $opened.Dispose() } }
+        catch { $killRefused = $_.Exception.InnerException.NativeErrorCode -eq 5 }
+        $notGovernor = foreach ($id in @(4, $sealed.Id)) {
+            @((Invoke-Footprint $policyRoot $id 5).result.errors | ForEach-Object { $_.message }) -join ' '
+        }
+    } finally {
+        if ($tokenBefore -ge 0) { [RooIndustriesSuspendedProcess]::SetDebugPrivilege($tokenBefore -band 2) }
+        $sealed.Dispose()
+    }
+    $debugOff = $tokenDuring -lt 0 -or ($tokenDuring -band 2) -eq 0
+    if ($debugOff -and $answers.Count -eq 0) {
+        Add-Pass 'Without debug rights, opening to read a process the app cannot open, csrss.exe, a SYSTEM svchost.exe or System finds no governor and no error'
+    } else {
+        Add-Failure "Opening to read a process that is not a governor did not come back empty: debug=$tokenDuring $($answers -join '; ')"
+    }
+    $expected = 'That process is not the governor of these rules.'
+    if (@($notGovernor).Count -eq 2 -and @($notGovernor | Where-Object { $_ -ne $expected }).Count -eq 0) {
+        Add-Pass 'Measuring System or a process the app cannot open says that process is not the governor'
+    } else {
+        Add-Failure "Measuring a process that is not a governor gave another answer: $($notGovernor -join ' | ')"
+    }
+    if ($killRefused) {
+        Add-Pass 'Opening a live process the app cannot open to end it still fails with access denied'
+    } else {
+        Add-Failure 'Opening a live process the app cannot open to end it did not fail with access denied'
+    }
+
+    $escaped = New-Object System.Collections.Generic.List[string]
+    $rounds = New-Object System.Collections.Generic.List[string]
+    $workerPath = Join-Path $PSScriptRoot 'Invoke-ProcessPolicyWorker.ps1'
+    $stopArguments = Join-RooIndustriesWindowsArguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $workerPath,
+        '-Action', 'Remove', '-PolicyRoot', $policyRoot, '-DotNetPath', $DotNetPath, '-HostDirectory', $hostDirectory,
+        '-ConfirmApply')
+    foreach ($round in 1..5) {
+        $start = Start-Governor
+        if (-not $start.started) { $rounds.Add("${round}: no governor"); continue }
+        $id = $script:governor.ProcessId
+        $created = [string]$script:governor.CreationFileTime
+        $script:governor.Dispose()
+        $script:governor = $null
+        $calls = 0
+        $live = 0
+        $stopStart = [Diagnostics.ProcessStartInfo]@{ FileName = 'powershell.exe'; RedirectStandardOutput = $true
+            RedirectStandardError = $true; Arguments = $stopArguments }
+        $stopper = [RooIndustriesJobChild]::Start($stopStart)
+        try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(60)
+            do {
+                $left = 0
+                foreach ($terminate in @($false, $true)) {
+                    $calls++
+                    try {
+                        $found = [RooIndustriesGovernorHandle]::Open($id, $terminate)
+                        if ($found -and [string]$found.CreationFileTime -eq $created) {
+                            $left++
+                            $live++
+                            if (-not ($found.ImagePath -and $found.CommandLine)) { $escaped.Add('a handle that was not verified') }
+                        }
+                        if ($found) { $found.Dispose() }
+                    } catch { $escaped.Add("Open terminate=${terminate}: $($_.Exception.InnerException.Message)") }
+                }
+                $calls++
+                try {
+                    $found = Open-RooIndustriesResidentGovernor $policyRoot $id $created $hostExe
+                    if ($found) { $left++; $live++; $found.Dispose() }
+                } catch { $escaped.Add("Open-RooIndustriesResidentGovernor: $($_.Exception.Message)") }
+            } while ($left -gt 0 -and [DateTime]::UtcNow -lt $deadline)
+            $stopper.Finish(120000, 'The governor removal')
+        } finally { $stopper.Dispose() }
+        $rounds.Add("${round}: calls=$calls live=$live left=$left")
+    }
+    $endedEveryRound = @($rounds | Where-Object { $_ -notlike '*left=0' }).Count -eq 0
+    if ($rounds.Count -eq 5 -and $endedEveryRound -and $escaped.Count -eq 0) {
+        Add-Pass "Opening a governor while it exits gives a verified live governor or nothing, never an error: $($rounds -join ', ')"
+    } else {
+        $kinds = @($escaped | Group-Object | ForEach-Object { "$($_.Count)x $($_.Name)" }) -join '; '
+        Add-Failure "Opening a governor while it exits let an error through or never ended: $($rounds -join ', ') $kinds"
+    }
     Assert-Clean (Remove-Governor)
 
     $softHyphen = [string][char]0xAD
@@ -712,6 +819,12 @@ try {
     Copy-Item -LiteralPath $probeExe -Destination $lockedExe
     $locked = Start-Process -FilePath $lockedExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
     $decoys.Add($locked)
+    $strangers = foreach ($start in @(@($lockedExe, ''), @($hostExe, ('policy-run "' + $lockedExe + '"')))) {
+        $stranger = New-Object RooIndustriesSuspendedProcess -ArgumentList $start
+        $suspended.Add($stranger)
+        $handle = [RooIndustriesGovernorHandle]::Open($stranger.Id, $false)
+        try { [pscustomobject]@{ process = $stranger; created = [string]$handle.CreationFileTime } } finally { $handle.Dispose() }
+    }
     $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
     $lockedFile = [IO.FileInfo]$lockedExe
     $lockedFolder = [IO.DirectoryInfo](Split-Path $lockedExe -Parent)
@@ -727,6 +840,9 @@ try {
         $unreadable = $false
         try { $null = [RooIndustriesGovernorHandle]::FileKey($lockedExe) } catch { $unreadable = $true }
         $unresolved = Remove-Governor
+        $strangerSaid = foreach ($stranger in $strangers) {
+            @((Invoke-Footprint $policyRoot $stranger.process.Id 5 $stranger.created).result.errors | ForEach-Object { $_.message }) -join ' '
+        }
     } finally {
         $folderAcl = $lockedFolder.GetAccessControl('Access')
         $null = $folderAcl.RemoveAccessRule($folderRule)
@@ -743,8 +859,31 @@ try {
         $seen = "unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.HasExited)"
         Add-Failure "A candidate whose program could not be checked was treated as settled: $seen"
     }
+    $strangerNamed = @($unresolved.problems | Where-Object { $_ -like "process $($strangers[1].process.Id):*" }).Count -gt 0
+    if (@($strangerSaid).Count -eq 2 -and @($strangerSaid | Where-Object { $_ -ne $expected }).Count -eq 0 -and -not $strangerNamed) {
+        Add-Pass 'A process that is not a governor, whose program or named request file cannot be read, is not the governor when measured or cleaned up'
+    } else {
+        Add-Failure "A process that is not a governor, whose program or named request file cannot be read, gave an error: named=$strangerNamed $($strangerSaid -join ' | ')"
+    }
+    foreach ($stranger in $strangers) { $stranger.process.Dispose() }
     Stop-RooIndustriesValidationProcess $locked
     Assert-Clean (Remove-Governor)
+
+    $requestPath = Join-Path $policyRoot 'worker-request.json'
+    $requestAway = Join-Path $tempRoot 'worker-request.away.json'
+    $namesRequest = New-Object RooIndustriesSuspendedProcess -ArgumentList $hostExe, ('policy-run "' + $requestPath + '"')
+    $suspended.Add($namesRequest)
+    Move-Item -LiteralPath $requestPath -Destination $requestAway
+    try { $requestGone = Remove-Governor } finally { Move-Item -LiteralPath $requestAway -Destination $requestPath }
+    $reported = @($requestGone.problems | Where-Object { $_ -like "process $($namesRequest.Id):*worker-request.json*" }).Count -gt 0
+    if (-not $requestGone.clean -and $reported -and -not $namesRequest.Exited) {
+        Add-Pass 'A process naming this fixture''s request file while that file cannot be read fails cleanup with the read error'
+    } else {
+        $seen = "clean=$($requestGone.clean) reported=$reported ended=$($namesRequest.Exited) $($requestGone.problems -join '; ')"
+        Add-Failure "A process naming this fixture's unreadable request file was left out of cleanup: $seen"
+    }
+    Assert-Clean (Remove-Governor)
+    $namesRequest.Dispose()
 
     Assert-GovernorStarted (Start-Governor) 'before its task launches again'
     $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
