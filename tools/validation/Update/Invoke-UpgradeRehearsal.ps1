@@ -255,7 +255,7 @@ try{
  $pendingPath=Join-Path $updates 'pending-install.json'
  $pending=[IO.File]::ReadAllText((Get-HarnessLongPath $pendingPath))|ConvertFrom-Json;Save 'pending-install-observed.json' $pending
  Check 'real updater pending record matches both versions' $pending ($pending.fromVersion -ceq $OldVersion -and $pending.toVersion -ceq $NewVersion -and $pending.logPath -ieq (Join-Path $updates ('install-'+$NewVersion+'.log')))
- if(-not$script:app.WaitForExit(30000)){throw 'Owned app did not close for update.'}
+ if(-not$script:app.WaitForExit(30000)){throw 'Owned app did not close for update.'};if($script:app.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$script:app.ExitCode.ToString('X8')+' instead of 0 when it closed for the update')}
  $script:owned=$null;$script:app=$null;$script:window=$null;$script:launchAfter=$script:installPressed
  Attach;Follow;Settings;$updated=WaitStatus ('Updated to version '+$NewVersion) 120;$shown=$script:recording.state.frames;WaitFor {$script:recording.state.frames -ge $shown+15} 30 'three seconds of recording after the update'|Out-Null;Stop-Recording;Shot 'after-new-settings'
  Check 'new version relaunched with the updated banner' @{status=$updated;pid=$script:app.Id;path=$script:app.Path} ($updated -ceq ('Updated to version '+$NewVersion) -and $script:app.Path -ieq $exe)

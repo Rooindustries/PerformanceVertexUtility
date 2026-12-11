@@ -156,7 +156,8 @@ function Stop-RooIndustriesApp {
         }
         $closeRequestedUtc=[DateTime]::UtcNow.ToString('o')
         foreach($child in $held){$child.record.closeRequestedUtc=$closeRequestedUtc}
-        if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } }
+        $appForced = $false
+        if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt; $appForced = $true } }
         $waitClock=[Diagnostics.Stopwatch]::StartNew()
         foreach ($child in $held) {
             $remaining=[Math]::Max(0,60000-[int]$waitClock.ElapsedMilliseconds)
@@ -172,6 +173,9 @@ function Stop-RooIndustriesApp {
         if ($waitRows.Count) { $waitRows.ToArray() | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir ('app-child-wait-'+[Guid]::NewGuid().ToString('N')+'.json')) -Encoding UTF8 }
     }
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'CLEANUP NEEDED: another app process remains; retained without an ownership receipt.' }
+    $app = $script:App; if ($appForced -or ($app -and $app.ExitCode -ne 0)) { $script:App = $null; $script:AppReceipt = $null }
+    if ($appForced) { throw 'The app was still running 20 s after its window was closed and was stopped by force' }
+    if ($app -and $app.ExitCode -ne 0) { throw ('The app ended with exit code 0x' + $app.ExitCode.ToString('X8') + ' instead of 0') }
     Start-Sleep 1
 }
 function Data-Root {
@@ -361,7 +365,7 @@ if ($Part -in 'both', 'governor') {
     finally {
         if ($script:RuleSaved) {
             try {
-                if (-not $script:App -or $script:App.HasExited) { Start-RooIndustriesApp }
+                Restart-ExitedValidationApp
                 Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
                 try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
                 Pick 'ProcessRulesList' ($ruleName + '*')
