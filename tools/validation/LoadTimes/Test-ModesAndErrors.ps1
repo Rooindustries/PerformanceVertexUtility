@@ -139,6 +139,7 @@ try {
     Start-RooIndustriesApp
     Check-Mode $true 'with simple mode on at launch'
     Set-Simple $false | Out-Null
+    Stop-Process -Id $script:App.Id -Force; $script:App.WaitForExit(); Log ('proof: ended the app with exit code 0x' + $script:App.ExitCode.ToString('X8'))
     Check-Mode $false 'after switching simple mode off'
     Set-Simple $true | Out-Null
     Check-Mode $true 'after switching simple mode back on'
