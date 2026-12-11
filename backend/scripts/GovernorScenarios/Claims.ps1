@@ -396,7 +396,9 @@ function Test-ScenarioClaimsUndoLiveGameSession {
     $state=Join-Path $repo 'backend\state'
     Set-Field $probe 'ioPriority' 1
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
-    Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'applied' ([ordered]@{status=$applied.status;cpuPriority=$cpu;ioPriority=(Read-Field $probe 'ioPriority')})
+    Assert ($applied.status -eq 'applied' -and $cpu -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
     $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 150 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game' 'Normal');stateRoot=$state}
     $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 2} 30 100
     Note 'raised' ([ordered]@{seconds=$raised;cpuPriority=(Read-Field $probe 'cpuPriority');ioPriority=(Read-Field $probe 'ioPriority')})
