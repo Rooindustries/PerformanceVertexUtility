@@ -38,7 +38,7 @@ if($InstalledEpochLease){$script:HandoffContext=New-HandoffContext $OutRoot $Ins
 function Uninstall-App {
     $uninstaller = Get-ChildItem $appDir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $uninstaller) { return 'not installed' }
-    if (@(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) }).Count) { throw 'CLEANUP NEEDED: installed processes remain; close them through their owner before uninstall.' }
+    if (@(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $id = $_.Id; try { ([RooIndustriesValidationOwnership.Native]::ImageOf($id) -replace '^\\\\\?\\').StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) } catch { [bool](Get-Process -Id $id -ErrorAction SilentlyContinue) } }).Count) { throw 'CLEANUP NEEDED: installed processes remain; close them through their owner before uninstall.' }
     $p = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
     for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
     return "exit=$($p.ExitCode) remaining=$(Test-Path $exe)"
@@ -66,7 +66,8 @@ function Report-UnownedLoadTimesResources {
     foreach ($process in @(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue)) {
         $retained = "RESULT CLEANUP NEEDED: retained installed process $($process.Id)"
         try {
-            $path = $process.Path
+            $path = $null
+            try { $path = [RooIndustriesValidationOwnership.Native]::ImageOf($process.Id) -replace '^\\\\\?\\' } catch { if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { continue }; $retained += ' ' + $process.ProcessName + ' with an unreadable image (' + $_.Exception.Message + ')' }
             if ($path -and -not $path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
             if ($path) { $retained += ' ' + $path.Substring($appDir.Length+1) }
             $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })
@@ -159,7 +160,7 @@ finally {
         $log = Get-ChildItem $out -Filter '*.log' -ErrorAction SilentlyContinue | Select-String 'CLEANUP NEEDED' | ForEach-Object { $_.Line }
         foreach ($line in @($log)) { "RESULT $line" }
     }
-    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { $uninstall = Uninstall-App; if ($uninstall -ceq 'exit=0 remaining=False') { "RESULT uninstall $uninstall" } else { "RESULT CLEANUP NEEDED: uninstall the test build ended with $uninstall" } } }
+    if ($Uninstall -or ($Scenario -in $standalone -and $SetupPath -and -not $installedBefore -and -not $KeepInstalled)) { Step 'uninstall the test build' { $uninstall = Uninstall-App; if ($uninstall -cin 'exit=0 remaining=False', 'not installed') { "RESULT uninstall $uninstall" } else { "RESULT CLEANUP NEEDED: uninstall the test build ended with $uninstall" } } }
     )
     $cleanup
 }
