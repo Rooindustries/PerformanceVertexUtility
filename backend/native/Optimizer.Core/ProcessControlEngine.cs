@@ -374,7 +374,7 @@ public sealed class ProcessControlEngine
                             LeaveAsSet(change, current);
                             return true;
                         }
-                        if (holders.Unsure is { } unsure) throw new InvalidOperationException(unsure);
+                        if (holders.Unsure is not null) { LeaveAsSet(change, current); return true; }
                         if (holders.Journals.Length > 0) { current = Release(change.Name, holders.Journals); continue; }
                     }
                     change.Status = "restoreIntent";
