@@ -889,7 +889,7 @@ function Get-RooIndustriesProcessPolicyLiveIdentity {
     $startTimeMatches = Test-RooIndustriesProcessStartTime $expectedStartTimeUtc $controlState.startTimeUtc
     $startTimeKnown = -not [string]::IsNullOrWhiteSpace([string]$expectedStartTimeUtc) -and -not [string]::IsNullOrWhiteSpace([string]$controlState.startTimeUtc)
     $matches = ($nameMatches -and $pathMatches -and $startTimeMatches)
-    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the policy entry.' } elseif (-not $pathMatches) { $pathReason } elseif (-not $startTimeKnown) { 'Live process start time could not be verified.' } else { 'Live process start time does not match the policy entry, so it is a different process.' }
+    $reason = if ($matches) { $null } elseif (-not $nameMatches) { 'Live process name does not match the policy entry.' } elseif (-not $pathMatches) { $pathReason } else { 'Live process start time does not match the policy entry, so it is a different process.' }
     $exitedNow = -not $controlState.exists
     if (-not $exitedNow) { try { $exitedNow = $live.HasExited } catch { $exitedNow = $false } }
     $knownPathMismatch = -not $pathMatches -and -not [string]::IsNullOrWhiteSpace([string]$currentPath)
