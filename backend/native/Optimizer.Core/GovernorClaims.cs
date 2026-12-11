@@ -62,8 +62,10 @@ internal static class GovernorClaims
 
     public static Own? OwnChange(RunningProcess identity, string field, JsonElement current, string dataRoot, string? repoRoot, string journalPath)
     {
-        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath, out var doubts);
+        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath, out var doubts, out var unverified);
         var holders = claims.Where(claim => claim.Journal is { } path && Sets(path, field, current)).Select(claim => claim.Journal!).ToArray();
+        if (holders.Length == 0 && unverified.FirstOrDefault(claim => Sets(claim, field, current) != false) is { } unknown)
+            return new([], "The saved " + unknown.Feature + " change has no start time, so this app's start time could not be verified. Nothing was restored.");
         if (holders.Length > 0 || claims.Any(claim => claim.Journal is null && Sets(claim, field, current) == true)) return new(holders);
         if (doubts.FirstOrDefault() is { } doubt) return new([], "A saved change file is damaged: " + Shown(doubt.Path, dataRoot) + " (" + doubt.Reason.Trim() + "). Undo left this setting alone.");
         if (claims.FirstOrDefault(claim => claim.Journal is null && Sets(claim, field, current) is null) is { } unsure)
@@ -80,7 +82,7 @@ internal static class GovernorClaims
 
     public static (string[] Journals, ReleasedClaim[] Released) SetBack(RunningProcess identity, string field, JsonElement current, JsonElement desired, DateTime appliedAt, string dataRoot, string? repoRoot, string journalPath)
     {
-        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath, out _);
+        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath, out _, out _);
         var journals = claims.Where(claim => claim.Journal is { } path && StartsFrom(path, field, current, desired, appliedAt)).Select(claim => claim.Journal!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var released = claims.Where(claim => claim.Journal is null && claim.Checks is not null && claim.Record is not null && claim.Captured is { } captured && captured > appliedAt)
             .SelectMany(claim => claim.Checks!.Where(check => check.Field == field && check.Original is { } original && Same(field, desired, original) == true &&
@@ -89,13 +91,15 @@ internal static class GovernorClaims
         return (journals, released);
     }
 
-    private static Claim[] Overlapping(RunningProcess identity, string field, string dataRoot, string? repoRoot, string journalPath, out Doubt[] doubts)
+    private static Claim[] Overlapping(RunningProcess identity, string field, string dataRoot, string? repoRoot, string journalPath, out Doubt[] doubts, out Claim[] unverified)
     {
         var self = Path.GetFullPath(journalPath);
         var journals = Journals(dataRoot, "process-*").Concat(SessionJournals(dataRoot)).Where(path => !string.Equals(Path.GetFullPath(path), self, StringComparison.OrdinalIgnoreCase));
         var evidence = Collect(new Evidence(dataRoot, ProcessTarget.ControlNames.ToHashSet(StringComparer.Ordinal)), journals, repoRoot);
         doubts = evidence.Doubts.Where(doubt => doubt.Fields.Contains(field)).ToArray();
-        return evidence.Claims.Where(claim => claim.Fields.Contains(field) && SameInstance(claim, identity)).ToArray();
+        var fielded = evidence.Claims.Where(claim => claim.Fields.Contains(field) && claim.ProcessId == identity.ProcessId).ToArray();
+        unverified = fielded.Where(claim => claim.Created is null && string.Equals(FileName(claim), Path.GetFileName(identity.ExecutablePath), StringComparison.OrdinalIgnoreCase)).ToArray();
+        return fielded.Where(claim => SameInstance(claim, identity)).ToArray();
     }
 
     private static bool? Sets(Claim claim, string field, JsonElement current) => claim.Checks is null ? true :
@@ -122,9 +126,10 @@ internal static class GovernorClaims
         return evidence;
     }
 
-    private static bool SameInstance(Claim claim, RunningProcess identity) => claim.ProcessId == identity.ProcessId && (claim.Created is { } created
-        ? created.ToString(CultureInfo.InvariantCulture) == identity.CreationTimeFileTimeUtc
-        : string.Equals(FileName(claim), Path.GetFileName(identity.ExecutablePath), StringComparison.OrdinalIgnoreCase));
+    private static bool SameInstance(Claim claim, RunningProcess identity) => claim.ProcessId == identity.ProcessId && Started(claim, identity.CreationTimeFileTimeUtc);
+
+    private static bool Started(Claim claim, string? creation) =>
+        claim.Created is { } created && long.TryParse(creation, NumberStyles.None, CultureInfo.InvariantCulture, out var actual) && actual == created;
 
     private static bool OtherAccount(Claim claim, string account, Dictionary<int, string?> owners)
     {
@@ -183,7 +188,7 @@ internal static class GovernorClaims
         {
             try
             {
-                if (claim.Created is { } created && target.Identity().CreationTimeFileTimeUtc != created.ToString(CultureInfo.InvariantCulture)) return null;
+                if (!Started(claim, target.Identity().CreationTimeFileTimeUtc)) return null;
             }
             catch (Exception) { return Exited(claim.ProcessId) ? null : values; }
             foreach (var name in names)
@@ -414,13 +419,8 @@ internal static class GovernorClaims
         return string.Equals(Path.GetFileName(rule.ExecutablePath), FileName(claim), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool Running(Claim claim, Dictionary<int, SnapshotProcess> running)
-    {
-        if (!running.TryGetValue(claim.ProcessId, out var live)) return false;
-        if (claim.Created is { } created)
-            return long.TryParse(live.CreationTimeFileTimeUtc, NumberStyles.None, CultureInfo.InvariantCulture, out var actual) && actual == created;
-        return string.Equals(live.ImageName, FileName(claim), StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool Running(Claim claim, Dictionary<int, SnapshotProcess> running) =>
+        running.TryGetValue(claim.ProcessId, out var live) && Started(claim, live.CreationTimeFileTimeUtc);
 
     private static string FileName(Claim claim) => string.IsNullOrWhiteSpace(claim.ExecutablePath) ? claim.ImageName ?? "this app" : Path.GetFileName(claim.ExecutablePath);
 
