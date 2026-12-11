@@ -1,0 +1,124 @@
+param([string]$OutDir=(Join-Path $PWD 'artifacts\loadtimes-exit-proof'))
+$ErrorActionPreference='Stop'
+$Source=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+[IO.Directory]::CreateDirectory($OutDir)|Out-Null
+$failures=0
+function Line([string]$Text){Write-Host $Text;Add-Content -LiteralPath (Join-Path $OutDir 'proof.log') -Value $Text}
+function Check([bool]$Ok,[string]$Name){if($Ok){Line ('PASS '+$Name)}else{$script:failures++;Line ('FAIL '+$Name)}}
+$appDir='C:\Program Files\Roo Industries\Optimization Suite'
+$exe=Join-Path $appDir 'app\RooIndustries.OptimizationSuite.App.exe'
+$copy=Join-Path $OutDir 'LoadTimes'
+$probe=Join-Path $env:TEMP 'RooIndustriesLoadTimesProbe.exe'
+$fixture=@'
+param([string]$OutDir,[string]$Exe)
+$rows=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture-rows.txt')
+[IO.File]::WriteAllLines((Join-Path $OutDir '__LOG__'),[string[]]$rows)
+'x'|Set-Content (Join-Path $OutDir '__DONE__')
+exit 0
+'@
+try {
+    if(Test-Path -LiteralPath $appDir){throw 'Proof install folder already exists'}
+    [IO.Directory]::CreateDirectory((Split-Path $exe -Parent))|Out-Null
+    Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') -Destination $exe
+    Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $appDir 'unins000.exe') -TypeDefinition @'
+using System; using System.IO;
+public static class FixtureUninstaller { public static int Main(string[] a) { string dir = AppDomain.CurrentDomain.BaseDirectory; if (File.ReadAllText(Path.Combine(dir, "fixture-uninstall.txt")).Trim() == "clean") { File.Delete(Path.Combine(dir, @"app\RooIndustries.OptimizationSuite.App.exe")); return 0; } return 1; } }
+'@
+    Copy-Item -LiteralPath (Join-Path $Source 'tools\validation\LoadTimes') -Destination $copy -Recurse
+    $fixture.Replace('__LOG__','sign-in-hold.log').Replace('__DONE__','sign-in-hold.done')|Set-Content -LiteralPath (Join-Path $copy 'Test-SignInHold.ps1')
+    $fixture.Replace('__LOG__','loadtimes.log').Replace('__DONE__','measure.done')|Set-Content -LiteralPath (Join-Path $copy 'Measure-AppLoadTimes.ps1')
+    Line ('LINE interactive session '+@(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'"|Where-Object {$_.SessionId -ge 1}).Count)
+    $wrapper=Join-Path $copy 'Invoke-LoadTimes.ps1'
+    $cases=@(
+        @{label='clean';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the clean row','12:00:01.000Z RESULT failures=0 skipped=0');fail=$false},
+        @{label='pass-row-says-fails-and-error';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the check that fails on an error is quiet','12:00:00.500Z PASS error text stays readable','12:00:01.000Z RESULT failures=0 skipped=0');fail=$false},
+        @{label='fail-row';scenario='sign-in-hold';rows=@('12:00:00.000Z FAIL the failing row','12:00:01.000Z RESULT failures=0 skipped=0');fail=$true},
+        @{label='indented-fail-row';scenario='sign-in-hold';rows=@('   12:00:00.000Z FAIL the indented row','12:00:01.000Z RESULT failures=0 skipped=0');fail=$true},
+        @{label='fail-row-without-timestamp';scenario='sign-in-hold';rows=@('FAIL the row without a time','12:00:01.000Z RESULT failures=0 skipped=0');fail=$true},
+        @{label='scenario-cleanup-needed';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the row','12:00:00.500Z CLEANUP NEEDED: remove the fixture: refused','12:00:01.000Z RESULT failures=0 skipped=0');fail=$true},
+        @{label='wrapper-cleanup-needed';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the row','12:00:01.000Z RESULT failures=0 skipped=0');fail=$true;leftover=$true},
+        @{label='result-failures-1';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the row','12:00:01.000Z RESULT failures=1 skipped=0');fail=$true},
+        @{label='result-missing';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the row');fail=$true},
+        @{label='loadtimes-clean';scenario='loadtimes';rows=@('12:00:00.000Z start','12:00:01.000Z done');fail=$false},
+        @{label='uninstall-clean';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the row','12:00:01.000Z RESULT failures=0 skipped=0');fail=$false;uninstall='clean'},
+        @{label='uninstall-fails';scenario='sign-in-hold';rows=@('12:00:00.000Z PASS the row','12:00:01.000Z RESULT failures=0 skipped=0');fail=$true;uninstall='fail'},
+        @{label='loadtimes-error-row';scenario='loadtimes';rows=@('12:00:00.000Z start','12:00:00.500Z ERROR Home first :: timed out','12:00:01.000Z done');fail=$true}
+    )
+    foreach($case in $cases){
+        [IO.File]::WriteAllLines((Join-Path $copy 'fixture-rows.txt'),[string[]]$case.rows)
+        if($case.leftover){[IO.File]::WriteAllText($probe,'x')}
+        if(-not (Test-Path -LiteralPath $exe)){Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') -Destination $exe}
+        [IO.File]::WriteAllText((Join-Path $appDir 'fixture-uninstall.txt'),[string]$case.uninstall)
+        try{
+            $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$wrapper+'" -Label '+$case.label+' -Scenario '+$case.scenario+' -OutRoot "'+(Join-Path $OutDir 'runs')+'" -Minutes 3'+$(if($case.uninstall){' -Uninstall'}else{''})) -RedirectStandardOutput (Join-Path $OutDir ($case.label+'.out.txt')) -RedirectStandardError (Join-Path $OutDir ($case.label+'.err.txt')) -Wait -PassThru -WindowStyle Hidden
+        }finally{if($case.leftover -and (Test-Path -LiteralPath $probe)){Remove-Item -LiteralPath $probe -Force}}
+        $console=@(Get-Content -LiteralPath (Join-Path $OutDir ($case.label+'.out.txt')))+@(Get-Content -LiteralPath (Join-Path $OutDir ($case.label+'.err.txt')))
+        Line ('LINE '+$case.label+' exit='+$p.ExitCode+' done='+@($console -match 'RESULT done=True').Count)
+        if($case.uninstall){@($console -match 'uninstall')|ForEach-Object {Line ('LINE '+$case.label+' '+$_)}}
+        Check (@($console -match 'RESULT done=True').Count -eq 1 -and $(if($case.fail){$p.ExitCode -ne 0}else{$p.ExitCode -eq 0})) ($case.label+' direct run exits '+$(if($case.fail){'non-zero'}else{'0'}))
+    }
+    [IO.File]::WriteAllLines((Join-Path $copy 'fixture-rows.txt'),[string[]]@('12:00:00.000Z FAIL the failing row','12:00:01.000Z RESULT failures=0 skipped=0'))
+    $caller=Join-Path $OutDir 'in-process-caller.ps1'
+    @'
+param([string]$Wrapper,[string]$Root)
+$ErrorActionPreference='Continue';$caught=$false;$console=@()
+try{$console=@(& $Wrapper -Label in-process -Scenario sign-in-hold -OutRoot $Root -Minutes 3 2>&1|ForEach-Object {[string]$_})}catch{$caught=$true}
+$ErrorActionPreference='Stop'
+'CALLER continued caught='+$caught+' last='+$LASTEXITCODE+' done='+@($console -match 'RESULT done=True').Count
+'@|Set-Content -LiteralPath $caller
+    $text=@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller -Wrapper $wrapper -Root (Join-Path $OutDir 'runs') 2>&1|ForEach-Object {[string]$_})
+    $last=@($text -match '^CALLER ')|Select-Object -Last 1
+    Line ('LINE in-process '+$last+' exit='+$LASTEXITCODE)
+    Check ($last -ceq 'CALLER continued caught=False last=1 done=1' -and $LASTEXITCODE -eq 0) 'in-process caller keeps running, catches nothing and sees exit 1 over a failing row'
+} finally {
+    if(Test-Path -LiteralPath (Split-Path $appDir -Parent)){Remove-Item -LiteralPath (Split-Path $appDir -Parent) -Recurse -Force}
+}
+
+$report=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source 'tools\validation\LoadTimes\Invoke-LoadTimes.ps1'),[ref]$null,[ref]$null).Find({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -ceq 'Report-UnownedLoadTimesResources'},$true)
+. ([scriptblock]::Create($report.Extent.Text))
+$appDir=Join-Path $OutDir 'lookup\Roo Industries\Optimization Suite'
+$script:HandoffContext=$null;$script:ChildCompleted=$false;$script:PersistentResources=$null;$Scenario='permissions'
+$probeDirectory=Join-Path $OutDir 'lookup\probe';$ifeoProbe='HKLM:\SOFTWARE\RooIndustriesLookupProofAbsent-'+[Guid]::NewGuid().ToString('N');$ruleTasksBefore=@();$sessionTasksBefore=@()
+[IO.Directory]::CreateDirectory($probeDirectory)|Out-Null
+$started=@()
+try {
+    foreach($image in 'backend\bin\optimizer\Optimizer.Host.exe','DismHost.exe'){
+        $path=Join-Path $appDir $image;[IO.Directory]::CreateDirectory((Split-Path $path -Parent))|Out-Null
+        Copy-Item -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') -Destination $path
+        $started+=Start-Process -FilePath $path -ArgumentList '-n 300 127.0.0.1' -PassThru -WindowStyle Hidden
+    }
+    $script:lookups=0;$script:faulted=$null
+    function Get-CimInstance {
+        $script:lookups++
+        if($script:lookups -eq 1){$script:faulted=[string]($args[-1]);throw 'proof lookup fault'}
+        CimCmdlets\Get-CimInstance @args
+    }
+    $lines=@(try{Report-UnownedLoadTimesResources}catch{'RESULT CLEANUP NEEDED: report resources retained for their owner failed: '+$_.Exception.Message})
+    Remove-Item Function:\Get-CimInstance
+    foreach($fault in 'unreadable-after-listing','unreadable-from-start'){
+        $first=$started[0];$second=$started[1]
+        $stand=[pscustomobject]@{Id=$first.Id;ProcessName=$first.ProcessName;RealPath=$first.Path;Reads=0;Fault=$fault}
+        $stand|Add-Member -MemberType ScriptProperty -Name Path -Value {$this.Reads++;if($this.Fault -ceq 'unreadable-after-listing' -and $this.Reads -le 2){$this.RealPath}else{throw 'proof path fault'}}
+        $script:mockProcesses=@($stand,$second)
+        function Get-Process {$script:mockProcesses}
+        $faultLines=@(try{Report-UnownedLoadTimesResources}catch{'RESULT CLEANUP NEEDED: report resources retained for their owner failed: '+$_.Exception.Message})
+        Remove-Item Function:\Get-Process
+        $faultLines|ForEach-Object {Line ('LINE path '+$fault+' '+$_)}
+        $secondImage=$second.Path.Substring($appDir.Length+1)
+        Check (@($faultLines|Where-Object {$_.StartsWith('RESULT CLEANUP NEEDED: retained installed process '+$first.Id+' ')}).Count -eq 1) ('path '+$fault+': the process whose path read fails is still reported by PID')
+        Check (@($faultLines|Where-Object {$_.StartsWith('RESULT CLEANUP NEEDED: retained installed process '+$second.Id+' '+$secondImage+' started ')}).Count -eq 1) ('path '+$fault+': the second leftover is still reported by name ('+$secondImage+')')
+    }
+    $lines|ForEach-Object {Line ('LINE lookup '+$_)}
+    $faultedId=[int]($script:faulted -replace '^ProcessId=','')
+    $faultedImage=@($started|Where-Object {$_.Id -eq $faultedId})[0].Path.Substring($appDir.Length+1)
+    $other=@($started|Where-Object {$_.Id -ne $faultedId})[0]
+    $otherImage=$other.Path.Substring($appDir.Length+1)
+    $faultedLine=@($lines|Where-Object {$_.StartsWith('RESULT CLEANUP NEEDED: retained installed process '+$faultedId+' '+$faultedImage+' ')})
+    $otherLine=@($lines|Where-Object {$_.StartsWith('RESULT CLEANUP NEEDED: retained installed process '+$other.Id+' '+$otherImage+' started ') -and $_.Contains(' command line ')})
+    Check ($faultedLine.Count -eq 1 -and -not $faultedLine[0].Contains(' command line ') -and $faultedLine[0].Contains('proof lookup fault')) ('the process whose lookup failed is still reported by PID and image ('+$faultedImage+') with its error and no lookup details')
+    Check ($otherLine.Count -eq 1) ('the other process is still reported with its details ('+$otherImage+')')
+} finally {
+    foreach($p in $started){if(-not $p.HasExited){$p.Kill();$p.WaitForExit()}}
+}
+Line ('RESULT failures='+$failures)
+exit $failures
