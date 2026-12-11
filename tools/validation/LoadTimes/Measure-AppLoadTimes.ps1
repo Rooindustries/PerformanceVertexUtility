@@ -272,7 +272,7 @@ try {
     }
 } catch { Log ("FATAL " + ($_ | Out-String)) }
 finally {
-    try { Stop-App } catch {}
+    try { Stop-App } catch { Log ("FATAL " + ($_ | Out-String)) }
     'x' | Set-Content (Join-Path $OutDir 'procmon.stop')
     if ($procmon) { $procmon.WaitForExit(15000) | Out-Null }
     $md = @("# App load times: $Label", '', "Machine: $env:COMPUTERNAME. Times in ms from navigation (Start rows: from process launch).", '', '| page | visit | usable ms (median) | state ms (median) | complete ms (median) | samples | timeouts or errors |', '|---|---|---|---|---|---|---|')
