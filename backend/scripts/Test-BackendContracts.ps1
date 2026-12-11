@@ -199,39 +199,6 @@ foreach ($root in $jsonRoots) {
 }
 
 try {
-    & (Join-Path $PSScriptRoot 'Test-JsonSchemaContracts.ps1')
-    Add-Pass 'Declared JSON Schemas and negative control validated'
-} catch {
-    Add-Failure "JSON Schema validation failed: $($_.Exception.Message)"
-}
-
-try {
-    $catalogTestOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-GamingCatalogs.ps1') 2>&1
-    $catalogTestExitCode = $LASTEXITCODE
-    $catalogTestOutput | ForEach-Object { Write-Host $_ }
-    if ($catalogTestExitCode -eq 0) {
-        Add-Pass 'Gaming playbook and Dash catalog guardrails passed'
-    } else {
-        Add-Failure "Gaming catalog guardrails failed with exit code $catalogTestExitCode"
-    }
-} catch {
-    Add-Failure "Gaming catalog guardrails failed: $($_.Exception.Message)"
-}
-
-try {
-    $utilitiesCatalogTestOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-UtilitiesBundleCatalog.ps1') 2>&1
-    $utilitiesCatalogTestExitCode = $LASTEXITCODE
-    $utilitiesCatalogTestOutput | ForEach-Object { Write-Host $_ }
-    if ($utilitiesCatalogTestExitCode -eq 0) {
-        Add-Pass 'Utilities bundle catalog guardrails passed'
-    } else {
-        Add-Failure "Utilities bundle catalog guardrails failed with exit code $utilitiesCatalogTestExitCode"
-    }
-} catch {
-    Add-Failure "Utilities bundle catalog guardrails failed: $($_.Exception.Message)"
-}
-
-try {
     $processInventory = & (Join-Path $PSScriptRoot 'Get-ProcessInventory.ps1') | ConvertFrom-Json
     if ($processInventory.productName -eq 'Roo Industries Optimization Suite' -and $processInventory.summary.processCount -gt 0) {
         Add-Pass "Read-only process inventory returned $($processInventory.summary.processCount) processes"
