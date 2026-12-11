@@ -305,7 +305,7 @@ try {
                 foreach ($change in @($entryChanges | Where-Object { $null -eq (Get-RooIndustriesControlStateValue $backupState ([string]$_.control)) })) {
                     $failedControls.Add("$([string]$change.control): its original value could not be read, so it was not changed.") | Out-Null
                 }
-                $entryChanges = @($entryChanges | Where-Object { $null -ne (Get-RooIndustriesControlStateValue $backupState ([string]$_.control)) })
+                $entryChanges = @($entryChanges)
                 if ($entryChanges.Count -eq 0) {
                     $skipKey = "$entryKey|unreadable"
                     if (-not $skipKeys.Contains($skipKey)) {
