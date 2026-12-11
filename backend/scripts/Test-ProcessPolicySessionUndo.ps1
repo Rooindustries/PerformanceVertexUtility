@@ -173,7 +173,7 @@ try {
     @($reuseBackup.snapshots)[0].startTimeUtc = [datetime]::Parse($savedStart).ToUniversalTime().AddMinutes(-5).ToString('o')
     Write-PolicyJson $reuseBackupPath $reuseBackup
     $reuseProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
-    $reuseStop = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-BackupPath', $reuseBackupPath, '-ConfirmApply')
+    $reuseStop = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-BackupPath', $reuseBackupPath, '-StateRoot', (Join-Path $liveRoot 'state-Reuse'), '-ConfirmApply')
     $reuseAfter = Get-ProbePriority $reuseProbe
     Check ($reuseAfter -eq 'AboveNormal' -and @($reuseStop.restoredItems).Count -eq 0) 'A process at a reused PID with a different start time is left alone' @{ after = $reuseAfter; restored = @($reuseStop.restoredItems).Count }
 
