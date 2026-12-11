@@ -13,6 +13,7 @@ $discovery = Join-Path $frameRoot ('task-discovery-' + [Guid]::NewGuid().ToStrin
 $longPaths = Join-Path $frameRoot ('roo-industries-final-run-' + [Guid]::NewGuid().ToString('N'))
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $createdFrameRoot = $false
+$owned = New-Object System.Collections.Generic.List[string]
 $failures = New-Object System.Collections.Generic.List[string]
 function Invoke-Harness([string]$Name, [string]$Proof, [int]$Cases, [scriptblock]$Passed, [string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'
@@ -27,7 +28,7 @@ function Invoke-Harness([string]$Name, [string]$Proof, [int]$Cases, [scriptblock
 $checked = { param($result, $lines) $checks = @($result.checks); $result.passed -eq $true -and $checks.Count -gt 0 -and -not @($checks | Where-Object { $_.passed -ne $true }).Count -and @($lines -cmatch '^PASS ').Count -eq $checks.Count }
 try {
     if (-not [IO.Directory]::Exists($frameRoot)) { New-SealedDirectory $frameRoot; $createdFrameRoot = $true }
-    New-SealedDirectory $frame
+    New-SealedDirectory $frame; $owned.Add($frame)
     foreach ($name in 'clone','creation','kept') { New-SealedDirectory (Join-Path $frame $name) }
     $source = Join-Path $frame 'clone\source'
     New-SealedDirectory $source
@@ -46,12 +47,12 @@ try {
     Invoke-Harness 'Test-RecoveryKeptCompanion' (Join-Path $frame 'kept\evidence\result.json') 14 $checked @('-Runner', $runner, '-Evidence', (Join-Path $frame 'kept\evidence'), '-ExpectedMachine', $env:COMPUTERNAME)
     Invoke-Harness 'Test-RecoveryTaskActionCase' (Join-Path $frame 'action\result.json') 8 $checked @('-Runner', $runner, '-Source', $root, '-OutDir', (Join-Path $frame 'action'))
     Invoke-Harness 'Test-RecoveryTaskHashes' (Join-Path $frame 'hashes\result.json') 9 $checked @('-Runner', $runner, '-OutDir', (Join-Path $frame 'hashes'))
-    New-SealedDirectory $discovery
+    New-SealedDirectory $discovery; $owned.Add($discovery)
     Invoke-Harness 'Test-RecoveryTaskDiscovery' (Join-Path $discovery 'proof.json') 1 { param($result) $result.passed -eq $true -and $result.before -eq $false -and $result.foreignTaskUnchanged -eq $true -and $result.ownedTasks -eq 0 } @('-Runner', $runner, '-Frame', $discovery, '-ExpectedMachine', $env:COMPUTERNAME)
-    New-SealedDirectory $longPaths
+    New-SealedDirectory $longPaths; $owned.Add($longPaths)
     Invoke-Harness 'Test-RecoveryLongPaths' (Join-Path $longPaths 'proof-fixture\proof.json') 23 { param($result, $lines) $names = @($result.checks | ForEach-Object { $_.name }); $result.machine -ceq $env:COMPUTERNAME -and $result.sid -ceq $sid -and $result.longPathsEnabled -in 0,1 -and (@($lines -cmatch '^PASS ') -join "`n") -ceq (@($names | ForEach-Object { 'PASS ' + $_ }) -join "`n") } @('-Runner', $runner, '-Frame', $longPaths, '-ExpectedMachine', $env:COMPUTERNAME, '-ExpectedUserSid', $sid)
 } finally {
-    foreach ($path in $frame, $discovery, $longPaths) {
+    foreach ($path in $owned) {
         $native = '\\?\' + $path
         try {
             Remove-RooIndustriesFixtureLinks $native
