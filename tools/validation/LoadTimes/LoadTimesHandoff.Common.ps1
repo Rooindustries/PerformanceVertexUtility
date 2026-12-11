@@ -112,6 +112,18 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
     $recordPath=Join-Path (Split-Path $LogPath -Parent) 'handoff-rerecord.json';$records=[Collections.Generic.List[object]]::new()
     $save={Save-HandoffJson $recordPath @($records) -Create:(-not(Test-Path -LiteralPath $recordPath))}
     $hashes={param($Xml,$Sddl) $root=([xml]$Xml).DocumentElement;$h=[ordered]@{};foreach($s in 'Settings','Conditions','Triggers','Actions','Principals','RegistrationInfo'){$n=$root.SelectSingleNode("*[local-name()='$s']");$h[$s]=$(if($n){Get-HandoffHash $n.OuterXml})};$h.securityDescriptor=Get-HandoffHash $Sddl;$h}
+    $hostExe=Join-Path $AppDir 'backend\bin\optimizer\Optimizer.Host.exe';$governors=@{}
+    $governor={param($Xml,$Recorded,[string]$Hash)
+        $definition=[xml]$Xml;$description=[string]$definition.Task.RegistrationInfo.Description;$parts=$description -split ' \| ',3
+        if($description -cne [string]([xml]$Recorded).Task.RegistrationInfo.Description -or $parts.Count -ne 3){return 'description'}
+        $root=$parts[2]
+        if((Get-HandoffHash ($parts[1]+'|'+$root.ToUpperInvariant())).Substring(0,20) -cne $Hash){return 'name does not match its policy root'}
+        $actions=@($definition.Task.Actions.ChildNodes|Where-Object {$_.NodeType -eq 'Element'})
+        $expected='--headless "'+(Join-Path $system 'cmd.exe')+'" /d /e:on /v:off /c set "SystemRoot='+$windows+'"&call "'+(Join-Path $AppDir 'backend\scripts\Start-RooIndustriesHelper.cmd')+'" " ?'+$hostExe+'?policy-run?'+(Join-Path $root 'worker-request.json')+'"'
+        if($actions.Count -ne 1 -or [string]$actions[0].Command -ine (Join-Path $system 'conhost.exe') -or [string]$actions[0].Arguments -cne $expected -or [string]$actions[0].WorkingDirectory -cne (Join-Path $AppDir 'backend\bin\optimizer')){return 'action is outside the installed app'}
+        $prefix='Governor synced for '+$root+': '
+        [pscustomobject]@{root=$root;synced=@($resume|Where-Object {$_.text.StartsWith($prefix,[StringComparison]::Ordinal) -and $_.text.Substring($prefix.Length) -cmatch '^registered=True enabled=(True|False) running=(True|False) paused=(True|False)$'})}
+    }
     $entries=@(foreach($entry in @($ledger.entries)){
         $r=$entry.resource
         if($entry.kind -cne 'task'){$entry;continue}
@@ -119,7 +131,11 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
         $label=$r.path+$r.name
         $records.Add([ordered]@{task=$label;step=$Step;recorded=(& $hashes $r.xml $r.sddl);live=(& $hashes $task.Xml $task.GetSecurityDescriptor(7))})
         $difference=@(Get-HandoffTaskDifference $r $task)
-        if(-not$difference.Count){$entry;continue}
+        $name=[regex]::Match($r.name,'^RooIndustriesOptimizationSuite\.ProcessRules\.([0-9A-F]{20})$')
+        if(-not$difference.Count){
+            if($name.Success){$g=& $governor $task.Xml $r.xml $name.Groups[1].Value;if($g -isnot [string]){$governors[$entry.producer]+=@($g)}}
+            $entry;continue
+        }
         $refuse={param($Why) & $save;throw ('Handoff task '+$label+' re-registration by '+$Step+' refused: '+$Why)}
         $sd=@($difference|Where-Object {$_.StartsWith('security descriptor ',[StringComparison]::Ordinal)})
         if($sd.Count){& $refuse $sd[0]}
@@ -131,20 +147,13 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
         if($actions.Count -ne 1 -or $actions[0].LocalName -cne 'Exec' -or [string]$actions[0].Command -ine (Join-Path $system 'conhost.exe')){& $refuse 'action is not the console host'}
         $arguments=[string]$actions[0].Arguments;$directory=[string]$actions[0].WorkingDirectory
         $times=@($definition.Task.Triggers.ChildNodes|Where-Object {$_.NodeType -eq 'Element' -and $_.StartBoundary}|ForEach-Object {[DateTime]::Parse([string]$_.StartBoundary,[Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()})
-        $name=[regex]::Match($r.name,'^RooIndustriesOptimizationSuite\.ProcessRules\.([0-9A-F]{20})$')
         if($name.Success){
-            $description=[string]$definition.Task.RegistrationInfo.Description
-            $parts=$description -split ' \| ',3
-            if($description -cne [string]([xml]$r.xml).Task.RegistrationInfo.Description -or $parts.Count -ne 3){& $refuse 'description'}
-            $root=$parts[2]
-            if((Get-HandoffHash ($parts[1]+'|'+$root.ToUpperInvariant())).Substring(0,20) -cne $name.Groups[1].Value){& $refuse 'name does not match its policy root'}
-            $expected='--headless "'+(Join-Path $system 'cmd.exe')+'" /d /e:on /v:off /c set "SystemRoot='+$windows+'"&call "'+(Join-Path $AppDir 'backend\scripts\Start-RooIndustriesHelper.cmd')+'" " ?'+(Join-Path $AppDir 'backend\bin\optimizer\Optimizer.Host.exe')+'?policy-run?'+(Join-Path $root 'worker-request.json')+'"'
-            if($arguments -cne $expected -or $directory -cne (Join-Path $AppDir 'backend\bin\optimizer')){& $refuse 'action is outside the installed app'}
-            $prefix='Governor synced for '+$root+': '
-            $synced=@($resume|Where-Object {$_.text.StartsWith($prefix,[StringComparison]::Ordinal) -and $_.text.Substring($prefix.Length) -cmatch '^registered=True enabled=(True|False) running=(True|False) paused=(True|False)$'})
-            if(-not$synced.Count){& $refuse 'no Resume sync line for this task in this run'}
+            $g=& $governor $live.xml $r.xml $name.Groups[1].Value
+            if($g -is [string]){& $refuse $g}
+            if(-not$g.synced.Count){& $refuse 'no Resume sync line for this task in this run'}
             if(-not$times.Count){& $refuse 'no clock trigger'}
-            foreach($time in $times){if($time -lt $floor -or $time -gt $synced[-1].at){& $refuse 'trigger start boundary is not between the installer start and its Resume sync line'}}
+            foreach($time in $times){if($time -lt $floor -or $time -gt $g.synced[-1].at){& $refuse 'trigger start boundary is not between the installer start and its Resume sync line'}}
+            $governors[$entry.producer]+=@($g)
         }elseif($r.name -cmatch '^RooIndustries\.Timer\.[0-9A-F]{16}$'){
             $timerScript=Join-Path $AppDir 'backend\scripts\Start-RooIndustriesTimer.ps1'
             $prefix=(@('--headless',(Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'),'-WindowStyle','Hidden','-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$timerScript)|ForEach-Object {if($_.Contains(' ')){'"'+$_+'"'}else{$_}}) -join ' '
@@ -153,6 +162,28 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
             if(-not@($resume|Where-Object {$_.text -ceq ('Timer startup: refreshed: timer startup '+$r.name)}).Count){& $refuse 'no Resume refresh line for this task in this run'}
         }else{& $refuse 'not a governor or timer task'}
         [pscustomobject][ordered]@{producer=$entry.producer;childReceiptHash=$entry.childReceiptHash;kind=$entry.kind;index=$entry.index;resource=[pscustomobject]$live;source=[ordered]@{step=$Step;setupLogSha256=$logHash;fromUtc=$From.ToString('o');toUtc=$To.ToString('o')}}
+    })
+    $gone=@($entries|Where-Object {$_.kind -ceq 'process' -and (Get-HandoffResourceState 'process' $_.resource) -ceq 'gone'})
+    $image=[RooIndustriesValidationOwnership.Native]::Canonical($hostExe)
+    $entries=@(foreach($entry in $entries){
+        $g=@($governors[$entry.producer])
+        if($entry -notin $gone -or @($gone|Where-Object {$_.producer -ceq $entry.producer}).Count -ne 1 -or $g.Count -ne 1){$entry;continue}
+        $running=@($g[0].synced|Where-Object {$_.text -cmatch ' running=True paused=(True|False)$'})
+        if(-not$running.Count){$entry;continue}
+        $want=Handoff-Json @($hostExe,'policy-run',(Join-Path $g[0].root 'worker-request.json'))
+        $found=@(foreach($row in @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'")){
+            if((Handoff-Json @([RooIndustriesValidationOwnership.Native]::Arguments([string]$row.CommandLine))) -cne $want){continue}
+            try{$process=Get-Process -Id $row.ProcessId -ErrorAction Stop}catch{if($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){continue};throw}
+            try{
+                $owned=New-OwnedProcess $process
+                if(-not$owned){continue}
+                $created=[DateTime]::FromFileTimeUtc([long]$owned.Identity.creationTimeFileTimeUtc)
+                $again=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.Id)
+                if($owned.Identity.imagePath -ceq $image -and $created -ge $From -and $created -le $running[-1].at -and $again -and (Handoff-Json @([RooIndustriesValidationOwnership.Native]::Arguments([string]$again.CommandLine))) -ceq $want){$owned.Identity}
+            }finally{$process.Dispose()}
+        })
+        if($found.Count -ne 1){$entry;continue}
+        [pscustomobject][ordered]@{producer=$entry.producer;childReceiptHash=$entry.childReceiptHash;kind=$entry.kind;index=$entry.index;resource=$found[0];source=[ordered]@{step=$Step;setupLogSha256=$logHash;fromUtc=$From.ToString('o');toUtc=$To.ToString('o')}}
     })
     & $save
     $ledger.entries=$entries;Save-HandoffJson $Context.ledgerPath $ledger
@@ -218,9 +249,8 @@ function Read-HandoffLedgerUnlocked($Context,[switch]$Prune,[switch]$ProvenanceO
         if([string]$entry.index -notmatch '^(0|[1-9][0-9]*)$' -or [int]$entry.index -ge $source.Count -or $entry.childReceiptHash -cne $producer.receiptHash){throw 'Handoff ledger entry provenance differs'}
         if($recorded){
             Assert-HandoffFields $entry.source @('step','setupLogSha256','fromUtc','toUtc')
-            if($entry.kind -cne 'task'){throw 'Handoff ledger entry provenance differs'}
-            Assert-HandoffResource 'task' $entry.resource
-            Assert-HandoffSameIdentity $source[[int]$entry.index] $entry.resource
+            if($entry.kind -ceq 'task'){Assert-HandoffResource 'task' $entry.resource;Assert-HandoffSameIdentity $source[[int]$entry.index] $entry.resource}
+            elseif($entry.resource.imagePath -cne $source[[int]$entry.index].imagePath -or -not@($producer.resources.tasks|Where-Object {$_.name -cmatch '^RooIndustriesOptimizationSuite\.ProcessRules\.[0-9A-F]{20}$'}).Count){throw 'Handoff ledger entry provenance differs'}
         }elseif((Handoff-Json $entry.resource) -cne (Handoff-Json $source[[int]$entry.index])){throw 'Handoff ledger entry provenance differs'}
         $key=$entry.producer+'|'+$entry.kind+'|'+$entry.index
         if($seen.ContainsKey($key)){throw 'Duplicate handoff provenance'};$seen[$key]=$true

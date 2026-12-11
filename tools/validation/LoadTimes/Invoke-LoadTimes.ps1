@@ -65,7 +65,8 @@ function Report-UnownedLoadTimesResources {
         $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })
         if ($expected.Count -eq 1) { try { $handle=$process.Handle; if ([RooIndustriesValidationOwnership.Native]::Created($handle).ToString() -ceq [string]$expected[0].creationTimeFileTimeUtc -and [RooIndustriesValidationOwnership.Native]::Image($handle) -ieq $expected[0].imagePath) { continue } } catch {} }
         if($ledger -and (Test-HandoffProcess $ledger $process)){continue}
-        "RESULT CLEANUP NEEDED: retained installed process $($process.Id) without a matching completed-child receipt"
+        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.Id)
+        "RESULT CLEANUP NEEDED: retained installed process $($process.Id) $($process.Path.Substring($appDir.Length+1)) started $(if($row){$row.CreationDate.ToUniversalTime().ToString('o')}) command line $(if($row){$row.CommandLine}) without a matching completed-child receipt"
     }
 }
 
