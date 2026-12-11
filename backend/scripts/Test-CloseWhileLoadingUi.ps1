@@ -1,4 +1,4 @@
-param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[int]$Tries=12)
+param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[int]$Tries=12,[int]$Repeat=1,[switch]$OnDemand)
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
@@ -16,6 +16,7 @@ $fixture=Join-Path $work 'windows.json'
 $data=Join-Path $work 'data'
 $app=$null
 $failures=[Collections.Generic.List[string]]::new()
+$dumps=0
 $helpers=[Collections.Generic.List[object]]::new()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A=[Windows.Automation.AutomationElement]
@@ -108,6 +109,58 @@ function Stop-App{
     $problem=Stop-RooIndustriesTestProcess $script:app
     if($problem){throw $problem}
 }
+Add-Type -TypeDefinition @'
+using System;using System.IO;using System.Text;using System.Diagnostics;using System.Runtime.InteropServices;using System.Collections.Generic;
+public static class HangProbe{
+ [DllImport("dbghelp.dll",SetLastError=true)] static extern bool MiniDumpWriteDump(IntPtr h,int pid,Microsoft.Win32.SafeHandles.SafeFileHandle f,int type,IntPtr e,IntPtr u,IntPtr c);
+ delegate bool EnumProc(IntPtr h,IntPtr l);
+ [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p,IntPtr l);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder b,int n);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder b,int n);
+ public static string Describe(IntPtr h){var c=new StringBuilder(256);var t=new StringBuilder(256);GetClassName(h,c,256);GetWindowText(h,t,256);return "0x"+h.ToString("X")+" class="+c+" title="+t+" visible="+IsWindowVisible(h)+" owner=0x"+GetWindow(h,4).ToString("X");}
+ public static List<string> Windows(int pid){var list=new List<string>();EnumWindows((h,l)=>{uint p;GetWindowThreadProcessId(h,out p);if(p==pid)list.Add(Describe(h));return true;},IntPtr.Zero);return list;}
+ public static void Dump(int pid,string path){using(var p=Process.GetProcessById(pid)) using(var f=new FileStream(path,FileMode.Create)){if(!MiniDumpWriteDump(p.Handle,pid,f.SafeFileHandle,0x1806,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero))throw new System.ComponentModel.Win32Exception();}}
+}
+'@
+function Close-WithEvidence($Process,$Receipt,[int]$Round){
+    $Process.Refresh()
+    $handle=$Process.MainWindowHandle
+    Write-Output ('PROBE round '+$Round+' main window before close: '+[HangProbe]::Describe($handle))
+    foreach($line in [HangProbe]::Windows($Process.Id)){Write-Output ('PROBE round '+$Round+' window before close: '+$line)}
+    $sent=$Process.CloseMainWindow()
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    Write-Output ('PROBE round '+$Round+' CloseMainWindow returned '+$sent)
+    if(-not $Process.WaitForExit(1500) -and $script:dumps -lt 3){
+        $script:dumps++
+        foreach($line in [HangProbe]::Windows($Process.Id)){Write-Output ('SLOW window: '+$line)}
+        Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Process.Id)"|ForEach-Object {Write-Output ('SLOW child: '+$_.ProcessId+' '+$_.ExecutablePath+' '+$_.CommandLine)}
+        $dump=Join-Path $env:RUNNER_TEMP ('slow-'+$Round+'.dmp')
+        [HangProbe]::Dump($Process.Id,$dump)
+        Write-Output ('SLOW dump taken at '+$watch.ElapsedMilliseconds+' ms')
+        $tool=Join-Path $env:USERPROFILE '.dotnet\tools\dotnet-dump.exe'
+        $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$Process.Id))
+        if($window){@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.Name -and -not $_.Current.IsOffscreen}|ForEach-Object {$_.Current.ControlType.ProgrammaticName+' '+$_.Current.Name})|Select-Object -First 150|ForEach-Object {Write-Output ('SLOW ui: '+$_)}}
+        Get-LogLine '*'|Select-Object -Last 60|ForEach-Object {Write-Output ('SLOW log: '+$_)}
+        $running=@(& $tool analyze $dump -c 'dumpheap -short -type RooIndustries.OptimizationSuite.Services.RunningChanges+Running' -c 'exit' 2>&1|Where-Object {$_ -match '^[0-9a-f]{12,16}$'})
+        $commands=@('dumpasync -stacks')+@($running|ForEach-Object {'dumpobj '+$_;'gcroot '+$_})
+        $arguments=@('analyze',$dump)+@($commands|ForEach-Object {'-c';$_})+@('-c','exit')
+        & $tool @arguments 2>&1|ForEach-Object {Write-Output ('SLOW clr: '+$_)}
+        $cdb='C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+        if(Test-Path $cdb){& $cdb -z $dump -c '~0kn 30;q' 2>&1|ForEach-Object {Write-Output ('SLOW native: '+$_)}}else{Write-Output 'SLOW native: no cdb'}
+        Remove-Item -LiteralPath $dump -Force
+    }
+    $exited=$Process.WaitForExit(20000)
+    Write-Output ('PROBE round '+$Round+' exited: '+$exited+' after '+$watch.ElapsedMilliseconds+' ms')
+    if($exited){
+        if($Process.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$Process.ExitCode.ToString('X8')+' instead of 0')}
+        return
+    }
+    Stop-OwnedProcess $Receipt
+    throw 'The app was still running 20 s after its window was closed and was stopped by force'
+}
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_HOLD_CHANGE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
@@ -162,42 +215,55 @@ try {
         Check (-not $closed) ('Attempt '+($attempt+1)+': Stop-OwnedValidationApp closes the window '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends, the app ended '+$ended+' ms after its window closed) and the app ends with exit code 0'+$closed)
     }
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
-    $receipt=Start-App
-    Wait-Settled
-    $read=Start-Read
-    $left=(Select-Nav 'Home') -and -not $read.HasExited
-    if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
-    Start-Sleep -Seconds 2
-    $back=Select-Nav 'Windows tweaks'
-    $settled=try{Wait-Settled;$true}catch{$false}
-    Check ($left -and $back -and $settled -and -not $app.HasExited) 'Home opens while the Windows tweaks read runs, the read ends with the page away, and Windows tweaks shows its settings again when opened'
-    $pages=@('Games','Remove apps','Startup & services','Graphics drivers','Memory','Timer & cache','Tools','Undo changes','Report a bug','Settings','Home','Windows tweaks')
-    foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
-    $stuck=@(foreach($name in $pages){
-        $null=Select-Nav $name
-        $loaded=try{Wait-Until {$window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id));-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
-        if(-not $loaded){$name}
-    })
-    $null=Select-Nav 'Tools'
-    $open=Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60
-    $shim="ParentProcessId=$($app.Id) AND CommandLine LIKE '%Invoke-RooIndustriesScript%'"
-    $earlier=@(Get-CimInstance Win32_Process -Filter $shim|ForEach-Object ProcessId)
-    $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $found=Wait-Until {Get-CimInstance Win32_Process -Filter $shim|Where-Object {$_.ProcessId -notin $earlier}|Select-Object -First 1} 'the BIOS settings read to start' 60
-    $helpers.Add($found)
-    $facts=Get-Process -Id $found.ProcessId
-    $null=$facts.Handle
-    $firmwareLeft=-not (Find-Id 'FirmwareBusy').Current.IsOffscreen -and (Select-Nav 'Home') -and -not $facts.HasExited
-    if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
-    Start-Sleep -Seconds 2
-    $null=Select-Nav 'Tools'
-    (Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $firmwareLoaded=try{Wait-Until {(Find-Id 'LoadFirmwareSettings').Current.IsEnabled} 'BIOS settings to finish loading' 120;$true}catch{$false}
-    Check (-not $stuck.Count -and $firmwareLeft -and $firmwareLoaded -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again, BIOS settings opened through Tools included (left while its read ran: '+$firmwareLeft+', loaded when opened again: '+$firmwareLoaded+')'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')}))
-    @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
-    try{Stop-OwnedValidationApp $app $receipt;$closed=''}catch{$closed=': '+$_.Exception.Message}
-    Stop-Helpers
-    Check (-not $closed) ('Stop-OwnedValidationApp closes the window after every page was left while loading and the app ends with exit code 0'+$closed)
+    if($OnDemand){
+        $receipt=Start-App
+        Wait-Settled
+        $null=Select-Nav 'Remove apps'
+        $securing=try{Wait-Until {Get-LogLine '*`[proof`] securing*'} 'the operations folder to be secured' 120;$true}catch{$false}
+        try{Close-WithEvidence $app $receipt 0;$closed=''}catch{$closed=': '+$_.Exception.Message}
+        @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
+        Stop-Helpers
+        Check ($securing -and -not $closed) ('On demand: the window closes while the app secures its operations folder (securing: '+$securing+') and the app ends with exit code 0'+$closed)
+    }
+    for($round=1;$round -le $Repeat;$round++){
+        $receipt=Start-App
+        Wait-Settled
+        $read=Start-Read
+        $left=(Select-Nav 'Home') -and -not $read.HasExited
+        if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
+        Start-Sleep -Seconds 2
+        $back=Select-Nav 'Windows tweaks'
+        $settled=try{Wait-Settled;$true}catch{$false}
+        Check ($left -and $back -and $settled -and -not $app.HasExited) 'Home opens while the Windows tweaks read runs, the read ends with the page away, and Windows tweaks shows its settings again when opened'
+        $pages=@('Games','Remove apps','Startup & services','Graphics drivers','Memory','Timer & cache','Tools','Undo changes','Report a bug','Settings','Home','Windows tweaks')
+        foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
+        $stuck=@(foreach($name in $pages){
+            $null=Select-Nav $name
+            $loaded=try{Wait-Until {$window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id));-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
+            if(-not $loaded){$name}
+        })
+        $null=Select-Nav 'Tools'
+        $open=Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60
+        $shim="ParentProcessId=$($app.Id) AND CommandLine LIKE '%Invoke-RooIndustriesScript%'"
+        $earlier=@(Get-CimInstance Win32_Process -Filter $shim|ForEach-Object ProcessId)
+        $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $found=Wait-Until {Get-CimInstance Win32_Process -Filter $shim|Where-Object {$_.ProcessId -notin $earlier}|Select-Object -First 1} 'the BIOS settings read to start' 60
+        $helpers.Add($found)
+        $facts=Get-Process -Id $found.ProcessId
+        $null=$facts.Handle
+        $firmwareLeft=-not (Find-Id 'FirmwareBusy').Current.IsOffscreen -and (Select-Nav 'Home') -and -not $facts.HasExited
+        if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
+        Start-Sleep -Seconds 2
+        $null=Select-Nav 'Tools'
+        (Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $firmwareLoaded=try{Wait-Until {(Find-Id 'LoadFirmwareSettings').Current.IsEnabled} 'BIOS settings to finish loading' 120;$true}catch{$false}
+        Check (-not $stuck.Count -and $firmwareLeft -and $firmwareLoaded -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again, BIOS settings opened through Tools included (left while its read ran: '+$firmwareLeft+', loaded when opened again: '+$firmwareLoaded+')'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')}))
+        @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
+        try{Close-WithEvidence $app $receipt $round;$closed=''}catch{$closed=': '+$_.Exception.Message}
+        Stop-Helpers
+        Check (-not $closed) ('Round '+$round+': Stop-OwnedValidationApp closes the window after every page was left while loading and the app ends with exit code 0'+$closed)
+    }
+    if($Repeat -gt 1){return}
     $flag=Join-Path $work 'hold-change.flag'
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag
     $receipt=Start-App
@@ -216,34 +282,29 @@ try {
     Check ([bool]$button -and $waited -and $ended) ('Closing the window while a change runs asks first (asked: '+[bool]$button+'), after Close when done the app stays open while the change runs (stayed: '+$waited+') and ends with exit code 0 once it finishes (ended: '+$ended+')')
     New-SavedSettings
     foreach($offset in @(150,350)){
-        $landed=$false
-        for($attempt=1;-not $landed -and $attempt -le 3;$attempt++){
-            $receipt=Start-App
-            Wait-Settled
-            $read=Start-Read
-            if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
-            $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
-            Wait-Settled
-            $read=Start-Read
-            Start-Sleep -Milliseconds ([Math]::Max(0,[int]($read.StartTime.AddMilliseconds($length-$offset)-(Get-Date)).TotalMilliseconds))
-            $crashes=(Get-Crashes).Count
-            $stays=@(Get-LogLine '*saved launch settings stay on in the background*').Count
-            $landed=-not $read.HasExited
-            $app.CloseMainWindow()|Out-Null
-            $null=$read.WaitForExit(60000)
-            Start-Sleep -Seconds 5
-            Stop-Helpers
-            $alive=-not $app.HasExited
-            $kept=@(Get-LogLine '*saved launch settings stay on in the background*').Count -gt $stays
-            $crashed=(Get-Crashes).Count -gt $crashes
-            $when=if($landed){'while the Windows tweaks read runs'}else{'after the Windows tweaks read had ended'}
-            Check ($alive -and $kept -and -not $crashed) ('Attempt '+$attempt+': with saved launch settings on, the window closes '+$when+' (aimed '+$offset+' ms before a '+$length+' ms read ends), the app stays on in the background 5 s past the read (alive: '+$alive+', logged: '+$kept+') and logs no crash (crash logged: '+$crashed+')')
-            @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
-            Stop-OwnedProcess $receipt
-            $null=$app.WaitForExit(10000)
-            Stop-Helpers
-        }
-        Check $landed ('With saved launch settings on, the window closed while the Windows tweaks read ran, aimed '+$offset+' ms before it ended, within 3 tries')
+        $receipt=Start-App
+        Wait-Settled
+        $read=Start-Read
+        if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
+        $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
+        Wait-Settled
+        $read=Start-Read
+        Start-Sleep -Milliseconds ([Math]::Max(0,[int]($read.StartTime.AddMilliseconds($length-$offset)-(Get-Date)).TotalMilliseconds))
+        $crashes=(Get-Crashes).Count
+        $stays=@(Get-LogLine '*saved launch settings stay on in the background*').Count
+        $reading=-not $read.HasExited
+        $app.CloseMainWindow()|Out-Null
+        $null=$read.WaitForExit(60000)
+        Start-Sleep -Seconds 5
+        Stop-Helpers
+        $alive=-not $app.HasExited
+        $kept=@(Get-LogLine '*saved launch settings stay on in the background*').Count -gt $stays
+        $crashed=(Get-Crashes).Count -gt $crashes
+        Check ($reading -and $alive -and $kept -and -not $crashed) ('With saved launch settings on, the window closes while the Windows tweaks read runs (aimed '+$offset+' ms before a '+$length+' ms read ends, read running: '+$reading+'), the app stays on in the background 5 s past the read (alive: '+$alive+', logged: '+$kept+') and logs no crash (crash logged: '+$crashed+')')
+        @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
+        Stop-OwnedProcess $receipt
+        $null=$app.WaitForExit(10000)
+        Stop-Helpers
     }
     Check (-not (Get-SignInStart).Count) 'No sign-in start is left for the test saved launch settings'
 } finally {
