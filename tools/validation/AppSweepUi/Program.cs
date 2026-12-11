@@ -13,6 +13,13 @@ void Check(bool condition, string message)
     Console.WriteLine("PASS " + message);
 }
 
+if (args is ["--repro-probe"]) { NativePolicyReproChecks.RunProbe(); return; }
+if (args is ["--repro-nopriv", .. var noprivArgs]) { NativePolicyReproChecks.RunNoPrivChild(noprivArgs); return; }
+if (args is ["--protected-run", var runPreview, var runHash, var runSession]) { NativePolicyReproChecks.RunProtectedHost(runPreview, runHash, runSession); return; }
+if (args is ["--protected-watch", var watchRoot, var watchOpId]) { NativePolicyReproChecks.RunWatcher(watchRoot, watchOpId); return; }
+if (args is ["--repro-launcher", var launcherDir]) { NativePolicyReproChecks.RunLauncher(launcherDir); return; }
+if (args is ["native-policy-repro"]) { await NativePolicyReproChecks.RunAsync(Check); Console.WriteLine($"Completed {count} native policy repro checks."); return; }
+
 if (args is ["bug-report"]) { await BugReportChecks.RunAsync(Check); Console.WriteLine($"Completed {count} bug report checks."); return; }
 
 if (args is ["game-session-presets"]) { await GameSessionPresetChecks.RunAsync(Check); Console.WriteLine($"Completed {count} game session preset checks."); return; }

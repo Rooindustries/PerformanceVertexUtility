@@ -1,0 +1,33 @@
+name: Native policy repro
+on:
+  push:
+    branches:
+      - 'proof/native-policy-repro-*'
+permissions:
+  contents: read
+jobs:
+  repro:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-repro-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+      - name: Build Optimizer.Host and run native policy repro
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repoRoot = (Get-Location).Path
+          $hostDir = Join-Path $env:RUNNER_TEMP 'optimizer-host-repro'
+          dotnet publish backend\native\Optimizer.Host\Optimizer.Host.csproj -c Release --self-contained false -o $hostDir -p:UseSharedCompilation=false
+          if ($LASTEXITCODE -ne 0) { throw 'Optimizer.Host publish failed' }
+          $env:ROO_REPRO_REPO_ROOT = $repoRoot
+          $env:ROO_REPRO_HOST_DIR = $hostDir
+          dotnet run --project tools\validation\AppSweepUi\AppSweepUi.csproj -c Release -- native-policy-repro
