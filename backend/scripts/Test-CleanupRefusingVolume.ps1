@@ -45,8 +45,10 @@ try {
     $refused = $refused -and $refusal -in 1, 50, 87
     if ($refused) {
         $env:TMP = $env:TEMP = (New-Item -ItemType Directory -Path (Join-Path $volume 'tmp')).FullName
-        & (Join-Path $PSScriptRoot 'Test-OptimizerCore.ps1') -DotNetPath $DotNetPath -Area cleanup
-        Check ($LASTEXITCODE -eq 0) 'The cleanup area passes on a volume that refuses POSIX delete'
+        foreach ($area in 'cleanup', 'cleanup-undo', 'files') {
+            & (Join-Path $PSScriptRoot 'Test-OptimizerCore.ps1') -DotNetPath $DotNetPath -Area $area
+            Check ($LASTEXITCODE -eq 0) "The $area area passes on a volume that refuses POSIX delete"
+        }
     }
 } finally {
     $env:TMP, $env:TEMP = $temp

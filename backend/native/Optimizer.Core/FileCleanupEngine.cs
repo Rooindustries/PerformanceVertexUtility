@@ -350,10 +350,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static void VerifyBackup(FileBackupEntry entry, string journal)
     {
         var path = journal + "-verify-" + Guid.NewGuid().ToString("N");
-        using var restored = FileLease.CreateProtected(path, entry.Original.Directory);
+        using var restored = Written(path, () => FileLease.CreateProtected(path, entry.Original.Directory));
         try
         {
-            restored.RestoreData(entry.BackupPath, entry.Original);
+            Written(path, () => { restored.RestoreData(entry.BackupPath, entry.Original); return restored; });
 #if GOVERNOR_TEST_HOOKS
             Verifying?.Invoke(path);
 #endif
@@ -372,6 +372,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             }
             finally { restored.DeleteTree(); }
         }
+    }
+
+    private static T Written<T>(string path, Func<T> write)
+    {
+        try { return write(); }
+        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException) { throw new IOException("Windows could not write " + path + ": " + error.Message, error); }
     }
 
     private static FileSnapshot[] CaptureTree(string[] roots)

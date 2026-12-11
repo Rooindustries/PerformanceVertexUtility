@@ -18,6 +18,7 @@ static class InheritedPermissionChecks
         CheckCopy(check, hold: false);
         CheckCopy(check, hold: true);
 #endif
+        RefusedCopy(check);
         UnfilledRestoreFile(check);
     }
 
@@ -27,11 +28,11 @@ static class InheritedPermissionChecks
         ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true,
     };
 
-    static string Operations(string root)
+    static string Operations(string root, string deny = "")
     {
         var operations = Path.Combine(root, "operations");
         var security = new DirectorySecurity();
-        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;OW)(A;OICI;0x1200a9;;;" + WindowsIdentity.GetCurrent().User!.Value + ")");
+        security.SetSecurityDescriptorSddlForm("O:BAD:P" + deny + "(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;OW)(A;OICI;0x1200a9;;;" + WindowsIdentity.GetCurrent().User!.Value + ")");
         Directory.CreateDirectory(operations).SetAccessControl(security);
         return operations;
     }
@@ -195,6 +196,32 @@ static class InheritedPermissionChecks
         check(!Directory.Exists(app) && !Directory.Exists(root), "The " + name + " check copy fixture is removed");
     }
 #endif
+
+    static void RefusedCopy(Action<bool, string> check)
+    {
+        var root = TestFixtures.InheritingRoot("refused-copy");
+        var app = Path.Combine(Location(root, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)), "RooIndustriesRefusedCopyFixture-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(app, "settings.txt");
+        var authority = Authority("refused-copy");
+        var engine = new FileCleanupEngine(() => authority);
+        try
+        {
+            var operations = Operations(root, "(D;;0x4;;;BA)");
+            Directory.CreateDirectory(app);
+            File.WriteAllText(file, "refused");
+            var review = Path.Combine(operations, "review.json");
+            var journal = Path.Combine(operations, "journal.json");
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
+            var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
+            var reason = string.Join("; ", applied.Entries.Select(entry => entry.Error).OfType<string>());
+            var left = Directory.GetFileSystemEntries(operations).Select(Path.GetFileName).Where(name => name!.Contains("verify-") || name.StartsWith("file-backup-", StringComparison.Ordinal)).ToArray();
+            var untouched = File.Exists(file) && File.ReadAllText(file) == "refused";
+            check(applied.Status == "needsReconciliation" && reason.Contains(Path.Combine(operations, "journal-verify-"), StringComparison.OrdinalIgnoreCase) && reason.Contains("0xC0000022", StringComparison.Ordinal) && untouched && left.Length == 0,
+                "When Windows refuses to create a ProgramData folder's backup check copy in operations, Apply fails naming the copy and the Windows error, deletes nothing and keeps no backup: apply " + applied.Status + ", reason " + reason + ", app untouched " + untouched + ", left " + string.Join(", ", left));
+        }
+        finally { DataRootHarness.Delete(app, root); }
+        check(!Directory.Exists(app) && !Directory.Exists(root), "The refused check copy fixture is removed");
+    }
 
     static void UnfilledRestoreFile(Action<bool, string> check)
     {
