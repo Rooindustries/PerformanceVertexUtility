@@ -1,7 +1,7 @@
 name: rad-r17b-proof
 on:
   push:
-    branches: [servi/proof-rad-r17b-1]
+    branches: [servi/proof-rad-r17b-4]
 jobs:
   proof:
     strategy:
