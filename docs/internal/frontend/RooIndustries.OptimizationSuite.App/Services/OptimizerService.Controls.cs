@@ -222,6 +222,7 @@ public sealed partial class OptimizerService
         var preparing = action is "operations-secure" or "data-secure";
         if (confirmed && !preparing) await EnsureStorageAsync().ConfigureAwait(false);
         using var change = confirmed ? DataGeneration.BeginChange(running: !preparing) : null;
+        if (action == "operations-secure") { AppLog.Write("proof", "securing"); await Task.Delay(5000, cancellationToken).ConfigureAwait(false); }
         var root = _locator.RepoRoot ?? throw new InvalidOperationException(AppLog.MissingFiles);
         var host = Path.Combine(root, "backend", "bin", "optimizer", "Optimizer.Host.dll");
         if (!File.Exists(host))
