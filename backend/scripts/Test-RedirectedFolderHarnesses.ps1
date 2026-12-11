@@ -13,13 +13,14 @@ function Read-LiveState([string]$Path){@((Get-Content -LiteralPath $Path -Raw|Co
 function Invoke-Harness([string]$Name,[string]$Phase,[int]$Rows,[string[]]$Key,[string[]]$Arguments){
     $ErrorActionPreference='Continue'
     'RUN '+$Name
-    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $harness ($Name+'.ps1')) -Repo $root -Scratch $scratch @Arguments
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $harness ($Name+'.ps1')) -Repo $root -Scratch $scratch @Arguments|Tee-Object -Variable answer
     $exit=$LASTEXITCODE
+    $skipped=@($answer) -cmatch '^SKIP'
     $file=Join-Path $scratch ($Phase+'.jsonl')
     $found=@(if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file -Encoding UTF8|Where-Object {$_}|ForEach-Object {$_|ConvertFrom-Json}})
     $cases=@($found|ForEach-Object {$row=$_;@($Key|ForEach-Object {$row.$_}) -join '|'}|Sort-Object -Unique)
     $failed=@($found|Where-Object {$_.passed -ne $true}|ForEach-Object {$_.host+' '+$_.scenario})
-    if($exit -ne 0 -or $found.Count -ne $Rows -or $cases.Count -ne $Rows -or $failed.Count){$failures.Add($Name+': exit '+$exit+', '+$cases.Count+' of '+$Rows+' cases'+$(if($failed.Count){', failed '+($failed -join ', ')}))}
+    if($exit -ne 0 -or $found.Count -ne $Rows -or $cases.Count -ne $Rows -or $failed.Count -or $skipped.Count){$failures.Add($Name+': exit '+$exit+', '+$cases.Count+' of '+$Rows+' cases'+$(if($failed.Count){', failed '+($failed -join ', ')})+$(if($skipped.Count){', '+($skipped -join ', ')}))}
 }
 try {
     [IO.Directory]::CreateDirectory($scratch)|Out-Null
