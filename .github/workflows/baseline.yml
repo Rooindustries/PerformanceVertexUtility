@@ -25,7 +25,7 @@ concurrency:
 jobs:
   linux:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.windows_only }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4
@@ -106,7 +106,7 @@ jobs:
             arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
           - shard: suites-4
             arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
-    runs-on: windows-2025
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -165,7 +165,7 @@ jobs:
           path: artifacts/validation/
   windows-single:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.shard != '' || inputs.test_name != '') }}
-    runs-on: windows-2025
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -234,7 +234,7 @@ jobs:
   verify-shards:
     needs: [windows, cleanup-refs]
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4
