@@ -184,8 +184,9 @@ try{
   Shot 'turned-off'
   Expect 'turn-off' (-not @(SignInStart).Count -and -not @(Profiles).Count) 'turning off the last saved settings removes them and their sign-in start'
   $id=$window.Current.ProcessId
+  $closing=Get-Process -Id $id -ErrorAction Stop;$null=$closing.Handle
   $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();$window=$null
-  Expect 'turn-off' ([bool](WaitFor {-not(Get-Process -Id $id -ErrorAction SilentlyContinue)} 30 'the app to end')) 'with nothing saved, closing the window ends the app'
+  Expect 'turn-off' ($closing.WaitForExit(30000) -and $closing.ExitCode -eq 0) 'with nothing saved, closing the window ends the app'
  }
  if($evidence.unexpected.Count){throw ('Unexpected: '+($evidence.unexpected -join '; '))}
  $status='pass'

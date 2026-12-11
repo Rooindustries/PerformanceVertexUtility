@@ -449,7 +449,7 @@ public sealed class UpdateService
             AppLog.Write("update", "Started installer PID " + setup.Id + " for " + release.Version + ". Setup log: " + log);
             Stop();
             App.MainWindow?.Close();
-            Application.Current.Exit();
+            App.Quit();
         }
         catch (Exception error)
         {

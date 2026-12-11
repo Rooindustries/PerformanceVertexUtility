@@ -26,6 +26,7 @@ namespace RooIndustriesValidationOwnership {
   [DllImport("shell32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CommandLineToArgvW(string command,out int count);
   [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
   static string Quote(string value){if(value.Length>0&&value.IndexOfAny(new[]{' ', '\t', '"'})<0)return value;var b=new StringBuilder("\"");int slashes=0;foreach(char c in value){if(c=='\\'){slashes++;continue;}if(c=='"'){b.Append('\\',slashes*2+1);b.Append(c);}else{b.Append('\\',slashes);b.Append(c);}slashes=0;}b.Append('\\',slashes*2);return b.Append('"').ToString();}
+  public static string[] Arguments(string command){int count;IntPtr memory=CommandLineToArgvW(command,out count);if(memory==IntPtr.Zero)throw new Win32Exception();try{var result=new string[count];for(int i=0;i<count;i++)result[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory,i*IntPtr.Size));return result;}finally{LocalFree(memory);}}
   public static string ToolArguments(string arguments){int count;IntPtr memory=CommandLineToArgvW("tool "+arguments,out count);if(memory==IntPtr.Zero)throw new Win32Exception();try{bool changed=false;var result=new string[count-1];for(int i=1;i<count;i++){string token=Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory,i*IntPtr.Size));var m=System.Text.RegularExpressions.Regex.Match(token,@"(?:^|=|^/[A-Za-z]+)(?<path>(?:[A-Za-z]:[\\/]|\\\\).*)$");if(m.Success){int offset=m.Groups["path"].Index;string plain=token.Substring(0,offset)+Tool(token.Substring(offset));changed|=plain!=token;token=plain;}else if(token.Contains(@"\\?\"))throw new InvalidOperationException("Extended path inside a tool argument is ambiguous; refused");result[i-1]=Quote(token);}return changed?string.Join(" ",result):arguments;}finally{LocalFree(memory);}}
   public static SafeFileHandle CreateFile(string p,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template){return CreateFileW(Long(p),access,share,security,creation,flags,template);}
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool DeviceIoControl(SafeFileHandle h,uint code,IntPtr input,uint inputSize,byte[] output,uint outputSize,out uint written,IntPtr overlapped);
@@ -181,7 +182,42 @@ function Stop-OwnedValidationApp($Process,$Receipt) {
     if($Process -and -not $Process.HasExited){
         if(-not $Receipt){throw 'CLEANUP NEEDED: app has no ownership receipt; retained'}
         $Process.CloseMainWindow() | Out-Null
-        if(-not $Process.WaitForExit(20000)){Stop-OwnedProcess $Receipt}
+        if(-not $Process.WaitForExit(20000)){
+            Stop-OwnedProcess $Receipt
+            Assert-NoUnownedAppProcess
+            throw 'The app was still running 20 s after its window was closed and was stopped by force'
+        }
     }
     Assert-NoUnownedAppProcess
+    if($Process){
+        $Process.WaitForExit()
+        if($Process.ExitCode -ne 0){throw ('The app ended with exit code 0x'+$Process.ExitCode.ToString('X8')+' instead of 0')}
+    }
+}
+function Restart-ExitedValidationApp {
+    if($script:App -and -not $script:App.HasExited){return}
+    try{Stop-RooIndustriesApp}catch{$script:Failures++;Log ('FATAL '+($_|Out-String))}
+    Start-RooIndustriesApp
+}
+if(-not ('RooIndustriesValidationOwnership.ProcessImage' -as [type])) {
+Add-Type @'
+using System;
+using System.Text;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace RooIndustriesValidationOwnership {
+ public static class ProcessImage {
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(SafeProcessHandle h,int f,StringBuilder p,ref int n);
+  static void Check(bool ok){if(!ok)throw new Win32Exception(Marshal.GetLastWin32Error());}
+  [DllImport("kernel32.dll",SetLastError=true)] static extern SafeProcessHandle OpenProcess(uint a,bool i,int p);
+  public static string Of(int pid){using(SafeProcessHandle h=OpenProcess(0x1000,false,pid)){Check(!h.IsInvalid);StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return b.ToString();}}
+  [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr p,uint a,out SafeAccessTokenHandle t);
+  [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool LookupPrivilegeValue(string s,string n,out long l);
+  [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(SafeAccessTokenHandle t,int c,IntPtr b,int n,out int r);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  public static bool DebugEnabled(){SafeAccessTokenHandle t;Check(OpenProcessToken(GetCurrentProcess(),8,out t));using(t){long l;Check(LookupPrivilegeValue(null,"SeDebugPrivilege",out l));int n;GetTokenInformation(t,3,IntPtr.Zero,0,out n);IntPtr b=Marshal.AllocHGlobal(n);try{Check(GetTokenInformation(t,3,b,n,out n));for(int k=0;k<Marshal.ReadInt32(b);k++){if(Marshal.ReadInt64(b,4+k*12)==l)return (Marshal.ReadInt32(b,12+k*12)&2)!=0;}return false;}finally{Marshal.FreeHGlobal(b);}}}
+ }
+}
+'@
 }
