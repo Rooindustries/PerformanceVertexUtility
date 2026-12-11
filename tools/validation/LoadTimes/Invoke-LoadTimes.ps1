@@ -39,9 +39,9 @@ function Uninstall-App {
     $uninstaller = Get-ChildItem $appDir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $uninstaller) { return "not installed remaining=$(Test-Path $exe)" }
     $debug = $false; $readError = $null
-    try { $debug = -not [RooIndustriesValidationOwnership.Native]::DebugEnabled(); [Diagnostics.Process]::EnterDebugMode() } catch { $debug = $false; $readError = $_.Exception.Message }
+    try { $debug = -not [RooIndustriesValidationOwnership.ProcessImage]::DebugEnabled(); [Diagnostics.Process]::EnterDebugMode() } catch { $debug = $false; $readError = $_.Exception.Message }
     try {
-        if (@(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $id = $_.Id; try { ([RooIndustriesValidationOwnership.Native]::ImageOf($id) -replace '^\\\\\?\\').StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) } catch { [bool](Get-Process -Id $id -ErrorAction SilentlyContinue) } }).Count) { throw 'CLEANUP NEEDED: installed processes remain; close them through their owner before uninstall.' + $(if ($readError) { ' The debug privilege could not be enabled for the process image reads: ' + $readError }) }
+        if (@(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue | Where-Object { $id = $_.Id; try { ([RooIndustriesValidationOwnership.Native]::Canonical([RooIndustriesValidationOwnership.ProcessImage]::Of($id)) -replace '^\\\\\?\\').StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) } catch { [bool](Get-Process -Id $id -ErrorAction SilentlyContinue) } }).Count) { throw 'CLEANUP NEEDED: installed processes remain; close them through their owner before uninstall.' + $(if ($readError) { ' The debug privilege could not be enabled for the process image reads: ' + $readError }) }
     } finally { if ($debug) { [Diagnostics.Process]::LeaveDebugMode() } }
     $p = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
     for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep 1 }
@@ -68,13 +68,13 @@ function Report-UnownedLoadTimesResources {
         } catch { "RESULT CLEANUP NEEDED: retained task $identity without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
     }
     $debug = $false
-    try { $debug = -not [RooIndustriesValidationOwnership.Native]::DebugEnabled(); [Diagnostics.Process]::EnterDebugMode() } catch { $debug = $false; 'RESULT the debug privilege could not be enabled for the process image reads: ' + $_.Exception.Message }
+    try { $debug = -not [RooIndustriesValidationOwnership.ProcessImage]::DebugEnabled(); [Diagnostics.Process]::EnterDebugMode() } catch { $debug = $false; 'RESULT the debug privilege could not be enabled for the process image reads: ' + $_.Exception.Message }
     try {
         foreach ($process in @(Get-Process RooIndustries.OptimizationSuite.*, Optimizer.Host, DismHost -ErrorAction SilentlyContinue)) {
             $retained = "RESULT CLEANUP NEEDED: retained installed process $($process.Id)"
             try {
                 $path = $null
-                try { $path = [RooIndustriesValidationOwnership.Native]::ImageOf($process.Id) -replace '^\\\\\?\\' } catch { if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { continue }; $retained += ' ' + $process.ProcessName + ' with an unreadable image (' + $_.Exception.Message + ')' }
+                try { $path = [RooIndustriesValidationOwnership.Native]::Canonical([RooIndustriesValidationOwnership.ProcessImage]::Of($process.Id)) -replace '^\\\\\?\\' } catch { if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { continue }; $retained += ' ' + $process.ProcessName + ' with an unreadable image (' + $_.Exception.Message + ')' }
                 if ($path -and -not $path.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
                 if ($path) { $retained += ' ' + $path.Substring($appDir.Length+1) }
                 $expected = @($persistent.processes | Where-Object { [int]$_.pid -eq $process.Id })

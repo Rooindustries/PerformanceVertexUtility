@@ -40,13 +40,6 @@ namespace RooIndustriesValidationOwnership {
   public static long Created(IntPtr h){long c,e,k,u;Check(GetProcessTimes(h,out c,out e,out k,out u));return c;}
   public static string Path(SafeFileHandle h){StringBuilder b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,(uint)b.Capacity,0);Check(n>0&&n<b.Capacity);return b.ToString();}
   public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
-  [DllImport("kernel32.dll",SetLastError=true)] static extern SafeProcessHandle OpenProcess(uint a,bool i,int p);
-  public static string ImageOf(int pid){using(SafeProcessHandle h=OpenProcess(0x1000,false,pid)){Check(!h.IsInvalid);return Image(h.DangerousGetHandle());}}
-  [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr p,uint a,out SafeAccessTokenHandle t);
-  [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool LookupPrivilegeValue(string s,string n,out long l);
-  [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(SafeAccessTokenHandle t,int c,IntPtr b,int n,out int r);
-  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
-  public static bool DebugEnabled(){SafeAccessTokenHandle t;Check(OpenProcessToken(GetCurrentProcess(),8,out t));using(t){long l;Check(LookupPrivilegeValue(null,"SeDebugPrivilege",out l));int n;GetTokenInformation(t,3,IntPtr.Zero,0,out n);IntPtr b=Marshal.AllocHGlobal(n);try{Check(GetTokenInformation(t,3,b,n,out n));for(int k=0;k<Marshal.ReadInt32(b);k++){if(Marshal.ReadInt64(b,4+k*12)==l)return (Marshal.ReadInt32(b,12+k*12)&2)!=0;}return false;}finally{Marshal.FreeHGlobal(b);}}}
   public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
   public static string FileId(SafeFileHandle h){Info i;Check(GetFileInformationByHandle(h,out i));if((i.attrs&0x400)!=0)throw new InvalidOperationException("Reparse probe refused");return i.volume.ToString("X8")+i.idHigh.ToString("X8")+i.idLow.ToString("X8")+":"+i.created;}
   public static void Delete(SafeFileHandle h){byte yes=1;Check(SetFileInformationByHandle(h,4,ref yes,1));}
@@ -205,4 +198,26 @@ function Restart-ExitedValidationApp {
     if($script:App -and -not $script:App.HasExited){return}
     try{Stop-RooIndustriesApp}catch{$script:Failures++;Log ('FATAL '+($_|Out-String))}
     Start-RooIndustriesApp
+}
+if(-not ('RooIndustriesValidationOwnership.ProcessImage' -as [type])) {
+Add-Type @'
+using System;
+using System.Text;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace RooIndustriesValidationOwnership {
+ public static class ProcessImage {
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(SafeProcessHandle h,int f,StringBuilder p,ref int n);
+  static void Check(bool ok){if(!ok)throw new Win32Exception(Marshal.GetLastWin32Error());}
+  [DllImport("kernel32.dll",SetLastError=true)] static extern SafeProcessHandle OpenProcess(uint a,bool i,int p);
+  public static string Of(int pid){using(SafeProcessHandle h=OpenProcess(0x1000,false,pid)){Check(!h.IsInvalid);StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return b.ToString();}}
+  [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr p,uint a,out SafeAccessTokenHandle t);
+  [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool LookupPrivilegeValue(string s,string n,out long l);
+  [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(SafeAccessTokenHandle t,int c,IntPtr b,int n,out int r);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  public static bool DebugEnabled(){SafeAccessTokenHandle t;Check(OpenProcessToken(GetCurrentProcess(),8,out t));using(t){long l;Check(LookupPrivilegeValue(null,"SeDebugPrivilege",out l));int n;GetTokenInformation(t,3,IntPtr.Zero,0,out n);IntPtr b=Marshal.AllocHGlobal(n);try{Check(GetTokenInformation(t,3,b,n,out n));for(int k=0;k<Marshal.ReadInt32(b);k++){if(Marshal.ReadInt64(b,4+k*12)==l)return (Marshal.ReadInt32(b,12+k*12)&2)!=0;}return false;}finally{Marshal.FreeHGlobal(b);}}}
+ }
+}
+'@
 }
