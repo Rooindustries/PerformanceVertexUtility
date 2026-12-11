@@ -250,7 +250,7 @@ begin
     Log('Governor ' + Action + ' could not start: ' + GetExceptionMessage);
     Result := False;
   end;
-  if LoadStringFromFile(LogPath, Output) then Log(UTF8Decode(Output));
+  if LoadStringFromFile(LogPath, Output) then Log(String(Output));
   Log('Governor ' + Action + ' finished with exit code ' + IntToStr(Code));
 end;
 
@@ -389,7 +389,7 @@ begin
       Log('Governor removal could not start: ' + GetExceptionMessage);
       Code := 1;
     end;
-    if LoadStringFromFile(LogPath, Output) then Log(UTF8Decode(Output));
+    if LoadStringFromFile(LogPath, Output) then Log(String(Output));
     DelTree(Folder, True, True, True);
     Log('Governor removal finished with exit code ' + IntToStr(Code));
     if (Code <> 0) and (SetupFolderRefusal <> '') then
