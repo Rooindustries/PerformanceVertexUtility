@@ -19,7 +19,7 @@ function Invoke-Harness([string]$Name,[string]$Phase,[int]$Rows,[string[]]$Key,[
     $file=Join-Path $scratch ($Phase+'.jsonl')
     $found=@(if(Test-Path -LiteralPath $file){Get-Content -LiteralPath $file -Encoding UTF8|Where-Object {$_}|ForEach-Object {$_|ConvertFrom-Json}})
     $cases=@($found|ForEach-Object {$row=$_;@($Key|ForEach-Object {$row.$_}) -join '|'}|Sort-Object -Unique)
-    $failed=@($found|Where-Object {$_.passed -ne $true}|ForEach-Object {$_.host+' '+$_.scenario})
+    $failed=@($found|Where-Object {$_.passed -ne $true}|ForEach-Object {$_|ConvertTo-Json -Compress})
     if($exit -ne 0 -or $found.Count -ne $Rows -or $cases.Count -ne $Rows -or $failed.Count -or $skipped.Count){$failures.Add($Name+': exit '+$exit+', '+$cases.Count+' of '+$Rows+' cases'+$(if($failed.Count){', failed '+($failed -join ', ')})+$(if($skipped.Count){', '+($skipped -join ', ')}))}
 }
 try {
