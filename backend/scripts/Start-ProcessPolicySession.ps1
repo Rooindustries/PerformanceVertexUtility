@@ -348,6 +348,7 @@ try {
                 if ($appliedControls.Count -lt $entryChanges.Count) {
                     $appliedNames = @($appliedControls | ForEach-Object { [string]$_.control })
                     $snapshot | Add-Member -NotePropertyName appliedControls -NotePropertyValue (@($ownedBefore | Where-Object { $appliedNames -notcontains [string]$_.control }) + @($appliedControls | ForEach-Object { [pscustomobject]@{ control = [string]$_.control; proposedValue = $_.proposedValue } })) -Force
+                    if ($appliedControls.Count -eq 0 -and $ownedBefore.Count -eq 0) { $snapshot.PSObject.Properties.Remove('appliedControls') }
                     $backupManifest.snapshots = @($snapshots.ToArray())
                     Write-RooIndustriesProcessPolicyJsonFile $backupManifest $backupPath
                 }
