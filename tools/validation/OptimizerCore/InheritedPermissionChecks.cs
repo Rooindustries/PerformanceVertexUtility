@@ -160,7 +160,7 @@ static class InheritedPermissionChecks
             if (!hold)
             {
                 var after = DataRootHarness.Standard("open-write", operations);
-                var kept = Directory.GetFiles(target).Length == 1 && File.ReadAllText(Path.Combine(target, "kept.txt")) == "kept";
+                var kept = Directory.Exists(target) && Directory.GetFiles(target).Length == 1 && File.Exists(Path.Combine(target, "kept.txt")) && File.ReadAllText(Path.Combine(target, "kept.txt")) == "kept";
                 check(planted.StartsWith("PLANTED", StringComparison.Ordinal) && late.StartsWith("DENIED", StringComparison.Ordinal) && left.Length == 0 && kept,
                     "A standard account plants an owner-only file, a folder and a junction in a ProgramData folder's backup check copy while it carries the source permissions, cannot write into it after the compare, and Apply removes everything planted without touching the junction's target: planted " + planted + ", after the compare " + late + ", left " + leftNames + ", target kept " + kept + ", apply " + applied.Status + ", reason " + reason);
                 check(Closed(before) && Closed(after), "A standard account cannot open any file in operations for write before or after Apply when it planted items in a ProgramData folder's backup check copy: before " + before + ", after " + after);
