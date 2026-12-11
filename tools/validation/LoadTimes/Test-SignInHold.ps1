@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\..\..\backend\scripts\Validation.Common.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type 'using System;using System.Runtime.InteropServices;public static class RooIndustriesSignInHold{[DllImport("ntdll.dll")]public static extern int NtSuspendProcess(IntPtr h);[DllImport("ntdll.dll")]public static extern int NtResumeProcess(IntPtr h);}'
+Add-Type 'using System;using System.Runtime.InteropServices;public static class RooIndustriesSignInHold{[DllImport("ntdll.dll")]public static extern int NtSuspendProcess(IntPtr h);[DllImport("ntdll.dll")]public static extern int NtResumeProcess(IntPtr h);[DllImport("advapi32.dll",SetLastError=true)]static extern bool OpenProcessToken(IntPtr h,int a,out IntPtr t);[DllImport("advapi32.dll",SetLastError=true)]static extern bool GetTokenInformation(IntPtr t,int c,out int v,int l,out int r);[DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);public static bool Elevated(IntPtr h){IntPtr t;if(!OpenProcessToken(h,8,out t))throw new System.ComponentModel.Win32Exception();try{int v,r;if(!GetTokenInformation(t,20,out v,4,out r))throw new System.ComponentModel.Win32Exception();return v!=0;}finally{CloseHandle(t);}}}'
 $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope]
 $script:LogPath = Join-Path $OutDir 'sign-in-hold.log'
 $script:Failures = 0
@@ -69,13 +69,12 @@ while(-not ($plain=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($med
     Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $plainCmd
     $null = icacls.exe $plainCmd /setintegritylevel medium
     if ($LASTEXITCODE -ne 0) { throw 'The medium integrity command shell could not be labeled' }
-    $limitedStarts = Count-Log '*Version * without administrator rights'
     $null = Start-RooIndustriesLimited $work (Format-RooIndustriesScript $plainScript @{ PLAIN_APP = $Exe; PLAIN_CMD = $plainCmd; PLAIN_PID = $plainPid }) $launches
     $plain = Get-Process -Id ([int](WaitFor { [IO.File]::ReadAllText($plainPid) } 60 'the copy without administrator rights to start'))
     $null = $plain.Handle
     $receipts.Add((New-OwnedProcess $plain))
     WaitFor { Find-Window $plain } 120 'the window of the copy without administrator rights' | Out-Null
-    if ((Count-Log '*Version * without administrator rights') -le $limitedStarts) { throw 'The copy meant to run without administrator rights started with them' }
+    if ([RooIndustriesSignInHold]::Elevated($plain.Handle)) { throw 'The copy meant to run without administrator rights started with them' }
 
     $hooks = Count-Log '*test hooks enabled*'
     $starts = Count-Log '*Started at sign-in for saved launch settings*'
