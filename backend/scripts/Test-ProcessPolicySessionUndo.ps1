@@ -316,6 +316,10 @@ try {
     $reuseAfter = Get-ProbePriority $reuseProbe
     Check ($reuseAfter -eq 'BelowNormal' -and @($reuseStop.restoredItems).Count -eq 0) 'A process at a reused PID with a different start time is left alone' @{ after = $reuseAfter; restored = @($reuseStop.restoredItems).Count }
 
+    $liveStart = Get-RooIndustriesProcessStartTimeUtc $reuseProbe
+    $ownCommandLine = Get-RooIndustriesProcessPolicyCommandLineFallback $reuseProbe.Id $liveStart
+    $staleCommandLine = Get-RooIndustriesProcessPolicyCommandLineFallback $reuseProbe.Id ([datetime]::Parse($liveStart).ToUniversalTime().AddMinutes(-5).ToString('o'))
+    Check ([string]$ownCommandLine -like '*policy-undo-Reuse*' -and $null -eq $staleCommandLine) 'The command line reader refuses a process whose start time does not match' @{ own = $ownCommandLine; stale = $staleCommandLine }
     $sealedStart = Start-PolicySession 'Sealed' @('Sealed') @{ priorityClass = 'BelowNormal' }
     $null = $sealedProbe.Handle
     [RooIndustriesPolicyUndoSeal]::Deny($sealedProbe.Handle, 0x200)
