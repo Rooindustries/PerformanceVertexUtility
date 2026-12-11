@@ -405,7 +405,7 @@ $null = Set-PSBreakpoint -Command 'Exit-RooIndustriesGovernorGate' -Action {
 $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $start -Pattern '^\s*if \(\$appliedControls\.Count')[0].LineNumber -Action {
     if ($global:LaterMoved -and (Get-RooIndustriesProcessGpuPriority $global:LaterProbe -ForControl).name -eq 'BelowNormal') { Stop-Process -Id $PID -Force }
 }
-& $start -ProfilePath $ProfilePath -PollIntervalSeconds 1 -MaxDurationSeconds 4 -StateRoot $StateRoot -ConfirmApply | Out-Null
+& $start -ProfilePath $ProfilePath -PollIntervalSeconds 1 -MaxDurationSeconds 20 -StateRoot $StateRoot -ConfirmApply | Out-Null
 '@, (New-Object System.Text.UTF8Encoding $false))
     $laterChild = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $laterScript, '-Scripts', $PSScriptRoot, '-ProfilePath', (New-PolicyProfile 'Later' @('Later') @{ priorityClass = 'BelowNormal'; gpuPriority = 'BelowNormal' }), '-StateRoot', $laterRoot, '-ProbeId', $laterProbe.Id)) -WindowStyle Hidden -PassThru -Wait
     $laterApplied = (Get-RooIndustriesProcessGpuPriority $laterProbe -ForControl).name
