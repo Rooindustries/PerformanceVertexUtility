@@ -1018,9 +1018,6 @@ function Get-RooIndustriesProcessPolicyRestoreChanges {
     if (-not [string]::IsNullOrWhiteSpace([string]$originalPriority) -and (Test-RooIndustriesPriorityAllowed ([string]$originalPriority) -Restoring) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'priorityClass' $null) -ne [string]$originalPriority) {
         $changes.Add((New-RooIndustriesControlChange 'priorityClass' (Get-RooIndustriesPropertyValue $CurrentState 'priorityClass' $null) $originalPriority 'restorePriority' 'Restore original process priority after policy session.')) | Out-Null
     }
-    if ($null -ne $originalAffinity -and (Test-RooIndustriesAffinityMaskAllowed $originalAffinity) -and [int64](Get-RooIndustriesPropertyValue $CurrentState 'affinityMask' 0) -ne [int64]$originalAffinity) {
-        $changes.Add((New-RooIndustriesControlChange 'affinityMask' (Get-RooIndustriesPropertyValue $CurrentState 'affinityMask' $null) ([int64]$originalAffinity) 'restoreAffinity' 'Restore original CPU affinity after policy session.')) | Out-Null
-    }
     if (-not [string]::IsNullOrWhiteSpace([string]$originalIo) -and (Test-RooIndustriesIoPriorityAllowed ([string]$originalIo) -Restoring) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'ioPriority' $null) -ne [string]$originalIo) {
         $changes.Add((New-RooIndustriesControlChange 'ioPriority' (Get-RooIndustriesPropertyValue $CurrentState 'ioPriority' $null) $originalIo 'restoreIoPriority' 'Restore original I/O priority after policy session.')) | Out-Null
     }
