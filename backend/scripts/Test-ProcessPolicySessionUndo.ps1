@@ -244,7 +244,7 @@ try {
     $retryStop = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', [string]$partialStart.sessionPath, '-ConfirmApply')
     $retryRecord = Get-Content -LiteralPath ([string]$partialStart.sessionPath) -Raw | ConvertFrom-Json
     $partialB.Refresh()
-    Check ([int64]$partialB.ProcessorAffinity -eq $fullMask -and $retryStop.status -eq 'completed' -and $retryRecord.restorable -eq $false -and @(Get-RooIndustriesPropertyArray $retryRecord 'activeApplications').Count -eq 0) 'A retry stop restores the process once its block is lifted and clears undo' @{ affinityB = [int64]$partialB.ProcessorAffinity; status = $retryStop.status; restorable = $retryRecord.restorable }
+    Check ($partialStatus.restorable -eq $true -and [int64]$partialB.ProcessorAffinity -eq $fullMask -and $retryStop.status -eq 'completed' -and $retryRecord.restorable -eq $false -and @(Get-RooIndustriesPropertyArray $retryRecord 'activeApplications').Count -eq 0) 'A retry stop restores the process once its block is lifted and clears undo' @{ kept = $partialStatus.restorable; affinityB = [int64]$partialB.ProcessorAffinity; status = $retryStop.status; restorable = $retryRecord.restorable }
 
     $reuseStart = Start-PolicySession 'Reuse' @('Reuse') @{ priorityClass = 'BelowNormal' }
     $reuseBackupPath = [string]$reuseStart.backupManifestPath
@@ -322,7 +322,7 @@ try {
         for ($at = 1; $at -le 20; $at++) {
             $orderRoot = Join-Path $liveRoot "state-Order-$at"
             $global:RooIndustriesPolicyStopOrder = @{ at = $at; seen = 0; held = 0; fired = $false; root = $orderRoot; stop = $null; invoke = ${function:Invoke-PolicyScript} }
-            $orderStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = $orderProfile; PollIntervalSeconds = 1; MaxDurationSeconds = 3; StateRoot = $orderRoot; ConfirmApply = $true }
+            $orderStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = $orderProfile; PollIntervalSeconds = 1; MaxDurationSeconds = 8; StateRoot = $orderRoot; ConfirmApply = $true }
             $order = $global:RooIndustriesPolicyStopOrder
             if (-not $order.fired) {
                 $null = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', [string]$orderStart.sessionPath, '-ConfirmApply')
