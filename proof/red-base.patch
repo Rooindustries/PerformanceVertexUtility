@@ -49,10 +49,10 @@ index 91439ec85..22a665d68 100644
          $env:TMP = $env:TEMP = (New-Item -ItemType Directory -Path (Join-Path $volume 'tmp')).FullName
          & (Join-Path $PSScriptRoot 'Test-OptimizerCore.ps1') -DotNetPath $DotNetPath -Area cleanup
 diff --git a/tools/validation/OptimizerCore/DataRootHarness.cs b/tools/validation/OptimizerCore/DataRootHarness.cs
-index 958ae302c..70314c06c 100644
+index 958ae302c..6873080cf 100644
 --- a/tools/validation/OptimizerCore/DataRootHarness.cs
 +++ b/tools/validation/OptimizerCore/DataRootHarness.cs
-@@ -110,7 +110,7 @@ static class DataRootHarness
+@@ -110,10 +110,10 @@ static class DataRootHarness
          var result = Path.Combine(Local, "RooIndustriesDataFix-std-" + Guid.NewGuid().ToString("N") + ".txt");
          var dotnet = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.GetDirectoryName(Environment.ProcessPath)!, "dotnet.exe");
          var dll = System.Reflection.Assembly.GetEntryAssembly()!.Location;
@@ -60,7 +60,11 @@ index 958ae302c..70314c06c 100644
 +        var script = "$env:DOTNET_ROOT=" + RooIndustriesPowerShellText.Literal(Path.GetDirectoryName(dotnet)!) + "; & " + RooIndustriesPowerShellText.Literal(dotnet) + " " + RooIndustriesPowerShellText.Literal(dll) + " --child-standard " + string.Join(" ", args.Select(RooIndustriesPowerShellText.Literal)) + " *> " + RooIndustriesPowerShellText.Literal(result + ".part") + "; Move-Item -LiteralPath " + RooIndustriesPowerShellText.Literal(result + ".part") + " -Destination " + RooIndustriesPowerShellText.Literal(result);
          var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
          var system = Environment.SystemDirectory;
-         var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);
+-        var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);
++        var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 90000);
+         for (var index = 0; index < 150 && !File.Exists(result); index++) Thread.Sleep(200);
+         Thread.Sleep(400);
+         if (!File.Exists(result)) throw new InvalidOperationException("The standard-token helper did not report (runas exit " + exit + "): " + output);
 @@ -294,9 +294,39 @@ static class DataRootChild
              case "junction-new":
                  try { Directory.CreateDirectory(args[1]); Console.WriteLine(Native.Junction(args[1], args[2])); } catch (Exception error) { Console.WriteLine("DENIED " + error.GetType().Name); }
