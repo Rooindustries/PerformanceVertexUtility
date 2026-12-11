@@ -326,6 +326,7 @@ public sealed class ProcessControlEngine
             {
                 foreach (var held in holders)
                 {
+                    using var gate = ProcessPolicyStore.Gate();
                     var record = Restore(held, false, false, false, null, name);
                     if (record.Status != "expired" && record.Changes.FirstOrDefault(change => change.Name == name) is { Status: not ("restored" or "leftAsSet") } stuck)
                         throw new InvalidOperationException("Another saved change on this app couldn't be undone first" + (stuck.Error is { } reason ? ": " + reason : "."));
@@ -382,29 +383,32 @@ public sealed class ProcessControlEngine
 #if GOVERNOR_TEST_HOOKS
                     if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS"), out var intentPause) && intentPause > 0) Thread.Sleep(Math.Min(intentPause, 10000));
 #endif
-                    if (!overwrite)
+                    using (owned is null ? null : ProcessPolicyStore.Gate())
                     {
-                        var beforeWrite = target.Read(change.Name).Require();
-                        if (!ProcessTarget.Equivalent(change.Name, beforeWrite, current) && !ProcessTarget.Equivalent(change.Name, beforeWrite, change.Desired))
+                        if (!overwrite)
                         {
-                            if (owned is null && !governor) throw new InvalidOperationException("The field changed before restoration.");
-                            if (owned is null)
+                            var beforeWrite = target.Read(change.Name).Require();
+                            if (!ProcessTarget.Equivalent(change.Name, beforeWrite, current) && !ProcessTarget.Equivalent(change.Name, beforeWrite, change.Desired))
                             {
-                                LeaveAsSet(change, beforeWrite);
-                                return true;
+                                if (owned is null && !governor) throw new InvalidOperationException("The field changed before restoration.");
+                                if (owned is null)
+                                {
+                                    LeaveAsSet(change, beforeWrite);
+                                    return true;
+                                }
+                                current = beforeWrite;
+                                change.Status = incoming;
+                                Save(journalPath, journal);
+                                continue;
                             }
-                            current = beforeWrite;
-                            change.Status = incoming;
-                            Save(journalPath, journal);
-                            continue;
                         }
+                        target.Write(change.Name, change.Original);
+                        var after = target.Read(change.Name).Require();
+                        change.Observed = after;
+                        if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
+                        Succeeded(change, "restored", after);
+                        return false;
                     }
-                    target.Write(change.Name, change.Original);
-                    var after = target.Read(change.Name).Require();
-                    change.Observed = after;
-                    if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
-                    Succeeded(change, "restored", after);
-                    return false;
                 }
             }
             foreach (var change in journal.Changes.Where(change => IsAttempted(change) && (only is null || change.Name == only)).Reverse())
