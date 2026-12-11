@@ -51,7 +51,7 @@ try {
         root=BrandCompatibility.LocalDataRoot;
         using var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey)!;
         var notice=DataFolder.RecoveryNotice(root);var aside=Directory.GetDirectories(local,"RooIndustriesOptimizationSuite.untrusted-*");
-        if(!string.Equals(root,Path.Combine(local,"RooIndustriesOptimizationSuite"),StringComparison.OrdinalIgnoreCase)||PolicyRootSecurity.Problem(root,DataFolder.Kind,deep:false)!=null||markers.GetValue(PolicyRootSecurity.MarkerName(root)) as string!=FolderFixture.Sid||notice==null)throw new Exception("Marked root was not repaired: "+notice);
+        if(!string.Equals(root,Path.Combine(local,"RooIndustriesOptimizationSuite"),StringComparison.OrdinalIgnoreCase)||PolicyRootSecurity.Problem(root,DataFolder.Kind,deep:false)!=null||markers.GetValue(PolicyRootSecurity.MarkerName(root)) as string!=FolderFixture.Sid||notice==null||File.Exists(Path.Combine(root,"keep.txt")))throw new Exception("Marked root was not repaired: "+notice);
         if(scenario=="marker-missing"?aside.Length!=0:aside.Length!=1||File.ReadAllText(Path.Combine(aside[0],"keep.txt"))!="Keep damaged data"||!notice.Contains(aside[0],StringComparison.OrdinalIgnoreCase))throw new Exception("Damaged root was not kept: "+notice);
     }
     else if(scenario is "protected-move" or "marker-other-sid" or "marker-ambiguous")root=BrandCompatibility.LocalDataRoot;

@@ -2,7 +2,9 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $harness=Join-Path $root 'tools\validation\RedirectedFolders'
-$scratch=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('AppData\Local\Temp\roo-industries-redirected-'+[Guid]::NewGuid().ToString('N'))
+$userProfile=[Environment]::GetFolderPath('UserProfile')
+if(-not $userProfile -or -not [IO.Directory]::Exists($userProfile)){throw 'The token profile folder is missing.'}
+$scratch=Join-Path $userProfile ('roo-industries-redirected-'+[Guid]::NewGuid().ToString('N'))
 $machine=Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) ('roo-industries-redirected-machine-'+[Guid]::NewGuid().ToString('N'))
 $before=Join-Path $scratch 'live-before.json'
 $after=Join-Path $scratch 'live-after.json'
