@@ -49,7 +49,7 @@ try {
     New-SealedDirectory $discovery
     Invoke-Harness 'Test-RecoveryTaskDiscovery' (Join-Path $discovery 'proof.json') 1 { param($result) $result.passed -eq $true -and $result.before -eq $false -and $result.foreignTaskUnchanged -eq $true -and $result.ownedTasks -eq 0 } @('-Runner', $runner, '-Frame', $discovery, '-ExpectedMachine', $env:COMPUTERNAME)
     New-SealedDirectory $longPaths
-    Invoke-Harness 'Test-RecoveryLongPaths' (Join-Path $longPaths 'proof-fixture\proof.json') 0 { param($result, $lines) $names = @($result.checks | ForEach-Object { $_.name }); $result.machine -ceq $env:COMPUTERNAME -and $result.sid -ceq $sid -and $result.longPathsEnabled -in 0,1 -and $names.Count -gt 0 -and (@($lines -cmatch '^PASS ') -join "`n") -ceq (@($names | ForEach-Object { 'PASS ' + $_ }) -join "`n") } @('-Runner', $runner, '-Frame', $longPaths, '-ExpectedMachine', $env:COMPUTERNAME, '-ExpectedUserSid', $sid)
+    Invoke-Harness 'Test-RecoveryLongPaths' (Join-Path $longPaths 'proof-fixture\proof.json') 23 { param($result, $lines) $names = @($result.checks | ForEach-Object { $_.name }); $result.machine -ceq $env:COMPUTERNAME -and $result.sid -ceq $sid -and $result.longPathsEnabled -in 0,1 -and $names.Count -gt 0 -and (@($lines -cmatch '^PASS ') -join "`n") -ceq (@($names | ForEach-Object { 'PASS ' + $_ }) -join "`n") } @('-Runner', $runner, '-Frame', $longPaths, '-ExpectedMachine', $env:COMPUTERNAME, '-ExpectedUserSid', $sid)
 } finally {
     foreach ($path in $frame, $discovery, $longPaths) {
         $native = '\\?\' + $path
