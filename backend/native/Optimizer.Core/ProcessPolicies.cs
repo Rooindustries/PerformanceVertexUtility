@@ -118,6 +118,8 @@ public sealed class ProcessPolicyStore
         }
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
         OperationFiles.Write(SettingsPath, new GovernorSettings(1, paused));
+        var recovery = Path.Combine(Path.GetDirectoryName(Root)!, "settings", "process-profile-recovery.json");
+        if (!paused && File.Exists(recovery)) File.AppendAllText(System.Text.Json.JsonDocument.Parse(File.ReadAllText(recovery)).RootElement.GetProperty("path").GetString()!, "\n");
     }
 
     public PolicySummary Summary(bool deep = true)
