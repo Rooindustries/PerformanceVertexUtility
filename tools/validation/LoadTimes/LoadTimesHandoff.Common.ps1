@@ -126,7 +126,7 @@ function Update-HandoffInstallerTasks($Context,[string]$Step,[string]$LogPath,[D
         if($actions.Count -ne 1 -or $actions[0].LocalName -cne 'Exec' -or [string]$actions[0].Command -ine (Join-Path $system 'conhost.exe')){& $refuse 'action is not the console host'}
         $arguments=[string]$actions[0].Arguments;$directory=[string]$actions[0].WorkingDirectory
         $times=@($definition.Task.Triggers.ChildNodes|Where-Object {$_.NodeType -eq 'Element' -and $_.StartBoundary}|ForEach-Object {[DateTime]::Parse([string]$_.StartBoundary,[Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()})
-        $name=[regex]::Match($r.name,'^(?:RooIndustriesOptimizationSuite|RooOptimizationSuite)\.ProcessRules\.([0-9A-F]{20})$')
+        $name=[regex]::Match($r.name,'^RooIndustriesOptimizationSuite\.ProcessRules\.([0-9A-F]{20})$')
         if($name.Success){
             $description=[string]$definition.Task.RegistrationInfo.Description
             $parts=$description -split ' \| ',3
