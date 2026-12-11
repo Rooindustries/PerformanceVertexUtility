@@ -1,7 +1,8 @@
 ﻿param(
     [Parameter(Mandatory)][ValidateSet('before', 'after', 'undo-blocker', 'timer-on', 'clm-remove', 'timer-repair')][string]$Phase,
     [Parameter(Mandatory)][string]$OutDir,
-    [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
+    [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
+    [string]$InstalledEpochLease
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -49,6 +50,8 @@ $hostExe = Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe'
 $system = [Environment]::GetFolderPath('System')
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot 'LoadTimesHandoff.Common.ps1')
+$handoff = if ($InstalledEpochLease) { New-HandoffContext (Split-Path $OutDir -Parent) $InstalledEpochLease }
 . (Join-Path $PSScriptRoot '..\ConstrainedRun.Common.ps1')
 $script:MigrationProbe = $null
 $script:MigrationProbeIdentity = $null
@@ -126,6 +129,7 @@ function Invoke-ConstrainedSetup([string]$Action) {
     $body = Join-Path $OutDir ('setup-clm-' + $Action.ToLowerInvariant() + '.body.txt')
     $command = '$ExecutionContext.SessionState.LanguageMode=''ConstrainedLanguage''; ' + (Get-ConstrainedRun (Join-Path $scripts 'Invoke-GovernorSetup.ps1') ('-Action ' + $Action + ' -AppRoot ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($install)+"'") + ' -LogPath ' + ("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($log)+"'")) $body) + '; exit $LASTEXITCODE'
     $run = Start-Process -FilePath (Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -Wait -PassThru
+    [ordered]@{ completed=$true; exit=$run.ExitCode; process=[ordered]@{ creationTimeFileTimeUtc=$run.StartTime.ToFileTimeUtc() }; elapsedMilliseconds=[long][Math]::Ceiling(($run.ExitTime - $run.StartTime).TotalMilliseconds) } | ConvertTo-Json | Set-Content -LiteralPath ($log -replace '\.log$', '.run.json') -Encoding UTF8
     $run, $(if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { '' }), (Get-ConstrainedMode $body)
 }
 function Invoke-ConstrainedGameCleanup {
@@ -790,7 +794,7 @@ try {
         $receiptBytes = [IO.File]::ReadAllBytes($receiptPath)
         try {
             [IO.File]::WriteAllText($receiptPath, [IO.File]::ReadAllText($receiptPath).Replace([string]$startupReceipt.verify[0].hash, '0' * 64))
-            $clmRun, $clmText, $clmMode = Invoke-ConstrainedSetup 'Resume'
+            $clmRun, $clmText, $clmMode = Invoke-HandoffInstallerStep $handoff 'migration-after' $OutDir $install { Invoke-ConstrainedSetup 'Resume' } 'setup-clm-resume.log' 'setup-clm-resume.run.json'
             $clmPinned = @((Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json).verify | ForEach-Object { $_.location + '|' + $_.hash }) -join ','
         } finally {
             [IO.File]::WriteAllBytes($receiptPath, $receiptBytes)

@@ -15,41 +15,11 @@ $ErrorActionPreference = 'Stop'
 
 function Get-LiveProcessIdentity {
     param([object]$PreviewEntry)
-    $processId = [int](Get-RooIndustriesPropertyValue $PreviewEntry 'processId' 0)
-    $live = Get-Process -Id $processId -ErrorAction SilentlyContinue
-    if ($null -eq $live) {
-        return [pscustomobject]@{
-            exists = $false
-            matches = $false
-            process = $null
-            currentPriorityClass = $null
-            currentPath = $null
-            reason = 'Process is no longer running.'
-        }
-    }
-
-    $expectedName = [string](Get-RooIndustriesPropertyValue $PreviewEntry 'processName' '')
-    $actualName = $live.ProcessName
-    $nameMatches = Test-RooIndustriesProcessNameEquals $actualName $expectedName
-    $currentPath = $null
-    try { $currentPath = $live.Path } catch { $currentPath = $null }
-    $expectedPath = Get-RooIndustriesPropertyValue $PreviewEntry 'executablePath' $null
-    $pathMatches = $true
-    if (-not [string]::IsNullOrWhiteSpace([string]$expectedPath)) {
-        $pathMatches = ([string]$expectedPath -eq [string]$currentPath)
-    }
-    $controlState = Get-RooIndustriesProcessControlState $processId $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $PreviewEntry)
-    $startMatches = Test-RooIndustriesProcessStartTime (Get-RooIndustriesPropertyValue $PreviewEntry 'processStartTimeUtc' $null) $controlState.startTimeUtc
-
-    return [pscustomobject]@{
-        exists = $true
-        matches = ($nameMatches -and $pathMatches -and $startMatches)
-        process = $live
-        currentPriorityClass = [string]$live.PriorityClass
-        currentControlState = $controlState
-        currentPath = $currentPath
-        reason = if (-not $startMatches) { 'This app was restarted, or its start time could not be verified. Nothing was changed.' } elseif ($nameMatches -and $pathMatches) { $null } else { 'Live process identity does not match the preview entry.' }
-    }
+    $identity = Get-RooIndustriesLiveProcessIdentity $PreviewEntry (Get-RooIndustriesPropertyValue $PreviewEntry 'processStartTimeUtc' $null) -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $PreviewEntry)
+    $currentPriority = $null
+    if ($identity.verified) { try { $currentPriority = [string]$identity.process.PriorityClass } catch { $currentPriority = $identity.currentControlState.priorityClass } }
+    $reason = if (-not $identity.exists) { 'Process is no longer running.' } elseif (-not $identity.verified) { 'Live process identity could not be verified.' } elseif (-not $identity.startTimeMatches) { 'This app was restarted, or its start time could not be verified. Nothing was changed.' } elseif ($identity.matches) { $null } else { 'Live process identity does not match the preview entry.' }
+    return $identity | Add-Member -PassThru -NotePropertyMembers ([ordered]@{ currentPriorityClass = $currentPriority; reason = $reason })
 }
 
 function New-ApplySkippedItem {

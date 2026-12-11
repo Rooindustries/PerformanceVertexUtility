@@ -120,7 +120,7 @@ function Wait-RooIndustriesWindow {
     WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here')) } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
-    Stop-OwnedValidationApp $script:App $script:AppReceipt
+    try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
     Start-Sleep 1
 }
 function Data-Root {
@@ -261,7 +261,7 @@ catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fata
 finally {
     foreach ($receipt in @($script:Renamed)) { try { Restore-OwnedFile $receipt; Log ('restored ' + (Split-Path $receipt.Identity.path -Leaf)) } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
     Remove-Item Env:ROO_INDUSTRIES_DOTNET_EXE -ErrorAction SilentlyContinue
-    Stop-RooIndustriesApp
+    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
     try { Flush-Starts; $script:AllStarts | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir ($Tag + '-process-starts.csv')) } catch {}
     Get-EventSubscriber -SourceIdentifier RooIndustriesHelperStartWatch -ErrorAction SilentlyContinue | Unregister-Event
     'x' | Set-Content $stopFile

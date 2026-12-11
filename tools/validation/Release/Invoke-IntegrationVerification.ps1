@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory=$true)][ValidateSet('preflight','validators','release-build','install-old','upgrade','install-other','static-checks','scenario','setup-fallbacks','uninstall','summary','cleanup')][string]$Phase,
-    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','migration-clm-remove','permissions','hardware','launchers','launchers-session','override','incomplete','incomplete-before')][string]$Scenario='',
+    [ValidateSet('loadtimes','invalidation','modes','migration-before','migration-after','migration-undo-blocker','migration-timer-on','migration-clm-remove','permissions','hardware','launchers','launchers-session','sign-in-hold','override','incomplete','incomplete-before')][string]$Scenario='',
     [string]$Source=(Join-Path $env:TEMP 'roo-industries-integration-src'),
     [string]$Evidence=(Join-Path $env:TEMP 'roo-industries-integration-evidence'),
     [string]$OldInstaller='',
@@ -10,7 +10,7 @@
     [string]$Label='other',
     [int]$Minutes=45,
     [string[]]$Only=@(),
-    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-migration-clm-remove','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
+    [string[]]$Expect=@('preflight','validators','release-build','install-old','scenario-migration-before','upgrade','scenario-migration-after','static-checks','scenario-migration-undo-blocker','scenario-migration-timer-on','scenario-migration-clm-remove','scenario-permissions','scenario-launchers','scenario-override','scenario-incomplete','scenario-invalidation','scenario-modes','scenario-sign-in-hold','setup-fallbacks','scenario-hardware','scenario-loadtimes'),
     [switch]$TestHooks,
     [switch]$ReplaceExisting,
     [string]$BuildOutput='',
@@ -21,6 +21,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -39,12 +40,13 @@ $knownSkips=@{
     'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
 }
 $requiredChecks=@{
-    'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
+    'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','tweak-routes exit 0','appx-scopes exit 0','windows-control-output exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
     'setup-fallbacks'=@('setup-fallbacks exit 0')
     'release-build'=@('the dynamic binding guard rejected its own fixture during the release build','the dynamic binding guard passed on the four release assemblies','the release build produced a production installer')
     'static-checks'=@('exactly the three shipped runtimeconfig files are installed','startup hooks are off in app\RooIndustries.OptimizationSuite.App.runtimeconfig.json','startup hooks are off in backend\bin\optimizer\Optimizer.Host.runtimeconfig.json','startup hooks are off in backend\bin\optimizer\session\RooIndustries.SessionHost.runtimeconfig.json','control: Optimizer.Host.exe without those variables','control: RooIndustries.SessionHost.exe without those variables','Optimizer.Host.exe refuses to start with DOTNET_STARTUP_HOOKS set','Optimizer.Host.exe refuses to start with CORECLR_ENABLE_PROFILING and CORECLR_PROFILER_PATH set','RooIndustries.SessionHost.exe refuses to start with DOTNET_STARTUP_HOOKS set','RooIndustries.SessionHost.exe refuses to start with CORECLR_ENABLE_PROFILING and CORECLR_PROFILER_PATH set','the installed product has exactly one uninstall entry')
     'scenario-launchers'=@('the installed launcher clears every code-loading variable','control: the environment reader sees DOTNET_STARTUP_HOOKS','the governor rule was saved through the app','governor task * registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','protected-session task''s registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','control: a task that starts a program directly, with no launcher, inherits the planted DOTNET_STARTUP_HOOKS','governor worker''s own process environment contains none of the','protected session worker''s own process environment contains none of the','governor worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','protected session worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','the governor worker is running after the rule was saved','the governor worker image is the installed Optimizer.Host.exe under C:\Program Files','the protected-session worker image is the installed RooIndustries.SessionHost.exe under C:\Program Files','with the app closed the governor applies the saved rule to a matching process that starts later','the protected session is armed and its worker is running','while the session is armed the launcher has the requested affinity, memory priority and I/O priority','the launcher probe has its original affinity, memory priority, I/O priority and CPU priority back after the stop')
     'scenario-launchers-session'=@('the protected-session worker image is the installed RooIndustries.SessionHost.exe under C:\Program Files','control: a task that starts a program directly, with no launcher, inherits the planted DOTNET_STARTUP_HOOKS','protected-session task''s registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','protected session worker''s own process environment contains none of the','protected session worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','the protected session is armed and its worker is running')
+    'scenario-sign-in-hold'=@('the sign-in copy waits for its held change before it ends')
     'scenario-override'=@('control: the process trace sees a dotnet.exe that this scenario starts on purpose','the release app still loads the Windows tweaks rows and finishes reading Windows','the override reached the app','the app started Optimizer.Host.exe children whose image is inside the install folder','the app never started a dotnet.exe')
     'scenario-incomplete'=@('control: the process trace sees a dotnet.exe that this scenario starts on purpose','Windows tweaks shows the missing-files message when hostpolicy.dll is missing','the app log has a Missing hostpolicy.dll line','no dotnet.exe was started anywhere on this PC','the installed Invoke-CleanupExclusions.ps1 refuses','the installed Invoke-ProtectedGameSession.ps1 refuses','hostpolicy.dll is back in place')
     'scenario-permissions'=@('runas /trustlevel:0x20000 gave a standard token','root is owned by Administrators or SYSTEM','operations is owned by Administrators or SYSTEM','timer is owned by Administrators or SYSTEM','firmware is owned by Administrators or SYSTEM','tools is owned by Administrators or SYSTEM','settings is owned by Administrators or SYSTEM','rules is owned by Administrators or SYSTEM','a standard token is denied writing into root','a standard token is denied writing into operations','a standard token is denied writing into timer','a standard token is denied writing into firmware','a standard token is denied writing into tools','a standard token is denied writing into settings','a standard token is denied writing into rules','the sign-in timer state folder is a plain folder outside the protected data folder','the sign-in timer state folder is owned by the signed-in user','a standard token can write the sign-in timer state folder')
@@ -92,6 +94,12 @@ function Get-DataFolderState {
     $key=Get-Item -LiteralPath ('Registry::'+$markerKey) -ErrorAction SilentlyContinue
     $marks=if($key){@($key.GetValueNames()|Sort-Object|ForEach-Object {$_+'='+$key.GetValue($_)})}else{@('<no marker key>')}
     return [pscustomobject][ordered]@{state=(@($parts)+@($marks)) -join "`n";rows=@($rows|Sort-Object root,relative);markers=@($marks)}
+}
+function Get-InstallerHandoff {
+    $lease=Join-Path (Get-RecoveryWorkspace) 'lease.json';$root=Join-Path $Evidence 'scenarios'
+    if(-not(Test-Path -LiteralPath $lease) -or -not(Test-Path -LiteralPath $root)){return $null}
+    $context=New-HandoffContext $root $lease
+    if(Test-Path -LiteralPath $context.ledgerPath){$context}
 }
 function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $clock=[Diagnostics.Stopwatch]::StartNew()
@@ -700,7 +708,7 @@ function Test-RecoveryProductPath([string]$Relative,[string]$RootName) {
     $r=$Relative.TrimStart('\').Replace('/','\')
     if(-not $r){return $true}
     if($RootName -ceq 'RooIndustriesOptimizationSuite.Timer'){return $r -in 'launch.json','stop.json','session.json','worker.lock','control.lock'}
-    return $r -match '^(logs|cache|tool-cache|tools|firmware|temp|settings|process-rules|operations|uninstall-claims)(\\|$)' -or $r -in 'settings.json','cleanup-exclusions.json','tweak-choices.json','.migrated'
+    return $r -match '^(logs|cache|tool-cache|tools|firmware|temp|settings|process-rules|operations|uninstall-claims|updates)(\\|$)' -or $r -in 'settings.json','cleanup-exclusions.json','tweak-choices.json','.migrated'
 }
 function Assert-RecoveryFolderContract($Folder,$Lease) {
     $p=Join-Path $local $Folder.name;$live=@(Get-TreeFingerprint $p);$original=@($Folder.expected)
@@ -1160,6 +1168,9 @@ switch($Phase){
             'optimizer-core'={Invoke-Suite 'backend\scripts\Test-OptimizerCore.ps1' @('-DotNetPath',$dotnet)}
             'build-host'={Invoke-Suite 'backend\scripts\Build-OptimizerHost.ps1' @('-DotNetPath',$dotnet)}
             'tweaks'={Invoke-Suite 'backend\scripts\Test-Tweaks.ps1' @('-DotNetPath',$dotnet)}
+            'tweak-routes'={Invoke-Suite 'backend\scripts\Test-TweakRoutes.ps1' @('-DotNetPath',$dotnet)}
+            'appx-scopes'={Invoke-Suite 'backend\scripts\Test-AppxScopes.ps1'}
+            'windows-control-output'={Invoke-Suite 'backend\scripts\Test-WindowsControlOutput.ps1'}
             'process-policy-worker'={Invoke-Suite 'backend\scripts\Test-ProcessPolicyWorker.ps1' @('-DotNetPath',$dotnet)}
             'protected-sessions'={Invoke-Suite 'backend\scripts\Test-ProtectedGameSessions.ps1' @('-DotNetPath',$dotnet)}
             'tool-launcher'={Invoke-Suite 'tools\scripts\Test-ToolLauncher.ps1' @('-DotNetPath',$dotnet)}
@@ -1208,7 +1219,7 @@ switch($Phase){
         $payload=if($PayloadHashes){Get-Content -LiteralPath $PayloadHashes -Raw|ConvertFrom-Json};if($payload.data){$payload=$payload.data}
         if($payload.installerSha256 -ne $incoming){throw ('-PayloadHashes '''+$PayloadHashes+''' does not describe the incoming installer '+$NewInstaller+' sha256='+$incoming)}
         $version=(Get-Item -LiteralPath $NewInstaller).VersionInfo.ProductVersion.TrimEnd(' ')
-        Run 'upgrade' {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $NewInstaller -OutDir (Join-Path $Evidence 'upgrade')}
+        Invoke-HandoffInstallerStep (Get-InstallerHandoff) 'upgrade' (Join-Path $Evidence 'upgrade') $app {Run 'upgrade' {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $NewInstaller -OutDir (Join-Path $Evidence 'upgrade')}}
         Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
         $fingerprint|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence 'installed-new.json') -Encoding UTF8
@@ -1222,8 +1233,10 @@ switch($Phase){
         Check ($fingerprint.files.Count -gt 0 -and $stale.Count -eq 0) 'every installed product DLL matches the incoming installer''s payload, unchanged ones included' $(if($stale.Count){$stale -join '; '}else{[string]$fingerprint.files.Count+' product DLLs'})
     }
     'install-other' {
-        Invoke-RecoveryUninstall
-        Run ('install-'+$Label) {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $OtherInstaller -OutDir (Join-Path $Evidence ('install-'+$Label))}
+        Invoke-HandoffInstallerStep (Get-InstallerHandoff) ('install-'+$Label) (Join-Path $Evidence ('install-'+$Label)) $app {
+            Invoke-RecoveryUninstall
+            Run ('install-'+$Label) {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $OtherInstaller -OutDir (Join-Path $Evidence ('install-'+$Label))}
+        }
         Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
         $fingerprint|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence ('installed-'+$Label+'.json')) -Encoding UTF8
