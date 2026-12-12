@@ -31,7 +31,18 @@ static class KilledWriterChecks
             {
                 for (var number = 1; DateTime.UtcNow < stop; number++) OperationFiles.Write(path, new Generation(number, number));
             });
+            var opens = Task.Factory.StartNew(() =>
+            {
+                var missed = 0;
+                while (!writer.IsCompleted)
+                {
+                    try { using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+                    catch (FileNotFoundException) { missed++; }
+                }
+                return missed;
+            }, TaskCreationOptions.LongRunning);
             while (!writer.IsCompleted) { samples++; if (!File.Exists(path)) absent++; }
+            absent += opens.Result;
             writer.Wait();
             for (var attempt = 0; attempt < 100; attempt++)
             {
