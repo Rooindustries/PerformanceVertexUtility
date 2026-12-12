@@ -45,7 +45,7 @@ function Start-FixtureProbe([string]$Directory,[string]$Name) {
  return [Diagnostics.Process]::Start($start)
 }
 function New-FixtureSnapshot([Diagnostics.Process]$Process,[hashtable]$Fields) {
- $Fields.processId=$Process.Id;$Fields.processName=$Process.ProcessName;$Fields.processStartTimeUtc=$Process.StartTime.ToUniversalTime().ToString('o');$Fields.executablePath=$Process.MainModule.FileName
+ $Fields.capturedAtUtc=[DateTime]::UtcNow.ToString('o');$Fields.processId=$Process.Id;$Fields.processName=$Process.ProcessName;$Fields.processStartTimeUtc=$Process.StartTime.ToUniversalTime().ToString('o');$Fields.executablePath=$Process.MainModule.FileName
  return [pscustomobject]$Fields
 }
 function Stop-FixtureProbe([Diagnostics.Process]$Probe) {

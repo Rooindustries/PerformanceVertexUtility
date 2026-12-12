@@ -1347,7 +1347,7 @@ public sealed partial class ProcessPolicyHost
             if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
             ProcessControlJournal? saved = null;
             Exception? unread = null;
-            try { saved = File.Exists(instance.JournalPath) ? OperationFiles.Read<ProcessControlJournal>(instance.JournalPath) : null; }
+            try { saved = File.Exists(instance.JournalPath) ? ProcessControlEngine.ReadJournal(instance.JournalPath) : null; }
             catch (Exception error) { unread = error; }
             if (saved is { Status: "restored" or "expired" })
             {

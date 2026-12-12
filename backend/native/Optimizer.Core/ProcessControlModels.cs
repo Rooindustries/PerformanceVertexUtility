@@ -107,8 +107,20 @@ public sealed class ControlChange
     public JsonElement? Observed { get; set; }
     public string? Error { get; set; }
     public string? ErrorKind { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTime? AppliedAtUtc { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ReleasedClaim>? Released { get; set; }
+    private DateTime? appliedAtUtc;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? AppliedAtUtc
+    {
+        get => appliedAtUtc;
+        set => appliedAtUtc = value is { Year: >= 1601 } ? value : throw new JsonException("Invalid application time.");
+    }
+    private List<ReleasedClaim>? released;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ReleasedClaim>? Released
+    {
+        get => released;
+        set => released = value ?? throw new JsonException("The release list must be an array.");
+    }
 }
 
 public sealed record ReleasedClaim(string Feature, JsonElement Original, string Record);

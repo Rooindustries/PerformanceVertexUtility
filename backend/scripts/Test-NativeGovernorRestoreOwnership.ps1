@@ -14,7 +14,7 @@ try {
     if($build.status -ne 'built' -and $build.status -ne 'success'){Write-Host ($build|ConvertTo-Json -Depth 12)}
     $worker=@(Get-ChildItem $root -Recurse -Filter RooIndustriesProcessGovernor.exe)[0].FullName
     $originalAffinity=$probe.ProcessorAffinity.ToInt64()
-    $snapshot=@{processId=$probe.Id;processName=$probe.ProcessName;executablePath=$exe;processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');
+    $snapshot=@{capturedAtUtc=[DateTime]::UtcNow.ToString('o');processId=$probe.Id;processName=$probe.ProcessName;executablePath=$exe;processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');
         originalPriorityClass='Normal';originalAffinityMask=$originalAffinity;originalIoPriority='Normal';originalGpuPriority='Normal';
         appliedControls=@(@{control='priorityClass';proposedValue='BelowNormal';blocked=$false})}
     $backup=Join-Path $root 'backup.json';@{snapshots=@($snapshot)}|ConvertTo-Json -Depth 12|Set-Content $backup -Encoding UTF8

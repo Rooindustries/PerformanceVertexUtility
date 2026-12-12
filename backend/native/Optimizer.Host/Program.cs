@@ -199,7 +199,7 @@ try
         case "process-restore":
             RequireConfirmation(request);
             PolicyRootSecurity.RequireConfirmedEarlierVersion(Require(request.JournalPath, "journal path"), request.AcceptEarlierVersion == true);
-            var recorded = OperationFiles.Read<ProcessControlJournal>(Require(request.JournalPath, "journal path"));
+            var recorded = ProcessControlEngine.ReadJournal(Require(request.JournalPath, "journal path"));
             var restorePolicy = new ProcessPolicyStore(request.PolicyRoot ?? ProcessPolicyStore.DefaultRoot);
             restorePolicy.RequireUnownedRestore(recorded.Preview.Identity, recorded.Changes.Select(change => change.Name));
             data = engine.RestoreApplyOnce(Require(request.JournalPath, "journal path"), Path.GetDirectoryName(restorePolicy.Root)!, request.RepoRoot);

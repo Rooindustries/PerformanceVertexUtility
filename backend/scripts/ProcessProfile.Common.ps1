@@ -1228,25 +1228,54 @@ function Get-RooIndustriesRestoreControlOwnershipReason {
     return $null
 }
 
-function Get-RooIndustriesSnapshotRecord {
+function Test-RooIndustriesSnapshotControls {
     param($Snapshot)
-    $stamp = [string](Get-RooIndustriesPropertyValue $Snapshot 'capturedAtUtc' '')
-    if ([string]::IsNullOrWhiteSpace($stamp)) { return '' }
-    return [string](Get-RooIndustriesPropertyValue $Snapshot 'sessionId' '') + '|' + $stamp
+    foreach ($key in 'controlChanges','appliedControls','releasedControls') {
+        $property = $Snapshot.PSObject.Properties[$key]
+        if (-not $property) { continue }
+        if ($property.Value -isnot [array]) { return $false }
+        foreach ($item in $property.Value) {
+            $name = $item
+            if ($key -ne 'releasedControls') {
+                if ($item -isnot [pscustomobject] -or ($item.PSObject.Properties['blocked'] -and $item.blocked -isnot [bool])) { return $false }
+                $name = $item.control
+            }
+            if ($name -isnot [string] -or $name -cnotin 'priorityClass','affinityMask','ioPriority','memoryPriority','gpuPriority') { return $false }
+        }
+    }
+    return $true
 }
 
 function Test-RooIndustriesSnapshotReleased {
     param($Snapshot, [string]$Control, [string]$Feature, $Lookup = $null)
-    if (@(Get-RooIndustriesPropertyArray $Snapshot 'releasedControls') -ccontains $Control) { return $true }
-    $record = Get-RooIndustriesSnapshotRecord $Snapshot
+    if (-not $Feature) { return $false }
     $field = switch ($Control) { 'priorityClass' { 'originalPriorityClass' } 'affinityMask' { 'originalAffinityMask' } 'ioPriority' { 'originalIoPriority' } 'memoryPriority' { 'originalMemoryPriority' } 'gpuPriority' { 'originalGpuPriority' } default { $null } }
-    $started = [DateTime]::MinValue
-    $processId = Get-RooIndustriesPropertyValue $Snapshot 'processId' 0
-    if ([string]::IsNullOrWhiteSpace($Feature) -or [string]::IsNullOrWhiteSpace($record) -or $null -eq $field -or ($processId -isnot [int] -and $processId -isnot [long]) -or
-        -not [DateTime]::TryParse([string](Get-RooIndustriesPropertyValue $Snapshot 'processStartTimeUtc' ''), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$started)) { return $false }
-    $created = $started.ToUniversalTime().ToFileTimeUtc()
-    $original = Get-RooIndustriesPropertyValue $Snapshot $field $null
     $native = switch ($Control) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $Control } }
+    $processId = $Snapshot.processId
+    $session = $Snapshot.sessionId
+    $stamp = $Snapshot.capturedAtUtc
+    $started = ConvertFrom-RooIndustriesClaimTime $Snapshot.processStartTimeUtc
+    if ($stamp -is [DateTime]) { $stamp = $stamp.ToUniversalTime().ToString('o') }
+    $record = "$session|$stamp"
+    if (($processId -isnot [int] -and $processId -isnot [long]) -or $processId -le 0 -or $processId -gt [int]::MaxValue -or
+        $null -eq $started -or $null -eq (ConvertFrom-RooIndustriesClaimTime $stamp) -or
+        ($null -ne $Lookup -and [string]::IsNullOrWhiteSpace($session)) -or
+        ($Snapshot.PSObject.Properties['sessionId'] -and ($session -isnot [string] -or $session.Contains('|')))) {
+        throw [IO.InvalidDataException]::new("Invalid process identity or time in $Feature snapshot '$record'.")
+    }
+    if (($null -ne $Lookup -and $Snapshot.controlChanges -isnot [array]) -or -not (Test-RooIndustriesSnapshotControls $Snapshot)) {
+        throw [IO.InvalidDataException]::new("Invalid controls in $Feature snapshot '$record'.")
+    }
+    if ($Snapshot.releasedControls -ccontains $Control) { return $true }
+    if ($null -ne $Lookup -and $Snapshot.controlChanges.control -cnotcontains $Control) {
+        if ($Lookup.failure) { throw [IO.InvalidDataException]::new($Lookup.failure) }
+        return $false
+    }
+    $created = $started.ToFileTimeUtc()
+    $original = $Snapshot.$field
+    if (-not (Test-RooIndustriesClaimValue $native $original)) {
+        throw [IO.InvalidDataException]::new("Invalid original $Control in $Feature snapshot '$record'.")
+    }
     if ($null -eq $Lookup) { $Lookup = Read-RooIndustriesProcessOperationReleases }
     foreach ($release in $Lookup.releases) {
         if ($release.processId -eq $processId -and $release.creationTimeFileTimeUtc -eq $created -and $release.control -ceq $native -and $release.feature -ceq $Feature -and $release.record -ceq $record -and
@@ -1302,15 +1331,7 @@ function Split-RooIndustriesLeftAsSetRestoreChanges {
     $original = New-Object System.Collections.Generic.List[object]
     $seen = @{}
     $savedChanges = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges')
-    $savedListProperty = if ($null -ne $Snapshot) { $Snapshot.PSObject.Properties['controlChanges'] } else { $null }
-    $savedListValid = $null -eq $savedListProperty -or $savedListProperty.Value -is [array]
-    foreach ($savedChange in $savedChanges) {
-        $savedControl = Get-RooIndustriesPropertyValue $savedChange 'control' $null
-        if ($savedControl -isnot [string] -or $savedControl -notin @('priorityClass', 'affinityMask', 'ioPriority', 'memoryPriority', 'gpuPriority')) {
-            $savedListValid = $false
-            break
-        }
-    }
+    $savedListValid = Test-RooIndustriesSnapshotControls $Snapshot
     foreach ($change in @(Get-RooIndustriesArray $Changes)) {
         $control = [string](Get-RooIndustriesPropertyValue $change 'control' '')
         if ($seen.ContainsKey($control)) { continue }

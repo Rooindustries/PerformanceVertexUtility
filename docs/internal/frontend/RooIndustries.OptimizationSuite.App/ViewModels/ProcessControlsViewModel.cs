@@ -400,7 +400,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         _journal = App.Operations.FindLastJournal("process");
         if (_journal is null) return;
         ProcessControlJournal state;
-        try { state = OperationFiles.Read<ProcessControlJournal>(_journal); }
+        try { state = ProcessControlEngine.ReadJournal(_journal); }
         catch (System.IO.FileNotFoundException) when (OperationFiles.WriteStarted<ProcessControlJournal>(_journal))
         {
             _finishing = RestoreAvailable = true;

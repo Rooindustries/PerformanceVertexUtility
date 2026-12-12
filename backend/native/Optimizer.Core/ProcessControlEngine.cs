@@ -77,10 +77,9 @@ public sealed class ProcessControlEngine
 #endif
         if (OperationFiles.WriteStarted<ProcessControlJournal>(journalPath))
         {
-            var existing = OperationFiles.Read<ProcessControlJournal>(journalPath);
+            var existing = ReadReviewedJournal(journalPath);
             if (existing.Preview.OperationId != preview.OperationId || !string.Equals(existing.ReviewHash, reviewHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("This journal belongs to a different reviewed operation.");
-            ValidateJournal(existing);
             if (existing.Status is "restored" or "expired") return existing;
             if (existing.Status == "applying") return Resume(preview, existing, journalPath);
             var before = JsonSerializer.Serialize(existing, OperationFiles.Json);
@@ -229,8 +228,7 @@ public sealed class ProcessControlEngine
     {
         wrote = false;
         using var lease = OperationFiles.Lock(journalPath);
-        var journal = OperationFiles.Read<ProcessControlJournal>(journalPath);
-        ValidateJournal(journal);
+        var journal = ReadReviewedJournal(journalPath);
         if (journal.Status is not ("applied" or "needsReconciliation") || journal.Changes.Any(change => change.Status is not ("applied" or "unchanged" or "applyIntent"))) return journal;
         using var instanceLease = InstanceLease(journal.Preview.Identity);
         using var target = Open(journal.Preview.Identity.ProcessId, journal.Changes.Select(change => change.Name));
@@ -286,8 +284,7 @@ public sealed class ProcessControlEngine
     private ProcessControlJournal Restore(string journalPath, bool overwrite, bool governor, bool relinquished, Ownership? owned, string? only = null)
     {
         using var lease = OperationFiles.Lock(journalPath);
-        var journal = OperationFiles.Read<ProcessControlJournal>(journalPath);
-        ValidateJournal(journal);
+        var journal = ReadReviewedJournal(journalPath);
         if (journal.Status is "restored" or "expired") return journal;
         using var instanceLease = InstanceLease(journal.Preview.Identity);
         ProcessTarget target;
@@ -464,18 +461,51 @@ public sealed class ProcessControlEngine
     private static bool IsAttempted(ControlChange change) => change.Status is "applyIntent" or "applied" or "restoreIntent";
     private static void Save(string path, ProcessControlJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal); }
 
-    private static void ValidateJournal(ProcessControlJournal journal)
+    private static ProcessControlJournal ReadReviewedJournal(string path)
     {
-        ValidatePreview(journal.Preview);
+        var journal = ReadJournal(path);
         journal.Preview.Owner.Verify();
         var reviewed = OperationFiles.Read<ProcessControlPreview>(journal.PreviewPath, journal.ReviewHash);
         if (JsonSerializer.Serialize(reviewed, OperationFiles.Json) != JsonSerializer.Serialize(journal.Preview, OperationFiles.Json))
             throw new InvalidDataException("The recovery journal's preview no longer matches its reviewed source.");
+        return journal;
+    }
+
+    public static ProcessControlJournal ReadJournal(string path) => ReadJournal(path, null);
+
+    internal static ProcessControlJournal ReadJournal(string path, JsonElement? source)
+    {
+        try
+        {
+            var journal = source is { } root ? OperationFiles.Deserialize<ProcessControlJournal>(root) : OperationFiles.Read<ProcessControlJournal>(path);
+            ValidateJournal(journal);
+            return journal;
+        }
+        catch (Exception error) when (error is InvalidDataException or JsonException or InvalidOperationException or FormatException or OverflowException or ArgumentException)
+        {
+            throw new InvalidDataException("A saved change file is damaged: " + path + " (" + error.Message + ").", error);
+        }
+    }
+
+    private static void ValidateJournal(ProcessControlJournal journal)
+    {
+        if (journal.Preview is null || journal.Changes is null || journal.Changes.Any(change => change is null || string.IsNullOrWhiteSpace(change.Name)) ||
+            string.IsNullOrWhiteSpace(journal.PreviewPath) || journal.ReviewHash is not { Length: 64 } || journal.UpdatedAtUtc.Year < 1601)
+            throw new InvalidDataException("The process recovery journal is incomplete.");
+        ValidatePreview(journal.Preview);
+        var identity = journal.Preview.Identity;
+        if (identity.ProcessId <= 0 || !long.TryParse(identity.CreationTimeFileTimeUtc, System.Globalization.NumberStyles.None, null, out var creation) || creation <= 0 ||
+            creation > DateTime.MaxValue.ToFileTimeUtc() || !Path.IsPathFullyQualified(identity.ExecutablePath))
+            throw new InvalidDataException("Invalid process identity.");
         if (journal.SchemaVersion != 1 || journal.Status is not ("applying" or "applied" or "needsReconciliation" or "restored" or "expired") ||
             journal.Changes.Count != journal.Preview.Desired.Count || journal.Changes.Select(change => change.Name).Distinct().Count() != journal.Changes.Count)
             throw new InvalidDataException("The process recovery journal is incomplete.");
         foreach (var change in journal.Changes)
         {
+            ValidateValue(change.Name, change.Original);
+            ValidateValue(change.Name, change.Desired);
+            foreach (var release in change.Released ?? [])
+                GovernorClaims.ValidateRelease(change.Name, release);
             if (change.Status is not ("pending" or "unchanged" or "applyIntent" or "applied" or "restoreIntent" or "restored" or "leftAsSet") ||
                 change.Status == "leftAsSet" && (change.ErrorKind != "leftAsSet" || change.Error != LeftAsSet || change.Observed is null) ||
                 !journal.Preview.Desired.TryGetValue(change.Name, out var desired) ||
@@ -493,6 +523,7 @@ public sealed class ProcessControlEngine
         if (!preview.Original.Keys.Order().SequenceEqual(preview.Desired.Keys.Order())) throw new InvalidDataException("Every requested field needs its own original observation.");
         foreach (var name in preview.Desired.Keys)
         {
+            if (preview.Original[name] is null) throw new InvalidDataException("Missing original observation.");
             ValidateValue(name, preview.Original[name].Require());
             ValidateValue(name, preview.Desired[name]);
         }

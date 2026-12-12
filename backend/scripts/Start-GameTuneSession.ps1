@@ -314,10 +314,9 @@ try {
                     $priorCount = $known.releasedControls.Count
                     $entryControlChanges = @($entryControlChanges | Where-Object {
                         $control = $_.control
-                        if ($known.releasedControls -ccontains $control) { return $false }
                         try { $released = Test-RooIndustriesSnapshotReleased $known $control 'Game priority' $releases }
                         catch { $releaseProblem = $_.Exception.Message; return $false }
-                        if ($released) { $known.releasedControls += $control }
+                        if ($released -and $known.releasedControls -cnotcontains $control) { $known.releasedControls += $control }
                         return -not $released
                     })
                     if ($known.releasedControls.Count -gt $priorCount) { Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath }
