@@ -22,8 +22,6 @@ public sealed partial class OptimizerService
         var host = Directory.CreateDirectory(Path.Combine(backend, "bin", "optimizer")).FullName;
         foreach (var file in new[] { "Optimizer.Host.dll", "Optimizer.Host.runtimeconfig.json", "Optimizer.Host.deps.json", "Optimizer.Core.dll", "Invoke-RooIndustriesScript.ps1", "FullLanguage.Common.ps1" })
             File.Copy(Path.Combine(AppContext.BaseDirectory, file), Path.Combine(host, file), true);
-        Directory.CreateDirectory(Path.Combine(backend, "profiles"));
-        File.WriteAllText(Path.Combine(backend, "profiles", "protected-processes.json"), """{"protectedProcesses":[]}""");
         var token = Guid.NewGuid().ToString("N");
         using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, token);
         using var release = new EventWaitHandle(false, EventResetMode.ManualReset, token + "-release");
@@ -62,6 +60,20 @@ public sealed partial class OptimizerService
             owner.StandardInput.Close();
             if (child is not null) { child.WaitForExit(10000); child.Dispose(); }
         }
+    }
+
+    public async Task<bool> ReadOrphanAsync(string root, string orphan)
+    {
+        Task<SavedProcessRule[]> Query() => RunCoreAsync<SavedProcessRule[]>("rules-list", new() { ["policyRoot"] = Path.Combine(root, "policy") });
+        if ((await Query()).Length != 0 || !File.Exists(orphan)) return false;
+        File.WriteAllText(orphan, "{");
+        File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-1));
+        try { await Query(); }
+        catch (InvalidOperationException error) when (error.Message.Contains("incomplete or unreadable") && error.Message.Contains("protected-processes.json"))
+        {
+            return File.Exists(orphan);
+        }
+        return false;
     }
 
     public async Task<ProcessPriorityClass> PreloadOrderAsync(string key, string raise)

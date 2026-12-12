@@ -56,8 +56,16 @@ try
     await File.WriteAllTextAsync(Path.Combine(scripts, "Invoke-NvidiaNipExecutor.ps1"), FixtureScripts.Nvidia);
     var service = new LiveDataService(new BackendLocator(), recoveryDirectory);
     var reopened = new LiveDataService(new BackendLocator(), recoveryDirectory);
-    foreach (var actionName in new[] { "restore-point-preview", "restore-point-list" })
-        Check(await OptimizerService.OwnerExitAsync(root, actionName), actionName + " must finish a saved preview but end a read when the app exits");
+    var profile = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "backend", "profiles")).FullName, "protected-processes.json");
+    var orphan = OperationFiles.TemporaryPath(profile);
+    File.WriteAllText(orphan, """{"protectedProcesses":[]}""");
+    File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-1));
+    Check(await OptimizerService.OwnerExitAsync(root, "restore-point-preview") && File.Exists(profile) && !File.Exists(orphan),
+        "restore-point-preview publishes recovered input and finishes its write after the owner exits");
+    Check(await OptimizerService.OwnerExitAsync(root, "restore-point-list"), "restore-point-list exits with the owner during enumeration");
+    File.Move(profile, orphan);
+    Check(await new OptimizerService(new BackendLocator(), recoveryDirectory).ReadOrphanAsync(root, orphan) && !File.Exists(profile),
+        "rules-list reads complete temporary input in place and reports torn input by name");
     foreach (var key in new[] { "catalog", "recovery", "status" })
         foreach (var raise in new[] { "on return", "after registration", "during start", "before start", "before preload" })
         {
