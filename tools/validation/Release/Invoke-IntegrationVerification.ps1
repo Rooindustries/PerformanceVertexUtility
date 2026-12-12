@@ -41,7 +41,29 @@ $knownSkips=@{
     'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
 }
 $requiredChecks=@{
-    'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','tweak-routes exit 0','appx-scopes exit 0','windows-control-output exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
+    'validators'=@(
+        'recovery-safety exit 0','epoch-bystander-survives-recovery','recovery-migration-registration',
+        'recovery-probe-ownership','recovery-probe-stop',
+        'optimizer-core exit 0',
+        'build-host exit 0',
+        'tweaks exit 0',
+        'tweak-routes exit 0',
+        'appx-scopes exit 0',
+        'windows-control-output exit 0',
+        'process-policy-worker exit 0',
+        'protected-sessions exit 0',
+        'tool-launcher exit 0',
+        'frontend exit 0',
+        'client-cleanup-boundary exit 0',
+        'optimizer-host exit 0',
+        'data-root-marker-paths exit 0',
+        'governor-setup-legacy-pause exit 0',
+        'earlier-version-gate exit 0',
+        'script-parser exit 0',
+        'governor-scenarios exit 0',
+        'client-cleanup-boundary left the real data folders and the protection markers as it found them',
+        'tool-launcher left the real data folders and the protection markers as it found them'
+    )
     'setup-fallbacks'=@('setup-fallbacks exit 0')
     'release-build'=@('the dynamic binding guard rejected its own fixture during the release build','the dynamic binding guard passed on the four release assemblies','the release build produced a production installer')
     'static-checks'=@('exactly the three shipped runtimeconfig files are installed','startup hooks are off in app\RooIndustries.OptimizationSuite.App.runtimeconfig.json','startup hooks are off in backend\bin\optimizer\Optimizer.Host.runtimeconfig.json','startup hooks are off in backend\bin\optimizer\session\RooIndustries.SessionHost.runtimeconfig.json','control: Optimizer.Host.exe without those variables','control: RooIndustries.SessionHost.exe without those variables','Optimizer.Host.exe refuses to start with DOTNET_STARTUP_HOOKS set','Optimizer.Host.exe refuses to start with CORECLR_ENABLE_PROFILING and CORECLR_PROFILER_PATH set','RooIndustries.SessionHost.exe refuses to start with DOTNET_STARTUP_HOOKS set','RooIndustries.SessionHost.exe refuses to start with CORECLR_ENABLE_PROFILING and CORECLR_PROFILER_PATH set','the installed product has exactly one uninstall entry')
@@ -57,6 +79,7 @@ $requiredChecks=@{
     'scenario-migration-clm-remove'=@('an uninstall setup in Constrained Language removes the sign-in timer task this install owns','the Constrained Language uninstall removes exactly that task and no other','the Constrained Language uninstall leaves the timer receipt and script as the Full Language uninstall does')
     'scenario-migration-after'=@('the probe from before the upgrade is still running','after the upgrade the governor still enforces the earlier rule','the upgraded install has a governor task','upgraded governor task * registered action equals what the installed New-RooIndustriesElevatedTaskAction produces','the governor worker running after the upgrade is the installed new one','upgraded governor worker''s parent is the cmd.exe the registered action starts under conhost.exe --headless','a process started after the upgrade gets the migrated rule from the new governor','the Undo page lists the profile applied by the earlier version','the app asks once about a backup saved by an older version only when it was saved before the data folder was protected','the sign-in timer of the earlier version is still registered after the upgrade','the new version restores the tweak applied by the earlier version','deleting the migrated rule gives the probe its normal priority back')
 }
+$requiredChecks['scenario-migration-before']+='recovery-migration-registration'
 $noSuch='C:\RooIndustriesNoSuchFolder'
 $dotnet=@((Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
 if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)}
@@ -117,6 +140,11 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     try {& $Body 2>&1|ForEach-Object {if($_ -is [Management.Automation.ErrorRecord]){$errors++};$output.Add([string]$_)};$code=$LASTEXITCODE}
     catch {$output.Add(($_|Out-String));$code=1}
     $output|Set-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$Name+'.txt')) -Encoding UTF8
+    if($Name -eq 'recovery-safety'){
+        foreach($line in $output){
+            if($line -cmatch '^(PASS|FAIL) (.+)$'){Log $line}
+        }
+    }
     $ran=if($Name -eq 'build-host'){@($output|Where-Object {$_ -match 'Optimizer.Host ->'}).Count -gt 0 -and @($output|Where-Object {$_ -match 'Optimizer.SessionHost ->'}).Count -gt 0}elseif($Name -eq 'script-parser'){@($output|Where-Object {$_ -match 'PowerShell parser validation passed for [1-9]\d* files'}).Count -gt 0}else{@($output|Where-Object {$_ -cmatch '^PASS '}).Count -gt 0}
     $passes=@($output|Where-Object {$_ -cmatch '^PASS '}).Count
     $fails=@($output|Where-Object {$_ -cmatch '^FAIL '}).Count
@@ -865,18 +893,43 @@ function Get-RecoveryProcessOwner($Row) {
     return [string]$r.Sid
 }
 function Get-RecoveryProbeIdentities {
-    $p=Join-Path (Get-RecoveryWorkspace) 'scenario-migration-before-identity.json'
-    if(-not(Test-Path -LiteralPath $p)){return @()}
-    $r=Read-RecoveryJson $p
-    if(-not$r.probeIdentity -or -not$r.probeIdentity.creationTimeFileTimeUtc -or -not$r.probeIdentity.imagePath){throw 'Native migration probe receipt is missing; retained'}
-    $r.probeIdentity
+    try {
+        $p=Join-Path (Get-RecoveryWorkspace) 'scenario-migration-before-identity.json'
+        if(-not(Test-Path -LiteralPath $p)){return}
+        $r=Read-RecoveryJson $p
+        $probe=$r.probeIdentity
+        if(@($probe).Count -ne 1 -or -not $probe.pid -or [int]$probe.pid -ne [int]$r.pid -or
+            -not $probe.creationTimeFileTimeUtc -or -not $probe.imagePath){
+            throw 'Native migration probe receipt is missing or inconsistent; retained'
+        }
+        $probe
+    } catch {
+        Check $false 'recovery-probe-ownership' ('step=read-probe-receipt '+$_.Exception.Message)|Out-Null
+        throw
+    }
 }
-function Test-RecoveryOwnedProcess($Row,$Scope) {
-    foreach($probe in @(Get-RecoveryProbeIdentities)){if($Row.ProcessId -eq $probe.pid){
-        $process=Get-Process -Id $probe.pid -ErrorAction SilentlyContinue;if(-not$process){return $false}
-        try{$actual=New-OwnedProcess $process;if($actual.Identity.creationTimeFileTimeUtc -cne [string]$probe.creationTimeFileTimeUtc -or $actual.Identity.imagePath -ine [string]$probe.imagePath){return $false};return (Get-RecoveryProcessOwner $Row) -ceq $Scope.sid}finally{$process.Dispose()}
-    }}
-    return $false
+function Assert-RecoveryProbe($Row,$Probe,$Scope) {
+    $process=Get-Process -Id $Probe.pid -ErrorAction Stop
+    try {
+        $actual=(New-OwnedProcess $process).Identity
+        if($actual.creationTimeFileTimeUtc -cne [string]$Probe.creationTimeFileTimeUtc -or
+            $actual.imagePath -ine [string]$Probe.imagePath){
+            throw 'Migration artifact does not identify the live native probe'
+        }
+        if((Get-RecoveryProcessOwner $Row) -cne $Scope.sid){throw 'Migration probe owner differs'}
+    } finally {$process.Dispose()}
+}
+function Test-RecoveryOwnedProcess($Row,$Scope,$Probe=(Get-RecoveryProbeIdentities)) {
+    if(-not $Probe -or $Row.ProcessId -ne $Probe.pid){return $false}
+    $step='recovery-probe-ownership'
+    try {
+        Assert-RecoveryProbe $Row $Probe $Scope
+    } catch {
+        Check $false $step ("step=$step "+$_.Exception.Message)|Out-Null
+        throw
+    }
+    Check $true $step|Out-Null
+    return $true
 }
 
 function Get-RecoveryTaskSuffix([string]$Text,[int]$Length) {
@@ -956,19 +1009,39 @@ function Test-RecoveryAccountTimerTask($Task,$Scope) {
 }
 function Assert-RecoveryIdle {
     $s=Read-RecoveryScope
-    foreach($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)){if($row.Name -in 'RooIndustries.OptimizationSuite.App.exe','RooOptimizationSuite.App.exe' -or (Test-RecoveryInstalledPath $row.ExecutablePath) -or (Test-RecoveryOwnedProcess $row $s)){throw ('Installed or probe writer is still running; retained pid '+$row.ProcessId)}}
+    $probe=Get-RecoveryProbeIdentities
+    foreach($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)){
+        if($row.Name -in 'RooIndustries.OptimizationSuite.App.exe','RooOptimizationSuite.App.exe' -or
+            (Test-RecoveryInstalledPath $row.ExecutablePath) -or (Test-RecoveryOwnedProcess $row $s $probe)){
+            throw ('Installed or probe writer is still running; retained pid '+$row.ProcessId)
+        }
+    }
     foreach($task in @(Get-ScheduledTask -ErrorAction Stop)){if([string]$task.State -ne 'Disabled' -and (Test-RecoveryPotentialTaskWriter $task) -and -not([string]$task.State -eq 'Ready' -and (Test-RecoveryAccountTimerTask $task $s))){throw ('Potential installed writer task remains enabled or running; retained '+$task.TaskPath+$task.TaskName)}}
     foreach($row in @(Get-RecoveryTasks $s)){if($row.enabled -or [string]$row.task.State -eq 'Running'){throw ('Run-owned task is still able to write '+$row.task.TaskName)}}
 }
 function Suspend-RecoveryWriters {
     $s=Read-RecoveryScope;$d=Get-RecoveryWorkspace;$attempt=@(Get-ChildItem -LiteralPath $d -Filter 'quiesce-*.json').Count
-    $tasks=@(Get-RecoveryTasks $s);$processes=@(Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {Test-RecoveryOwnedProcess $_ $s})
+    $tasks=@(Get-RecoveryTasks $s)
+    $expected=Get-RecoveryProbeIdentities
+    $processes=@(Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {
+        Test-RecoveryOwnedProcess $_ $s $expected
+    })
     Save-RecoveryJson (Join-Path $d ('quiesce-'+$attempt.ToString('D6')+'.json')) @{tasks=@($tasks|ForEach-Object {@{name=$_.task.TaskName;path=$_.task.TaskPath;xml=$_.xml;sddl=$_.sddl;enabled=$_.enabled}});processes=@($processes|ForEach-Object {@{pid=$_.ProcessId;created=$_.CreationDate.ToUniversalTime().ToString('o');image=$_.ExecutablePath;commandLine=$_.CommandLine;sid=$s.sid}})}
     foreach($row in $tasks){$now=@(Get-RecoveryTasks $s|Where-Object {$_.task.TaskName -ceq $row.task.TaskName -and $_.task.TaskPath -ceq $row.task.TaskPath});if($now.Count -ne 1 -or $now[0].xml -cne $row.xml -or $now[0].sddl -cne $row.sddl){throw 'Task changed before quiescence'};Disable-ScheduledTask -InputObject $now[0].task|Out-Null;Stop-ScheduledTask -InputObject $now[0].task}
     foreach($row in $processes){
-        $probe=@(Get-RecoveryProbeIdentities|Where-Object pid -EQ $row.ProcessId)
-        if($probe.Count -ne 1){throw 'Exact native probe identity is missing'}
-        Stop-OwnedProcessIdentity $probe[0]
+        $step='recovery-probe-stop'
+        try {
+            $probe=@(Get-RecoveryProbeIdentities|Where-Object pid -EQ $row.ProcessId)
+            if($probe.Count -ne 1 -or $probe[0].creationTimeFileTimeUtc -cne $expected.creationTimeFileTimeUtc -or
+                $probe[0].imagePath -ine $expected.imagePath){
+                throw 'Exact native probe identity is missing or changed'
+            }
+            Stop-OwnedProcessIdentity $probe[0] -RequireStopped
+        } catch {
+            Check $false $step ("step=$step "+$_.Exception.Message)|Out-Null
+            throw
+        }
+        Check $true $step
     }
 }
 function Invoke-VerifiedUninstall {
@@ -1057,19 +1130,52 @@ function Remove-RecoveryOwnedTasks {
 }
 
 function Register-RecoveryMigrationArtifacts([DateTime]$StartedUtc) {
-    $d=Get-RecoveryWorkspace;$s=Read-RecoveryScope;$file=Join-Path $env:TEMP 'roo-industries-migration-state.json';$image=Join-Path $env:TEMP 'RooIndustriesMigrationProbe.exe'
-    if(-not(Test-Path -LiteralPath $file) -or -not(Test-Path -LiteralPath $image)){return}
-    $state=Read-RecoveryJson $file
-    $identity=$state.probeIdentity;$fileIdentity=$state.probeFileIdentity
-    if(-not$identity -or -not$identity.pid -or -not$identity.creationTimeFileTimeUtc -or -not$identity.imagePath -or -not$fileIdentity){throw 'Migration artifact has no native ownership receipt'}
-    $created=[DateTime]::FromFileTimeUtc([long]$identity.creationTimeFileTimeUtc);if($created -lt $StartedUtc -or $created -gt [DateTime]::UtcNow){throw 'Migration probe creation is outside its exact action interval'}
-    if($fileIdentity.path -ine [IO.Path]::GetFullPath($image) -or $identity.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical($image)){throw 'Migration receipt has the wrong probe image'}
-    $opened=Open-OwnedProbeImage $fileIdentity;try{if($opened.Identity.hash -cne (Get-FileHash -LiteralPath (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE')).Hash){throw 'Migration probe does not match its scenario source image'}}finally{$opened.Dispose()}
-    $process=Get-Process -Id ([int]$identity.pid) -ErrorAction Stop
-    try{$actual=New-OwnedProcess $process;if($actual.Identity.creationTimeFileTimeUtc -cne [string]$identity.creationTimeFileTimeUtc -or $actual.Identity.imagePath -ine [string]$identity.imagePath){throw 'Migration artifact does not identify the live native probe'}}finally{$process.Dispose()}
-    $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$identity.pid) -ErrorAction Stop;if(-not$row -or (Get-RecoveryProcessOwner $row) -cne $s.sid){throw 'Migration probe owner differs'}
-    $artifact=Join-Path $d 'scenario-migration-before-identity.json'
-    Save-RecoveryJson $artifact @{probeIdentity=$identity;probeFileIdentity=$fileIdentity;probeStartDiagnostic=$state.probeStart;pid=[int]$identity.pid;created=$created.ToString('o');image=$image;sid=$s.sid;statePath=$file;stateBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes($file));stateHash=(Get-FileHash -LiteralPath $file).Hash;imageHash=(Get-FileHash -LiteralPath $image).Hash;actionStartedUtc=$StartedUtc.ToString('o')}
+    $step='recovery-migration-registration'
+    try {
+        $d=Get-RecoveryWorkspace
+        $s=Read-RecoveryScope
+        $file=Join-Path $env:TEMP 'roo-industries-migration-state.json'
+        $image=Join-Path $env:TEMP 'RooIndustriesMigrationProbe.exe'
+        if(-not(Test-Path -LiteralPath $file) -or -not(Test-Path -LiteralPath $image)){
+            throw 'Migration state or probe image is missing'
+        }
+        $state=Read-RecoveryJson $file
+        $probe=$state.probeIdentity
+        $fileIdentity=$state.probeFileIdentity
+        if(-not $probe.pid -or [int]$state.probeId -ne [int]$probe.pid -or
+            -not $probe.creationTimeFileTimeUtc -or -not $probe.imagePath -or -not $fileIdentity){
+            throw 'Migration artifact has no consistent native ownership receipt'
+        }
+        $created=[DateTime]::FromFileTimeUtc([long]$probe.creationTimeFileTimeUtc)
+        if($created -lt $StartedUtc -or $created -gt [DateTime]::UtcNow){
+            throw 'Migration probe creation is outside its exact action interval'
+        }
+        if($fileIdentity.path -ine [IO.Path]::GetFullPath($image) -or
+            $probe.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical($image)){
+            throw 'Migration receipt has the wrong probe image'
+        }
+        $opened=Open-OwnedProbeImage $fileIdentity
+        try {
+            $sourceImage=Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE'
+            if($opened.Identity.hash -cne (Get-FileHash -LiteralPath $sourceImage).Hash){
+                throw 'Migration probe does not match its scenario source image'
+            }
+        } finally {$opened.Dispose()}
+        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$probe.pid) -ErrorAction Stop
+        if(-not $row){throw 'Migration probe is missing'}
+        Assert-RecoveryProbe $row $probe $s
+        Save-RecoveryJson (Join-Path $d 'scenario-migration-before-identity.json') @{
+            probeIdentity=$probe;probeFileIdentity=$fileIdentity;probeStartDiagnostic=$state.probeStart
+            pid=[int]$probe.pid;created=$created.ToString('o');image=$image;sid=$s.sid;statePath=$file
+            stateBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+            stateHash=(Get-FileHash -LiteralPath $file).Hash;imageHash=(Get-FileHash -LiteralPath $image).Hash
+            actionStartedUtc=$StartedUtc.ToString('o')
+        }
+    } catch {
+        Check $false $step ("step=$step "+$_.Exception.Message)
+        throw
+    }
+    Check $true $step
 }
 function Move-RecoveryOwnedFile([string]$Path,[string]$ExpectedHash,[string]$Label) {
     Assert-PlainRecoveryPath $Path
@@ -1166,6 +1272,13 @@ switch($Phase){
             'The suite needs the real data folder protected, as the app leaves it after its first start; it is protected inside the backup frame and restored afterwards.'
         }
         $all=[ordered]@{
+            'recovery-safety'={
+                $id=[Guid]::NewGuid().ToString('N').Substring(0,8)
+                $out=Join-Path (Split-Path $backup -Parent) ('recovery-epochs-'+$id)
+                Invoke-Suite 'tools\validation\Release\Test-VerificationRecoverySafety.ps1' @(
+                    '-Runner',$PSCommandPath,'-OutDir',$out,'-ExpectedMachine',$env:COMPUTERNAME
+                )
+            }
             'optimizer-core'={Invoke-Suite 'backend\scripts\Test-OptimizerCore.ps1' @('-DotNetPath',$dotnet)}
             'build-host'={Invoke-Suite 'backend\scripts\Build-OptimizerHost.ps1' @('-DotNetPath',$dotnet)}
             'tweaks'={Invoke-Suite 'backend\scripts\Test-Tweaks.ps1' @('-DotNetPath',$dotnet)}
@@ -1289,8 +1402,8 @@ switch($Phase){
         try {$console=@(& (Join-Path $Source 'tools\validation\LoadTimes\Invoke-LoadTimes.ps1') @arguments 2>&1|ForEach-Object {[string]$_})}
         catch {$console+=('Invoke-LoadTimes stopped: '+($_|Out-String));Check $false ('scenario '+$Scenario+' could not run') $_.Exception.Message}
         $ErrorActionPreference='Stop'
-        if($Scenario -ceq 'migration-before'){Register-RecoveryMigrationArtifacts $actionStartedUtc}
         $console|Set-Content -LiteralPath (Join-Path $Evidence ('scenario-'+$Scenario+'-console.txt')) -Encoding UTF8
+        if($Scenario -ceq 'migration-before'){Register-RecoveryMigrationArtifacts $actionStartedUtc}
         $dir=Join-Path $root $Scenario
         $scenarioLog=Join-Path $dir $(if($Scenario -eq 'loadtimes'){'loadtimes.log'}else{$Scenario+'.log'})
         $done=Join-Path $dir $(if($Scenario -eq 'loadtimes'){'measure.done'}else{$Scenario+'.done'})
@@ -1377,6 +1490,14 @@ switch($Phase){
             $skipLines=@($lines|Where-Object {$_ -cmatch '^\S+ SKIP '}|ForEach-Object {($_ -creplace '^\S+ SKIP ','')})
             $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
             Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            if($name -eq 'validators'){
+                $cases=Join-Path $Evidence 'validators-recovery-safety.txt'
+                if(Test-Path -LiteralPath $cases){
+                    foreach($line in Get-Content -LiteralPath $cases -Encoding UTF8){
+                        if($line -cmatch '^(PASS|FAIL) '){Log $line}
+                    }
+                }
+            }
             foreach($line in $known){Skip ('phase '+$name) $line}
             foreach($needle in @($requiredChecks[$name]|Where-Object {$_})){
                 $found=@($passLines|Where-Object {$_ -like ('*'+$needle+'*')}).Count

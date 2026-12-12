@@ -103,7 +103,7 @@ function Stop-ProcessMonitor($Monitor, [string]$StopFile) {
 function Stop-OwnedProcess($Receipt) {
     if($Receipt){Stop-OwnedProcessIdentity $Receipt.Identity}
 }
-function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1) {
+function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1,[switch]$RequireStopped) {
     if(-not$Identity -or -not$Identity.imagePath){throw 'Incomplete process ownership receipt; retained'}
     if(-not (Get-Command Stop-RooIndustriesProcess -ErrorAction SilentlyContinue)){
         $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
@@ -112,7 +112,9 @@ function Stop-OwnedProcessIdentity($Identity,[long]$Precision=1) {
     }
     Import-RooIndustriesProcessStop
     $image=[RooIndustriesValidationOwnership.Native]::Plain($Identity.imagePath)
-    if((Stop-RooIndustriesProcess ([int]$Identity.pid) $Identity.creationTimeFileTimeUtc $Precision $image 5000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
+    $result=Stop-RooIndustriesProcess ([int]$Identity.pid) $Identity.creationTimeFileTimeUtc $Precision $image 5000
+    if($result -eq 'Unverified'){throw 'A live process without its creation time was left running'}
+    if($RequireStopped -and $result -ne 'Stopped'){throw "Exact probe stop refused: $result"}
 }
 function Stop-OwnedRow($Row) {
     Stop-OwnedProcessIdentity ([pscustomobject]@{pid=$Row.ProcessId;creationTimeFileTimeUtc=$Row.CreationDate;imagePath=$Row.ExecutablePath}) 10

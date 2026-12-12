@@ -5,14 +5,27 @@ $Only=@($Only|ForEach-Object {$_ -split ','})
 if($env:COMPUTERNAME -ine $ExpectedMachine){throw 'Wrong fixture computer'}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 if(-not([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Fixture requires elevation'}
-if(-not $OutDir.StartsWith('C:\Windows\Temp\roo-industries-percent-folders\recovery-epochs-',[StringComparison]::OrdinalIgnoreCase)){throw 'Wrong fixture frame'}
-if(Test-Path -LiteralPath $OutDir){throw 'Fixture evidence already exists'}
-[IO.Directory]::CreateDirectory($OutDir)|Out-Null
-$compile=Join-Path $OutDir 'compilation';[IO.Directory]::CreateDirectory($compile)|Out-Null;$env:TEMP=$compile;$env:TMP=$compile
+$OutDir=[IO.Path]::GetFullPath($OutDir)
+$parent=Split-Path $OutDir -Parent
+$standalone=$parent -ieq 'C:\Windows\Temp\roo-industries-percent-folders'
+$integration=(Split-Path $parent -Leaf) -match '^roo-industries-final-run-[a-f0-9]{32}$'
+if(-not ($standalone -or $integration) -or (Split-Path $OutDir -Leaf) -notmatch '^recovery-epochs-[a-z0-9-]+$'){
+    throw 'Wrong fixture frame'
+}
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Runner,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw ($errors|Out-String)}
 foreach($f in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){. ([scriptblock]::Create($f.Extent.Text))}
+$backup=$OutDir
+Assert-RecoveryEvidenceParent
+New-SealedDirectory $OutDir
+$compile=Join-Path $OutDir 'compilation'
+$oldTempRoot=$env:TEMP
+$oldTmpRoot=$env:TMP
+try {
+New-SealedDirectory $compile
+$env:TEMP=$compile
+$env:TMP=$compile
 $nativeInvoker=${function:Invoke-Native}
 if(-not(Test-Path -LiteralPath $LauncherCommon)){$LauncherCommon=Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1'}
 if(Test-Path -LiteralPath $LauncherCommon){$ct=$null;$ce=$null;$ca=[Management.Automation.Language.Parser]::ParseFile($LauncherCommon,[ref]$ct,[ref]$ce);if($ce.Count){throw 'Launcher common parser failed'};foreach($f in $ca.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Process-Row','Stop-ProcessRow'},$false)){. ([scriptblock]::Create($f.Extent.Text))}}
@@ -20,22 +33,69 @@ $ownershipCommon=Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1';if(-not(T
 $results=[Collections.Generic.List[object]]::new()
 function Assert([bool]$Ok,[string]$Label){if(-not$Ok){throw $Label}}
 function Log([string]$s){Add-Content -LiteralPath (Join-Path $OutDir 'runner.log') -Value $s}
-function Check([bool]$Ok,[string]$Name,[string]$Detail=''){Assert $Ok ($Name+' '+$Detail)}
-Add-Type -Namespace RooIndustriesRecoveryFixture -Name Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("advapi32.dll",EntryPoint="SetFileSecurityW",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)] public static extern bool Set(string p,uint i,byte[] d);'
+function Check([bool]$Ok,[string]$Name,[string]$Detail=''){
+    if($reportReceipts){
+        $results.Add(@{name=$Name;passed=$Ok;error=$Detail})
+    } else {Assert $Ok ($Name+' '+$Detail)}
+}
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+namespace RooIndustriesRecoveryFixture {
+    public static class Native {
+        [DllImport("advapi32.dll", EntryPoint="SetFileSecurityW", CharSet=CharSet.Unicode, SetLastError=true)]
+        public static extern bool Set(string p, uint i, byte[] d);
+    }
+    public sealed class OwnedRegistryKey : IDisposable {
+        [DllImport("advapi32.dll", CharSet=CharSet.Unicode)]
+        static extern int RegCreateKeyEx(SafeRegistryHandle key, string path, int reserved, string name,
+            int options, int access, IntPtr security, out SafeRegistryHandle handle, out int disposition);
+
+        public readonly string Path = @"Software\RooIndustriesRecoverySafety-" + Guid.NewGuid().ToString("N");
+
+        public OwnedRegistryKey() {
+            SafeRegistryHandle handle;
+            int disposition;
+            int status = RegCreateKeyEx(Registry.CurrentUser.Handle, Path, 0, null, 0, 0x20019,
+                IntPtr.Zero, out handle, out disposition);
+            if (status != 0) throw new System.ComponentModel.Win32Exception(status);
+            handle.Dispose();
+            if (disposition != 1) throw new InvalidOperationException("Registry fixture already exists");
+        }
+
+        public void Dispose() {
+            Registry.CurrentUser.DeleteSubKeyTree(Path);
+        }
+    }
+}
+'@
 function Fixture([string]$CaseName,[switch]$Present,[switch]$InheritedAce,[switch]$AdminGroup,[switch]$Epoch,[switch]$EmptyRegistry,[scriptblock]$Seed={}){
  $script:epochDir=$null;$script:PreparedRecoveryPlan=$null
- $script:case=Join-Path $OutDir $CaseName;[IO.Directory]::CreateDirectory($case)|Out-Null
+ $script:case=Join-Path $frame $CaseName
+ New-SealedDirectory $case
  $script:local=Join-Path $case 'local';[IO.Directory]::CreateDirectory($local)|Out-Null
  $script:backup=Join-Path $case 'backup'
  $script:sid=$identity.User.Value
- $script:rooHklm='HKEY_CURRENT_USER\Software\RooIndustriesRecoverySafety\'+[Guid]::NewGuid().ToString('N')+'\RooIndustries'
+ $script:rooHklm='HKEY_CURRENT_USER\'+$registry.Path+'\'+$CaseName+'\RooIndustries'
  $script:stateKey=$rooHklm+'OptimizationSuite';$script:markerKey=$rooHklm+'\OptimizationSuite\GovernorRoots'
  if(-not$EmptyRegistry){[void](New-Item -Path ('Registry::'+$markerKey) -Force)
  [void](New-Item -Path ('Registry::'+$stateKey+'\Tweaks\'+$sid) -Force)
  Set-ItemProperty -LiteralPath ('Registry::'+$stateKey+'\Tweaks\'+$sid) -Name State -Value ([byte[]](1,2,3)) -Type Binary}
  $script:name='RooIndustriesOptimizationSuite';$script:path=Join-Path $local $name
  if($Present){[IO.Directory]::CreateDirectory($path)|Out-Null;[IO.File]::WriteAllText((Join-Path $path 'original.txt'),'baseline');[IO.Directory]::CreateDirectory((Join-Path $path 'nested'))|Out-Null;[IO.File]::WriteAllText((Join-Path $path 'nested\nested.txt'),'nested-baseline');$aceFlags=if($InheritedAce){'OICIID'}else{'OICI'};$group=if($AdminGroup){'BA'}else{$sid -replace '-[0-9]+$','-513'};$raw=[Security.AccessControl.RawSecurityDescriptor]::new(('O:BAG:'+$group+'D:(A;'+$aceFlags+';FA;;;SY)(A;'+$aceFlags+';FA;;;BA)(A;'+$aceFlags+';FA;;;'+$sid+')'));$bytes=New-Object byte[] $raw.BinaryLength;$raw.GetBinaryForm($bytes,0);foreach($i in @(Get-Item -LiteralPath $path)+@(Get-ChildItem -LiteralPath $path -Recurse)){Assert ([RooIndustriesRecoveryFixture.Native]::Set($i.FullName,7,$bytes)) 'Native fixture ACL failed'};Assert ((Get-Acl -LiteralPath $path).Sddl -notmatch 'D:AI') 'Fixture is not raw D:'}
- if($Epoch -and -not$EmptyRegistry){$script:epochDir=$null;$script:PreparedRecoveryPlan=$null;$script:app=Join-Path $case 'installed';$script:Evidence=Join-Path $case 'evidence';[IO.Directory]::CreateDirectory($Evidence)|Out-Null;$v=@{schemaVersion=1;context=@{owner=@{userSid=$sid;machine=$env:COMPUTERNAME};storeId='fixture';windowsBuild=1;edition='fixture'};revision='before';profiles=@();history=@();held=@();controls=@();createdKeys=@();notices=@()};$bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $v -Depth 30 -Compress));Set-ItemProperty -LiteralPath ('Registry::'+$stateKey+'\Tweaks\'+$sid) -Name State -Value $bytes -Type Binary}
+ $script:app=Join-Path $case 'installed'
+ $script:Evidence=Join-Path $case 'evidence'
+ [IO.Directory]::CreateDirectory($Evidence)|Out-Null
+ if($Epoch -and -not $EmptyRegistry){
+    $v=@{
+        schemaVersion=1;revision='before';profiles=@();history=@();held=@();controls=@();createdKeys=@();notices=@()
+        context=@{owner=@{userSid=$sid;machine=$env:COMPUTERNAME};storeId='fixture';windowsBuild=1;edition='fixture'}
+    }
+    $bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $v -Depth 30 -Compress))
+    Set-ItemProperty -LiteralPath ('Registry::'+$stateKey+'\Tweaks\'+$sid) -Name State -Value $bytes -Type Binary
+ }
  $script:personalize='Registry::'+($rooHklm+'AuxPersonalize');$script:userEnvironment='Registry::'+($rooHklm+'AuxEnvironment');$script:plantedName='DOTNET_STARTUP_HOOKS';$script:plantedValue='C:\RooIndustriesNoSuchFolder\hook.dll';New-Item -Path $personalize,$userEnvironment -Force|Out-Null
  &$Seed
  $script:baseline=[pscustomobject]@{backupFormat=3;localSiblings=@(Get-ChildItem -LiteralPath $local -Directory|ForEach-Object Name);rooHklmFingerprint=(Get-RegistryFingerprint $rooHklm);tweakStateKey=(Get-RegistryFingerprint $stateKey)}
@@ -47,7 +107,28 @@ function Expect-Refusal([scriptblock]$Action,[string]$Label){$refused=$false;try
 function Owned-Tree([scriptblock]$Mutation){$b=@(Get-TreeFingerprint $path);&$Mutation;if(-not$LegacyBefore){Register-RecoveryMutation 'folder' $name $b @(Get-TreeFingerprint $path) 'fixture'}}
 function OutsideRegistryGuard { $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software');try{ConvertTo-Json -InputObject @($k.GetValueNames()|Sort-Object|ForEach-Object {@{name=$_;kind=[string]$k.GetValueKind($_);value=$k.GetValue($_,$null,'DoNotExpandEnvironmentNames')}}) -Depth 30 -Compress}finally{$k.Dispose()} }
 $outsideRegistryBefore=OutsideRegistryGuard
-function Case([string]$Label,[scriptblock]$Body){if($Only.Count -and $Only -notcontains $Label){return};Set-Item Function:Invoke-Native $nativeInvoker;try{&$Body;Assert ((OutsideRegistryGuard) -ceq $outsideRegistryBefore) 'A scenario wrote outside its registry fixture';$results.Add(@{name=$Label;passed=$true});'PASS '+$Label}catch{Log ($_.InvocationInfo.PositionMessage+' '+$_.ScriptStackTrace);$results.Add(@{name=$Label;passed=$false;error=$_.Exception.Message});'FAIL '+$Label+' :: '+$_.Exception.Message}}
+function Case([string]$Label,[scriptblock]$Body){
+    if($Only.Count -and $Only -notcontains $Label){return}
+    Set-Item Function:Invoke-Native $nativeInvoker
+    $frame=Join-Path $OutDir ('f'+$results.Count)
+    $first=$results.Count
+    try {
+        New-SealedDirectory $frame
+        try {
+            $registry=[RooIndustriesRecoveryFixture.OwnedRegistryKey]::new()
+            try {& $Body} finally {$registry.Dispose()}
+        } finally {[IO.Directory]::Delete($frame,$true)}
+        Assert ((OutsideRegistryGuard) -ceq $outsideRegistryBefore) 'A scenario wrote outside its registry fixture'
+        $results.Add(@{name=$Label;passed=$true})
+    } catch {
+        Log ($_.InvocationInfo.PositionMessage+' '+$_.ScriptStackTrace)
+        $results.Add(@{name=$Label;passed=$false;error=("step=$Label "+$_.Exception.Message)})
+    }
+    for($i=$first;$i -lt $results.Count;$i++){
+        $result=$results[$i]
+        if($result.passed){'PASS '+$result.name}else{'FAIL '+$result.name+' :: '+$result.error}
+    }
+}
 Case 'raw-D-backup-and-restore' {Fixture 'raw-D' -Present;if($LegacyBefore){Assert (@(Compare-Object @(Get-TreeFingerprint $path) @(Get-TreeFingerprint (Join-Path $backup $name))).Count -eq 0) 'Raw D: changed during legacy backup'}else{Owned-Tree {[IO.File]::WriteAllText((Join-Path $path 'original.txt'),'test-write')};Restore-AppData;Assert ([IO.File]::ReadAllText((Join-Path $path 'original.txt')) -ceq 'baseline') 'Baseline bytes not restored';Assert ((Get-Acl -LiteralPath $path).Sddl -notmatch 'D:AI') 'Raw D: lost';Assert (Test-Path -LiteralPath (Join-Path $backup 'restore-journal.json')) 'Recovery journal absent';Assert (@(Get-ChildItem -LiteralPath $backup -Directory|Where-Object Name -like 'asnow-*').Count -gt 0) 'As-now missing'}}
 Case 'source-drift-during-copy' {Fixture 'source-drift';[IO.Directory]::CreateDirectory($path)|Out-Null;[IO.File]::WriteAllText((Join-Path $path 'original.txt'),'baseline');$original=${function:Invoke-Native};$script:driftPath=$path;Set-Item Function:Invoke-Native {param($File,$Arguments,$Stdin);if($File -like '*robocopy*'){[IO.File]::WriteAllText((Join-Path $driftPath 'original.txt'),'outside-during-copy')};$r=&$nativeInvoker $File $Arguments $Stdin;$r};if($LegacyBefore){Expect-Refusal {$initial=@(Get-TreeFingerprint $path);$c=Invoke-Native robocopy.exe @($path,(Join-Path $case 'copy'),'/E','/COPYALL');$after=@(Get-TreeFingerprint $path);Assert (@(Compare-Object $after @(Get-TreeFingerprint (Join-Path $case 'copy'))).Count -eq 0) 'source drift'} 'source drift'}else{Expect-Refusal {Copy-VerifiedTree $path (Join-Path $case 'copy')} 'source drift'};Assert ([IO.File]::ReadAllText((Join-Path $path 'original.txt')) -ceq 'outside-during-copy') 'Source edited data lost'}
 Case 'live-drift-after-capture' {Fixture 'live-drift' -Present;Owned-Tree {[IO.File]::WriteAllText((Join-Path $path 'original.txt'),'owned')};$script:driftPath=$path;Set-Item Function:Invoke-Native {param($File,$Arguments,$Stdin);$r=&$nativeInvoker $File $Arguments $Stdin;if($File -like '*robocopy*'){[IO.File]::WriteAllText((Join-Path $driftPath 'original.txt'),'outside-after-capture')};$r};Expect-Refusal {Restore-AppData} 'live drift';Assert ([IO.File]::ReadAllText((Join-Path $path 'original.txt')) -ceq 'outside-after-capture') 'Live edit lost'}
@@ -145,6 +226,74 @@ Case 'epoch-present-Pending-baseline-refuses' {Fixture 'epoch-baseline-Pending' 
 
 
 Case 'epoch-preflight-existing-remnants-refuse' {Fixture 'epoch-preflight-remnants' -Epoch;$temp=Join-Path $case 'temp';[IO.Directory]::CreateDirectory($temp)|Out-Null;[IO.File]::WriteAllText((Join-Path $temp 'roo-industries-migration-state.json'),'foreign');Expect-Refusal {Assert-RecoveryProbePreflight $temp @()} 'migration State remnant';[IO.File]::Move((Join-Path $temp 'roo-industries-migration-state.json'),(Join-Path $case 'retained-state.json'));[IO.Directory]::CreateDirectory((Join-Path $temp 'roo-industries-governor-installed'))|Out-Null;[IO.File]::WriteAllText((Join-Path $temp 'roo-industries-governor-installed/keep.txt'),'foreign');Expect-Refusal {Assert-RecoveryProbePreflight $temp @()} 'governor TEMP remnant';Assert ([IO.File]::ReadAllText((Join-Path $temp 'roo-industries-governor-installed/keep.txt')) -ceq 'foreign') 'Pre-existing remnant changed'}
+function Close-FixtureProcess($Process){
+    if(-not $Process){return}
+    try {
+        if(-not $Process.HasExited){$Process.Kill()}
+        Assert ($Process.WaitForExit(5000)) 'Fixture process did not exit'
+    } finally {$Process.Dispose()}
+}
+Case 'epoch-bystander-survives-recovery' {
+    Fixture 'reader' -Epoch
+    function Get-ScheduledTask {}
+    Open-RecoveryEpoch 'installed' -AssertIdle {}
+    [IO.Directory]::CreateDirectory($app)|Out-Null
+    $readme=Join-Path $app 'README.md'
+    [IO.File]::WriteAllText($readme,'fixture')
+    $readerScript=Join-Path $case 'reader.ps1'
+    [IO.File]::WriteAllText($readerScript,@'
+param($Path)
+$ErrorActionPreference='Stop'
+$stream=[IO.File]::OpenRead($Path)
+try {
+    [IO.File]::WriteAllText($Path+'.ready','open')
+    Start-Sleep -Seconds 300
+} finally {$stream.Dispose()}
+'@)
+    $reader=$null
+    $worker=$null
+    $oldTemp=$env:TEMP
+    try {
+        $env:TEMP=$case
+        $argsList='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$readerScript+'" "'+$readme+'"'
+        $reader=Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argsList -WindowStyle Hidden -PassThru
+        $deadline=[DateTime]::UtcNow.AddSeconds(20)
+        while(-not [IO.File]::Exists($readme+'.ready')){
+            Assert (-not $reader.HasExited -and [DateTime]::UtcNow -lt $deadline) 'Reader failed to open installed file'
+            Start-Sleep -Milliseconds 100
+        }
+        $image=Join-Path $case 'RooIndustriesMigrationProbe.exe'
+        $file=Copy-OwnedProbe (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE') $image
+        $file.Dispose()
+        $started=[DateTime]::UtcNow
+        $worker=Start-Process $image -ArgumentList '-t','127.0.0.1' -WindowStyle Hidden -PassThru
+        $state=@{
+            probeId=$worker.Id;probeIdentity=(New-OwnedProcess $worker).Identity
+            probeFileIdentity=$file.Identity;probeStart=$worker.StartTime.ToUniversalTime().ToString('o')
+        }
+        $statePath=Join-Path $case 'roo-industries-migration-state.json'
+        [IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10))
+        $reportReceipts=$true
+        Register-RecoveryMigrationArtifacts $started
+        Invoke-EpochRecovery
+        $stops=Read-RecoveryJson (Join-Path $epochDir 'quiesce-000000.json')
+        Assert (@($stops.processes).Count -eq 1 -and $stops.processes[0].pid -eq $worker.Id) 'Wrong stop set'
+        Assert ($worker.HasExited) 'Recovery left the probe running'
+        Assert (-not $reader.HasExited) 'Recovery stopped the reader'
+        $locked=$false
+        try {
+            $exclusive=[IO.File]::Open($readme,'Open','ReadWrite','None')
+            $exclusive.Dispose()
+        } catch [IO.IOException] {
+            if(($_.Exception.GetBaseException().HResult -band 65535) -ne 32){throw}
+            $locked=$true
+        }
+        Assert ($locked -and -not $reader.HasExited) 'Reader released the installed file during recovery'
+    } finally {
+        $env:TEMP=$oldTemp
+        try {Close-FixtureProcess $worker} finally {Close-FixtureProcess $reader}
+    }
+}
 Case 'epoch-exact-process-handle-creation' {
     Fixture 'epoch-process' -Epoch
     Open-RecoveryEpoch 'installed' -AssertIdle {}
@@ -168,9 +317,8 @@ Case 'epoch-exact-process-handle-creation' {
         Stop-ProcessRow $row
         Assert ($p.WaitForExit(5000)) 'Exact process handle was not stopped'
         Epoch-Restore
-    }finally{
-        if(-not$p.HasExited){$p.Kill()}
-        $p.Dispose()
+    } finally {
+        Close-FixtureProcess $p
     }
 }
 Case 'epoch-owned-remnant-move-keeps-data' {Fixture 'epoch-remnant' -Epoch;Open-RecoveryEpoch 'installed' -AssertIdle {};$file=Join-Path $case 'owned-remnant.json';[IO.File]::WriteAllText($file,'owned');$hash=(Get-FileHash -LiteralPath $file).Hash;Move-RecoveryOwnedFile $file $hash 'fixture.json';Assert (-not(Test-Path -LiteralPath $file)) 'Owned remnant stayed';Assert ([IO.File]::ReadAllText((Join-Path $epochDir 'remnant-fixture.json')) -ceq 'owned') 'Remnant evidence bytes differ';$file=Join-Path $case 'changed-remnant.json';[IO.File]::WriteAllText($file,'foreign');Expect-Refusal {Move-RecoveryOwnedFile $file $hash 'changed.json'} 'remnant hash drift';Assert ([IO.File]::ReadAllText($file) -ceq 'foreign') 'Changed remnant lost'}
@@ -208,7 +356,70 @@ Case 'epoch-unowned-task-writer-refuses-without-adoption' {Fixture 'task-writer'
 
 Case 'epoch-auxiliary-absent-key-preserved' {Fixture 'aux-key-absent' -Epoch -Seed {Remove-Item -LiteralPath $personalize};Open-RecoveryEpoch 'installed' -AssertIdle {};Epoch-Restore;Assert (-not(Test-Path -LiteralPath $personalize)) 'Absent ancillary key created'}
 
-Case 'epoch-native-migration-receipt-precision-and-refusals' {Fixture 'native-probe' -Epoch;Open-RecoveryEpoch 'installed' -AssertIdle {};$oldTemp=$env:TEMP;$env:TEMP=Join-Path $case 'temp';[IO.Directory]::CreateDirectory($env:TEMP)|Out-Null;$image=Join-Path $env:TEMP 'RooIndustriesMigrationProbe.exe';$file=Copy-OwnedProbe (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE') $image;$file.Dispose();$p=$null;$receipt=$null;$started=[DateTime]::UtcNow;try{for($i=0;$i -lt 16;$i++){if($p){Stop-OwnedProcess $receipt;$p.Dispose()};$p=Start-Process $image -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru;$receipt=New-OwnedProcess $p;if(([long]$receipt.Identity.creationTimeFileTimeUtc % 10) -ne 0){break}};Assert (([long]$receipt.Identity.creationTimeFileTimeUtc % 10) -ne 0) 'No non-microsecond native FILETIME observed';$state=@{probeId=$p.Id;probeStart=([DateTime]::FromFileTimeUtc([long]$receipt.Identity.creationTimeFileTimeUtc-1).ToString('o'));probeIdentity=$receipt.Identity;probeFileIdentity=$file.Identity};$statePath=Join-Path $env:TEMP 'roo-industries-migration-state.json';[IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10));$native=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id);$row=[pscustomobject]@{ProcessId=$p.Id;ExecutablePath=$native.ExecutablePath;CreationDate=[DateTime]::FromFileTimeUtc(([long]$receipt.Identity.creationTimeFileTimeUtc-([long]$receipt.Identity.creationTimeFileTimeUtc % 10)));CommandLine=$native.CommandLine};$actualOwner=${function:Get-RecoveryProcessOwner};$script:fixtureProcessSid=$sid;Set-Item Function:Get-RecoveryProcessOwner {param($Row);$fixtureProcessSid};try{Register-RecoveryMigrationArtifacts $started;Assert (Test-RecoveryOwnedProcess $row (Read-RecoveryScope)) 'Truncated CIM blocked native receipt';$saved=Read-RecoveryJson (Join-Path $epochDir 'scenario-migration-before-identity.json');Assert ($saved.probeIdentity.creationTimeFileTimeUtc -ceq $receipt.Identity.creationTimeFileTimeUtc) 'Native precision lost';Move-Item (Join-Path $epochDir 'scenario-migration-before-identity.json') (Join-Path $epochDir 'native-good.retained.json');$state.probeIdentity=[pscustomobject]@{pid=$p.Id;creationTimeFileTimeUtc=([long]$receipt.Identity.creationTimeFileTimeUtc-1).ToString();imagePath=$receipt.Identity.imagePath};[IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10));Expect-Refusal {Register-RecoveryMigrationArtifacts $started} 'Stale native FILETIME';Stop-OwnedProcessIdentity $state.probeIdentity;Assert (-not$p.HasExited) 'Stale native identity stopped process';$state.probeIdentity=[pscustomobject]@{pid=$p.Id;creationTimeFileTimeUtc=$receipt.Identity.creationTimeFileTimeUtc;imagePath='C:\Windows\System32\notepad.exe'};[IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10));Expect-Refusal {Register-RecoveryMigrationArtifacts $started} 'Wrong native image';$state.Remove('probeIdentity');[IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10));Expect-Refusal {Register-RecoveryMigrationArtifacts $started} 'Missing native receipt';Assert (-not$p.HasExited) 'Refusal changed owned probe';Stop-OwnedProcessIdentity $receipt.Identity;Assert ($p.WaitForExit(5000)) 'Shared exact native stop failed';Save-RecoveryJson (Join-Path $epochDir 'native-precision-proof.json') @{native=$receipt.Identity;cim=$row.CreationDate.ToFileTimeUtc().ToString();diagnosticProbeStart=$state.probeStart;file=$file.Identity}}finally{Set-Item Function:Get-RecoveryProcessOwner $actualOwner}}finally{if($p -and -not$p.HasExited){Stop-OwnedProcess $receipt};if($p){$p.Dispose()};$file.Dispose();$env:TEMP=$oldTemp}}
+Case 'epoch-native-migration-receipt-precision-and-refusals' {
+    Fixture 'native-probe' -Epoch
+    Open-RecoveryEpoch 'installed' -AssertIdle {}
+    $oldTemp=$env:TEMP
+    $p=$null
+    try {
+        $env:TEMP=$case
+        $image=Join-Path $case 'RooIndustriesMigrationProbe.exe'
+        $file=Copy-OwnedProbe (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE') $image
+        $file.Dispose()
+        $started=[DateTime]::UtcNow
+        for($i=0;$i -lt 16;$i++){
+            Close-FixtureProcess $p
+            $p=$null
+            $p=Start-Process $image -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru
+            $native=(New-OwnedProcess $p).Identity
+            $birth=[long]$native.creationTimeFileTimeUtc
+            if($birth % 10 -ne 0){break}
+        }
+        Assert ($birth % 10 -ne 0) 'No non-microsecond native FILETIME observed'
+        $state=@{
+            probeId=$p.Id;probeStart=[DateTime]::FromFileTimeUtc($birth-1).ToString('o')
+            probeIdentity=$native;probeFileIdentity=$file.Identity
+        }
+        $statePath=Join-Path $case 'roo-industries-migration-state.json'
+        [IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10))
+        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id)
+        Register-RecoveryMigrationArtifacts $started
+        $cimBirth=$row.CreationDate.ToUniversalTime().ToFileTimeUtc()
+        Assert ($cimBirth -ne $birth) 'Expected CIM to lose native timestamp precision'
+        Assert (Test-RecoveryOwnedProcess $row (Read-RecoveryScope)) 'Truncated CIM blocked native receipt'
+        $artifact=Join-Path $epochDir 'scenario-migration-before-identity.json'
+        $saved=Read-RecoveryJson $artifact
+        $exact=$saved.probeIdentity.creationTimeFileTimeUtc -ceq $native.creationTimeFileTimeUtc
+        Assert $exact 'Native precision lost'
+        Move-Item $artifact (Join-Path $epochDir 'native-good.retained.json')
+        $state.probeIdentity=[pscustomobject]@{
+            pid=$p.Id;creationTimeFileTimeUtc=($birth-1).ToString();imagePath=$native.imagePath
+        }
+        [IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10))
+        Expect-Refusal {Register-RecoveryMigrationArtifacts $started} 'Stale native FILETIME'
+        Stop-OwnedProcessIdentity $state.probeIdentity
+        Assert (-not $p.HasExited) 'Stale native identity stopped process'
+        $state.probeIdentity=[pscustomobject]@{
+            pid=$p.Id;creationTimeFileTimeUtc=$native.creationTimeFileTimeUtc
+            imagePath='C:\Windows\System32\notepad.exe'
+        }
+        [IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10))
+        Expect-Refusal {Register-RecoveryMigrationArtifacts $started} 'Wrong native image'
+        $state.Remove('probeIdentity')
+        [IO.File]::WriteAllText($statePath,(ConvertTo-Json -InputObject $state -Depth 10))
+        Expect-Refusal {Register-RecoveryMigrationArtifacts $started} 'Missing native receipt'
+        Assert (-not $p.HasExited) 'Refusal changed owned probe'
+        Stop-OwnedProcessIdentity $native -RequireStopped
+        Assert ($p.WaitForExit(5000)) 'Shared exact native stop failed'
+        Save-RecoveryJson (Join-Path $epochDir 'native-precision-proof.json') @{
+            native=$native;cim=$row.CreationDate.ToFileTimeUtc().ToString()
+            diagnosticProbeStart=$state.probeStart;file=$file.Identity
+        }
+    } finally {
+        $env:TEMP=$oldTemp
+        Close-FixtureProcess $p
+    }
+}
 
 
 Case 'epoch-invalidation-interruption-typed-recovery' {
@@ -232,6 +443,15 @@ Case 'epoch-invalidation-interruption-typed-recovery' {
 
 foreach($missing in @($Only|Where-Object {$results.name -notcontains $_})){$results.Add(@{name=$missing;passed=$false;error='Selected case does not exist'});'FAIL missing selected case '+$missing}
 $results|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir 'checks.json') -Encoding UTF8
-@{runnerHash=(Get-FileHash -LiteralPath $Runner).Hash;testHash=(Get-FileHash -LiteralPath $PSCommandPath).Hash;machine=$env:COMPUTERNAME;sid=$identity.User.Value;admin=$true;before=[bool]$LegacyBefore;registryRoot='HKCU\Software\RooIndustriesRecoverySafety';fixture=$OutDir}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $OutDir 'identity.json') -Encoding UTF8
+@{
+    runnerHash=(Get-FileHash -LiteralPath $Runner).Hash;testHash=(Get-FileHash -LiteralPath $PSCommandPath).Hash
+    machine=$env:COMPUTERNAME;sid=$identity.User.Value;admin=$true;before=[bool]$LegacyBefore
+    fixture=$OutDir
+}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $OutDir 'identity.json') -Encoding UTF8
+} finally {
+    $env:TEMP=$oldTempRoot
+    $env:TMP=$oldTmpRoot
+    if([IO.Directory]::Exists($compile)){[IO.Directory]::Delete($compile,$true)}
+}
 if($results.Count -eq 0 -or @($results|Where-Object {-not$_.passed}).Count){exit 1}
 exit 0

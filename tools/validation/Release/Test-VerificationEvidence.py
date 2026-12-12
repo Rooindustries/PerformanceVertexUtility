@@ -24,7 +24,8 @@ cases = {
 }
 core_skip = 'SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner'
 share_skip = 'SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)'
-needles = re.findall(r"'([^']+)'", re.search(r"^    'validators'=@\((.*)\)$", runner.read_text(encoding='utf-8-sig'), re.M).group(1))
+validator_checks = re.search(r"^    'validators'=@\((.*?)^    \)$", runner.read_text(encoding='utf-8-sig'), re.M | re.S)
+needles = re.findall(r"'([^']+)'", validator_checks.group(1))
 def validators_log(skip, extra=''):
     rows = [f'2026-10-01T00:00:00Z PASS {needle} :: ok' for needle in needles if needle != 'optimizer-core exit 0']
     return '\n'.join(rows) + f'\n2026-10-01T00:00:01Z SKIP optimizer-core exit 0 in 208 s; PASS lines 1134, FAIL lines 0, SKIP lines 1; last line: PASS x :: {skip}\n' + extra
