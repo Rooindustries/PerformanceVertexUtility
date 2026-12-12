@@ -4,12 +4,11 @@ using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -154,7 +153,7 @@ public static class PolicyRootSecurity
         var local = Canonical(user == identity.User ? RuntimeEnvironment.LocalAppData : RuntimeEnvironment.UserFolder(user.Value, ProfilePath(user), false));
         if (!Canonical(root).StartsWith(local + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The " + kind.Label + " must be inside the Windows user's local app data.");
-        using var mutex = new Mutex(false, MutexName(marker));
+        using var mutex = Publication.Open(marker);
         var held = false;
         var waited = Stopwatch.StartNew();
         while (!held && waited.Elapsed < TimeSpan.FromMinutes(30))
@@ -203,7 +202,7 @@ public static class PolicyRootSecurity
         finally { mutex.ReleaseMutex(); }
     }
 
-    public static string MutexName(string marker) => @"Global\RooIndustriesGovernorSecure-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(marker)))[..32];
+    public static string MutexName(string marker) => Publication.MutexName(marker);
 
     private sealed record Manifest(string Id, string Source, string? Legacy, string Started, long Files = 0);
 
@@ -603,6 +602,7 @@ public static class PolicyRootSecurity
 
     private static void CarryFile(string path, string relative, string destination, string sourceFinal, ProtectedFolder kind, Run run, bool final, bool merge, Action<string, string> skip)
     {
+        using var publication = new Publication(path);
         var listed = new FileInfo(path).Attributes;
         if ((listed & NativeFiles.Placeholder) != 0) { skip(relative, "it is stored in the cloud"); return; }
         if ((listed & FileAttributes.Encrypted) != 0) { skip(relative, "it is encrypted"); return; }
@@ -877,21 +877,9 @@ public static class PolicyRootSecurity
 
     public static string CanonicalPath(string path) => Canonical(path);
 
-    private static string Canonical(string path)
-    {
-        var existing = Normalize(path);
-        var rest = "";
-        while (!Directory.Exists(existing) && Path.GetDirectoryName(existing) is { } parent) { rest = Path.Combine(Path.GetFileName(existing), rest); existing = parent; }
-        var buffer = new StringBuilder(1024);
-        var length = GetLongPathName(existing, buffer, (uint)buffer.Capacity);
-        var longPath = length == 0 || length >= buffer.Capacity ? existing : buffer.ToString();
-        return Normalize(rest.Length == 0 ? longPath : Path.Combine(longPath, rest));
-    }
+    private static string Canonical(string path) => Publication.Canonical(path);
 
-    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint length);
-
-    public static string MarkerName(string root) => Canonical(root).ToUpperInvariant();
+    public static string MarkerName(string root) => Publication.Marker(root);
 
     public static bool Marked(string marker)
     {

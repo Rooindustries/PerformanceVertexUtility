@@ -61,6 +61,7 @@ internal static class NativeFiles
 #if GOVERNOR_TEST_HOOKS
     public static uint? Names(string path)
     {
+        using var publication = new RooIndustries.Storage.Publication(path);
         var flags = BackupSemantics | OpenReparsePoint;
         using var handle = CreateFile(Extended(path), ReadAttributes, ShareAll, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         if (!handle.IsInvalid) return Info(handle).Links;
@@ -204,6 +205,7 @@ internal static class NativeFiles
 
     public static FileStream OpenLock(string path)
     {
+        using var publication = new RooIndustries.Storage.Publication(path);
         using var directory = OpenDirectory(Path.GetDirectoryName(path)!);
         var directoryInfo = Info(directory);
         if (directoryInfo.IsLink || !directoryInfo.IsDirectory) throw new UnauthorizedAccessException("The folder for " + Path.GetFileName(path) + " is a link, so it is not trusted.");

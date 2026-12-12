@@ -181,7 +181,7 @@ static class WriterCutChecks
         if (label == "NTFS") Mapped(check, shell, governor, method, directory);
     }
 
-    private static void Mapped(Action<bool, string> check, string shell, string governor,
+    internal static void Mapped(Action<bool, string> check, string shell, string governor,
         string method, string directory)
     {
         var clock = new Stopwatch();

@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
+using RooIndustries.Storage;
 
 public sealed class RooIndustriesProcessGovernor
 {
@@ -2077,10 +2078,12 @@ public sealed class RooIndustriesProcessGovernor
         Directory.CreateDirectory(directory);
         byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(NewSerializer().Serialize(value));
         FileStream stream = null;
+        bool link = Publication.SupportsLinks(path);
         for (int attempt = 0; stream == null; attempt++)
         {
             temporary = Path.Combine(directory, TemporaryName(path));
-            var file = CreateFile(temporary, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
+            var file = CreateFile(temporary, WriteAndDelete, FileShare.Read, IntPtr.Zero,
+                FileMode.CreateNew, link ? Publication.DeleteOnClose : 0, IntPtr.Zero);
             if (!file.IsInvalid) stream = new FileStream(file, FileAccess.Write, 1);
             else if (Marshal.GetLastWin32Error() != 80 || attempt == 15) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         }
@@ -2092,7 +2095,14 @@ public sealed class RooIndustriesProcessGovernor
             FileInfo current = new FileInfo(path);
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
-            SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
+            if (!SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length))
+                Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+            if (link)
+            {
+                WhileDenied(path, delegate { Publication.Link(stream, path); });
+                published = true;
+                return;
+            }
             published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
