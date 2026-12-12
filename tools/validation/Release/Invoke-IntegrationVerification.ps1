@@ -988,7 +988,7 @@ function Invoke-RecoveryUninstall {
 
 function Retain-RecoveryRemnants {
     $d=Get-RecoveryWorkspace;$artifact=Join-Path $d 'scenario-migration-before-identity.json'
-    if(Test-Path -LiteralPath $artifact){$r=Read-RecoveryJson $artifact;foreach($field in 'statePath','image'){$path=[string]$r.$field;if(-not(Test-Path -LiteralPath $path)){continue};$expected=if($field -ceq 'statePath'){$r.stateHash}else{$r.imageHash};if($field -ceq 'image'){$file=Open-OwnedProbe $r.probeFileIdentity;$file.Dispose()};Move-RecoveryOwnedFile $path $expected ([IO.Path]::GetFileName($path))}}
+    if(Test-Path -LiteralPath $artifact){$r=Read-RecoveryJson $artifact;foreach($field in 'statePath','image'){$path=[string]$r.$field;if(-not(Test-Path -LiteralPath $path)){continue};$expected=if($field -ceq 'statePath'){$r.stateHash}else{$r.imageHash};if($field -ceq 'image'){$file=Open-OwnedProbeImage $r.probeFileIdentity;$file.Dispose()};Move-RecoveryOwnedFile $path $expected ([IO.Path]::GetFileName($path))}}
     foreach($path in @((Join-Path $env:TEMP 'roo-industries-migration-state.json'),(Join-Path $env:TEMP 'RooIndustriesMigrationProbe.exe'),(Join-Path $env:TEMP 'roo-industries-governor-installed'))){if(Test-Path -LiteralPath $path){throw ('Unproven remnant retained at '+$path+'; exact immutable action evidence is required')}}
 }
 
@@ -1066,7 +1066,7 @@ function Register-RecoveryMigrationArtifacts([DateTime]$StartedUtc) {
     if(-not$identity -or -not$identity.pid -or -not$identity.creationTimeFileTimeUtc -or -not$identity.imagePath -or -not$fileIdentity){throw 'Migration artifact has no native ownership receipt'}
     $created=[DateTime]::FromFileTimeUtc([long]$identity.creationTimeFileTimeUtc);if($created -lt $StartedUtc -or $created -gt [DateTime]::UtcNow){throw 'Migration probe creation is outside its exact action interval'}
     if($fileIdentity.path -ine [IO.Path]::GetFullPath($image) -or $identity.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical($image)){throw 'Migration receipt has the wrong probe image'}
-    $opened=Open-OwnedProbe $fileIdentity;try{if($opened.Identity.hash -cne (Get-FileHash -LiteralPath (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE')).Hash){throw 'Migration probe does not match its scenario source image'}}finally{$opened.Dispose()}
+    $opened=Open-OwnedProbeImage $fileIdentity;try{if($opened.Identity.hash -cne (Get-FileHash -LiteralPath (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE')).Hash){throw 'Migration probe does not match its scenario source image'}}finally{$opened.Dispose()}
     $process=Get-Process -Id ([int]$identity.pid) -ErrorAction Stop
     try{$actual=New-OwnedProcess $process;if($actual.Identity.creationTimeFileTimeUtc -cne [string]$identity.creationTimeFileTimeUtc -or $actual.Identity.imagePath -ine [string]$identity.imagePath){throw 'Migration artifact does not identify the live native probe'}}finally{$process.Dispose()}
     $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$identity.pid) -ErrorAction Stop;if(-not$row -or (Get-RecoveryProcessOwner $row) -cne $s.sid){throw 'Migration probe owner differs'}

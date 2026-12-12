@@ -442,8 +442,8 @@ function Remove-MigrationProbe {
     } catch { $stopped = $false; Log ('CLEANUP NEEDED: migration probe retained: ' + $_.Exception.Message) }
     if (-not $stopped) { return }
     try {
-        if ($script:MigrationFile) { Remove-OwnedProbe $script:MigrationFile }
-        elseif ($script:MigrationFileIdentity) { $file = Open-OwnedProbe $script:MigrationFileIdentity; try { Remove-OwnedProbe $file } finally { $file.Dispose() } }
+        if ($script:MigrationFile) { $script:MigrationFile.Dispose() }
+        if ($script:MigrationFileIdentity) { $file = Open-OwnedProbe $script:MigrationFileIdentity; try { Remove-OwnedProbe $file } finally { $file.Dispose() } }
     } catch { Log ('CLEANUP NEEDED: migration probe file retained: ' + $_.Exception.Message) }
 }
 
@@ -720,7 +720,7 @@ try {
         if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z' -or [string]$state.timerWorker.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$') { throw 'The earlier timer script/receipt hashes or worker identity are missing; retained.' }
         Copy-Item -LiteralPath $StatePath -Destination (Join-Path $OutDir 'migration-state.json') -Force
         $ownership = Read-MigrationProbeOwnership $state
-        $script:MigrationFile = Open-OwnedProbe $ownership.probeFileIdentity
+        $script:MigrationFile = Open-OwnedProbeImage $ownership.probeFileIdentity
         $script:MigrationProbeIdentity = $ownership.probeIdentity
         $script:MigrationFileIdentity = $ownership.probeFileIdentity
         $probe = Get-Process -Id $state.probeId -ErrorAction SilentlyContinue
