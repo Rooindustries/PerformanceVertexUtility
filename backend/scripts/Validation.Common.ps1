@@ -146,31 +146,58 @@ function Start-RooIndustriesFixtureGuard {
     $current=[Diagnostics.Process]::GetCurrentProcess()
     $plan=@{processId=$current.Id;started=$current.StartTime.ToUniversalTime().Ticks}
     $plan+=@{keys=@($CurrentUserKeys);machineKeys=@($MachineKeys);folders=@($Folders);packages=$Packages}
+    $prefix=$env:ROO_INDUSTRIES_GUARD_RUN
+    $id=[guid]::NewGuid().ToString('N')
+    $base=if($prefix){"$prefix-$id"}else{Join-Path ([IO.Path]::GetTempPath()) $id}
+    $plan.result="$base.result"
+    if($prefix){
+        $plan.ready='Global\'+[IO.Path]::GetFileName($prefix)
+        [IO.File]::WriteAllText("$base.plan",'{}')
+    }
     $payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($plan|ConvertTo-Json -Compress)))
     $guard=@'
 $plan=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('PLAN'))|ConvertFrom-Json
-try {$test=[Diagnostics.Process]::GetProcessById($plan.processId)} catch [ArgumentException] {$test=$null}
-if($test -and $test.StartTime.ToUniversalTime().Ticks -eq $plan.started){$test.WaitForExit()}
-$parents=[Collections.Generic.Queue[object]]::new()
-$parents.Enqueue(@([int]$plan.processId,[long]$plan.started))
-while($parents.Count){
-    $parent=$parents.Dequeue()
-    foreach($child in @(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$parent[0]))){
-        $created=$child.CreationDate.ToUniversalTime().Ticks
-        if($created -lt $parent[1]){continue}
-        $parents.Enqueue(@([int]$child.ProcessId,$created))
-        try {[Diagnostics.Process]::GetProcessById([int]$child.ProcessId).WaitForExit()} catch [ArgumentException] {}
+$ErrorActionPreference='Stop'
+$result='ok'
+try {
+    try {$test=[Diagnostics.Process]::GetProcessById($plan.processId)} catch [ArgumentException] {$test=$null}
+    if($test -and $test.StartTime.ToUniversalTime().Ticks -eq $plan.started){$test.WaitForExit()}
+    $parents=[Collections.Generic.Queue[object]]::new()
+    $parents.Enqueue(@([int]$plan.processId,[long]$plan.started))
+    while($parents.Count){
+        $parent=$parents.Dequeue()
+        foreach($child in @(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$parent[0]))){
+            $created=$child.CreationDate.ToUniversalTime().Ticks
+            if($created -lt $parent[1]){continue}
+            $parents.Enqueue(@([int]$child.ProcessId,$created))
+            try {[Diagnostics.Process]::GetProcessById([int]$child.ProcessId).WaitForExit()}
+            catch [ArgumentException] {}
+        }
     }
+    if($plan.packages){
+        $installed=@(Get-AppxPackage -PackageTypeFilter Main,Framework -Publisher $plan.packages |
+            Sort-Object IsFramework)
+        foreach($package in $installed){Remove-AppxPackage -Package $package.PackageFullName}
+    }
+    foreach($key in @($plan.keys)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
+    foreach($key in @($plan.machineKeys)){
+        [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)
+    }
+    foreach($folder in @($plan.folders)){
+        Remove-RooIndustriesFixtureTree $folder -IfPresent -ResetDeny
+    }
+} catch {
+    $result=$_.Exception.Message
+    if($result -notmatch '^step=fixture-'){$result='step=fixture-guard-cleanup '+$result}
 }
-if($plan.packages){
-    $installed=@(Get-AppxPackage -PackageTypeFilter Main,Framework -Publisher $plan.packages|Sort-Object IsFramework)
-    foreach($package in $installed){Remove-AppxPackage -Package $package.PackageFullName}
+[IO.File]::WriteAllText($plan.result+'.tmp',$result)
+[IO.File]::Move($plan.result+'.tmp',$plan.result)
+if($plan.ready){
+    $event=[Threading.EventWaitHandle]::OpenExisting($plan.ready)
+    try {if(!$event.WaitOne(120000)){exit 2}} finally {$event.Dispose()}
 }
-foreach($key in @($plan.keys)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
-foreach($key in @($plan.machineKeys)){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)}
-foreach($folder in @($plan.folders)){
-    Remove-RooIndustriesFixtureTree $folder -IfPresent -ResetDeny
-}
+if($result -cne 'ok'){exit 1}
+exit 0
 '@
     $cleanup=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureTree.ps1') -Raw
     $guard=$cleanup+"`n"+$guard
@@ -179,7 +206,17 @@ foreach($folder in @($plan.folders)){
     $options='-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand '
     $line='"'+$shell+'" '+$options+$encoded
     $started=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$line}
-    if($started.ReturnValue -ne 0){throw ('The fixture guard did not start (error '+$started.ReturnValue+').')}
+    if($started.ReturnValue -ne 0){throw "step=fixture-guard-start Error $($started.ReturnValue)"}
+    $process=[Diagnostics.Process]::GetProcessById($started.ProcessId)
+    try {
+        $record=[pscustomobject]@{
+            processId=$process.Id
+            started=$process.StartTime.ToUniversalTime().Ticks
+            result=$plan.result
+        }
+        if($prefix){[IO.File]::WriteAllText("$base.plan",($record|ConvertTo-Json -Compress))}
+        $record
+    } finally {$process.Dispose()}
 }
 
 function New-RooIndustriesAdminCanary([string]$Path) {

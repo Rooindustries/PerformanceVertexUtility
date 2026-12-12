@@ -305,6 +305,15 @@ def fixture_cleanup_negative_controls():
         'listed proof without a reason': ([dict(entry, reason=' ')], {cs: parent}, [f'{location}:']),
         'stale listed proof': ([entry], {cs: 'owned?.Dispose();'}, [f'{location}: stale']),
     }
+    allowed = 'Remove-Item -LiteralPath $work -Recurse -Force'
+    for label, extra in {
+        'braced path': 'Remove-Item -LiteralPath "${x}" -Recurse -Force',
+        'subexpression path': 'Remove-Item -LiteralPath $(if ($x) { $x } else { $y }) -Recurse -Force',
+        'duplicate recursive statement': allowed,
+        'splatted deletion': 'Remove-Item @options',
+    }.items():
+        proof = {'file': ps, 'recursive': allowed, 'reason': 'fixture'}
+        cases[label] = ([proof], {ps: allowed + '\n' + extra}, [f'{ps}:2: unsafe recursive'])
     results = {}
     for label, (entries, files, expected) in cases.items():
         with tempfile.TemporaryDirectory() as folder:

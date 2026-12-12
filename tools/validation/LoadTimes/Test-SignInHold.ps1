@@ -133,7 +133,8 @@ finally {
     function Step([string]$what, [scriptblock]$body) {
         try { & $body } catch {
             $script:Failures++
-            Log ("ERROR step=$what :: " + ($_ | Out-String))
+            if ($_.Exception.Message -match 'step=fixture-') { Log "FAIL $what :: $($_.Exception.Message)" }
+            else { Log ("ERROR step=$what :: " + ($_ | Out-String)) }
         }
     }
     if ($owned) {

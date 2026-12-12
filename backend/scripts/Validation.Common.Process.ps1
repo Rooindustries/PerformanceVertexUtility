@@ -229,18 +229,24 @@ function Invoke-RooIndustriesUninstallFixture {
         $ScriptPath,$FixtureId
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $arguments)
     $job = [RooIndustriesJobChild]::Start($start)
+    $problems = @()
     try {
-        if (-not $job.WaitForExit(900000)) { throw "Fixture host did not finish: $ScriptPath" }
-        if ($job.ExitCode) { throw "$ScriptPath exited with code $($job.ExitCode)." }
-    } finally {
-        try { $job.Dispose() }
-        catch { throw "Fixture job failed to stop, folders retained: $($_.Exception.Message)" }
-        $problems = @()
-        foreach ($folder in $Folders) {
-            try {
-                Remove-RooIndustriesFixtureTree $folder -ResetDeny -IfPresent
-                if (Test-Path -LiteralPath $folder) { $problems += "Fixture folder remains: $folder" }
-            } catch { $problems += "Could not delete $folder because $($_.Exception.Message)" }
+        if (-not $job.WaitForExit(900000)) { $problems += "Fixture host did not finish: $ScriptPath" }
+        elseif ($job.ExitCode) { $problems += "$ScriptPath exited with code $($job.ExitCode)." }
+    } catch { $problems += $_.Exception.Message }
+    finally {
+        $stopped = $false
+        try { $job.Dispose(); $stopped = $true }
+        catch { $problems += "Fixture job failed to stop, folders retained: $($_.Exception.Message)" }
+        $problems += @(($job.get_Output() + "`n" + $job.get_Error()) -split '\r?\n' -match 'step=fixture-')
+        $job.Release()
+        if ($stopped) {
+            foreach ($folder in $Folders) {
+                try {
+                    Remove-RooIndustriesFixtureTree $folder -ResetDeny -IfPresent
+                    if (Test-Path -LiteralPath $folder) { $problems += "Fixture folder remains: $folder" }
+                } catch { $problems += "Could not delete $folder because $($_.Exception.Message)" }
+            }
         }
         if ($problems.Count) { throw ($problems -join '; ') }
     }

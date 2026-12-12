@@ -15,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 . (Join-Path $repoRoot 'backend\scripts\ProcessProfile.Common.ps1')
 . (Join-Path $repoRoot 'backend\scripts\Validation.Common.Process.ps1')
+. (Join-Path $repoRoot 'tools\validation\Shared\FixtureGuard.ps1')
 if ([string]::IsNullOrWhiteSpace($ResultsRoot)) { $ResultsRoot = Join-Path $repoRoot ('artifacts\validation\' + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')) }
 New-Item -ItemType Directory -Path $ResultsRoot -Force | Out-Null
 $ResultsRoot = (Resolve-Path -LiteralPath $ResultsRoot).ProviderPath
@@ -253,6 +254,8 @@ foreach ($test in $testScripts) {
     $start.EnvironmentVariables['UseSharedCompilation'] = 'false'
     $start.EnvironmentVariables['MSBUILDDISABLENODEREUSE'] = '1'
     $start.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE'] = $hostDotNet
+    $guardRun = New-RooIndustriesGuardRun $ResultsRoot
+    $start.EnvironmentVariables['ROO_INDUSTRIES_GUARD_RUN'] = $guardRun.Prefix
     $job = [RooIndustriesJobChild]::Start($start, $true)
     $process = $job.Process
     $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
@@ -292,7 +295,11 @@ foreach ($test in $testScripts) {
     try { $fired = $signal.WaitOne(0) }
     catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
     $signal.Dispose()
-    try { [IO.File]::WriteAllText($log, $job.get_Output()) }
+    $stdout = ''
+    try {
+        $stdout = $job.get_Output()
+        [IO.File]::WriteAllText($log, $stdout)
+    }
     catch {
         $outputReaderFailure = $true
         $testNotes.Add('The stdout log could not be written: ' + $_.Exception.Message)
@@ -302,6 +309,14 @@ foreach ($test in $testScripts) {
     catch {
         $outputReaderFailure = $true
         $testNotes.Add('The stderr text could not be read: ' + $_.Exception.Message)
+    }
+    $steps = @(Wait-RooIndustriesFixtureGuards $guardRun)
+    $steps += @(($stdout + "`n" + $errorOutput) -split '\r?\n' -match 'step=fixture-')
+    foreach ($step in $steps) {
+        $row = "FAIL $($test.BaseName) :: $step"
+        Write-Host $row
+        $testNotes.Add($row)
+        if ($exitCode -eq 0) { $exitCode = 1 }
     }
     if ($testNotes.Count) { $errorOutput += [Environment]::NewLine + ($testNotes.ToArray() -join [Environment]::NewLine) }
     try { [IO.File]::WriteAllText($errorLog, $errorOutput) }

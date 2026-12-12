@@ -23,6 +23,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
 . (Join-Path $PSScriptRoot 'ScenarioReport.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\FixtureGuard.ps1')
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -50,7 +51,7 @@ $knownSkips=@{
 $requiredChecks=@{
     'validators'=@(
         'recovery-safety exit 0','epoch-bystander-survives-recovery','recovery-migration-registration',
-        'recovery-probe-ownership','recovery-probe-stop',
+        'recovery-probe-ownership','recovery-probe-stop','reparse-refuses-without-traversal',
         'optimizer-core exit 0',
         'build-host exit 0',
         'tweaks exit 0',
@@ -151,7 +152,7 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
         $code=1
     }
     for($i=0;$i -lt $output.Count;$i++){
-        if($output[$i] -match '^step=fixture-'){
+        if($output[$i] -match 'step=fixture-'){
             $output[$i]='FAIL '+$Name+' :: '+$output[$i]
         }
     }
@@ -1285,6 +1286,8 @@ switch($Phase){
         function Invoke-Suite([string]$Relative,[string[]]$Arguments=@(),[switch]$Markers,[switch]$Suspension){
             $keys=$null
             $ErrorActionPreference='Stop'
+            $previousRun=$env:ROO_INDUSTRIES_GUARD_RUN
+            $guardRun=New-RooIndustriesGuardRun $Evidence
             try {
                 if($Markers){
                     $keys=[RooIndustriesVerification.OwnedRegistryKey]::new()
@@ -1292,10 +1295,13 @@ switch($Phase){
                 }
                 $file=Join-Path $Source $Relative
                 $ErrorActionPreference='Continue'
+                $env:ROO_INDUSTRIES_GUARD_RUN=$guardRun.Prefix
                 & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file @Arguments 2>&1
             } finally {
                 $ErrorActionPreference='Stop'
-                if($keys){$keys.Dispose()}
+                $env:ROO_INDUSTRIES_GUARD_RUN=$previousRun
+                try {Wait-RooIndustriesFixtureGuards $guardRun}
+                finally {if($keys){$keys.Dispose()}}
             }
         }
         function Protect-RealDataFolder {
@@ -1463,7 +1469,12 @@ switch($Phase){
         $result=@($lines|Where-Object {$_ -match 'RESULT failures=(\d+)'})|Select-Object -Last 1
         Write-ScenarioFailureLines $lines
         foreach($line in $lines){
-            if($line -cmatch '^\S+ (PASS|FAIL|SKIPPED) (.*)$'){$text=$Matches[2];$length=[Math]::Min(700,$text.Length);Log ($Matches[1]+' '+$text.Substring(0,$length))}
+            if($line -cmatch '^\S+ (FAIL .*step=fixture-.*)$'){Log $Matches[1]}
+            elseif($line -cmatch '^\S+ (PASS|FAIL|SKIPPED) (.*)$'){
+                $text=$Matches[2]
+                $length=[Math]::Min(700,$text.Length)
+                Log ($Matches[1]+' '+$text.Substring(0,$length))
+            }
             elseif($line -cmatch '^\S+ NOT RUN (.*)$'){Log ('SKIPPED '+$Matches[1])}
         }
         if($Scenario -ceq 'migration-before'){Register-RecoveryMigrationArtifacts $actionStartedUtc}
@@ -1539,14 +1550,14 @@ switch($Phase){
             $skipLines=@($lines|Where-Object {$_ -cmatch '^\S+ SKIP '}|ForEach-Object {($_ -creplace '^\S+ SKIP ','')})
             $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
             Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
+            foreach($line in $lines){
+                if($line -cmatch '^\S+ (FAIL .*step=fixture-.*)$'){Log $Matches[1]}
+            }
             if($name -eq 'validators'){
-                foreach($line in $lines){
-                    if($line -cmatch '^\S+ (FAIL (?!recovery-safety ).*step=fixture-.*)$'){Log $Matches[1]}
-                }
                 $cases=Join-Path $Evidence 'validators-recovery-safety.txt'
                 if(Test-Path -LiteralPath $cases){
                     foreach($line in Get-Content -LiteralPath $cases -Encoding UTF8){
-                        if($line -cmatch '^(PASS|FAIL) '){Log $line}
+                        if($line -cmatch '^(PASS|FAIL) ' -and $line -notmatch 'step=fixture-'){Log $line}
                     }
                 }
             }

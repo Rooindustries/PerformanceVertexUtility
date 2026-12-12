@@ -638,6 +638,9 @@ try {
     [IO.File]::WriteAllText($case.remover+'.stop','stop')
     Assert ($endless.status -eq 'needs-reconciliation' -and $watch.Elapsed.TotalSeconds -lt 45) "A remover that keeps starting helpers, with a new tree member on every pass, is reported at the timeout instead of refreshing its process tree forever ($([int]$watch.Elapsed.TotalSeconds) s)"
     if (Test-Path -LiteralPath $claimPath) { Remove-Item -LiteralPath $claimPath -Force }
+} catch {
+    if ($_.Exception.Message -match 'step=fixture-') { Write-Host "FAIL ApplyPackage :: $($_.Exception.Message)" }
+    throw
 } finally {
     try {
         if ($childJob) { $childJob.Dispose() }

@@ -207,58 +207,30 @@ def findings(relative, text, constants):
 TREE_SCOPE = re.compile(r'^(?:tools/validation|backend/scripts)/.+\.(?:ps1|psm1|psd1|cs)$', re.I)
 DELETE_CALL = re.compile(r'(?:\.\s*|::\s*)Delete\s*\(', re.I)
 TREE_HELPER = re.compile(r'\b\w*(?:(?:Delete|Remove)\w*Recurs|Recurs\w*(?:Delete|Remove))\w*\s*\(', re.I)
-PS_REMOVE = r'(?<![\w$-])(?:Remove-Item|ri|rm|del|erase|rd|rmdir)(?![\w-])'
-PS_TREE = re.compile(
-    rf'{PS_REMOVE}[^;\n|}}]*?-(?:Recurse|Rec|Re|R)\b'
-    r'|(?<![\w-])(?:rd|rmdir)\b[^;\n|}]*?/s\b'
-    r'|\bicacls(?:\.exe)?\b[^;\n|]*?/T\b'
-    r'|(?<![\w-])(?:Get-ChildItem|gci|dir|ls)\b[^;\n|]*?-Recurse\b[^;\n|]*\|\s*'
-    rf'(?:[^;\n]*?\|\s*)?(?:{PS_REMOVE}|(?:ForEach-Object|%)\s*\{{[^}}]*?(?:{PS_REMOVE}|(?:\.|::)Delete\s*\())',
-    re.I,
-)
 
 
-PS_WALK = re.compile(
-    r'(?:foreach\s*\(\s*)?(\$\w+)\s*(?:in\b|=)\s*@?\(?\s*(?:Get-ChildItem|gci|dir|ls)\b'
-    r'[^;\n|)}]*?-Recurse\b[^;\n]*',
-    re.I,
-)
+def powershell_removals(root, sources):
+    files = [name for name in sources if TREE_SCOPE.match(name) and not name.lower().endswith('.cs')]
+    found = {}
+    if files:
+        script = Path(__file__).resolve().with_name('Get-FixtureCleanup.ps1')
+        result = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', str(script)], cwd=root,
+                                input=json.dumps(files), capture_output=True, encoding='utf-8', check=True)
+        for line in result.stdout.splitlines():
+            item = json.loads(line)
+            found.setdefault(item['file'], []).append((item['line'], item['statement']))
+    return found
 
 
 def tree_removals(relative, text):
     ps = not relative.lower().endswith('.cs')
-    if ps:
-        text = re.sub(r'\x60\r?\n', lambda m: ' ' * len(m.group()), text)
-        for match in PS_WALK.finditer(text):
-            statement = match.group().strip()
-            if statement.lower().startswith('foreach'):
-                body = statement + text[match.end():].split('}', 1)[0]
-            else:
-                loop = re.search(r'foreach\s*\(\s*\$\w+\s+in\s+' + re.escape(match[1]) + r'\s*\)\s*\{([^}]*)',
-                                 text[match.end():], re.I)
-                body = loop[1] if loop else ''
-            if re.search(rf'{PS_REMOVE}|(?:\.|::)Delete\s*\(', body, re.I):
-                yield match.start(), re.split('-Recurse', statement, flags=re.I)[0] + '-Recurse'
-        for match in PS_TREE.finditer(text):
-            command = match.group()
-            if command.lower().startswith('icacls'):
-                command = re.split(r'[;\n|]', text[match.start():], maxsplit=1)[0]
-                if re.search(r'/L\b', command, re.I):
-                    continue
-                command = re.sub(r'S-1-[\d-]+', '<group>', command)
-            elif re.match(PS_REMOVE, command, re.I):
-                command = re.split(r'[;\n|}]', text[match.start():], maxsplit=1)[0]
-                if re.match(r"Remove-Item\s+-LiteralPath\s+\('(?:HKCU|HKLM|Registry):", command, re.I):
-                    continue
-            yield match.start(), command
     for match in DELETE_CALL.finditer(text):
         args, end = scan(text, match.end(), '', ps)
         values = items(args, ps)
         if not values:
             continue
-        literal = re.fullmatch(r'\$true|1', values[-1], re.I) if ps else None
         named = any(re.fullmatch(r'recursive\s*:\s*true', value, re.I) for value in values)
-        if literal or named or values[-1].lower() == 'true':
+        if named or values[-1].lower() == 'true':
             start = match.start()
             prefix = re.search(r'[\w.$\[\]]+$', text[:start])
             if prefix:
@@ -298,15 +270,16 @@ def check(root):
                 entry['recursive'] = ' '.join(entry['recursive'])
             entries.append(entry)
     used = set()
+    commands = powershell_removals(root, sources)
     for relative in sorted(sources):
         source = sources[relative]
         if TREE_SCOPE.match(relative):
-            for position, command in tree_removals(relative, source):
+            calls = [(source.count('\n', 0, pos) + 1, cmd) for pos, cmd in tree_removals(relative, source)]
+            for line, command in calls + commands.get(relative, []):
                 statement = ' '.join(command.split())
                 match = next((i for i, entry in enumerate(entries) if i not in used
                               and entry.get('file') == relative and entry.get('recursive') == statement), None)
                 if match is None:
-                    line = source.count('\n', 0, position) + 1
                     failures.append(f'{relative}:{line}: unsafe recursive cleanup: {statement}')
                 else:
                     used.add(match)
