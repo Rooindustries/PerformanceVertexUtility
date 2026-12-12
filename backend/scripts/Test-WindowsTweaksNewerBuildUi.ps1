@@ -336,6 +336,7 @@ try {
 } catch {
     Check $false ($step+': '+(Format-Failure $_))
     if($app -and -not $app.HasExited -and (Get-Window)){
+        Write-Output ('Window bounds: '+(Get-Window).Current.BoundingRectangle)
         $everything=(Get-Window).FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)
         $everything|Select-Object -First 200|ForEach-Object {
             $current=$_.Current
