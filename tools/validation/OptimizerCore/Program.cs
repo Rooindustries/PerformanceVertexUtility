@@ -36,6 +36,11 @@ if (args is ["--child-env", var fixtureScenario, var fixtureMode, var fixtureDir
 if (args is ["--control-reads"]) { ControlReadFaultChecks.Run(Check); MissingCommandChecks.Run(Check); return; }
 if (args is ["--mitigation-rows", var mitigationRepo, var mitigationEvidence]) { MitigationCommandChecks.RunReal(Check, mitigationRepo, mitigationEvidence); return; }
 if (args is ["--security-rows", var securityRepo, var securityEvidence]) { MissingCommandChecks.RunReal(Check, securityRepo, securityEvidence); return; }
+if (args is ["--image-holder", var imagePath, var imageMilliseconds])
+{
+    ReplaceRaceChecks.HoldImage(imagePath, int.Parse(imageMilliseconds));
+    return;
+}
 if (args is ["--killed-writer-child", var killedPath]) { KilledWriterChecks.Child(killedPath); return; }
 #if GOVERNOR_TEST_HOOKS
 if (args is [var storageMode, var storagePath] && TestStorageExitChecks.Modes.Contains(storageMode)) { TestStorageExitChecks.Child(storageMode, storagePath); return; }

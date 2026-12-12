@@ -178,6 +178,53 @@ static class WriterCutChecks
             check(saved, $"{label}: {name} saves its record when given a bare file name");
         if (marked is not null)
             check(marked == "new", $"{label}: setup fallback saves its record in a folder named with &, %, ^ and )");
+        if (label == "NTFS") Mapped(check, shell, governor, method, directory);
+    }
+
+    private static void Mapped(Action<bool, string> check, string shell, string governor,
+        string method, string directory)
+    {
+        var clock = new Stopwatch();
+        ProcessStartInfo Writer(string path) => Script(shell,
+            "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
+            "try{$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))}"
+            + "catch{$e=$_.Exception.GetBaseException();"
+            + "[Console]::Out.WriteLine('failed 0x'+$e.HResult.ToString('X8'))}");
+        foreach (var duration in new[] { 300, 8000 })
+            ReplaceRaceChecks.InFolder(directory, "governor-mapped", folder =>
+            {
+                var path = Path.Combine(folder, "state.json");
+                var start = Writer(path);
+                start.RedirectStandardInput = start.RedirectStandardOutput = true;
+                using var writer = Process.Start(start) ?? throw new InvalidOperationException("No governor writer.");
+                try
+                {
+                    if (writer.StandardOutput.ReadLine()?.StartsWith("ready ") != true)
+                        throw new InvalidOperationException("Governor writer did not report ready.");
+                    string? outcome;
+                    using (ReplaceRaceChecks.Image(path, duration))
+                    {
+                        clock.Restart();
+                        writer.StandardInput.WriteLine();
+                        outcome = writer.StandardOutput.ReadLine();
+                        clock.Stop();
+                        writer.StandardInput.Close();
+                    }
+                    if (duration == 300)
+                        check(outcome == "done" && Outcome(path) == "new",
+                            $"The governor saves once the image mapping closes: {outcome}");
+                    else
+                        check(outcome == "failed 0x80070005" && clock.Elapsed >= TimeSpan.FromSeconds(5)
+                            && File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(Environment.ProcessPath!))
+                            && !Directory.GetFiles(folder, "*.tmp").Any(),
+                            $"The governor keeps the mapped file after 5 seconds: {outcome} after {clock.Elapsed}");
+                }
+                finally
+                {
+                    writer.StandardInput.Close();
+                    if (!writer.WaitForExit(10000)) { writer.Kill(); writer.WaitForExit(); }
+                }
+            });
     }
 
     private static void Seed(string path, string text)
