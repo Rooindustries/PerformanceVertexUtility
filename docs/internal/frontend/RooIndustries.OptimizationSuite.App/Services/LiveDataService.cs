@@ -163,7 +163,7 @@ public sealed partial class LiveDataService
 
     private async Task<LiveDataResult<T>> SharedResultAsync<T>(string key, TimeSpan maxAge, string scriptFile, CancellationToken ct, Func<T, bool> complete, (string Name, object Value)[]? parameters = null, bool background = false, TimeSpan settle = default) where T : class
     {
-        Task<LiveDataResult<T>> Run(BackgroundPriority? priority)
+        Task<LiveDataResult<T>> Run(BackgroundPriority priority)
         {
             Background.Value = priority;
             return RunResultAsync<T>(scriptFile, ct, parameters);

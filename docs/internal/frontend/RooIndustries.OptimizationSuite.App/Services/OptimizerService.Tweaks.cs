@@ -54,6 +54,7 @@ public sealed partial class OptimizerService
         if (!BackendLocator.Installed || !File.Exists(Path.Combine(OperationsFolder.DefaultRoot, OperationsFolder.TimerFolder, "startup.json"))) return;
         try
         {
+            HostPriority.Value = BackgroundPriority.Foreground();
             var result = await RunCoreAsync<JsonElement>("timer-refresh-status", new(), timeout: TimeSpan.FromMinutes(1)).ConfigureAwait(false);
             if (result.GetProperty("message").ValueKind == JsonValueKind.Null)
                 result = await RunCoreAsync<JsonElement>("timer-refresh-installed", new() { ["confirm"] = true }, timeout: TimeSpan.FromMinutes(1)).ConfigureAwait(false);
