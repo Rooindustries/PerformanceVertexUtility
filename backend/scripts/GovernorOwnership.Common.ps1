@@ -114,14 +114,14 @@ function Get-RooIndustriesProcessOperationDirectories {
         $failure = $_.Exception
         while ($failure -is [Management.Automation.MethodInvocationException] -and $failure.InnerException) { $failure = $failure.InnerException }
         if ($failure -is [IO.FileNotFoundException] -or $failure -is [IO.DirectoryNotFoundException]) { return }
-        throw $failure
+        throw (New-RooIndustriesDamagedOperation $Path $failure.Message)
     }
 }
 
 function New-RooIndustriesDamagedOperation([string]$Path, [string]$Reason) {
     $data = (Get-RooIndustriesLocalDataRoot).TrimEnd([char[]]'\/')
     $shown = if ($Path.StartsWith($data, [StringComparison]::OrdinalIgnoreCase)) { $Path.Substring($data.Length).TrimStart([char[]]'\/') } else { $Path }
-    return [IO.InvalidDataException]::new('A saved change file is damaged: ' + $shown + ' (' + $Reason + ').')
+    return [IO.InvalidDataException]::new('A saved change file is damaged: ' + $shown + ' (' + $Reason.Replace($Path, $shown) + ').')
 }
 
 function Get-RooIndustriesProcessOperationJournals {
@@ -155,32 +155,39 @@ function Read-RooIndustriesProcessOperationJournal {
 function Read-RooIndustriesProcessOperationReleases {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $releases = New-Object System.Collections.Generic.List[object]
-    $complete = $true
+    $failures = New-Object System.Collections.Generic.List[string]
     foreach ($path in @(Get-RooIndustriesProcessOperationJournals)) {
         try {
             $journal = Read-RooIndustriesProcessOperationJournal $path $clock
             if ($null -eq $journal) { continue }
-            if ($journal.changes -isnot [array] -and ($null -ne $journal.changes -or $journal.status -cin 'restored','needsReconciliation','applied')) { $complete = $false; continue }
+            if ($journal.changes -isnot [array] -and ($null -ne $journal.changes -or $journal.status -cin 'restored','needsReconciliation','applied')) {
+                throw (New-RooIndustriesDamagedOperation $path 'no complete change list')
+            }
             $changes = @($journal.changes | Where-Object { $_ -is [pscustomobject] -and $null -ne $_.PSObject.Properties['released'] })
             if ($changes.Count -eq 0) { continue }
             $identity = if ($journal.preview -is [pscustomobject]) { $journal.preview.identity } else { $null }
             $created = 0L
             if ($identity -isnot [pscustomobject] -or ($identity.processId -isnot [int] -and $identity.processId -isnot [long]) -or
-                $identity.creationTimeFileTimeUtc -isnot [string] -or -not [long]::TryParse($identity.creationTimeFileTimeUtc, [ref]$created)) { $complete = $false; continue }
+                $identity.creationTimeFileTimeUtc -isnot [string] -or -not [long]::TryParse($identity.creationTimeFileTimeUtc, [ref]$created)) {
+                throw (New-RooIndustriesDamagedOperation $path 'invalid process identity')
+            }
             foreach ($change in $changes) {
                 if ($change.status -cin 'restoreIntent','applied','applyIntent','leftAsSet') { continue }
-                if ($change.status -cne 'restored') { $complete = $false; continue }
-                if ($change.name -isnot [string] -or $change.released -isnot [array]) { $complete = $false; continue }
+                if ($change.status -cne 'restored' -or $change.name -isnot [string] -or $change.released -isnot [array]) {
+                    $failures.Add((New-RooIndustriesDamagedOperation $path 'incomplete release list').Message)
+                    continue
+                }
                 $control = switch -CaseSensitive ($change.name) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $change.name } }
                 foreach ($claim in @($change.released)) {
                     if ($claim -is [pscustomobject] -and $claim.feature -is [string] -and $claim.record -is [string] -and $claim.record -and $null -ne $claim.original) {
                         $releases.Add([pscustomobject]@{ processId = [long]$identity.processId; creationTimeFileTimeUtc = $created; control = $control; feature = $claim.feature; original = $claim.original; record = $claim.record }) | Out-Null
-                    } else { $complete = $false }
+                    } else { $failures.Add((New-RooIndustriesDamagedOperation $path 'incomplete release record').Message) }
                 }
             }
-        } catch { $complete = $false }
+        } catch [IO.InvalidDataException] { $failures.Add($_.Exception.Message) }
+        catch { $failures.Add((New-RooIndustriesDamagedOperation $path $_.Exception.Message).Message) }
     }
-    return [pscustomobject]@{ complete = $complete; releases = $releases.ToArray() }
+    return [pscustomobject]@{ failure = $failures -join ' '; releases = $releases.ToArray() }
 }
 
 function Read-RooIndustriesProcessOperationOwnership {

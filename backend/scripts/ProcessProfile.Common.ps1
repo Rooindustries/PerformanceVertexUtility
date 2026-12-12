@@ -1252,7 +1252,7 @@ function Test-RooIndustriesSnapshotReleased {
         if ($release.processId -eq $processId -and $release.creationTimeFileTimeUtc -eq $created -and $release.control -ceq $native -and $release.feature -ceq $Feature -and $release.record -ceq $record -and
             (Test-RooIndustriesControlValueEqual $Control $release.original $original)) { return $true }
     }
-    if (-not $Lookup.complete) { throw [IO.InvalidDataException]::new('Undo could not read all saved changes. Try again in a moment.') }
+    if ($Lookup.failure) { throw [IO.InvalidDataException]::new($Lookup.failure) }
     return $false
 }
 

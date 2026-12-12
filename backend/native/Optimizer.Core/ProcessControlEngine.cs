@@ -356,7 +356,7 @@ public sealed class ProcessControlEngine
                         {
                             settled = true;
                             var (stacked, released) = owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, appliedAt);
-                            Keep(released);
+                            Stage(released);
                             if (stacked.Length > 0) { current = Release(change.Name, stacked); continue; }
                         }
                         Complete(current);
@@ -403,8 +403,8 @@ public sealed class ProcessControlEngine
                             continue;
                         }
                     }
-                    ReleasedClaim[] releases = owned is not null && change.AppliedAtUtc is { } applied
-                        ? owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released : [];
+                    if (owned is not null && change.AppliedAtUtc is { } applied)
+                        Stage(owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released);
                     target.Write(change.Name, change.Original);
 #if GOVERNOR_TEST_HOOKS
                     if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_FAIL_RESTORE_READBACK") == "1") throw new IOException("Could not read the restored value.");
@@ -412,7 +412,6 @@ public sealed class ProcessControlEngine
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
                     if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
-                    Keep(releases);
                     Complete(after);
                     return false;
                 }
@@ -420,16 +419,19 @@ public sealed class ProcessControlEngine
                 {
                     var pending = change.Status;
                     Succeeded(change, "restored", observed);
-                    try { Save(journalPath, journal); }
+                    try
+                    {
+#if GOVERNOR_TEST_HOOKS
+                        if (change.Released is { Count: > 0 } && Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_FAIL_RELEASE_SAVE") == "1") throw new IOException("Could not save the release.");
+#endif
+                        Save(journalPath, journal);
+                    }
                     catch { change.Status = pending; throw; }
                 }
-                void Keep(ReleasedClaim[] released)
+                void Stage(ReleasedClaim[] released)
                 {
                     if (released.Length == 0) return;
                     change.Released = (change.Released ?? []).Concat(released).DistinctBy(claim => claim.Feature + "\n" + claim.Original.GetRawText() + "\n" + claim.Record).ToList();
-#if GOVERNOR_TEST_HOOKS
-                    if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_FAIL_RELEASE_SAVE") == "1") throw new IOException("Could not save the release.");
-#endif
                     Save(journalPath, journal);
                 }
             }

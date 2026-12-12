@@ -209,6 +209,7 @@ try {
                 if ($interrupted) { break }
             }
             $releases = $null
+            $releaseProblem = $null
             foreach ($entry in @(if ($gateMissed) { @() } else { Get-RooIndustriesPropertyArray $previewEnvelope 'preview' })) {
                 $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
                 if ($null -ne $review) { $entryControlChanges = @(Select-RooIndustriesGameTuneReviewedChanges $review $entry $entryControlChanges) }
@@ -275,11 +276,13 @@ try {
                     gpuPriority = Get-RooIndustriesPropertyValue $identity.currentControlState 'gpuPriority' $identity.currentGpuPriority
                 }
                 if ($null -eq $releases) {
-                    try { $releases = Read-RooIndustriesProcessOperationReleases }
-                    catch { break }
+                    try {
+                        $releases = Read-RooIndustriesProcessOperationReleases
+                        $releaseProblem = $releases.failure
+                    } catch { $releaseProblem = $_.Exception.Message; break }
                 }
                 if (-not $snapshotKeys.Contains($snapshotKey)) {
-                    if (-not $releases.complete) { continue }
+                    if ($releases.failure) { continue }
                     $snapshot = [pscustomobject]@{
                         processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                         processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
@@ -313,7 +316,7 @@ try {
                         $control = $_.control
                         if ($known.releasedControls -ccontains $control) { return $false }
                         try { $released = Test-RooIndustriesSnapshotReleased $known $control 'Game priority' $releases }
-                        catch { return $false }
+                        catch { $releaseProblem = $_.Exception.Message; return $false }
                         if ($released) { $known.releasedControls += $control }
                         return -not $released
                     })
@@ -401,6 +404,9 @@ try {
                 if ($reviewStale) { break }
             }
 
+            if ($releaseProblem) {
+                $warnings.Add((New-RooIndustriesIssue 'GAME_TUNE_RELEASE_UNREADABLE' "Game Tune poll $pollIndex left affected settings alone. $releaseProblem" 'warning' 'performance.gameTune' $sessionId $false 'The next poll tries again.' $null)) | Out-Null
+            }
             $poll = [pscustomobject]@{
                 pollIndex = $pollIndex
                 capturedAtUtc = $pollStartedAtUtc
