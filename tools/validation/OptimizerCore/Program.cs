@@ -5,6 +5,8 @@ using RooIndustries.Optimizer;
 
 try
 {
+if (args is ["--link-child", var linkRoot]) { LinkBoundary.Child(linkRoot); return; }
+if (args.Length == 0) { LinkBoundary.Run(); return; }
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
 if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
 if (args is ["--probe"] or ["--probe-ready"]) { if (args[0] == "--probe-ready") Console.WriteLine("ready"); Thread.Sleep(TimeSpan.FromMinutes(3)); return; }
