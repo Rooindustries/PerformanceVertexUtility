@@ -1,9 +1,12 @@
+param([guid]$FixtureId=[guid]::Empty)
+$outer = $FixtureId -eq [guid]::Empty
+if ($outer) { $FixtureId = [guid]::NewGuid() }
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
-$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-uninstall-apply-package-' + [guid]::NewGuid().ToString('N'))
-$markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().ToString('N')
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-uninstall-apply-package-' + $FixtureId.ToString('N'))
+$markerKey = 'Software\RooIndustriesApplyPackageFixture-' + $FixtureId.ToString('N')
 $dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
 $applyScript = Join-Path $PSScriptRoot 'Invoke-UninstallCleanupApplyPackage.ps1'
@@ -16,219 +19,15 @@ function Assert([bool]$Condition, [string]$Message, [string]$Detail = '') {
 }
 function Write-Input($Value, $Path) { $Value | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $Path -Encoding UTF8 }
 function Read-Result($Output) { ($Output -join [Environment]::NewLine) | ConvertFrom-Json }
-Add-Type -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class RooIndustriesFixtureProcesses {
-    public static string[] Stop(string root, int budget) {
-        string folder = LongPath(Path.GetFullPath(root)).TrimEnd('\\') + "\\";
-        Stopwatch watch = Stopwatch.StartNew();
-        while (true) {
-            bool late = watch.ElapsedMilliseconds >= budget;
-            bool clean = Pass(root, folder, watch, late ? watch.ElapsedMilliseconds + 10000 : budget);
-            if (clean || late) {
-                List<string> left;
-                bool settled = Verify(root, folder, out left);
-                for (int check = 1; late && !settled && check < 5; check++) settled = Verify(root, folder, out left);
-                if (settled && left.Count == 0) return new string[0];
-                if (late) return left.ToArray();
-            }
-            else System.Threading.Thread.Sleep(50);
-        }
-    }
-    private static HashSet<string> Names(string root) {
-        HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!Directory.Exists(root)) return names;
-        string[] files = Directory.GetFiles(root, "*.exe", SearchOption.AllDirectories);
-        foreach (string file in files) names.Add(Path.GetFileName(file));
-        return names;
-    }
-    private static bool Verify(string root, string folder, out List<string> left) {
-        left = new List<string>();
-        List<string> changed = new List<string>();
-        List<Tuple<string, string, IntPtr>> seen = new List<Tuple<string, string, IntPtr>>();
-        List<Tuple<string, string, int>> unseen = new List<Tuple<string, string, int>>();
-        try {
-            List<Entry> snapshot = Snapshot();
-            HashSet<string> names = Names(root);
-            int self = Process.GetCurrentProcess().Id;
-            foreach (Entry entry in snapshot) {
-                if (entry.Id == self) continue;
-                string label = entry.Id + " " + entry.Name + ": ";
-                bool named = names.Contains(entry.Name);
-                IntPtr process = OpenProcess(0x101000, false, entry.Id);
-                if (process == IntPtr.Zero) {
-                    int error = Marshal.GetLastWin32Error();
-                    if (!named) continue;
-                    if (error == 87) changed.Add(label + "exited during the final check");
-                    else unseen.Add(Tuple.Create(label, "could not be opened: " + Describe(error), entry.Id));
-                    continue;
-                }
-                bool kept = false;
-                try {
-                    StringBuilder image = new StringBuilder(32768);
-                    int size = image.Capacity;
-                    string state = "still running";
-                    if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
-                        int error = Marshal.GetLastWin32Error();
-                        if (!named) continue;
-                        state = "its path could not be read: " + Describe(error);
-                    }
-                    else if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) {
-                        continue;
-                    }
-                    seen.Add(Tuple.Create(label, state, process));
-                    kept = true;
-                }
-                finally { if (!kept) CloseHandle(process); }
-            }
-            HashSet<int> present = new HashSet<int>();
-            foreach (Entry entry in Snapshot()) present.Add(entry.Id);
-            foreach (Tuple<string, string, int> item in unseen) {
-                if (present.Contains(item.Item3)) left.Add(item.Item1 + item.Item2);
-                else changed.Add(item.Item1 + "exited during the final check");
-            }
-            if (seen.Count > 64) throw new InvalidOperationException(Uncheckable);
-            if (seen.Count > 0) {
-                IntPtr[] handles = new IntPtr[seen.Count];
-                for (int i = 0; i < handles.Length; i++) handles[i] = seen[i].Item3;
-                uint state = WaitForMultipleObjects((uint)handles.Length, handles, false, 0);
-                if (state == 0xFFFFFFFF) throw new Win32Exception(Marshal.GetLastWin32Error(), Uncheckable);
-                if (state == 0x102) {
-                    foreach (Tuple<string, string, IntPtr> item in seen) left.Add(item.Item1 + item.Item2);
-                }
-                else changed.Add(seen[(int)state].Item1 + "exited during the final check");
-            }
-            left.AddRange(changed);
-            return changed.Count == 0;
-        }
-        finally {
-            foreach (Tuple<string, string, IntPtr> item in seen) CloseHandle(item.Item3);
-        }
-    }
-    private static bool Pass(string root, string folder, Stopwatch watch, long until) {
-        bool clean = true;
-        List<IntPtr> held = new List<IntPtr>();
-        try {
-            List<Entry> snapshot = Snapshot();
-            HashSet<string> names = Names(root);
-            int self = Process.GetCurrentProcess().Id;
-            foreach (Entry entry in snapshot) {
-                if (entry.Id == self) continue;
-                bool named = names.Contains(entry.Name);
-                bool denied = false;
-                IntPtr process = OpenProcess(0x101001, false, entry.Id);
-                if (process == IntPtr.Zero && Marshal.GetLastWin32Error() != 87) {
-                    denied = true;
-                    process = OpenProcess(0x101000, false, entry.Id);
-                }
-                if (process == IntPtr.Zero) {
-                    if (named) clean = false;
-                    continue;
-                }
-                bool kept = false;
-                try {
-                    if (WaitForSingleObject(process, 0) == 0) {
-                        if (named) clean = false;
-                        continue;
-                    }
-                    StringBuilder image = new StringBuilder(32768);
-                    int size = image.Capacity;
-                    if (!QueryFullProcessImageNameW(process, 0, image, ref size)) {
-                        if (!named) continue;
-                        clean = false;
-                        held.Add(process);
-                        kept = true;
-                        continue;
-                    }
-                    if (!LongPath(image.ToString()).StartsWith(folder, StringComparison.OrdinalIgnoreCase)) continue;
-                    clean = false;
-                    if (!denied) TerminateProcess(process, 1);
-                    held.Add(process);
-                    kept = true;
-                }
-                finally { if (!kept) CloseHandle(process); }
-            }
-            foreach (IntPtr process in held) {
-                WaitForSingleObject(process, (uint)Math.Max(0, until - watch.ElapsedMilliseconds));
-            }
-            return clean;
-        }
-        finally {
-            foreach (IntPtr process in held) CloseHandle(process);
-        }
-    }
-    private static string Describe(int error) {
-        return new Win32Exception(error).Message;
-    }
-    private static string LongPath(string path) {
-        StringBuilder full = new StringBuilder(32768);
-        uint length = GetLongPathNameW(path, full, (uint)full.Capacity);
-        return length > 0 && length < full.Capacity ? full.ToString() : path;
-    }
-    private struct Entry {
-        internal int Id;
-        internal string Name;
-    }
-    private const string Unlisted = "Running processes could not be listed.";
-    private const string Uncheckable = "The fixture processes could not be checked together.";
-    private static List<Entry> Snapshot() {
-        IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
-        if (snapshot == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error(), Unlisted);
-        try {
-            List<Entry> result = new List<Entry>();
-            ProcessEntry entry = new ProcessEntry();
-            entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
-            if (!Process32FirstW(snapshot, ref entry)) throw new Win32Exception(Marshal.GetLastWin32Error(), Unlisted);
-            do result.Add(new Entry { Id = (int)entry.ProcessId, Name = entry.ExeFile });
-            while (Process32NextW(snapshot, ref entry));
-            int last = Marshal.GetLastWin32Error();
-            if (last != 18) throw new Win32Exception(last, Unlisted);
-            return result;
-        }
-        finally { CloseHandle(snapshot); }
-    }
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct ProcessEntry {
-        public uint Size, Usage, ProcessId;
-        public IntPtr DefaultHeapId;
-        public uint ModuleId, Threads, ParentProcessId;
-        public int PriorityClassBase;
-        public uint Flags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string ExeFile;
-    }
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint id);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int size);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetLongPathNameW(string path, StringBuilder full, uint size);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool TerminateProcess(IntPtr process, uint code);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool all, uint milliseconds);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr handle);
+if ($outer) {
+    Invoke-RooIndustriesUninstallFixture $PSCommandPath $FixtureId @($tempRoot) $markerKey
+    Assert (-not (Test-Path -LiteralPath ('HKLM:\' + $markerKey))) 'Restore tests remove the fixture protection marker'
+    return
 }
-'@
-$primaryFailure=$null
-function Stop-FixtureProcesses {
-    $running=@([RooIndustriesFixtureProcesses]::Stop($tempRoot, 30000))
-    if ($running.Count) { throw ('Fixture processes still running: ' + ($running -join '; ')) }
+if ((Test-Path -LiteralPath $tempRoot) -or (Test-Path -LiteralPath ('HKLM:\' + $markerKey))) {
+    throw 'Apply fixture already exists.'
 }
+$childJob=$null
 function New-Case([string]$Name) {
     $root = Join-Path $tempRoot $Name
     New-Item -ItemType Directory -Path (Join-Path $root 'cache\nested') -Force | Out-Null
@@ -283,8 +82,9 @@ function Invoke-ChildApply([hashtable]$Arguments, [string]$Prelude, [string]$Roo
     Set-Content -LiteralPath $script -Encoding UTF8 -Value ("param([string]`$ApplyScript,[string]`$ArgumentsPath,[string]`$OutputPath)`n`$ErrorActionPreference='Stop'`n" + $Prelude + "`n`$values=@{}; (Get-Content -LiteralPath `$ArgumentsPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { `$values[`$_.Name]=`$_.Value }`n`$values.ExactTargetAllowlist=[string[]]@(`$values.ExactTargetAllowlist)`n& `$ApplyScript @values *> `$OutputPath`n")
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), ('-NoProfile -ExecutionPolicy Bypass -File "' + $script + '" -ApplyScript "' + $applyScript + '" -ArgumentsPath "' + $argsPath + '" -OutputPath "' + $log + '"'))
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
-    $child = [Diagnostics.Process]::Start($start)
-    if (-not $child.WaitForExit(90000)) { $child.Kill(); throw 'The child apply run did not return.' }
+    if ($script:childJob) { $script:childJob.Dispose() }
+    $script:childJob = [RooIndustriesJobChild]::Start($start)
+    if (-not $script:childJob.WaitForExit(90000)) { throw 'The child apply run did not return.' }
     if (Test-Path -LiteralPath $log) { return @(Get-Content -LiteralPath $log) }
     return @()
 }
@@ -308,7 +108,6 @@ function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
 }
 function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
-    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot)
     New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
@@ -537,16 +336,17 @@ public class RooIndustriesHandoffFixture {
     $journal=Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
     $child=@($journal.officialInvocation.descendants | Where-Object { $_.name -ieq 'Au_.exe' })
     Assert ($hung.status -eq 'needs-reconciliation' -and -not $hung.summary.officialRunnerCompleted -and $child.Count -eq 1) 'A handed-off remover still running at the timeout is reported as needing checking'
-    $childProcess=[Diagnostics.Process]::GetProcessById([int]$child[0].processId)
+    $childProcess=Get-RooIndustriesRemoverProcess $child[0]
     Assert (-not $childProcess.HasExited) 'The handed-off remover is not stopped at the timeout'
     $second=New-HandoffCase 'handoff-second' 'handoff'; $secondArgs=$second.args
     $blocked=Read-Result (& $applyScript @secondArgs)
     Assert ($blocked.status -eq 'failed' -and -not (Test-Path -LiteralPath ($second.remover+'.launches')) -and -not $childProcess.HasExited) 'Another removal of the same app cannot launch while the earlier remover is still running'
-    $childProcess.Kill(); Assert ($childProcess.WaitForExit(10000)) 'Disposable handed-off remover is explicitly stopped and its exit verified'
+    Stop-RooIndustriesRemoverProcess $childProcess
+    Write-Host "PASS Disposable handed-off remover is explicitly stopped and its exit verified"
     $case=New-HandoffCase 'root-hang' 'hang'; $a=$case.args; $a.TimeoutSeconds=3
     $rootHung=Read-Result (& $applyScript @a)
     $journal=Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
-    $rootProcess=[Diagnostics.Process]::GetProcessById([int]$journal.officialInvocation.processId)
+    $rootProcess=Get-RooIndustriesRemoverProcess $journal.officialInvocation
     Assert ($rootHung.status -eq 'needs-reconciliation' -and -not $rootProcess.HasExited) 'A remover that never exits is reported as needing checking and is not killed'
     $script:firstRecord=$null
     $jobState=Join-Path $tempRoot 'job check state'
@@ -568,7 +368,8 @@ public class RooIndustriesHandoffFixture {
     $msiArgs='/x {00000000-1111-2222-3333-444444444444} /qn /norestart'
     $msiRun=Invoke-RooIndustriesObservedRemover $msiexec $msiArgs $tempRoot 60 $null (Get-RooIndustriesUninstallCommandLine $msiexec $msiArgs)
     Assert ($msiRun.processStarted -and $msiRun.exitCode -eq 1605) "msiexec starts suspended, resumes and reports an unknown product ($($msiRun.exitCode) $($msiRun.startError))"
-    $rootProcess.Kill(); Assert ($rootProcess.WaitForExit(10000)) 'Disposable hung remover is explicitly stopped and its exit verified'
+    Stop-RooIndustriesRemoverProcess $rootProcess
+    Write-Host "PASS Disposable hung remover is explicitly stopped and its exit verified"
     $second=New-HandoffCase 'after-stale-claim' 'handoff'; $secondArgs=$second.args
     $afterStale=Read-Result (& $applyScript @secondArgs)
     Assert ($afterStale.status -eq 'cleanup-review-required' -and (Test-Path -LiteralPath ($second.remover+'.done')) -and -not (Test-Path -LiteralPath $claimPath)) 'An exited earlier remover no longer blocks the app and a completed removal releases its claim'
@@ -610,10 +411,10 @@ function global:Start-Sleep {
     $case=New-HandoffCase 'host-killed-before-record' 'hang'; $a=$case.args
     [void](Invoke-ChildApply $a $killBeforeRecord $case.root)
     $settle=[DateTime]::UtcNow.AddSeconds(10)
-    while (@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) }).Count -gt 0 -and [DateTime]::UtcNow -lt $settle) { Start-Sleep -Milliseconds 100 }
+    while ($childJob.Running -and [DateTime]::UtcNow -lt $settle) { Start-Sleep -Milliseconds 100 }
     Start-Sleep -Seconds 1
     $unrecordedClaim=if (Test-Path -LiteralPath $claimPath) { (Read-RooIndustriesOperationJson $claimPath).data } else { $null }
-    $leftBehind=@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) }).Count
+    $leftBehind=$childJob.GetProcessIds().Count
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $leftBehind -eq 0 -and $null -ne $unrecordedClaim -and $null -eq $unrecordedClaim.invocation) "A leftover run killed before it records its remover leaves a remover that never ran ($leftBehind left)"
     $afterKilled=New-HandoffCase 'after-host-killed-before-record' 'handoff'; $afterArgs=$afterKilled.args
     $clearedKilled=Read-Result (& $applyScript @afterArgs)
@@ -621,13 +422,17 @@ function global:Start-Sleep {
     $case=New-HandoffCase 'remover-outlives-host' 'hang'; $a=$case.args; $a.TimeoutSeconds=3
     $piped=Measure-PipedChildApply $a $case.root 40
     $outlivingClaim=if (Test-Path -LiteralPath $claimPath) { (Read-RooIndustriesOperationJson $claimPath).data } else { $null }
-    if ($null -ne $outlivingClaim -and [int]$outlivingClaim.invocation.processId -gt 0) { Stop-Process -Id ([int]$outlivingClaim.invocation.processId) -Force -ErrorAction SilentlyContinue }
+    if ($outlivingClaim.invocation.processId) {
+        $remover=Get-RooIndustriesRemoverProcess $outlivingClaim.invocation
+        Stop-RooIndustriesRemoverProcess $remover
+    }
     if (Test-Path -LiteralPath $claimPath) { Remove-Item -LiteralPath $claimPath -Force }
     Assert ($piped.finished -and $piped.seconds -lt 35 -and $null -ne $outlivingClaim) "The host's own output ends when the host exits, even while its remover keeps running ($([math]::Round($piped.seconds,1)) s)"
     $case=New-HandoffCase 'untracked-pipe-holder' 'pipe-holder'; $a=$case.args
-    $holderRun=Read-Result (& $applyScript @a)
+    $holderRun=Read-Result (Invoke-ChildApply $a '' $case.root)
     $holderClaim=Test-Path -LiteralPath $claimPath
-    foreach ($holder in @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($case.root, [StringComparison]::OrdinalIgnoreCase) })) { Stop-Process -Id $holder.ProcessId -Force -ErrorAction SilentlyContinue }
+    $childJob.Dispose()
+    $childJob=$null
     if ($holderClaim) { Remove-Item -LiteralPath $claimPath -Force }
     Assert ($holderRun.status -eq 'needs-reconciliation' -and $holderClaim -and -not $holderRun.summary.officialRunnerCompleted) "A remover whose untracked child still holds its output keeps its claim and needs checking ($($holderRun.status))"
     $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
@@ -642,25 +447,22 @@ function global:Start-Sleep {
         $afterSuspended=New-HandoffCase 'after-suspended-remover' 'handoff'; $afterArgs=$afterSuspended.args
         $clearedSuspended=Read-Result (& $applyScript @afterArgs)
     } finally { [RooIndustries.Optimization.ProcessOutput.Tree]::NeverRanGraceSeconds=60 }
-    $suspendedLeft=@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) })
-    foreach ($orphan in $suspendedLeft) { Stop-Process -Id $orphan.ProcessId -Force -ErrorAction SilentlyContinue }
+    $suspendedLeft=$childJob.GetProcessIds()
     Assert ($null -ne $suspendedClaim -and [int]$suspendedClaim.invocation.processId -gt 0 -and -not $suspendedClaim.launchConfirmed) 'A remover recorded but never resumed is claimed as not yet confirmed'
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $suspendedLeft.Count -eq 0 -and $clearedSuspended.status -eq 'cleanup-review-required' -and -not (Test-Path -LiteralPath $claimPath)) "A recorded remover that never ran is ended and its claim cleared by the next run ($($suspendedLeft.Count) left, $($clearedSuspended.status))"
     $case=New-HandoffCase 'resume-fails' 'hang'; $a=$case.args
     $failResume="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::SimulateResumeFailureForTests=[Func[bool]]{ `$true }"
     $resumeOutput=Invoke-ChildApply $a $failResume $case.root
     Start-Sleep -Seconds 1
-    $resumeLeft=@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) })
-    foreach ($orphan in $resumeLeft) { Stop-Process -Id $orphan.ProcessId -Force -ErrorAction SilentlyContinue }
+    $resumeLeft=$childJob.GetProcessIds()
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $resumeLeft.Count -eq 0 -and -not (Test-Path -LiteralPath $claimPath) -and (($resumeOutput -join ' ') -like '*The remover could not be started*')) "A remover that fails to resume is ended before it runs and reported as not started ($($resumeLeft.Count) left)"
     $case=New-HandoffCase 'host-killed-after-create' 'hang'; $a=$case.args
     $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
     $killAfterCreate="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))'`n[RooIndustries.Optimization.ProcessOutput.Launch]::AfterCreateForTests=[Action]{ [Diagnostics.Process]::GetCurrentProcess().Kill() }"
     [void](Invoke-ChildApply $a $killAfterCreate $case.root)
     $settle=[DateTime]::UtcNow.AddSeconds(10)
-    while (@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) }).Count -gt 0 -and [DateTime]::UtcNow -lt $settle) { Start-Sleep -Milliseconds 100 }
-    $orphans=@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($case.remover) })
-    foreach ($orphan in $orphans) { Stop-Process -Id $orphan.ProcessId -Force -ErrorAction SilentlyContinue }
+    while ($childJob.Running -and [DateTime]::UtcNow -lt $settle) { Start-Sleep -Milliseconds 100 }
+    $orphans=$childJob.GetProcessIds()
     Assert (-not (Test-Path -LiteralPath ($case.remover+'.launches')) -and $orphans.Count -eq 0) "A host killed right after creating the suspended remover leaves no remover process behind ($($orphans.Count) left)"
     $case=New-HandoffCase 'host-killed-after-record' 'hang'; $a=$case.args
     [void](Invoke-ChildApply $a $killAfterRecord $case.root)
@@ -671,8 +473,9 @@ function global:Start-Sleep {
     $blockedCase=New-HandoffCase 'while-recorded-remover-runs' 'handoff'; $blockedArgs=$blockedCase.args
     $refused=Read-Result (& $applyScript @blockedArgs)
     Assert ($refused.status -eq 'failed' -and -not (Test-Path -LiteralPath ($blockedCase.remover+'.launches')) -and (Test-Path -LiteralPath $claimPath)) 'Another removal is refused while the recorded remover from a killed run is alive'
-    $recordedProcess=[Diagnostics.Process]::GetProcessById([int]$recordedClaim.invocation.processId)
-    $recordedProcess.Kill(); Assert ($recordedProcess.WaitForExit(10000)) 'Disposable recorded remover is explicitly stopped and its exit verified'
+    $recordedProcess=Get-RooIndustriesRemoverProcess $recordedClaim.invocation
+    Stop-RooIndustriesRemoverProcess $recordedProcess
+    Write-Host "PASS Disposable recorded remover is explicitly stopped and its exit verified"
     $afterRecorded=New-HandoffCase 'after-recorded-remover' 'handoff'; $afterArgs=$afterRecorded.args
     $clearedRecorded=Read-Result (& $applyScript @afterArgs)
     Assert ($clearedRecorded.status -eq 'cleanup-review-required' -and (Test-Path -LiteralPath ($afterRecorded.remover+'.done')) -and -not (Test-Path -LiteralPath $claimPath)) 'Once the recorded remover has exited, a later removal clears its claim'
@@ -683,7 +486,9 @@ function global:Start-Sleep {
     try {
         $case=New-HandoffCase 'appx-style-claim' 'handoff'; $a=$case.args
         $appxCleared=Read-Result (& $applyScript @a)
-    } finally { if (-not $unrelated.HasExited) { $unrelated.Kill() }; [void]$unrelated.WaitForExit(10000) }
+    } finally {
+        try { Stop-RooIndustriesValidationProcess $unrelated } finally { $unrelated.Dispose() }
+    }
     Assert ($appxCleared.status -eq 'cleanup-review-required' -and (Test-Path -LiteralPath ($case.remover+'.done')) -and -not (Test-Path -LiteralPath $claimPath)) 'A claim with no recorded remover is cleared even while an unrelated powershell.exe runs'
     $case=New-Case 'self-deleting-remover'; $a=$case.args
     $ownExe=Join-Path $case.root 'Roo Industries Self Deleting Remover.exe'; Copy-Item -LiteralPath $handoffExe -Destination $ownExe
@@ -727,8 +532,9 @@ Add-Type -TypeDefinition 'namespace RooIndustries.Optimization.ProcessOutput { p
     $captureOutput=Invoke-ChildApply $a $capturePrelude $case.root
     $keptClaim=if (Test-Path -LiteralPath $claimPath) { (Read-RooIndustriesOperationJson $claimPath).data } else { $null }
     Assert ($null -ne $keptClaim -and [int]$keptClaim.invocation.processId -gt 0 -and (($captureOutput -join ' ') -like '*Simulated failure while closing output*')) 'A failure after the remover started keeps its claim'
-    $capturedProcess=[Diagnostics.Process]::GetProcessById([int]$keptClaim.invocation.processId)
-    $capturedProcess.Kill(); Assert ($capturedProcess.WaitForExit(10000)) 'Disposable remover from the output-failure run is stopped and its exit verified'
+    $capturedProcess=Get-RooIndustriesRemoverProcess $keptClaim.invocation
+    Stop-RooIndustriesRemoverProcess $capturedProcess
+    Write-Host "PASS Disposable remover from the output-failure run is stopped and its exit verified"
     Remove-Item -LiteralPath $claimPath -Force
     $case=New-Case 'real-remover-with-fixture-claims'; $a=$case.args
     $case.remover=Join-Path $case.root 'remover state'
@@ -808,8 +614,7 @@ try {
         $refreshErr=$refreshChild.StandardError.ReadToEndAsync()
         $refreshReturned=$refreshChild.WaitForExit(15000)
         if (-not $refreshReturned) {
-            $refreshChild.Kill()
-            [void]$refreshChild.WaitForExit(10000)
+            Stop-RooIndustriesValidationProcess $refreshChild
         }
         $refreshRead=[Threading.Tasks.Task]::WaitAll(@($refreshOut, $refreshErr), 10000)
         $refreshExit=if ($refreshReturned) { $refreshChild.ExitCode } else { $null }
@@ -835,26 +640,10 @@ try {
     [IO.File]::WriteAllText($case.remover+'.stop','stop')
     Assert ($endless.status -eq 'needs-reconciliation' -and $watch.Elapsed.TotalSeconds -lt 45) "A remover that keeps starting helpers, with a new tree member on every pass, is reported at the timeout instead of refreshing its process tree forever ($([int]$watch.Elapsed.TotalSeconds) s)"
     if (Test-Path -LiteralPath $claimPath) { Remove-Item -LiteralPath $claimPath -Force }
-} catch {
-    $primaryFailure=$_
-    throw
 } finally {
-    try { Remove-FixtureProtection } catch { Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)" }
-    $cleanupFailure=$null
-    try { Stop-FixtureProcesses }
-    catch {
-        $cleanupFailure=$_
-        Write-Host "FAIL Fixture process cleanup failed: $($_.Exception.Message)"
-    }
     try {
-        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
-    }
-    catch {
-        if ($null -eq $cleanupFailure) { $cleanupFailure=$_ }
-        Write-Host "FAIL Fixture folder removal failed: $($_.Exception.Message)"
-    }
-    if ($null -eq $primaryFailure -and $null -ne $cleanupFailure) { throw $cleanupFailure }
+        if ($childJob) { $childJob.Dispose() }
+    } finally { Remove-FixtureProtection }
 }
-Assert (-not (Test-Path -LiteralPath ('HKLM:\' + $markerKey))) 'Restore tests remove the fixture folder protection marker'
 $stateRoot=Join-Path $repoRoot 'backend\state'
 Assert ((-not (Test-Path $stateRoot)) -or @(Get-ChildItem $stateRoot -Force -Recurse).Count -eq 0) 'backend/state remains empty'

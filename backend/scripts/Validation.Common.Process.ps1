@@ -17,6 +17,14 @@ function ConvertTo-RooIndustriesEscapedBytes([byte[]]$Bytes) {
     return $escaped.ToString()
 }
 
+function Stop-RooIndustriesRemoverProcess([Diagnostics.Process]$Process) {
+    try {
+        if (-not $Process.HasExited) { $Process.Kill() }
+        Wait-RooIndustriesValidationProcess $Process 10
+    } catch { throw "Could not stop remover PID $($Process.Id): $($_.Exception.Message)" }
+    finally { $Process.Dispose() }
+}
+
 function Get-RooIndustriesCompleteText([byte[]]$Bytes, [string]$Token) {
     $text = [Text.Encoding]::UTF8.GetString($Bytes)
     $marker = 'Record length ' + $Token + ': '
@@ -203,6 +211,42 @@ function Stop-RooIndustriesTestProcess($Process) {
 }
 
 function Stop-RooIndustriesLimited($Launch) { Stop-RooIndustriesTestProcess $Launch.target }
+
+function Invoke-RooIndustriesUninstallFixture {
+    param([string]$ScriptPath, [guid]$FixtureId, [string[]]$Folders, [string]$MarkerKey, [string[]]$UserKeys=@())
+    foreach ($folder in $Folders) {
+        if (Test-Path -LiteralPath $folder) { throw "Fixture path already exists: $folder" }
+    }
+    Start-RooIndustriesFixtureGuard -MachineKeys @($MarkerKey) -CurrentUserKeys $UserKeys -Folders $Folders
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -FixtureId {1}' -f `
+        $ScriptPath,$FixtureId
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $arguments)
+    $job = [RooIndustriesJobChild]::Start($start)
+    try {
+        if (-not $job.WaitForExit(900000)) { throw "Fixture host did not finish: $ScriptPath" }
+        if ($job.ExitCode) { throw "$ScriptPath exited with code $($job.ExitCode)." }
+    } finally {
+        try { $job.Dispose() }
+        catch { throw "Fixture job failed to stop, folders retained: $($_.Exception.Message)" }
+        $problems = @()
+        foreach ($folder in $Folders) {
+            try {
+                if (Test-Path -LiteralPath $folder) {
+                    Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop
+                }
+                if (Test-Path -LiteralPath $folder) { $problems += "Fixture folder remains: $folder" }
+            } catch { $problems += "Could not delete $folder because $($_.Exception.Message)" }
+        }
+        if ($problems.Count) { throw ($problems -join '; ') }
+    }
+}
+
+function Get-RooIndustriesRemoverProcess($Invocation) {
+    $identity = @{id = [int]$Invocation.processId; started = [long]$Invocation.creationTimeFileTimeUtc}
+    $process = Get-RooIndustriesLimitedTarget $identity
+    if (-not $process) { throw "Remover PID $($identity.id) exited or was reused." }
+    return $process
+}
 
 function Start-RooIndustriesManualGovernor($DotNetPath, $HostDirectory, $PolicyRoot) {
     $dll = Join-Path $HostDirectory 'Optimizer.Host.dll'

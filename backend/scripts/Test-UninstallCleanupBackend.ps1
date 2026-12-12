@@ -481,7 +481,8 @@ try {
     Add-Failure "Cleanup executor fixture validation failed: $($_.Exception.Message)"
 } finally {
     if (-not $fixtureCleanupDone -and (Test-Path -LiteralPath $fixtureRoot)) {
-        Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+        try { Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop }
+        catch { Add-Failure "Could not delete $fixtureRoot because $($_.Exception.Message)" }
     }
 }
 

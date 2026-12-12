@@ -242,7 +242,8 @@ exit 0
     Add-Failure "Uninstall cleanup runner validation failed: $($_.Exception.Message)"
 } finally {
     if (-not $cleanupDone -and (Test-Path -LiteralPath $tempRoot)) {
-        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+        try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
+        catch { Add-Failure "Could not delete $tempRoot because $($_.Exception.Message)" }
     }
 }
 

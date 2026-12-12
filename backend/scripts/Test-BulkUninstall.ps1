@@ -1,7 +1,38 @@
+param([guid]$FixtureId=[guid]::Empty)
+$outer=$FixtureId -eq [guid]::Empty
+if($outer){$FixtureId=[guid]::NewGuid()}
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Host "PASS $Message"}
+$root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bulk-uninstall-'+$FixtureId.ToString('N'))
+$artifacts=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'artifacts\validation'
+$outside=Join-Path $artifacts ('bulk-uninstall-outside-'+$FixtureId.ToString('N'))
+$ordinary=Join-Path ([IO.Path]::GetTempPath()) ('ordinary-program-'+$FixtureId.ToString('N'))
+$unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-unmarked-'+$FixtureId.ToString('N'))
+$markerKey='Software\RooIndustriesBulkFixture-'+$FixtureId.ToString('N')
+$dataRoot=Join-Path $root 'data'
+$planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
+$runScript=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1'
+$msiCode=[guid]::NewGuid().ToString('B').ToUpperInvariant()
+$uninstallRoot='Software\RooIndustriesBulkUninstallFixture-'+$FixtureId.ToString('N')
+$msiKeyPath=$uninstallRoot+'\'+$msiCode
+$msiAppId='registry:roo-industries-msi-fixture-'+$msiCode
+$msiClaim=Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId=$msiAppId}) $root
+$folders=@($root,$outside,$ordinary,$unmarked)
+if($outer){
+    Invoke-RooIndustriesUninstallFixture $PSCommandPath $FixtureId $folders $markerKey @($uninstallRoot)
+    $temporary=@($folders|Where-Object {Test-Path -LiteralPath $_})
+    $clean=$temporary.Count -eq 0 -and -not(Test-Path -LiteralPath ('HKCU:\'+$uninstallRoot))
+    Assert $clean `
+        'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
+    Assert (-not(Test-Path -LiteralPath ('HKLM:\'+$markerKey))) 'Bulk tests remove the fixture folder protection marker'
+    return
+}
+foreach($path in $folders+@(('HKLM:\'+$markerKey),('HKCU:\'+$uninstallRoot))){
+    if(Test-Path -LiteralPath $path){throw "Bulk fixture already exists: $path"}
+}
+$queueJob=$null
 $treeSource=Join-Path $PSScriptRoot '..\native\ProcessOutput\RooIndustriesProcessTree.cs'
 $shellExe=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $reflect="Add-Type -Path '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($treeSource))';[RooIndustries.Optimization.ProcessOutput.Tree].GetMembers([Reflection.BindingFlags]'Public,NonPublic,Static,Instance').Name"
@@ -20,54 +51,15 @@ function Get-Refusal([scriptblock]$Call){
     if($first -is [string]){return $first}
     return [string]$first.message
 }
-$root=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bulk-uninstall-'+[guid]::NewGuid().ToString('N'))
-$artifacts=Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'artifacts\validation'
-$outside=Join-Path $artifacts ('bulk-uninstall-outside-'+[guid]::NewGuid().ToString('N'))
-$ordinary=Join-Path ([IO.Path]::GetTempPath()) ('ordinary-program-'+[guid]::NewGuid().ToString('N'))
-$unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-unmarked-'+[guid]::NewGuid().ToString('N'))
-$markerKey='Software\RooIndustriesBulkFixture-'+[guid]::NewGuid().ToString('N')
-$dataRoot=Join-Path $root 'data'
-$planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
-$runScript=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1'
-$liveFixtures=New-Object System.Collections.Generic.List[object]
-function Get-FixtureProcess([int]$Id,$Created){
-    $fixture=[Diagnostics.Process]::GetProcessById($Id)
-    try {
-        $null=$fixture.Handle
-        $start=$fixture.StartTime.ToUniversalTime().ToFileTimeUtc()
-        if($Created -is [datetime]){$start-=$start%10}
-        if($start -ne (ConvertTo-RooIndustriesFileTime $Created)){throw "Fixture pid $Id has been reused"}
-        $liveFixtures.Add($fixture)
-        $fixture
-    } catch {$fixture.Dispose();throw}
-}
-function Get-FixtureExitDetail($Process,$Kill){
-    $detail="pid=$($Process.Id) Kill=$Kill HasExited=$($Process.HasExited)"
-    try {
-        $rows=@(Get-CimInstance Win32_Process -Filter "ProcessId=$($Process.Id) OR ParentProcessId=$($Process.Id)")
-        $row=$rows|Where-Object ProcessId -eq $Process.Id
-        $children=@($rows|Where-Object ParentProcessId -eq $Process.Id|ForEach-Object {"$($_.ProcessId) $($_.Name)"})
-        $detail+=" image=$($row.ExecutablePath) parent=$($row.ParentProcessId) children=[$($children -join ', ')]"
-        if($row.ExecutablePath){
-            if(-not ('RooIndustriesFixtureFileUsers' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureFileUsers.cs')}
-            $detail+=" image holders=[$([RooIndustriesFixtureFileUsers]::Of($row.ExecutablePath) -join ', ')]"
-        }
-    } catch {$detail+=" inspection failed: $($_.Exception.Message)"}
-    $detail
-}
-$msiCode=[guid]::NewGuid().ToString('B').ToUpperInvariant()
-$uninstallRoot='Software\RooIndustriesBulkUninstallFixture-'+[guid]::NewGuid().ToString('N')
-$msiKeyPath=$uninstallRoot+'\'+$msiCode
-$msiAppId='registry:roo-industries-msi-fixture-'+$msiCode
-$msiClaim=Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId=$msiAppId}) $root
 function Invoke-ChildQueue([hashtable]$Arguments,[string]$Prelude,[string]$Directory) {
     $argsPath=Join-Path $Directory ('child arguments '+[guid]::NewGuid().ToString('N')+'.json');$Arguments|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $argsPath -Encoding UTF8
     $script=Join-Path $Directory ('child run '+[guid]::NewGuid().ToString('N')+'.ps1');$log=$script+'.log'
     Set-Content -LiteralPath $script -Encoding UTF8 -Value ("param([string]`$RunScript,[string]`$ArgumentsPath,[string]`$OutputPath)`n`$ErrorActionPreference='Stop'`n"+$Prelude+"`n`$values=@{};(Get-Content -LiteralPath `$ArgumentsPath -Raw|ConvertFrom-Json).PSObject.Properties|ForEach-Object {`$values[`$_.Name]=`$_.Value}`n& `$RunScript @values *> `$OutputPath`n")
     $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),('-NoProfile -ExecutionPolicy Bypass -File "'+$script+'" -RunScript "'+$runScript+'" -ArgumentsPath "'+$argsPath+'" -OutputPath "'+$log+'"'))
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true
-    $child=[Diagnostics.Process]::Start($start)
-    if(-not $child.WaitForExit(90000)){$child.Kill();throw 'The child queue run did not return.'}
+    if($script:queueJob){$script:queueJob.Dispose()}
+    $script:queueJob=[RooIndustriesJobChild]::Start($start)
+    if(-not $script:queueJob.WaitForExit(90000)){throw 'The child queue run did not return.'}
     if(Test-Path -LiteralPath $log){return @(Get-Content -LiteralPath $log)}
     return @()
 }
@@ -142,8 +134,6 @@ function Set-FixtureProtection([string]$Root){
 }
 function Remove-FixtureProtection{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)}
 try {
-    $guarded=@($root,$outside,$ordinary,$unmarked)
-    Start-RooIndustriesFixtureGuard -CurrentUserKeys @($uninstallRoot) -MachineKeys @($markerKey) -Folders $guarded
     New-RooIndustriesFixtureFolder $root
     Set-FixtureProtection $root
     $script:fixtureExe=Join-Path $root 'RooIndustriesBulkFixture.exe'
@@ -312,19 +302,25 @@ public class RooIndustriesBulkFixture {
     $case=New-Case 'timeout' 'wait';$a=$case.args;$a.TimeoutSeconds=1
     $timed=Read-Result (& $runScript @a)
     $invocation=$timed.data.entries[0].invocation
-    $process=Get-FixtureProcess $invocation.processId $invocation.creationTimeFileTimeUtc
+    $process=Get-RooIndustriesRemoverProcess $invocation
     Assert ($timed.status -eq 'needs-reconciliation' -and -not $process.HasExited -and $timed.data.entries[1].attemptCount -eq 0) 'Observation timeout leaves the remover intact and prevents the next entry from starting'
     $check=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($check.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0])) 'A still-running exact process cannot be reconciled as completed'
     $liveDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($liveDismiss.status -eq 'failed' -and $liveDismiss.errors[0].message -like '*still running*' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation') 'Start over refuses a list whose remover process is still running'
-    $process.Kill();Assert ($process.WaitForExit(10000)) 'Disposable timed-out remover is explicitly stopped and its exit verified'
+    Stop-RooIndustriesRemoverProcess $process
+    Write-Host "PASS Disposable timed-out remover is explicitly stopped and its exit verified"
     $case=New-Case 'shell-host' 'shell';$a=$case.args;$a.TimeoutSeconds=20
-    $shellRun=Read-Result (& $runScript @a)
-    $shellHost=@(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Where-Object { $_.ExecutablePath -like (Join-Path $case.directory 'shell host\*') })
-    $shellFixtures=@(foreach($member in $shellHost){Get-FixtureProcess $member.ProcessId $member.CreationDate})
-    Assert ($shellRun.status -eq 'cleanup-review-required' -and $shellHost.Count -eq 1 -and @($shellRun.data.entries[0].invocation.descendants|Where-Object {$_.name -ieq 'explorer.exe'}).Count -eq 0) 'A remover that restarts Explorer or opens a browser is verified without waiting for that long-lived process, which is left running'
-    foreach($member in $shellFixtures){Stop-RooIndustriesValidationProcess $member}
+    $shellRun=Read-Result (Invoke-ChildQueue $a '' $case.directory)
+    $members=$queueJob.GetProcessIds()
+    $shellHost=@(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Where-Object {
+        $members.Contains([int]$_.ProcessId) -and $_.ExecutablePath -like (Join-Path $case.directory 'shell host\*')
+    })
+    $tracked=@($shellRun.data.entries[0].invocation.descendants|Where-Object {$_.name -ieq 'explorer.exe'})
+    Assert ($shellRun.status -eq 'cleanup-review-required' -and $shellHost.Count -eq 1 -and $tracked.Count -eq 0) `
+        'A remover leaves the browser or Explorer running without waiting for it'
+    $queueJob.Dispose()
+    $queueJob=$null
     $case=New-Case 'handoff' 'handoff';$a=$case.args
     $handoff=Read-Result (& $runScript @a)
     Assert ($handoff.status -eq 'cleanup-review-required' -and (Test-Path ($case.markers[0]+'.done')) -and @($handoff.data.entries[0].invocation.descendants|Where-Object {$_.name -ieq 'Au_.exe'}).Count -eq 1) 'A remover that hands off to a temporary copy is verified only after that copy finishes'
@@ -332,10 +328,11 @@ public class RooIndustriesBulkFixture {
     $hung=Read-Result (& $runScript @a)
     $child=@($hung.data.entries[0].invocation.descendants|Where-Object {$_.name -ieq 'Au_.exe'})
     Assert ($hung.status -eq 'needs-reconciliation' -and $hung.data.entries[0].state -eq 'needs-reconciliation' -and -not $hung.data.entries[0].registrationAbsent -and $child.Count -eq 1 -and $hung.data.entries[1].attemptCount -eq 0) 'A handed-off remover that never exits keeps the entry unresolved'
-    $childProcess=Get-FixtureProcess $child[0].processId $child[0].creationTimeFileTimeUtc
+    $childProcess=Get-RooIndustriesRemoverProcess $child[0]
     $whileRunning=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($whileRunning.status -eq 'needs-reconciliation' -and $whileRunning.data.entries[0].state -eq 'needs-reconciliation' -and -not(Test-Path $case.markers[0]) -and -not $childProcess.HasExited) 'Check state does not report removal while the handed-off remover is still running, and does not stop it'
-    $childProcess.Kill();Assert ($childProcess.WaitForExit(10000)) 'Disposable handed-off remover is explicitly stopped and its exit verified'
+    Stop-RooIndustriesRemoverProcess $childProcess
+    Write-Host "PASS Disposable handed-off remover is explicitly stopped and its exit verified"
     Write-Host ('Recorded remover tree: '+(@($hung.data.entries[0].invocation.descendants|ForEach-Object {$_.name})-join ', '))
     foreach($member in @($hung.data.entries[0].invocation.descendants)){Wait-Process -Id ([int]$member.processId) -Timeout 10 -ErrorAction SilentlyContinue}
     $afterExit=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
@@ -353,7 +350,7 @@ public class RooIndustriesBulkFixture {
     $case=New-Case 'unreadable-remover';$a=$case.args
     $deniedExe=Join-Path $case.directory 'unreadable remover.exe';Copy-Item -LiteralPath $script:fixtureExe -Destination $deniedExe
     $deniedStart=[Diagnostics.ProcessStartInfo]::new($deniedExe,'x y 0 child-shell');$deniedStart.UseShellExecute=$false;$deniedStart.CreateNoWindow=$true
-    $denied=[Diagnostics.Process]::Start($deniedStart);$liveFixtures.Add($denied)|Out-Null
+    $denied=[Diagnostics.Process]::Start($deniedStart)
     $deniedCreated=$denied.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
     [RooIndustriesBulkAccessFixture]::DenyAll($denied.Handle)
     $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
@@ -394,7 +391,8 @@ public class RooIndustriesBulkFixture {
     Assert (-not $shiftedSameBoot -and -not $shiftedOtherBoot -and $restartedBoth) 'A restart is recognised only when the boot ID changed and the boot time is later than the remover'
     Assert ($deniedReconcile.status -eq 'needs-reconciliation' -and $deniedReconcile.data.entries[0].state -eq 'needs-reconciliation' -and $deniedReconcile.data.entries[0].error -like "*still running or can't be checked*" -and -not $deniedReconcile.data.entries[0].registrationAbsent) 'Check state reports an unreadable remover as still running or unchecked instead of removed'
     Assert ($deniedDismiss.status -eq 'failed' -and $deniedDismiss.errors[0].message -like "*still running or can't be checked*" -and (Test-Path -LiteralPath $deniedClaim) -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -ne 'dismissed') 'Start over refuses while a remover cannot be checked and keeps its claim'
-    $denied.Kill();Assert ($denied.WaitForExit(10000)) 'Disposable unreadable remover is explicitly stopped and its exit verified'
+    Stop-RooIndustriesRemoverProcess $denied
+    Write-Host "PASS Disposable unreadable remover is explicitly stopped and its exit verified"
     $tree=[RooIndustries.Optimization.ProcessOutput.Tree]
     $tree::NeverRanGraceSeconds=0
     $probeFailures=@()
@@ -457,21 +455,21 @@ function global:Start-Sleep {
     $case=New-Case 'queue-killed-before-record' 'wait';$a=$case.args
     [void](Invoke-ChildQueue $a $killBeforeRecord $case.directory)
     $settle=[DateTime]::UtcNow.AddSeconds(10)
-    while(@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -ieq $case.exe}).Count -gt 0 -and [DateTime]::UtcNow -lt $settle){Start-Sleep -Milliseconds 100}
+    while($queueJob.Running -and [DateTime]::UtcNow -lt $settle){Start-Sleep -Milliseconds 100}
     $killedJournal=(Read-RooIndustriesOperationJson $a.JournalPath).data
     $killedClaim=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] $case.directory
-    $killedLeft=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -ieq $case.exe}).Count
+    $killedLeft=$queueJob.GetProcessIds().Count
     $killedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert (-not(Test-Path $case.counter) -and $killedLeft -eq 0 -and $killedJournal.entries[0].state -eq 'dispatching' -and $null -eq $killedJournal.entries[0].invocation -and $killedDismiss.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $killedClaim)) "A queue killed before it records its remover leaves a remover that never ran, and Start over clears it ($killedLeft left)"
     $case=New-Case 'queue-killed-after-record' 'wait';$a=$case.args
     [void](Invoke-ChildQueue $a $killAfterRecord $case.directory)
     $recordedJournal=(Read-RooIndustriesOperationJson $a.JournalPath).data
     $recordedPid=[int](@($recordedJournal.entries)[0].invocation.processId)
-    $recordedProcess=Get-FixtureProcess $recordedPid $recordedJournal.entries[0].invocation.creationTimeFileTimeUtc
+    $recordedProcess=Get-RooIndustriesRemoverProcess $recordedJournal.entries[0].invocation
     $recordedAlive=-not $recordedProcess.HasExited
     $recordedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($recordedAlive -and $recordedDismiss.status -eq 'failed' -and $recordedDismiss.errors[0].message -like "*still running or can't be checked*") "Start over refuses while a queue remover recorded before the host was killed is alive (pid $recordedPid)"
-    Stop-RooIndustriesValidationProcess $recordedProcess
+    Stop-RooIndustriesRemoverProcess $recordedProcess
     $case=New-Case 'queue-appx-style-claim' 'keep';$a=$case.args
     $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
@@ -483,7 +481,9 @@ function global:Start-Sleep {
     $unrelatedStart=[Diagnostics.ProcessStartInfo]::new($powershellExe,'-NoProfile -Command Start-Sleep -Seconds 60');$unrelatedStart.UseShellExecute=$false;$unrelatedStart.CreateNoWindow=$true
     $unrelated=[Diagnostics.Process]::Start($unrelatedStart)
     try {$appxDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)}
-    finally {if(-not $unrelated.HasExited){$unrelated.Kill()};[void]$unrelated.WaitForExit(10000)}
+    finally {
+        try {Stop-RooIndustriesValidationProcess $unrelated} finally {$unrelated.Dispose()}
+    }
     Assert ($appxDismiss.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $appxClaim)) 'Start over clears an Appx-style claim with no recorded remover even while an unrelated powershell.exe runs'
     $case=New-Case 'queue-linked-remover' -ExeInBin;$a=$case.args
     $binDir=Split-Path $case.exe -Parent
@@ -789,33 +789,10 @@ function global:Get-FileHash {
     }
 
 } finally {
-    try{Remove-FixtureProtection}catch{Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)"}
-    $cleanupErrors=@()
-    $tracked=@($liveFixtures|ForEach-Object {$_.Id})
-    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {
-        ($_.Name -ieq 'msiexec.exe' -and $_.CommandLine -like "*$msiCode*") -or
-        ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase))
-    })){
-        if([int]$process.ProcessId -in $tracked){continue}
-        try {$null=Get-FixtureProcess $process.ProcessId $process.CreationDate}
-        catch [ArgumentException]{continue}
-        catch {$cleanupErrors+=$_.Exception.Message}
+    try {
+        if($queueJob){$queueJob.Dispose()}
+    } finally {
+        try {Remove-FixtureProtection}
+        finally {[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($uninstallRoot,$false)}
     }
-    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($uninstallRoot,$false)
-    foreach($process in $liveFixtures){
-        $kill='already exited'
-        try {
-            if(-not $process.HasExited){$kill='threw';$process.Kill();$kill='returned'}
-            if(-not $process.WaitForExit(10000)){$cleanupErrors+='Bulk fixture process did not exit: '+(Get-FixtureExitDetail $process $kill)}
-        }
-        catch {$cleanupErrors+='Bulk fixture process cleanup failed: '+$_.Exception.Message+' '+(Get-FixtureExitDetail $process $kill)}
-        finally {$process.Dispose()}
-    }
-    if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
-    if(Test-Path $outside){Remove-Item -LiteralPath $outside -Recurse -Force}
-    foreach($folder in $ordinary,$unmarked){if(Test-Path $folder){Remove-Item -LiteralPath $folder -Recurse -Force}}
 }
-if($cleanupErrors.Count){throw ($cleanupErrors -join '; ')}
-$temporary=@($root,$outside,$ordinary,$unmarked|Where-Object {Test-Path -LiteralPath $_})
-Assert ($temporary.Count -eq 0 -and -not(Test-Path -LiteralPath ('HKCU:\'+$uninstallRoot)) -and -not(Test-Path -LiteralPath $msiClaim)) 'Bulk tests leave no fixture process, presence marker, registration, claim or journal behind'
-Assert (-not(Test-Path -LiteralPath ('HKLM:\'+$markerKey))) 'Bulk tests remove the fixture folder protection marker'
