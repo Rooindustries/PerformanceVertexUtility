@@ -47,23 +47,38 @@ try{
  }
  Case 'actual-GI-start-persists-prior-probes-and-stops-on-receipt-write-failure' {
   $compiled=Join-Path $OutDir 'compiled-sleeper.exe'
-  Add-Type -TypeDefinition 'public static class InstalledOwnershipSleeper { public static void Main(string[] args) { System.Threading.Thread.Sleep(600000); } }' -OutputAssembly $compiled -OutputType ConsoleApplication
+  $signal=[Guid]::NewGuid().ToString('N')
+  Add-Type -TypeDefinition @"
+using System.Threading;
+public static class InstalledOwnershipSleeper {
+ public static void Main() {
+  using(var ready=EventWaitHandle.OpenExisting("$signal")) ready.Set();
+  Thread.Sleep(600000);
+ }
+}
+"@ -OutputAssembly $compiled -OutputType ConsoleApplication
   $script:probeExe=Join-Path $OutDir 'receipt-sleeper.exe'
   $f=Copy-OwnedProbe $compiled $probeExe
   try{$files.Add($f.Identity);$script:state=[pscustomobject]@{probes=@();probeFile=$f.Identity}}finally{$f.Dispose()}
   $script:statePath=Join-Path $OutDir 'write-failure'
   [IO.Directory]::CreateDirectory($statePath)|Out-Null
-  function Read-Controls {param($Process)[ordered]@{cpuPriority=[string]$Process.PriorityClass}}
-  Refuses {Start-Probe}
-  Assert ($state.probes.Count -eq 1) 'Created probe receipt absent in memory'
-  $p=Get-GiProbe $state.probes[0]
-  Assert ($null -eq $p -or $p.HasExited) 'Receipt write failure left owned probe alive'
-  $script:statePath=Join-Path $OutDir 'all-probes-state.json'
-  $first=Start-Probe
-  $processes.Add((New-OwnedProcess $first))
-  $prior=$state.probes[1].identity.creationTimeFileTimeUtc
-  $reader=[IO.File]::Open($probeExe,'Open','Read','Read')
+  function Read-Controls($Process){
+   Assert ($ready.WaitOne(10000)) 'The probe did not enter Main during startup'
+   [ordered]@{cpuPriority=[string]$Process.PriorityClass}
+  }
+  $ready=[Threading.EventWaitHandle]::new($false,'AutoReset',$signal)
+  $reader=$null
   try{
+   Refuses {Start-Probe}
+   Assert ($state.probes.Count -eq 1) 'Created probe receipt absent in memory'
+   $p=Get-GiProbe $state.probes[0]
+   Assert ($null -eq $p -or $p.HasExited) 'Receipt write failure left owned probe alive'
+   [void]$ready.Reset()
+   $script:statePath=Join-Path $OutDir 'all-probes-state.json'
+   $reader=[IO.File]::Open($probeExe,'Open','Read','Read')
+   $first=Start-Probe
+   $processes.Add((New-OwnedProcess $first))
+   $prior=$state.probes[1].identity.creationTimeFileTimeUtc
    $second=Start-Probe
    $secondReceipt=New-OwnedProcess $second
    $processes.Add($secondReceipt)
@@ -71,7 +86,7 @@ try{
    Assert ($saved.probes.Count -eq 3 -and $saved.probes[1].identity.creationTimeFileTimeUtc -ceq $prior -and $saved.probes[2].identity.creationTimeFileTimeUtc -ceq $secondReceipt.Identity.creationTimeFileTimeUtc) 'Actual GI start overwrote older ownership receipt'
    Stop-GiProbes
    Assert ($first.HasExited -and $second.HasExited) 'Actual retained probes remain'
-  }finally{$reader.Dispose()}
+  }finally{if($reader){$reader.Dispose()};$ready.Dispose()}
  }
  Case 'actual-GI-task-toggle-default-enabled-exact-roundtrip' {$name='RooIndustries_InstalledOwnership_'+[Guid]::NewGuid().ToString('N');$r=Register-OwnedProbeTask $name (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') '-n 1 127.0.0.1' $OutDir 'S-1-5-18' 3 5;$taskReceipts.Add($r);$script:fixtureToggleName=$name;function Tasks {Get-ScheduledTask -TaskName $script:fixtureToggleName -TaskPath '\'};$script:state=[pscustomobject]@{taskVisual=$null};$script:statePath=Join-Path $OutDir 'toggle-state.json';try{Set-GiTaskDisabled;Assert (-not(Get-OwnedTaskFolder '\').GetTask($name).Enabled) 'Actual GI task was not disabled';$taskReceipts.Add($state.taskVisual.after);Restore-GiTask;Assert-OwnedTaskUnchanged $r;Assert ((Get-OwnedTaskFolder '\').GetTask($name).Enabled) 'Actual GI restore did not restore default Enabled'}finally{if($state.taskVisual){Remove-OwnedTask $state.taskVisual.after}else{Remove-OwnedTask $r}}}
  Case 'actual-GI-valid-account-principal-and-exact-toggle-roundtrip' {
