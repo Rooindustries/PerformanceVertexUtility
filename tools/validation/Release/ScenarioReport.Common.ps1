@@ -13,12 +13,9 @@ function Write-ScenarioFailureLines([string[]]$Lines) {
 function Get-LoadtimesFailureDetail([object[]]$Rows,[string[]]$Lines) {
     $bad=@($Rows|Where-Object {$_.note -match 'timeout|error' -or -not $_.complete_ms -or -not $_.usable_ms})
     $aborted=@($Lines|Where-Object {$_ -cmatch '^\S+ (FATAL|ERROR) '})
-    $lastRow=$Rows|Where-Object {$_.complete_ms}|Select-Object -Last 1
+    $lastRow=$Rows|Where-Object {$_ -notin $bad}|Select-Object -Last 1
     $lastCompleted=if($lastRow){$lastRow.tour+' '+$lastRow.page+' '+$lastRow.visit}else{'none'}
-    $abortDetail=@(
-        $Lines|Where-Object {$_ -match '^\d{2}:\d{2}:\d{2}\.\d+Z (FATAL|ERROR) '}|
-            ForEach-Object {$_ -replace '^\d{2}:\d{2}:\d{2}\.\d+Z ',' '}
-    ) -join ' / '
+    $abortDetail=($aborted -replace "^\S+ ","") -join " / "
     [pscustomobject]@{
         Bad=$bad
         Aborted=$aborted

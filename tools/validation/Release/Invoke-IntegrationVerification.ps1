@@ -1314,6 +1314,12 @@ switch($Phase){
             $bad=$report.Bad
             $aborted=$report.Aborted
             $failureDetail=$report.Detail
+            Log ("loadtimes "+$failureDetail)
+            function Check-Measurement($Count,$Expected,$Name){
+                $detail="measured=$Count expected=$Expected"
+                if($Count -ne $Expected){$detail+=" "+$failureDetail}
+                Check ($Count -eq $Expected) ("loadtimes measured "+$Name) $detail
+            }
             $pageNames='Games','Games/Processes','Games/Background','Remove apps','Graphics drivers','Windows tweaks','Tools','Tools/BIOS settings','Undo changes','Report a bug','Settings','Home','Remove apps/Leftovers','Startup & services','Memory','Timer & cache'
             foreach($tour in 'tour1','tour2'){
                 foreach($page in $pageNames){
@@ -1324,16 +1330,16 @@ switch($Phase){
                         $count=@($rows|Where-Object {
                             $_.tour -eq $tour -and $_.page -eq $page -and $_.visit -eq $visit
                         }).Count
-                        Check ($count -eq 1) ('loadtimes measured '+$tour+' '+$page+' '+$visit) $failureDetail
+                        Check-Measurement $count 1 "$tour $page $visit"
                     }
                 }
             }
             foreach($page in 'Start: window','Start: Home'){
                 $count=@($rows|Where-Object {$_.page -eq $page -and $_.tour -like 'cold*'}).Count
-                Check ($count -eq 3) ('loadtimes measured three cold runs of '+$page) $failureDetail
+                Check-Measurement $count 3 "three cold runs of $page"
             }
             $tweakRows=@($rows|Where-Object {$_.page -eq 'Start: Windows tweaks right after launch'})
-            Check ($tweakRows.Count -eq 2) 'loadtimes measured both cold Windows tweaks runs' $failureDetail
+            Check-Measurement $tweakRows.Count 2 "both cold Windows tweaks runs"
             $badDetail=@($bad|Select-Object -First 3|ForEach-Object {$_.page+' '+$_.visit+' '+$_.note}) -join ' / '
             $finished=(Test-Path -LiteralPath $done) -and $rows.Count -gt 0 -and
                 $bad.Count -eq 0 -and $aborted.Count -eq 0

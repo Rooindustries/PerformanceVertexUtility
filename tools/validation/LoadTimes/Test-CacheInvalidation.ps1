@@ -34,6 +34,7 @@ $Personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personali
 function Log([string]$m) { [IO.File]::AppendAllText($script:LogPath, (Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff') + 'Z ' + $m + "`r`n") }
 function Check([bool]$ok, [string]$name, [string]$detail) { if (-not $ok) { $script:Failures++ }; Log ($(if ($ok) { 'PASS ' } else { 'FAIL ' }) + $name + ' :: ' + $detail) }
 function Shot([string]$name) {
+    $script:CurrentStep = "screenshot $name"
     $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $b = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height; $g = [Drawing.Graphics]::FromImage($b)
     $g.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $b.Size); $b.Save((Join-Path $OutDir ('shot-' + $name + '.png')), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()
@@ -175,6 +176,7 @@ $script:Cleanup = $null
 $script:App = $null
 $script:RegistryBefore = $null
 function Start-RooIndustriesApp {
+    $script:CurrentStep = "app launch"
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
@@ -183,6 +185,7 @@ function Start-RooIndustriesApp {
     WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here')) } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
+    $script:CurrentStep = "app shutdown"
     try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
 }
 function Select-ComboItem([string]$id, [string]$like) {

@@ -39,6 +39,7 @@ $script:App = $null; $script:Win = $null
 function Log([string]$m) { $line = (Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff') + 'Z ' + $m; [IO.File]::AppendAllText($script:LogPath, $line + "`r`n") }
 function Wake { [LoadTimesU32]::mouse_event(1, 3, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 200; [LoadTimesU32]::mouse_event(1, -3, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 500 }
 function Shot([string]$name) {
+    $script:CurrentStep = "screenshot $name"
     $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $b = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height; $g = [Drawing.Graphics]::FromImage($b)
     $g.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $b.Size); $b.Save((Join-Path $OutDir ('shot-' + $name + '.png')), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()
@@ -52,7 +53,7 @@ function HasText([string]$pattern) { [bool](@(Texts) -match $pattern) }
 function Enabled($id) { $e = ById $id; $e -and $e.Current.IsEnabled -and -not $e.Current.IsOffscreen }
 function Activate($e, [string]$page) {
     $script:CurrentStep = "activate $page"
-    Invoke-Element $e -Page $page
+    Invoke-Element $e -Page $page -SelectFirst
 }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
     $script:CurrentStep = $what
@@ -74,15 +75,18 @@ function Stop-App {
     try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if (-not $script:App -or $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null; $script:Win = $null } }
     Start-Sleep -Milliseconds 800
 }
-function Start-App {
+function Start-App([string]$runName) {
+    $script:CurrentStep = "$runName previous app shutdown"
     Stop-App
+    $script:CurrentStep = "$runName launch"
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
-    $script:Win = WaitFor { Find-MainWindow $script:App.Id } 120 'main window'
+    $script:Win = WaitFor { Find-MainWindow $script:App.Id } 120 "$runName main window"
     $window = $sw.ElapsedMilliseconds
     $h = [IntPtr]::new($script:Win.Current.NativeWindowHandle); [LoadTimesU32]::ShowWindow($h, 9) | Out-Null
     [LoadTimesU32]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1600, 1000, 0x0040) | Out-Null; [LoadTimesU32]::SetForegroundWindow($h) | Out-Null
+    $script:CurrentStep = "$runName Home measurement"
     return @{ Stopwatch = $sw; WindowMs = $window }
 }
 function Measure-Until([Diagnostics.Stopwatch]$sw, [scriptblock]$usable, [scriptblock]$complete, [double]$timeout, [int]$poll = 60, [scriptblock]$state = $null) {
@@ -197,8 +201,7 @@ try {
     Start-Sleep 3
     Wake
     for ($run = 1; $run -le $ColdRuns; $run++) {
-        $script:CurrentStep = "cold run $run launch"
-        $s = Start-App
+        $s = Start-App "cold$run"
 
         $r = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
         Add-Row "cold$run" 'Start: window' 'cold' $s.WindowMs $s.WindowMs
@@ -218,7 +221,7 @@ try {
     }
     if ($MemoryPasses -gt 0) {
         if ($GcDump -and -not $env:DOTNET_ROOT) { $env:DOTNET_ROOT = Join-Path $env:USERPROFILE '.dotnet' }
-        $s = Start-App
+        $s = Start-App "memory"
         $null = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
         Start-Sleep 8
         for ($pass = 1; $pass -le $MemoryPasses; $pass++) {
@@ -227,6 +230,7 @@ try {
                 catch { Log ("ERROR step=memory pass $pass $($page.Name) :: " + ($_ | Out-String)) }
             }
             Start-Sleep 8
+            $script:CurrentStep = "memory readings after $script:CurrentStep"
             $p = Get-Process -Id $script:App.Id; $p.Refresh(); Add-Memory 'memory' "after pass $pass" $p
             if ($GcDump) {
                 $dump = Join-Path $OutDir ("pass$pass.gcdump")
@@ -239,13 +243,13 @@ try {
                 Remove-Item $dump -ErrorAction SilentlyContinue
             }
         }
+        $script:CurrentStep = "app shutdown after $script:CurrentStep"
         Stop-App
         $Tours = 0; $ColdRuns = 0; $ColdTweaksRuns = 0
     }
     $tweaks = $Pages | Where-Object { $_.Name -eq 'Windows tweaks' }
     for ($run = 1; $run -le $ColdTweaksRuns; $run++) {
-        $script:CurrentStep = "cold Windows tweaks run $run launch"
-        $s = Start-App
+        $s = Start-App "coldtweaks$run"
         $null = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasName 'Start here' } 90
         $sw = Nav 'Windows tweaks'
         $r = Measure-Until $sw $tweaks.Usable $tweaks.Complete $tweaks.Timeout 60 $tweaks.State
@@ -254,8 +258,7 @@ try {
         Start-Sleep 2
     }
     for ($tour = 1; $tour -le $Tours; $tour++) {
-        $script:CurrentStep = "tour$tour Home launch"
-        $s = Start-App
+        $s = Start-App "tour$tour"
         $r = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
         Add-Row "tour$tour" 'Start: Home' 'cold' $r[0] $r[1]
         Start-Sleep 8
@@ -270,6 +273,7 @@ try {
                 }
             }
             Start-Sleep 8
+            $script:CurrentStep = "memory readings after $script:CurrentStep"
             $p = Get-Process -Id $script:App.Id; $p.Refresh()
             Add-Memory "tour$tour" "after $visit pass" $p
         }
@@ -291,7 +295,9 @@ try {
                 catch { Log ('ERROR step=tour' + $tour + ' restore simple mode :: ' + ($_ | Out-String)) }
             }
         }
+        $script:CurrentStep = "tour$tour final process readings"
         $p = Get-Process -Id $script:App.Id; Log ("tour$tour cpu ms=" + [int]$p.TotalProcessorTime.TotalMilliseconds + " ws MB=" + [int]($p.WorkingSet64 / 1MB))
+        $script:CurrentStep = "app shutdown after $script:CurrentStep"
         Stop-App
     }
 } catch { Log ("FATAL step=$script:CurrentStep :: " + ($_ | Out-String)) }
