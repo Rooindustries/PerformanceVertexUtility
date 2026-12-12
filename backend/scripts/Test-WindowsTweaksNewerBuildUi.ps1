@@ -5,6 +5,7 @@ Assert-RooIndustriesDisposableMachine
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+. (Join-Path $root 'tools\validation\WindowsTweaksUi\SectionLayout.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -50,12 +51,17 @@ function Check([bool]$Condition,[string]$Name){
 }
 function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120){
     $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
+    $detail=''
     while([DateTime]::UtcNow -lt $deadline){
-        try{$value=& $Probe}catch{$value=$null}
+        try{$value=& $Probe;$detail=''}catch{$value=$null;$detail=': '+(Format-Failure $_)}
         if($value){return $value}
         Start-Sleep -Milliseconds 250
     }
-    throw ('Timed out waiting for '+$What)
+    throw ('Timed out waiting for '+$What+$detail)
+}
+function Format-Failure($Failure){
+    $location=$Failure.InvocationInfo
+    'line '+$location.ScriptLineNumber+' ('+$location.Line.Trim()+'): '+$Failure.Exception.Message
 }
 function Has($Property,$Value){[Windows.Automation.PropertyCondition]::new($Property,$Value)}
 function Get-AppWindows{@($A::RootElement.FindAll($TS::Children,(Has $A::ProcessIdProperty $app.Id)))}
@@ -65,7 +71,7 @@ function Find-Named([string]$Name){(Get-Window).FindFirst($TS::Descendants,(Has 
 function Get-Status{(Find-Id 'WindowsTweaksStatus').Current.Name}
 function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Wait-Enabled([string]$Id,[string]$What,[int]$Seconds=120){
-    Wait-Until {$found=Find-Id $Id;if($found -and $found.Current.IsEnabled){$found}} $What $Seconds
+    Wait-Until {$found=Find-Id $Id;if($found -and $found.Current.IsEnabled){$found}} "$What ($Id)" $Seconds
 }
 function Wait-Ready{Wait-Enabled 'WindowsTweaksRefresh' 'the page to finish loading' 300|Out-Null}
 function Send-Literal([string]$Text){[Windows.Forms.SendKeys]::SendWait(($Text -replace '[+^%~(){}\[\]]','{$0}'))}
@@ -106,8 +112,10 @@ function Find-InApp([string]$Name){
     $null
 }
 function Choose-Preset([string]$Search,[string]$Name){
-    $box=Wait-Until {Find-Id 'WindowsTweaksPreset'} 'the preset box'
-    $edit=$box.FindFirst($TS::Descendants,(Has $A::ControlTypeProperty $CT::Edit))
+    $edit=Wait-Until {
+        $box=Find-Id 'WindowsTweaksPreset'
+        if($box){$box.FindFirst($TS::Descendants,(Has $A::ControlTypeProperty $CT::Edit))}
+    } 'the WindowsTweaksPreset text box'
     Focus-Window ([IntPtr]::new([long](Get-Window).Current.NativeWindowHandle))
     $edit.SetFocus()
     $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
@@ -115,11 +123,15 @@ function Choose-Preset([string]$Search,[string]$Name){
     $item=Wait-Until {Find-InApp $Name} ('the '+$Name+' suggestion')
     $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
     while($item -and $item.Current.ControlType -ne $CT::ListItem){$item=$walker.GetParent($item)}
+    if(-not $item){throw "No list item for the $Name suggestion"}
     $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Wait-Until {$text=Get-Status;if($text -like '*preset choice*added'){$text}} ('the '+$Name+' preset to queue')
 }
 function Get-Sections{
-    @((Find-Id 'WindowsTweakSections').FindAll($TS::Children,(Has $A::ControlTypeProperty $CT::ListItem)))
+    Wait-Until {
+        $list=Find-Id 'WindowsTweakSections'
+        if($list){$list.FindAll($TS::Children,(Has $A::ControlTypeProperty $CT::ListItem))}
+    } 'WindowsTweakSections list items' 20
 }
 function Get-SectionRows{
     $counts=[ordered]@{}
@@ -142,6 +154,7 @@ function Start-App([int]$AppBuild){
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
     Wait-Until {Find-Id 'WindowsTweaksList'} 'the Windows tweaks page' 240|Out-Null
     Wait-Ready
+    Set-TweakSectionLayout (Get-Window)
 }
 function Stop-App{
     if(-not $script:app -or $script:app.HasExited){return}
@@ -192,12 +205,13 @@ function Get-Win11ExcludedNames{
 }
 function Undo-All([string]$What){Submit-Review 'WindowsTweaksRestore' ('undo of '+$What)}
 function Invoke-Step([string]$Name,[scriptblock]$Body){
-    try{& $Body}catch{Check $false ($Name+': '+$_.Exception.Message)}
+    try{& $Body}catch{Check $false ($Name+': '+(Format-Failure $_))}
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
 $setNames+=@('ROO_INDUSTRIES_TEST_RESTORE_POINTS','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
+$step='Prepare the newer build fixture'
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
     New-RooIndustriesFixtureFolder $work
@@ -231,9 +245,11 @@ try {
     $env:ROO_INDUSTRIES_TEST_RESTORE_POINTS=$points
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $step="Read groups on Windows build $checked"
     Start-App $checked
     $expected=Get-SectionRows
     Stop-App
+    $step="Read groups on Windows build $Build"
     Start-App $Build
     $seen=Get-SectionRows
     $on=' on Windows build '+$Build
@@ -243,8 +259,9 @@ try {
         $same=$name+' lists the same '+$expected[$name]+' settings on build '+$Build+' as on build '+$checked
         Check ($seen[$name] -eq $expected[$name]) ($same+': '+$seen[$name])
     }
+    $step='Open advanced options and profile tools'
     (Get-Sections)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    $advanced=Find-Named 'Show advanced options'
+    $advanced=Wait-Until {Find-Named 'Show advanced options'} 'Show advanced options'
     $advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     $tools=Wait-Until {Find-Id 'WindowsTweaksProfileTools'} 'the profiles and tools panel'
     $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
@@ -261,8 +278,9 @@ try {
             while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=$walker.GetParent($row)}
             $state=$name+': current value Not available here'
             $stateShown={$row.FindFirst($TS::Descendants,(Has $A::NameProperty $state))}
-            $blocked=try{Wait-Until $stateShown $state 20}catch{$null}
-            Check ($null -ne $blocked) ($name+', which its source leaves out on Windows 11, is not offered'+$on)
+            $what=$name+', which its source leaves out on Windows 11, is not offered'+$on
+            try{Wait-Until $stateShown $state 20|Out-Null;Check $true $what}
+            catch{Check $false ($what+': '+(Format-Failure $_))}
         }
         $search.SetValue('')
     }
@@ -279,12 +297,12 @@ try {
         Check ($null -eq $mode) 'Undo removes the preset values'
     }
     Invoke-Step 'The fresh restore point' {
-        Invoke-Element (Find-Id 'WindowsRestorePoints')
+        Invoke-Element (Wait-Enabled 'WindowsRestorePoints' 'restore points')
         Invoke-Element (Wait-Until {Find-Named ('Create restore point'+[char]0x2026)} 'the restore point menu')
         $freshName='Allow a new point even if Windows created one recently'
         $fresh=Wait-Until {Find-Named $freshName} 'the restore point dialog'
         $fresh.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-        Invoke-Element (Find-Id 'PrimaryButton')
+        Invoke-Element (Wait-Enabled 'PrimaryButton' 'restore point confirmation')
         $status=Wait-Until {$text=Get-Status;if($text -notlike 'Creating*'){$text}} 'the restore point' 120
         Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created'+$on+': '+$status)
         $frequency=Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency'
@@ -292,7 +310,7 @@ try {
     }
     Invoke-Step 'The imported switch round trip' {
         Wait-Ready
-        Invoke-Element (Find-Id 'WindowsImportChoices')
+        Invoke-Element (Wait-Enabled 'WindowsImportChoices' 'import')
         $dialog=Wait-Until {
             foreach($window in Get-AppWindows){
                 if($window.Current.ClassName -eq '#32770'){return $window}
@@ -318,9 +336,9 @@ try {
         Check ($null -eq $newer) 'Undo removes the imported value'
     }
 } catch {
-    $failures.Add($_.Exception.Message)
-    Write-Output ('FAIL '+$_.Exception.Message)
+    Check $false ($step+': '+(Format-Failure $_))
     if($app -and -not $app.HasExited -and (Get-Window)){
+        Write-Output ('Window bounds: '+(Get-Window).Current.BoundingRectangle)
         $everything=(Get-Window).FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)
         $everything|Select-Object -First 200|ForEach-Object {
             $current=$_.Current

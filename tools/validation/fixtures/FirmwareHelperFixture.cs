@@ -18,7 +18,16 @@ class FirmwareHelperFixture
         var report = new List<string> { "#IMAGE=" + Process.GetCurrentProcess().MainModule.FileName, "#PID=" + Process.GetCurrentProcess().Id, "#ARGS=" + string.Join("|", args) };
         foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables()) report.Add((string)entry.Key + "=" + (string)entry.Value);
         File.WriteAllLines(Path.Combine(root, "env-report.txt"), report.ToArray(), new UTF8Encoding(false));
-        File.AppendAllText(Path.Combine(root, "calls.log"), string.Join("|", args) + "\n");
+        using (var calls = new StreamWriter(Path.Combine(root, "calls.log"), true))
+        {
+            calls.Write(string.Join("|", args) + "\n");
+            calls.Flush();
+            if (args.Length == 4 && args[0] == "/i")
+            {
+                var hold = Path.Combine(root, "fixture-import-hold.txt");
+                for (var waited = 0; File.Exists(hold) && waited < 60000; waited += 50) System.Threading.Thread.Sleep(50);
+            }
+        }
         if (args.Length != 4 || args[1] != "/s" || (args[0] == "/o" ? args[3] != "/v" : args[0] != "/i" || args[3] != "/r")) return 201;
         Console.Error.WriteLine("AMISCE file fixture status: reading or updating a disposable file.");
         var state = Path.Combine(root, "fixture-state.txt");
@@ -30,8 +39,6 @@ class FirmwareHelperFixture
             File.WriteAllText(args[2], "HIICrc32 = A1B2C3D4\r\r\n\r\nSetup Question = Fixture option\r\nHelp String = File fixture only\r\nToken =10\r\nOffset =20\r\nWidth =01\r\nOptions =" + (value == "00" ? "*" : "") + "[00]Off\r\n         " + (value == "01" ? "*" : "") + "[01]On\r\n\r\nSetup Question = Fixture delay\r\nHelp String = File-only numeric setting\r\nToken =11\r\nOffset =21\r\nWidth =01\r\nValue =<" + delay + ">\r\n", Encoding.ASCII);
             return 0;
         }
-        var hold = Path.Combine(root, "fixture-import-hold.txt");
-        for (var waited = 0; File.Exists(hold) && waited < 60000; waited += 50) System.Threading.Thread.Sleep(50);
         var refusal = Path.Combine(root, "fixture-import-exit.txt");
         if (File.Exists(refusal)) return int.Parse(File.ReadAllText(refusal).Trim());
         var script = File.ReadAllText(args[2]);
