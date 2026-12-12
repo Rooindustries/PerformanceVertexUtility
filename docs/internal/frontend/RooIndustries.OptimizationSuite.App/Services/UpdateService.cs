@@ -216,7 +216,7 @@ public sealed class UpdateService
                 var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish. Setup log: " + pending.LogPath;
                 Set(State with { Status = message, Banner = message, BannerKind = success ? "updated" : "failed" });
                 AppLog.Write("update", message);
-                File.Delete(pendingPath);
+                OperationFiles.Retire(pendingPath);
                 if (success)
                 {
                     try
@@ -461,7 +461,7 @@ public sealed class UpdateService
             Refuse("Couldn't install the update. " + error.Message);
             if (!_handoff && _root is not null)
             {
-                try { File.Delete(Path.Combine(_root, "pending-install.json")); }
+                try { OperationFiles.Retire(Path.Combine(_root, "pending-install.json")); }
                 catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { AppLog.Write("update", "The pending update record could not be removed: " + cleanup.Message); }
             }
         }

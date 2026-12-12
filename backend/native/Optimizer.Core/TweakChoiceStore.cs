@@ -47,7 +47,7 @@ public sealed class TweakChoiceStore(string path)
         using (OperationFiles.Lock(path))
         {
             if (Read().Revision != kept.Revision) return false;
-            if (kept.Bytes is null) File.Delete(path);
+            if (kept.Bytes is null) OperationFiles.Retire(path);
             else OperationFiles.WriteBytes(path, kept.Bytes);
         }
         if (!kept.Folder)
@@ -60,7 +60,7 @@ public sealed class TweakChoiceStore(string path)
         var sorted = profiles.OrderBy(profile => profile.Id, StringComparer.Ordinal).ToArray();
         if (sorted.Length == 0)
         {
-            File.Delete(path);
+            OperationFiles.Retire(path);
             return new(1, file.Owner, null, []);
         }
         if (sorted.Length > 100) throw new InvalidDataException("At most 100 Windows choice profiles can be saved.");

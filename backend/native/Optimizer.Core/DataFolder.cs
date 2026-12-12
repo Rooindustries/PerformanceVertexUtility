@@ -47,7 +47,7 @@ public static class DataFolder
         using var lease = PolicyRootLease.Acquire(root, Kind, deep: false);
         var bytes = NativeFiles.ReadBounded(root, "data-root-recovery.json", 1 << 16, out _);
         if (bytes is not null && JsonSerializer.Deserialize<Recovery>(bytes, Json)?.Message == message)
-            File.Delete(Path.Combine(root, "data-root-recovery.json"));
+            OperationFiles.Retire(Path.Combine(root, "data-root-recovery.json"));
     }
 
     public static string Root => PolicyRootSecurity.Normalize(BrandCompatibility.LocalDataRoot);

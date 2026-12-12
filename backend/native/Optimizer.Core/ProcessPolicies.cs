@@ -345,7 +345,7 @@ public sealed class ProcessPolicyStore
         using var lease = LockRules();
         if (!IsRuleId(ruleId)) throw new InvalidDataException("Invalid process rule ID.");
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
-        File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
+        OperationFiles.Retire(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
     public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<(string Rule, GovernorFailure Failure)>? failures = null)
@@ -675,7 +675,7 @@ public sealed partial class ProcessPolicyHost
         if (duration is not null && int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_RUN_DELAY_MS"), out var delay) && delay > 0) Thread.Sleep(Math.Min(delay, 10000));
 #endif
         using var lease = OperationFiles.Lock(Path.Combine(_store.Root, "worker"));
-        if (duration is null) SweepHeartbeatTemporaries();
+        if (duration is null) OperationFiles.RetireTemporaries(_store.HeartbeatPath, TimeSpan.FromMinutes(1));
 #if GOVERNOR_TEST_HOOKS
         var reloadPause = Path.Combine(_store.Root, "state-reload-pause.request");
         if (File.Exists(reloadPause) && int.TryParse(File.ReadAllText(reloadPause), out var reloadHeld) && reloadHeld > 0)
@@ -732,7 +732,7 @@ public sealed partial class ProcessPolicyHost
             if (!moved && !rootLease.Moved)
             {
                 Stop();
-                File.Delete(_store.StopPath);
+                OperationFiles.Retire(_store.StopPath);
             }
         }
         return _state;
@@ -753,28 +753,6 @@ public sealed partial class ProcessPolicyHost
         json.CopyTo(bytes, 0);
         file.Write(bytes);
         if (file.Length > length) file.SetLength(length);
-    }
-
-    private void SweepHeartbeatTemporaries()
-    {
-        const string prefix = "heartbeat.json.", suffix = ".tmp";
-        try
-        {
-            foreach (var path in Directory.EnumerateFiles(_store.Root, prefix + "*" + suffix).ToArray())
-            {
-                var name = Path.GetFileName(path);
-                if (name.Length <= prefix.Length + suffix.Length || !Guid.TryParseExact(name[prefix.Length..^suffix.Length], "N", out _)) continue;
-                try
-                {
-                    var file = new FileInfo(path);
-                    if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromMinutes(1)) file.Delete();
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
     }
 
     private bool PausedOrUnreadable()

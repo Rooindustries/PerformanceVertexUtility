@@ -28,7 +28,7 @@ public static class ProcessPolicyAdoption
         var discarded = false;
         if (ReadState(store) is { } state && FromOtherName(state.Owner, current) && (state.Host is null || ProcessPolicyStore.Exited(state.Host)))
         {
-            foreach (var file in new[] { store.StatePath, store.HeartbeatPath, store.StopPath }) File.Delete(file);
+            foreach (var file in new[] { store.HeartbeatPath, store.StopPath, store.StatePath }) OperationFiles.Retire(file);
             discarded = true;
         }
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");

@@ -201,7 +201,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         if (acknowledgedId is null) return;
         using var lease = OperationFiles.Lock(path + ".cancel");
         var current = Cancellation(path, batchId);
-        if (current?.CancellationId == acknowledgedId) File.Delete(path + ".cancel");
+        if (current?.CancellationId == acknowledgedId) OperationFiles.Retire(path + ".cancel");
     }
 
     private static void Validate(CleanupBatchPreview preview)

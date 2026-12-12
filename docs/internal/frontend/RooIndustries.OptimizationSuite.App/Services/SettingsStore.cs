@@ -69,7 +69,7 @@ public sealed class SettingsStore
             try
             {
                 var archive = _filePath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
-                File.Move(_filePath, archive);
+                RooIndustries.Optimizer.OperationFiles.Retire(_filePath, archive);
                 AppLog.Write("settings", "The settings file contained invalid JSON. Kept it at " + archive + ": " + failure.Message);
                 return (null, null);
             }

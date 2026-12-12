@@ -84,7 +84,7 @@ public sealed partial class LiveDataService
             if (invalid is not null)
             {
                 var archive = ProcessRecoveryPath + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
-                File.Move(ProcessRecoveryPath, archive);
+                RooIndustries.Optimizer.OperationFiles.Retire(ProcessRecoveryPath, archive);
                 if (!validCurrent) Interlocked.Exchange(ref _processRecoverySetAside, 1);
                 AppLog.Write("backend", invalid + " Kept the old reference at " + archive);
             }
@@ -940,7 +940,7 @@ public sealed partial class LiveDataService
     {
         if (generation is null)
         {
-            if (File.Exists(path)) File.Delete(path);
+            RooIndustries.Optimizer.OperationFiles.Retire(path);
             return;
         }
         RooIndustries.Optimizer.OperationFiles.Write(path, new RecoveryOperationGeneration(generation));
@@ -1000,13 +1000,13 @@ public sealed partial class LiveDataService
 
     private void ClearProcessRecovery(ProcessProfileRecovery recovery)
     {
-        if (ReadProcessRecovery(discardInvalid: false) == recovery && File.Exists(ProcessRecoveryPath)) File.Delete(ProcessRecoveryPath);
+        if (ReadProcessRecovery(discardInvalid: false) == recovery) RooIndustries.Optimizer.OperationFiles.Retire(ProcessRecoveryPath);
         if (ProcessProfileApplyJournal.Saved(ProcessApplyPath))
         {
-            try { if (PathsEqual(RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileApplyJournal>(ProcessApplyPath).Path, recovery.Path)) File.Delete(ProcessApplyPath); }
+            try { if (PathsEqual(RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileApplyJournal>(ProcessApplyPath).Path, recovery.Path)) RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath); }
             catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
         }
-        if (File.Exists(ProcessGenerationPath)) File.Delete(ProcessGenerationPath);
+        RooIndustries.Optimizer.OperationFiles.Retire(ProcessGenerationPath);
         if (VolatileProcessRecovery.TryGetValue(_recoveryKey, out var current) && current == recovery)
             VolatileProcessRecovery.TryRemove(_recoveryKey, out _);
     }
@@ -1031,7 +1031,7 @@ public sealed partial class LiveDataService
             if (!RooIndustries.Optimizer.OperationFiles.HasInput(journal.Path))
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder);
-                File.Delete(ProcessApplyPath);
+                RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath);
                 return (null, null);
             }
             if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes)))
@@ -1052,21 +1052,21 @@ public sealed partial class LiveDataService
             try { saved = RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileRecovery>(ProcessRecoveryPath); }
             catch (RooIndustries.Optimizer.OperationStillFinishingException error) when (SameGeneration(applyingGeneration, journal.Generation)) { return Unsaved(error); }
             catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
-            if (PathsEqual(saved?.Path, journal.Path)) File.Delete(ProcessApplyPath);
+            if (PathsEqual(saved?.Path, journal.Path)) RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath);
             return (null, null);
         }
         if (!TryWriteGeneration(ProcessGenerationPath, journal.Generation, "process profile", out var generationError)) return (null, generationError);
         try { RooIndustries.Optimizer.OperationFiles.Write(ProcessRecoveryPath, recovery); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Unsaved(error); }
         VolatileProcessRecovery[_recoveryKey] = recovery;
-        File.Delete(ProcessApplyPath);
+        RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath);
         return (recovery, null);
     }
 
     private (ProcessProfileRecovery? Recovery, string? Error) SetProcessApplyAside(string reason)
     {
         var archive = ProcessApplyPath + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
-        File.Move(ProcessApplyPath, archive);
+        RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath, archive);
         Interlocked.Exchange(ref _processRecoverySetAside, 1);
         AppLog.Write("backend", reason + " Kept the old journal at " + archive);
         return (null, null);
@@ -1154,8 +1154,8 @@ public sealed partial class LiveDataService
     private void ClearNvidiaRecovery(NvidiaProfileRecovery recovery)
     {
         var path = NvidiaRecoveryIndexPath;
-        if (File.Exists(path)) File.Delete(path);
-        if (File.Exists(NvidiaGenerationPath)) File.Delete(NvidiaGenerationPath);
+        RooIndustries.Optimizer.OperationFiles.Retire(path);
+        RooIndustries.Optimizer.OperationFiles.Retire(NvidiaGenerationPath);
         if (VolatileNvidiaRecovery.TryGetValue(_recoveryKey, out var current) && current == recovery)
             VolatileNvidiaRecovery.TryRemove(_recoveryKey, out _);
     }
