@@ -69,7 +69,7 @@ public sealed partial class OptimizerService
         var orphan = OperationFiles.TemporaryPath(settings);
         Task<PolicySummary> Query() => RunCoreAsync<PolicySummary>("policy-summary", new() { ["policyRoot"] = policy });
         async Task<bool> NamedFailure() => (await Query()).RulesError is { } error &&
-            error.Contains("incomplete or unreadable") && error.Contains(Path.GetFileName(settings));
+            error.Contains(OperationFiles.Finishing) && error.Contains(Path.GetFileName(settings));
         File.WriteAllText(orphan, """{"schemaVersion":1,"paused":true}""");
         File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-1));
         if (await Query() is not { Paused: true, RulesError: null } || File.Exists(settings)) return false;

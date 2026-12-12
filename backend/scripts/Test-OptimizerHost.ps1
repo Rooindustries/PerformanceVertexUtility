@@ -476,12 +476,15 @@ public class RooIndustriesHostRemover {
         [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
         $batchHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash
         $batchApply=@{previewPath=$batchPath;reviewHash=$batchHash;journalPath=$batchJournal;confirm=$true}
+        $statusBody=@{schemaVersion=1;repoRoot=$repoRoot;ownedRead=$true}|ConvertTo-Json -Compress
+        $reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"
+        $shown=($reply|ConvertFrom-Json).data
+        Assert ($shown.revision -eq $savedExclusions.revision -and $shown.exclusions.paths -contains $protectedFile) 'Status reads the interrupted exclusion before another reader takes the file'
         $reader=[IO.File]::OpenRead($temporary)
         try {
-            $statusBody=@{schemaVersion=1;repoRoot=$repoRoot;ownedRead=$true}|ConvertTo-Json -Compress
             $reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"
-            $shown=($reply|ConvertFrom-Json).data
-            Assert ($shown.revision -eq $savedExclusions.revision -and $shown.exclusions.paths -contains $protectedFile) 'Status reads the exclusion while another reader holds its temporary copy'
+            $busy=$reply|ConvertFrom-Json
+            Assert ($busy.status -eq 'failed' -and $busy.error.type -eq 'OperationStillFinishingException') 'Status asks for a retry while another reader holds the exclusion list'
             $held=Core 'cleanup-batch-apply' $batchApply
             $blocked=$held.status -eq 'needsReconciliation' -and $held.entries[0].error -like '*still finishing*'
             Assert ($blocked -and (Test-Path -LiteralPath $protectedFile)) 'A busy exclusion list stops cleanup before it deletes the protected file'

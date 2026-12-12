@@ -90,6 +90,19 @@ try {
     $expectedCatalog=Get-Content -LiteralPath (Join-Path $root 'backend/catalogs/windows-tweaks.json') -Raw|ConvertFrom-Json
     Assert ($initial.status -eq 'completed' -and $initial.data.catalog.settings.Count -eq $expectedCatalog.settings.Count -and
         -not(Test-Path -LiteralPath $imported) -and [IO.File]::ReadAllText($torn) -eq '{') 'The owned catalog shows the built-in settings after a torn first save without publishing it'
+    function Assert-PendingCatalog {
+        foreach($owned in $true,$false){
+            $request=@{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;ownedRead=$owned}|ConvertTo-Json -Compress
+            $pending=Read-Json ($request|& $DotNetPath $hostDll 'tweak-catalog' '-')
+            Assert ($pending.status -eq 'failed' -and $pending.error.type -eq 'OperationStillFinishingException' -and
+                -not(Test-Path -LiteralPath $imported)) "A pending first save blocks the catalog (owned read: $owned)"
+        }
+    }
+    $reader=[IO.File]::OpenRead($torn)
+    try {Assert-PendingCatalog} finally {$reader.Dispose()}
+    [IO.File]::SetLastWriteTimeUtc($torn,[DateTime]::UtcNow.AddMinutes(1))
+    Assert-PendingCatalog
+    [IO.File]::SetLastWriteTimeUtc($torn,[DateTime]::UtcNow.AddMinutes(-2))
     $null=($import|ConvertTo-Json)|& $DotNetPath $hostDll 'tweak-custom-import' '-'
     Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $imported)) 'Custom settings import into the fixture folder after a torn first save'
     $catalog=Read-Json (& $router -CapabilityId $capability -Action preview -FixtureRoot $fixture)
@@ -106,6 +119,8 @@ try {
     Assert ($exposed -and $edgeGrew -and $customPresets -eq 4) 'Capability preview merges the fixture custom settings into the catalog'
     $temporary=New-RooIndustriesTemporaryPath $imported
     [IO.File]::Move($imported,$temporary)
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(1))
+    Assert-PendingCatalog
     [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
     $shown=Read-Json ($query|& $DotNetPath $hostDll 'tweak-catalog' '-')
     Assert ($shown.data.catalog.settings.name -contains 'Own' -and -not(Test-Path -LiteralPath $imported)) 'The catalog shows the interrupted import without publishing it'
