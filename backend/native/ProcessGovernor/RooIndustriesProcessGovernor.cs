@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
+using RooIndustries.Storage;
 
 public sealed class RooIndustriesProcessGovernor
 {
@@ -2077,10 +2078,12 @@ public sealed class RooIndustriesProcessGovernor
         Directory.CreateDirectory(directory);
         byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(NewSerializer().Serialize(value));
         FileStream stream = null;
+        bool link = Publication.SupportsLinks(path);
         for (int attempt = 0; stream == null; attempt++)
         {
             temporary = Path.Combine(directory, TemporaryName(path));
-            var file = CreateFile(temporary, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
+            var file = CreateFile(temporary, WriteAndDelete, FileShare.Read, IntPtr.Zero,
+                FileMode.CreateNew, link ? Publication.DeleteOnClose : 0, IntPtr.Zero);
             if (!file.IsInvalid) stream = new FileStream(file, FileAccess.Write, 1);
             else if (Marshal.GetLastWin32Error() != 80 || attempt == 15) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         }
@@ -2092,24 +2095,28 @@ public sealed class RooIndustriesProcessGovernor
             FileInfo current = new FileInfo(path);
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
-            SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
+            if (!SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length) && link)
+                Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+            if (link)
+            {
+                Publication.Link(stream, path);
+                published = true;
+                return;
+            }
             published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
             stream.Dispose();
-            WhileDenied(path, delegate
-            {
-                if (FileIdentity(temporary) != identity)
-                    throw new IOException("Another program replaced " + temporary + ".");
-                if (!MoveFileEx(temporary, path, ReplaceExisting))
-                    Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
-            });
+            if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
             published = true;
         }
         finally
         {
-            if (!published && identity == null) SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1);
-            else if (!published && FileIdentity(temporary) == identity) File.Delete(temporary);
+            if (!link && !published && identity == null)
+                SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1);
+            else if (!link && !published && FileIdentity(temporary) == identity) File.Delete(temporary);
             stream.Dispose();
         }
     }
@@ -2124,9 +2131,6 @@ public sealed class RooIndustriesProcessGovernor
         }
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool MoveFileEx(string from, string to, uint flags);
-
     private static bool Renamed(Microsoft.Win32.SafeHandles.SafeFileHandle file, string path)
     {
         byte[] name = System.Text.Encoding.Unicode.GetBytes(path);
@@ -2134,41 +2138,10 @@ public sealed class RooIndustriesProcessGovernor
         rename[0] = ReplacePosix;
         BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
         name.CopyTo(rename, 20);
-        bool renamed = false;
-        WhileDenied(path, delegate
-        {
-            renamed = SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length);
-            if (!renamed && Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0)
-                Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
-        });
-        if (renamed) return true;
+        if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
+        if (Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         rename[0] = ReplaceExisting;
-        WhileDenied(path, delegate
-        {
-            renamed = SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
-            if (!renamed && Marshal.GetLastWin32Error() == 5)
-                Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
-        });
-        return renamed;
-    }
-
-    private static void WhileDenied(string path, Action move)
-    {
-        Stopwatch timer = Stopwatch.StartNew();
-        for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
-        {
-            try
-            {
-                move();
-                return;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                FileInfo target = new FileInfo(path);
-                if (timer.ElapsedMilliseconds >= 5000 || target.Exists && target.IsReadOnly) throw;
-            }
-            Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
-        }
+        return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
     }
 
     private static string FileIdentity(string path)

@@ -17,6 +17,11 @@ void Check(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
     Console.WriteLine("PASS " + message);
 }
+if (args is ["--publication-access", var location, var worker])
+{
+    PublicationAccessChecks.Run(Check, location, worker);
+    return;
+}
 if (args is ["--state-volume", var volumeDirectory, var volumeLabel, var volumePermissions]) { VolumeWriteChecks.Run(Check, volumeDirectory, volumeLabel, volumePermissions == "keeps-permissions"); return; }
 if (args is ["--firmware-provider", var firmwareFixture]) { FirmwareProviderChecks.Run(Check, firmwareFixture); return; }
 if (args is ["--firmware-setup", var setupFixture]) { await ScewinSetupChecks.Run(Check, setupFixture); return; }
@@ -43,6 +48,13 @@ if (args is ["--image-holder", var imagePath, var imageMilliseconds])
 }
 if (args is ["--killed-writer-child", var killedPath]) { KilledWriterChecks.Child(killedPath); return; }
 #if GOVERNOR_TEST_HOOKS
+if (args is ["--publication-child", var folder, var role]) { PublicationChecks.Child(folder, role); return; }
+if (args is ["--publication", var volume, var publicationLabel])
+{
+    PublicationChecks.Run(Check, volume, publicationLabel);
+    KilledWriterChecks.Run(Check, volume);
+    return;
+}
 if (args is [var storageMode, var storagePath] && TestStorageExitChecks.Modes.Contains(storageMode)) { TestStorageExitChecks.Child(storageMode, storagePath); return; }
 #endif
 if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChecks.Child(cutPath, cutMode is ["bytes"]); return; }

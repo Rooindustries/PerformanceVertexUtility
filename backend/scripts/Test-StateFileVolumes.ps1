@@ -12,7 +12,7 @@ $share = $null
 function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { Write-Output "PASS $Message" } else { $script:failures++; Write-Output "FAIL $Message" }
 }
-function Security([string]$Path) { (Get-Acl -LiteralPath $Path).GetSecurityDescriptorSddlForm('Owner,Access') }
+function Security([string]$Path) { [IO.File]::GetAccessControl($Path).GetSecurityDescriptorSddlForm('Owner,Access') }
 function Invoke-DiskPart([string[]]$Lines) {
     $script = Join-Path $root ('diskpart-' + [Guid]::NewGuid().ToString('N') + '.txt')
     [IO.File]::WriteAllLines($script, $Lines)
@@ -23,7 +23,8 @@ function Mount-Volume([string]$FileSystem) {
     $vhd = Join-Path $root ($FileSystem + '.vhdx')
     $letter = [char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1
     $disks.Add($vhd) | Out-Null
-    $create = 'create vdisk file="' + $vhd + '" maximum=256 type=expandable'
+    $size = if ($FileSystem -eq 'refs') { 16384 } else { 256 }
+    $create = 'create vdisk file="' + $vhd + '" maximum=' + $size + ' type=expandable'
     $format = 'format fs=' + $FileSystem + ' quick label=pvustate'
     $select = 'select vdisk file="' + $vhd + '"'
     Invoke-DiskPart @($create, $select, 'attach vdisk', 'create partition primary', $format, "assign letter=$letter")
@@ -39,13 +40,13 @@ function Test-FolderPermissions([string]$Parent) {
     $own.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', $inherit, 'None', 'Allow'))
     $readers = [Security.Principal.SecurityIdentifier]::new('S-1-5-11')
     $own.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($readers, 'ReadAndExecute', $inherit, 'None', 'Allow'))
-    Set-Acl -LiteralPath $folder -AclObject $own
+    [IO.Directory]::SetAccessControl($folder, $own)
     $path = Join-Path $folder 'ps-state.json'
     Write-RooIndustriesOperationJson @{ number = 1 } $path
-    $stale = Get-Acl -LiteralPath $path
+    $stale = [IO.File]::GetAccessControl($path)
     $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
     $stale.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'Read', 'Allow'))
-    Set-Acl -LiteralPath $path -AclObject $stale
+    [IO.File]::SetAccessControl($path, $stale)
     Write-RooIndustriesOperationJson @{ number = 2 } $path
     [IO.File]::WriteAllText((Join-Path $folder 'reference.json'), '{}')
     [IO.File]::WriteAllText((Join-Path $Parent 'reference.json'), '{}')
@@ -71,6 +72,11 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     $latest = (Read-RooIndustriesOperationJson $path).data.number -eq 3
     Check $latest "${Label}: a PowerShell rewrite succeeds while a reader holds the file"
     $permissions = if ($KeepsPermissions) { 'keeps-permissions' } else { 'any-permissions' }
+    if ($Label -in 'NTFS','ReFS') {
+        $arguments = @('-p:GovernorTestHooks=true', '--', '--publication', $Directory, $Label)
+        & $DotNetPath run --project $project --configuration Release @arguments
+        if ($LASTEXITCODE) { $script:failures++ }
+    }
     $arguments = @('--state-volume', (Join-Path $Directory 'cs'), $Label, $permissions)
     & $DotNetPath run --project $project --configuration Release -- @arguments
     if ($LASTEXITCODE) { $script:failures++ }
@@ -93,7 +99,10 @@ try {
         $tasks += @($listed | Where-Object { $_ -match 'OptimizationSuite\.ProcessRules\.' }).Count
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
+    & $DotNetPath run --project $project --configuration Release -- --publication-access $root $governor
+    if ($LASTEXITCODE) { $script:failures++ }
     Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
+    Test-Writers 'ReFS' (Mount-Volume 'refs') $true
     Test-Writers 'FAT32' (Mount-Volume 'fat32') $false
     Test-Writers 'exFAT' (Mount-Volume 'exfat') $false
     $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)

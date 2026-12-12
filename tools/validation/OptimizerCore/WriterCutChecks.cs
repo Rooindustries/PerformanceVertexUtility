@@ -111,7 +111,7 @@ static class WriterCutChecks
                 var cut = Cut(start(path), at).Cut;
                 if (cut == "none") { Console.WriteLine($"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end"); break; }
                 var outcome = Saved(name, path);
-                (cuts, published) = (cuts + 1, published || cut == "rename");
+                (cuts, published) = (cuts + 1, published || cut is "rename" or "link");
                 if (outcome is not ("old" or "new")) lost++;
                 Console.WriteLine($"Cut {label} {name} {at}, before {cut}: {outcome}");
             }
@@ -121,9 +121,12 @@ static class WriterCutChecks
             scores.Add((name, lost, cuts, published));
         }
         var races = new List<(string Name, string Order, bool Held)>();
-        var refusals = label == "NTFS" ? new[] { "extended rename refused with 50", "extended rename refused with 1" } : [];
+        var links = label is "NTFS" or "ReFS";
+        var refusals = links ? new[] { "link refused with 50", "link refused with 1", "link refused with 87" }
+            : ["extended rename refused with 50", "extended rename refused with 1"];
+        var orders = new[] { "after", "before" }.Concat(links ? [] : new[] { "without the rename" }).Concat(refusals);
         foreach (var (name, start, seed) in writers)
-            foreach (var order in name == "setup fallback" ? new[] { "before" } : new[] { "after", "before", "without the rename" }.Concat(refusals))
+            foreach (var order in name == "setup fallback" ? new[] { "before" } : orders)
             {
                 var path = Path.Combine(directory, name + "-" + order.Replace(' ', '-'), "state.json");
                 seed?.Invoke(path);
@@ -135,9 +138,14 @@ static class WriterCutChecks
                     "after" => traced.Planted is not null,
                     "before" => traced.Cut.Contains("swapped in") || traced.Cut.Contains("blocked"),
                     "without the rename" => traced.Cut.StartsWith("rename refused, ") && (traced.Cut.Contains("swapped in") || traced.Cut.Contains("blocked")),
-                    _ => traced.Cut == "extended rename refused",
+                    _ => traced.Cut == (links ? "link refused" : "extended rename refused"),
                 };
-                var held = order is "after" || order.StartsWith("extended") ? kept && outcome == "new" : kept && outcome is "old" or "new";
+                var held = kept && (order switch
+                {
+                    "before" or "without the rename" => outcome is "old" or "new",
+                    _ when order.StartsWith("link") => outcome == "old",
+                    _ => outcome == "new",
+                });
                 races.Add((name, order, exercised && held));
                 Console.WriteLine($"Race {label} {name} {order}: {(exercised ? traced.Cut : "not exercised (" + traced.Cut + ")")}, file at the temporary name "
                     + $"{(traced.Planted is null ? "not planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
@@ -172,6 +180,7 @@ static class WriterCutChecks
                 "after" => $"{label}: a {name} writer leaves a file another program creates at its temporary name after the publish untouched",
                 "before" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name before the publish",
                 "without the rename" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name when the volume refuses the rename by handle",
+                _ when links => $"{label}: a {name} writer keeps the old generation with the {order}",
                 _ => $"{label}: a {name} writer still publishes with the ordinary rename when the {order}",
             });
         foreach (var (name, saved) in bare)
@@ -353,7 +362,17 @@ static class WriterCutChecks
             while (true)
             {
                 if (DateTime.UtcNow > deadline) throw new TimeoutException("The writer did not finish within 120 seconds.");
-                if (done.IsSet && !killed) { killed = true; TerminateProcess(child.Handle, 1); }
+                if (done.IsSet && !killed)
+                {
+                    if (mode == "after" && labels.Contains("link") && temporary != null && !File.Exists(temporary))
+                    {
+                        using var replacement = File.Open(temporary, FileMode.CreateNew, FileAccess.Write);
+                        replacement.Write(Planted);
+                        (planted, raced) = (temporary, "planted after the link closed");
+                    }
+                    killed = true;
+                    TerminateProcess(child.Handle, 1);
+                }
                 if (!WaitForDebugEvent(debugEvent, 100)) continue;
                 var code = BitConverter.ToInt32(debugEvent, 0);
                 var process = BitConverter.ToInt32(debugEvent, 4);
@@ -421,15 +440,22 @@ static class WriterCutChecks
                                     Poke(child.Handle, returning, 0xCC);
                                 }
                                 var refusal = mode.StartsWith("extended") && labels[^1] == "rename" && raced == "never raced" && InfoClass(child.Handle, stack) == 65;
-                                if (refusal || mode == "without the rename" && labels[^1] == "rename" && planted is null)
+                                var linkFailure = mode.StartsWith("link") && labels[^1] == "link";
+                                if (linkFailure || refusal || mode == "without the rename"
+                                    && labels[^1] == "rename" && planted is null)
                                 {
                                     var back = new byte[8];
                                     if (!ReadProcessMemory(child.Handle, (IntPtr)stack, back, 8, out _)) throw new Win32Exception();
                                     Marshal.WriteInt64(context, 0xF8, BitConverter.ToInt64(back));
                                     Marshal.WriteInt64(context, 0x98, stack + 8);
-                                    Marshal.WriteInt64(context, 0x78, !refusal ? 0xC000000D : mode.EndsWith(" 50") ? 0xC00000BB : 0xC0000010);
+                                    var rejection = mode.EndsWith(" 50") ? 0xC00000BB : mode.EndsWith(" 1")
+                                        ? 0xC0000010 : 0xC000000D;
+                                    Marshal.WriteInt64(context, 0x78, rejection);
                                     if (!SetThreadContext(handle, context)) throw new Win32Exception();
-                                    (refused, raced, skip) = (!refusal, refusal ? "extended rename refused" : "rename refused", true);
+                                    refused = !refusal && !linkFailure;
+                                    raced = linkFailure ? "link refused"
+                                        : refusal ? "extended rename refused" : "rename refused";
+                                    skip = true;
                                 }
                                 else if (labels.Count == at) { cut = labels[^1]; killed = true; TerminateProcess(child.Handle, 1); }
                                 else if (labels[^1] == "write" && WritesDone(child.Handle, stack)) finished = true;
@@ -475,6 +501,7 @@ static class WriterCutChecks
         {
             4 => "set-times",
             10 or 65 => "rename",
+            72 => "link",
             13 or 64 => "delete",
             var other => "set-info-" + other,
         };

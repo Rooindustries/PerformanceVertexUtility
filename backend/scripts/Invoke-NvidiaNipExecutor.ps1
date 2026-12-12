@@ -79,9 +79,14 @@ function Assert-NvidiaPathsWithoutReparsePoint {
         if ([string]::IsNullOrWhiteSpace($path)) { continue }
         $fullPath = Resolve-RooIndustriesPath $path $path
         $item = $null
-        try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
-        catch [System.Management.Automation.ItemNotFoundException] {}
-        if ($null -ne $item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink')) {
+        $publication = Enter-RooIndustriesPublication $fullPath
+        try {
+            try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
+            catch [System.Management.Automation.ItemNotFoundException] {}
+            $linked = $null -ne $item -and (
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink')
+        } finally { if ($publication) { $publication.Dispose() } }
+        if ($linked) {
             throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
         }
         for ($directory = [IO.DirectoryInfo]::new($fullPath).Parent; $null -ne $directory; $directory = $directory.Parent) {

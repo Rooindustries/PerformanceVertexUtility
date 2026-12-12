@@ -55,8 +55,13 @@ function Exit-ChangeLock {
 function Resolve-BackupFile {
     param([string]$Path)
     $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
-    $item = Get-Item -LiteralPath $full -Force
-    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink') {
+    $publication = Enter-RooIndustriesPublication $full
+    try {
+        $item = Get-Item -LiteralPath $full -Force
+        $linked = $item -isnot [IO.FileInfo] -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink'
+    } finally { if ($publication) { $publication.Dispose() } }
+    if ($linked) {
         throw "The selected backup $Path is a link or not a file. Select the backup.json file itself. Nothing was changed."
     }
     return $item.FullName
