@@ -172,6 +172,7 @@ try {
     }
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
+    Assert-RooIndustriesClaimBackup $backup 'Background limits' $resolvedBackupPath
     $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.governor.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {
         throw 'The process governor backup is not a confirmed backup for this session type.'
@@ -414,7 +415,7 @@ try {
         completedAtUtc = Get-RooIndustriesUtcStamp
         sessionPath = $SessionPath
         backupManifestPath = $BackupPath
-        restorable = $false
+        restorable = ($_.Exception -is [IO.InvalidDataException])
         preview = @()
         changedItems = @()
         skippedItems = @()

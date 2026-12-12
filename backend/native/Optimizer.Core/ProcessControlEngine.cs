@@ -490,7 +490,7 @@ public sealed class ProcessControlEngine
     private static void ValidateJournal(ProcessControlJournal journal)
     {
         if (journal.Preview is null || journal.Changes is null || journal.Changes.Any(change => change is null || string.IsNullOrWhiteSpace(change.Name)) ||
-            string.IsNullOrWhiteSpace(journal.PreviewPath) || journal.ReviewHash is not { Length: 64 } || journal.UpdatedAtUtc.Year < 1601)
+            string.IsNullOrWhiteSpace(journal.PreviewPath) || journal.ReviewHash is not { Length: 64 } || !journal.ReviewHash.All(Uri.IsHexDigit) || journal.UpdatedAtUtc.Year < 1601)
             throw new InvalidDataException("The process recovery journal is incomplete.");
         ValidatePreview(journal.Preview);
         var identity = journal.Preview.Identity;
@@ -504,6 +504,7 @@ public sealed class ProcessControlEngine
         {
             ValidateValue(change.Name, change.Original);
             ValidateValue(change.Name, change.Desired);
+            if (change.Observed is { } observed) ValidateValue(change.Name, observed);
             foreach (var release in change.Released ?? [])
                 GovernorClaims.ValidateRelease(change.Name, release);
             if (change.Status is not ("pending" or "unchanged" or "applyIntent" or "applied" or "restoreIntent" or "restored" or "leftAsSet") ||
@@ -518,6 +519,7 @@ public sealed class ProcessControlEngine
     private static void ValidatePreview(ProcessControlPreview preview)
     {
         if (preview.SchemaVersion != 1 || !Guid.TryParseExact(preview.OperationId, "N", out _) || preview.Owner is null || preview.Identity is null || preview.Original is null || preview.Desired is null ||
+            string.IsNullOrWhiteSpace(preview.Owner.Machine) || string.IsNullOrWhiteSpace(preview.Owner.UserSid) ||
             preview.TopologyHash is not { Length: 64 }) throw new InvalidDataException("The process preview is incomplete.");
         ValidateNames(preview.Desired.Keys);
         if (!preview.Original.Keys.Order().SequenceEqual(preview.Desired.Keys.Order())) throw new InvalidDataException("Every requested field needs its own original observation.");

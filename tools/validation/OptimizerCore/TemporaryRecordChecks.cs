@@ -120,6 +120,7 @@ static class TemporaryRecordChecks
             var snapshot = new
             {
                 processId = probe.Id, executablePath = Environment.ProcessPath, originalPriorityClass = "Normal",
+                capturedAtUtc = DateTime.UtcNow.ToString("o"),
                 processStartTimeUtc = probe.StartTime.ToUniversalTime().ToString("o"),
             };
             var profile = new

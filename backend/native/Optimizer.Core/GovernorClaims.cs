@@ -11,9 +11,8 @@ internal static class GovernorClaims
     private sealed record Claim(string Feature, int ProcessId, long? Created, string? ExecutablePath, string? ImageName, string[] Fields, Check[]? Checks = null, string? Journal = null, List<ControlChange>? Changes = null, string? Record = null, DateTime? Captured = null);
     private sealed record Doubt(string Feature, string Path, string Reason, string[] Fields, GovernorDoubt? Code = null, GovernorFailure? Failure = null);
 
-    private sealed class Evidence(string dataRoot, HashSet<string> wanted, bool forUndo = false)
+    private sealed class Evidence(string dataRoot, HashSet<string> wanted)
     {
-        public bool ForUndo { get; } = forUndo;
         public string DataRoot { get; } = dataRoot;
         public List<Claim> Claims { get; } = [];
         public List<Doubt> Doubts { get; } = [];
@@ -43,6 +42,7 @@ internal static class GovernorClaims
         var owners = new Dictionary<int, string?>();
         foreach (var (rule, fields) in rules.Zip(fieldsByRule))
         {
+            if (evidence.Doubts.FirstOrDefault(doubt => doubt.Fields.Any(fields.Contains)) is { } unread) throw Unreadable(unread, fields, dataRoot);
             var relevant = evidence.Claims.Where(claim => claim.Fields.Any(fields.Contains) && Matches(rule, claim)).ToArray();
             if (relevant.Length > 0)
             {
@@ -55,7 +55,6 @@ internal static class GovernorClaims
                     throw new InvalidOperationException("Undo the " + claim.Feature + " change on " + FileName(claim) + " (or close " + FileName(claim) + ") first, or save this rule without " + string.Join(", ", shared) + ".");
                 }
             }
-            if (evidence.Doubts.FirstOrDefault(doubt => doubt.Fields.Any(fields.Contains)) is { } unread) throw Unreadable(unread, fields, dataRoot);
         }
     }
 
@@ -93,7 +92,7 @@ internal static class GovernorClaims
     {
         var self = Path.GetFullPath(journalPath);
         var journals = Journals(dataRoot, "process-*").Concat(SessionJournals(dataRoot)).Where(path => !string.Equals(Path.GetFullPath(path), self, StringComparison.OrdinalIgnoreCase));
-        var evidence = Collect(new Evidence(dataRoot, [field], forUndo: true), journals, repoRoot);
+        var evidence = Collect(new Evidence(dataRoot, [field]), journals, repoRoot);
         if (evidence.Doubts.FirstOrDefault(doubt => doubt.Fields.Contains(field)) is { } doubt)
             throw new InvalidOperationException("A saved change file is damaged: " + Shown(doubt.Path, dataRoot) + " (" + doubt.Reason.Trim() + "). Undo left this setting alone.");
         var fielded = evidence.Claims.Where(claim => claim.Fields.Contains(field) && claim.ProcessId == identity.ProcessId).ToArray();
@@ -239,7 +238,12 @@ internal static class GovernorClaims
             case "affinity":
                 if (Text(live, "mask") is not { } mask) return null;
                 ulong current;
-                try { current = ProcessTarget.ParseMask(mask); }
+                try
+                {
+                    current = ProcessTarget.ParseMask(mask);
+                    if (recorded.ValueKind == JsonValueKind.String && recorded.GetString() is { } saved && saved.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                        return current == ProcessTarget.ParseMask(saved);
+                }
                 catch (Exception) { return null; }
                 if (recorded.ValueKind == JsonValueKind.Number && recorded.TryGetInt64(out var number)) return current == unchecked((ulong)number);
                 if (recorded.ValueKind == JsonValueKind.String && long.TryParse(recorded.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)) return current == unchecked((ulong)parsed);
@@ -258,28 +262,33 @@ internal static class GovernorClaims
     private static int? Level(JsonElement value, string[]? names)
     {
         if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)) return number;
-        if (names is null || value.ValueKind != JsonValueKind.String) return null;
+        if (value.ValueKind != JsonValueKind.String) return null;
         var text = value.GetString();
+        if (names is null) return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var level) ? level : null;
         if (string.Equals(text, "Idle", StringComparison.OrdinalIgnoreCase) && names[0] == "VeryLow") return 0;
         var index = Array.FindIndex(names, name => string.Equals(name, text, StringComparison.OrdinalIgnoreCase));
         return index >= 0 ? index : null;
     }
 
-    private static bool SnapshotValue(string field, JsonElement value) => field switch
+    private static object? SnapshotData(JsonElement value) => value.ValueKind switch
     {
-        "memoryPriority" => Level(value, null) is >= 1 and <= 5,
-        "cpuPriority" => value.ValueKind == JsonValueKind.String && (Restorable(field, value) || value.GetString() == "Realtime"),
-        "ioPriority" => Level(value, IoNames) is >= 0 and <= 3,
-        "gpuPriority" => Level(value, GpuNames) is >= 0 and <= 5,
-        "affinity" => value.ValueKind is JsonValueKind.Number or JsonValueKind.String && long.TryParse(value.ToString(), out var mask) && mask != 0,
-        _ => false,
+        JsonValueKind.Object => value.EnumerateObject().ToDictionary(item => item.Name, item => SnapshotData(item.Value)),
+        JsonValueKind.Array => value.EnumerateArray().Select(SnapshotData).ToArray(),
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Number when value.TryGetInt32(out var small) => small,
+        JsonValueKind.Number when value.TryGetInt64(out var number) => number,
+        JsonValueKind.True or JsonValueKind.False => value.GetBoolean(),
+        JsonValueKind.Null => null,
+        _ => value,
     };
+
+    private static string Control(string field) => field switch { "cpuPriority" => "priorityClass", "affinity" => "affinityMask", _ => field };
 
     internal static void ValidateRelease(string field, ReleasedClaim release)
     {
         if (release is null || release.Feature is not ("Game priority" or "Background priorities" or "Background limits") ||
-            release.Record?.Split('|') is not [var session, var stamp] || Time(stamp) is null ||
-            release.Feature != "Background priorities" && string.IsNullOrWhiteSpace(session) || !SnapshotValue(field, release.Original))
+            release.Record?.Split('|') is not [var session, var stamp] || ClaimSnapshot.Time(stamp) is null ||
+            release.Feature != "Background priorities" && string.IsNullOrWhiteSpace(session) || !ClaimSnapshot.Value(Control(field), SnapshotData(release.Original)))
             throw new InvalidDataException("Invalid release record for " + field + ".");
     }
 
@@ -290,28 +299,20 @@ internal static class GovernorClaims
         {
             using var document = Open(path, "Apply once", ProcessTarget.ControlNames, evidence);
             if (document is null) continue;
-            var root = document.RootElement;
-            var journal = evidence.ForUndo
-                ? ProcessControlEngine.ReadJournal(Shown(path, evidence.DataRoot), root)
-                : null;
-            var status = Text(root, "status");
-            if (status is "restored" or "expired") continue;
-            if (status is not ("applying" or "applied" or "needsReconciliation") || Child(root, "changes") is not { ValueKind: JsonValueKind.Array })
+            ProcessControlJournal journal;
+            try { journal = ProcessControlEngine.ReadJournal(Shown(path, evidence.DataRoot), document.RootElement); }
+            catch (InvalidDataException error)
             {
-                evidence.Doubts.Add(new("Apply once", path, "it is not a complete Apply once record", ProcessTarget.ControlNames, GovernorDoubt.NotComplete));
+                evidence.Doubts.Add(new("Apply once", path, error.InnerException?.Message ?? error.Message, ProcessTarget.ControlNames, GovernorDoubt.NotComplete));
                 continue;
             }
-            var applying = status == "applying";
-            var fields = new List<string>();
-            foreach (var change in Items(root, "changes").Where(change => Text(change, "status") is "applyIntent" or "applied" or "restoreIntent" || applying && Text(change, "status") == "pending"))
-            {
-                if (Field(Text(change, "name")) is { } field) fields.Add(field);
-                else evidence.Doubts.Add(new("Apply once", path, "it changes a setting this app does not know", ProcessTarget.ControlNames, GovernorDoubt.UnknownSetting));
-            }
-            var changed = fields.Distinct().ToArray();
+            if (journal.Status is "restored" or "expired") continue;
+            var changed = journal.Changes.Where(change => change.Status is "applyIntent" or "applied" or "restoreIntent" ||
+                journal.Status == "applying" && change.Status == "pending").Select(change => change.Name).ToArray();
             if (changed.Length == 0) continue;
-            if (Identity(Child(Child(root, "preview"), "identity"), "Apply once", changed) is { } claim) evidence.Claims.Add(claim with { Journal = path, Changes = journal?.Changes });
-            else evidence.Doubts.Add(new("Apply once", path, "it does not say which process it changed", changed, GovernorDoubt.NoProcess));
+            var identity = journal.Preview.Identity;
+            evidence.Claims.Add(new("Apply once", identity.ProcessId, long.Parse(identity.CreationTimeFileTimeUtc, CultureInfo.InvariantCulture),
+                identity.ExecutablePath, null, changed, Journal: path, Changes: journal.Changes));
         }
     }
 
@@ -323,15 +324,9 @@ internal static class GovernorClaims
             using var document = Open(path, "CPU selection", CpuFields, evidence);
             if (document is null) continue;
             var root = document.RootElement;
-            var status = Text(root, "status");
-            if (Text(root, "kind") != "cpu-set-journal" || status is not ("apply-intent" or "applied" or "restore-intent" or "needs-reconciliation" or "restored"))
-            {
+            if (CpuClaim(root) is not { } claim)
                 evidence.Doubts.Add(new("CPU selection", path, "it is not a complete CPU selection record", CpuFields, GovernorDoubt.NotComplete));
-                continue;
-            }
-            if (status == "restored") continue;
-            if (Identity(Child(Child(root, "preview"), "identity"), "CPU selection", CpuFields) is { } claim) evidence.Claims.Add(claim);
-            else evidence.Doubts.Add(new("CPU selection", path, "it does not say which process it changed", CpuFields, GovernorDoubt.NoProcess));
+            else if (Text(root, "status") != "restored") evidence.Claims.Add(claim);
         }
     }
 
@@ -379,12 +374,12 @@ internal static class GovernorClaims
                 evidence.Doubts.Add(new(feature, sessionPath, "it does not say whether the session is still active", OriginalFields, GovernorDoubt.NoSessionState));
                 continue;
             }
-            if (restorable != JsonValueKind.True && Text(state, "status") != "running" && Text(state, "sessionStatus") != "running") continue;
+            var current = restorable == JsonValueKind.True || Text(state, "status") == "running" || Text(state, "sessionStatus") == "running";
             foreach (var active in Items(state, "activeRestraints"))
             {
-                if (Child(active, "snapshot") is { ValueKind: JsonValueKind.Object } snapshot) Snapshot(snapshot, feature, sessionPath, evidence, sessionId);
-                else evidence.Doubts.Add(new(feature, sessionPath, "an active restraint lists no process snapshot", OriginalFields, GovernorDoubt.NoSnapshot));
+                Snapshot(Child(active, "snapshot") ?? active, feature, sessionPath, evidence, sessionId, current);
             }
+            if (!current) continue;
             var backupPath = Path.Combine(directory, "backup.json");
             if (Linked(directory, backupPath, feature, evidence)) continue;
             using var backup = Open(backupPath, feature, OriginalFields, evidence);
@@ -398,81 +393,39 @@ internal static class GovernorClaims
         }
     }
 
-    private static void Snapshot(JsonElement snapshot, string feature, string path, Evidence evidence, string? sessionId = null)
+    private static void Snapshot(JsonElement snapshot, string feature, string path, Evidence evidence, string? sessionId = null, bool current = true)
     {
-        if (snapshot.ValueKind != JsonValueKind.Object)
+        try { ClaimSnapshot.Validate(SnapshotData(snapshot) as Dictionary<string, object?>, sessionId); }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException)
         {
-            evidence.Doubts.Add(new(feature, path, "it lists something that is not a process snapshot", OriginalFields, GovernorDoubt.NotSnapshot));
+            evidence.Doubts.Add(new(feature, path, error.Message, OriginalFields, GovernorDoubt.NotSnapshot));
             return;
         }
-        var checks = new Dictionary<string, Check>(StringComparer.Ordinal);
-        void Damaged(string reason) => evidence.Doubts.Add(new(feature, path, reason, OriginalFields, GovernorDoubt.NotSnapshot));
-        if (Child(snapshot, "releasedControls") is { } released && (released.ValueKind != JsonValueKind.Array ||
-            released.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String || item.GetString() is not ("priorityClass" or "affinityMask" or "ioPriority" or "memoryPriority" or "gpuPriority"))))
+        if (!current) return;
+        var checks = new List<Check>();
+        if ((Child(snapshot, "controlChanges") ?? Child(snapshot, "appliedControls")) is { } controls)
         {
-            Damaged("invalid released controls");
-            return;
-        }
-        var list = Child(snapshot, "controlChanges") ?? Child(snapshot, "appliedControls");
-        if (list is { } controls)
-        {
-            if (controls.ValueKind != JsonValueKind.Array) { Damaged("invalid control change list"); return; }
             foreach (var change in controls.EnumerateArray())
             {
-                if (Field(Text(change, "control")) is not { } field || !OriginalFields.Contains(field) || Child(change, "blocked") is { ValueKind: not (JsonValueKind.True or JsonValueKind.False) })
-                {
-                    Damaged("invalid control change");
-                    return;
-                }
                 if (Child(change, "blocked")?.ValueKind == JsonValueKind.True) continue;
+                var field = change.GetProperty("control").GetString() switch { "priorityClass" => "cpuPriority", "affinityMask" => "affinity", var control => control! };
                 var proposed = Child(change, "proposedValue") ?? Applied(snapshot, field);
-                if (!checks.TryAdd(field, new(field, Original(snapshot, field), proposed?.Clone())))
-                {
-                    Damaged("duplicate control change");
-                    return;
-                }
+                checks.Add(new(field, Original(snapshot, field), proposed?.Clone()));
             }
         }
         else
         {
             foreach (var field in OriginalFields)
-                if (Original(snapshot, field) is { } original) checks[field] = new(field, original, Applied(snapshot, field));
-            if (checks.Count == 0) Damaged("the snapshot lists no saved settings");
+                if (Original(snapshot, field) is { } original) checks.Add(new(field, original, Applied(snapshot, field)));
         }
         if (checks.Count == 0) return;
-        var executablePath = Text(snapshot, "executablePath");
         var name = Text(snapshot, "processName");
-        if (Number(snapshot, "processId") is not { } processId || processId <= 0 || string.IsNullOrWhiteSpace(executablePath) && string.IsNullOrWhiteSpace(name))
-        {
-            evidence.Doubts.Add(new(feature, path, "it does not say which process it changed", checks.Keys.ToArray(), GovernorDoubt.NoProcess));
-            return;
-        }
-        var started = Time(Text(snapshot, "processStartTimeUtc"));
-        var stamp = Text(snapshot, "capturedAtUtc");
-        var captured = Time(stamp);
-        if (evidence.ForUndo)
-        {
-            if (started is null) { Damaged("the saved change has no start time or it is invalid"); return; }
-            if (captured is null || Child(snapshot, "processId")?.ValueKind != JsonValueKind.Number ||
-                Child(snapshot, "sessionId") is { ValueKind: not JsonValueKind.String } || Text(snapshot, "sessionId") != sessionId || sessionId?.Contains('|') == true)
-            {
-                Damaged("invalid snapshot identity or capture time");
-                return;
-            }
-            foreach (var check in checks.Values)
-            {
-                if (check.Original is not { } original || !SnapshotValue(check.Field, original) ||
-                    check.Proposed is null && list is not null ||
-                    check.Proposed is { } proposed && !SnapshotValue(check.Field, proposed))
-                {
-                    Damaged("invalid snapshot value for " + check.Field);
-                    return;
-                }
-            }
-        }
         if (!string.IsNullOrWhiteSpace(name) && !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name += ".exe";
-        var record = string.IsNullOrWhiteSpace(stamp) ? null : (Text(snapshot, "sessionId") ?? "") + "|" + stamp;
-        evidence.Claims.Add(new(feature, processId, started?.ToFileTimeUtc(), executablePath, name, checks.Keys.ToArray(), checks.Values.ToArray(), Record: record, Captured: captured));
+        var stamp = Text(snapshot, "capturedAtUtc");
+        var started = ClaimSnapshot.Time(Text(snapshot, "processStartTimeUtc"));
+        var record = (Text(snapshot, "sessionId") ?? sessionId ?? "") + "|" + stamp;
+        evidence.Claims.Add(new(feature, snapshot.GetProperty("processId").GetInt32(), started?.ToFileTimeUtc(), Text(snapshot, "executablePath"),
+            name, checks.Select(check => check.Field).ToArray(), checks.ToArray(), Record: record, Captured: ClaimSnapshot.Time(stamp)));
     }
 
     private static JsonElement? Applied(JsonElement snapshot, string field)
@@ -487,11 +440,27 @@ internal static class GovernorClaims
     private static JsonElement? Present(JsonElement? value) =>
         value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } present && !(present.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(present.GetString())) ? present.Clone() : null;
 
-    private static Claim? Identity(JsonElement? identity, string feature, string[] fields)
+    private static Claim? CpuClaim(JsonElement root)
     {
-        if (identity is not { } value || Number(value, "processId") is not { } processId || processId <= 0) return null;
-        long? created = long.TryParse(Text(value, "creationTimeFileTimeUtc"), NumberStyles.None, CultureInfo.InvariantCulture, out var time) ? time : null;
-        return new(feature, processId, created, Text(value, "executablePath"), null, fields);
+        if (Text(root, "kind") != "cpu-set-journal" || Number(root, "schemaVersion") != 1 ||
+            Text(root, "status") is not ("apply-intent" or "applied" or "restore-intent" or "needs-reconciliation" or "restored") ||
+            Text(root, "reviewSha256") is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit) ||
+            ClaimSnapshot.Time(Text(root, "updatedAtUtc")) is null ||
+            Child(root, "preview") is not { } preview || Number(preview, "schemaVersion") != 1 || Text(preview, "kind") != "cpu-set-preview" ||
+            !Guid.TryParseExact(Text(preview, "operationId"), "N", out _) || ClaimSnapshot.Time(Text(preview, "createdAtUtc")) is null ||
+            Child(preview, "owner") is not { } owner || string.IsNullOrWhiteSpace(Text(owner, "machine")) || string.IsNullOrWhiteSpace(Text(owner, "userSid")) ||
+            Child(preview, "identity") is not { } identity || Number(identity, "processId") is not > 0 ||
+            !long.TryParse(Text(identity, "creationTimeFileTimeUtc"), NumberStyles.None, CultureInfo.InvariantCulture, out var created) ||
+            created <= 0 || created > DateTime.MaxValue.ToFileTimeUtc() ||
+            Text(identity, "executablePath") is not { } path || !Path.IsPathFullyQualified(path)) return null;
+        foreach (var ids in new[] { Child(preview, "originalCpuSetIds"), Child(preview, "desiredCpuSetIds"), Child(root, "observedCpuSetIds") })
+        {
+            if (ids is not { ValueKind: JsonValueKind.Array } list) return null;
+            var seen = new HashSet<uint>();
+            foreach (var id in list.EnumerateArray())
+                if (id.ValueKind != JsonValueKind.Number || !id.TryGetUInt32(out var number) || !seen.Add(number)) return null;
+        }
+        return new("CPU selection", identity.GetProperty("processId").GetInt32(), created, path, null, CpuFields);
     }
 
     private static bool Matches(SavedProcessRule rule, Claim claim)
@@ -504,14 +473,6 @@ internal static class GovernorClaims
         running.TryGetValue(claim.ProcessId, out var live) && Started(claim, live.CreationTimeFileTimeUtc);
 
     private static string FileName(Claim claim) => string.IsNullOrWhiteSpace(claim.ExecutablePath) ? claim.ImageName ?? "this app" : Path.GetFileName(claim.ExecutablePath);
-
-    private static string? Field(string? control) => control switch
-    {
-        "priorityClass" => "cpuPriority",
-        "affinityMask" => "affinity",
-        { } name when ProcessTarget.ControlNames.Contains(name) => name,
-        _ => null,
-    };
 
     private static string[] Directories(string root, string pattern = "*")
     {
@@ -599,7 +560,6 @@ internal static class GovernorClaims
     private static int? Number(JsonElement element, string name) => Child(element, name) switch
     {
         { ValueKind: JsonValueKind.Number } value when value.TryGetInt32(out var number) => number,
-        { ValueKind: JsonValueKind.String } value when int.TryParse(value.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) => number,
         _ => null,
     };
 
@@ -610,6 +570,4 @@ internal static class GovernorClaims
         _ => Array.Empty<JsonElement>(),
     };
 
-    private static DateTime? Time(string? text) =>
-        DateTime.TryParseExact(text, "yyyy-MM-ddTHH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var time) && time.Year >= 1601 ? time : null;
 }

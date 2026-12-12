@@ -1344,11 +1344,8 @@ public sealed partial class ProcessPolicyHost
     {
         try
         {
-            if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
-            ProcessControlJournal? saved = null;
-            Exception? unread = null;
-            try { saved = File.Exists(instance.JournalPath) ? ProcessControlEngine.ReadJournal(instance.JournalPath) : null; }
-            catch (Exception error) { unread = error; }
+            var saved = Recorded(instance) ? ProcessControlEngine.ReadJournal(instance.JournalPath) : null;
+            if (instance.Status == "applying" && saved is null) { Finish(instance, "restored"); return; }
             if (saved is { Status: "restored" or "expired" })
             {
                 Finish(instance, saved.Status, saved);
@@ -1369,8 +1366,7 @@ public sealed partial class ProcessPolicyHost
                 instance.Error = ForeignRecord;
                 return;
             }
-            if (!Recorded(instance)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
-            if (unread is not null) throw unread;
+            if (saved is null) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
             ProcessControlJournal restored;
             if (instance.ErrorKind == "keepsChanging" && !instance.Relinquished)
             {

@@ -178,6 +178,8 @@ function Invoke-GovernorActiveRestore {
         [string]$Reason,
         [datetime]$Now
     )
+    $snapshot = Get-RooIndustriesPropertyValue $Active 'snapshot' $null
+    Assert-RooIndustriesClaimSnapshot $snapshot 'Background limits' $sessionId
     $restrainedAt = [datetime](Get-RooIndustriesPropertyValue $Active 'restrainedAtLocal' $Now)
     $minimumElapsed = (($Now - $restrainedAt).TotalSeconds -ge [double]$Config.minimumRestraintSeconds)
     $cpuPercent = [double](Get-RooIndustriesPropertyValue $Process 'cpuPercent' 0)
@@ -203,7 +205,6 @@ function Invoke-GovernorActiveRestore {
         return $false
     }
 
-    $snapshot = Get-RooIndustriesPropertyValue $Active 'snapshot' $null
     $candidate = Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
         processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
         processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''

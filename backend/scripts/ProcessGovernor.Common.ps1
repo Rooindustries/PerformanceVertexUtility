@@ -708,6 +708,7 @@ function Get-RooIndustriesProcessGovernorPreview {
 
 function Select-RooIndustriesGovernorOwnedRestoreChanges {
     param($Snapshot,[object[]]$Changes)
+    Assert-RooIndustriesClaimSnapshot $Snapshot 'Background limits'
     $recorded=if($null -ne $Snapshot.PSObject.Properties['appliedControls']){@(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls')}else{@(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' })}
     foreach($change in $Changes) {
         $control=[string](Get-RooIndustriesPropertyValue $change 'control' '')

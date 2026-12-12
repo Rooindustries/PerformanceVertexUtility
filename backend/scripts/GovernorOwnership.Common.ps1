@@ -157,6 +157,12 @@ function Test-RooIndustriesClaimNumber {
     return ($Value -is [int] -or $Value -is [long]) -and $Value -ge 0 -and $Value -le $Maximum
 }
 
+function ConvertFrom-RooIndustriesJournalMask([string]$Mask) {
+    if ($Mask -match '^0x([0-9a-f]{1,16})$') { return [Convert]::ToUInt64($Matches[1], 16) }
+    $number = [uint64]0
+    if ([uint64]::TryParse($Mask, [ref]$number)) { return $number }
+}
+
 function Test-RooIndustriesClaimValue {
     param([string]$Control, $Value, [switch]$Journal)
     $integer = $Value -is [int] -or $Value -is [long]
@@ -167,12 +173,16 @@ function Test-RooIndustriesClaimValue {
             'priorityBoost' { return $Value -is [bool] }
             'cpuSets' {
                 if ($Value -isnot [array]) { return $false }
+                $ids = New-Object 'System.Collections.Generic.HashSet[uint32]'
                 foreach ($id in $Value) {
-                    if (-not (Test-RooIndustriesClaimNumber $id)) { return $false }
+                    if (-not (Test-RooIndustriesClaimNumber $id) -or -not $ids.Add($id)) { return $false }
                 }
                 return $true
             }
-            'affinity' { return $Value -is [pscustomobject] -and (Test-RooIndustriesClaimNumber $Value.group 65535) -and $Value.mask -is [string] -and $Value.mask -match '^(0x[0-9a-f]{1,16}|[0-9]+)$' }
+            'affinity' {
+                if ($Value -isnot [pscustomobject] -or -not (Test-RooIndustriesClaimNumber $Value.group 65535) -or $Value.mask -isnot [string]) { return $false }
+                return (ConvertFrom-RooIndustriesJournalMask $Value.mask) -gt 0
+            }
             'executionQoS' { return $Value -is [pscustomobject] -and (Test-RooIndustriesClaimNumber $Value.controlMask) -and (Test-RooIndustriesClaimNumber $Value.stateMask) }
         }
     }
@@ -180,8 +190,12 @@ function Test-RooIndustriesClaimValue {
         'cpuPriority' { return $Value -is [string] -and $Value -in 'Idle','BelowNormal','Normal','AboveNormal','High','Realtime' }
         'ioPriority' { return ($Value -is [string] -and $Value -in 'Idle','VeryLow','Low','Normal','High') -or ($integer -and $Value -ge 0 -and $Value -le 3) }
         'gpuPriority' { return ($Value -is [string] -and $Value -in 'Idle','BelowNormal','Normal','AboveNormal','High','Realtime') -or ($integer -and $Value -ge 0 -and $Value -le 5) }
-        'memoryPriority' { return $integer -and $Value -ge 1 -and $Value -le 5 }
-        'affinity' { $mask = 0L; return ($integer -or $Value -is [string]) -and [long]::TryParse([string]$Value, [ref]$mask) -and $mask -ne 0 }
+        'memoryPriority' { return ($integer -and $Value -ge 1 -and $Value -le 5) -or (-not $Journal -and $Value -is [string] -and $Value -match '^[1-5]$') }
+        'affinity' {
+            $mask = 0L
+            if ($Value -is [string] -and $Value -match '^0x([0-9a-f]{1,16})$') { return [Convert]::ToInt64($Matches[1], 16) -ne 0 }
+            return ($integer -or $Value -is [string]) -and [long]::TryParse([string]$Value, [ref]$mask) -and $mask -ne 0
+        }
         default { return $false }
     }
 }
@@ -193,21 +207,50 @@ function Read-RooIndustriesProcessOperationJournal {
     if ($read.state -ne 'read') { throw (New-RooIndustriesDamagedOperation $Path ('it could not be read: ' + $read.message)) }
     if (-not $read.objectRoot -or $read.data -isnot [pscustomobject]) { throw (New-RooIndustriesDamagedOperation $Path 'unknown schema or state') }
     $journal = $read.data
-    if (($journal.schemaVersion -isnot [int] -and $journal.schemaVersion -isnot [long]) -or $journal.schemaVersion -ne 1 -or
-        $journal.status -isnot [string] -or $journal.status -cnotin @('applying','applied','needsReconciliation','restored','expired')) {
-        throw (New-RooIndustriesDamagedOperation $path 'unknown schema or state')
+    $creation = Assert-RooIndustriesClaimJournal $journal $Path
+    $processId = $journal.preview.identity.processId
+    $releases = New-Object System.Collections.Generic.List[object]
+    $attempted = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($change in $journal.changes) {
+        $control = Get-RooIndustriesClaimField $change.name
+        if ($journal.status -cnotin 'restored','expired' -and ($change.status -cin 'applyIntent','applied','restoreIntent' -or ($change.status -ceq 'pending' -and $journal.status -ceq 'applying'))) {
+            [void]$attempted.Add($control)
+        }
+        if ($change.status -ceq 'restored') {
+            foreach ($claim in $change.released) {
+                $releases.Add([pscustomobject]@{ processId = $processId; creationTimeFileTimeUtc = $creation; control = $control; feature = $claim.feature; original = $claim.original; record = $claim.record }) | Out-Null
+            }
+        }
     }
-    if ($journal.changes -isnot [array] -or $journal.changes.Count -eq 0 -or $journal.preview -isnot [pscustomobject] -or $journal.preview.identity -isnot [pscustomobject]) {
-        throw (New-RooIndustriesDamagedOperation $path 'no complete identity or change list')
+    return [pscustomobject]@{ processId = $processId; creationTimeFileTimeUtc = $creation; controls = @($attempted); releases = $releases.ToArray() }
+}
+
+function Get-RooIndustriesClaimField([string]$Control) {
+    switch -CaseSensitive ($Control) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $Control } }
+}
+
+function Test-RooIndustriesReviewedValue($Control, $Saved, $Reviewed) {
+    switch ($Control) {
+        'cpuSets' { return (($Saved | Sort-Object) -join ',') -ceq (($Reviewed | Sort-Object) -join ',') }
+        'affinity' { return $Saved.group -eq $Reviewed.group -and (ConvertFrom-RooIndustriesJournalMask $Saved.mask) -eq (ConvertFrom-RooIndustriesJournalMask $Reviewed.mask) }
+        'executionQoS' {
+            return ($Saved.controlMask -band 1) -eq ($Reviewed.controlMask -band 1) -and
+                (($Saved.controlMask -band 1) -eq 0 -or ($Saved.stateMask -band 1) -eq ($Reviewed.stateMask -band 1))
+        }
+        default { return $Saved -ceq $Reviewed }
     }
-    $preview = $journal.preview
-    if ($journal.reviewHash -isnot [string] -or $journal.reviewHash -notmatch '^[0-9a-f]{64}$' -or
-        $journal.previewPath -isnot [string] -or [string]::IsNullOrWhiteSpace($journal.previewPath) -or $null -eq (ConvertFrom-RooIndustriesClaimTime $journal.updatedAtUtc) -or
+}
+
+function Assert-RooIndustriesClaimJournal {
+    param($Journal, [string]$Path, [switch]$CpuSelection)
+    $preview = $Journal.preview
+    if ($Journal -isnot [pscustomobject] -or ($Journal.schemaVersion -isnot [int] -and $Journal.schemaVersion -isnot [long]) -or $Journal.schemaVersion -ne 1 -or
+        $Journal.status -isnot [string] -or $null -eq (ConvertFrom-RooIndustriesClaimTime $Journal.updatedAtUtc) -or
+        $preview -isnot [pscustomobject] -or $preview.identity -isnot [pscustomobject] -or
         ($preview.schemaVersion -isnot [int] -and $preview.schemaVersion -isnot [long]) -or $preview.schemaVersion -ne 1 -or
-        $preview.operationId -isnot [string] -or $preview.operationId -notmatch '^[0-9a-f]{32}$' -or $preview.topologyHash -isnot [string] -or $preview.topologyHash.Length -ne 64 -or
+        $preview.operationId -isnot [string] -or $preview.operationId -notmatch '^[0-9a-f]{32}$' -or
         $preview.owner -isnot [pscustomobject] -or $preview.owner.machine -isnot [string] -or $preview.owner.userSid -isnot [string] -or
-        $preview.original -isnot [pscustomobject] -or $preview.desired -isnot [pscustomobject] -or
-        @($preview.original.PSObject.Properties).Count -ne $journal.changes.Count -or @($preview.desired.PSObject.Properties).Count -ne $journal.changes.Count) {
+        [string]::IsNullOrWhiteSpace($preview.owner.machine) -or [string]::IsNullOrWhiteSpace($preview.owner.userSid)) {
         throw (New-RooIndustriesDamagedOperation $Path 'invalid review, preview or update time')
     }
     $identity = $preview.identity
@@ -220,26 +263,45 @@ function Read-RooIndustriesProcessOperationJournal {
         ([IO.Path]::DirectorySeparatorChar -eq '\' -and $executable -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+(?:\\|$))')) {
         throw (New-RooIndustriesDamagedOperation $path 'invalid process identity')
     }
-    $releases = New-Object System.Collections.Generic.List[object]
+    if ($CpuSelection) {
+        if ($Journal.kind -isnot [string] -or $Journal.kind -cne 'cpu-set-journal' -or $preview.kind -isnot [string] -or $preview.kind -cne 'cpu-set-preview' -or
+            $Journal.status -cnotin 'apply-intent','applied','restore-intent','needs-reconciliation','restored' -or
+            $Journal.reviewSha256 -isnot [string] -or $Journal.reviewSha256 -notmatch '^[0-9a-f]{64}$' -or
+            $null -eq (ConvertFrom-RooIndustriesClaimTime $preview.createdAtUtc) -or
+            -not (Test-RooIndustriesClaimValue 'cpuSets' $preview.originalCpuSetIds -Journal) -or
+            -not (Test-RooIndustriesClaimValue 'cpuSets' $preview.desiredCpuSetIds -Journal) -or
+            -not (Test-RooIndustriesClaimValue 'cpuSets' $Journal.observedCpuSetIds -Journal)) {
+            throw (New-RooIndustriesDamagedOperation $Path 'invalid CPU selection journal')
+        }
+        return
+    }
+    if ($journal.status -cnotin 'applying','applied','needsReconciliation','restored','expired' -or
+        $journal.changes -isnot [array] -or $journal.changes.Count -eq 0 -or $journal.reviewHash -isnot [string] -or $journal.reviewHash -notmatch '^[0-9a-f]{64}$' -or
+        $journal.previewPath -isnot [string] -or [string]::IsNullOrWhiteSpace($journal.previewPath) -or $preview.topologyHash -isnot [string] -or $preview.topologyHash.Length -ne 64 -or
+        $preview.original -isnot [pscustomobject] -or $preview.desired -isnot [pscustomobject] -or
+        @($preview.original.PSObject.Properties).Count -ne $journal.changes.Count -or @($preview.desired.PSObject.Properties).Count -ne $journal.changes.Count) {
+        throw (New-RooIndustriesDamagedOperation $Path 'invalid change list or preview')
+    }
     $seen = New-Object 'System.Collections.Generic.HashSet[string]'
-    $attempted = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($change in $journal.changes) {
         if ($change -isnot [pscustomobject] -or $change.name -isnot [string] -or $change.status -isnot [string] -or
             $change.status -cnotin @('pending','unchanged','applyIntent','applied','restoreIntent','restored','leftAsSet')) {
             throw (New-RooIndustriesDamagedOperation $path 'unknown change state')
         }
-        $control = switch -CaseSensitive ($change.name) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $change.name } }
+        $control = Get-RooIndustriesClaimField $change.name
         if ($script:RooIndustriesGovernorAllControls -cnotcontains $control) { throw (New-RooIndustriesDamagedOperation $path 'unknown control') }
-        if (-not $seen.Add($control) -or $preview.original.$control.known -isnot [bool] -or -not $preview.original.$control.known -or
+        if (-not $seen.Add($control) -or $preview.original.$control -isnot [pscustomobject] -or $preview.original.$control.known -isnot [bool] -or
+            -not $preview.original.$control.known -or $null -ne $preview.original.$control.error -or
+            ($null -ne $change.observed -and -not (Test-RooIndustriesClaimValue $control $change.observed -Journal)) -or
             -not (Test-RooIndustriesClaimValue $control $preview.original.$control.value -Journal) -or -not (Test-RooIndustriesClaimValue $control $preview.desired.$control -Journal) -or
-            -not (Test-RooIndustriesClaimValue $control $change.original -Journal) -or -not (Test-RooIndustriesClaimValue $control $change.desired -Journal)) {
+            -not (Test-RooIndustriesClaimValue $control $change.original -Journal) -or -not (Test-RooIndustriesClaimValue $control $change.desired -Journal) -or
+            -not (Test-RooIndustriesReviewedValue $control $change.original $preview.original.$control.value) -or
+            -not (Test-RooIndustriesReviewedValue $control $change.desired $preview.desired.$control) -or
+            ($change.status -ceq 'leftAsSet' -and ($change.errorKind -cne 'leftAsSet' -or $change.error -cne 'Left as another program set it.' -or $null -eq $change.observed))) {
             throw (New-RooIndustriesDamagedOperation $Path 'incomplete or repeated change')
         }
         if ($change.PSObject.Properties['appliedAtUtc'] -and $null -eq (ConvertFrom-RooIndustriesClaimTime $change.appliedAtUtc)) {
             throw (New-RooIndustriesDamagedOperation $Path 'invalid application time')
-        }
-        if ($journal.status -cnotin 'restored','expired' -and ($change.status -cin 'applyIntent','applied','restoreIntent' -or ($change.status -ceq 'pending' -and $journal.status -ceq 'applying'))) {
-            [void]$attempted.Add($control)
         }
         if (-not $change.PSObject.Properties['released']) { continue }
         if ($change.released -isnot [array]) { throw (New-RooIndustriesDamagedOperation $Path 'incomplete release list') }
@@ -250,12 +312,9 @@ function Read-RooIndustriesProcessOperationJournal {
                 -not (Test-RooIndustriesClaimValue $control $claim.original)) {
                 throw (New-RooIndustriesDamagedOperation $Path 'invalid release record')
             }
-            if ($change.status -ceq 'restored') {
-                $releases.Add([pscustomobject]@{ processId = $processId; creationTimeFileTimeUtc = $creation; control = $control; feature = $claim.feature; original = $claim.original; record = $claim.record }) | Out-Null
-            }
         }
     }
-    return [pscustomobject]@{ processId = $processId; creationTimeFileTimeUtc = $creation; controls = @($attempted); releases = $releases.ToArray() }
+    return $creation
 }
 
 function Read-RooIndustriesProcessOperationReleases {

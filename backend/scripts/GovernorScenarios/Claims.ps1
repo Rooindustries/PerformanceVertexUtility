@@ -1050,6 +1050,7 @@ function Test-ScenarioClaimsBackgroundLimitsFirst {
     $snapshot=[ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;originalPriorityClass='Normal';proposedPriorityClass='BelowNormal'
         controlChanges=@([ordered]@{control='priorityClass';currentValue='Normal';proposedValue='BelowNormal'});processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');capturedAtUtc=$captured;sessionId='process-governor-claims-scenario'}
     $write={param($Session,$Backup)
+        $Backup.sessionId=$Session.sessionId
         ($Session|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
         ($Backup|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'backup.json') -Encoding UTF8}
     $session=[ordered]@{sessionId='process-governor-claims-scenario';status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@([ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;snapshot=$snapshot});restoredItems=@()}

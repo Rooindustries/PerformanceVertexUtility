@@ -137,6 +137,17 @@ public sealed class RooIndustriesProcessGovernor
             }
             string resolvedSessionPath = ResolveSessionJsonPath(sessionPath);
             Dictionary<string, object> session = ReadJsonDictionary(resolvedSessionPath);
+            if (session.ContainsKey("activeRestraints"))
+            {
+                object[] active = session["activeRestraints"] as object[];
+                if (active == null) throw new InvalidDataException("Invalid active restraints.");
+                foreach (object item in active)
+                {
+                    Dictionary<string, object> record = AsDictionary(item);
+                    if (record != null && record.ContainsKey("snapshot")) record = AsDictionary(record["snapshot"]);
+                    RooIndustries.Optimizer.ClaimSnapshot.Validate(record, AsString(session, "sessionId"));
+                }
+            }
             string rawStatus = AsString(session, "sessionStatus");
             if (String.IsNullOrWhiteSpace(rawStatus))
             {
@@ -196,7 +207,7 @@ public sealed class RooIndustriesProcessGovernor
                 "sessionStatus", "failed",
                 "sessionPath", sessionPath,
                 "restorable", false,
-                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_STATUS_FAILED", ex.Message, "error", true) },
+                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_STATUS_FAILED", sessionPath + ": " + ex.Message, "error", true) },
                 "warnings", new List<Dictionary<string, object>>()
             );
         }
@@ -281,11 +292,11 @@ public sealed class RooIndustriesProcessGovernor
                 "sessionStatus", "failed",
                 "completedAtUtc", UtcNow(),
                 "backupManifestPath", backupPath,
-                "restorable", false,
+                "restorable", true,
                 "changedItems", new List<Dictionary<string, object>>(),
                 "skippedItems", new List<Dictionary<string, object>>(),
                 "restoredItems", new List<Dictionary<string, object>>(),
-                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_RESTORE_FAILED", ex.Message, "error", true) },
+                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_RESTORE_FAILED", backupPath + ": " + ex.Message, "error", true) },
                 "warnings", new List<Dictionary<string, object>>()
             );
         }
@@ -1989,13 +2000,13 @@ public sealed class RooIndustriesProcessGovernor
     private static List<BackupSnapshot> BackupSnapshotsFromDictionary(Dictionary<string, object> backup)
     {
         List<BackupSnapshot> snapshots = new List<BackupSnapshot>();
-        foreach (object item in AsListObject(AsValue(backup, "snapshots")))
+        object[] records = AsValue(backup, "snapshots") as object[];
+        if (records == null) throw new InvalidDataException("Invalid snapshot list.");
+        foreach (object item in records)
         {
             Dictionary<string, object> snap = AsDictionary(item);
-            if (snap == null)
-            {
-                continue;
-            }
+            RooIndustries.Optimizer.ClaimSnapshot.Validate(snap, AsString(backup, "sessionId"));
+            if (!snap.ContainsKey("appliedControls")) throw new InvalidDataException("Missing native applied controls.");
             BackupSnapshot snapshot = new BackupSnapshot();
             snapshot.processId = AsInt(snap, "processId", 0);
             snapshot.processName = AsString(snap, "processName");
@@ -2005,15 +2016,7 @@ public sealed class RooIndustriesProcessGovernor
             snapshot.originalIoPriority = AsString(snap, "originalIoPriority");
             snapshot.originalGpuPriority = AsString(snap, "originalGpuPriority");
             snapshot.processStartTimeUtc = AsString(snap, "processStartTimeUtc");
-            snapshot.appliedControls = new List<Dictionary<string, object>>();
-            foreach (object controlItem in AsListObject(AsValue(snap, "appliedControls")))
-            {
-                Dictionary<string, object> control = AsDictionary(controlItem);
-                if (control != null)
-                {
-                    snapshot.appliedControls.Add(control);
-                }
-            }
+            snapshot.appliedControls = new List<Dictionary<string, object>>(Array.ConvertAll((object[])snap["appliedControls"], AsDictionary));
             snapshot.capturedAtUtc = AsString(snap, "capturedAtUtc");
             snapshot.policyId = AsString(snap, "policyId");
             snapshot.sessionId = AsString(snap, "sessionId");

@@ -138,6 +138,7 @@ try {
     }
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
+    Assert-RooIndustriesClaimBackup $backup 'Persistent policy' $resolvedBackupPath -ProcessPolicy
     $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
     if ($null -ne $session -and (-not (Test-RooIndustriesSameId $sessionIdValue ([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''))) -or -not (Test-RooIndustriesSameId $profileId ([string](Get-RooIndustriesPropertyValue $session 'profileId' ''))))) {
@@ -335,7 +336,7 @@ try {
         completedAtUtc = Get-RooIndustriesUtcStamp
         sessionPath = $SessionPath
         backupManifestPath = $BackupPath
-        restorable = $false
+        restorable = ($_.Exception -is [IO.InvalidDataException])
         preview = @()
         changedItems = @()
         skippedItems = @()

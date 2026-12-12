@@ -22,6 +22,7 @@ $ownershipMeter={
 function New-OwnershipJournal($Identity,$Field,$Original,$Desired,$Status,$ChangeStatus){
  $preview=[pscustomobject]@{schemaVersion=1;operationId=[guid]::NewGuid().ToString('N');identity=$Identity;owner=@{machine='Fixture';userSid='S-1-5-21-1-2-3-1001'};topologyHash='a'*64;original=@{$Field=@{known=$true;value=$Original}};desired=@{$Field=$Desired}}
  $change=[pscustomobject]@{name=$Field;status=$ChangeStatus;original=$Original;desired=$Desired;observed=$Desired}
+ if($ChangeStatus -eq 'leftAsSet'){$change|Add-Member errorKind 'leftAsSet';$change|Add-Member error 'Left as another program set it.'}
  return [pscustomobject]@{schemaVersion=1;status=$Status;preview=$preview;changes=@($change);reviewHash='b'*64;previewPath='C:\Fixture\preview.json';updatedAtUtc=[DateTime]::UtcNow.ToString('o')}
 }
 function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applied',[string]$ChangeStatus='applied'){

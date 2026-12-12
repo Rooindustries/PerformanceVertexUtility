@@ -311,6 +311,8 @@ try {
                     $snapshotsByKey[$snapshotKey] = $snapshot
                 } else {
                     $known = $snapshotsByKey[$snapshotKey]
+                    try { Assert-RooIndustriesClaimSnapshot $known 'Game priority' $sessionId -Polling }
+                    catch { $releaseProblem = $_.Exception.Message; continue }
                     $priorCount = $known.releasedControls.Count
                     $entryControlChanges = @($entryControlChanges | Where-Object {
                         $control = $_.control

@@ -50,7 +50,7 @@ function Invoke-CutApply {
     $original = @{ priorityClass = 'Normal'; memoryPriority = 5 }
     $planned = @{ priorityClass = 'BelowNormal'; memoryPriority = 2 }
     $processes = @(4101, 4102) | ForEach-Object {
-        [pscustomobject]@{ processId = $_; processName = "CutFixture$_.exe"; path = "C:\Fixtures\CutFixture$_.exe"; state = [pscustomobject]@{ priorityClass = $original.priorityClass; memoryPriority = $original.memoryPriority; memoryPriorityAvailable = $true; startTimeUtc = '2026-10-23 10:00:00Z' } }
+        [pscustomobject]@{ processId = $_; processName = "CutFixture$_.exe"; path = "C:\Fixtures\CutFixture$_.exe"; state = [pscustomobject]@{ priorityClass = $original.priorityClass; memoryPriority = $original.memoryPriority; memoryPriorityAvailable = $true; startTimeUtc = '2026-10-23T10:00:00Z' } }
     }
     $preview = [pscustomobject]@{ preview = @($processes | ForEach-Object {
         [pscustomobject]@{
