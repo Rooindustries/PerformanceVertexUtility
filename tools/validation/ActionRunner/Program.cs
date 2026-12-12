@@ -52,7 +52,7 @@ try
     var service = new LiveDataService(new BackendLocator(), recoveryDirectory);
     var reopened = new LiveDataService(new BackendLocator(), recoveryDirectory);
     foreach (var key in new[] { "catalog", "recovery", "status" })
-        foreach (var raise in new[] { "after registration", "during start", "before start", "before preload" })
+        foreach (var raise in new[] { "on return", "after registration", "during start", "before start", "before preload" })
         {
             var priority = await new OptimizerService(new BackendLocator(), recoveryDirectory).PreloadOrderAsync(key, raise);
             Check(priority == System.Diagnostics.ProcessPriorityClass.Normal, $"{key} helper runs at normal priority when raised {raise}", priority);
