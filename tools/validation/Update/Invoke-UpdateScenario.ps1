@@ -363,6 +363,15 @@ try{
    if($Scenario -eq 'manual-timeout'){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($ManualRetry){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($Scenario -eq 'settings-readonly'){
+    $effects=(ById 'EffectsToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    $expectedEffects=if([string]$effects.Current.ToggleState -eq 'On'){'0'}else{'1'}
+    $effects.Toggle()
+    WaitFor {
+     if(Test-HarnessPath $settingsPath){
+      $saved=[IO.File]::ReadAllText((Get-HarnessLongPath $settingsPath))|ConvertFrom-Json
+      $saved.reducedEffects -ceq $expectedEffects
+     }
+    } 15 "settings.json saved with reducedEffects=$expectedEffects"|Out-Null
     $settingsOriginal=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))
     $settingsAttributes=[IO.File]::GetAttributes((Get-HarnessLongPath $settingsPath))
     Test-AppearanceSaveDuringMove
