@@ -46,6 +46,15 @@ function Read-RooIndustriesSessionRecord([string]$Path,$SessionId,[switch]$Found
     if ($null -ne $SessionId -and [string]::CompareOrdinal([string](Get-RooIndustriesPropertyValue $record 'sessionId' ''), $SessionId) -ne 0) {
         throw 'STATE_ID_MISMATCH: The session saved under that id has a different id, so it was not used.'
     }
+    foreach ($key in 'activeRestraints','activeApplications') {
+        if (-not $record.PSObject.Properties[$key]) { continue }
+        if ($record.$key -isnot [array]) { throw [IO.InvalidDataException]::new("Invalid $key in '$Path'.") }
+        foreach ($active in $record.$key) {
+            $snapshot = $active
+            if ($null -ne $active -and $active.PSObject.Properties['snapshot']) { $snapshot = $active.snapshot }
+            Assert-RooIndustriesClaimSnapshot $snapshot "$key in '$Path'" $record.sessionId -ProcessPolicy:($key -eq 'activeApplications')
+        }
+    }
     return $record
 }
 
@@ -1199,6 +1208,7 @@ function Get-RooIndustriesProcessControlReadback {
 
 function Get-RooIndustriesRestorableProcessControls {
     param($Snapshot, $CurrentState)
+    Assert-RooIndustriesClaimSnapshot $Snapshot 'Process restore'
     $recorded = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges')
     foreach ($change in $recorded) { $change }
     foreach ($control in 'priorityClass', 'affinityMask', 'ioPriority', 'memoryPriority', 'gpuPriority') {
@@ -1219,7 +1229,7 @@ function Get-RooIndustriesRestoreControlOwnershipReason {
     param([System.Diagnostics.Process]$Process, [string]$Control, [switch]$ForPreview)
     try {
         if (Test-RooIndustriesGovernorOwnsControl $Process $Control) { return $script:RooIndustriesGovernorManaged }
-        $native = switch ($Control) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $Control } }
+        $native = Get-RooIndustriesClaimField $Control
         if (@(Get-RooIndustriesProcessOperationControls $Process -ForPreview:$ForPreview) -contains $native) { return $script:RooIndustriesProcessOperationManaged }
     } catch {
         if ($_.Exception -is [IO.InvalidDataException]) { return $_.Exception.Message }
@@ -1228,28 +1238,128 @@ function Get-RooIndustriesRestoreControlOwnershipReason {
     return $null
 }
 
-function Get-RooIndustriesSnapshotRecord {
-    param($Snapshot)
-    $stamp = [string](Get-RooIndustriesPropertyValue $Snapshot 'capturedAtUtc' '')
-    if ([string]::IsNullOrWhiteSpace($stamp)) { return '' }
-    return [string](Get-RooIndustriesPropertyValue $Snapshot 'sessionId' '') + '|' + $stamp
+function Assert-RooIndustriesClaimSnapshot {
+    param($Snapshot, [string]$Feature, [string]$SessionId, [switch]$Polling, [switch]$ProcessPolicy)
+    $session = $Snapshot.sessionId
+    $record = "$Feature snapshot '$session|$($Snapshot.capturedAtUtc)'"
+    $processId = $Snapshot.processId
+    $startField = if ($ProcessPolicy) { 'startTimeUtc' } else { 'processStartTimeUtc' }
+    if ($null -eq (ConvertFrom-RooIndustriesClaimTime $Snapshot.$startField)) {
+        throw [IO.InvalidDataException]::new("Live process start time could not be verified. Invalid $startField in $record.")
+    }
+    if ($Snapshot -isnot [pscustomobject] -or -not (Test-RooIndustriesClaimNumber $processId ([int]::MaxValue)) -or $processId -eq 0 -or
+        ($null -ne $Snapshot.processName -and $Snapshot.processName -isnot [string]) -or
+        ($null -ne $Snapshot.executablePath -and $Snapshot.executablePath -isnot [string]) -or
+        ([string]::IsNullOrWhiteSpace($Snapshot.processName) -and [string]::IsNullOrWhiteSpace($Snapshot.executablePath)) -or
+        $null -eq (ConvertFrom-RooIndustriesClaimTime $Snapshot.capturedAtUtc) -or
+        ($Polling -and ($null -eq $session -or $Snapshot.controlChanges -isnot [array])) -or
+        ($Snapshot.PSObject.Properties['sessionId'] -and ($session -isnot [string] -or [string]::IsNullOrWhiteSpace($session) -or $session.Contains('|') -or ($SessionId -and $SessionId -cne $session)))) {
+        throw [IO.InvalidDataException]::new("Invalid process identity or time in $record.")
+    }
+    $controls = @{priorityClass='cpuPriority';affinityMask='affinity';ioPriority='ioPriority';memoryPriority='memoryPriority';gpuPriority='gpuPriority'}
+    $hasOriginal = $false
+    $zeroAffinity = $false
+    foreach ($control in $controls.Keys) {
+        foreach ($prefix in 'original','applied','proposed') {
+            $value = $Snapshot.($prefix + $control)
+            if ($null -eq $value) { continue }
+            if ($Snapshot.PSObject.Properties['controlChanges'] -or $Snapshot.PSObject.Properties['appliedControls']) {
+                if ($control -eq 'affinityMask' -and ($value -is [int] -or $value -is [long]) -and $value -eq 0) {
+                    $zeroAffinity = $true
+                    continue
+                }
+                if ($control -in 'ioPriority','gpuPriority' -and $value -is [string] -and $value -cmatch '^Unknown\(-?[0-9]+\)$') { continue }
+            }
+            if (-not (Test-RooIndustriesClaimValue $controls[$control] $value)) {
+                throw [IO.InvalidDataException]::new("Invalid $prefix $control in $record.")
+            }
+            if ($prefix -eq 'original') { $hasOriginal = $true }
+        }
+    }
+    foreach ($key in 'controlChanges','appliedControls','releasedControls') {
+        $property = $Snapshot.PSObject.Properties[$key]
+        if (-not $property) { continue }
+        if ($property.Value -isnot [array]) { throw [IO.InvalidDataException]::new("Invalid $key list in $record.") }
+        $seen = @{}
+        foreach ($item in $property.Value) {
+            $control = $item
+            if ($key -ne 'releasedControls') {
+                if ($item -isnot [pscustomobject] -or ($item.PSObject.Properties['blocked'] -and $item.blocked -isnot [bool]) -or
+                    ($item.PSObject.Properties['outcome'] -and ($item.outcome -isnot [string] -or $item.outcome -cnotin 'pending','applyIntent','applied','failed')) -or
+                    ($item.PSObject.Properties['state'] -and ($item.state -isnot [string] -or $item.state -cnotin 'pending','unchanged','applyIntent','applied','restored'))) {
+                    throw [IO.InvalidDataException]::new("Invalid $key entry in $record.")
+                }
+                $control = $item.control
+            }
+            if ($control -isnot [string] -or $control -cnotin $controls.Keys -or $seen.ContainsKey($control)) {
+                throw [IO.InvalidDataException]::new("Invalid or repeated control in $key in $record.")
+            }
+            $seen[$control] = $true
+            $native = $controls[$control]
+            if (-not (Test-RooIndustriesClaimValue $native $Snapshot.('original' + $control))) {
+                throw [IO.InvalidDataException]::new("Invalid original $control in $record.")
+            }
+            if ($key -eq 'releasedControls') { continue }
+            if ($zeroAffinity -and $control -eq 'affinityMask') { throw [IO.InvalidDataException]::new("Invalid recorded affinity mask in $record.") }
+            $proposed = $item.proposedValue
+            if (-not $item.PSObject.Properties['proposedValue']) {
+                $proposed = $Snapshot.('applied' + $control)
+                if ($null -eq $proposed) { $proposed = $Snapshot.('proposed' + $control) }
+            }
+            if (-not (Test-RooIndustriesClaimValue $native $proposed) -or
+                ($null -ne $item.currentValue -and -not (Test-RooIndustriesClaimValue $native $item.currentValue)) -or
+                ($null -ne $item.writtenValue -and -not (Test-RooIndustriesClaimValue $native $item.writtenValue))) {
+                throw [IO.InvalidDataException]::new("Invalid saved $control value in $record.")
+            }
+        }
+    }
+    if (-not $hasOriginal -and -not $Snapshot.PSObject.Properties['controlChanges'] -and -not $Snapshot.PSObject.Properties['appliedControls']) {
+        throw [IO.InvalidDataException]::new("No saved settings in $record.")
+    }
+}
+
+function Assert-RooIndustriesClaimBackup {
+    param($Backup, [string]$Feature, [string]$Path, [switch]$ProcessPolicy)
+    if ($Backup -isnot [pscustomobject] -or $Backup.snapshots -isnot [array] -or
+        ($Backup.PSObject.Properties['sessionId'] -and ($Backup.sessionId -isnot [string] -or [string]::IsNullOrWhiteSpace($Backup.sessionId) -or $Backup.sessionId.Contains('|')))) {
+        throw [IO.InvalidDataException]::new("Invalid $Feature backup in '$Path'.")
+    }
+    foreach ($snapshot in $Backup.snapshots) {
+        try { Assert-RooIndustriesClaimSnapshot $snapshot $Feature $Backup.sessionId -ProcessPolicy:$ProcessPolicy }
+        catch { throw [IO.InvalidDataException]::new("Could not read '$Path'. " + $_.Exception.Message, $_.Exception) }
+        if ($Backup.sessionId -and -not $snapshot.PSObject.Properties['sessionId']) {
+            $snapshot | Add-Member -NotePropertyName sessionId -NotePropertyValue $Backup.sessionId
+        }
+    }
 }
 
 function Test-RooIndustriesSnapshotReleased {
-    param($Snapshot, [string]$Control, [string]$Feature)
-    $record = Get-RooIndustriesSnapshotRecord $Snapshot
-    $field = switch ($Control) { 'priorityClass' { 'originalPriorityClass' } 'affinityMask' { 'originalAffinityMask' } 'ioPriority' { 'originalIoPriority' } 'memoryPriority' { 'originalMemoryPriority' } 'gpuPriority' { 'originalGpuPriority' } default { $null } }
-    $started = [DateTime]::MinValue
-    $processId = Get-RooIndustriesPropertyValue $Snapshot 'processId' 0
-    if ([string]::IsNullOrWhiteSpace($Feature) -or [string]::IsNullOrWhiteSpace($record) -or $null -eq $field -or ($processId -isnot [int] -and $processId -isnot [long]) -or
-        -not [DateTime]::TryParse([string](Get-RooIndustriesPropertyValue $Snapshot 'processStartTimeUtc' ''), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$started)) { return $false }
-    $created = $started.ToUniversalTime().ToFileTimeUtc()
-    $original = Get-RooIndustriesPropertyValue $Snapshot $field $null
-    $native = switch ($Control) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $Control } }
-    foreach ($release in @(Read-RooIndustriesProcessOperationReleases)) {
-        if ($release.processId -eq $processId -and $release.creationTimeFileTimeUtc -eq $created -and $release.control -ceq $native -and $release.feature -ceq $Feature -and $release.record -ceq $record -and
-            (Test-RooIndustriesControlValueEqual $Control $release.original $original)) { return $true }
+    param($Snapshot, [string]$Control, [string]$Feature, $Lookup = $null)
+    $polling = $null -ne $Lookup
+    Assert-RooIndustriesClaimSnapshot $Snapshot $Feature -Polling:$polling
+    if (-not $Feature) { return $false }
+    $native = Get-RooIndustriesClaimField $Control
+    $processId = $Snapshot.processId
+    $stamp = $Snapshot.capturedAtUtc
+    $started = ConvertFrom-RooIndustriesClaimTime $Snapshot.processStartTimeUtc
+    if ($stamp -is [DateTime]) { $stamp = $stamp.ToUniversalTime().ToString('o') }
+    $record = "$($Snapshot.sessionId)|$stamp"
+    if ($Snapshot.releasedControls -ccontains $Control) { return $true }
+    if ($polling -and $Snapshot.controlChanges.control -cnotcontains $Control) {
+        if ($Lookup.failure) { throw [IO.InvalidDataException]::new($Lookup.failure) }
+        return $false
     }
+    $created = $started.ToFileTimeUtc()
+    $original = $Snapshot.('original' + $Control)
+    if (-not $polling) { $Lookup = Read-RooIndustriesProcessOperationReleases }
+    foreach ($release in $Lookup.releases) {
+        if ($release.pending) { continue }
+        if ($release.processId -eq $processId -and $release.creationTimeFileTimeUtc -eq $created -and $release.control -ceq $native -and $release.feature -ceq $Feature -and $release.record -ceq $record -and
+            (Test-RooIndustriesControlValueEqual $Control $release.original $original)) {
+            return $true
+        }
+    }
+    if ($Lookup.failure) { throw [IO.InvalidDataException]::new($Lookup.failure) }
     return $false
 }
 
@@ -1298,16 +1408,8 @@ function Split-RooIndustriesLeftAsSetRestoreChanges {
     $left = New-Object System.Collections.Generic.List[object]
     $original = New-Object System.Collections.Generic.List[object]
     $seen = @{}
+    Assert-RooIndustriesClaimSnapshot $Snapshot $Feature
     $savedChanges = @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges')
-    $savedListProperty = if ($null -ne $Snapshot) { $Snapshot.PSObject.Properties['controlChanges'] } else { $null }
-    $savedListValid = $null -eq $savedListProperty -or $savedListProperty.Value -is [array]
-    foreach ($savedChange in $savedChanges) {
-        $savedControl = Get-RooIndustriesPropertyValue $savedChange 'control' $null
-        if ($savedControl -isnot [string] -or $savedControl -notin @('priorityClass', 'affinityMask', 'ioPriority', 'memoryPriority', 'gpuPriority')) {
-            $savedListValid = $false
-            break
-        }
-    }
     foreach ($change in @(Get-RooIndustriesArray $Changes)) {
         $control = [string](Get-RooIndustriesPropertyValue $change 'control' '')
         if ($seen.ContainsKey($control)) { continue }
@@ -1321,7 +1423,7 @@ function Split-RooIndustriesLeftAsSetRestoreChanges {
             default { $null }
         }
         $matchingSaved = @($savedChanges | Where-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $control })
-        if ($null -ne $Snapshot -and $savedListValid -and $null -ne $suffix -and $matchingSaved.Count -eq 0) {
+        if ($null -ne $suffix -and $matchingSaved.Count -eq 0) {
             $originalProperty = $Snapshot.PSObject.Properties['original' + $suffix]
             $proposedProperty = $Snapshot.PSObject.Properties['proposed' + $suffix]
             $legacyAppliedProperty = $Snapshot.PSObject.Properties['applied' + $suffix]
@@ -1382,9 +1484,16 @@ function Split-RooIndustriesLeftAsSetRestoreChanges {
             $original.Add([pscustomobject]@{ control = $control; originalValue = $savedOriginal; appliedValue = $applied.value; appliedKnown = $applied.known }) | Out-Null
             continue
         }
-        if ($readable -and $applied.known -and $applied.verified -and (Test-RooIndustriesControlValueEqual $control $current $applied.value) -and (Test-RooIndustriesSnapshotReleased $Snapshot $control $Feature)) {
-            $original.Add([pscustomobject]@{ control = $control; originalValue = $current; appliedValue = $applied.value; appliedKnown = $applied.known }) | Out-Null
-            continue
+        if ($readable -and $applied.known -and $applied.verified -and (Test-RooIndustriesControlValueEqual $control $current $applied.value)) {
+            try {
+                if (Test-RooIndustriesSnapshotReleased $Snapshot $control $Feature) {
+                    $original.Add([pscustomobject]@{ control = $control; originalValue = $current; appliedValue = $applied.value; appliedKnown = $applied.known }) | Out-Null
+                    continue
+                }
+            } catch {
+                $change.blocked = $true
+                $change.blockedReason = $_.Exception.Message
+            }
         }
         if ($readable -and $applied.known -and $applied.verified -and -not (Test-RooIndustriesControlValueEqual $control $current $applied.value)) {
             $left.Add([pscustomobject]@{ control = $control; currentValue = $current; appliedValue = $applied.value; originalValue = $savedOriginal; outcome = 'leftAsSet'; reason = $script:RooIndustriesLeftAsSet }) | Out-Null
@@ -1471,6 +1580,7 @@ function Confirm-RooIndustriesRestoreControl {
     $instanceHeld = $false
     $queryHandle = [IntPtr]::Zero
     try {
+        Assert-RooIndustriesClaimSnapshot $Snapshot $Feature
         $gate = Enter-RooIndustriesGovernorGate -Seconds 2
         if ($null -eq $gate) { throw $script:RooIndustriesGovernorBusy }
         $originalField = switch ($control) {

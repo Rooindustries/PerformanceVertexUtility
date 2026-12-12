@@ -112,8 +112,13 @@ public static class OperationFiles
     public static T Deserialize<T>(byte[] bytes)
     {
         using var document = JsonDocument.Parse(bytes);
-        CheckProperties(document.RootElement);
-        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
+        return Deserialize<T>(document.RootElement);
+    }
+
+    internal static T Deserialize<T>(JsonElement element)
+    {
+        CheckProperties(element);
+        return element.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
     public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));

@@ -1056,6 +1056,16 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     App.Live.ProcessPreviewText = JsonSerializer.Serialize(new { actionId = "performance.previewProfile", dryRun = true, status = "preview", preview = Array.Empty<object>() });
     await profiles.PreviewPlanCommand.ExecuteAsync(null);
     Check(profiles.ActionTitle == "Plan ready", "An identity-bound dry-run process preview is accepted");
+    App.Live.ProcessPreviewText = JsonSerializer.Serialize(new
+    {
+        actionId = "performance.previewProfile", dryRun = true, status = "preview", result = (object?)null,
+        preview = new[] { new { processName = "Peer", controlChanges = new[] { new { control = "priorityClass", currentValue = "Normal", proposedValue = "BelowNormal" } } } },
+        warnings = new[] { new { code = "PROCESS_PROFILE_PREVIEW_ONLY", message = "Preview built without applying process priority changes." } },
+        errors = Array.Empty<object>(),
+    });
+    await profiles.PreviewPlanCommand.ExecuteAsync(null);
+    Check(profiles.ActionTitle == "Plan ready" && profiles.ActionDetail == "preview: 1 process control item reviewed.\nPeer: CPU Normal → BelowNormal",
+        "A matching preview shows the item count and proposed control despite the routine preview notice | " + profiles.ActionDetail);
 
     App.Live.ProcessApplyText = null;
     App.Live.LastError = "Controlled process apply failure";
@@ -1136,6 +1146,14 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "success", backup = new { location = oldBackup, backupId = "other" }, result = new { status = "success", changedItems = Array.Empty<object>() } });
         await profiles.RestoreProfileCommand.ExecuteAsync(null);
         Check(profiles.RestoreAvailable && profiles.ActionTitle != "Restore complete", "A restore receipt for another artifact cannot clear recovery");
+        App.Live.ProcessRestoreText = JsonSerializer.Serialize(new
+        {
+            actionId = "performance.rollbackProfile", dryRun = false, status = "failed", result = (object?)null,
+            errors = new[] { new { message = " " }, new { message = "The process start time is missing." } },
+        });
+        await profiles.RestoreProfileCommand.ExecuteAsync(null);
+        Check(profiles.RestoreAvailable && profiles.ActionTitle == "Restore needs attention" && profiles.ActionDetail == "The process start time is missing.",
+            "A failed restore keeps recovery and shows the first nonblank error");
         App.Live.ProcessRestoreText = null;
         App.Live.LastError = "Controlled process restore failure";
         await profiles.RestoreProfileCommand.ExecuteAsync(null);

@@ -26,6 +26,7 @@ function Enter-RooIndustriesGovernorGate { param([double]$Seconds = 30) return [
 function Exit-RooIndustriesGovernorGate { param($Gate) }
 function Test-RooIndustriesGovernorOwnsControl { param($Process, $Control) return $false }
 function Get-RooIndustriesProcessOperationControls { param($Process, [switch]$ForPreview) return @() }
+function Get-RooIndustriesLocalDataRoot { return Join-Path $PSScriptRoot 'data' }
 function Open-RooIndustriesProcessControlHandle { param($Process, $Access) return [IntPtr]1 }
 function Get-Process {
     [CmdletBinding()]
@@ -78,7 +79,7 @@ function Invoke-RestoreCase {
     $sessionPath = Join-Path $directory 'session.json'
     $backupPath = Join-Path $directory 'backup.json'
     $state = [pscustomobject]@{ priorityClass = 'Normal'; affinityMask = 15; ioPriority = 'Normal'; memoryPriority = 5; gpuPriority = 'Normal'; gpuPriorityAvailable = $true; memoryPriorityAvailable = $true; ioPriorityAvailable = $true; exists = $true }
-    $snapshot = [pscustomobject]@{ processId = $PID; processName = ([Diagnostics.Process]::GetCurrentProcess().ProcessName + '.exe'); executablePath = 'C:\Games\FixtureGame.exe'; processStartTimeUtc = '2026-10-23T00:00:00Z'; controlChanges = @() }
+    $snapshot = [pscustomobject]@{ processId = $PID; processName = ([Diagnostics.Process]::GetCurrentProcess().ProcessName + '.exe'); executablePath = 'C:\Games\FixtureGame.exe'; processStartTimeUtc = '2026-10-23T00:00:00Z'; capturedAtUtc = '2026-10-23T00:00:01Z'; controlChanges = @() }
     foreach ($control in $Controls) {
         $state.($control.name) = if ($Original) { $control.original } else { $control.applied }
         $snapshot | Add-Member -NotePropertyName $control.field -NotePropertyValue $(if ($MissingOriginal) { $null } else { $control.original })
@@ -92,6 +93,7 @@ function Invoke-RestoreCase {
     Write-RooIndustriesGameTuneJsonFile $session $sessionPath
     Write-RooIndustriesGameTuneJsonFile $backup $backupPath
     $backupHash = (Get-FileHash -LiteralPath $backupPath).Hash
+    $sessionHash = (Get-FileHash -LiteralPath $sessionPath).Hash
     $birth = [DateTime]::MinValue
     [void][DateTime]::TryParse([string](Get-RooIndustriesPropertyValue (Read-RooIndustriesJsonFile $backupPath).snapshots[0] 'processStartTimeUtc' ''), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$birth)
     [RooIndustriesNativeProcessControl]::Created = $birth.ToUniversalTime().ToFileTimeUtc()
@@ -150,7 +152,11 @@ function Invoke-RestoreCase {
         else { -not $result.restorable -and $result.result.summary -ceq $summary.Replace('0 restored', '1 restored') }
         Check ($closed -and $said) "$Name puts back every control from a value it wrote earlier, says so and finishes"
     } elseif ($MissingApplied -or $MissingOriginal) {
-        Check ($writes.Count -eq 0 -and $saved.restorable -and $saved.sessionStatus -ne 'completed') "$Name keeps values and evidence when saved control evidence is missing or unconfirmed"
+        $reason = if ($MissingOriginal) { 'Invalid original priorityClass' } else { 'Invalid saved priorityClass value' }
+        $message = [string]$result.errors[0].message
+        Check ($writes.Count -eq 0 -and $saved.restorable -and $result.restorable -and $result.status -eq 'failed' -and
+            $message.Contains([IO.Path]::GetFullPath($backupPath)) -and $message.Contains($reason) -and
+            (Get-FileHash -LiteralPath $sessionPath).Hash -ceq $sessionHash) "$Name identifies the missing value and keeps the session and settings intact"
     } elseif ($Outcome -eq 'pending') {
         $kept = @($Controls | ForEach-Object { $snapshot.processName + ' ' + $labels[$_.name] + ' (' + $_.applied + ')' }) -join ', '
         $left = @($saved.leftAsSetItems | Where-Object { $_.reason -ceq $script:RooIndustriesLeftAsSet })
@@ -229,7 +235,7 @@ try {
             $data.backupManifestPath = if ($item.restorable) { Join-Path (Split-Path $item.path -Parent) 'backup.json' } else { $null }
             if (-not $item.restorable) { $data.changedItems = @(); $data.pollCount = 0 }
             Write-RooIndustriesGameTuneJsonFile $data $item.path
-            if ($item.restorable) { Write-RooIndustriesGameTuneJsonFile ([pscustomobject]@{ actionId = 'performance.gameTune.startSession'; dryRun = $false; backupId = 'current-backup'; sessionId = $item.id; profileId = $data.profileId; snapshots = @(@{ processId = 123; processName = 'FixtureGame.exe'; originalPriorityClass = 'Normal' }) }) $data.backupManifestPath }
+            if ($item.restorable) { Write-RooIndustriesGameTuneJsonFile ([pscustomobject]@{ actionId = 'performance.gameTune.startSession'; dryRun = $false; backupId = 'current-backup'; sessionId = $item.id; profileId = $data.profileId; snapshots = @(@{ processId = 123; processName = 'FixtureGame.exe'; processStartTimeUtc = $item.started; capturedAtUtc = $item.started; originalPriorityClass = 'Normal' }) }) $data.backupManifestPath }
         }
         $oldBytes = [IO.File]::ReadAllText($oldPath)
         $newBytes = [IO.File]::ReadAllText($newPath)

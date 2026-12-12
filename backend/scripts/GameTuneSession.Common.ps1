@@ -305,6 +305,7 @@ function Repair-RooIndustriesInterruptedGameTuneSession {
             $backupPath = Resolve-RooIndustriesSessionBackupFile $SessionPath ([string](Get-RooIndustriesPropertyValue $Session 'backupManifestPath' ''))
             if (-not [string]::IsNullOrWhiteSpace($backupPath)) {
                 $backup = Read-RooIndustriesJsonFile $backupPath
+                Assert-RooIndustriesClaimBackup $backup 'Game priority' $backupPath
                 if (-not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) ([string](Get-RooIndustriesPropertyValue $Session 'sessionId' ''))) -or
                     -not (Test-RooIndustriesSameId ([string](Get-RooIndustriesPropertyValue $backup 'profileId' '')) ([string](Get-RooIndustriesPropertyValue $Session 'profileId' '')))) { throw 'The interrupted session and backup do not match.' }
                 foreach ($snapshot in @(Get-RooIndustriesPropertyArray $backup 'snapshots')) {

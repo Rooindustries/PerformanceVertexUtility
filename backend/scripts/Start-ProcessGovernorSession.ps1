@@ -152,7 +152,7 @@ function Get-GovernorRestoreChanges {
     if (-not [string]::IsNullOrWhiteSpace([string]$originalGpuPriority) -and (Test-RooIndustriesGpuPriorityAllowed ([string]$originalGpuPriority)) -and [string](Get-RooIndustriesPropertyValue $CurrentState 'gpuPriority' $null) -ne [string]$originalGpuPriority -and [bool](Get-RooIndustriesPropertyValue $CurrentState 'gpuPriorityAvailable' $false)) {
         $changes.Add((New-RooIndustriesControlChange 'gpuPriority' (Get-RooIndustriesPropertyValue $CurrentState 'gpuPriority' $null) $originalGpuPriority 'restoreGpuPriority' 'Restore original GPU scheduling priority after governor restraint.')) | Out-Null
     }
-    return @(Select-RooIndustriesGovernorOwnedRestoreChanges $Snapshot @($changes.ToArray()))
+    return $changes.ToArray()
 }
 
 function Get-GovernorProcessKey {
@@ -165,6 +165,7 @@ function Get-GovernorProcessKey {
 
 function Invoke-GovernorActiveRestore {
     param(
+        [hashtable]$ReleasePoll,
         [string]$Key,
         [object]$Active,
         [object]$Process,
@@ -178,6 +179,8 @@ function Invoke-GovernorActiveRestore {
         [string]$Reason,
         [datetime]$Now
     )
+    $snapshot = Get-RooIndustriesPropertyValue $Active 'snapshot' $null
+    Assert-RooIndustriesClaimSnapshot $snapshot 'Background limits' $sessionId
     $restrainedAt = [datetime](Get-RooIndustriesPropertyValue $Active 'restrainedAtLocal' $Now)
     $minimumElapsed = (($Now - $restrainedAt).TotalSeconds -ge [double]$Config.minimumRestraintSeconds)
     $cpuPercent = [double](Get-RooIndustriesPropertyValue $Process 'cpuPercent' 0)
@@ -203,7 +206,6 @@ function Invoke-GovernorActiveRestore {
         return $false
     }
 
-    $snapshot = Get-RooIndustriesPropertyValue $Active 'snapshot' $null
     $candidate = Get-RooIndustriesProcessGovernorLiveIdentity ([pscustomobject]@{
         processId = Get-RooIndustriesPropertyValue $snapshot 'processId' 0
         processName = Get-RooIndustriesPropertyValue $snapshot 'processName' ''
@@ -215,11 +217,14 @@ function Invoke-GovernorActiveRestore {
     }
 
     $currentState = Get-RooIndustriesProcessControlState ([int](Get-RooIndustriesPropertyValue $snapshot 'processId' 0)) $null -ReadGpu:(Test-RooIndustriesEntryHasGpuControl $snapshot)
-    $restoreChanges = @(Get-GovernorRestoreChanges $snapshot $currentState)
+    $plan = Get-RooIndustriesPollControlPlan $ReleasePoll $candidate.process @(Get-GovernorRestoreChanges $snapshot $currentState) $snapshot
+    if ($ReleasePoll.lookup.failure) { return $false }
+    $restoreChanges = @(Select-RooIndustriesGovernorOwnedRestoreChanges $snapshot $plan.changes $ReleasePoll.lookup)
     $appliedRestoreControls = New-Object System.Collections.Generic.List[object]
     $restoreFailed = $false
     foreach ($change in $restoreChanges) {
         if([bool](Get-RooIndustriesPropertyValue $change 'blocked' $false)) {
+            if (Get-RooIndustriesPropertyValue $change 'restorePending' $false) { $restoreFailed = $true }
             $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONFLICT' ([string]$change.blockedReason) 'warning' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $false 'Inspect the external process-control change before restoring it.' $null))|Out-Null
             continue
         }
@@ -238,7 +243,7 @@ function Invoke-GovernorActiveRestore {
         $RestoredItems.Add($restoreItem) | Out-Null
         $PollRestoredItems.Add($restoreItem) | Out-Null
     }
-    if ($restoreFailed) { return $false }
+    if ($restoreFailed -or $plan.restorePending) { return $false }
     $ActiveRestraints.Remove($Key)
     $LastRestoreAt[$Key] = $Now
     return $true
@@ -415,6 +420,7 @@ try {
         }
         try {
             if ($null -ne $gate) {
+                $releasePoll = @{}
                 $pollDecisions = @{}
                 foreach ($proc in @(Get-RooIndustriesPropertyArray $sample 'processes')) {
                     $processId = [int](Get-RooIndustriesPropertyValue $proc 'pid' 0)
@@ -456,6 +462,7 @@ try {
 
                     if ($activeRestraints.ContainsKey($key)) {
                         Invoke-GovernorActiveRestore `
+                            -ReleasePoll $releasePoll `
                             -Key $key `
                             -Active $activeRestraints[$key] `
                             -Process $proc `
@@ -504,8 +511,9 @@ try {
                         $skipped.Add($skip) | Out-Null
                         $pollSkipped.Add($skip) | Out-Null
                     }
-                    $entryChanges = @(Get-RooIndustriesPropertyArray $livePlan 'changes')
-                    if ($entryChanges.Count -eq 0) {
+                    $plan = Get-RooIndustriesPollControlPlan $releasePoll $identity.process $livePlan.changes
+                    $entryChanges = $plan.changes
+                    if ($releasePoll.lookup.failure -or $entryChanges.Count -eq 0) {
                         continue
                     }
                     $snapshot = [pscustomobject]@{
@@ -612,6 +620,9 @@ try {
                 $logs.Add($logEntry) | Out-Null
                 Add-RooIndustriesProcessGovernorLogFileEntry $sessionFiles.Events $logEntry
 
+                if ($releasePoll.lookup.failure) {
+                    $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RELEASE_UNREADABLE' $releasePoll.lookup.failure 'warning' 'performance.governor' $sessionId $false 'The next poll tries again.' $null)) | Out-Null
+                }
                 $state.pollCount = $pollIndex
                 $state.changedItems = @($changed.ToArray())
                 $state.skippedItems = @($skipped.ToArray())
@@ -644,36 +655,50 @@ try {
         }
         $finalPollRestored = New-Object System.Collections.Generic.List[object]
         $finalPollSkipped = New-Object System.Collections.Generic.List[object]
-        foreach ($key in @($activeRestraints.Keys)) {
-            if ($finalProcessByKey.ContainsKey([string]$key)) {
-                $finalNow = Get-Date
-                Invoke-GovernorActiveRestore `
-                    -Key ([string]$key) `
-                    -Active $activeRestraints[$key] `
-                    -Process $finalProcessByKey[[string]$key] `
-                    -Config $config `
-                    -ActiveRestraints $activeRestraints `
-                    -LastRestoreAt $lastRestoreAt `
-                    -RestoredItems $restored `
-                    -PollRestoredItems $finalPollRestored `
-                    -Errors $errors `
-                    -PollIndex $finalPollIndex `
-                    -Reason 'Process CPU usage stayed below restore threshold in the final calm sample.' `
-                    -Now $finalNow | Out-Null
+        $releasePoll = @{}
+        $gate = Enter-RooIndustriesGovernorGate
+        try {
+            if ($null -eq $gate) {
+                $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_BUSY' 'A rule change kept the governor busy during the final sample.' 'warning' 'performance.governor' $sessionId $false 'Stop the session to restore remaining changes.' $null)) | Out-Null
             } else {
-                $active = $activeRestraints[$key]
-                $skip = [pscustomobject]@{
-                    processId = Get-RooIndustriesPropertyValue $active 'processId' 0
-                    processName = Get-RooIndustriesPropertyValue $active 'processName' ''
-                    ruleId = Get-RooIndustriesPropertyValue $active 'ruleId' ''
-                    reason = 'Restrained process exited before final calm restore.'
-                    pollIndex = $finalPollIndex
-                    skippedAtUtc = Get-RooIndustriesUtcStamp
+                foreach ($key in @($activeRestraints.Keys)) {
+                    if ($finalProcessByKey.ContainsKey([string]$key)) {
+                        $finalNow = Get-Date
+                        Invoke-GovernorActiveRestore `
+                            -ReleasePoll $releasePoll `
+                            -Key ([string]$key) `
+                            -Active $activeRestraints[$key] `
+                            -Process $finalProcessByKey[[string]$key] `
+                            -Config $config `
+                            -ActiveRestraints $activeRestraints `
+                            -LastRestoreAt $lastRestoreAt `
+                            -RestoredItems $restored `
+                            -PollRestoredItems $finalPollRestored `
+                            -Errors $errors `
+                            -PollIndex $finalPollIndex `
+                            -Reason 'Process CPU usage stayed below restore threshold in the final calm sample.' `
+                            -Now $finalNow | Out-Null
+                    } else {
+                        $active = $activeRestraints[$key]
+                        $skip = [pscustomobject]@{
+                            processId = Get-RooIndustriesPropertyValue $active 'processId' 0
+                            processName = Get-RooIndustriesPropertyValue $active 'processName' ''
+                            ruleId = Get-RooIndustriesPropertyValue $active 'ruleId' ''
+                            reason = 'Restrained process exited before final calm restore.'
+                            pollIndex = $finalPollIndex
+                            skippedAtUtc = Get-RooIndustriesUtcStamp
+                        }
+                        $skipped.Add($skip) | Out-Null
+                        $finalPollSkipped.Add($skip) | Out-Null
+                        $activeRestraints.Remove($key)
+                    }
                 }
-                $skipped.Add($skip) | Out-Null
-                $finalPollSkipped.Add($skip) | Out-Null
-                $activeRestraints.Remove($key)
+                if ($releasePoll.lookup.failure) {
+                    $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RELEASE_UNREADABLE' $releasePoll.lookup.failure 'warning' 'performance.governor' $sessionId $false 'Stop the session to restore remaining changes.' $null)) | Out-Null
+                }
             }
+        } finally {
+            Exit-RooIndustriesGovernorGate $gate
         }
         if ($finalPollRestored.Count -gt 0 -or $finalPollSkipped.Count -gt 0) {
             $pollIndex = $finalPollIndex
