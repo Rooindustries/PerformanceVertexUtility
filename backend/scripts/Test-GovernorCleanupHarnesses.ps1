@@ -1,14 +1,53 @@
 $ErrorActionPreference='Stop'
-$governor=Join-Path $PSScriptRoot '..\..\tools\validation\Governor'
-$fixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-cleanup-'+[Guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($fixture)|Out-Null
+$root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$governor=Join-Path $root 'tools\validation\Governor'
+$runner=Join-Path $root 'tools\validation\Release\Invoke-IntegrationVerification.ps1'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile($runner,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'The integration runner does not parse'}
+foreach($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Assert-PlainRecoveryPath','New-SealedDirectory','Assert-SealedRecovery'},$false)){. ([scriptblock]::Create($node.Extent.Text))}
+$frame='C:\Windows\Temp\roo-industries-percent-folders'
+$marker=Join-Path $frame 'fixture-owner.txt'
+$frameId=[Guid]::NewGuid().ToString('N')
+$fixture=Join-Path $frame $frameId
+$source=Join-Path $fixture 'source'
 $failed=@()
+$createdFixture=$false
+New-SealedDirectory $frame
 try {
+    New-SealedDirectory $fixture
+    $createdFixture=$true
+    [IO.File]::WriteAllText($marker,'Roo Industries percent folders owned scratch')
+    New-SealedDirectory $source
+    foreach($folder in 'tools','tools\validation','tools\validation\Governor','tools\validation\LoadTimes','backend','backend\scripts','backend\native','backend\native\ProcessOutput'){
+        New-SealedDirectory (Join-Path $source $folder)
+    }
+    $files=@{}
+    foreach($name in @(
+        'tools/validation/Governor/Test-GovernorInstalled.ps1'
+        'tools/validation/LoadTimes/CleanupOwnership.Common.ps1'
+        'backend/scripts/BrandCompatibility.Common.ps1'
+        'backend/scripts/Start-RooIndustriesHelper.cmd'
+        'backend/native/ProcessOutput/RooIndustriesProcessStop.cs'
+    )){
+        $original=Join-Path $root $name
+        $files[$name]=(Get-FileHash -LiteralPath $original).Hash
+        [IO.File]::Copy($original,(Join-Path $source $name))
+    }
+    $manifest=@{
+        protocol='roo-industries-source-snapshot/v2'
+        machine=$env:COMPUTERNAME
+        sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        frameId=$frameId
+        files=$files
+    }
+    $manifest|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $source 'source-verification.json') -Encoding UTF8
     foreach($run in @(
         @{name='Test-GovernorOtherUserCleanup.ps1';passes=18;arguments=@('-OutDir',(Join-Path $fixture 'other-user'))},
         @{name='Test-GovernorOtherUserInterrupted.ps1';passes=3;arguments=@()},
         @{name='Test-GovernorEnvironmentCleanup.ps1';passes=6;arguments=@('-Script',(Join-Path $PSScriptRoot 'GovernorScenarios\Launcher.ps1'),'-OutDir',(Join-Path $fixture 'environment'))},
-        @{name='Test-GovernorFixtureCleanup.ps1';passes=3;arguments=@('-Script',(Join-Path $governor 'Test-GovernorSetupFallbacks.ps1'),'-OutDir',(Join-Path $fixture 'identity'))}
+        @{name='Test-GovernorFixtureCleanup.ps1';passes=3;arguments=@('-Script',(Join-Path $governor 'Test-GovernorSetupFallbacks.ps1'),'-OutDir',(Join-Path $fixture 'identity'))},
+        @{name='Test-InstalledFixtureOwnership.ps1';passes=15;arguments=@('-Source',$source,'-OutDir',(Join-Path $fixture 'installed'),'-ExpectedMachine',$env:COMPUTERNAME)}
     )){
         $arguments=$run.arguments;$answer=$null
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $governor $run.name) @arguments|Tee-Object -Variable answer
@@ -16,7 +55,12 @@ try {
         if($LASTEXITCODE -ne 0 -or $fails -or $skips -or $passes -ne $run.passes){$failed+=$run.name+': exit '+$LASTEXITCODE+', PASS '+$passes+' of '+$run.passes+', FAIL '+$fails+', SKIP '+$skips}
     }
 } finally {
-    if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}
+    if($createdFixture){
+        Assert-PlainRecoveryPath $fixture
+        Remove-Item -LiteralPath $fixture -Recurse -Force
+        [IO.File]::Delete($marker)
+    }
+    [IO.Directory]::Delete($frame)
 }
 if($failed.Count){throw ('These governor cleanup harnesses did not pass: '+($failed -join '; '))}
-'Completed 4 governor cleanup harnesses.'
+'Completed 5 governor cleanup harnesses.'
