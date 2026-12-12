@@ -435,7 +435,11 @@ function Test-ScenarioClaimsUndoReleaseSave {
     Assert ($retry.status -eq 'restored' -and $change.status -eq 'restored' -and -not $change.error -and $change.released[0].feature -eq 'Game priority') 'Retry saves the release using the value observed before the write'
 }
 
-function Test-ScenarioClaimsUndoIncompletePoll {
+function Test-ScenarioClaimsUndoIncompletePoll { Invoke-ClaimsUndoPoll }
+
+function Test-ScenarioClaimsUndoReadback { Invoke-ClaimsUndoPoll -FailReadback }
+
+function Invoke-ClaimsUndoPoll([switch]$FailReadback) {
     Initialize-ClaimsRedirect
     $repo=New-ClaimsRepo
     $state=Join-Path $repo 'backend\state'
@@ -450,16 +454,33 @@ function Test-ScenarioClaimsUndoIncompletePoll {
     $started=Wait-Until {(& $polls) -ge 1} 30
     Assert ($null -ne $started) 'The first poll saved its state'
     $before=& $polls
-    $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
-    $lock=[IO.File]::Open($applied.journal,'Open','Read','None')
-    try {
-        Assert ($undo.status -eq 'restored' -and (& $polls) -eq $before) 'Undo finished before the next poll'
-        $later=Wait-Until {(& $polls) -gt $before} 30
-        Assert ($null -ne $later -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'A poll that cannot read the release leaves the restored priority alone'
-    } finally {$lock.Dispose()}
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    if ($FailReadback) {
+        $call=Invoke-HostLater 'process-restore' $request @{ROO_INDUSTRIES_TEST_FAIL_RESTORE_READBACK='1'}
+        $failed=(Read-HostLater $call).data
+        Show-ClaimsJournal 'readbackFailure' $failed
+        $change=(Get-ClaimsChange $failed 'cpuPriority')[0]
+        Assert ($failed.status -eq 'needsReconciliation' -and $change.status -eq 'restoreIntent' -and $change.error -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The write succeeded but failed readback kept Undo pending'
+    }
+    $undo=Core 'process-restore' $request
+    Assert ($undo.status -eq 'restored' -and (& $polls) -eq $before) 'Undo finished before the next poll'
+    if (-not $FailReadback) {
+        $lock=[IO.File]::Open($applied.journal,'Open','Read','None')
+        try {
+            $later=Wait-Until {(& $polls) -gt $before} 30
+            Assert ($null -ne $later -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'A poll that cannot read the release leaves the restored priority alone'
+            $warnings=([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).warnings
+            $record=Split-Path (Split-Path $applied.journal -Parent) -Leaf
+            Assert (@($warnings|Where-Object {$_.message -like "*$record*journal.json*" -and $_.message -like '*used by another process*'}).Count -gt 0) 'The poll warning names the locked journal and its read error'
+        } finally {$lock.Dispose()}
+    }
     $before=& $polls
     $later=Wait-Until {(& $polls) -gt $before} 30
-    Assert ($null -ne $later -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'A later poll sees the release'
+    $priority=Read-Field $probe 'cpuPriority'
+    Show-ClaimsJournal 'beforeNextPoll' $undo
+    Note 'nextPriority' $priority
+    $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+    Assert ($null -ne $later -and $priority -eq 'Normal' -and @($change.released|Where-Object {$_.feature -eq 'Game priority'}).Count -eq 1) 'The next poll honors the single verified release'
     $away=$applied.journal+'.away'
     [IO.File]::Move($applied.journal,$away)
     try {

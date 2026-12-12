@@ -406,6 +406,9 @@ public sealed class ProcessControlEngine
                     ReleasedClaim[] releases = owned is not null && change.AppliedAtUtc is { } applied
                         ? owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released : [];
                     target.Write(change.Name, change.Original);
+#if GOVERNOR_TEST_HOOKS
+                    if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_FAIL_RESTORE_READBACK") == "1") throw new IOException("Could not read the restored value.");
+#endif
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
                     if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
