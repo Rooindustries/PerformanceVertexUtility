@@ -52,7 +52,8 @@ try {
  $diagnostic=Join-Path $Frame ('d'+$RunName.PadRight(7,'0').Substring(0,7));New-SealedDirectory $diagnostic
  $probe=(Join-Path $diagnostic 'RooOptimizationSuite')+$relative;[IO.Directory]::CreateDirectory((Extended ([IO.Path]::GetDirectoryName($probe))))|Out-Null;[IO.File]::WriteAllBytes((Extended $probe),$bytes)
  $legacy=[IO.FileInfo]::new($probe);$legacy.Refresh()
- Require ([int]$legacy.Attributes -eq -1 -and [RecoveryLongProbe]::Attributes((Extended $probe)) -eq 32 -and $probe.Length -eq 260) 'native-long-path-exists-legacy-refresh-falsely-reparse'
+ $longPathsEnabled=[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem','LongPathsEnabled',0);if($longPathsEnabled -isnot [int] -or $longPathsEnabled -notin 0,1){throw 'Unexpected LongPathsEnabled value'}
+ Require ([int]$legacy.Attributes -eq @(-1,32)[$longPathsEnabled] -and [RecoveryLongProbe]::Attributes((Extended $probe)) -eq 32 -and $probe.Length -eq 260) 'native-long-path-exists-legacy-refresh-matches-long-path-setting'
  Pass 'source-destination-shape' @{sourceLength=$file.Length;probeLength=$probe.Length;originalCaseLength=260;relative=$relative;bytes=684;nativeHash=[RecoveryLongProbe]::Hash((Extended $file))}
  $bootstrap=[powershell]::Create()
  try {
@@ -115,7 +116,7 @@ try {
  Refuses {Get-RecoveryRows $auditParent} 'Audit ACL' 'audit-acl-still-refused'
  Require (@(@($adsFile,$link,$writer,$audit,$missing)|Where-Object {$_.Length -lt 260}).Count -eq 0) 'every-negative-fixture-uses-a-long-path'
  ExactRaw $original @(RawRows $source) 'original-and-foreign-sentinel-readonly-unchanged'
- $proof=@{machine=$env:COMPUTERNAME;sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;ps=$PSVersionTable.PSVersion.ToString();runnerHash=(Get-FileHash -LiteralPath $Runner).Hash;testHash=(Get-FileHash -LiteralPath $PSCommandPath).Hash;checks=$checks;source=$source;clone=$clone;asnow=$asnow;activated=$activated;json=$longJson;elapsedSeconds=$clock.Elapsed.TotalSeconds}
+ $proof=@{machine=$env:COMPUTERNAME;sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;ps=$PSVersionTable.PSVersion.ToString();longPathsEnabled=$longPathsEnabled;runnerHash=(Get-FileHash -LiteralPath $Runner).Hash;testHash=(Get-FileHash -LiteralPath $PSCommandPath).Hash;checks=$checks;source=$source;clone=$clone;asnow=$asnow;activated=$activated;json=$longJson;elapsedSeconds=$clock.Elapsed.TotalSeconds}
  [IO.File]::WriteAllText((Join-Path $backup 'proof.json'),($proof|ConvertTo-Json -Depth 8))
  $proof|ConvertTo-Json -Depth 8
 } catch {
