@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 try {
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
     $sourcePath = Join-Path $repoRoot 'backend\native\ProcessGovernor\RooIndustriesProcessGovernor.cs'
+    $validator = Get-Item -LiteralPath (Join-Path $repoRoot 'backend\native\Optimizer.Core\ClaimSnapshot.cs')
     if (-not (Test-Path -LiteralPath $sourcePath)) {
         throw "Native process governor source file was not found: $sourcePath"
     }
@@ -19,7 +20,7 @@ try {
     if ((Test-Path -LiteralPath $resolvedOutputPath) -and -not $Force) {
         $source = Get-Item -LiteralPath $sourcePath
         $existing = Get-Item -LiteralPath $resolvedOutputPath
-        if ($existing.LastWriteTimeUtc -ge $source.LastWriteTimeUtc) {
+        if ($existing.LastWriteTimeUtc -ge $source.LastWriteTimeUtc -and $existing.LastWriteTimeUtc -ge $validator.LastWriteTimeUtc) {
             $result = [pscustomobject]@{
                 actionId = 'performance.nativeGovernor.build'
                 schemaVersion = 1
@@ -47,7 +48,7 @@ try {
     }
 
     Ensure-RooIndustriesDirectory (Split-Path $resolvedOutputPath -Parent)
-    $compilerOutput = & $cscPath /nologo /optimize+ /target:exe /platform:x64 /out:$resolvedOutputPath /reference:System.Web.Extensions.dll $sourcePath 2>&1
+    $compilerOutput = & $cscPath /nologo /optimize+ /target:exe /platform:x64 /out:$resolvedOutputPath /reference:System.Web.Extensions.dll $sourcePath $validator.FullName 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "csc.exe failed with exit code $LASTEXITCODE :: $($compilerOutput -join ' ')"
     }

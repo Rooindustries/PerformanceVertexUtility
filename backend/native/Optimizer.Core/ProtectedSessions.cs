@@ -515,7 +515,7 @@ public sealed class ProtectedSessions
                     }
                     else if (!ProcessTarget.Equivalent(field.Name, field.Observed.Require(), desired))
                     {
-                        var journal = OperationFiles.Read<ProcessControlJournal>(field.JournalPath);
+                        var journal = ProcessControlEngine.ReadJournal(field.JournalPath);
                         var preview = OperationFiles.Read<ProcessControlPreview>(journal.PreviewPath, journal.ReviewHash);
                         identity.Verify(preview.Identity);
                         if (!ProcessTarget.Equivalent(field.Name, field.Observed.Require(), preview.Original[field.Name].Require())) throw new InvalidOperationException("The observed control differs from both the original and requested values.");
@@ -558,7 +558,7 @@ public sealed class ProtectedSessions
     {
         var field = game.Fields.SingleOrDefault(item => item.Name == "ioPriority");
         if (field?.JournalPath is null || !OperationFiles.WriteStarted<ProcessControlJournal>(field.JournalPath)) return null;
-        var journal = OperationFiles.Read<ProcessControlJournal>(field.JournalPath);
+        var journal = ProcessControlEngine.ReadJournal(field.JournalPath);
         game.Identity.Verify(journal.Preview.Identity);
         var change = journal.Changes.SingleOrDefault(item => item.Name == "ioPriority");
         return change is { Status: "applied" } && ProcessTarget.Equivalent("ioPriority", change.Desired, desired) ? ControlRead.From(change.Original) : null;
@@ -615,7 +615,7 @@ public sealed class ProtectedSessions
                         }
                         continue;
                     }
-                    var saved = OperationFiles.Read<ProcessControlJournal>(field.JournalPath!); game.Identity.Verify(saved.Preview.Identity);
+                    var saved = ProcessControlEngine.ReadJournal(field.JournalPath!); game.Identity.Verify(saved.Preview.Identity);
                     if (saved.Preview.Desired.Count != 1 || !saved.Preview.Desired.TryGetValue(field.Name, out var savedDesired) || !ProcessTarget.Equivalent(field.Name, savedDesired, state.Preview.Controls[field.Name])) throw new InvalidDataException("Native recovery belongs to another control.");
                     var retained = field.Name is "gpuPriority" or "ioPriority" ? gpuHandles?.Find(game.Identity) : null;
                     var result = (retained is null ? engine : engine.WithTarget(retained)).Restore(field.JournalPath!); field.Status = result.Status;

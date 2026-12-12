@@ -46,7 +46,7 @@ try {
             Assert-RooIndustriesOperationOwner $preview.owner
         } else {
             $journal=(Read-RooIndustriesOperationJson $JournalPath).data
-            if ($journal.kind -ne 'cpu-set-journal') { throw 'Input is not a CPU Set journal.' }
+            Assert-RooIndustriesClaimJournal $journal $JournalPath -CpuSelection
             $preview=$journal.preview
             Assert-RooIndustriesOperationOwner $preview.owner
         }
@@ -58,7 +58,8 @@ try {
             if ($null -eq $gate) { throw 'Another rule change is still running. Try again in a moment.' }
             if (Test-RooIndustriesOperationWriteStarted $JournalPath) {
                 $journal=(Read-RooIndustriesOperationJson $JournalPath).data
-                if ($journal.kind -ne 'cpu-set-journal' -or $journal.preview.operationId -cne $preview.operationId -or
+                Assert-RooIndustriesClaimJournal $journal $JournalPath -CpuSelection
+                if ($journal.preview.operationId -cne $preview.operationId -or
                     ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)) { throw 'Journal belongs to a different reviewed operation.' }
                 $preview=$journal.preview
                 Assert-RooIndustriesOperationOwner $preview.owner

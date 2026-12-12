@@ -346,19 +346,32 @@ function Test-ScenarioClaimsApplyOnceUndoOwnRace {
     $name='ClaimsUndoGameRace.exe'
     $probe=Start-Probe (Copy-Probe $name)
     $repo=New-ClaimsRepo
+    $hookScripts=New-ClaimsScriptFixture $repo $true
     $state=Join-Path $repo 'backend\state'
+    $sessions=Join-Path $state 'game-tune-sessions'
+    [IO.Directory]::CreateDirectory($sessions)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $sessions 'test-pause-ms.txt'),'12000')
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
     $call=Invoke-HostLater 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='10000'}
     $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
     Assert ($null -ne $paused -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Undo saved its intent and paused before writing'
-    $session=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Start-GameTuneSession.ps1') -ProfilePath (New-ClaimsProfile $name 'game') -StateRoot $state -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply)
-    Assert ($session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority while Undo was paused'
+    $gate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorGate-'+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    $held=$gate.WaitOne(30000)
+    try {$session=Read-ClaimsOutput (& (Join-Path $hookScripts 'Start-GameTuneSession.ps1') -ProfilePath (New-ClaimsProfile $name 'game') -StateRoot $state -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply)}
+    finally {if($held){$gate.ReleaseMutex()};$gate.Dispose()}
+    $raised=Read-Field $probe 'cpuPriority'
+    $snapshot=@((Get-Content -LiteralPath $session.backupManifestPath -Raw|ConvertFrom-Json).snapshots)[0]
+    Note 'session' ([ordered]@{status=$session.sessionStatus;restorable=$session.restorable;cpuPriority=$raised;original=$snapshot.originalPriorityClass;errors=@($session.errors|ForEach-Object {$_.message})})
+    Assert ($held -and $session.restorable -eq $true -and $raised -eq 'AboveNormal') 'Game priority read the CPU priority while Undo was paused and raised it while Undo waited to write'
     $undo=Read-HostLater $call
-    Note 'undo' ([ordered]@{status=$undo.status;error=$undo.error.message;journal=$undo.data.status;changes=@($undo.data.changes|ForEach-Object {[ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}})})
-    Assert ($undo.status -eq 'completed' -and $undo.data.status -eq 'restored' -and (Get-ClaimsChange $undo.data 'cpuPriority')[0].status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo still puts the original back when Game priority set the value just before Undo wrote'
+    $restored=Read-Field $probe 'cpuPriority'
+    Note 'undo' ([ordered]@{status=$undo.status;error=$undo.error.message;journal=$undo.data.status;cpuPriority=$restored;changes=@($undo.data.changes|ForEach-Object {[ordered]@{name=$_.name;status=$_.status;observed=$_.observed;error=$_.error}})})
+    Assert ($undo.status -eq 'completed' -and $undo.data.status -eq 'restored' -and (Get-ClaimsChange $undo.data 'cpuPriority')[0].status -eq 'restored' -and $restored -eq 'Normal') 'Undo still puts the original back when Game priority set the value just before Undo wrote'
     $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-GameTuneSession.ps1') -SessionPath $session.sessionPath -BackupPath $session.backupManifestPath -StateRoot $state -ConfirmApply)
-    Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Game priority Stop then closes and leaves the original in place'
+    $final=Read-Field $probe 'cpuPriority'
+    Note 'stop' ([ordered]@{status=$stopped.status;restorable=$stopped.restorable;cpuPriority=$final;errors=@($stopped.errors|ForEach-Object {$_.message})})
+    Assert ($stopped.restorable -eq $false -and $final -eq 'Normal') 'Game priority Stop then closes and leaves the original in place'
 }
 
 function Show-ClaimsJournal([string]$Name,$Journal){
@@ -373,6 +386,393 @@ function New-ClaimsSessionRecord([Diagnostics.Process]$Process,[hashtable]$Contr
     Core 'process-preview' @{processId=$Process.Id;controls=$Controls;outputPath=$preview} $script:claimsRules|Out-Null
     $applied=Core 'process-apply' @{previewPath=$preview;reviewHash=(Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash;journalPath=$journal} $script:claimsRules
     return [pscustomobject]@{journal=$journal;status=$applied.status}
+}
+
+function Test-ScenarioClaimsUndoIncompleteBackup {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $name='ClaimsIncomplete.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=(Join-Path $repo 'backend\state');MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    foreach($point in 'beforeHolders','afterHolders'){
+        if($point -eq 'afterHolders'){
+            $call=Invoke-HostLater 'process-restore' $request @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='4000'}
+            $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20
+            Assert ($null -ne $paused) 'Undo found the Game priority claim and saved its intent'
+        }
+        $lock=[IO.File]::Open($session.backupManifestPath,'Open','Read','None')
+        try {
+            $undo=if($point -eq 'beforeHolders'){Core 'process-restore' $request}else{(Read-HostLater $call).data}
+        } finally {$lock.Dispose()}
+        Show-ClaimsJournal $point $undo
+        $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+        Assert ($undo.status -eq 'needsReconciliation' -and $change.status -in 'applied','restoreIntent' -and $change.error -and -not $change.released -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') "An unreadable backup at $point leaves priority and the claim intact"
+    }
+    $retry=Core 'process-restore' $request
+    Assert ($retry.status -eq 'restored' -and (Get-ClaimsChange $retry 'cpuPriority')[0].released[0].feature -eq 'Game priority' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Retry releases the recovered claim and restores the priority'
+}
+
+function Test-ScenarioClaimsUndoReleaseSave {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $name='ClaimsSave.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=(Join-Path $repo 'backend\state');MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    $call=Invoke-HostLater 'process-restore' $request @{ROO_INDUSTRIES_TEST_FAIL_RELEASE_SAVE='1'}
+    $failed=(Read-HostLater $call).data
+    Show-ClaimsJournal 'saveFailure' $failed
+    $change=(Get-ClaimsChange $failed 'cpuPriority')[0]
+    Assert ($failed.status -eq 'needsReconciliation' -and $change.status -eq 'restoreIntent' -and $change.error -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'A release failure after readback leaves Undo pending'
+    $lock=[IO.File]::Open($session.backupManifestPath,'Open','Read','None')
+    try {$retry=Core 'process-restore' $request} finally {$lock.Dispose()}
+    Assert ($retry.status -eq 'needsReconciliation') 'Even with the original already in place, retry waits for complete ownership evidence'
+    $retry=Core 'process-restore' $request
+    $change=(Get-ClaimsChange $retry 'cpuPriority')[0]
+    Assert ($retry.status -eq 'restored' -and $change.status -eq 'restored' -and -not $change.error -and $change.released[0].feature -eq 'Game priority') 'Retry saves the release using the value observed before the write'
+}
+
+function Get-ClaimsDamagedJournals([string]$Json) {
+    $cases=[ordered]@{
+        nullChange={$journal.changes=@($null)}
+        scalarChanges={$journal.changes=$change}
+        missingName={$change.PSObject.Properties.Remove('name')}
+        badTime={$change.appliedAtUtc='yesterday'}
+        nullRelease={$change.released=@($null)}
+        scalarReleased={$change.released=$release}
+        missingOriginal={$release.PSObject.Properties.Remove('original')}
+        badFeature={$release.feature=42}
+        badRecord={$release.record=@('bad')}
+        badCapture={$release.record='session|yesterday'}
+    }
+    foreach($key in $cases.Keys){
+        $journal=$Json|ConvertFrom-Json
+        $change=$journal.changes[0]
+        $release=$change.released[0]
+        . ($cases[$key])
+        [pscustomobject]@{name=$key;journal=$journal}
+    }
+}
+
+function Test-ScenarioClaimsReleasedOriginal {
+    . (Join-Path $scriptsRoot 'ProcessProfile.Common.ps1')
+    $path=Copy-Probe 'ClaimsReleased.exe'
+    $probe=Start-Probe $path
+    $item=New-ClaimsSnapshot $probe $path
+    $item.sessionId='released-game'
+    $item.releasedControls=@('priorityClass')
+    $item.originalPriorityClass=@{value='Normal'}
+    $snapshot=$item|ConvertTo-Json -Depth 8|ConvertFrom-Json
+    Assert-ClaimsRefusedWith {Test-RooIndustriesSnapshotReleased $snapshot 'priorityClass' 'Game priority'} @('Game priority','released-game','priorityClass') 'A recorded release cannot confirm a damaged original'
+}
+
+function Test-ScenarioClaimsUndoSecondaryList { Invoke-ClaimsEmptySnapshot -BadList }
+function Test-ScenarioClaimsUndoEmptyCapture { Invoke-ClaimsEmptySnapshot -BadTime }
+function Test-ScenarioClaimsUndoEmptyDamaged { Invoke-ClaimsEmptySnapshot -BadList -BadTime }
+
+function Invoke-ClaimsEmptySnapshot([switch]$BadList,[switch]$BadTime) {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $name='ClaimsEmpty.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=(Join-Path $repo 'backend\state');MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    $backup=[IO.File]::ReadAllText($session.backupManifestPath)
+    $manifest=$backup|ConvertFrom-Json
+    $item=$manifest.snapshots[0]
+    $item.controlChanges=@()
+    if($BadList){Add-Member -InputObject $item -NotePropertyName appliedControls -NotePropertyValue @($null) -Force}
+    if($BadTime){$item.capturedAtUtc='bad'}
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    try {
+        Write-ClaimsRecord $session.backupManifestPath $manifest
+        $undo=Core 'process-restore' $request
+        $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+        Assert ($undo.status -eq 'needsReconciliation' -and $change.error -like '*backup.json*' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'An empty control list cannot hide a damaged Game priority backup from Undo'
+    } finally {Write-ClaimsRecord $session.backupManifestPath $backup}
+    $retry=Core 'process-restore' $request
+    Assert ($retry.status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo succeeds after the backup is repaired'
+}
+
+function Test-ScenarioClaimsRuleNullChange {
+    $repo=New-ClaimsRepo
+    $path=Copy-Probe 'ClaimsNullChange.exe'
+    $probe=Start-Probe $path
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
+    $journal=[IO.File]::ReadAllText($applied.journal)|ConvertFrom-Json
+    $journal.changes=@($null)
+    Write-ClaimsRecord $applied.journal $journal
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @('journal.json','Apply once','CPU priority') 'Rule save names a damaged Apply once change before filtering by status'
+}
+
+function Test-ScenarioClaimsUndoMalformed {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $name='ClaimsMalformed.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=(Join-Path $repo 'backend\state');MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    $initial=[IO.File]::ReadAllText($applied.journal)
+    $undo=Core 'process-restore' $request
+    $restored=[IO.File]::ReadAllText($applied.journal)
+    $other=Join-Path $script:claimsData ('operations\process-'+[Guid]::NewGuid().ToString('N')+'\journal.json')
+    [IO.Directory]::CreateDirectory((Split-Path $other -Parent))|Out-Null
+    foreach($case in Get-ClaimsDamagedJournals $restored){
+        Write-ClaimsRecord $applied.journal $case.journal
+        try {Assert-ClaimsRefusedWith {Core 'process-restore' $request} @('journal.json','damaged') "Undo rejects its own damaged record ($($case.name))"}
+        finally {Write-ClaimsRecord $applied.journal $initial}
+        Write-ClaimsRecord $other $case.journal
+        foreach($value in 'AboveNormal','BelowNormal'){
+            Set-Field $probe 'cpuPriority' $value
+            $undo=Core 'process-restore' $request
+            $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+            Assert ($undo.status -eq 'needsReconciliation' -and $change.error -like "*$(Split-Path (Split-Path $other -Parent) -Leaf)*journal.json*" -and (Read-Field $probe 'cpuPriority') -eq $value) "Undo waits for the other journal at $value ($($case.name))"
+        }
+    }
+    Remove-Item -LiteralPath $other
+    Set-Field $probe 'cpuPriority' 'AboveNormal'
+    $backup=[IO.File]::ReadAllText($session.backupManifestPath)
+    try {
+        foreach($damage in { $item.controlChanges=@($null) },{ $item.capturedAtUtc='bad' },{ $item.processStartTimeUtc=42 }){
+            $manifest=$backup|ConvertFrom-Json
+            $item=$manifest.snapshots[0]
+            . $damage
+            Write-ClaimsRecord $session.backupManifestPath $manifest
+            $undo=Core 'process-restore' $request
+            $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+            Assert ($undo.status -eq 'needsReconciliation' -and $change.error -like '*backup.json*' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Undo names the malformed Game priority snapshot and leaves the claim pending'
+        }
+    } finally {Write-ClaimsRecord $session.backupManifestPath $backup}
+    $undo=Core 'process-restore' $request
+    Assert ($undo.status -eq 'restored' -and (Get-ClaimsChange $undo 'cpuPriority')[0].released[0].feature -eq 'Game priority' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Repairing the record lets Undo release the game and restore Normal'
+}
+
+function Test-ScenarioClaimsUndoIncompletePoll { Invoke-ClaimsUndoPoll }
+
+function Test-ScenarioClaimsUndoMalformedPoll { Invoke-ClaimsUndoPoll -Malformed }
+
+function Test-ScenarioClaimsUndoReadback { Invoke-ClaimsUndoPoll -FailReadback }
+
+function Test-ScenarioClaimsUndoPendingPoll { Invoke-ClaimsUndoPoll -FailReadback -PollBeforeRetry }
+
+function Test-ScenarioClaimsUndoPendingLimits {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    $name='ClaimsLimitsPoll.exe'
+    $path=Join-Path $script:scenarioRoot $name
+    Add-Type -TypeDefinition @'
+using System.Threading;
+public static class ClaimsPressureProbe {
+    public static void Main(string[] args) {
+        using (var busy = EventWaitHandle.OpenExisting(args[0])) {
+            while (busy.WaitOne()) Thread.SpinWait(100000);
+        }
+    }
+}
+'@ -OutputAssembly $path -OutputType ConsoleApplication
+    $signal='ClaimsPressure'+[Guid]::NewGuid().ToString('N')
+    $busy=[Threading.EventWaitHandle]::new($true,'ManualReset',$signal)
+    try {
+        $probe=Start-Probe $path $signal
+        $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='AboveNormal'} $script:claimsRules $script:claimsData
+        Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Apply once raised the probe from Normal'
+        $profilePath=New-ClaimsLimitsProfile $name
+        $profile=[IO.File]::ReadAllText($profilePath)|ConvertFrom-Json
+        $profile.governor.thresholds.perProcessCpuThresholdPercent=0.1
+        $profile.governor.thresholds.minimumRestraintSeconds=1
+        $profile.governor.thresholds.cooldownAfterRestoreSeconds=1
+        Write-ClaimsRecord $profilePath $profile
+        $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-ProcessGovernorSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 120 -PollIntervalSeconds 1 -SampleIntervalMilliseconds 250 -ConfirmApply) -join [Environment]::NewLine;[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=$profilePath;stateRoot=$state}
+        $started=Wait-Until {$session.process.HasExited -or (Read-Field $probe 'cpuPriority') -eq 'BelowNormal'} 30
+        if($session.process.HasExited){Note 'limitsExit' (Wait-ClaimsChild $session)}
+        Assert ($null -ne $started -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Background limits restrained the busy probe'
+        $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'process-governor-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
+        $readState={[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json}
+        $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+        $call=Invoke-HostLater 'process-restore' $request @{ROO_INDUSTRIES_TEST_FAIL_RESTORE_READBACK='1'}
+        $failed=(Read-HostLater $call).data
+        Show-ClaimsJournal 'readbackFailure' $failed
+        $change=(Get-ClaimsChange $failed 'cpuPriority')[0]
+        Assert ($failed.status -eq 'needsReconciliation' -and $change.status -eq 'restoreIntent' -and $change.released[0].feature -eq 'Background limits' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Failed readback left the Background limits release pending after Undo wrote Normal'
+        $initial=& $readState
+        $busy.Reset()|Out-Null
+        $idle=Wait-Until {(& $readState).pollCount -ge $initial.pollCount+4} 30
+        $calm=& $readState
+        $cpu=$probe.TotalProcessorTime
+        $busy.Set()|Out-Null
+        $pressure=Wait-Until {(& $readState).pollCount -ge $calm.pollCount+3} 30
+        $later=& $readState
+        $priority=Read-Field $probe 'cpuPriority'
+        $snapshot=([IO.File]::ReadAllText($later.backupManifestPath)|ConvertFrom-Json).snapshots[0]
+        $same=$snapshot.capturedAtUtc -eq $initial.activeRestraints[0].snapshot.capturedAtUtc
+        Note 'pendingLimits' @{priority=$priority;calmActive=@($calm.activeRestraints).Count;busyActive=@($later.activeRestraints).Count;sameSnapshot=$same;writes=@($later.changedItems).Count}
+        Assert ($null -ne $idle -and $null -ne $pressure -and ($probe.TotalProcessorTime-$cpu).TotalMilliseconds -gt 100) 'Two calm samples and cooldown elapsed before pressure returned'
+        Assert ($calm.restorable -and $later.restorable -and $same -and $priority -eq 'Normal' -and @($later.changedItems).Count -eq 1 -and $snapshot.releasedControls -notcontains 'priorityClass') 'The pending restraint and its original snapshot survived without reapplying or confirming the release'
+        Assert ($calm.activeRestraints[0].lowCpuSampleCount -ge 2 -and $later.activeRestraints[0].lowCpuSampleCount -eq 0) 'The same restraint saw both calm samples and renewed pressure'
+        $undo=Core 'process-restore' $request
+        $busy.Reset()|Out-Null
+        $retired=Wait-Until {-not (& $readState).restorable} 30
+        Assert ($undo.status -eq 'restored' -and $null -ne $retired -and (Read-Field $probe 'cpuPriority') -eq 'Normal' -and @((& $readState).errors).Count -eq 0) 'After retry a calm poll retired the restraint and preserved Normal without an external conflict'
+    } finally {$busy.Dispose()}
+}
+
+function Invoke-ClaimsUndoPoll([switch]$FailReadback,[switch]$Malformed,[switch]$PollBeforeRetry) {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    $name='ClaimsPoll.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 150 -PollIntervalSeconds 5 -ConfirmApply) -join [Environment]::NewLine;[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state}
+    $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal'} 30
+    Assert ($null -ne $raised) 'The first poll took the claim'
+    $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
+    $polls={([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).pollCount}
+    $started=Wait-Until {(& $polls) -ge 1} 30
+    Assert ($null -ne $started) 'The first poll saved its state'
+    $before=& $polls
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    if ($FailReadback) {
+        $call=Invoke-HostLater 'process-restore' $request @{ROO_INDUSTRIES_TEST_FAIL_RESTORE_READBACK='1'}
+        $failed=(Read-HostLater $call).data
+        Show-ClaimsJournal 'readbackFailure' $failed
+        $change=(Get-ClaimsChange $failed 'cpuPriority')[0]
+        Assert ($failed.status -eq 'needsReconciliation' -and $change.status -eq 'restoreIntent' -and $change.error -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The write succeeded but failed readback kept Undo pending'
+        if ($PollBeforeRetry) {
+            $before=& $polls
+            $later=Wait-Until {(& $polls) -gt $before} 30
+            $backup=[IO.File]::ReadAllText((Join-Path (Split-Path $sessionFile -Parent) 'backup.json'))|ConvertFrom-Json
+            $priority=Read-Field $probe 'cpuPriority'
+            Note 'pendingPoll' @{priority=$priority;released=$backup.snapshots[0].releasedControls;staged=$change.released}
+            Assert ($null -ne $later -and $priority -eq 'Normal' -and $backup.snapshots[0].releasedControls -notcontains 'priorityClass' -and @($change.released).Count -eq 1) 'A poll between failed readback and retry neither overwrites the restored priority nor confirms the staged release'
+            $before=& $polls
+        }
+    }
+    $undo=Core 'process-restore' $request
+    Assert ($undo.status -eq 'restored' -and (& $polls) -eq $before) 'Undo finished before the next poll'
+    if ($Malformed) {
+        $valid=[IO.File]::ReadAllText($applied.journal)
+        $record=Split-Path (Split-Path $applied.journal -Parent) -Leaf
+        try {
+            foreach($case in Get-ClaimsDamagedJournals $valid){
+                $before=& $polls
+                $count=@(([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).warnings).Count
+                Write-ClaimsRecord $applied.journal $case.journal
+                $later=Wait-Until {(& $polls) -gt $before} 30
+                $warnings=([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).warnings
+                Assert ($null -ne $later -and (Read-Field $probe 'cpuPriority') -eq 'Normal' -and $warnings.Count -gt $count -and $warnings[-1].message -like "*damaged*$record*journal.json*(*") "The poll leaves Normal alone and names the damaged journal ($($case.name))"
+            }
+        } finally {Write-ClaimsRecord $applied.journal $valid}
+    } elseif (-not $FailReadback) {
+        $lock=[IO.File]::Open($applied.journal,'Open','Read','None')
+        try {
+            $later=Wait-Until {(& $polls) -gt $before} 30
+            Assert ($null -ne $later -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'A poll that cannot read the release leaves the restored priority alone'
+            $warnings=([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).warnings
+            $record=Split-Path (Split-Path $applied.journal -Parent) -Leaf
+            Assert (@($warnings|Where-Object {$_.message -like "*$record*journal.json*" -and $_.message -like '*used by another process*'}).Count -gt 0) 'The poll warning names the locked journal and its read error'
+        } finally {$lock.Dispose()}
+    }
+    $before=& $polls
+    $later=Wait-Until {(& $polls) -gt $before} 30
+    $priority=Read-Field $probe 'cpuPriority'
+    Show-ClaimsJournal 'beforeNextPoll' $undo
+    Note 'nextPriority' $priority
+    $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+    Assert ($null -ne $later -and $priority -eq 'Normal' -and @($change.released|Where-Object {$_.feature -eq 'Game priority'}).Count -eq 1) 'The next poll honors the single verified release'
+    $away=$applied.journal+'.away'
+    [IO.File]::Move($applied.journal,$away)
+    try {
+        $before=& $polls
+        $later=Wait-Until {(& $polls) -gt $before} 30
+        Assert ($null -ne $later -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The same snapshot remembers a confirmed release after the journal is gone'
+    } finally {[IO.File]::Move($away,$applied.journal)}
+    $live=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
+    Invoke-ClaimsFeature 'Stop-GameTuneSession.ps1' @{SessionPath=$live.sessionPath;BackupPath=$live.backupManifestPath;StateRoot=$state;ConfirmApply=$true}|Out-Null
+    Wait-ClaimsChild $session|Out-Null
+}
+
+function Test-ScenarioClaimsUndoLiveGameSession {
+    Initialize-ClaimsRedirect
+    $name='ClaimsUndoLiveGame.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    Set-Field $probe 'ioPriority' 1
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'applied' ([ordered]@{status=$applied.status;cpuPriority=$cpu;ioPriority=(Read-Field $probe 'ioPriority')})
+    Assert ($applied.status -eq 'applied' -and $cpu -eq 'BelowNormal') 'Apply once lowered the probe CPU priority'
+    $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 150 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game' 'Normal');stateRoot=$state}
+    $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal' -and (Read-Field $probe 'ioPriority') -eq 2} 30 100
+    Note 'raised' ([ordered]@{seconds=$raised;cpuPriority=(Read-Field $probe 'cpuPriority');ioPriority=(Read-Field $probe 'ioPriority')})
+    Assert ($null -ne $raised) ('Game priority raised the CPU and I/O priority'+$(if($null -eq $raised){': '+$session.job.Output+$session.job.Error}))
+    $holder=Start-ClaimsGateHolder 35000
+    $waited=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
+    $change=(Get-ClaimsChange $waited 'cpuPriority')[0]
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'gateTimeout' ([ordered]@{journal=$waited.status;change=$change.status;error=$change.error;released=@($change.released|Where-Object {$null -ne $_});cpuPriority=$cpu})
+    Assert ($waited.status -eq 'needsReconciliation' -and $change.error -and @($change.released|Where-Object {$null -ne $_}).Count -eq 0 -and $cpu -eq 'AboveNormal') 'Undo that timed out on the governor gate wrote nothing, released nothing and can be retried'
+    Wait-ClaimsChild $holder.child|Out-Null
+    $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
+    $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'retry' ([ordered]@{journal=$undo.status;change=$change.status;error=$change.error;released=@($change.released|Where-Object {$null -ne $_});cpuPriority=$cpu})
+    Assert ($undo.status -eq 'restored' -and $change.status -eq 'restored' -and $cpu -eq 'Normal') 'The retried Undo put the original CPU priority back'
+    $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
+    $polls={try {[int]([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).pollCount} catch {-1}}
+    $before=& $polls
+    $later=Wait-Until {(& $polls) -ge $before+2} 30 100
+    $cpu=Read-Field $probe 'cpuPriority'
+    $io=Read-Field $probe 'ioPriority'
+    Note 'afterUndo' ([ordered]@{pollsAtUndo=$before;polls=(& $polls);cpuPriority=$cpu;ioPriority=$io})
+    Assert ($null -ne $later -and $cpu -eq 'Normal' -and $io -eq 2) 'Polls after Undo leave the original CPU priority in place and keep the I/O boost'
+    Assert (@($change.released|Where-Object {$_.feature -eq 'Game priority'}).Count -ge 1) 'Undo released the Game priority claim on CPU priority'
+    $live=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
+    $stopped=Invoke-ClaimsFeature 'Stop-GameTuneSession.ps1' @{SessionPath=$live.sessionPath;BackupPath=$live.backupManifestPath;StateRoot=$state;ConfirmApply=$true}
+    $result=Wait-ClaimsChild $session
+    $cpu=Read-Field $probe 'cpuPriority'
+    $io=Read-Field $probe 'ioPriority'
+    Note 'stop' ([ordered]@{restorable=$stopped.restorable;session=$result.sessionStatus;cpuPriority=$cpu;ioPriority=$io;errors=@($stopped.errors|ForEach-Object {$_.message})})
+    Assert ($stopped.restorable -eq $false -and $cpu -eq 'Normal' -and $io -eq 1) 'Game priority Stop closes, keeps the original CPU priority and puts the I/O priority back'
+}
+
+function Test-ScenarioClaimsUndoKeepsEarlierGameSession {
+    Initialize-ClaimsRedirect
+    $name='ClaimsUndoEarlierGame.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 150 -PollIntervalSeconds 20 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game' 'Normal');stateRoot=$state}
+    $raised=Wait-Until {(Read-Field $probe 'cpuPriority') -eq 'AboveNormal'} 30 100
+    Note 'raised' ([ordered]@{seconds=$raised;cpuPriority=(Read-Field $probe 'cpuPriority')})
+    Assert ($null -ne $raised) ('Game priority raised the CPU priority'+$(if($null -eq $raised){': '+$session.job.Output+$session.job.Error}))
+    $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
+    $polls={try {[int]([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).pollCount} catch {-1}}
+    Wait-Until {(& $polls) -ge 1} 30 100|Out-Null
+    $before=& $polls
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'applied' ([ordered]@{status=$applied.status;cpuPriority=$cpu})
+    Assert ($applied.status -eq 'applied' -and $cpu -eq 'BelowNormal') 'Apply once lowered the CPU priority during the Game priority session'
+    $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
+    $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+    $cpu=Read-Field $probe 'cpuPriority'
+    $after=& $polls
+    Note 'undo' ([ordered]@{journal=$undo.status;change=$change.status;released=@($change.released|Where-Object {$null -ne $_});cpuPriority=$cpu;pollsAtApply=$before;pollsAtUndo=$after})
+    Assert ($after -eq $before) 'Undo ran before the next Game priority poll'
+    Assert ($undo.status -eq 'restored' -and $cpu -eq 'AboveNormal' -and @($change.released|Where-Object {$null -ne $_}).Count -eq 0) 'Undo put back the Game priority value and kept the session''s claim, which started before Apply once'
+    $live=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
+    $stopped=Invoke-ClaimsFeature 'Stop-GameTuneSession.ps1' @{SessionPath=$live.sessionPath;BackupPath=$live.backupManifestPath;StateRoot=$state;ConfirmApply=$true}
+    $result=Wait-ClaimsChild $session
+    $cpu=Read-Field $probe 'cpuPriority'
+    Note 'stop' ([ordered]@{restorable=$stopped.restorable;session=$result.sessionStatus;cpuPriority=$cpu;errors=@($stopped.errors|ForEach-Object {$_.message})})
+    Assert ($stopped.restorable -eq $false -and $cpu -eq 'Normal') 'Game priority Stop puts the CPU priority from before the session back'
 }
 
 function Test-ScenarioClaimsUndoSetBackSession {
@@ -502,7 +902,11 @@ function Test-ScenarioClaimsLimitsRestoreWithDamagedRecord {
     ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Note 'limitsStop' @{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})}
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'A damaged saved change for another app doesn''t stop Background limits from restoring its own change (fabricated session record)'
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and $stopped.restorable) 'Background limits waits when a damaged record cannot identify its owner'
+    Assert ($stopped.skippedItems[0].reason -like '*journal.json*' -and (Get-Content -LiteralPath (Join-Path $directory 'session.json') -Raw | ConvertFrom-Json).restorable) 'The saved session keeps the damaged journal pending and names it'
+    Remove-Item -LiteralPath $damaged -Recurse -Force
+    $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'Background limits can restore its own change after the damaged record is removed'
 }
 
 function Test-ScenarioClaimsUndoUnsureMemory {
@@ -720,6 +1124,7 @@ function Test-ScenarioClaimsBackgroundLimitsFirst {
     $snapshot=[ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;originalPriorityClass='Normal';proposedPriorityClass='BelowNormal'
         controlChanges=@([ordered]@{control='priorityClass';currentValue='Normal';proposedValue='BelowNormal'});processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');capturedAtUtc=$captured;sessionId='process-governor-claims-scenario'}
     $write={param($Session,$Backup)
+        $Backup.sessionId=$Session.sessionId
         ($Session|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
         ($Backup|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'backup.json') -Encoding UTF8}
     $session=[ordered]@{sessionId='process-governor-claims-scenario';status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@([ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;snapshot=$snapshot});restoredItems=@()}

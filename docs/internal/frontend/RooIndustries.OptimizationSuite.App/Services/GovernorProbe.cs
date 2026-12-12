@@ -9,7 +9,6 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
-using System.Text.Json;
 using System.Xml.Linq;
 using RooIndustries.Optimizer;
 using static RooIndustries.OptimizationSuite.Services.TaskStart;
@@ -107,11 +106,12 @@ public static class GovernorProbe
         var journals = new Dictionary<string, ProcessControlJournal>(StringComparer.OrdinalIgnoreCase);
         foreach (var instance in tracked)
         {
-            try { journals[instance.JournalPath] = OperationFiles.Read<ProcessControlJournal>(instance.JournalPath); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            catch (InvalidDataException) { }
-            catch (JsonException) { }
+            try { journals[instance.JournalPath] = ProcessControlEngine.ReadJournal(instance.JournalPath); }
+            catch (FileNotFoundException) when (instance.Status == "applying" && !OperationFiles.WriteStarted<ProcessControlJournal>(instance.JournalPath)) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                worker = worker with { Error = worker.Error ?? error.Message };
+            }
         }
         var unapplied = open.Where(instance => instance.Status == "applying")
             .Where(instance => !OperationFiles.WriteStarted<ProcessControlJournal>(instance.JournalPath))

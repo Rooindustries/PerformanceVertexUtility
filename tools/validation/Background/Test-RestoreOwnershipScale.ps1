@@ -30,7 +30,7 @@ function New-HistoryJournal([int]$Id,[string]$Field,[string]$Path){
  return [ordered]@{
   schemaVersion=1
   preview=[ordered]@{schemaVersion=1;operationId=([guid]::NewGuid().ToString('N'));owner=@{userSid='S-1-5-21-1-2-3-1001';machine='Fixture';processId=1234;creationTimeFileTimeUtc='133000000000000000'};identity=@{processId=$Id;creationTimeFileTimeUtc='133100000000000000';executablePath=$Path};original=@{$Field=@{known=$true;value=$value;error=$null}};desired=@{$Field=$value};topologyHash=('a'*64)}
-  reviewHash=('b'*64);previewPath='C:\Fixture\preview.json';status='restored'
+  reviewHash=('b'*64);previewPath='/fixture/preview.json';status='restored'
   changes=@(@{name=$Field;original=$value;desired=$value;status='restored';observed=$value;error=$null;errorKind=$null})
   updatedAtUtc='2026-10-01T00:00:00Z'
  }
@@ -40,14 +40,14 @@ try {
  for($i=0;$i -lt $History;$i++){
   $session=Join-Path (Join-Path $operations ('game-session-'+[guid]::NewGuid().ToString('N'))) 'session'
   [IO.Directory]::CreateDirectory($session)|Out-Null
-  Save (Join-Path $session 'launcher-journal.json') (New-HistoryJournal (5000+$i) 'memoryPriority' 'C:\Fixture\launcher.exe')
+  Save (Join-Path $session 'launcher-journal.json') (New-HistoryJournal (5000+$i) 'memoryPriority' '/fixture/launcher.exe')
   $field=Join-Path $session ('games/'+(6000+$i)+'-133100000000000000/gpuPriority')
   [IO.Directory]::CreateDirectory($field)|Out-Null
-  Save (Join-Path $field 'journal.json') (New-HistoryJournal (6000+$i) 'gpuPriority' 'C:\Fixture\game.exe')
+  Save (Join-Path $field 'journal.json') (New-HistoryJournal (6000+$i) 'gpuPriority' '/fixture/game.exe')
   $process=Join-Path $operations ('process-'+[guid]::NewGuid().ToString('N'))
   [IO.Directory]::CreateDirectory($process)|Out-Null
   Save (Join-Path $process 'preview.json') @{}
-  if($i % 2 -eq 0){Save (Join-Path $process 'journal.json') (New-HistoryJournal (7000+$i) 'cpuPriority' 'C:\Fixture\app.exe')}
+  if($i % 2 -eq 0){Save (Join-Path $process 'journal.json') (New-HistoryJournal (7000+$i) 'cpuPriority' '/fixture/app.exe')}
  }
  for($i=0;$i -lt $Apps;$i++){
   $start=[Diagnostics.ProcessStartInfo]::new()

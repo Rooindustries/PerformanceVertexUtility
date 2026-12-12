@@ -112,6 +112,25 @@ static class TemporaryRecordChecks
                 "Undo of an Apply once change first puts back a game session change under a temporary name | got: "
                 + undone.Status + " " + undone.Changes.Single().Status + " " + after);
 
+#if GOVERNOR_TEST_HOOKS
+            var sessions = Path.Combine(parent, "backend", "state", "game-tune-sessions");
+            var first = Directory.CreateDirectory(Path.Combine(sessions, "first")).FullName;
+            var second = Directory.CreateDirectory(Path.Combine(sessions, "second")).FullName;
+            var removed = false;
+            OperationFiles.Listing = path =>
+            {
+                if (removed || Path.GetFileName(path) != "session.json") return;
+                Directory.Delete(Path.GetDirectoryName(path) == first ? second : first);
+                removed = true;
+            };
+            try
+            {
+                store.Save(rule, parent);
+                check(removed, "A session removed after listing its directory does not prevent saving a rule");
+                store.Delete(rule.RuleId);
+            }
+            finally { OperationFiles.Listing = null; }
+#endif
             probe.PriorityClass = ProcessPriorityClass.BelowNormal;
             var settings = Path.Combine(parent, "settings");
             var backup = Path.Combine(settings, "process-profile-backup.json");
@@ -120,6 +139,7 @@ static class TemporaryRecordChecks
             var snapshot = new
             {
                 processId = probe.Id, executablePath = Environment.ProcessPath, originalPriorityClass = "Normal",
+                capturedAtUtc = DateTime.UtcNow.ToString("o"),
                 processStartTimeUtc = probe.StartTime.ToUniversalTime().ToString("o"),
             };
             var profile = new
