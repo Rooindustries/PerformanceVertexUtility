@@ -209,7 +209,7 @@ public sealed class ProtectedSessions
     }
     public ProtectedSessionStatus Status(string root)
     {
-        if (!File.Exists(StatePath(root))) return new(null, Starting(root), null);
+        if (!OperationFiles.HasInput(StatePath(root))) return new(null, Starting(root), null);
         var state = ReadState(root);
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
         catch (Exception error) { return new(state, null, error.Message); }

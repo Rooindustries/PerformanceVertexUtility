@@ -113,8 +113,12 @@ public sealed class CleanupExclusionStore(string path)
         CleanupExclusionDocument document;
         try
         {
-            revision = OperationFiles.HashFile(path);
-            document = OperationFiles.Read<CleanupExclusionDocument>(path, revision);
+            if (OperationFiles.ReadOnlyHost) (document, revision) = OperationFiles.ReadHashed<CleanupExclusionDocument>(path);
+            else
+            {
+                revision = OperationFiles.HashFile(path);
+                document = OperationFiles.Read<CleanupExclusionDocument>(path, revision);
+            }
         }
         catch (FileNotFoundException) { return new(CleanupExclusions.Empty, null); }
         catch (DirectoryNotFoundException) { return new(CleanupExclusions.Empty, null); }

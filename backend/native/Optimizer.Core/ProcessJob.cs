@@ -24,6 +24,12 @@ public sealed class ProcessJob : IDisposable
         if (error == 183) { handle.Dispose(); throw new InvalidOperationException("This session job already exists."); }
         return new(handle);
     }
+    public static bool IsReadOnly(string action) => action is
+        "tweak-catalog" or "tweak-recovery" or "tweak-status" or "restore-point-list" or
+        "protected-session-check" or "protected-session-status" or "process-status" or
+        "policy-status" or "policy-summary" or "governor-log-read" or
+        "cleanup-authority" or "cleanup-exclusions-status" or "cleanup-exclusions-check" or "cleanup-scan" or "tree-entries";
+
     public static IDisposable OwnRead(SafeProcessHandle process)
     {
         var handle = CreateJobObject(IntPtr.Zero, null);

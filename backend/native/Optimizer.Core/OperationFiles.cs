@@ -29,6 +29,8 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
 
 public static class OperationFiles
 {
+    public static bool ReadOnlyHost { get; set; }
+    internal static bool HasInput(string path) => File.Exists(path) || ReadOnlyHost && Temporaries(path).Any();
     public const string Finishing = "The last apply is still finishing. Try again in a moment.";
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -38,9 +40,12 @@ public static class OperationFiles
         WriteIndented = true,
     };
 
-    public static T Read<T>(string path, string? expectedHash = null)
+    public static T Read<T>(string path, string? expectedHash = null) => Read<T>(path, expectedHash, null);
+
+    internal static T Read<T>(string path, string? expectedHash, Action<long>? checkLength)
     {
-        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash));
+        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash), checkLength);
+        checkLength?.Invoke(file.Length);
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         if (expectedHash is not null && !string.Equals(Hash(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
@@ -137,22 +142,30 @@ public static class OperationFiles
         TestStorage.Data(full);
 #endif
         if (File.Exists(full)) return false;
-        foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
+        var candidates = Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age);
+        foreach (var (file, _) in CompleteTemporaries(candidates, ReadAndDelete, accept))
+            if (Rename(file, full, RenameInfo, 0)) return true;
+        return false;
+    }
+
+    private static IEnumerable<(SafeFileHandle File, byte[] Bytes)> CompleteTemporaries(IEnumerable<string> candidates, uint access, Func<byte[], bool> accept, Action<long>? checkLength = null)
+    {
+        foreach (var candidate in candidates.OrderByDescending(File.GetLastWriteTimeUtc))
         {
-            using var file = CreateFile(candidate, ReadAndDelete, FileShare.Read, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
+            using var file = CreateFile(candidate, access, FileShare.Read, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
             if (file.IsInvalid) continue;
             using var stream = new FileStream(file, FileAccess.Read, 1);
-            bool complete;
+            checkLength?.Invoke(stream.Length);
+            byte[] bytes;
             try
             {
-                var bytes = new byte[checked((int)stream.Length)];
+                bytes = new byte[checked((int)stream.Length)];
                 stream.ReadExactly(bytes);
-                complete = accept(bytes);
+                if (!accept(bytes)) continue;
             }
-            catch { complete = false; }
-            if (complete && Rename(file, full, RenameInfo, 0)) return true;
+            catch { continue; }
+            yield return (file, bytes);
         }
-        return false;
     }
 
     public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
@@ -177,7 +190,8 @@ public static class OperationFiles
     }
 
     private const uint WriteAndDelete = 0x40010000;
-    private const uint ReadAndDelete = 0x80010000;
+    private const uint GenericRead = 0x80000000;
+    private const uint ReadAndDelete = GenericRead | 0x10000;
     private const uint ReadAttributes = 0x80;
     private const uint OpenLink = 0x200000;
     private const int RenameInfo = 3;
@@ -315,7 +329,7 @@ public static class OperationFiles
         return Convert.ToHexString(sha.Hash!);
     }
 
-    private static FileStream OpenShared(string path, Func<byte[], bool>? accept = null)
+    private static Stream OpenShared(string path, Func<byte[], bool>? accept = null, Action<long>? checkLength = null)
     {
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Read(path);
@@ -324,6 +338,15 @@ public static class OperationFiles
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
+            catch (FileNotFoundException) when (ReadOnlyHost && accept is not null)
+            {
+                var candidates = Temporaries(path).ToArray();
+                foreach (var (_, bytes) in CompleteTemporaries(candidates, GenericRead, accept, checkLength))
+                    return new MemoryStream(bytes, writable: false);
+                if (attempt < 41 && File.Exists(path)) continue;
+                if (candidates.Length == 0) throw;
+                throw new InvalidDataException($"Temporary data for {Path.GetFileName(path)} is incomplete or unreadable.");
+            }
             catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
             catch (FileNotFoundException error) when (WriteInProgress(path))
             {

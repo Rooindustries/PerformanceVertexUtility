@@ -20,9 +20,12 @@ public static class CustomTweaks
 #endif
     private static CustomTweakFile Read()
     {
-        if (!File.Exists(Store)) return new(1, OperationOwner.Current(), []);
-        if (new FileInfo(Store).Length > 2097152) throw new InvalidDataException("Custom settings exceed 2 MiB.");
-        var file = OperationFiles.Read<CustomTweakFile>(Store); file.Owner.Verify();
+        if (!OperationFiles.HasInput(Store)) return new(1, OperationOwner.Current(), []);
+        var file = OperationFiles.Read<CustomTweakFile>(Store, null, length =>
+        {
+            if (length > 2097152) throw new InvalidDataException("Custom settings exceed 2 MiB.");
+        });
+        file.Owner.Verify();
         if (file.SchemaVersion != 1 || file.Entries.Length > 200) throw new InvalidDataException("Custom settings format or count is invalid.");
         return file;
     }
