@@ -48,13 +48,18 @@ namespace RooIndustriesValidationOwnership {
  public sealed class ProbeIdentity {public string path;public string id;public string hash;}
  public sealed class ProbeFile : IDisposable {
   FileStream stream; string movedPath; public ProbeIdentity Identity {get;private set;}
-  ProbeFile(string path, ProbeIdentity expected){SafeFileHandle h=Native.CreateFile(path,0x80010000,1,IntPtr.Zero,3,0x00200000,IntPtr.Zero);if(h.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());try{stream=new FileStream(h,FileAccess.Read);Identity=new ProbeIdentity{path=Native.Plain(path),id=Native.FileId(h),hash=Hash(stream)};if(expected!=null&&(Identity.id!=expected.id||Identity.hash!=expected.hash||!String.Equals(Native.Path(h),Native.Canonical(expected.path),StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Probe file identity changed; retained");}catch{if(stream!=null)stream.Dispose();else h.Dispose();throw;}}
+  ProbeFile(string path, ProbeIdentity expected,bool readOnly=false){
+   SafeFileHandle h=Native.CreateFile(path,readOnly?0x80000000u:0x80010000u,1,IntPtr.Zero,3,0x00200000,IntPtr.Zero);
+   if(h.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());
+   try{stream=new FileStream(h,FileAccess.Read);Identity=new ProbeIdentity{path=Native.Plain(path),id=Native.FileId(h),hash=Hash(stream)};if(expected!=null&&(Identity.id!=expected.id||Identity.hash!=expected.hash||!String.Equals(Native.Path(h),Native.Canonical(expected.path),StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Probe file identity changed; retained");}catch{if(stream!=null)stream.Dispose();else h.Dispose();throw;}
+  }
   static string Hash(FileStream s){s.Position=0;using(var sha=SHA256.Create()){string h=BitConverter.ToString(sha.ComputeHash(s)).Replace("-","");s.Position=0;return h;}}
   static ProbeFile Create(byte[] bytes,string path){string id;using(var s=new FileStream(Native.Long(path),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read)){s.Write(bytes,0,bytes.Length);s.Flush(true);id=Native.FileId(s.SafeFileHandle);}string hash;using(var sha=SHA256.Create()){hash=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");}return new ProbeFile(path,new ProbeIdentity{path=path,id=id,hash=hash});}
   public static ProbeFile Copy(string source,string path){return Create(File.ReadAllBytes(Native.Long(source)),path);}
   public static ProbeFile Text(string path,string text){return Create(new UTF8Encoding(false).GetBytes(text),path);}
   public static ProbeFile Rename(string path,string destination){var receipt=new ProbeFile(path,(ProbeIdentity)null);try{receipt.CheckIdentity();Native.Rename(receipt.stream.SafeFileHandle,destination);receipt.movedPath=Native.Plain(destination);return receipt;}catch{receipt.Dispose();throw;}}
   public static ProbeFile Open(string path,string id,string hash){return new ProbeFile(path,new ProbeIdentity{path=path,id=id,hash=hash});}
+  public static ProbeFile OpenRead(string path,string id,string hash){return new ProbeFile(path,new ProbeIdentity{path=path,id=id,hash=hash},true);}
   void CheckIdentity(){if(stream==null)throw new InvalidOperationException("Probe receipt is closed");if(Native.FileId(stream.SafeFileHandle)!=Identity.id||Hash(stream)!=Identity.hash)throw new InvalidOperationException("Probe bytes changed; retained");}
   public void Restore(){CheckIdentity();if(movedPath==null)throw new InvalidOperationException("Rename receipt absent; retained");if(!String.Equals(Native.Path(stream.SafeFileHandle),Native.Canonical(movedPath),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Disabled path identity changed; retained");Native.Rename(stream.SafeFileHandle,Identity.path);CheckIdentity();Dispose();}
   public void Remove(){CheckIdentity();if(movedPath!=null)throw new InvalidOperationException("Disabled original must be restored; retained");Native.Delete(stream.SafeFileHandle);Dispose();}
@@ -69,6 +74,7 @@ function New-OwnedTextFile([string]$Path,[string]$Text) { [RooIndustriesValidati
 function Rename-OwnedFile([string]$Path,[string]$Destination) { [RooIndustriesValidationOwnership.ProbeFile]::Rename($Path,$Destination) }
 function Restore-OwnedFile($Receipt) { if($Receipt){$Receipt.Restore()} }
 function Open-OwnedProbe($Identity) { [RooIndustriesValidationOwnership.ProbeFile]::Open($Identity.path,$Identity.id,$Identity.hash) }
+function Open-OwnedProbeImage($Identity) { [RooIndustriesValidationOwnership.ProbeFile]::OpenRead($Identity.path,$Identity.id,$Identity.hash) }
 function Remove-OwnedProbe($Receipt) { if($Receipt){$Receipt.Remove()} }
 function New-OwnedProcess($Process) {
     if($Process.HasExited){return $null}
