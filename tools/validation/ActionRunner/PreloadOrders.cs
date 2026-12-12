@@ -12,31 +12,14 @@ public sealed partial class OptimizerService
         await TweakReadAsync(key, TimeSpan.Zero, true, async () =>
         {
             if (raise == "before start") await Foreground();
-            using var launcher = Process.GetCurrentProcess();
-            var original = launcher.PriorityClass;
-            launcher.PriorityClass = ProcessPriorityClass.BelowNormal;
-            Process Start()
-            {
-                try
-                {
-                    return Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                        "/d /q /c set /p ready= & powershell.exe -NoProfile -NonInteractive -Command \"[Diagnostics.Process]::GetCurrentProcess().PriorityClass\"")
-                    {
-                        RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true
-                    }) ?? throw new InvalidOperationException("Could not start the preload helper.");
-                }
-                finally { launcher.PriorityClass = original; }
-            }
-            using var helper = Start();
+            using var helper = StartPreloadHelper(raise == "after registration" ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal);
             try
             {
                 if (raise == "during start") await Foreground();
                 HostPriority.Value?.Register(helper);
-                if (raise is "after registration" or "on return")
-                {
-                    if (raise == "after registration" && helper.PriorityClass != ProcessPriorityClass.BelowNormal) throw new InvalidOperationException("The preload did not start at background priority.");
-                    await Foreground();
-                }
+                if (raise == "after registration" && helper.PriorityClass != ProcessPriorityClass.BelowNormal)
+                    throw new InvalidOperationException("The preload did not start at background priority.");
+                if (raise is "after registration" or "on return") await Foreground();
                 helper.Refresh();
                 priority = helper.PriorityClass;
                 helper.StandardInput.WriteLine("ready");
@@ -51,5 +34,21 @@ public sealed partial class OptimizerService
             }
         });
         return priority;
+    }
+
+    private static Process StartPreloadHelper(ProcessPriorityClass priority)
+    {
+        using var launcher = Process.GetCurrentProcess();
+        var original = launcher.PriorityClass;
+        try
+        {
+            launcher.PriorityClass = priority;
+            return Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                "/d /q /c set /p ready= & powershell.exe -NoProfile -NonInteractive -Command \"[Diagnostics.Process]::GetCurrentProcess().PriorityClass\"")
+            {
+                RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true
+            }) ?? throw new InvalidOperationException("Could not start the preload helper.");
+        }
+        finally { launcher.PriorityClass = original; }
     }
 }
