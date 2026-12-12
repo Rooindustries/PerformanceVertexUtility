@@ -85,10 +85,14 @@ try {
     $torn=New-RooIndustriesTemporaryPath $imported
     [IO.File]::WriteAllText($torn,'{')
     [IO.File]::SetLastWriteTimeUtc($torn,[DateTime]::UtcNow.AddMinutes(-2))
+    $query=@{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;ownedRead=$true}|ConvertTo-Json -Compress
+    $initial=Read-Json ($query|& $DotNetPath $hostDll 'tweak-catalog' '-')
+    $expectedCatalog=Get-Content -LiteralPath (Join-Path $root 'backend/catalogs/windows-tweaks.json') -Raw|ConvertFrom-Json
+    Assert ($initial.status -eq 'completed' -and $initial.data.catalog.settings.Count -eq $expectedCatalog.settings.Count -and
+        -not(Test-Path -LiteralPath $imported) -and [IO.File]::ReadAllText($torn) -eq '{') 'The owned catalog shows the built-in settings after a torn first save without publishing it'
     $null=($import|ConvertTo-Json)|& $DotNetPath $hostDll 'tweak-custom-import' '-'
     Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $imported)) 'Custom settings import into the fixture folder after a torn first save'
     $catalog=Read-Json (& $router -CapabilityId $capability -Action preview -FixtureRoot $fixture)
-    $expectedCatalog=Get-Content -LiteralPath (Join-Path $root 'backend/catalogs/windows-tweaks.json') -Raw|ConvertFrom-Json
     $edgeKey='CurrentUser|'+$edge.Path+'|'+$edge.Name
     $edgeSetting=@($expectedCatalog.settings|Where-Object {
         $keys=@($_.options.changes|ForEach-Object {$_.address.hive+'|'+$_.address.keyPath+'|'+$_.address.valueName})
@@ -103,7 +107,6 @@ try {
     $temporary=New-RooIndustriesTemporaryPath $imported
     [IO.File]::Move($imported,$temporary)
     [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
-    $query=@{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;ownedRead=$true}|ConvertTo-Json -Compress
     $shown=Read-Json ($query|& $DotNetPath $hostDll 'tweak-catalog' '-')
     Assert ($shown.data.catalog.settings.name -contains 'Own' -and -not(Test-Path -LiteralPath $imported)) 'The catalog shows the interrupted import without publishing it'
     $next=$own.Clone()

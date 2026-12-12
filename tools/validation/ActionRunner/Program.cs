@@ -64,7 +64,7 @@ try
         "restore-point-preview publishes recovered input and finishes its write after the owner exits");
     Check(await OptimizerService.OwnerExitAsync(root, "restore-point-list"), "restore-point-list exits with the owner during enumeration");
     Check(await new OptimizerService(new BackendLocator(), recoveryDirectory).ReadOrphanAsync(root),
-        "policy-summary reads temporary settings in place and names locked and torn input");
+        "policy-summary ignores a torn first save and reports locked or damaged published settings");
     foreach (var key in new[] { "catalog", "recovery", "status" })
         foreach (var raise in new[] { "on return", "after registration", "during start", "before start", "before preload" })
         {

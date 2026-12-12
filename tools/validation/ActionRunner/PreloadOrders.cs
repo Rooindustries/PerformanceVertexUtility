@@ -77,7 +77,9 @@ public sealed partial class OptimizerService
             if (!await NamedFailure()) return false;
         File.WriteAllText(orphan, "{");
         File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-1));
-        return await NamedFailure() && File.Exists(orphan) && !File.Exists(settings);
+        if (await Query() is not { Paused: false, RulesError: null } || File.Exists(settings) || File.ReadAllText(orphan) != "{") return false;
+        File.Move(orphan, settings);
+        return !string.IsNullOrEmpty((await Query()).RulesError) && File.ReadAllText(settings) == "{";
     }
 
     public async Task<ProcessPriorityClass> PreloadOrderAsync(string key, string raise)
