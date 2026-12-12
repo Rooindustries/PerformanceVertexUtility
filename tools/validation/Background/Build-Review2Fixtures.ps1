@@ -13,7 +13,17 @@ foreach($file in Get-ChildItem (Join-Path $Source 'backend\native') -File -Recur
  if($relative -match '(^|\\)(obj|bin)(\\|$)'){continue}
  $destination=Join-Path $fixtureSource $relative;[IO.Directory]::CreateDirectory((Split-Path $destination -Parent))|Out-Null;Copy-Item $file.FullName $destination
 }
-foreach($relative in 'backend\catalogs\adobe-hosts.txt','tools\release\update-keys.json'){$destination=Join-Path $fixtureSource $relative;[IO.Directory]::CreateDirectory((Split-Path $destination -Parent))|Out-Null;Copy-Item (Join-Path $Source $relative) $destination}
+$inputs=@(
+ 'backend\catalogs\adobe-hosts.txt'
+ 'backend\scripts\BrandCompatibility.Common.ps1'
+ 'backend\scripts\FullLanguage.Common.ps1'
+ 'tools\release\update-keys.json'
+)
+foreach($relative in $inputs){
+ $destination=Join-Path $fixtureSource $relative
+ [IO.Directory]::CreateDirectory((Split-Path $destination -Parent))|Out-Null
+ Copy-Item -LiteralPath (Join-Path $Source $relative) -Destination $destination
+}
 $timerPath=Join-Path $fixtureSource 'backend\native\Optimizer.Core\TimerControl.cs'
 $text=[IO.File]::ReadAllText($timerPath)
 $pattern='(?s)    public static TweakControlRead Read\(ControlAddress address\)\s*\{.*?(?=    public static void Write)'

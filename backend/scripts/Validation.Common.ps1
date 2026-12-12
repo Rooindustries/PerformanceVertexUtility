@@ -45,7 +45,7 @@ function Publish-RooIndustriesValidationHost {
             if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ('A build input passes through a link: '+$relative)}
         }
     }
-    $inputs=@('global.json','NuGet.config')
+    $inputs=@('global.json','NuGet.config','backend/scripts/BrandCompatibility.Common.ps1')
     $base=$RepoRoot.TrimEnd('\')+'\'
     $projects=New-Object Collections.Generic.Queue[string]
     $projects.Enqueue('backend/native/Optimizer.Host/Optimizer.Host.csproj')

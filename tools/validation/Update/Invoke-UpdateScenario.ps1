@@ -87,6 +87,46 @@ function Texts{@($script:window.FindAll($TS::Descendants,[Windows.Automation.Pro
 function Settings{Activate (WaitFor {ByName 'Settings'} 40 'Settings navigation');WaitFor {ById 'UpdateStatusText'} 40 'update settings'|Out-Null}
 function StatusText{[string](ById 'UpdateStatusText').Current.Name}
 function WaitStatus([string]$expected,[int]$seconds=100){WaitFor {$text=StatusText;if($text -like $expected){$text}} $seconds $expected}
+function Test-AppearanceSaveDuringMove {
+ $picker=WaitFor {ById 'ThemePicker'} 20 'theme picker'
+ $selection=[Windows.Automation.SelectionPattern]::Pattern
+ $previous=$picker.GetCurrentPattern($selection).Current.GetSelection()[0].Current.Name
+ $next=if($previous -eq 'Blue'){'Blackout Gold'}else{'Blue'}
+ $before=Get-HarnessFileSha256 $settingsPath
+ Import-RooIndustriesTemporaryFile
+ $marker=[RooIndustries.Storage.Publication]::Marker((Get-HarnessPlainPath $data))
+ $move=[RooIndustries.Storage.Publication]::Open($marker)
+ try{
+  if(-not $move.WaitOne(5000)){throw 'Could not acquire the data folder move lock'}
+  try{
+   $message="Couldn't save this setting: The app is moving its data folder. Try saving again in a moment."
+   $visible={
+    $notice=ById 'PageRefreshNotice'
+    $notice.Current.Name -ceq $message -and -not $notice.Current.IsOffscreen
+   }
+   $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+   Activate (WaitFor {ByName $next} 15 'other theme')
+   WaitFor $visible 15 'visible data folder move error'|Out-Null
+   WaitFor {
+    (ById 'ThemePicker').GetCurrentPattern($selection).Current.GetSelection()[0].Current.Name -ceq $previous
+   } 15 'previous theme after the failed save'|Out-Null
+   Shot 'theme-save-timeout'
+   foreach($id in 'EffectsToggle','SimpleModeToggle'){
+    Click 'PageRefreshRetry'
+    WaitFor {-not (& $visible)} 15 'cleared save error'|Out-Null
+    $pattern=[Windows.Automation.TogglePattern]::Pattern
+    $control=(ById $id).GetCurrentPattern($pattern)
+    $old=$control.Current.ToggleState
+    $control.Toggle()
+    WaitFor $visible 15 "$id save error"|Out-Null
+    WaitFor {
+     (ById $id).GetCurrentPattern($pattern).Current.ToggleState -eq $old
+    } 15 "$id previous value"|Out-Null
+   }
+   if((Get-HarnessFileSha256 $settingsPath) -cne $before){throw 'The timed-out save changed settings'}
+  }finally{$move.ReleaseMutex()}
+ }finally{$move.Dispose()}
+}
 function Shot([string]$name){
  Register-HarnessWindow $script:window|Out-Null
  $handle=[IntPtr]::new($script:window.Current.NativeWindowHandle)
@@ -323,7 +363,9 @@ try{
    if($Scenario -eq 'manual-timeout'){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($ManualRetry){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($Scenario -eq 'settings-readonly'){
-    $settingsOriginal=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath));$settingsAttributes=[IO.File]::GetAttributes((Get-HarnessLongPath $settingsPath))
+    $settingsOriginal=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))
+    $settingsAttributes=[IO.File]::GetAttributes((Get-HarnessLongPath $settingsPath))
+    Test-AppearanceSaveDuringMove
     [IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),($settingsAttributes -bor [IO.FileAttributes]::ReadOnly))
     $toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);$previous=[string]$toggle.Current.ToggleState;$toggle.Toggle()
     WaitStatus "Couldn't save this setting: *" 15|Out-Null
