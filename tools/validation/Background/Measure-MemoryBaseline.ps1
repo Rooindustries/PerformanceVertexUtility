@@ -1,4 +1,6 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[string]$Analyzer='',[switch]$FocusSamples)
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
@@ -34,7 +36,7 @@ function Log([string]$text){[IO.File]::AppendAllText((Join-Path $OutRoot 'journe
 function WaitFor([scriptblock]$probe,[double]$seconds,[string]$what){$deadline=[DateTime]::UtcNow.AddSeconds($seconds);while([DateTime]::UtcNow -lt $deadline){try{$v=& $probe}catch{$v=$null};if($v){return $v};Start-Sleep -Milliseconds 100};throw ('Timed out waiting for '+$what)}
 function ById([string]$id){$script:window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$id))}
 function Texts{@($script:window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Text))|Where-Object {-not$_.Current.IsOffscreen}|ForEach-Object {[string]$_.Current.Name}|Where-Object {$_})}
-function Activate($element){try{$element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Activate($element){WaitFor {$element.Current.IsEnabled} 30 ($(if($element.Current.AutomationId){$element.Current.AutomationId}else{$element.Current.Name})+' to be enabled')|Out-Null;try{$element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Nav([string]$name){$e=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 30 ('navigation '+$name);Activate $e;Log ('NAV '+$name)}
 function Tab([string]$id){Activate (WaitFor {ById $id} 30 ('tab '+$id));WaitFor {$e=ById $id;$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected} 10 ($id+' selected')|Out-Null;Log ('TAB '+$id)}
 function Shot([string]$name){$r=$script:window.Current.BoundingRectangle;if($r.Width -lt 1 -or $r.Height -lt 1){return};$b=[Drawing.Bitmap]::new([int]$r.Width,[int]$r.Height);$g=[Drawing.Graphics]::FromImage($b);try{$g.CopyFromScreen([int]$r.X,[int]$r.Y,0,0,$b.Size);$b.Save((Join-Path $OutRoot ($name+'.png')),[Drawing.Imaging.ImageFormat]::Png)}finally{$g.Dispose();$b.Dispose()}}

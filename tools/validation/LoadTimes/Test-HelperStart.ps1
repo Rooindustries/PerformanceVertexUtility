@@ -4,6 +4,8 @@
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [switch]$Before
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 $script:AppReceipt = $null
@@ -93,6 +95,7 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
 function Invoke-Element($e) {
+    WaitFor { $e.Current.IsEnabled } 60 ($(if ($e.Current.AutomationId) { $e.Current.AutomationId } else { $e.Current.Name }) + ' to be enabled') | Out-Null
     try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
     try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
     $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
@@ -104,14 +107,14 @@ function Nav([string]$name) {
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     Wait-RooIndustriesWindow
 }
 function Start-SuspendedRooIndustriesApp {
     Stop-RooIndustriesApp
     $id = [HelperStartEnv]::StartSuspended($Exe, (Split-Path $Exe -Parent))
     $script:App = Get-Process -Id $id
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     return $id
 }
 function Wait-RooIndustriesWindow {

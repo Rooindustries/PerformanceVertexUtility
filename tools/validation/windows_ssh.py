@@ -492,7 +492,9 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
     helpers = 'function Get-HarnessLongPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Long($Path)}\nfunction Get-HarnessPlainPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Plain($Path)}\nfunction Get-HarnessToolPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Tool($Path)}\n'
     functions = harness_tree_helpers()
     helpers += functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
-    native = functions[:functions.index('function Get-HarnessLongPath(')] + '. ' + ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1') + ';'
+    ownership = ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1')
+    native_sha256 = hashlib.sha256(functions[:functions.index('function Get-HarnessLongPath(')].encode('utf-8')).hexdigest().upper()
+    native = f"$ownership=[IO.File]::ReadAllText({ownership}).Replace(\"`r`n\",\"`n\");$ownership=$ownership.Substring(0,$ownership.IndexOf('function Copy-OwnedProbe('));if([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.UTF8Encoding]::new($false).GetBytes($ownership))).Replace('-','') -cne '{native_sha256}'){{throw 'Ownership native section differs from the verified source'}};. ([scriptblock]::Create($ownership));. {ownership};"
     child_path = run + '\\child.ps1'
     wrapper = "\n".join([
         "$ErrorActionPreference='Stop'",

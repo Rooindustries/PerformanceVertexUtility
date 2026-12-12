@@ -4,6 +4,9 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\RegistryRedirect.ps1')
+$machineKeys=Get-RooIndustriesMachineKeySnapshot
+$workerRedirect=$null
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -94,6 +97,51 @@ function Wait-Governor([string]$Missed,[scriptblock]$Condition,[Diagnostics.Proc
         Start-Sleep -Milliseconds 50
     }
 }
+function Get-WorkerFields([Diagnostics.Process[]]$Targets,[string]$Folder,[DateTime]$Since){
+    $ids=@($Targets|ForEach-Object {$_.Id})
+    foreach($instance in @((Core 'policy-status' @{} $Folder).state.instances|Where-Object {$ids -contains $_.process.processId -and $_.status -notin @('restored','expired')})){
+        try {$journal=(Read-RooIndustriesOperationJson $instance.journalPath).data} catch {$journal=$null}
+        $at=if($journal){([DateTime]$journal.updatedAtUtc).ToUniversalTime()}
+        $status=$instance.status+'/'+$(if($journal){$journal.status+'/'+(@($journal.changes|ForEach-Object {$_.status}) -join '+')}else{'no journal'})
+        [pscustomobject]@{field=''+$instance.process.processId+' '+$instance.field;process=$instance.process.processId;status=$status;done=($null -ne $journal -and $journal.status -eq 'applied' -and $at -ge $Since);at=$at;previewAt=[IO.File]::GetLastWriteTimeUtc($instance.previewPath)}
+    }
+}
+function Get-FieldSeconds($Fields,[DateTime]$Since){
+    $seconds=[ordered]@{}
+    foreach($process in @($Fields|Group-Object process)){
+        $writes=@($Since)+@($process.Group|ForEach-Object {$_.previewAt})+@($process.Group|Where-Object {$_.done}|ForEach-Object {$_.at})
+        foreach($field in @($process.Group|Where-Object {$_.done}|Sort-Object at)){
+            $from=@($writes|Where-Object {$_ -lt $field.at}|Sort-Object)[-1]
+            $seconds[$field.field]=[Math]::Round(($field.at-$from).TotalSeconds,3)
+        }
+    }
+    return $seconds
+}
+function Wait-Worker([string]$Name,[scriptblock]$Condition,[Diagnostics.Process]$Worker,[Diagnostics.Process[]]$Targets,[string]$Folder=$policyRoot){
+    $script:workerProgress='';$started=$Worker.StartTime.ToUniversalTime();$clock=[Diagnostics.Stopwatch]::StartNew();$fields=@();$unread=$null;$seen=$null;$moved=0.0
+    while($true){
+        try {$met=[bool](& $Condition)} catch {$met=$false}
+        if($met){
+            $elapsed=$clock.Elapsed.TotalSeconds
+            $final=try {@(Get-WorkerFields $Targets $Folder $started)} catch {$fields}
+            Note $Name (Get-FieldSeconds $final $started)|Out-Host
+            return $elapsed
+        }
+        try {$fields=@(Get-WorkerFields $Targets $Folder $started);$unread=$null} catch {$unread=$_.Exception.Message}
+        $now=@($fields|ForEach-Object {$_.field+':'+$_.status}) -join ','
+        if($now -cne $seen){$seen=$now;$moved=$clock.Elapsed.TotalSeconds}
+        $quiet=$clock.Elapsed.TotalSeconds-$moved
+        if($Worker.HasExited -or $quiet -ge 120){
+            $done=@($fields|Where-Object {$_.done}|Sort-Object at);$on=@($fields|Where-Object {-not $_.done})|Select-Object -First 1
+            $last=if($done){$done[-1].at}else{$started};$took=Get-FieldSeconds $fields $started
+            Note $Name $took|Out-Host
+            $why=if($Worker.HasExited){'the worker exited'+$(try {' with code '+$Worker.ExitCode} catch {''})}else{'the worker made no progress for '+[Math]::Round($quiet)+' s'}
+            $script:workerProgress=$why+' after '+[Math]::Round($clock.Elapsed.TotalSeconds,1)+' s; last finished: '+$(if($done){$done[-1].field}else{'none'})+'; on: '+$(if($on){$on.field+' ('+$on.status+', '+[Math]::Round(([DateTime]::UtcNow-$last).TotalSeconds,1)+' s so far)'}else{'none'})+'; each took: '+$(if($took.Count){@($took.Keys|ForEach-Object {$_+' '+$took[$_]+' s'}) -join ', '}else{'none'})+'; records: '+(@($fields|ForEach-Object {$_.field+'='+$_.status}) -join ', ')+$(if($unread){'; last status read failed: '+$unread})
+            return $null
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}
 function Test-Closed([string]$Path){
     try {[IO.File]::Open($Path,'Open','Read','None').Dispose();return $true} catch {return $false}
 }
@@ -145,6 +193,8 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Policy host publish failed.'}
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o (Join-Path $hostDirectory 'session') | Out-Null
     if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}
+    $workerRedirect=New-RooIndustriesRegistryRedirect 'Worker'
+    foreach($folder in @($hostDirectory,(Join-Path $hostDirectory 'session'))){Add-RooIndustriesRegistryRedirectFile $workerRedirect $folder}
     [IO.Directory]::CreateDirectory($probeDirectory)|Out-Null
     Add-Type -TypeDefinition 'public static class RooIndustriesGovernorProbe { public static void Main(string[] args) { System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly (Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe') -OutputType ConsoleApplication
     Assert (@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count -eq 0) 'The desktop app is not running during governor validation'
@@ -202,8 +252,8 @@ try {
     Note 'workerProcess' ([ordered]@{name=$worker.Name;commandLine=$worker.CommandLine;parent=$parent.Name;parentCommandLine=$parent.CommandLine;session=$worker.SessionId})
     $console=Get-CimInstance Win32_Process -Filter ('ProcessId='+$parent.ParentProcessId)
     Assert ($parent.Name -eq 'cmd.exe' -and $parent.CommandLine -like '*/d /e:on /v:off /c set *SystemRoot=*&call *Start-RooIndustriesHelper.cmd*' -and $console.Name -eq 'conhost.exe' -and $console.CommandLine -like '*--headless*') 'The running governor is started by the clean launcher inside a headless console'
-    $existingSeconds=Wait-Until {Same (Read-Controls $first) $wanted} 10
-    Assert ($null -ne $existingSeconds) 'The governor applies all 8 controls to an already running matching process'
+    $existingSeconds=Wait-Worker 'fieldApplySecondsExisting' {Same (Read-Controls $first) $wanted} (Get-Process -Id $synced.worker.state.host.processId) $first
+    Assert ($null -ne $existingSeconds) ('The governor applies all 8 controls to an already running matching process'+$(if($null -eq $existingSeconds){': '+$script:workerProgress}))
     $second=Start-Probe
     $newSeconds=Wait-Until {Same (Read-Controls $second) $wanted} 10
     Note 'newProcessSecondsToAllEightControls' $newSeconds
@@ -322,10 +372,10 @@ $child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EX
     $restartSeconds=Wait-Until {$identity=Get-WorkerIdentity;$null -ne $identity -and $identity.processId -ne $workerIdentity.processId} 150 1000
     Note 'restartSecondsAfterKill' $restartSeconds
     Assert ($null -ne $restartSeconds -and $restartSeconds -le 125) 'The scheduled task restarts a killed governor within about two minutes without the app'
-    $reconciled=Wait-Until {Same (Read-Controls $first) $wanted} 10
+    $reconciled=Wait-Worker 'fieldApplySecondsReconciled' {Same (Read-Controls $first) $wanted} (Get-Process -Id (Get-WorkerIdentity).processId) $first
     $after=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -notin @('restored','expired')})
     $afterMemory=@($after|Where-Object {$_.field -eq 'memoryPriority'})
-    Assert ($null -ne $reconciled -and $after.Count -eq 8 -and $afterMemory.Count -eq 1 -and $afterMemory[0].journalPath -eq $firstInstance[0].journalPath -and $afterMemory[0].status -eq 'active' -and (Read-RooIndustriesOperationJson $afterMemory[0].journalPath).data.status -eq 'applied') 'The restarted governor reconciles the crashed journal, finishes the interrupted write and keeps the same recovery record'
+    Assert ($null -ne $reconciled -and $after.Count -eq 8 -and $afterMemory.Count -eq 1 -and $afterMemory[0].journalPath -eq $firstInstance[0].journalPath -and $afterMemory[0].status -eq 'active' -and (Read-RooIndustriesOperationJson $afterMemory[0].journalPath).data.status -eq 'applied') ('The restarted governor reconciles the crashed journal, finishes the interrupted write and keeps the same recovery record'+$(if($null -eq $reconciled){': '+$script:workerProgress}))
     $third=Start-Probe
     Assert ($null -ne (Wait-Until {Same (Read-Controls $third) $wanted} 10)) 'A process started after the restart gets its rules'
 
@@ -360,7 +410,8 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     }
 
     $resumed=Worker 'Resume'
-    Assert ($resumed.worker.hostRunning -eq $true -and $resumed.enabled -and -not $resumed.paused -and $null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $third) $wanted)} 10)) 'Start governor enables the task and re-applies the rules'
+    $resumedApplied=if($resumed.worker.hostRunning -eq $true){Wait-Worker 'fieldApplySecondsResumed' {(Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $third) $wanted)} (Get-Process -Id $resumed.worker.state.host.processId) @($first,$third)}
+    Assert ($resumed.worker.hostRunning -eq $true -and $resumed.enabled -and -not $resumed.paused -and $null -ne $resumedApplied) ('Start governor enables the task and re-applies the rules'+$(if($resumed.worker.hostRunning -eq $true -and $null -eq $resumedApplied){': '+$script:workerProgress}))
 
     # Apply once refuses a field the governor owns
     $previewPath=Join-Path $root 'direct-preview.json'
@@ -465,8 +516,9 @@ public static class RooIndustriesGovernorDenied {
     # crash between restoring two fields: restart finishes every field and leaves a consistent journal
     $crashRule=$rule.Clone();$crashRule.ruleId=[Guid]::NewGuid().ToString('N');$crashRule.name='Crash during restore'
     Core 'rule-save' @{rule=$crashRule}|Out-Null
-    Worker 'Sync'|Out-Null
-    Assert ($null -ne (Wait-Until {Same (Read-Controls $first) $wanted} 10)) 'The crash-restore rule is applied'
+    $crashSync=Worker 'Sync'
+    $crashRuleApplied=Wait-Worker 'fieldApplySecondsCrashRule' {Same (Read-Controls $first) $wanted} (Get-Process -Id $crashSync.worker.state.host.processId) $first
+    Assert ($null -ne $crashRuleApplied) ('The crash-restore rule is applied'+$(if($null -eq $crashRuleApplied){': '+$script:workerProgress}))
     Worker 'Pause'|Out-Null
     Core 'policy-pause' @{paused=$false}|Out-Null
     $env:ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS='4000'
@@ -474,8 +526,8 @@ public static class RooIndustriesGovernorDenied {
     Remove-Item Env:\ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS
     $crashActive={@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]}
     $null=$manual.Handle
-    $crashApplied=Wait-Until {(Same (Read-Controls $first) $wanted) -and $null -ne (& $crashActive)} 15
-    Assert ($null -ne $crashApplied) ('A worker with the restore pause hook applies the rule'+$(if($null -eq $crashApplied){': '+([ordered]@{workerExited=$manual.HasExited;exitCode=$(if($manual.HasExited){$manual.ExitCode});instances=@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id});controls=(Read-Controls $first)}|ConvertTo-Json -Compress -Depth 6)}))
+    $crashApplied=Wait-Worker 'fieldApplySecondsRestorePause' {(Same (Read-Controls $first) $wanted) -and $null -ne (& $crashActive)} $manual $first
+    Assert ($null -ne $crashApplied) ('A worker with the restore pause hook applies the rule'+$(if($null -eq $crashApplied){': '+$script:workerProgress+'; controls: '+((Read-Controls $first)|ConvertTo-Json -Compress)}))
     $crashInstance=& $crashActive
     $crashRule.enabled=$false
     Core 'rule-save' @{rule=$crashRule}|Out-Null
@@ -624,7 +676,8 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     Note 'migratedAcl' ([ordered]@{owner=$legacyAcl.Owner;protected=$legacyAcl.AreAccessRulesProtected;access=@($legacyAcl.Access|ForEach-Object {''+$_.IdentityReference+':'+$_.FileSystemRights+':'+$_.AccessControlType})})
     Note 'migration' ([ordered]@{secured=$migrated.secured;running=$migrated.worker.hostRunning;error=$migrated.worker.error;sameBytes=((Get-FileHash -LiteralPath $legacyFile).Hash -eq $legacyHash);leftovers=@(Get-ChildItem -LiteralPath (Split-Path $legacyRoot -Parent) -Directory|ForEach-Object {$_.Name})})
     Assert ($migrated.secured -and $migrated.worker.hostRunning -eq $true -and (Get-FileHash -LiteralPath $legacyFile).Hash -eq $legacyHash -and $legacyAcl.Owner -eq 'BUILTIN\Administrators' -and $legacyAcl.AreAccessRulesProtected -and @(Get-ChildItem -LiteralPath (Split-Path $legacyRoot -Parent) -Directory|Where-Object {$_.Name -like 'process-rules.*' -and $_.Name -notlike 'process-rules.untrusted-*'}).Count -eq 0) 'An earlier folder written by the elevated app is migrated byte for byte into a protected folder and the governor starts'
-    Assert ($null -ne (Wait-Until {Same (Read-Controls $first) $wanted} 10)) 'The migrated rule is enforced'
+    $migratedApplied=Wait-Worker 'fieldApplySecondsMigrated' {Same (Read-Controls $first) $wanted} (Get-Process -Id $migrated.worker.state.host.processId) $first $legacyRoot
+    Assert ($null -ne $migratedApplied) ('The migrated rule is enforced'+$(if($null -eq $migratedApplied){': '+$script:workerProgress}))
     $limited=Invoke-Limited $legacyWrite
     Assert ($limited.write -like 'denied*') 'AFTER: the migrated folder refuses a non-elevated write'
     Worker 'Pause' $legacyRoot|Out-Null
@@ -658,10 +711,10 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         try {Stop-Fixture $probe} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
         $probe.Dispose()
     }
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-    if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    try {Remove-RooIndustriesRegistryRedirect $workerRedirect} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))}
 }
 Assert ($cleanupProblems.Count -eq 0 -and -not(Test-Path -LiteralPath $root) -and ($null -eq $taskName -or -not(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue))) 'Governor validation removes its scheduled task, processes and temporary state'
+Assert ((Get-RooIndustriesMachineKeySnapshot) -ceq $machineKeys) 'The real GovernorRoots and SuspendedForMove keys are exactly as before the run'

@@ -4,6 +4,8 @@ param(
     [string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE,
     [int]$PauseMs = 1200
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $candidate = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'; $DotNetPath = if (Test-Path $candidate) { $candidate } else { (Get-Command dotnet.exe -ErrorAction Stop).Source } }

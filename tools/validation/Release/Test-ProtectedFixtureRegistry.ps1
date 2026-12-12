@@ -36,7 +36,9 @@ static class Program
         var frame=args[0];var checks=new List<string>();
         void Check(bool value,string text){if(!value)throw new InvalidOperationException(text);checks.Add(text);Console.WriteLine("PASS "+text);}
         using var identity=WindowsIdentity.GetCurrent();var sid=identity.User!;
-        using var real=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey)??throw new InvalidOperationException("Expected real marker key absent");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT","Software\\RooIndustriesProtectedFixture-"+Guid.NewGuid().ToString("N"));
+        using var real=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots")??throw new InvalidOperationException("Expected real marker key absent");
+        Check(PolicyRootSecurity.MarkerKey.Contains("Fixture-",StringComparison.Ordinal),"The cleanup scope runs under its own fixture marker key, which the fixture guard accepts");
         var before=Snapshot(real);File.WriteAllText(Path.Combine(frame,"real-before.json"),before);
         var privateName="Software\\RooIndustriesFixture-"+Guid.NewGuid().ToString("N");
         if(Registry.CurrentUser.OpenSubKey(privateName)!=null)throw new InvalidOperationException("Private hive collision");
@@ -85,7 +87,7 @@ static class Program
     }
 }
 '@ | Set-Content -LiteralPath (Join-Path $Frame 'Program.cs')
-& $Dotnet build $project -c Release --nologo *> (Join-Path $Frame 'build.log')
+& $Dotnet build $project -c Release --nologo -p:GovernorTestHooks=true *> (Join-Path $Frame 'build.log')
 if($LASTEXITCODE -ne 0){throw 'Private registry fixture build failed; inspect build.log'}
 & $Dotnet (Join-Path $Frame 'bin\Release\net8.0-windows\RegistryCheck.dll') $Frame *> (Join-Path $Frame 'checks.log')
 if($LASTEXITCODE -ne 0){throw 'Private registry cleanup E2E failed; evidence retained'}

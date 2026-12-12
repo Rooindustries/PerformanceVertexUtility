@@ -52,6 +52,7 @@ function Shared-Fingerprint {
 try {
     if($Mode -eq 'Scenarios'){
         if(-not $Scenario.Count -or -not (Test-Path -LiteralPath (Join-Path $HostDirectory 'Optimizer.Host.dll')) -or -not (Test-Path -LiteralPath $DotNetPath)){throw 'Named scenarios and verified native host/dotnet paths are required'}
+        Assert-RooIndustriesHostReadsRedirect $HostDirectory $DotNetPath
         $before=Shared-Fingerprint
         $measurements.sharedBefore=$before
         $measurements.requestedScenarios=$Scenario

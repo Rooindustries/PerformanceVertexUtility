@@ -201,7 +201,7 @@ function Test-ScenarioMigrationBusy {
     $copy=if($kept.Count -eq 1 -and $kept[0].StartsWith('process-rules.secure-',[StringComparison]::OrdinalIgnoreCase)){Join-Path $script:policyParent $kept[0]}else{$null}
     $copyId=if($copy -and (Test-Path -LiteralPath (Join-Path $copy '.migrating'))){(Get-Content -LiteralPath (Join-Path $copy '.migrating') -Raw|ConvertFrom-Json).id}else{$null}
     . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
-    Assert (-not (Test-RooIndustriesDataRootMarked $legacy)) 'The writable original has no trusted root marker after the failed migration'
+    Assert (-not (Test-RooIndustriesDataRootMarked $legacy $scenarioRedirect.Key)) 'The writable original has no trusted root marker after the failed migration'
     if($copy){Assert ((Get-ExposedWriters $copy).Count -eq 0 -and (Get-Item -LiteralPath $copy).GetAccessControl().AreAccessRulesProtected) 'The unfinished recovery copy has a protected administrators-only ACL'}
     $savedCopy=if($copy){Join-Path $copy ('rules\'+$rule.ruleId+'.json')}else{$null}
     Assert ($savedCopy -and (Test-Path -LiteralPath $savedCopy) -and (Test-SameText (Get-FileHash -LiteralPath $savedCopy).Hash $before) -and (Get-ExposedWriters $savedCopy).Count -eq 0) 'The retained copy contains the exact saved rule bytes under a protected file ACL'
@@ -236,7 +236,7 @@ function Test-ScenarioMigrationFileLocked {
     $copy=if($kept.Count -eq 1 -and $kept[0].StartsWith('process-rules.secure-',[StringComparison]::OrdinalIgnoreCase)){Join-Path $script:policyParent $kept[0]}else{$null}
     $copyId=if($copy -and (Test-Path -LiteralPath (Join-Path $copy '.migrating'))){(Get-Content -LiteralPath (Join-Path $copy '.migrating') -Raw|ConvertFrom-Json).id}else{$null}
     . (Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1')
-    Assert (-not (Test-RooIndustriesDataRootMarked $legacy)) 'The writable original has no trusted root marker after the failed migration'
+    Assert (-not (Test-RooIndustriesDataRootMarked $legacy $scenarioRedirect.Key)) 'The writable original has no trusted root marker after the failed migration'
     if($copy){Assert ((Get-ExposedWriters $copy).Count -eq 0 -and (Get-Item -LiteralPath $copy).GetAccessControl().AreAccessRulesProtected) 'The unfinished recovery copy has a protected administrators-only ACL'}
     Assert ((Test-Path -LiteralPath $ruleFile) -and (Test-SameText (Get-FileHash -LiteralPath $ruleFile).Hash $before) -and $null -ne $copyId -and (Get-ExposedWriters $copy).Count -eq 0) 'Nothing is moved and the unfinished protected copy is kept, administrators-only and marked as unfinished, for the retry'
     Core 'policy-secure'|Out-Null

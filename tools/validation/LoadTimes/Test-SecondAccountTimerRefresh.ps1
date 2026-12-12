@@ -17,6 +17,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (-not $Source) { $Source = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent }
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $FailureModes = @(
     'Preflight exits nonzero or lacks its matching result JSON, or another runner phase has no named PASS: retain the runner result and fail.',
     'EnableLUA is missing or invalid, or B startup/helper elevation differs from its recorded expectation: record FAIL without skipping the token check.',

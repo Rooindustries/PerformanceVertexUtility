@@ -1,5 +1,7 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][string]$AppExe)
 $ErrorActionPreference='Stop'
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 if(-not$env:DOTNET_ROOT -and [IO.Directory]::Exists((Join-Path $env:USERPROFILE '.dotnet'))){$env:DOTNET_ROOT=Join-Path $env:USERPROFILE '.dotnet';$env:DOTNET_ROOT_X64=$env:DOTNET_ROOT}
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
@@ -31,7 +33,7 @@ function WaitFor([scriptblock]$probe,[double]$seconds,[string]$what){$deadline=[
 function All{@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition))}
 function Texts{@(All|Where-Object {$_.Current.ControlType -eq $CT::Text}|ForEach-Object {$_.Current.Name})}
 function Button([string]$name){$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button)))}
-function Activate($e){if(-not$e){throw 'Missing UI element'};try{$e.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{};try{$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Activate($e){if(-not$e){throw 'Missing UI element'};WaitFor {$e.Current.IsEnabled} 120 ($(if($e.Current.AutomationId){$e.Current.AutomationId}else{$e.Current.Name})+' to be enabled')|Out-Null;try{$e.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{};try{$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Nav([string]$name){Activate (WaitFor {@(All|Where-Object {$_.Current.Name -eq $name -and $_.Current.ControlType -eq $CT::ListItem})|Select-Object -First 1} 45 $name)}
 function Card{$texts=@(Texts);$i=[Array]::IndexOf($texts,'Game priority');if($i -lt 0 -or $i+2 -ge $texts.Count){return $null};[pscustomobject]@{status=$texts[$i+1];detail=$texts[$i+2];start=(Button 'Start game priority').Current.IsEnabled}}
 function Shot([string]$name){$r=$window.Current.BoundingRectangle;$b=[Drawing.Bitmap]::new([int]$r.Width,[int]$r.Height);$g=[Drawing.Graphics]::FromImage($b);try{$g.CopyFromScreen([int]$r.X,[int]$r.Y,0,0,$b.Size);$b.Save((Join-Path $OutRoot ($name+'.png')),[Drawing.Imaging.ImageFormat]::Png)}finally{$g.Dispose();$b.Dispose()};Save ($name+'-card.json') (Card)}

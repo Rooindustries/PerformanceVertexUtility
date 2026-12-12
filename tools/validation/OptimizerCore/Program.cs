@@ -3,6 +3,13 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
+#if GOVERNOR_TEST_HOOKS
+var machineKeys = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is not { Length: > 0 } && PolicyRootSecurity.Elevated() ? MachineKeyBaseline.Snapshot() : null;
+var markerKey = @"Software\RooIndustriesCoreFixture-" + Guid.NewGuid().ToString("N");
+using var markerFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.LocalMachine, markerKey);
+using var receiptFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.CurrentUser, markerKey);
+if (markerFixture is not null) Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", markerKey);
+#endif
 try
 {
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
@@ -285,6 +292,17 @@ catch (Exception error)
     Console.Error.WriteLine(error);
     Environment.ExitCode = 1;
 }
+#if GOVERNOR_TEST_HOOKS
+finally
+{
+    if (machineKeys is not null)
+    {
+        var same = MachineKeyBaseline.Snapshot() == machineKeys;
+        Console.WriteLine((same ? "PASS" : "FAIL") + " The run leaves the real GovernorRoots and SuspendedForMove keys exactly as it found them");
+        if (!same) Environment.ExitCode = 1;
+    }
+}
+#endif
 
 static class Oracle
 {

@@ -1,4 +1,6 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9-]{0,30}$')][string]$Label)
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $Source=[IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location -PSProvider FileSystem).ProviderPath,$Source))
@@ -35,7 +37,7 @@ $evidence=[ordered]@{label=$Label;picker=$false;checks=@();shots=@();reviews=[or
 function WaitFor([scriptblock]$Probe,[double]$Limit,[string]$What){$deadline=[DateTime]::UtcNow.AddSeconds($Limit);while([DateTime]::UtcNow -lt $deadline){try{$value=& $Probe}catch{$value=$null};if($value){return $value};Start-Sleep -Milliseconds 100};throw ('Timed out waiting for '+$What)}
 function ById([string]$Id){$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))}
 function Combo([string]$Name){$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ComboBox)))}
-function Activate($Element){if(-not$Element){throw 'Missing UI element'};try{$Element.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{};try{$Element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Activate($Element){if(-not$Element){throw 'Missing UI element'};WaitFor {$Element.Current.IsEnabled} 90 ($(if($Element.Current.AutomationId){$Element.Current.AutomationId}else{$Element.Current.Name})+' to be enabled')|Out-Null;try{$Element.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{};try{$Element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function InvokeId([string]$Id){Activate (WaitFor {$e=ById $Id;if($e -and $e.Current.IsEnabled){$e}} 90 $Id)}
 function SetText([string]$Id,[string]$Value){(WaitFor {$e=ById $Id;if($e -and $e.Current.IsEnabled){$e}} 90 $Id).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Value)}
 function Check([string]$Id){$p=(WaitFor {ById $Id} 45 $Id).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$p.Current.ToggleState -ne 'On'){$p.Toggle()}}

@@ -11,7 +11,11 @@ namespace RooIndustries.Optimizer;
 public static class DataFolder
 {
     public const string NotProtected = "The app's data folder is not protected yet. Open the app as an administrator, then try again.";
-    public const string SuspendKey = @"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove";
+    public static string SuspendKey =>
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.RegistryRoot is { } test ? test + @"\SuspendedForMove" :
+#endif
+        @"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove";
 
     public static readonly ProtectedFolder Kind = new("app's data folder", "open the app again (its saved settings and undo history will be lost)",
         "The app's data folder could not be protected yet because Windows would not let the app move it. Something has a file inside it open: a File Explorer window showing the folder, a game launcher or another task from this app. Close those or restart Windows, then open the app again.",
@@ -123,16 +127,29 @@ public static class DataFolder
         catch (JsonException) { return null; }
     }
 
-    private static void Save(string marker, Suspended record)
+    private static void Save(string marker, Suspended record) => Suspending(() =>
     {
         using var key = Registry.LocalMachine.CreateSubKey(SuspendKey, true);
         key.SetValue(marker, JsonSerializer.Serialize(record, Json), RegistryValueKind.String);
-    }
+    });
 
-    private static void Forget(string marker)
+    private static void Forget(string marker) => Suspending(() =>
     {
-        using var key = Registry.LocalMachine.OpenSubKey(SuspendKey, true);
-        key?.DeleteValue(marker, false);
+        using (var key = Registry.LocalMachine.OpenSubKey(SuspendKey, true))
+        {
+            key?.DeleteValue(marker, false);
+            if (key is null || key.ValueCount != 0 || key.SubKeyCount != 0) return;
+        }
+        Registry.LocalMachine.DeleteSubKey(SuspendKey, false);
+    });
+
+    private static void Suspending(Action change)
+    {
+        using var gate = new Mutex(false, @"Global\RooIndustriesSuspendedForMove");
+        bool held;
+        try { held = gate.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { held = true; }
+        if (!held) throw new IOException("Another app is moving a data folder. Try again in a moment.");
+        try { change(); } finally { gate.ReleaseMutex(); }
     }
 
     private static Action? Quiesce(string root)

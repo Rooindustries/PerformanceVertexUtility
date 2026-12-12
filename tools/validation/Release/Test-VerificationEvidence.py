@@ -79,8 +79,9 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         print(f'{"PASS" if passed else "FAIL"} {name}: outcome={outcome} expected={expected}')
         if not passed:
             failures.append(name)
-    baseline = {'backupFormat': 2, 'appFolder': False, 'uninstallEntries': [], 'localSiblings': [], 'tasks': [], 'productKeys': [], 'enableTransparency': '<absent>', 'ifeoProbeKey': False, 'downloadBlockerFolder': False, 'userEnvironmentNames': [], 'tweakStateKey': '<absent>', 'rooHklmFingerprint': '<absent>', 'hypervisorlaunchtype': '', 'vbsStatus': '', 'vbsRunning': '', 'rebootPendingCbs': False, 'rebootRequiredUpdate': False, 'pendingFileRenames': ''}
-    for name, state in [('missing-baseline', None), ('historical-baseline', baseline | {'backupFormat': 1}), ('foreign-installation', baseline | {'appFolder': True, 'uninstallEntries': ['existing_is1']}), ('incomplete-baseline', {'backupFormat': 2}), ('missing-original-backup', baseline | {'localSiblings': ['RooIndustriesOptimizationSuite']})]:
+    baseline = {'backupFormat': 3, 'appFolder': False, 'uninstallEntries': [], 'localSiblings': [], 'tasks': [], 'productKeys': [], 'enableTransparency': '<absent>', 'ifeoProbeKey': False, 'downloadBlockerFolder': False, 'userEnvironmentNames': [], 'tweakStateKey': '<absent>', 'rooHklmFingerprint': '<absent>', 'hypervisorlaunchtype': '', 'vbsStatus': '', 'vbsRunning': '', 'rebootPendingCbs': False, 'rebootRequiredUpdate': False, 'pendingFileRenames': '', 'machineKeys': '[]'}
+    hosted = env | {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted'}
+    for name, state, refusal in [('missing-baseline', None, 'No baseline machine-state.json'), ('historical-baseline', baseline | {'backupFormat': 1}, 'Historical backup format requires'), ('foreign-installation', baseline | {'appFolder': True, 'uninstallEntries': ['existing_is1']}, 'The as-found installation has no verified rollback source'), ('incomplete-baseline', {'backupFormat': 3}, 'The baseline is incomplete'), ('missing-original-backup', baseline | {'localSiblings': ['RooIndustriesOptimizationSuite']}, 'The backup of RooIndustriesOptimizationSuite is missing')]:
         evidence = Path(scratch) / name
         backup = Path(scratch) / (name + '-backup')
         backup.mkdir()
@@ -88,9 +89,9 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
             (backup / 'machine-state.json').write_text(json.dumps(state))
         sentinel = backup / 'keep-original.txt'
         sentinel.write_text('original bytes')
-        result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'cleanup', '-Evidence', str(evidence), '-BackupRoot', str(backup)], env=env, text=True, capture_output=True)
+        result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'cleanup', '-Evidence', str(evidence), '-BackupRoot', str(backup)], env=hosted, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
-        passed = result.returncode == 1 and sentinel.read_text() == 'original bytes' and 'FAIL unhandled exception' in result.stdout
+        passed = result.returncode == 1 and sentinel.read_text() == 'original bytes' and 'FAIL unhandled exception' in result.stdout and refusal in result.stdout
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} original preserved={sentinel.exists()}')
         if not passed:
             failures.append(name)

@@ -10,14 +10,14 @@ try {
     & $compiler /nologo /target:exe /platform:x64 ('/out:'+(Join-Path $fixture 'SCEWIN64.exe')) (Join-Path $root 'tools\validation\fixtures\FirmwareHelperFixture.cs')
     if($LASTEXITCODE -ne 0){throw 'Could not compile the file-only firmware fixture'}
     [IO.File]::WriteAllText((Join-Path $fixture 'fixture-authority.txt'),'roo-industries-firmware-cli-fixture/v1')
-    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -- --firmware
+    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -p:GovernorTestHooks=true -- --firmware
     if($LASTEXITCODE -ne 0){throw 'Firmware state checks failed'}
-    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -- --firmware-verification
+    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -p:GovernorTestHooks=true -- --firmware-verification
     if($LASTEXITCODE -ne 0){throw 'Firmware verification evidence checks failed'}
-    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -- --firmware-authority
+    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -p:GovernorTestHooks=true -- --firmware-authority
     if($LASTEXITCODE -ne 0){throw 'Firmware command authority checks failed'}
-    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -- --firmware-provider $fixture
+    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -p:GovernorTestHooks=true -- --firmware-provider $fixture
     if($LASTEXITCODE -ne 0){throw 'Firmware CLI adapter checks failed'}
-    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -- --firmware-setup $fixture
+    & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -p:GovernorTestHooks=true -- --firmware-setup $fixture
     if($LASTEXITCODE -ne 0){throw 'Firmware automatic setup checks failed'}
 } finally {Remove-Item -LiteralPath $fixture -Recurse -Force}

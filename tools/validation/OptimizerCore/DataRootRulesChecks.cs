@@ -314,7 +314,7 @@ static partial class DataFolderChecks
             }
             else
             {
-                using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove");
+                using var key = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey);
                 var kept = key?.GetValue(PolicyRootSecurity.MarkerName(root)) as string;
                 check(kept is not null && kept.Contains("\"timer\":true"), "With no desktop shell to restart it, the migration keeps a record that the timer was running so the next start can restart it: " + kept);
                 Console.WriteLine("NOTE The restart of the timer after the migration needs an interactive desktop session; this run had none.");

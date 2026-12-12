@@ -64,6 +64,13 @@ jobs:
         run: |
           python -m unittest discover -s tools/validation -p 'test_*.py'
           python -I tools/validation/Update/check_publish_guard.py --local-only --out "$RUNNER_TEMP/publish-guard.json"
+          python -I tools/validation/Release/Test-WindowsSshInlineLimit.py --host must-not-connect.invalid --expected-machine VALIDATION-VM --expected-sid S-1-5-21-1-2-3-1001 --out "$RUNNER_TEMP/inline-limit" --refusal-only
+          python -I tools/validation/Release/Test-FinalDriverOwnership.py --host must-not-connect.invalid --expected-machine VALIDATION-VM --out "$RUNNER_TEMP/final-driver" --only driver
+          python -I tools/validation/Release/Test-FinalModesSequence.py --out "$RUNNER_TEMP/final-modes"
+          python -I tools/validation/Release/Test-VerificationEvidence.py --pwsh pwsh --out "$RUNNER_TEMP/verification-evidence"
+          python -I tools/validation/Update/check_windows_transport.py --expected-machine VALIDATION-VM --out-dir "$RUNNER_TEMP/windows-transport"
+          npm pack vercel@59.3.0 --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          python -I tools/validation/Update/check_publish_args.py --vercel-tarball "$RUNNER_TEMP/vercel-59.3.0.tgz" --out "$RUNNER_TEMP/publish-args.json"
       - id: pssa
         name: Install PSScriptAnalyzer
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}

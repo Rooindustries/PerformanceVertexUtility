@@ -256,6 +256,9 @@ public static class RuntimeEnvironment
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
                 if (entry.Key is string name && entry.Value is string value && (DeveloperPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) || DeveloperNames.Contains(name, StringComparer.OrdinalIgnoreCase)))
                     child[name] = value;
+#if GOVERNOR_TEST_HOOKS
+        if (TestStorage.RegistryRoot is { } registryRoot) child["ROO_INDUSTRIES_TEST_REGISTRY_ROOT"] = registryRoot;
+#endif
 #if ROO_INDUSTRIES_TEST_HOOKS
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
             if (entry.Key is string name && entry.Value is string value && name.StartsWith("ROO_INDUSTRIES_TEST_", StringComparison.OrdinalIgnoreCase))

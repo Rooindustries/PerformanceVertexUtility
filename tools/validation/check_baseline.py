@@ -282,7 +282,19 @@ def fixture_cleanup_negative_controls():
     ps = 'backend/scripts/Test-Example.ps1'
     parent = 'hive.DeleteSubKey("Software\\\\RooIndustriesExampleTests", false);'
     entry = {'file': cs, 'target': '"Software\\\\RooIndustriesExampleTests"', 'reason': 'fixture'}
+    machine = "$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\RooIndustries\\OptimizationSuite\\GovernorRoots',$true)\nforeach($name in $key.GetValueNames()){$key.DeleteValue($name,$false)}"
     cases = {
+        'unlisted real machine key delete': ([], {ps: machine}, [f'{ps}:2:']),
+        'listed real machine key delete': ([{'file': ps, 'target': '$name', 'reason': 'fixture'}], {ps: machine}, []),
+        'unlisted marker key delete': ([], {cs: 'using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);\nmarkers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);'}, [f'{cs}:2:']),
+        'per-run machine key fixture': ([], {ps: "$root='Software\\RooIndustriesCoreFixture-'+[Guid]::NewGuid().ToString('N')\n[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($root+'\\OptimizationSuite\\GovernorRoots',$false)"}, []),
+        'unlisted machine key value cmdlet delete': ([], {ps: "$markers=Get-Item 'HKLM:\\SOFTWARE\\RooIndustries\\OptimizationSuite\\GovernorRoots'\nRemove-ItemProperty -LiteralPath $markers.PSPath -Name 'x'"}, [f'{ps}:2:']),
+        'unlisted machine key cmdlet delete': ([], {ps: "Remove-Item -LiteralPath 'HKLM:\\SOFTWARE\\RooIndustries\\OptimizationSuite\\GovernorRoots' -Recurse"}, [f'{ps}:1:']),
+        'unlisted machine key reg delete': ([], {ps: "& reg.exe delete 'HKLM\\SOFTWARE\\RooIndustries\\OptimizationSuite\\GovernorRoots' /f"}, [f'{ps}:1:']),
+        'interpolated guid outside the machine key path': ([], {cs: 'using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);\nmarkers.DeleteValue($"fixture-{Guid.NewGuid():N}", false);'}, [f'{cs}:2:']),
+        'interpolated guid inside the machine key path': ([], {cs: 'Registry.LocalMachine.DeleteSubKeyTree($"Software\\\\RooIndustriesFixture-{Guid.NewGuid():N}\\\\OptimizationSuite\\\\GovernorRoots", false);'}, []),
+        'machine key variable shared by two functions': ([], {ps: "function Clear-Fixture {\n$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('Software\\RooIndustriesCoreFixture-'+[Guid]::NewGuid().ToString('N'),$true)\n$key.DeleteValue('x')\n}\nfunction Clear-Real {\n$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\\RooIndustries\\OptimizationSuite\\GovernorRoots',$true)\n$key.DeleteValue('x')\n}"}, [f'{ps}:7:']),
+        'fixed folder from a calling function': ([], {ps: "function Remove-Work {Remove-Item -LiteralPath $work -Recurse -Force}\nfunction Invoke-Run {\n$work=Join-Path $env:ProgramData 'RooIndustriesExample'\nRemove-Work\n}"}, [f'{ps}:1:']),
         'fixed registry parent': ([], {cs: parent}, [f'{cs}:1:']),
         'unique registry key': ([], {cs: 'var name = "Software\\\\X\\\\" + Guid.NewGuid().ToString("N");\nhive.DeleteSubKeyTree(name, false);'}, []),
         'helper-owned registry key': ([], {cs: 'owned?.Dispose();\nhive.DeleteSubKey(created[index], false);'}, []),
@@ -320,6 +332,7 @@ def validate(root: Path, contracts_only: bool = False):
     failures.extend(runpy.run_path(str(Path(__file__).with_name('check_windows_inventory.py')))['check'](root))
     failures.extend(runpy.run_path(str(Path(__file__).with_name('check_baseline_shards.py')))['check'](root))
     failures.extend(runpy.run_path(str(Path(__file__).with_name('check_finish_step.py')))['check'](root))
+    failures.extend(runpy.run_path(str(Path(__file__).with_name('check_data_folder_entries.py')))['check'](root))
     if not contracts_only:
         tweak_reads = runpy.run_path(str(Path(__file__).with_name('check_tweak_reads.py')))
         failures.extend(tweak_reads['check'](root))

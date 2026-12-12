@@ -82,9 +82,10 @@ function Test-RehearsalTasks($Expected,$Actual){
  Test-RehearsalSnapshot (& $view $Expected) (& $view $Actual)
 }
 function Get-RehearsalTaskRow($Saved,$Current){@{name=$Saved.name;folder=$Saved.folder;xml=$Current.Xml;security=$Current.GetSecurityDescriptor(7);enabled=$Current.Enabled;user=$Saved.user;logonType=$Saved.logonType}}
+$RehearsalProductTasks='^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.|^Roo Protected Session |^Roo Industries Protected Session |^RooIndustries\.Timer\.'
 function Get-RehearsalTasks{
  $service=Get-RehearsalTaskService
- @(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.|^Roo Protected Session |^Roo Industries Protected Session |^RooIndustries\.Timer\.'}|ForEach-Object {
+ @(Get-ScheduledTask|Where-Object {$_.TaskName -match $RehearsalProductTasks}|ForEach-Object {
   if($_.TaskPath -cne '\'){throw 'A product task outside the Task Scheduler root folder cannot be preserved; retained.'}
   $task=$service.GetFolder($_.TaskPath).GetTask($_.TaskName)
   if($task.State -notin 1,3){throw 'A product task is running, queued or has an unknown state; retained.'}
@@ -118,6 +119,12 @@ function Set-RehearsalMarker($Value){
   if($kind -eq 'QWord'){$data=[long]$data}elseif($kind -eq 'DWord'){$data=[int]$data}elseif($kind -in 'Binary','None'){$data=[byte[]]$data}elseif($kind -eq 'MultiString'){$data=[string[]]$data}
   $key.SetValue($Value.name,$data,$kind)
  }finally{$key.Dispose()}
+}
+function Assert-RehearsalProductStopped($State){
+ $folder=if($State.image){(Split-Path $State.image -Parent)+'\'}
+ $processes=@(if($folder){Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase)}})
+ $tasks=@(Get-ScheduledTask|Where-Object {$_.TaskName -match $RehearsalProductTasks -and $_.State -in 'Running','Queued'})
+ if($processes.Count -or $tasks.Count){throw 'A product process or task is still running, so the empty marker keys it could write to were kept; retained.'}
 }
 function Remove-RehearsalEmptyMarkerParent([string]$Path){
  $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Path)
@@ -303,6 +310,7 @@ function Restore-RehearsalState($Entry,$Result=@{}){
   for($i=0;$i -lt $state.generatedMarkers.values.Count;$i++){$value=$state.generatedMarkers.values[$i];Invoke-RehearsalMutation $Entry ('marker-remove:'+ $i) {Remove-RehearsalMarker $value.name}}
   for($i=0;$i -lt $state.markers.values.Count;$i++){$value=$state.markers.values[$i];Invoke-RehearsalMutation $Entry ('marker-restore:'+ $i) {Set-RehearsalMarker $value}}
   $parents=@($state.markers.parents);[array]::Reverse($parents)
+  if(@($parents|Where-Object {-not$_.exists}).Count){Assert-RehearsalProductStopped $state}
   for($i=0;$i -lt $parents.Count;$i++){$parent=$parents[$i];if(-not$parent.exists){Invoke-RehearsalMutation $Entry ('marker-parent:'+ $i) {Remove-RehearsalEmptyMarkerParent $parent.path}}}
   $service=Get-RehearsalTaskService
   for($i=0;$i -lt $state.tasks.Count;$i++){

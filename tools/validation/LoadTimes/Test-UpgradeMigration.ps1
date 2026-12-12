@@ -4,6 +4,8 @@
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [string]$InstalledEpochLease
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -390,7 +392,7 @@ function Log-Since([string]$path, [long]$from) {
     $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
     try { if ($stream.Length -lt $from) { $from = 0 }; $stream.Position = $from; (New-Object IO.StreamReader($stream)).ReadToEnd() } finally { $stream.Dispose() }
 }
-function Close-App { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } }
+function Close-App { Stop-OwnedValidationApp $script:App $script:AppReceipt }
 function Timer-Row([string]$current, [string]$detail) {
     $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
     Set-Text $box 'Start timer at Windows sign-in'; Start-Sleep 1
@@ -410,7 +412,7 @@ function Timer-Workers { @(Get-CimInstance Win32_Process -Filter "Name='Optimize
 function Open-App {
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'An app is already open; refusing to stop an unowned process.' }
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = $null
     $deadline = (Get-Date).AddSeconds(900)
     while ((Get-Date) -lt $deadline -and -not $script:Win) {
@@ -831,7 +833,7 @@ try {
 } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }
 finally {
     if ($script:AfterOpened) { try { Remove-AfterChanges } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $RuleName + ' rule may still be saved: ' + $_.Exception.Message) } }
-    try { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } } catch { Log ('CLEANUP NEEDED: migration app retained: ' + $_.Exception.Message) }
+    try { Close-App } catch { Log ('CLEANUP NEEDED: migration app retained: ' + $_.Exception.Message) }
     if ($Phase -eq 'after' -or $script:Failures -gt 0) { Remove-MigrationProbe }
     if ($script:MigrationFile) { $script:MigrationFile.Dispose() }
     if ($Phase -eq 'before' -and $script:Failures -gt 0) { Log ('CLEANUP NEEDED: the earlier version may have left the ' + $Profile + ' profile applied and the ' + $RuleName + ' rule saved; restore the profile and delete the rule in the app') }

@@ -18,16 +18,18 @@ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($manifest.protocol -cne 'roo-industries-source-snapshot/v2' -or $manifest.machine -ine $env:COMPUTERNAME -or $manifest.sid -cne $sid -or $manifest.frameId -cne $FixtureId){throw 'Source fixture scope differs'}
 foreach($file in $manifest.files.PSObject.Properties){$path=[IO.Path]::GetFullPath((Join-Path $Source $file.Name));if(-not$path.StartsWith($Source+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Source traversal'};Assert-GiProtected ([IO.Path]::GetDirectoryName($path));if((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint -or (Get-FileHash -LiteralPath $path).Hash -ine $file.Value){throw ('Staged source changed: '+$file.Name)}}
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
 function Get-GiDirectoryId([string]$Path){$handle=[RooIndustriesValidationOwnership.Native]::CreateFile($Path,0,7,[IntPtr]::Zero,3,0x02200000,[IntPtr]::Zero);try{if($handle.IsInvalid){throw 'Cannot identify fixture folder'};[RooIndustriesValidationOwnership.Native]::FileId($handle)}finally{$handle.Dispose()}}
 $runRoot=Split-Path $Source -Parent
 if((Split-Path $Work -Parent) -ine $runRoot -or (Split-Path $Work -Leaf) -cne ('gi-'+$FixtureId)){throw 'GI work must be this source frame GUID child'}
 $ownerPath=Join-Path $Work 'fixture-owner.json';$statePath=Join-Path $Work 'state.json'
 if($Phase -eq 'initialize'){
+ Assert-RooIndustriesDisposableMachine
  if(Test-Path -LiteralPath $Work){throw 'Existing GI work retained; use its exact receipt or a fresh source frame'}
  Assert-GiProtected $runRoot;[IO.Directory]::CreateDirectory($Work)|Out-Null;Assert-GiProtected $Work
  $owner=[ordered]@{protocol='roo-industries-gi-owner/v1';machine=$env:COMPUTERNAME;sid=$sid;fixtureId=$FixtureId;source=$Source;sourceManifestSha256=$SourceManifestSha256;work=$Work;directoryId=(Get-GiDirectoryId $Work)}
  [IO.File]::WriteAllText($ownerPath,($owner|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false));$OwnerSha256=(Get-FileHash -LiteralPath $ownerPath).Hash
- [IO.File]::WriteAllText($statePath,(@{protocol='roo-industries-gi/v1';fixtureId=$FixtureId;ownerSha256=$OwnerSha256;probes=@()}|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
+ [IO.File]::WriteAllText($statePath,(@{protocol='roo-industries-gi/v1';fixtureId=$FixtureId;ownerSha256=$OwnerSha256;probes=@();machineKeys=(Get-RooIndustriesMachineKeySnapshot)}|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
 }
 Assert-GiProtected $Work
 if(-not$OwnerSha256 -or -not(Test-Path -LiteralPath $ownerPath) -or (Get-FileHash -LiteralPath $ownerPath).Hash -ine $OwnerSha256){throw 'Missing or substituted GI ownership receipt; retained'}
@@ -39,6 +41,7 @@ function Assert-GiState {
  if($state.protocol -cne 'roo-industries-gi/v1' -or $state.fixtureId -cne $fixtureOwner.fixtureId -or $state.ownerSha256 -ine $fixtureOwnerHash -or -not$state.PSObject.Properties['probes']){throw 'Missing or substituted GI state; retained'}
 }
 Assert-GiState
+Assert-RooIndustriesDisposableMachine
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $hostExe=Join-Path $app 'backend\bin\optimizer\Optimizer.Host.exe'
 $workerScript=Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
@@ -105,11 +108,11 @@ function Get-GiProbe($Row){
 }
 function Get-Probe([int]$Id){$rows=@($state.probes|Where-Object {$_.identity.pid -eq $Id -and -not$_.stopped});if($rows.Count -ne 1){throw 'Probe has no unique retained receipt'};Get-GiProbe $rows[0]}
 function Start-Probe {
- $file=Open-OwnedProbe $state.probeFile;$receipt=$null
+ $file=Open-OwnedProbe $state.probeFile;$file.Dispose();$receipt=$null
  try{$info=[Diagnostics.ProcessStartInfo]::new($probeExe,'7200');$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$p=[Diagnostics.Process]::Start($info);$receipt=New-OwnedProcess $p
  $row=[pscustomobject]@{identity=$receipt.Identity;file=$state.probeFile;original=$null;stopped=$false;bootUtc=$bootUtc};Set-StateValue 'probes' @(@($state.probes)+@($row));Save-State
  $row.original=Read-Controls $p;Save-State;return $p
- }catch{if($receipt){Stop-OwnedProcess $receipt};throw}finally{$file.Dispose()}
+ }catch{if($receipt){Stop-OwnedProcess $receipt};throw}
 }
 function Stop-GiProbes {
  foreach($row in @($state.probes|Where-Object {-not$_.stopped})){
@@ -402,7 +405,17 @@ switch($Phase){
         Check ($null -ne $keptMarkers -and $null -ne $keptMarkers.GetValue($dataRoot.ToUpperInvariant())) 'Uninstall kept the data folder protection marker'
         if($probe){Check (Same (Read-Controls $probe) $state.original) 'Uninstall gave the running probe its original 8 controls back'}else{Check $false 'The long-running probe is still alive to verify restoration'}
     }
-    'cleanup' {Invoke-GiCleanup}
+    'cleanup' {
+        try {Invoke-GiCleanup} catch {Check $false $_.Exception.Message}
+        $booking=Join-Path $runRoot 'recovery\machine-state.json'
+        if(Test-Path -LiteralPath $booking){Check ([bool](Get-Content -Raw -LiteralPath $booking|ConvertFrom-Json).machineKeys) ('The release run compares the real GovernorRoots and SuspendedForMove keys in its closing cleanup phase, after the final uninstall, against '+$booking);break}
+        $keyRows=@(if($state.machineKeys){Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot)}else{'initialize left no record of them'})
+        if($state.machineKeys -and $keyRows.Count){
+            try {$created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($root in $dataRoot,$policyRoot,(Join-Path $dataRoot 'operations')){foreach($n in $root.ToUpperInvariant(),($root.ToUpperInvariant()+'|protected-at')){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]=$(if($n.EndsWith('|protected-at')){{param($value) Test-RooIndustriesProtectedAtValue $value}}else{{param($value) $value -ceq $sid}})}};foreach($row in Remove-RooIndustriesRecordedAbsentNames $state.machineKeys $app $created){Check $row.Passed $row.Row}} catch {Check $false $_.Exception.Message}
+            $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $state.machineKeys (Get-RooIndustriesMachineKeySnapshot))
+        }
+        Check ($keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($keyRows.Count){': '+($keyRows -join '; ')}))
+    }
     default {throw ('Unknown GI phase: '+$Phase)}
 }
 $json=$out|ConvertTo-Json -Depth 20

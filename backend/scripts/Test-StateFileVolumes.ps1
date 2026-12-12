@@ -72,10 +72,10 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     Check $latest "${Label}: a PowerShell rewrite succeeds while a reader holds the file"
     $permissions = if ($KeepsPermissions) { 'keeps-permissions' } else { 'any-permissions' }
     $arguments = @('--state-volume', (Join-Path $Directory 'cs'), $Label, $permissions)
-    & $DotNetPath run --project $project --configuration Release -- @arguments
+    & $DotNetPath run --project $project --configuration Release -p:GovernorTestHooks=true -- @arguments
     if ($LASTEXITCODE) { $script:failures++ }
     $arguments = @('--cut-writers', (Join-Path (Split-Path $Directory -Parent) 'cut'), $Label, $PSScriptRoot, $governor, $setups)
-    & $DotNetPath run --project $project --configuration Release -- @arguments
+    & $DotNetPath run --project $project --configuration Release -p:GovernorTestHooks=true -- @arguments
     if ($LASTEXITCODE) { $script:failures++ }
     $left = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp').Count
     Check ($left -eq 0) "${Label}: no temporary file is left behind"

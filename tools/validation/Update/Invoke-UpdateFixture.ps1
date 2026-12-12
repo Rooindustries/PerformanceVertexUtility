@@ -2,6 +2,8 @@ param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRo
     [Parameter(Mandatory)][ValidateSet('start-game','stop-game','block-setup','unblock-setup','read-security','reset-download','contract-probe')][string]$Action,[string]$Version='',[string]$CurrentVersion='',[string]$Probe='',[string]$Manifest='',[string]$FeedUrl='',[string]$InstallerPath='')
 $ErrorActionPreference='Stop'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')
+. (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1'))
+Assert-RooIndustriesDisposableMachine
 $nonce=Initialize-HarnessInvocation ('fixture-'+$Action) $OutRoot
 Assert-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot

@@ -4,8 +4,9 @@ $ProgressPreference='SilentlyContinue'
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $sid=$identity.User.Value
 if($env:COMPUTERNAME -ine $ExpectedMachine -or -not [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Wrong machine or token'}
-if((Get-CimInstance Win32_Processor).Name -notmatch '14600K' -or -not(@((Get-CimInstance Win32_VideoController).Name) -match 'RX 9070 XT')){throw 'Wrong hardware'}
 if([IO.Path]::GetDirectoryName($Work) -ine (Join-Path ([Environment]::GetFolderPath('Windows')) 'Temp') -or (Get-Content -LiteralPath (Join-Path $Work 'fixture-owner.txt') -Raw) -cne 'setup-migration-f12'){throw 'Unowned work folder'}
+. (Join-Path $Work 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $acl=Get-Acl -LiteralPath $Work
 if(-not $acl.AreAccessRulesProtected -or @($acl.Access|Where-Object {$_.IdentityReference -notmatch 'SYSTEM|Administrators'}).Count){throw 'Work folder is not admin-only'}
 $evidence=Join-Path $Work 'evidence'
@@ -46,6 +47,7 @@ function StopIdentity($Expected){if((Stop-RooIndustriesProcess $Expected.process
 function WaitFor([scriptblock]$Check,[int]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();do{if(& $Check){return $true};Start-Sleep -Milliseconds 100}while($clock.Elapsed.TotalSeconds -lt $Seconds);return $false}
 $markersPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $suspendPath='SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'
+$beforeMachineKeys=Get-RooIndustriesMachineKeySnapshot
 $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markersPath)
 try{$existing=@(if($key){$key.GetValueNames()|Where-Object {$_ -notmatch '\|' -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_) -ceq $sid}});if($existing.Count){throw 'Existing same-SID protected roots prevent an isolated branded root'}}finally{if($key){$key.Dispose()}}
 $beforeRegistry=RegistrySnapshot;$beforeTasks=TaskSnapshot
@@ -172,18 +174,18 @@ finally {
         if($data){
             $hostPath=Join-Path $Work 'backend\bin\optimizer\Optimizer.Host.exe'
             foreach($p in @(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue)){try{if($p.Path -ieq $hostPath){$owned=ProcessIdentity $p;StopIdentity $owned}}finally{$p.Dispose()}}
-            foreach($path in @($data,$rules)){
-                $marker=$path.ToUpperInvariant();$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markersPath,$true)
-                try{if($key -and $null -ne $key.GetValue($marker)){if($key.GetValue($marker) -cne $sid){throw 'Marker owner changed; retained'};$key.DeleteValue($marker,$false);$key.DeleteValue($marker+'|protected-at',$false)}}finally{if($key){$key.Dispose()}}
-            }
-            $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($suspendPath,$true)
-            try{if($key -and $null -ne $key.GetValue($data.ToUpperInvariant())){$record=$key.GetValue($data.ToUpperInvariant())|ConvertFrom-Json;if(@($record.tasks).Count -ne 1 -or $record.tasks[0] -cne ('\'+$taskName)){throw 'Suspended record ownership changed; retained'};$key.DeleteValue($data.ToUpperInvariant(),$false)}}finally{if($key){$key.Dispose()}}
+            $markers=@($data,$rules|ForEach-Object {$_.ToUpperInvariant()})
+            $created=[ordered]@{($markersPath+' key')=$null;($suspendPath+' key')=$null;($suspendPath+" value '"+$markers[0]+"'")={param($value) (@(($value|ConvertFrom-Json).tasks) -join "`n") -ceq ('\'+$taskName)}}
+            foreach($name in $markers){$created[$markersPath+" value '"+$name+"'"]={param($value) $value -ceq $sid};$created[$markersPath+" value '"+$name+"|protected-at'"]={param($value) Test-RooIndustriesProtectedAtValue $value}}
+            foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $beforeMachineKeys $Work $created)){Assert $row.Passed $row.Row}
         }
         if($createdTask){$t=Get-ScheduledTask -TaskName $taskName;if($t.Description -cne ('Roo Industries process rules | '+$sid+' | '+$rules) -or @($t.Actions).Count -ne 1 -or $t.Actions[0].Execute -ine $action.Execute -or $t.Actions[0].Arguments -cne $action.Arguments){throw 'Task ownership changed; retained'};Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
     }catch{$cleanupErrors.Add($_.Exception.Message)}
     $afterRegistry=RegistrySnapshot;$afterTasks=TaskSnapshot
     Save 'after-registry' $afterRegistry;Save 'after-tasks' $afterTasks
     Save 'isolation' @{registryBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeRegistry -Depth 40 -Compress));registryAfterHash=(HashText (ConvertTo-Json -InputObject $afterRegistry -Depth 40 -Compress));taskBeforeHash=(HashText (ConvertTo-Json -InputObject $beforeTasks -Depth 40 -Compress));taskAfterHash=(HashText (ConvertTo-Json -InputObject $afterTasks -Depth 40 -Compress));cleanupErrors=@($cleanupErrors.ToArray());retainedData=$data;work=$Work}
+    $machineKeyRows=@(Compare-RooIndustriesMachineKeySnapshot $beforeMachineKeys (Get-RooIndustriesMachineKeySnapshot))
+    Assert ($machineKeyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($machineKeyRows.Count){': '+($machineKeyRows -join '; ')}))
     Assert ($cleanupErrors.Count -eq 0) 'Exact owned cleanup completes without touching unrelated values'
     Assert ((ConvertTo-Json -InputObject $beforeRegistry -Depth 40 -Compress) -ceq (ConvertTo-Json -InputObject $afterRegistry -Depth 40 -Compress)) 'Unrelated HKLM and real HKU folders/environment are unchanged'
     Assert ((ConvertTo-Json -InputObject $beforeTasks -Depth 40 -Compress) -ceq (ConvertTo-Json -InputObject $afterTasks -Depth 40 -Compress)) 'All original task XML and SDDL are unchanged'

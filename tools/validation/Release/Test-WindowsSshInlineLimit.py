@@ -1,7 +1,9 @@
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -28,7 +30,59 @@ def sized(body, size, character=' '):
     count = size - len((guard + body).encode())
     return body + character * (count // len(character.encode())) + ' ' * (count % len(character.encode()))
 
+def chain_payloads():
+    offline = 'must-not-connect.invalid'
+    sizes, label = [], ['']
+    original_invoke, original_transport = w.invoke, w.run_transport
+    def measured(host, machine, script, *rest, **options):
+        text = guard + script
+        copies = text.count('namespace RooIndustriesValidationOwnership') + sum(base64.b64decode(blob).decode('utf-8-sig', 'replace').count('namespace RooIndustriesValidationOwnership') for blob in re.findall(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)", text))
+        sizes.append({'action': label[0], 'bytes': len(text.encode()), 'nativeCopies': copies})
+        try:
+            return original_invoke(host, machine, script, *rest, **options)
+        except ValueError as error:
+            sizes[-1]['refused'] = str(error)
+            raise
+    def transport(host, program, arguments, **options):
+        assert host == offline
+        script = base64.b64decode(options['input']).decode() if program == 'ssh' else ''
+        stdout = json.dumps({'machine': machine, 'admin': True}) if 'GetTempPath' in script else json.dumps({'sid': args.expected_sid}) if '@{sid=' in script else ''
+        return subprocess.CompletedProcess(arguments, 0, stdout, '')
+    w.invoke, w.run_transport = measured, transport
+    try:
+        def action(name, call):
+            label[0] = name
+            try:
+                return call()
+            except ValueError:
+                if 'refused' not in sizes[-1]:
+                    raise
+        action('inspect', lambda: w.inspect(offline, machine))
+        receipt = action('upload', lambda: w.upload(offline, machine, 'roo-industries-final-run', True, 'C:\\RooBuild'))
+        action('verify-source', lambda: w.verify_source(offline, machine, receipt))
+        action('host-lease', lambda: w.enter_host_lease(offline, machine, receipt))
+        stage, run_root = receipt['stagingPath'], receipt['runRoot']
+        common = {'Source': stage, 'Evidence': run_root + '\\evidence', 'BackupRoot': run_root + '\\recovery'}
+        old, new = run_root + '\\old\\setup.exe', run_root + '\\release\\setup.exe'
+        phases = [('preflight', {}), ('validators', {}), ('release-build', {'BuildOutput': run_root + '\\release'}), ('install-old', {'OldInstaller': old}),
+                  ('upgrade', {'NewInstaller': new, 'PayloadHashes': run_root + '\\evidence\\payload-hashes.json'}), ('static-checks', {}), ('setup-fallbacks', {}),
+                  ('install-other', {'OtherInstaller': new, 'Label': 'fresh'}), ('uninstall', {}), ('summary', {}), ('cleanup', {})]
+        phases += [('scenario ' + name, {'Scenario': name}) for name in ('loadtimes', 'invalidation', 'modes', 'migration-before', 'migration-after', 'migration-undo-blocker', 'migration-timer-on', 'migration-clm-remove', 'permissions', 'hardware', 'launchers', 'launchers-session', 'override', 'incomplete')]
+        for name, extra in phases:
+            action(name, lambda: w.interactive(offline, machine, receipt, 'tools\\validation\\Release\\Invoke-IntegrationVerification.ps1', dict({'Phase': name.split(' ')[0]}, **common, **extra), 60))
+        action('gi', lambda: w.interactive(offline, machine, receipt, 'tools\\validation\\Governor\\Test-GovernorInstalled.ps1', {'Phase': 'initialize', 'GIWork': run_root + '\\gi-' + receipt['frameId'], 'Source': stage, 'SourceManifestSha256': receipt['manifestSha256'], 'FixtureId': receipt['frameId'], 'OwnerSha256': ''}, 10))
+        action('screen', lambda: w.interactive(offline, machine, receipt, 'tools\\validation\\Governor\\Capture-GovernorUi.ps1', {'Name': 'games', 'Page': 'Games'}, 3))
+    finally:
+        w.invoke, w.run_transport = original_invoke, original_transport
+    return sizes
+
 try:
+    payloads = chain_payloads()
+    proof['chainPayloads'] = payloads
+    for payload in payloads:
+        print(f"{payload['action']}: {payload['bytes']} bytes, {payload['nativeCopies']} native copies" + (' REFUSED' if 'refused' in payload else ''))
+    assert not [p for p in payloads if 'refused' in p or p['bytes'] > 65536], 'A booking chain action builds an inline script over 65536 bytes'
+    assert not [p for p in payloads if p['nativeCopies'] > 1], 'A booking chain action carries the ownership native section more than once'
     for size, character in [(65537, ' '), (65537, 'é'), (178205, ' ')]:
         script = sized("throw 'Oversized input must never execute'\n", size, character)
         started = time.monotonic()
