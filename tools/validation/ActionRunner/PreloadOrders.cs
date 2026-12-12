@@ -62,18 +62,22 @@ public sealed partial class OptimizerService
         }
     }
 
-    public async Task<bool> ReadOrphanAsync(string root, string orphan)
+    public async Task<bool> ReadOrphanAsync(string root)
     {
-        Task<SavedProcessRule[]> Query() => RunCoreAsync<SavedProcessRule[]>("rules-list", new() { ["policyRoot"] = Path.Combine(root, "policy") });
-        if ((await Query()).Length != 0 || !File.Exists(orphan)) return false;
+        var policy = Directory.CreateDirectory(Path.Combine(root, "policy")).FullName;
+        var settings = new ProcessPolicyStore(policy).SettingsPath;
+        var orphan = OperationFiles.TemporaryPath(settings);
+        Task<PolicySummary> Query() => RunCoreAsync<PolicySummary>("policy-summary", new() { ["policyRoot"] = policy });
+        async Task<bool> NamedFailure() => (await Query()).RulesError is { } error &&
+            error.Contains("incomplete or unreadable") && error.Contains(Path.GetFileName(settings));
+        File.WriteAllText(orphan, """{"schemaVersion":1,"paused":true}""");
+        File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-1));
+        if (await Query() is not { Paused: true, RulesError: null } || File.Exists(settings)) return false;
+        using (File.Open(orphan, FileMode.Open, FileAccess.Read, FileShare.None))
+            if (!await NamedFailure()) return false;
         File.WriteAllText(orphan, "{");
         File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-1));
-        try { await Query(); }
-        catch (InvalidOperationException error) when (error.Message.Contains("incomplete or unreadable") && error.Message.Contains("protected-processes.json"))
-        {
-            return File.Exists(orphan);
-        }
-        return false;
+        return await NamedFailure() && File.Exists(orphan) && !File.Exists(settings);
     }
 
     public async Task<ProcessPriorityClass> PreloadOrderAsync(string key, string raise)

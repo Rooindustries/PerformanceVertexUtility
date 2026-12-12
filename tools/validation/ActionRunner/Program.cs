@@ -63,9 +63,8 @@ try
     Check(await OptimizerService.OwnerExitAsync(root, "restore-point-preview") && File.Exists(profile) && !File.Exists(orphan),
         "restore-point-preview publishes recovered input and finishes its write after the owner exits");
     Check(await OptimizerService.OwnerExitAsync(root, "restore-point-list"), "restore-point-list exits with the owner during enumeration");
-    File.Move(profile, orphan);
-    Check(await new OptimizerService(new BackendLocator(), recoveryDirectory).ReadOrphanAsync(root, orphan) && !File.Exists(profile),
-        "rules-list reads complete temporary input in place and reports torn input by name");
+    Check(await new OptimizerService(new BackendLocator(), recoveryDirectory).ReadOrphanAsync(root),
+        "policy-summary reads temporary settings in place and names locked and torn input");
     foreach (var key in new[] { "catalog", "recovery", "status" })
         foreach (var raise in new[] { "on return", "after registration", "during start", "before start", "before preload" })
         {
