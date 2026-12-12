@@ -28,9 +28,8 @@ function Check([bool]$Condition,[string]$Name){
     Write-Output ('FAIL '+$Name)
     $failures.Add($Name)
 }
-function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120){
-    $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
-    while([DateTime]::UtcNow -lt $deadline){
+function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120,[DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds($Seconds)){
+    while([DateTime]::UtcNow -lt $Deadline){
         try{$value=& $Probe}catch [IO.InvalidDataException]{throw}catch{$value=$null}
         if($value){return $value}
         Start-Sleep -Milliseconds 100
@@ -60,8 +59,8 @@ function Get-Helper{
     $filter="ParentProcessId=$($app.Id) AND CommandLine LIKE '%tweak-status%'"
     Get-CimInstance Win32_Process -Filter $filter|Select-Object -First 1
 }
-function Wait-Settled{
-    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^\d+ settings' -and $status -notmatch 'checking'} 'the Windows tweaks page to finish reading' 300|Out-Null
+function Wait-Settled([DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds(300)){
+    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^\d+ settings' -and $status -notmatch 'checking'} 'the Windows tweaks page to finish reading' -Deadline $Deadline|Out-Null
 }
 function Start-Read{
     (Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -82,8 +81,10 @@ function Stop-Helpers{
 function Start-App{
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
     $owner=New-OwnedProcess $script:app
-    try{Wait-Until {(Get-AppWindow) -or $app.HasExited} 'the app window' 300|Out-Null}
+    $deadline=[DateTime]::UtcNow.AddSeconds(300)
+    try{Wait-Until {(Get-AppWindow) -or $app.HasExited} 'the app window' -Deadline $deadline|Out-Null}
     catch{$null=Get-RequiredWindow 'startup';throw}
+    Wait-Settled $deadline
     $owner
 }
 function Select-Nav([string]$Name){
@@ -161,7 +162,6 @@ try {
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
         $offset=$offsets[$attempt%$offsets.Count]
         $receipt=Start-App
-        Wait-Settled
         $read=Start-Read
         if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
         $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
@@ -183,7 +183,6 @@ try {
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
     $failedBefore=@(Get-LogLine '* Page load failed: *').Count
     $receipt=Start-App
-    Wait-Settled
     $read=Start-Read
     $left=(Select-Nav 'Home') -and -not $read.HasExited
     if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
@@ -222,7 +221,6 @@ try {
     $flag=Join-Path $work 'hold-change.flag'
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag
     $receipt=Start-App
-    Wait-Settled
     New-Item -ItemType File -Path $flag|Out-Null
     Start-Sleep -Seconds 1
     $app.CloseMainWindow()|Out-Null
@@ -240,7 +238,6 @@ try {
         $landed=$false
         for($attempt=1;-not $landed -and $attempt -le 3;$attempt++){
             $receipt=Start-App
-            Wait-Settled
             $read=Start-Read
             if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
             $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
