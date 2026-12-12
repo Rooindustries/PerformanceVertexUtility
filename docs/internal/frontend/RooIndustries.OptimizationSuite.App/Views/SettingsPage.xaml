@@ -34,7 +34,7 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
-                <Border Style="{StaticResource PanelBorderStyle}">
+                <Border x:Name="Appearance" Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="14">
                         <TextBlock Text="Appearance" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         <views:AdaptivePanel MinColumnWidth="260" MaxColumns="2">

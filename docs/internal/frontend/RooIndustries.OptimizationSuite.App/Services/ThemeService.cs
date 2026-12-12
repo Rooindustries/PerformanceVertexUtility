@@ -50,6 +50,9 @@ public sealed class ThemeService
 #if ROO_INDUSTRIES_TEST_HOOKS
         RecordThemeKeys("start");
 #endif
+        ThemeChanged?.Invoke();
+        EffectsChanged?.Invoke();
+        SimpleModeChanged?.Invoke();
     }
 
     public void SetSimpleMode(bool simple)

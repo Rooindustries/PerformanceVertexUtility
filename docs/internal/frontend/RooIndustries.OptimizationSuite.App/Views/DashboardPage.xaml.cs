@@ -15,7 +15,8 @@ public sealed partial class DashboardPage : Page, IRevalidatingPage
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
-            TimerTile.Visibility = App.Theme.SimpleMode ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+            App.Theme.SimpleModeChanged += ApplySimpleMode;
+            ApplySimpleMode();
             await ViewModel.InitializeAsync();
             if (!_prefetched)
             {
@@ -25,7 +26,12 @@ public sealed partial class DashboardPage : Page, IRevalidatingPage
                 _ = App.Live.GetProcessClassificationResultAsync(allowStale: true, background: true);
             }
         };
+        Unloaded += (_, _) => App.Theme.SimpleModeChanged -= ApplySimpleMode;
     }
+
+    private void ApplySimpleMode() =>
+        TimerTile.Visibility = App.Theme.SimpleMode ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await ViewModel.ReloadAsync();
     private void OnDashboardActionClick(object sender, RoutedEventArgs e)
     {

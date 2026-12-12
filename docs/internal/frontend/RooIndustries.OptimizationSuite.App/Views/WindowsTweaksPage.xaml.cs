@@ -25,9 +25,17 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
-            if (_simpleMode != App.Theme.SimpleMode) { _simpleMode = App.Theme.SimpleMode; ViewModel.ShowAdvanced = !_simpleMode; }
+            App.Theme.SimpleModeChanged += ApplySimpleMode;
+            ApplySimpleMode();
             await ViewModel.ShowAsync();
         };
+        Unloaded += (_, _) => App.Theme.SimpleModeChanged -= ApplySimpleMode;
+    }
+    private void ApplySimpleMode()
+    {
+        if (_simpleMode == App.Theme.SimpleMode) return;
+        _simpleMode = App.Theme.SimpleMode;
+        ViewModel.ShowAdvanced = !_simpleMode;
     }
     private void SettingRowSizeChanged(object sender, SizeChangedEventArgs args)
     {

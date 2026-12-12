@@ -27,7 +27,7 @@ public sealed class UpdateService
     private string Mismatch => "The download didn't match the signed release, so it was deleted. " + DownloadRetry;
     private readonly Uri? _feed;
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
-    private readonly SettingsStore _settings = new();
+    private readonly SettingsStore _settings;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly InstallGate _install = new(() => App.Operations.RecoverAndReadGameSessionsAsync(), () => App.Live.GetGameTuneSessionStatusResultAsync(), InstallGate.TimerOn, InstallDrive);
@@ -50,8 +50,9 @@ public sealed class UpdateService
 #endif
     public static string CurrentVersion => typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
 
-    public UpdateService()
+    public UpdateService(SettingsStore settings)
     {
+        _settings = settings;
         using var stream = typeof(App).Assembly.GetManifestResourceStream("RooIndustries.UpdateFeed");
         using var reader = stream is null ? null : new StreamReader(stream);
         var line = reader?.ReadToEnd().TrimStart('\uFEFF').Trim();
@@ -62,7 +63,7 @@ public sealed class UpdateService
 
     public bool AutomaticDownloads
     {
-        get => _settings.Get("downloadUpdatesAutomatically") != "0";
+        get => _settings.IsReady && _settings.Get("downloadUpdatesAutomatically") != "0";
         set
         {
             if (_settings.Set("downloadUpdatesAutomatically", value ? "1" : "0") is { } error)
@@ -70,9 +71,14 @@ public sealed class UpdateService
                 Status("Couldn't save this setting: " + error);
                 return;
             }
-            Notify();
-            if (value && State.CanDownload) _ = DownloadAsync();
+            RefreshAutomaticDownloads();
         }
+    }
+
+    internal void RefreshAutomaticDownloads()
+    {
+        Notify();
+        if (AutomaticDownloads && State.CanDownload) _ = DownloadAsync();
     }
 
     public bool ShowBanner => !_later && State.Banner.Length > 0;

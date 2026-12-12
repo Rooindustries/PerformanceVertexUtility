@@ -18,13 +18,28 @@ public sealed partial class SettingsPage : Page
         Loaded += async (_, _) =>
         {
             App.Updates.Changed += RefreshUpdates;
+            App.Theme.ThemeChanged += RefreshAppearance;
+            RefreshAppearance();
             RefreshUpdates();
             ResizeContent();
             await ViewModel.InitializeAsync();
             ResizeContent();
         };
         SizeChanged += (_, _) => ResizeContent();
-        Unloaded += (_, _) => App.Updates.Changed -= RefreshUpdates;
+        Unloaded += (_, _) =>
+        {
+            App.Updates.Changed -= RefreshUpdates;
+            App.Theme.ThemeChanged -= RefreshAppearance;
+        };
+    }
+
+    private void RefreshAppearance()
+    {
+        Appearance.Visibility = App.Settings.IsReady ? Visibility.Visible : Visibility.Collapsed;
+        if (!App.Settings.IsReady) return;
+        ViewModel.SelectedThemeId = App.Theme.CurrentThemeId;
+        ViewModel.ReducedEffects = App.Theme.ReducedEffects;
+        ViewModel.SimpleMode = App.Theme.SimpleMode;
     }
 
     private void RefreshUpdates()
@@ -36,7 +51,7 @@ public sealed partial class SettingsPage : Page
             UpdateStatusText.Text = state.Status;
             UpdateNotesText.Text = state.Notes;
             AutomaticUpdatesToggle.IsOn = App.Updates.AutomaticDownloads;
-            AutomaticUpdatesToggle.IsEnabled = App.Updates.Enabled;
+            AutomaticUpdatesToggle.IsEnabled = App.Settings.IsReady && App.Updates.Enabled;
             UpdateCheckButton.IsEnabled = App.Updates.Enabled && !state.Busy;
             UpdateDownloadButton.Visibility = state.CanDownload ? Visibility.Visible : Visibility.Collapsed;
             UpdateDownloadButton.IsEnabled = !state.Busy;
