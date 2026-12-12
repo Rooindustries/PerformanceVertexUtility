@@ -169,23 +169,25 @@ public static class OperationFiles
 
     internal static void RetireTemporaries(string path, TimeSpan minimumAge)
     {
-        try
+        IEnumerable<string> candidates;
+        try { candidates = Temporaries(path); }
+        catch (OperationStillFinishingException) { return; }
+        foreach (var candidate in candidates)
         {
-            foreach (var candidate in Temporaries(path))
+            try
             {
-                try
-                {
-                    using var stream = OpenTemporary(candidate, path, true);
-                    if (stream is null || File.GetAttributes(stream.SafeFileHandle).HasFlag(FileAttributes.ReparsePoint)) continue;
-                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(stream.SafeFileHandle) > minimumAge)
-                        SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, [1], 1);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                using var stream = OpenTemporary(candidate, path, true);
+                if (stream is null || File.GetAttributes(stream.SafeFileHandle).HasFlag(FileAttributes.ReparsePoint)) continue;
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(stream.SafeFileHandle) > minimumAge)
+                    DeleteOnClose(stream);
             }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+    }
+
+    private static void DeleteOnClose(FileStream stream)
+    {
+        if (!SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, [1], 1)) Fail();
     }
 
     private static void RetireTemporaries(string path, Action? publish = null, Func<byte[], bool>? accept = null)
@@ -203,8 +205,7 @@ public static class OperationFiles
                 stream.Dispose();
             }
             publish?.Invoke();
-            foreach (var stream in held)
-                if (!SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, [1], 1)) Fail();
+            foreach (var stream in held) DeleteOnClose(stream);
         }
         finally { foreach (var stream in held) stream.Dispose(); }
     }
