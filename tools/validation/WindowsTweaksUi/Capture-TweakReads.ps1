@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRo
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')
+. (Get-HarnessToolPath (Join-Path $Source 'tools\validation\WindowsTweaksUi\SectionLayout.ps1'))
 $nonce=Initialize-HarnessInvocation ('tweak-reads-'+$Label) $OutRoot
 Assert-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot
@@ -92,6 +93,7 @@ try{
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='windows'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Maximized -Purpose 'suite-test-build' -Lifetime invocation;$appPid=[int]$app.Identity.pid;$appBorn=[uint64]$app.Identity.creationTimeFileTimeUtc
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'WindowsTweaksSearch')){$w}} 180 'the Windows tweaks page'
+ Set-TweakSectionLayout $window
  $list=WaitFor {ById $window 'WindowsTweaksList'} 120 'the Windows tweaks list'
  $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced options'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 60 'the advanced options switch'
  $toggle=$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)

@@ -181,7 +181,7 @@ function Get-RooIndustriesLimitedTarget($Identity) {
 function Get-RooIndustriesLimitedSaid($Launch) {
     $said = $Launch.runas.Output + $Launch.runas.Error
     try {
-        $failed = if (Test-Path -LiteralPath $Launch.errors) { [IO.File]::ReadAllText($Launch.errors) }
+        $failed = if (Test-Path -LiteralPath $Launch.errors) { Read-RooIndustriesSharedText $Launch.errors }
         if ($failed) { $said += "`nThe non-elevated process failed: " + $failed }
     } catch { $said += "`nThe non-elevated process's errors could not be read: " + $_.Exception.Message }
     return $said
