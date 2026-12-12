@@ -95,6 +95,92 @@ static class BulkRemovalChecks
         App.Operations.LastRemoval = null; App.Operations.RemovalHistory = [];
         await PlainWordsAsync(check);
         App.Operations.LastRemoval = null; App.Operations.RemovalHistory = [];
+        await ChangedFileStopAsync(check);
+    }
+
+    static async Task ChangedFileStopAsync(Action<bool, string> check)
+    {
+        const string kept = @"C:\Fixture\Roo Industries Batch 0\notes; old.txt";
+        const string undoKept = FileCleanupEngine.KeptAtRestore + kept + " was kept, and its backup stays for recovery.";
+        const string folder = @"C:\Fixture\Roo Industries Batch 0\data";
+        const string undoStopped = FileCleanupEngine.StoppedAt + @"C:\Fixture\Roo Industries Batch 0\settings.txt: The file backup is missing or changed.";
+        const string undoHeld = FileCleanupEngine.StoppedAt + @"C:\Fixture\Roo Industries Batch 0\cache: " + FileCleanupEngine.StillHeld;
+        var owner = new OperationOwner("fixture", "fixture");
+        var parts = Enumerable.Range(0, 2).Select(index => new CleanupBatchPart(new ApplicationCleanupPreview
+        {
+            SchemaVersion = 1, Owner = owner, OperationId = "operation-" + index, Source = "queue.json", AppId = "fixture:batch-" + index, DisplayName = "Roo Industries Batch " + index,
+            ProviderIdentityHash = "hash", InventoryHash = "hash", Registry = null, Files = null,
+            Selection = [new LeftoverCandidate { ItemId = "folder-" + index, Kind = "folder", Target = @"C:\Fixture\Roo Industries Batch " + index, Exists = true, Evidence = [], SharedOwners = [], Protected = false, UserData = false }],
+        }, new CleanupPart("part-" + index + "-review.json", "hash", "part-" + index + "-journal.json"))).ToArray();
+        var review = new CleanupBatchReview(new() { SchemaVersion = 1, BatchId = "batch", Owner = owner, Parts = parts }, "batch-review.json", "hash", "batch-journal.json");
+        CleanupBatchSession Session(string status, bool restoreStarted, string first, string? error, string second) => new(review, new()
+        {
+            SchemaVersion = 1, PreviewPath = review.PreviewPath, ReviewHash = review.Hash, Preview = review.Plan, RestoreStarted = restoreStarted, Status = status, UpdatedAtUtc = DateTime.UtcNow,
+            Entries = [new() { OperationId = "operation-0", Status = first, Error = error }, new() { OperationId = "operation-1", Status = second }],
+        });
+        var denied = System.Runtime.InteropServices.Marshal.GetExceptionForHR(unchecked((int)0x80070005))!.Message;
+        var recheck = FileCleanupEngine.RecheckFailed + @"C:\Fixture\Roo Industries Batch 0\settings.txt: " + new System.ComponentModel.Win32Exception(32).Message;
+        var applies = 0;
+        var restores = 0;
+        string? restoredPath = null;
+        try
+        {
+            App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", denied, "pending")];
+            App.Operations.ApplyCleanupBatch = batch =>
+            {
+                applies++;
+                App.Operations.CleanupHistory = [Session("needsReconciliation", false, "needsReconciliation", (applies switch { < 3 => FileCleanupEngine.ChangedAfterReview + kept, 3 => FileCleanupEngine.ChangedAfterReview + folder, _ => recheck }) + Environment.NewLine + denied, "pending")];
+                return Task.FromResult(App.Operations.CleanupHistory[0].State);
+            };
+            App.Operations.RestoreCleanupBatch = path =>
+            {
+                restoredPath = path;
+                App.Operations.CleanupHistory = [++restores == 1
+                    ? Session("needsReconciliation", true, "needsReconciliation", "File restoration requires reconciliation: needsReconciliation" + Environment.NewLine + undoKept + Environment.NewLine + undoStopped + Environment.NewLine + undoHeld, "pending")
+                    : Session("restored", true, "restored", null, "pending")];
+                return Task.FromResult(App.Operations.CleanupHistory[0].State);
+            };
+            var model = new BulkRemovalViewModel();
+            await model.InitializeAsync();
+            check(model.CanApplyFiles && model.CleanupApplyLabel == "Resume cleanup" && model.CanRestoreFiles && Shown(model) is null,
+                "A cleanup that stopped on a failed save reopens with Resume cleanup and Restore this cleanup offered and no raw error shown: " + model.FileStatus + " / " + model.FileSummary);
+
+            await model.ApplyFilesCommand.ExecuteAsync(null);
+            var reason = kept + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted.";
+            var shown = model.FileSummary;
+            check(applies == 1 && model.FileStatus == "This cleanup stopped partway. Restore it, or find leftovers again." && shown.StartsWith("Roo Industries Batch 0: Stopped partway\n" + reason + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+                && model.CanRestoreFiles && model.CanApplyFiles && Shown(model) is null,
+                "Resuming after a reviewed file changed shows the stop, names the kept file and offers Restore this cleanup: " + model.FileStatus + " / " + shown);
+
+            await model.ApplyFilesCommand.ExecuteAsync(null);
+            check(applies == 2 && model.FileSummary == shown && model.CanRestoreFiles && model.CanApplyFiles,
+                "Resuming a second time shows the same stop and the same kept file, with Restore this cleanup still offered: " + model.FileSummary);
+
+            await model.ApplyFilesCommand.ExecuteAsync(null);
+            check(applies == 3 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + folder + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted.\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+                && model.CanRestoreFiles && model.CanApplyFiles && Shown(model) is null,
+                "Resuming after a reviewed folder gains a new file names that folder as kept and offers Restore this cleanup: " + model.FileSummary);
+
+            await model.ApplyFilesCommand.ExecuteAsync(null);
+            check(applies == 4 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + recheck + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+                && model.CleanupApplyLabel == "Resume cleanup" && model.CanApplyFiles && model.CanRestoreFiles,
+                "Resuming when a reviewed file can't be checked again names that file and why it stays, with Resume cleanup and Restore this cleanup offered: " + model.FileSummary);
+
+            await model.RestoreFilesCommand.ExecuteAsync(null);
+            check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\n" + undoStopped + "\n" + undoHeld + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
+                "Restore this cleanup that keeps a replaced file names that file and its kept backup, names the file whose backup changed, names the folder another program still holds, and offers Restore this cleanup again: " + model.FileStatus + " / " + model.FileSummary);
+
+            await model.RestoreFilesCommand.ExecuteAsync(null);
+            check(restores == 2 && restoredPath == review.JournalPath && model.FileStatus == "Restore done." && model.FileSummary.StartsWith("Roo Industries Batch 0: Restored\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+                && !model.FileSummary.Contains(kept, StringComparison.Ordinal) && !model.CanRestoreFiles && !model.CanApplyFiles,
+                "Restore this cleanup undoes the stopped cleanup and the batch reads restored: " + model.FileStatus + " / " + model.FileSummary);
+        }
+        finally
+        {
+            App.Operations.CleanupHistory = [];
+            App.Operations.ApplyCleanupBatch = _ => throw new InvalidOperationException("Unexpected cleanup apply.");
+            App.Operations.RestoreCleanupBatch = _ => throw new InvalidOperationException("Unexpected cleanup restore.");
+        }
     }
 
     static readonly string[] Raw =

@@ -71,7 +71,7 @@ static class FileConflictChecks
             File.Move(replaced, original);
             File.Copy(original, replaced);
             var result = engine.Apply(path, OperationFiles.HashFile(path), Path.Combine(root, "replacement-journal.json"));
-            check(result.Status == "needsReconciliation" && File.Exists(original) && File.ReadAllBytes(replaced).SequenceEqual(new byte[] { 4, 5, 6 }), "A replacement with identical bytes cannot reuse the reviewed file identity");
+            check(result.Status == "needsReconciliation" && result.Entries.Any(entry => entry.Error == FileCleanupEngine.ChangedAfterReview + replaced) && File.Exists(original) && File.ReadAllBytes(replaced).SequenceEqual(new byte[] { 4, 5, 6 }), "A replacement with identical bytes cannot reuse the reviewed file identity");
 
             var directory = Path.Combine(root, "new-child");
             Directory.CreateDirectory(directory);

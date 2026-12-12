@@ -44,7 +44,8 @@ static class FileChecks
             check((File.GetAttributes(text) & FileAttributes.ReadOnly) != 0 && File.ReadAllText(sentinel) == "unrelated", "Read-only metadata and unrelated sibling data survive file recovery");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
-            check(engine.Restore(journalPath).Status == "needsReconciliation" && File.ReadAllText(text) == "new user data", "Repeated file restore preserves newer destination data");
+            var keptNewer = engine.Restore(journalPath);
+            check(keptNewer.Status == "needsReconciliation" && keptNewer.Entries.Any(entry => (entry.Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + text + " was kept")) && File.ReadAllText(text) == "new user data", "Repeated file restore preserves newer destination data");
 
             var partialRoot = Path.Combine(root, "Partial recovery");
             Directory.CreateDirectory(partialRoot);
@@ -63,9 +64,23 @@ static class FileChecks
             check(interrupted.Status == "needsReconciliation" && File.ReadAllText(Path.Combine(partialRoot, "first.txt")) == "first original" && !File.Exists(Path.Combine(partialRoot, "second.txt")),
                 "A corrupt later backup preserves completed restoration and reports the incomplete directory");
             File.WriteAllBytes(broken.BackupPath, saved);
+            var added = Path.Combine(partialRoot, "new.txt");
+            File.WriteAllText(added, "new data");
+            var gained = engine.Restore(partialJournal);
+            check(gained.Status == "needsReconciliation" && gained.Entries.Single(entry => entry.Original.Directory).Error == FileCleanupEngine.StoppedAt + partialRoot + ": Directory contents changed during restoration; metadata was left unchanged." &&
+                File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && File.ReadAllText(added) == "new data",
+                "Restore again into a folder that gained a new file puts the missing file back, keeps the new one and stops naming the folder");
+            File.Delete(added);
+            var firstFile = Path.Combine(partialRoot, "first.txt");
+            File.WriteAllText(firstFile, "first changed");
+            var keptChild = engine.Restore(partialJournal);
+            check(keptChild.Status == "needsReconciliation" && keptChild.Entries.Single(entry => entry.Original.Directory).Error == FileCleanupEngine.StoppedAt + partialRoot + ": A directory still has unresolved child data; its metadata was left unchanged." &&
+                keptChild.Entries.Single(entry => entry.Original.Path == firstFile).Error == FileCleanupEngine.KeptAtRestore + firstFile + " was kept, and its backup stays for recovery." && File.ReadAllText(firstFile) == "first changed",
+                "Restore again into a folder whose restored file changed keeps that file and names it, and leaves the folder's metadata unchanged naming the folder");
+            File.Delete(firstFile);
             var resumed = engine.Restore(partialJournal);
             if (resumed.Status != "restored") Console.WriteLine(string.Join("\n", resumed.Entries.Select(entry => entry.Error)));
-            check(resumed.Status == "restored" && File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && resumed.Entries.Single(entry => entry.Original.Directory).DirectoryMetadataRestored,
+            check(resumed.Status == "restored" && File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && File.ReadAllText(firstFile) == "first original" && resumed.Entries.Single(entry => entry.Original.Directory).DirectoryMetadataRestored,
                 "Retry uses the recorded directory identity and finalizes metadata after all child data is restored");
 
             var checkpointRoot = Path.Combine(root, "Creation checkpoint");

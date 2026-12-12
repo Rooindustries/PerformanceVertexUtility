@@ -2097,9 +2097,12 @@ public sealed class RooIndustriesProcessGovernor
             if (published) return;
             identity = FileIdentity(stream.SafeFileHandle);
             stream.Dispose();
-            if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
-            if (File.Exists(path)) File.Replace(temporary, path, null);
-            else File.Move(temporary, path);
+            WhileDenied(path, delegate
+            {
+                if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            });
             published = true;
         }
         finally
@@ -2127,10 +2130,34 @@ public sealed class RooIndustriesProcessGovernor
         rename[0] = ReplacePosix;
         BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
         name.CopyTo(rename, 20);
-        if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
-        if (Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        bool renamed = false;
+        WhileDenied(path, delegate
+        {
+            renamed = SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length);
+            if (!renamed && Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        });
+        if (renamed) return true;
         rename[0] = ReplaceExisting;
         return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
+    }
+
+    private static void WhileDenied(string path, Action move)
+    {
+        Stopwatch timer = Stopwatch.StartNew();
+        for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
+        {
+            try
+            {
+                move();
+                return;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                FileInfo target = new FileInfo(path);
+                if (timer.ElapsedMilliseconds >= 5000 || target.Exists && target.IsReadOnly) throw;
+            }
+            Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
+        }
     }
 
     private static string FileIdentity(string path)

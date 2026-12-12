@@ -99,13 +99,13 @@ jobs:
           - shard: governor-2
             arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
           - shard: suites-1
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 0 -BuildFrontend
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 0 -BuildFrontend
           - shard: suites-2
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 1
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 1
           - shard: suites-3
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
           - shard: suites-4
-            arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: 60
     steps:
@@ -136,6 +136,32 @@ jobs:
         if: always()
         with:
           name: windows-validation-${{ matrix.shard }}
+          path: artifacts/validation/
+  cleanup-refs:
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.shard == '' && inputs.test_name == '') || (github.event_name == 'push' && vars.HOSTED_WINDOWS_CI == 'true') }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: tools/validation/requirements.txt
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install -r tools/validation/requirements.txt
+      - name: Protect the app data folder as the app does on first start
+        shell: powershell
+        run: .\tools\scripts\Initialize-CiDataFolder.ps1
+      - name: Cleanup area on a volume that refuses POSIX delete
+        shell: powershell
+        run: .\tools\scripts\Test-Baseline.ps1 -TestName Test-CleanupRefusingVolume.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-validation-cleanup-refs
           path: artifacts/validation/
   windows-single:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.shard != '' || inputs.test_name != '') }}
@@ -206,7 +232,7 @@ jobs:
           name: windows-validation-single
           path: artifacts/validation/
   verify-shards:
-    needs: windows
+    needs: [windows, cleanup-refs]
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
     steps:

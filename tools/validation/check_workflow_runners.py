@@ -6,7 +6,8 @@ DEPOT_RUNNERS = {
     "${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}",
 }
 SAFE_DEPOT_TRIGGERS = {"push", "pull_request", "workflow_dispatch", "merge_group", "schedule"}
-ALLOWED = "use exactly ubuntu-24.04, windows-2025, or an allowlisted fork-guarded Depot runner expression"
+ALLOWED = "use exactly ubuntu-24.04, windows-2025, an allowlisted fork-guarded Depot runner expression, or windows-2022 for the baseline cleanup-refs job"
+PINNED = (".github/workflows/baseline.yml", "cleanup-refs")
 STRING = "tag:yaml.org,2002:str"
 
 
@@ -82,6 +83,8 @@ def check(root):
             runs_on_key, runs_on = job["runs-on"]
             if isinstance(runs_on, yaml.ScalarNode) and runs_on.tag == STRING:
                 if runs_on.value in RUNNERS:
+                    continue
+                if (relative, name) == PINNED and runs_on.value == "windows-2022":
                     continue
                 if runs_on.value in DEPOT_RUNNERS:
                     if workflow_triggers and workflow_triggers.issubset(SAFE_DEPOT_TRIGGERS):

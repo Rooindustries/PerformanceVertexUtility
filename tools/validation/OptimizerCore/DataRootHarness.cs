@@ -110,10 +110,10 @@ static class DataRootHarness
         var result = Path.Combine(Local, "RooIndustriesDataFix-std-" + Guid.NewGuid().ToString("N") + ".txt");
         var dotnet = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? Path.GetDirectoryName(Environment.ProcessPath)!, "dotnet.exe");
         var dll = System.Reflection.Assembly.GetEntryAssembly()!.Location;
-        var script = "$env:DOTNET_ROOT=" + RooIndustriesPowerShellText.Literal(Path.GetDirectoryName(dotnet)!) + "; & " + RooIndustriesPowerShellText.Literal(dotnet) + " " + RooIndustriesPowerShellText.Literal(dll) + " --child-standard " + string.Join(" ", args.Select(RooIndustriesPowerShellText.Literal)) + " *> " + RooIndustriesPowerShellText.Literal(result);
+        var script = "$env:DOTNET_ROOT=" + RooIndustriesPowerShellText.Literal(Path.GetDirectoryName(dotnet)!) + "; & " + RooIndustriesPowerShellText.Literal(dotnet) + " " + RooIndustriesPowerShellText.Literal(dll) + " --child-standard " + string.Join(" ", args.Select(RooIndustriesPowerShellText.Literal)) + " *> " + RooIndustriesPowerShellText.Literal(result + ".part") + "; Move-Item -LiteralPath " + RooIndustriesPowerShellText.Literal(result + ".part") + " -Destination " + RooIndustriesPowerShellText.Literal(result);
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var system = Environment.SystemDirectory;
-        var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);
+        var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 90000);
         for (var index = 0; index < 150 && !File.Exists(result); index++) Thread.Sleep(200);
         Thread.Sleep(400);
         if (!File.Exists(result)) throw new InvalidOperationException("The standard-token helper did not report (runas exit " + exit + "): " + output);
@@ -294,8 +294,38 @@ static class DataRootChild
             case "junction-new":
                 try { Directory.CreateDirectory(args[1]); Console.WriteLine(Native.Junction(args[1], args[2])); } catch (Exception error) { Console.WriteLine("DENIED " + error.GetType().Name); }
                 return;
+            case "open-write":
+                var files = Directory.GetFiles(args[1], "*", SearchOption.AllDirectories);
+                foreach (var file in files)
+                    try { using (File.Open(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) Console.WriteLine("OPENED " + Path.GetFileName(file)); } catch (Exception error) { Console.WriteLine("DENIED " + error.GetType().Name); }
+                Console.WriteLine("CHECKED " + files.Length);
+                return;
             case "mkdir":
                 try { Directory.CreateDirectory(args[1]); Console.WriteLine("CREATED"); } catch (Exception error) { Console.WriteLine("DENIED " + error.GetType().Name); }
+                return;
+            case "plant-owned":
+                try
+                {
+                    var security = new System.Security.AccessControl.FileSecurity();
+                    security.SetAccessRuleProtection(true, false);
+                    security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.FileSystemRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+                    using (var owned = new FileInfo(Path.Combine(args[1], "owned.txt")).Create(FileMode.CreateNew, System.Security.AccessControl.FileSystemRights.WriteData, FileShare.None, 4096, FileOptions.None, security)) owned.WriteByte(1);
+                    File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(args[1], "sub")).FullName, "inner.txt"), "inner");
+                    Console.WriteLine("PLANTED " + Native.Junction(Directory.CreateDirectory(Path.Combine(args[1], "link")).FullName, args[2]));
+                }
+                catch (Exception error) { Console.WriteLine("DENIED " + error.GetType().Name + " " + error.Message); }
+                return;
+            case "hold":
+                try
+                {
+                    using (new FileStream(args[1], FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite))
+                    {
+                        File.WriteAllText(args[2] + ".ready", "HELD");
+                        for (var index = 0; index < 600 && !File.Exists(args[2] + ".release"); index++) Thread.Sleep(50);
+                    }
+                    Console.WriteLine("RELEASED");
+                }
+                catch (Exception error) { File.WriteAllText(args[2] + ".ready", "DENIED " + error.GetType().Name); }
                 return;
         }
     }

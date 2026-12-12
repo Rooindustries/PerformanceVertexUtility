@@ -1,4 +1,6 @@
 #nullable enable
+using System.ComponentModel;
+
 namespace RooIndustries.Optimizer;
 
 public sealed record CleanupExclusions
@@ -36,14 +38,14 @@ public sealed class CleanupExclusionMatcher
     public CleanupExclusionMatcher(CleanupExclusions exclusions)
     {
         exclusions.Validate();
-        _paths = exclusions.Paths.Select(path => (path, FileLease.ResolveExclusionPath(path))).ToArray();
+        _paths = exclusions.Paths.Select(path => (path, Resolve(path))).ToArray();
         _registry = exclusions.Registry.Select(address => (address, ResolveRegistry(address))).ToArray();
     }
 
     public string? Match(string path, bool directory)
     {
         if (_paths.Length == 0) return null;
-        var canonical = FileLease.ResolveExclusionPath(path);
+        var canonical = Resolve(path);
         foreach (var rule in _paths)
             if (Within(canonical, rule.Canonical) || directory && Within(rule.Canonical, canonical)) return "Excluded path: " + rule.Original;
         return null;
@@ -71,6 +73,20 @@ public sealed class CleanupExclusionMatcher
     {
         foreach (var item in selection)
             if (Match(item) is { } reason) throw new InvalidDataException(reason + ". Create a new cleanup review after updating exclusions.");
+    }
+
+    private static string Resolve(string path)
+    {
+        try { return FileLease.ResolveExclusionPath(path); }
+        catch (Win32Exception error) when (NativeFiles.Pending(error))
+        {
+            var full = FileLease.NormalizePath(path);
+            var parent = Path.GetDirectoryName(full)!;
+            if (parent.Length > 3) return Resolve(parent) + full[parent.Length..];
+            using var volume = NativeFiles.OpenDirectory(parent);
+            return (NativeFiles.FinalPath(volume, 1) ?? throw new InvalidDataException(FileCleanupEngine.StoppedAt + path + ": " + new Win32Exception().Message)).TrimEnd('\\') + full[2..];
+        }
+        catch (Win32Exception error) { throw new InvalidDataException(FileCleanupEngine.StoppedAt + path + ": " + FileCleanupEngine.Plain(error), error); }
     }
 
     private static string ResolveRegistry(RegistryAddress address)

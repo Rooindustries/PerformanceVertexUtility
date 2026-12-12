@@ -231,7 +231,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
                 Save(journalPath, journal);
                 var result = new FileCleanupEngine(Authority).Apply(files.PreviewPath, files.ReviewHash, files.JournalPath);
                 journal.FileStatus = result.Status;
-                if (result.Status != "applied") throw new InvalidOperationException(string.Join("; ", result.Entries.Where(entry => entry.Error is not null).Select(entry => entry.Error)));
+                if (result.Status != "applied") throw new InvalidOperationException(string.Join(Environment.NewLine, result.Entries.Where(entry => entry.Error is not null).Select(entry => entry.Error)));
             }
             journal.Status = "applied";
         }

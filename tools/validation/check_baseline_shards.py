@@ -8,8 +8,13 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = 'tools/scripts/baseline-shards.json'
 GOVERNOR = 'Test-GovernorScenarios.ps1'
-LAYOUT = (f'baseline.yml: every windows row but -TestName {GOVERNOR} must run only -ExcludeTestName {GOVERNOR}'
-          ' -ShardCount N -ShardIndex I, I = 0..N-1 once each, with -BuildFrontend on index 0 only')
+REFUSING = 'Test-CleanupRefusingVolume.ps1'
+OWN = f'{REFUSING},{GOVERNOR}'
+REFUSED = 'PASS The cleanup test volume refuses POSIX delete'
+REFUSING_JOB = 'cleanup-refs'
+LAYOUT = (f'baseline.yml: every windows row but -TestName {GOVERNOR} must run only -ExcludeTestName {OWN}'
+          ' -ShardCount N -ShardIndex I, I = 0..N-1 once each, with -BuildFrontend on index 0 only, and job'
+          f' {REFUSING_JOB} must run only -TestName {REFUSING} on windows-2022 before verify-shards')
 
 
 def plan(names, count, table):
@@ -34,6 +39,12 @@ def options(arguments):
 
 def suites(root):
     workflow = yaml.safe_load((root / '.github/workflows/baseline.yml').read_text(encoding='utf-8'))
+    jobs = workflow['jobs']
+    runs = [step.get('run', '') for step in jobs.get(REFUSING_JOB, {}).get('steps', [])]
+    refusing = [run for run in runs if 'Test-Baseline.ps1' in run]
+    if (jobs.get(REFUSING_JOB, {}).get('runs-on') != 'windows-2022' or refusing != [rf'.\tools\scripts\Test-Baseline.ps1 -TestName {REFUSING}']
+            or REFUSING_JOB not in jobs['verify-shards']['needs']):
+        return None
     rows, shared = [], set()
     for entry in workflow['jobs']['windows']['strategy']['matrix']['include']:
         found = options(entry['arguments'])
@@ -43,7 +54,7 @@ def suites(root):
         shared.add(tuple(sorted(found.items())))
     common = dict(min(shared)) if len(shared) == 1 else {}
     count = str(common.pop('-shardcount', ''))
-    if common != {'-excludetestname': GOVERNOR} or not count.isdigit():
+    if common != {'-excludetestname': OWN} or not count.isdigit():
         return None
     if sorted(index for index, _, _ in rows) != sorted(map(str, range(int(count)))):
         return None
@@ -53,7 +64,7 @@ def suites(root):
 
 
 def expected(root):
-    return sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name != GOVERNOR)
+    return sorted(path.name for path in (root / 'backend/scripts').glob('Test-*.ps1') if path.name not in (GOVERNOR, REFUSING))
 
 
 def check(root):
@@ -77,16 +88,21 @@ def coverage(root, folder):
     shards, tests = suites(root), expected(root)
     table = json.loads((root / TABLE).read_text(encoding='utf-8'))
     loads, planned = plan(tests, len(shards), table) if shards else ([], [])
-    ran = {}
+    ran, refused = {}, 0
     for path in sorted(Path(folder).glob('**/summary.json')):
         summary = json.loads(path.read_text(encoding='utf-8-sig'))
         index = summary['shardIndex']
-        records = [test for test in summary['tests'] if test['test'] != GOVERNOR]
+        if any(test['test'] == REFUSING for test in summary['tests']):
+            log = path.with_name(Path(REFUSING).stem + '.stdout.log')
+            refused += log.is_file() and REFUSED in log.read_text(encoding='utf-8-sig', errors='replace').splitlines()
+        records = [test for test in summary['tests'] if test['test'] not in (GOVERNOR, REFUSING)]
         if shards and records:
             seconds = sum(test['seconds'] for test in records)
             print(f'{shards[index]}: planned {loads[index] / 60:.1f} min, tests ran {seconds / 60:.1f} min')
         for test in records:
             ran.setdefault(test['test'], []).append(index)
+    if refused != 1:
+        failures.append(f'{REFUSING} ran on a volume that refuses POSIX delete {refused} times, not exactly once')
     for name in sorted(set(tests) | set(ran)):
         where = ran.get(name, [])
         if len(where) != 1:
