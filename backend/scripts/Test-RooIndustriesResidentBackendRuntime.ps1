@@ -1298,7 +1298,7 @@ try {
         Add-Failure "Temporary fixture cleanup left $fullTempRoot because a fixture process did not stop."
     } elseif ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and
         (Test-Path -LiteralPath $fullTempRoot)) {
-        try { Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction Stop }
+        try { Remove-RooIndustriesFixtureTree $fullTempRoot }
         catch { Add-Failure "Temporary fixture delete failed for $fullTempRoot`: $($_.Exception.Message)" }
     }
     $cleanupDone = -not (Test-Path -LiteralPath $fullTempRoot)

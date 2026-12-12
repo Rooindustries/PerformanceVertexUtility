@@ -316,7 +316,7 @@ try {[IO.Directory]::Move('PARENT','MOVED');$r='moved'} catch {$r='refused: '+$_
     $attempt=if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)}else{'no report'}
     $result=Read-HostLater $call
     if(Test-Path -LiteralPath $moved){
-        if(Test-Path -LiteralPath $script:policyParent){Remove-Item -LiteralPath $script:policyParent -Recurse -Force}
+        if(Test-Path -LiteralPath $script:policyParent){Remove-RooIndustriesFixtureTree $script:policyParent}
         [IO.Directory]::Move($moved,$script:policyParent)
     }
     Note 'rootLease' ([ordered]@{attempt=$attempt;save=$result.status;error=$result.error.message})
@@ -380,7 +380,7 @@ function Test-ScenarioUnreadableSession {
     [IO.File]::WriteAllText($journal,'{"status":"unfinished"}',[Text.UTF8Encoding]::new($false))
     $refused=$null
     try {Save-Rule (New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Refused while a record is damaged')|Out-Null} catch {$refused=$_.Exception.Message}
-    Remove-Item -LiteralPath (Split-Path $journal -Parent) -Recurse -Force
+    Remove-RooIndustriesFixtureTree (Split-Path $journal -Parent)
     $logged=Read-GovernorRecords
     Note 'damagedApplyOnce' ([ordered]@{error=$refused;log=$logged.text})
     Assert ($refused -like 'The app could not read*' -and @(Get-GovernorRecords $logged 'Refused a rule change because a saved change file could not be read'|Where-Object {$_.record -eq 'ApplyOnce' -and $_.reason -eq 'NotComplete'}).Count -eq 1) 'A rule change refused over a damaged Apply once record is logged with the record kind and the reason code'

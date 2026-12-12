@@ -169,9 +169,11 @@ if($plan.packages){
 foreach($key in @($plan.keys)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
 foreach($key in @($plan.machineKeys)){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)}
 foreach($folder in @($plan.folders)){
-    if([IO.Directory]::Exists($folder)){Remove-Item -LiteralPath $folder -Recurse -Force}
+    if([IO.Directory]::Exists($folder)){Remove-RooIndustriesFixtureTree $folder}
 }
 '@
+    $cleanup=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureTree.ps1') -Raw
+    $guard=$cleanup+"`n"+$guard
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($guard.Replace('PLAN',$payload)))
     $shell=Join-Path $PSHOME 'powershell.exe'
     $options='-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand '

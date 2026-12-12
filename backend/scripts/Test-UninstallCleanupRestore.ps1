@@ -289,7 +289,7 @@ try {
                 Add-Pass ('Without the disposable fixture switch, cleanup restore keeps its earlier root gate for ' + $case[0] + ' root')
             } else { Add-Failure ('Without the disposable fixture switch, cleanup restore must keep its earlier root gate for ' + $case[0] + ' root') }
         }
-    } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-Item -LiteralPath $plainRoot -Recurse -Force } }
+    } finally { if (Test-Path -LiteralPath $plainRoot) { Remove-RooIndustriesFixtureTree $plainRoot } }
 
     $outsideBase = Join-Path $repoRoot ('artifacts\validation\cleanup-outside-' + [guid]::NewGuid().ToString('N'))
     $links = New-Object System.Collections.Generic.List[string]
@@ -338,10 +338,10 @@ try {
         }
     } finally {
         foreach ($link in $links) { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
-        if (Test-Path -LiteralPath $outsideBase) { Remove-Item -LiteralPath $outsideBase -Recurse -Force }
+        if (Test-Path -LiteralPath $outsideBase) { Remove-RooIndustriesFixtureTree $outsideBase }
     }
 
-    Remove-Item -LiteralPath $tempRoot -Recurse -Force
+    Remove-RooIndustriesFixtureTree $tempRoot
     $cleanupDone = $true
     if (-not (Test-Path -LiteralPath $tempRoot)) {
         Add-Pass 'Cleanup restore disposable fixtures were cleaned up'
@@ -352,7 +352,7 @@ try {
     Add-Failure "Cleanup restore validation failed: $($_.Exception.Message)"
 } finally {
     if (-not $cleanupDone -and (Test-Path -LiteralPath $tempRoot)) {
-        try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
+        try { Remove-RooIndustriesFixtureTree $tempRoot }
         catch { Add-Failure "Could not delete $tempRoot because $($_.Exception.Message)" }
     }
 }

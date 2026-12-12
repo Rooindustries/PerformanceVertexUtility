@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Runner,[Parameter(Mandatory=$true)][string]$OutDir,[Alias('Before')][switch]$LegacyBefore,[string[]]$Only=@(),[string]$LauncherCommon,[Parameter(Mandatory)][string]$ExpectedMachine)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\Shared\FixtureTree.ps1')
 if(-not $LauncherCommon){$LauncherCommon=Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1'}
 $Only=@($Only|ForEach-Object {$_ -split ','})
 if($env:COMPUTERNAME -ine $ExpectedMachine){throw 'Wrong fixture computer'}
@@ -117,7 +118,7 @@ function Case([string]$Label,[scriptblock]$Body){
         try {
             $registry=[RooIndustriesRecoveryFixture.OwnedRegistryKey]::new()
             try {& $Body} finally {$registry.Dispose()}
-        } finally {[IO.Directory]::Delete($frame,$true)}
+        } finally {Remove-RooIndustriesFixtureTree $frame}
         Assert ((OutsideRegistryGuard) -ceq $outsideRegistryBefore) 'A scenario wrote outside its registry fixture'
         $results.Add(@{name=$Label;passed=$true})
     } catch {
@@ -157,7 +158,19 @@ Case 'raw-D-admin-group' {Fixture 'raw-D-admin' -Present -AdminGroup;$b=@(Get-Tr
 
 
 Case 'audit-ACL-refuses-without-loss' {Fixture 'audit-ACL' -Present;$acl=Get-Acl -LiteralPath $path -Audit;$acl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'),'WriteData','Success'));Set-Acl -LiteralPath $path -AclObject $acl;$audit=(Get-Acl -LiteralPath $path -Audit).Sddl;Assert ($audit -match 'S:') 'Audit fixture was not installed';Expect-Refusal {Copy-VerifiedTree $path (Join-Path $case 'copy')} 'audit ACL';Assert ((Get-Acl -LiteralPath $path -Audit).Sddl -ceq $audit) 'Audit ACL changed'}
-Case 'reparse-refuses-without-traversal' {Fixture 'reparse' -Present;$external=Join-Path $case 'external';[IO.Directory]::CreateDirectory($external)|Out-Null;[IO.File]::WriteAllText((Join-Path $external 'keep.txt'),'outside');New-Item -ItemType Junction -Path (Join-Path $path 'junction') -Value $external|Out-Null;Expect-Refusal {Copy-VerifiedTree $path (Join-Path $case 'copy')} 'reparse';Assert ([IO.File]::ReadAllText((Join-Path $external 'keep.txt')) -ceq 'outside') 'Reparse target changed'}
+Case 'reparse-refuses-without-traversal' {
+    Fixture 'reparse' -Present
+    $external=Join-Path $case 'external'
+    [IO.Directory]::CreateDirectory($external)|Out-Null
+    $keep=Join-Path $external 'keep.txt'
+    [IO.File]::WriteAllText($keep,'outside')
+    New-Item -ItemType Junction -Path (Join-Path $path 'junction') -Value $external|Out-Null
+    Expect-Refusal {Copy-VerifiedTree $path (Join-Path $case 'copy')} 'reparse'
+    Assert ([IO.File]::ReadAllText($keep) -ceq 'outside') 'Reparse target changed'
+    Remove-RooIndustriesFixtureTree $path
+    Assert (-not [IO.Directory]::Exists($path)) 'The linked fixture was not removed'
+    Assert ([IO.File]::ReadAllText($keep) -ceq 'outside') 'Fixture cleanup followed the junction'
+}
 
 
 Case 'exclusive-frame-race-keeps-existing-tree' {Fixture 'frame-race';$script:racePath=Join-Path $case 'unrelated-existing';[IO.Directory]::CreateDirectory($racePath)|Out-Null;[IO.File]::WriteAllText((Join-Path $racePath 'keep.txt'),'unrelated');$acl=(Get-Acl -LiteralPath $racePath).Sddl;Set-Item Function:Test-Path {param([string]$LiteralPath);if($LiteralPath -ceq $racePath){return $false};Microsoft.PowerShell.Management\Test-Path -LiteralPath $LiteralPath};try{Expect-Refusal {New-SealedDirectory $racePath} 'exclusive existing frame'}finally{Remove-Item Function:Test-Path};Assert ((Get-Acl -LiteralPath $racePath).Sddl -ceq $acl) 'Existing frame ACL changed';Assert ([IO.File]::ReadAllText((Join-Path $racePath 'keep.txt')) -ceq 'unrelated') 'Existing frame data changed'}
@@ -451,7 +464,7 @@ $results|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir 'ch
 } finally {
     $env:TEMP=$oldTempRoot
     $env:TMP=$oldTmpRoot
-    if([IO.Directory]::Exists($compile)){[IO.Directory]::Delete($compile,$true)}
+    if([IO.Directory]::Exists($compile)){Remove-RooIndustriesFixtureTree $compile}
 }
 if($results.Count -eq 0 -or @($results|Where-Object {-not$_.passed}).Count){exit 1}
 exit 0

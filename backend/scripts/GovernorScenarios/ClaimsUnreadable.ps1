@@ -126,7 +126,7 @@ function Test-ScenarioClaimsNoRecordedOriginal {
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($files.backup,$text,'CPU priority','invalid original') 'An invalid Game priority original names the damaged record'
     Write-ClaimsRecord $files.backup ([ordered]@{sessionId='game-tune-claims-no-original';snapshots=@(New-ClaimsSnapshot $probe $path)})
     Save-ClaimsAndRemove (New-Rule $path @{ioPriority=1}) $repo 'A field the snapshot did not change is not blocked'
-    Remove-Item -LiteralPath $files.directory -Recurse -Force
+    Remove-RooIndustriesFixtureTree $files.directory
     $pointer=Join-Path $script:policyParent 'settings\process-profile-recovery.json'
     [IO.Directory]::CreateDirectory((Split-Path $pointer -Parent))|Out-Null
     $profileBackup=Join-Path $script:scenarioRoot 'profile-backup.json'
@@ -168,11 +168,11 @@ function Test-ScenarioClaimsSnapshotWithoutProcess {
     $blocked.processId=$probe.Id
     Write-ClaimsRecord $files.backup ([ordered]@{sessionId='game-tune-claims-no-process';snapshots=@($blocked)})
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A snapshot whose only change was blocked holds nothing'
-    Remove-Item -LiteralPath $files.directory -Recurse -Force
+    Remove-RooIndustriesFixtureTree $files.directory
     $limit=New-ClaimsSnapshot $probe $path 'Normal' $false 'BelowNormal'
     $limits=New-ClaimsSessionFiles $repo 'process-governor-sessions' 'process-governor-claims-no-process' (New-ClaimsSession 'process-governor-claims-no-process' 'completed' $true @([ordered]@{processName=$name;executablePath=$path;snapshot=$limit})) ([ordered]@{sessionId='process-governor-claims-no-process';snapshots=@()})
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($limits.session,'delete it','Background limits','CPU priority') 'A Background limits restraint without a process ID blocks the field and names session.json'
-    Remove-Item -LiteralPath $limits.directory -Recurse -Force
+    Remove-RooIndustriesFixtureTree $limits.directory
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'After the records are deleted the CPU priority rule saves'
 }
 
@@ -185,13 +185,13 @@ function Test-ScenarioClaimsDamagedJournals {
     $apply=New-ClaimsJournalPath 'process-'
     Write-ClaimsRecord $apply '{"schemaVersion":1,"status":"applied","changes":['
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{memoryPriority=3}) $script:policyRoot $repo} @($apply,'delete it','Apply once','Memory priority') 'A damaged Apply once journal could hold any setting, so even a memory priority rule is refused'
-    Remove-Item -LiteralPath (Split-Path $apply -Parent) -Recurse -Force
+    Remove-RooIndustriesFixtureTree (Split-Path $apply -Parent)
     Save-ClaimsAndRemove (New-Rule $path @{memoryPriority=3}) $repo 'After the damaged Apply once journal is deleted the rule saves'
     $cpu=New-ClaimsJournalPath 'cpu-'
     Write-ClaimsRecord $cpu '{"schemaVersion":1,"kind":"cpu-set-journal","status":'
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection) $script:policyRoot $repo} @($cpu,'delete it','CPU selection','Preferred CPUs') 'A damaged CPU selection journal refuses a Preferred CPUs rule'
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A damaged CPU selection journal can only hold Preferred CPUs, so a CPU priority rule saves'
-    Remove-Item -LiteralPath (Split-Path $cpu -Parent) -Recurse -Force
+    Remove-RooIndustriesFixtureTree (Split-Path $cpu -Parent)
     Save-ClaimsAndRemove (New-Rule $path @{} -CpuSelection $choice.selection) $repo 'After the damaged CPU selection journal is deleted the Preferred CPUs rule saves'
     $pointer=Join-Path $script:policyParent 'settings\process-profile-recovery.json'
     [IO.Directory]::CreateDirectory((Split-Path $pointer -Parent))|Out-Null
@@ -225,7 +225,7 @@ function Test-ScenarioClaimsJournalWithoutProcess {
     Write-ClaimsRecord $cpu ([ordered]@{schemaVersion=1;kind='cpu-set-journal';status='applied';preview=[ordered]@{identity=[ordered]@{executablePath=$path}}})
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection) $script:policyRoot $repo} @($cpu,'delete it','CPU selection','Preferred CPUs') 'A CPU selection journal without a process ID blocks Preferred CPUs and names the file'
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A CPU priority rule is not blocked by that CPU selection journal'
-    Remove-Item -LiteralPath (Split-Path $cpu -Parent) -Recurse -Force
+    Remove-RooIndustriesFixtureTree (Split-Path $cpu -Parent)
     Save-ClaimsAndRemove (New-Rule $path @{} -CpuSelection $choice.selection) $repo 'After the journal is deleted the Preferred CPUs rule saves'
 }
 
@@ -321,7 +321,7 @@ function Test-ScenarioClaimsOtherAccountSession {
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $userPath @{cpuPriority='High'} 'Own session' 'filename') $script:policyRoot $repo} @($text,'CPU priority') 'The same snapshot for a process of the current account still blocks the rule'
     Write-ClaimsRecord $files.backup ([ordered]@{sessionId=$id;snapshots=@($foreign,$mine)})
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $userPath @{cpuPriority='High'} 'Both sessions' 'filename') $script:policyRoot $repo} @($text,'CPU priority') 'A record that lists both still blocks because of the current account''s process'
-    Remove-Item -LiteralPath $files.directory -Recurse -Force
+    Remove-RooIndustriesFixtureTree $files.directory
     Save-ClaimsAndRemove (New-Rule $userPath @{cpuPriority='High'} 'After the records are gone' 'filename') $repo 'After the record is deleted the rule saves'
 }
 
@@ -358,7 +358,7 @@ function Test-ScenarioClaimsLinkedRecords {
     Assert (& $untouched) 'The backup that path names is left as it was'
     Write-ClaimsRecord $files.backup ([IO.File]::ReadAllText($outside.backup))
     Assert-ClaimsRefusedWith $rule @('Undo the Game priority change on ClaimsLinked.exe','CPU priority') 'The same backup copied into the session folder does hold the CPU priority'
-    Remove-Item -LiteralPath $files.directory -Recurse -Force
+    Remove-RooIndustriesFixtureTree $files.directory
 }
 
 function Test-ScenarioGuardUnreadableHostState {

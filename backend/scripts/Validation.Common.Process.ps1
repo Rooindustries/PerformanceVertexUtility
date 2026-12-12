@@ -1,4 +1,5 @@
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureTree.ps1')
 $RooIndustriesJobChildSource = Join-Path $PSScriptRoot '..\..\tools\validation\Shared\JobChild.cs'
 if ($null -eq ('RooIndustriesJobChild' -as [type])) {
     Add-Type -Path $RooIndustriesJobChildSource -IgnoreWarnings
@@ -152,7 +153,13 @@ $started = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
     if ($runas.ExitCode -ne 0) { throw ($said + (Get-RooIndustriesLimitedSaid $launch)) }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($null -eq ($identity = Read-RooIndustriesLimitedMarker $launch.marker)) {
-        if ($clock.Elapsed.TotalSeconds -ge 60) { throw ('The non-elevated process did not start: ' + (Get-RooIndustriesLimitedSaid $launch)) }
+        if ($clock.Elapsed.TotalSeconds -ge 60) {
+            $state = if ([IO.File]::Exists($launch.marker)) { 'invalid or unreadable' }
+                elseif ([IO.File]::Exists($launch.marker + '.tmp')) { 'unfinished' }
+                else { 'missing' }
+            $said = Get-RooIndustriesLimitedSaid $launch
+            throw "Non-elevated startup marker $state after 60 s (runas exit $($runas.ExitCode)). $said"
+        }
         Start-Sleep -Milliseconds 100
     }
     $launch.target = Get-RooIndustriesLimitedTarget $identity
@@ -232,7 +239,7 @@ function Invoke-RooIndustriesUninstallFixture {
         foreach ($folder in $Folders) {
             try {
                 if (Test-Path -LiteralPath $folder) {
-                    Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop
+                    Remove-RooIndustriesFixtureTree $folder
                 }
                 if (Test-Path -LiteralPath $folder) { $problems += "Fixture folder remains: $folder" }
             } catch { $problems += "Could not delete $folder because $($_.Exception.Message)" }

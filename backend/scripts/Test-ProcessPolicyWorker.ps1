@@ -355,7 +355,7 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
         $refusedRun=$null;try {& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')|Out-Null;if($LASTEXITCODE -ne 0){$refusedRun='exit '+$LASTEXITCODE}} catch {$refusedRun=$_.Exception.Message}
         Note 'plantedFolderRefusals' ([ordered]@{secured=$summary.secured;problem=$summary.securityProblem;sync=$refusedSync;run=$refusedRun})
         Assert (-not $summary.secured -and $refusedSync -like '*administrator rights*' -and $null -ne $refusedRun -and (Same (Read-Controls $first) $original)) 'A rules folder planted without elevation is reported unprotected, never migrated and never run'
-        Remove-Item -LiteralPath $policyRoot -Recurse -Force
+        Remove-RooIndustriesFixtureTree $policyRoot
         [IO.Directory]::Move($moved,$policyRoot);$moved=$null
     } else {
         Assert ($limited.planted -like 'no:*') 'The rules folder could not be swapped by a non-elevated process while paused'
@@ -651,7 +651,10 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         try {[IO.File]::Delete($file)}
         catch {$cleanupProblems.Add("Delete failed for $file`: $($_.Exception.Message)")}
     }
-    if($moved -and (Test-Path -LiteralPath $moved)){if(Test-Path -LiteralPath $policyRoot){Remove-Item -LiteralPath $policyRoot -Recurse -Force};[IO.Directory]::Move($moved,$policyRoot)}
+    if($moved -and (Test-Path -LiteralPath $moved)){
+        if(Test-Path -LiteralPath $policyRoot){Remove-RooIndustriesFixtureTree $policyRoot}
+        [IO.Directory]::Move($moved,$policyRoot)
+    }
     if(Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll')){
         foreach($folder in $policyRoot,$legacyRoot){
             if($folder -eq $legacyRoot -and -not (Test-Path -LiteralPath $folder)){continue}
@@ -680,7 +683,7 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     if(-not $cleanupProblems.Count -and (Test-Path -LiteralPath $root)){
-        try {Remove-Item -LiteralPath $root -Recurse -Force}
+        try {Remove-RooIndustriesFixtureTree $root}
         catch {$cleanupProblems.Add("Delete failed for $root`: $($_.Exception.Message)")}
     }
     foreach($problem in $cleanupProblems){Write-Output ("Cleanup: "+$problem)}

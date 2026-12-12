@@ -9,7 +9,9 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-boundary
 $markerKey = 'Software\RooIndustriesClientBoundaryFixture-' + [Guid]::NewGuid().ToString('N')
 $unmarked = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-client-unmarked-' + [Guid]::NewGuid().ToString('N'))
 $project = Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'
-$savedEnvironment = Save-RooIndustriesEnvironment 'ROO_INDUSTRIES_TEST_DATA_ROOT', 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT', 'ROO_INDUSTRIES_DOTNET_EXE', 'GovernorTestHooks'
+$savedEnvironment = Save-RooIndustriesEnvironment @(
+    'ROO_INDUSTRIES_TEST_DATA_ROOT', 'ROO_INDUSTRIES_TEST_REGISTRY_ROOT', 'ROO_INDUSTRIES_DOTNET_EXE'
+)
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($fixture, $unmarked)
     New-RooIndustriesFixtureFolder $fixture
@@ -17,16 +19,22 @@ try {
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT = $markerKey
     $env:ROO_INDUSTRIES_DOTNET_EXE = $DotNetPath
     $helper = Join-Path $fixture 'helper'
-    $env:GovernorTestHooks = 'true'
-    try {
-        & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath -OutputPath $helper
-        if ($LASTEXITCODE -eq 0) { & $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o $helper -p:UseSharedCompilation=false }
-    } finally { $env:GovernorTestHooks = $savedEnvironment.GovernorTestHooks }
-    if ($LASTEXITCODE -ne 0) { throw 'Test helper build failed' }
+    $publish = @(
+        '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:UseSharedCompilation=false',
+        '-p:GovernorTestHooks=true', '--artifacts-path', (Join-Path $fixture 'native')
+    )
+    foreach ($name in 'Optimizer.Host', 'Optimizer.SessionHost') {
+        $destination = if ($name -eq 'Optimizer.Host') { $helper } else { Join-Path $helper 'session' }
+        $native = Join-Path $root "backend\native\$name\$name.csproj"
+        & $DotNetPath publish $native @publish -o $destination
+        if ($LASTEXITCODE -ne 0) { throw "Test helper build failed for $name" }
+    }
     foreach ($run in @(@{ name = 'app-with-hooks'; build = @('-p:RooIndustriesTestHooks=true'); mode = @() }, @{ name = 'release-app'; build = @('-p:RooIndustriesTestHooks=false'); mode = @('--release-app') })) {
         $output = Join-Path $fixture ('build-' + $run.name)
         $work = Join-Path $fixture ('work-' + $run.name)
-        & $DotNetPath build $project --configuration Release -p:GovernorTestHooks=true @($run.build) -p:UseSharedCompilation=false --disable-build-servers -o $output
+        $artifacts = Join-Path $fixture ('artifacts-' + $run.name)
+        & $DotNetPath build $project -c Release -p:GovernorTestHooks=true @($run.build) -p:UseSharedCompilation=false `
+            --disable-build-servers --artifacts-path $artifacts -o $output
         if ($LASTEXITCODE -ne 0) { throw ('Client boundary build failed: ' + $run.name) }
         if (-not (Test-Path -LiteralPath $unmarked)) {
             [IO.Directory]::CreateDirectory($unmarked) | Out-Null
@@ -48,5 +56,7 @@ try {
 } finally {
     Restore-RooIndustriesEnvironment $savedEnvironment
     [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false)
-    foreach ($folder in $fixture, $unmarked) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
+    foreach ($folder in $fixture, $unmarked) {
+        if (Test-Path -LiteralPath $folder) { Remove-RooIndustriesFixtureTree $folder }
+    }
 }

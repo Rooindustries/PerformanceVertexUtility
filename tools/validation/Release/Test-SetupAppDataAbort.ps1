@@ -496,7 +496,7 @@ $wrapper
     } elseif($admin){
         Remove-RooIndustriesFixtureLinks $admin
         if(Test-Path -LiteralPath $admin){
-            try {Remove-Item -LiteralPath $admin -Recurse -Force -ErrorAction Stop}
+            try {Remove-RooIndustriesFixtureTree $admin}
             catch {
                 Check $false 'The check removed its administrator setup fixture' ('remove error: '+$_.Exception.Message)
             }
@@ -505,12 +505,12 @@ $wrapper
     if($locked){[void](Open-LockedEntry)}
     if(-not $pingStopFailed -and $programFiles){Remove-RooIndustriesFixtureLinks $programFiles}
     if(-not $pingStopFailed -and $programFiles -and (Test-Path -LiteralPath $programFiles)){
-        try {Remove-Item -LiteralPath $programFiles -Recurse -Force -ErrorAction Stop}
+        try {Remove-RooIndustriesFixtureTree $programFiles}
         catch {Check $false 'The check removed its program files fixture' ('remove error: '+$_.Exception.Message)}
     }
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
     if(-not $pingStopFailed -and (Test-Path -LiteralPath $work)){
-        try {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop}
+        try {Remove-RooIndustriesFixtureTree $work}
         catch {Check $false 'The check removed its temporary setup fixture' ('remove error: '+$_.Exception.Message)}
     }
 }

@@ -138,12 +138,14 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $output=[Collections.Generic.List[string]]::new()
     $errors=0
     try {& $Body 2>&1|ForEach-Object {if($_ -is [Management.Automation.ErrorRecord]){$errors++};$output.Add([string]$_)};$code=$LASTEXITCODE}
-    catch {$output.Add(($_|Out-String));$code=1}
+    catch {
+        $output.Add('FAIL '+$Name+' :: '+$_.Exception.Message)
+        $output.Add(($_|Out-String))
+        $code=1
+    }
     $output|Set-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$Name+'.txt')) -Encoding UTF8
-    if($Name -eq 'recovery-safety'){
-        foreach($line in $output){
-            if($line -cmatch '^(PASS|FAIL) (.+)$'){Log $line}
-        }
+    foreach($line in $output){
+        if($line -cmatch '^FAIL ' -or ($Name -eq 'recovery-safety' -and $line -cmatch '^PASS ')){Log $line}
     }
     $ran=if($Name -eq 'build-host'){@($output|Where-Object {$_ -match 'Optimizer.Host ->'}).Count -gt 0 -and @($output|Where-Object {$_ -match 'Optimizer.SessionHost ->'}).Count -gt 0}elseif($Name -eq 'script-parser'){@($output|Where-Object {$_ -match 'PowerShell parser validation passed for [1-9]\d* files'}).Count -gt 0}else{@($output|Where-Object {$_ -cmatch '^PASS '}).Count -gt 0}
     $passes=@($output|Where-Object {$_ -cmatch '^PASS '}).Count
@@ -167,7 +169,13 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $summary=$Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))
     $unknownSkips=@($skips|Where-Object {$knownSkips[$Name] -cnotcontains $_})
     if($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -and -not$unknownSkips.Count){foreach($skip in $skips){Skip $summary $skip}}
-    else{Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) $summary (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')}
+    else{
+        $details=@($output|Where-Object {$_ -match '^(FAIL |SKIP|Unhandled exception|System\.\S+Exception:)'})
+        if(-not $details.Count){
+            $details=@($output|Where-Object {$_ -match 'FAIL|error|Exception'}|Select-Object -First 3)
+        }
+        Check ($ran -and $code -eq 0 -and !$errors -and !$fails -and !$skips.Count) $summary ($details -join ' / ')
+    }
 }
 function Uninstall-App {
     $uninstaller=Get-ChildItem -LiteralPath $app -Filter 'unins*.exe' -ErrorAction SilentlyContinue|Select-Object -First 1
@@ -1260,8 +1268,24 @@ switch($Phase){
     }
     'validators' {
         $env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet
+        Add-Type -Path (Join-Path $PSScriptRoot 'ValidatorRegistry.cs')
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        function Invoke-Suite([string]$Relative,[string[]]$Arguments=@()){& $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Source $Relative) @Arguments 2>&1}
+        function Invoke-Suite([string]$Relative,[string[]]$Arguments=@(),[switch]$Markers,[switch]$Suspension){
+            $keys=$null
+            $ErrorActionPreference='Stop'
+            try {
+                if($Markers){
+                    $keys=[RooIndustriesVerification.OwnedRegistryKey]::new()
+                    $keys.Prepare($Suspension.IsPresent)
+                }
+                $file=Join-Path $Source $Relative
+                $ErrorActionPreference='Continue'
+                & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file @Arguments 2>&1
+            } finally {
+                $ErrorActionPreference='Stop'
+                if($keys){$keys.Dispose()}
+            }
+        }
         function Protect-RealDataFolder {
             $hostDll=Join-Path $Source 'backend\bin\optimizer\Optimizer.Host.dll'
             if(-not (Test-Path -LiteralPath $hostDll)){Invoke-Suite 'backend\scripts\Build-OptimizerHost.ps1' @('-DotNetPath',$dotnet)|Out-Null}
@@ -1279,14 +1303,20 @@ switch($Phase){
                     '-Runner',$PSCommandPath,'-OutDir',$out,'-ExpectedMachine',$env:COMPUTERNAME
                 )
             }
-            'optimizer-core'={Invoke-Suite 'backend\scripts\Test-OptimizerCore.ps1' @('-DotNetPath',$dotnet)}
+            'optimizer-core'={
+                Invoke-Suite 'backend\scripts\Test-OptimizerCore.ps1' @('-DotNetPath',$dotnet) -Markers -Suspension
+            }
             'build-host'={Invoke-Suite 'backend\scripts\Build-OptimizerHost.ps1' @('-DotNetPath',$dotnet)}
             'tweaks'={Invoke-Suite 'backend\scripts\Test-Tweaks.ps1' @('-DotNetPath',$dotnet)}
             'tweak-routes'={Invoke-Suite 'backend\scripts\Test-TweakRoutes.ps1' @('-DotNetPath',$dotnet)}
             'appx-scopes'={Invoke-Suite 'backend\scripts\Test-AppxScopes.ps1'}
             'windows-control-output'={Invoke-Suite 'backend\scripts\Test-WindowsControlOutput.ps1'}
-            'process-policy-worker'={Invoke-Suite 'backend\scripts\Test-ProcessPolicyWorker.ps1' @('-DotNetPath',$dotnet)}
-            'protected-sessions'={Invoke-Suite 'backend\scripts\Test-ProtectedGameSessions.ps1' @('-DotNetPath',$dotnet)}
+            'process-policy-worker'={
+                Invoke-Suite 'backend\scripts\Test-ProcessPolicyWorker.ps1' @('-DotNetPath',$dotnet) -Markers
+            }
+            'protected-sessions'={
+                Invoke-Suite 'backend\scripts\Test-ProtectedGameSessions.ps1' @('-DotNetPath',$dotnet) -Markers
+            }
             'tool-launcher'={Invoke-Suite 'tools\scripts\Test-ToolLauncher.ps1' @('-DotNetPath',$dotnet)}
             'frontend'={Invoke-Suite 'tools\scripts\Test-Frontend.ps1' @('-DotNetPath',$dotnet)}
             'client-cleanup-boundary'={Invoke-Suite 'backend\scripts\Test-ClientCleanupBoundary.ps1' @('-DotNetPath',$dotnet)}
@@ -1295,7 +1325,9 @@ switch($Phase){
             'governor-setup-legacy-pause'={Invoke-Suite 'backend\scripts\Test-GovernorSetupLegacyPause.ps1'}
             'earlier-version-gate'={Invoke-Suite 'backend\scripts\Test-EarlierVersionGate.ps1' @('-DotNetPath',$dotnet)}
             'script-parser'={Invoke-Suite 'tools\scripts\Test-Baseline.ps1' @('-ParseOnly')}
-            'governor-scenarios'={Invoke-Suite 'backend\scripts\Test-GovernorScenarios.ps1' @('-DotNetPath',$dotnet)}
+            'governor-scenarios'={
+                Invoke-Suite 'backend\scripts\Test-GovernorScenarios.ps1' @('-DotNetPath',$dotnet) -Markers
+            }
         }
         $Only=@($Only|ForEach-Object {$_ -split ','}|Where-Object {$_})
         foreach($name in $all.Keys){if($Only.Count -eq 0 -or $Only -contains $name){Run $name $all[$name] -GuardData:($name -ne 'optimizer-host')}}
@@ -1307,6 +1339,7 @@ switch($Phase){
         if($BuildOutput){$buildArguments.OutputRoot=$BuildOutput}
         $buildName='build-release'+$(if($TestHooks){'-test-hooks'}else{''})
         Run $buildName {& (Join-Path $Source 'tools\scripts\Build-Release.ps1') @buildArguments}
+        if($script:Failures){break}
         $buildText=Get-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$buildName+'.txt')) -Raw -Encoding UTF8
         Check ($buildText -match 'PASS the guard rejects dynamic property') 'the dynamic binding guard rejected its own fixture during the release build' ''
         Check ($buildText -match 'PASS \d+ dynamic operations in 4 assemblies stay inside COM interop code') 'the dynamic binding guard passed on the four release assemblies (Core, Host, SessionHost, App)' ''
@@ -1314,6 +1347,10 @@ switch($Phase){
         $builtHash=[regex]::Match($buildText,'"sha256"\s*:\s*"([0-9a-f]{64})"').Groups[1].Value
         Check ($built -and (Test-Path -LiteralPath $built) -and $builtHash -eq (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash.ToLowerInvariant() -and -not $TestHooks) 'the release build produced a production installer (no test hooks) whose SHA-256 matches the build report' ($built+' sha256='+$builtHash)
         $stage=[regex]::Match($buildText,'"stage"\s*:\s*"([^"]+)"').Groups[1].Value.Replace('\\','\')
+        if(-not $stage -or -not (Test-Path -LiteralPath $stage -PathType Container)){
+            Check $false 'the release build reported an existing stage directory' $stage
+        }
+        if($script:Failures){break}
         $files=@(Get-ChildItem -LiteralPath $stage -Recurse -File|ForEach-Object {[ordered]@{path=$_.FullName.Substring($stage.Length+1).Replace('\','/');bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}})
         [ordered]@{installerSha256=$builtHash;installerSize=(Get-Item -LiteralPath $built).Length;files=$files}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence 'payload-hashes.json') -Encoding UTF8
     }
@@ -1403,7 +1440,6 @@ switch($Phase){
         catch {$console+=('Invoke-LoadTimes stopped: '+($_|Out-String));Check $false ('scenario '+$Scenario+' could not run') $_.Exception.Message}
         $ErrorActionPreference='Stop'
         $console|Set-Content -LiteralPath (Join-Path $Evidence ('scenario-'+$Scenario+'-console.txt')) -Encoding UTF8
-        if($Scenario -ceq 'migration-before'){Register-RecoveryMigrationArtifacts $actionStartedUtc}
         $dir=Join-Path $root $Scenario
         $scenarioLog=Join-Path $dir $(if($Scenario -eq 'loadtimes'){'loadtimes.log'}else{$Scenario+'.log'})
         $done=Join-Path $dir $(if($Scenario -eq 'loadtimes'){'measure.done'}else{$Scenario+'.done'})
@@ -1418,6 +1454,7 @@ switch($Phase){
             if($line -cmatch '^\S+ (PASS|FAIL|SKIPPED) (.*)$'){$text=$Matches[2];$length=[Math]::Min(700,$text.Length);Log ($Matches[1]+' '+$text.Substring(0,$length))}
             elseif($line -cmatch '^\S+ NOT RUN (.*)$'){Log ('SKIPPED '+$Matches[1])}
         }
+        if($Scenario -ceq 'migration-before'){Register-RecoveryMigrationArtifacts $actionStartedUtc}
         if($Scenario -eq 'loadtimes'){
             $rows=@(if(Test-Path -LiteralPath (Join-Path $dir 'loadtimes.csv')){Import-Csv -LiteralPath (Join-Path $dir 'loadtimes.csv')})
             $report=Get-LoadtimesFailureDetail $rows $lines

@@ -54,10 +54,7 @@ function Remove-ClaimsProfile([string]$Folder){
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     $prefix=[IO.Path]::GetFullPath($Folder).TrimEnd('\').ToUpperInvariant()+'\'
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $Folder);$attempt++){
-        try {Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction Stop} catch {Start-Sleep -Milliseconds 500}
-    }
-    if(Test-Path -LiteralPath $Folder){throw ('The claims fixture could not be removed: '+$Folder)}
+    if(Test-Path -LiteralPath $Folder){Remove-RooIndustriesFixtureTree $Folder}
 }
 
 function Initialize-ClaimsRedirect {
@@ -316,7 +313,7 @@ function Test-ScenarioClaimsUndoUnsureKeepsPending {
     Show-ClaimsJournal 'unreadUndo' $undo
     $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
     Assert ($undo.status -eq 'needsReconciliation' -and $change.status -eq 'applied' -and [string]$change.error -like 'A saved change file is damaged:*' -and (Read-Field $probe 'cpuPriority') -eq 'Idle') 'When one of the app''s own records can''t be read, Undo keeps recovery pending, says which file is damaged and keeps the value'
-    Remove-Item -LiteralPath $damaged -Recurse -Force
+    Remove-RooIndustriesFixtureTree $damaged
     $undo=Core 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo} $script:claimsRules
     $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
     Assert ($undo.status -eq 'restored' -and $change.status -eq 'leftAsSet' -and [string]$change.observed -eq 'Idle' -and (Read-Field $probe 'cpuPriority') -eq 'Idle') 'Once that file is gone, Undo keeps and names the other program''s value and finishes'
@@ -904,7 +901,7 @@ function Test-ScenarioClaimsLimitsRestoreWithDamagedRecord {
     Note 'limitsStop' @{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})}
     Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and $stopped.restorable) 'Background limits waits when a damaged record cannot identify its owner'
     Assert ($stopped.skippedItems[0].reason -like '*journal.json*' -and (Get-Content -LiteralPath (Join-Path $directory 'session.json') -Raw | ConvertFrom-Json).restorable) 'The saved session keeps the damaged journal pending and names it'
-    Remove-Item -LiteralPath $damaged -Recurse -Force
+    Remove-RooIndustriesFixtureTree $damaged
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'Background limits can restore its own change after the damaged record is removed'
 }
@@ -1644,6 +1641,6 @@ function Test-ScenarioCleanupMarkerIsolation {
         if($null -ne (Get-Item -LiteralPath $key).GetValue($name)){
             Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction Stop
         }
-        if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction Stop}
+        if(Test-Path -LiteralPath $outside){Remove-RooIndustriesFixtureTree $outside}
     }
 }

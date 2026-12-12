@@ -186,7 +186,7 @@ try {
 } catch {
     Add-Failure "Removal path command-line review failed: $($_.Exception.Message)"
 } finally {
-    if (Test-Path -LiteralPath $commandLineRoot) { Remove-Item -LiteralPath $commandLineRoot -Recurse -Force }
+    if (Test-Path -LiteralPath $commandLineRoot) { Remove-RooIndustriesFixtureTree $commandLineRoot }
 }
 
 try {
@@ -304,7 +304,7 @@ try {
 } catch {
     Add-Failure "Leftover ownership scan failed: $($_.Exception.Message)"
 } finally {
-    if (Test-Path -LiteralPath $ownershipRoot) { Remove-Item -LiteralPath $ownershipRoot -Recurse -Force }
+    if (Test-Path -LiteralPath $ownershipRoot) { Remove-RooIndustriesFixtureTree $ownershipRoot }
 }
 
 try {
@@ -325,7 +325,7 @@ try {
 } catch {
     Add-Failure "Cleanup deletion manifest preview failed: $($_.Exception.Message)"
 } finally {
-    if (Test-Path -LiteralPath $fixtureData) { Remove-Item -LiteralPath $fixtureData -Recurse -Force }
+    if (Test-Path -LiteralPath $fixtureData) { Remove-RooIndustriesFixtureTree $fixtureData }
 }
 
 try {
@@ -470,7 +470,7 @@ try {
         Add-Failure 'Cleanup executor fixture apply did not produce expected backup/delete result'
     }
 
-    Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
+    Remove-RooIndustriesFixtureTree $fixtureRoot
     $fixtureCleanupDone = $true
     if (-not (Test-Path -LiteralPath $fixtureRoot)) {
         Add-Pass 'Cleanup executor disposable fixtures were cleaned up'
@@ -481,7 +481,7 @@ try {
     Add-Failure "Cleanup executor fixture validation failed: $($_.Exception.Message)"
 } finally {
     if (-not $fixtureCleanupDone -and (Test-Path -LiteralPath $fixtureRoot)) {
-        try { Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop }
+        try { Remove-RooIndustriesFixtureTree $fixtureRoot }
         catch { Add-Failure "Could not delete $fixtureRoot because $($_.Exception.Message)" }
     }
 }

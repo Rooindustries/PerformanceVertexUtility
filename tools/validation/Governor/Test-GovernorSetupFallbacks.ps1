@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory=$true)][string]$Script,[Parameter(Mandatory=$true)][string]$OutDir,[ValidateSet('All','Identity','Responses','Poison','FolderDrive','UpgradeCommon')][string]$Scenario='All',[string]$ResponseCase='')
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\Shared\FixtureTree.ps1')
 . (Join-Path $PSScriptRoot '..\ConstrainedRun.Common.ps1')
 $ProgressPreference='SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
@@ -136,7 +137,7 @@ function Set-Fixture([bool]$Disabled,[bool]$Rules,[bool]$Paused){
     if($Rules){
         New-Item -ItemType Directory -Force -Path $rulesFolder|Out-Null
         [IO.File]::WriteAllText((Join-Path $rulesFolder 'rule.json'),'{}')
-    }elseif(Test-Path -LiteralPath $rulesFolder){Remove-Item -LiteralPath $rulesFolder -Recurse -Force}
+    }elseif(Test-Path -LiteralPath $rulesFolder){Remove-RooIndustriesFixtureTree $rulesFolder}
     $pause=Join-Path $policyRoot 'governor.json'
     if($Paused){[IO.File]::WriteAllText($pause,'{"schemaVersion":1,"paused":true}')}else{[IO.File]::Delete($pause)}
     if($Disabled){Disable-ScheduledTask -TaskName $taskName|Out-Null}else{Enable-ScheduledTask -TaskName $taskName|Out-Null}
@@ -683,7 +684,7 @@ finally {
         }elseif(-not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw).Trim() -ne $id){
             $removeDetail='ownership marker missing or different: '+$marker
         }else{
-            try {Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction Stop}
+            try {Remove-RooIndustriesFixtureTree $tree}
             catch {$removeErrors+=$_}
             $removeDetail='removed'
         }

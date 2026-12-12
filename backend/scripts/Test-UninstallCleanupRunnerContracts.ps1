@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureTree.ps1')
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
@@ -231,7 +232,7 @@ exit 0
         Add-Failure 'Uninstall cleanup real runner did not execute the harmless allowlisted official command'
     }
 
-    Remove-Item -LiteralPath $tempRoot -Recurse -Force
+    Remove-RooIndustriesFixtureTree $tempRoot
     $cleanupDone = $true
     if (-not (Test-Path -LiteralPath $tempRoot)) {
         Add-Pass 'Uninstall cleanup runner disposable fixtures were cleaned up'
@@ -242,7 +243,7 @@ exit 0
     Add-Failure "Uninstall cleanup runner validation failed: $($_.Exception.Message)"
 } finally {
     if (-not $cleanupDone -and (Test-Path -LiteralPath $tempRoot)) {
-        try { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
+        try { Remove-RooIndustriesFixtureTree $tempRoot }
         catch { Add-Failure "Could not delete $tempRoot because $($_.Exception.Message)" }
     }
 }

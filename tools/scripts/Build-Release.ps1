@@ -167,7 +167,11 @@ $obfuscar = Join-Path $tools 'obfuscar.console.exe'
 $hostOut = Join-Path $stage 'backend\bin\optimizer'
 $sessionOut = Join-Path $hostOut 'session'
 $appOut = Join-Path $stage 'app'
-$common = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:UseSharedCompilation=false', '-p:DebugType=none', '-p:ContinuousIntegrationBuild=true', '-p:GenerateDocumentationFile=false', '-p:RooIndustriesRelease=true')
+$common = @(
+    '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:UseSharedCompilation=false',
+    '-p:DebugType=none', '-p:ContinuousIntegrationBuild=true', '-p:GenerateDocumentationFile=false',
+    '-p:RooIndustriesRelease=true', ('-p:ArtifactsPath=' + (Join-Path $work 'build'))
+)
 $appPublish = @('-p:Platform=x64', '-p:WindowsAppSDKSelfContained=true', '-p:WindowsPackageType=None', ('-p:SelfContainedIntermediateOutputPath=' + (Join-Path $work 'wasdk') + '/'),
     ('-p:ApplicationManifest=' + (Join-Path $releaseTools 'app.release.manifest')), ('-p:ROO_INDUSTRIES_UPDATE_FEED=' + $UpdateFeedUrl))
 $evaluation = @(for ($i = 0; $i -lt $common.Count; $i++) {

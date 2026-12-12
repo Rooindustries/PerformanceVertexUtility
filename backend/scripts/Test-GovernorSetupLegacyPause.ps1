@@ -1,4 +1,5 @@
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureTree.ps1')
 $script:Failed=0
 function Check([bool]$Passed,[string]$Message){if($Passed){Write-Output ('PASS '+$Message)}else{$script:Failed++;Write-Output ('FAIL '+$Message)}}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Governor setup needs administrator rights to suspend its own scratch task';return}
@@ -117,14 +118,14 @@ public static class FakeHost {
             }
             foreach($path in @($case.root,($case.root+'-target'))){
                 if(Test-Path -LiteralPath $path){
-                    try {Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop}
+                    try {Remove-RooIndustriesFixtureTree $path}
                     catch {$cleanupErrors.Add("Fixture delete failed for $path`: $($_.Exception.Message)")}
                     if(Test-Path -LiteralPath $path){$cleanupErrors.Add("Fixture remained after delete: $path")}
                 }
             }
         }
         if(Test-Path -LiteralPath $app){
-            try {Remove-Item -LiteralPath $app -Recurse -Force -ErrorAction Stop}
+            try {Remove-RooIndustriesFixtureTree $app}
             catch {$cleanupErrors.Add("Fixture delete failed for $app`: $($_.Exception.Message)")}
             if(Test-Path -LiteralPath $app){$cleanupErrors.Add("Fixture remained after delete: $app")}
         }

@@ -156,7 +156,7 @@ finally {
             }
             foreach ($folder in $profileRoot, $work) {
                 Step "remove $folder" {
-                    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+                    if (Test-Path -LiteralPath $folder) { Remove-RooIndustriesFixtureTree $folder }
                 }
             }
         }

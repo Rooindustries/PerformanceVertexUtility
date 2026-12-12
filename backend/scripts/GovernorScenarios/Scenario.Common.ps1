@@ -193,10 +193,7 @@ public static class RooIndustriesGovernorScenarioOracle {
 
 function Remove-ScenarioTree([string]$Path){
     if(-not (Test-Path -LiteralPath $Path)){return}
-    $output=@(& cmd.exe /d /c ('rd /s /q "\\?\'+$Path+'"') 2>&1)
-    if($LASTEXITCODE -or (Test-Path -LiteralPath $Path)){
-        throw "Delete $Path failed (exit $LASTEXITCODE): $($output -join ' ')"
-    }
+    Remove-RooIndustriesFixtureTree $Path
 }
 
 function Enter-Scenario([string]$Name){

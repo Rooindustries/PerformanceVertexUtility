@@ -508,7 +508,7 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
     if ($processStopFailed) {
         $cleanupErrors.Add("Fixture delete skipped because a probe process did not stop: $liveRoot")
     } else {
-        try { Remove-Item -LiteralPath $liveRoot -Recurse -Force -ErrorAction Stop }
+        try { Remove-RooIndustriesFixtureTree $liveRoot }
         catch { $cleanupErrors.Add("Fixture delete failed for $liveRoot`: $($_.Exception.Message)") }
     }
     if (Test-Path -LiteralPath $liveRoot) { $cleanupErrors.Add("Fixture delete left $liveRoot in place.") }

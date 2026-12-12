@@ -88,7 +88,7 @@ try {
 } finally {
     if($createdFixture){
         Assert-PlainRecoveryPath $fixture
-        try {Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop}
+        try {Remove-RooIndustriesFixtureTree $fixture}
         catch {$failed+='fixture delete failed for '+$fixture+': '+$_.Exception.Message}
         if(Test-Path -LiteralPath $fixture){$failed+='fixture tree remained after delete: '+$fixture}
         try {[IO.File]::Delete($marker)}
