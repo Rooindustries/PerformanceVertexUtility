@@ -90,9 +90,12 @@ function Start-App{
     Wait-Settled $deadline
     $owner
 }
-function Select-Nav([string]$Name){
+function Find-Nav([string]$Name){
     $window=Get-RequiredWindow $Name
-    $item=@($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem})[0]
+    @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem})[0]
+}
+function Select-Nav([string]$Name){
+    $item=Find-Nav $Name
     if(-not $item){return $false}
     try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
     $true
@@ -237,12 +240,17 @@ try {
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
     Check ([bool]$button -and $waited -and $ended) ('Closing the window while a change runs asks first (asked: '+[bool]$button+'), after Close when done the app stays open while the change runs (stayed: '+$waited+') and ends with exit code 0 once it finishes (ended: '+$ended+')')
     $settings=Join-Path $data 'settings.json'
-    Write-Json $settings @{downloadUpdatesAutomatically='0';reducedEffects='1';simpleMode='0'}
-    $original=[IO.File]::ReadAllText($settings)
+    Write-Json $settings @{downloadUpdatesAutomatically='0';themeId='roo-industries-blue';reducedEffects='1';simpleMode='0'}
+    $original=(Get-FileHash -LiteralPath $settings).Hash
     $env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0'
     $hold=[IO.File]::Open($settings,'Open','Read','None')
     try{
         $receipt=Start-App
+        $handle=(Get-RequiredWindow 'saved preferences').Current.NativeWindowHandle
+        foreach($name in 'Startup & services','Timer & cache'){
+            $item=Find-Nav $name
+            Check ($item -and -not $item.Current.IsOffscreen) "$name stays visible while startup preferences are locked"
+        }
         $null=Wait-Until {Select-Nav 'Settings'} 'Settings while saved preferences are locked'
         $automatic=Wait-Until {Find-Id 'AutomaticUpdatesToggle'} 'the automatic download switch'
         Check (-not $automatic.Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off') 'Automatic downloads stay off while startup preferences are locked'
@@ -252,9 +260,11 @@ try {
     }
     $loaded=try{Wait-Until {
         (Find-Id 'AutomaticUpdatesToggle').Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off' -and
-            (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'Off'
+            (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'Off' -and
+            (Find-Id 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name -ceq 'Blue'
     } 'saved update and appearance settings to load in the same window' 30}catch{$false}
-    Check ($loaded -and [IO.File]::ReadAllText($settings) -ceq $original) 'Releasing settings restores the saved download, effects and simple mode choices without a restart or rewrite'
+    Check ($loaded -and (Get-RequiredWindow 'loaded preferences').Current.NativeWindowHandle -eq $handle) 'Releasing settings restores Blue, reduced effects, simple mode off and automatic downloads off in the same window'
+    Check ((Get-FileHash -LiteralPath $settings).Hash -eq $original) 'Loading the saved preferences leaves the file unchanged'
     Stop-OwnedValidationApp $app $receipt
     New-SavedSettings
     foreach($offset in @(150,350)){
