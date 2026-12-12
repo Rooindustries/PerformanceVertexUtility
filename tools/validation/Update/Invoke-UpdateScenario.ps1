@@ -234,8 +234,13 @@ function StopApp{if($script:owned){$app=$script:app;$forced=$false;if(-not$app.H
 function Version{(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1').DisplayVersion}
 function UpdateFiles{@(if(Test-HarnessPath $updates){Get-HarnessTree $updates -FilesOnly|Where-Object {Test-HarnessVisiblePath $_ $updates}|ForEach-Object {@{path=$_.FullName;bytes=$_.Length;sha256=(Get-HarnessFileSha256 $_.LongPath)}}})}
 function ProcessStarts{Receive-ProcessTrace -Drain;@(Get-HarnessEntries|Where-Object {$_.kind -eq 'trace' -and $_.nonce -ceq $nonce -and $_.identity.processName -match '(?i)RooIndustries|Optimizer\.|ProcessGovernor|powershell|setup'}|ForEach-Object {@{pid=$_.identity.processId;parentPid=$_.identity.parentProcessId;image=$_.identity.processName;time=$_.identity.timeCreatedFileTimeUtc;eventNonce=$_.identity.eventNonce}})}
+function Read-AppSettings{
+ if(Test-HarnessPath $settingsPath){
+  [IO.File]::ReadAllText((Get-HarnessLongPath $settingsPath))|ConvertFrom-Json
+ }
+}
 function Readback{
- $settings=if(Test-HarnessPath (Join-Path $data 'settings.json')){[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $data 'settings.json')))|ConvertFrom-Json}else{$null}
+ $settings=Read-AppSettings
  @{installedVersion=Version;runningPid=if($script:app){$script:app.Id}else{$null};runningImage=if($script:app){$script:app.Path}else{$null};runningProductVersion=if($script:app){(Get-HarnessItem $script:app.Path).VersionInfo.ProductVersion}else{$null};installedProductVersion=(Get-HarnessItem $exe).VersionInfo.ProductVersion;settings=$settings;status=if($script:window -and (ById 'UpdateStatusText')){StatusText}else{$null};texts=if($script:window){@(Texts)}else{@()};files=@(UpdateFiles);processStarts=@(ProcessStarts);helpers=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -like ($install+'\*') -or $script:app -and $_.ParentProcessId -eq $script:app.Id}|Select-Object ProcessId,ParentProcessId,ExecutablePath);governor=(Core 'policy-status' @{policyRoot=(Join-Path $data 'process-rules')});governorTasks=@(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.ProcessRules\.'}|Select-Object TaskName,TaskPath,State,@{n='enabled';e={$_.Settings.Enabled}},@{n='userId';e={$_.Principal.UserId}});utc=[DateTime]::UtcNow.ToString('o')}
 }
 function CapturePreservation{
@@ -243,7 +248,7 @@ function CapturePreservation{
  foreach($root in @((Join-Path $data 'process-rules\rules'),(Join-Path $data 'operations'))){
   if(Test-HarnessPath $root){$files+=@(Get-HarnessTree $root -FilesOnly|Where-Object {(Test-HarnessVisiblePath $_ $root) -and [IO.Path]::GetFileName($_.FullName) -notlike '*.lock'}|ForEach-Object {@{path=$_.FullName;sha256=(Get-HarnessFileSha256 $_.LongPath)}})}
  }
- $settings=if(Test-HarnessPath $settingsPath){[IO.File]::ReadAllText((Get-HarnessLongPath $settingsPath))|ConvertFrom-Json}else{$null}
+ $settings=Read-AppSettings
  $governor=Core 'policy-status' @{policyRoot=(Join-Path $data 'process-rules')}
  if($governor.error){throw ('Could not capture governor state: '+$governor.error)}
  return @{files=$files;themeId=$settings.themeId;hostRunning=$governor.hostRunning}
@@ -252,7 +257,7 @@ function Preserved($Snapshot=$null){
  $seed=if($Snapshot){$Snapshot}else{Read-HarnessLatestResult 'preservation.json' 'seed'}
  $changed=@($seed.files|Where-Object {-not[IO.File]::Exists((Get-HarnessLongPath $_.path)) -or (Get-HarnessFileSha256 $_.path) -cne $_.sha256})
  if($changed.Count){throw ('Preserved files changed: '+($changed.path -join ', '))}
- $settings=[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $data 'settings.json')))|ConvertFrom-Json
+ $settings=Read-AppSettings
  if($settings.themeId -ne $seed.themeId){throw 'Theme did not survive the upgrade'}
  $before=if($Snapshot){@{governor=@{hostRunning=$Snapshot.hostRunning}}}else{Read-HarnessLatestResult 'before.json' 'seed'}
  $governor=Core 'policy-status' @{policyRoot=(Join-Path $data 'process-rules')}
@@ -285,8 +290,9 @@ try{
    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
    $rule=@{schemaVersion=1;ruleId=([Guid]::NewGuid().ToString('N'));owner=@{machine=$env:COMPUTERNAME;userSid=$sid};name='OTA preserved rule';enabled=$false;matchMode='path';executablePath=$target;executableHash=$null;controls=@{cpuPriority='Normal'};cpuSelection=$null}
    Save 'saved-rule.json' (Core 'rule-save' @{policyRoot=(Join-Path $data 'process-rules');rule=$rule})
-   $settingsPath=Join-Path $data 'settings.json';$settings=[IO.File]::ReadAllText((Get-HarnessLongPath $settingsPath))|ConvertFrom-Json
+   $settings=Read-AppSettings
    Save 'as-found-settings.json' $settings
+   if($null -eq $settings){$settings=[pscustomobject]@{}}
    $settings|Add-Member themeId 'roo-industries-blue' -Force;$settings|Add-Member simpleMode '1' -Force
    [IO.File]::WriteAllText((Get-HarnessLongPath $settingsPath),($settings|ConvertTo-Json -Compress),$utf8)
    $files=@(Get-HarnessTree (Join-Path $data 'process-rules\rules') -FilesOnly|Where-Object {(Test-HarnessVisiblePath $_ (Join-Path $data 'process-rules\rules')) -and [IO.Path]::GetDirectoryName($_.FullName) -ieq (Join-Path $data 'process-rules\rules')}|ForEach-Object {@{path=$_.FullName;sha256=(Get-HarnessFileSha256 $_.LongPath)}})
@@ -367,10 +373,7 @@ try{
     $expectedEffects=if([string]$effects.Current.ToggleState -eq 'On'){'0'}else{'1'}
     $effects.Toggle()
     WaitFor {
-     if(Test-HarnessPath $settingsPath){
-      $saved=[IO.File]::ReadAllText((Get-HarnessLongPath $settingsPath))|ConvertFrom-Json
-      $saved.reducedEffects -ceq $expectedEffects
-     }
+     (Read-AppSettings).reducedEffects -ceq $expectedEffects
     } 15 "settings.json saved with reducedEffects=$expectedEffects"|Out-Null
     $settingsOriginal=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))
     $settingsAttributes=[IO.File]::GetAttributes((Get-HarnessLongPath $settingsPath))
@@ -387,7 +390,9 @@ try{
     $toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
     $theme=ById 'ThemePicker';$theme.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Activate (WaitFor {ByName 'Blackout Gold'} 15 'gold theme');Start-Sleep 1;Attach;Settings
-    if(([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $data 'settings.json')))|ConvertFrom-Json).downloadUpdatesAutomatically -ne '0'){throw 'Theme change overwrote automatic download preference'}
+    if((Read-AppSettings).downloadUpdatesAutomatically -ne '0'){
+     throw 'Theme change overwrote automatic download preference'
+    }
     $theme=ById 'ThemePicker';$theme.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Activate (WaitFor {ByName 'Blue'} 15 'blue theme');Start-Sleep 1;Attach;Settings
    }
