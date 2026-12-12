@@ -435,11 +435,78 @@ function Test-ScenarioClaimsUndoReleaseSave {
     Assert ($retry.status -eq 'restored' -and $change.status -eq 'restored' -and -not $change.error -and $change.released[0].feature -eq 'Game priority') 'Retry saves the release using the value observed before the write'
 }
 
+function Get-ClaimsDamagedJournals([string]$Json) {
+    $cases=[ordered]@{
+        nullChange={$journal.changes=@($null)}
+        scalarChanges={$journal.changes=$change}
+        missingName={$change.PSObject.Properties.Remove('name')}
+        badTime={$change.appliedAtUtc='yesterday'}
+        nullRelease={$change.released=@($null)}
+        scalarReleased={$change.released=$release}
+        missingOriginal={$release.PSObject.Properties.Remove('original')}
+        badFeature={$release.feature=42}
+        badRecord={$release.record=@('bad')}
+        badCapture={$release.record='session|yesterday'}
+    }
+    foreach($key in $cases.Keys){
+        $journal=$Json|ConvertFrom-Json
+        $change=$journal.changes[0]
+        $release=$change.released[0]
+        . ($cases[$key])
+        [pscustomobject]@{name=$key;journal=$journal}
+    }
+}
+
+function Test-ScenarioClaimsUndoMalformed {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $name='ClaimsMalformed.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=(Join-Path $repo 'backend\state');MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    $initial=[IO.File]::ReadAllText($applied.journal)
+    $undo=Core 'process-restore' $request
+    $restored=[IO.File]::ReadAllText($applied.journal)
+    $other=Join-Path $script:claimsData ('operations\process-'+[Guid]::NewGuid().ToString('N')+'\journal.json')
+    [IO.Directory]::CreateDirectory((Split-Path $other -Parent))|Out-Null
+    foreach($case in Get-ClaimsDamagedJournals $restored){
+        Write-ClaimsRecord $applied.journal $case.journal
+        try {Assert-ClaimsRefusedWith {Core 'process-restore' $request} @('journal.json','damaged') "Undo rejects its own damaged record ($($case.name))"}
+        finally {Write-ClaimsRecord $applied.journal $initial}
+        Write-ClaimsRecord $other $case.journal
+        foreach($value in 'AboveNormal','BelowNormal'){
+            Set-Field $probe 'cpuPriority' $value
+            $undo=Core 'process-restore' $request
+            $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+            Assert ($undo.status -eq 'needsReconciliation' -and $change.error -like "*$(Split-Path (Split-Path $other -Parent) -Leaf)*journal.json*" -and (Read-Field $probe 'cpuPriority') -eq $value) "Undo waits for the other journal at $value ($($case.name))"
+        }
+    }
+    Remove-Item -LiteralPath $other
+    Set-Field $probe 'cpuPriority' 'AboveNormal'
+    $backup=[IO.File]::ReadAllText($session.backupManifestPath)
+    try {
+        foreach($damage in { $item.controlChanges=@($null) },{ $item.capturedAtUtc='bad' },{ $item.processStartTimeUtc=42 }){
+            $manifest=$backup|ConvertFrom-Json
+            $item=$manifest.snapshots[0]
+            . $damage
+            Write-ClaimsRecord $session.backupManifestPath $manifest
+            $undo=Core 'process-restore' $request
+            $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+            Assert ($undo.status -eq 'needsReconciliation' -and $change.error -like '*backup.json*' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Undo names the malformed Game priority snapshot and leaves the claim pending'
+        }
+    } finally {Write-ClaimsRecord $session.backupManifestPath $backup}
+    $undo=Core 'process-restore' $request
+    Assert ($undo.status -eq 'restored' -and (Get-ClaimsChange $undo 'cpuPriority')[0].released[0].feature -eq 'Game priority' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Repairing the record lets Undo release the game and restore Normal'
+}
+
 function Test-ScenarioClaimsUndoIncompletePoll { Invoke-ClaimsUndoPoll }
+
+function Test-ScenarioClaimsUndoMalformedPoll { Invoke-ClaimsUndoPoll -Malformed }
 
 function Test-ScenarioClaimsUndoReadback { Invoke-ClaimsUndoPoll -FailReadback }
 
-function Invoke-ClaimsUndoPoll([switch]$FailReadback) {
+function Invoke-ClaimsUndoPoll([switch]$FailReadback,[switch]$Malformed) {
     Initialize-ClaimsRedirect
     $repo=New-ClaimsRepo
     $state=Join-Path $repo 'backend\state'
@@ -464,7 +531,20 @@ function Invoke-ClaimsUndoPoll([switch]$FailReadback) {
     }
     $undo=Core 'process-restore' $request
     Assert ($undo.status -eq 'restored' -and (& $polls) -eq $before) 'Undo finished before the next poll'
-    if (-not $FailReadback) {
+    if ($Malformed) {
+        $valid=[IO.File]::ReadAllText($applied.journal)
+        $record=Split-Path (Split-Path $applied.journal -Parent) -Leaf
+        try {
+            foreach($case in Get-ClaimsDamagedJournals $valid){
+                $before=& $polls
+                $count=@(([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).warnings).Count
+                Write-ClaimsRecord $applied.journal $case.journal
+                $later=Wait-Until {(& $polls) -gt $before} 30
+                $warnings=([IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json).warnings
+                Assert ($null -ne $later -and (Read-Field $probe 'cpuPriority') -eq 'Normal' -and $warnings.Count -gt $count -and $warnings[-1].message -like "*damaged*$record*journal.json*(*") "The poll leaves Normal alone and names the damaged journal ($($case.name))"
+            }
+        } finally {Write-ClaimsRecord $applied.journal $valid}
+    } elseif (-not $FailReadback) {
         $lock=[IO.File]::Open($applied.journal,'Open','Read','None')
         try {
             $later=Wait-Until {(& $polls) -gt $before} 30
@@ -698,7 +778,10 @@ function Test-ScenarioClaimsLimitsRestoreWithDamagedRecord {
     ([ordered]@{sessionId=$id;profileId='claims-limits';backupManifestPath=$backupPath;status='completed';sessionStatus='completed';restorable=$true;activeRestraints=@();restoredItems=@()}|ConvertTo-Json -Depth 12)|Set-Content -LiteralPath (Join-Path $directory 'session.json') -Encoding UTF8
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Note 'limitsStop' @{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})}
-    Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'A damaged saved change for another app doesn''t stop Background limits from restoring its own change (fabricated session record)'
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and $stopped.restorable) 'Background limits waits when a damaged record cannot identify its owner'
+    Remove-Item -LiteralPath $damaged -Recurse -Force
+    $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
+    Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'Background limits can restore its own change after the damaged record is removed'
 }
 
 function Test-ScenarioClaimsUndoUnsureMemory {
