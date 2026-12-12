@@ -559,6 +559,67 @@ function Test-ScenarioClaimsUndoReadback { Invoke-ClaimsUndoPoll -FailReadback }
 
 function Test-ScenarioClaimsUndoPendingPoll { Invoke-ClaimsUndoPoll -FailReadback -PollBeforeRetry }
 
+function Test-ScenarioClaimsUndoPendingLimits {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    $name='ClaimsLimitsPoll.exe'
+    $path=Join-Path $script:scenarioRoot $name
+    Add-Type -TypeDefinition @'
+using System.Threading;
+public static class ClaimsPressureProbe {
+    public static void Main(string[] args) {
+        using (var busy = EventWaitHandle.OpenExisting(args[0])) {
+            while (busy.WaitOne()) Thread.SpinWait(100000);
+        }
+    }
+}
+'@ -OutputAssembly $path -OutputType ConsoleApplication
+    $signal='ClaimsPressure'+[Guid]::NewGuid().ToString('N')
+    $busy=[Threading.EventWaitHandle]::new($true,'ManualReset',$signal)
+    try {
+        $probe=Start-Probe $path $signal
+        $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='AboveNormal'} $script:claimsRules $script:claimsData
+        Assert ((Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Apply once raised the probe from Normal'
+        $profilePath=New-ClaimsLimitsProfile $name
+        $profile=[IO.File]::ReadAllText($profilePath)|ConvertFrom-Json
+        $profile.governor.thresholds.perProcessCpuThresholdPercent=0.1
+        $profile.governor.thresholds.minimumRestraintSeconds=1
+        $profile.governor.thresholds.cooldownAfterRestoreSeconds=1
+        Write-ClaimsRecord $profilePath $profile
+        $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-ProcessGovernorSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 120 -PollIntervalSeconds 1 -SampleIntervalMilliseconds 250 -ConfirmApply) -join [Environment]::NewLine;[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=$profilePath;stateRoot=$state}
+        $started=Wait-Until {$session.process.HasExited -or (Read-Field $probe 'cpuPriority') -eq 'BelowNormal'} 30
+        if($session.process.HasExited){Note 'limitsExit' (Wait-ClaimsChild $session)}
+        Assert ($null -ne $started -and (Read-Field $probe 'cpuPriority') -eq 'BelowNormal') 'Background limits restrained the busy probe'
+        $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'process-governor-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
+        $readState={[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json}
+        $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+        $call=Invoke-HostLater 'process-restore' $request @{ROO_INDUSTRIES_TEST_FAIL_RESTORE_READBACK='1'}
+        $failed=(Read-HostLater $call).data
+        Show-ClaimsJournal 'readbackFailure' $failed
+        $change=(Get-ClaimsChange $failed 'cpuPriority')[0]
+        Assert ($failed.status -eq 'needsReconciliation' -and $change.status -eq 'restoreIntent' -and $change.released[0].feature -eq 'Background limits' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Failed readback left the Background limits release pending after Undo wrote Normal'
+        $initial=& $readState
+        $busy.Reset()|Out-Null
+        $idle=Wait-Until {(& $readState).pollCount -ge $initial.pollCount+4} 30
+        $calm=& $readState
+        $cpu=$probe.TotalProcessorTime
+        $busy.Set()|Out-Null
+        $pressure=Wait-Until {(& $readState).pollCount -ge $calm.pollCount+3} 30
+        $later=& $readState
+        $priority=Read-Field $probe 'cpuPriority'
+        $snapshot=([IO.File]::ReadAllText($later.backupManifestPath)|ConvertFrom-Json).snapshots[0]
+        $same=$snapshot.capturedAtUtc -eq $initial.activeRestraints[0].snapshot.capturedAtUtc
+        Note 'pendingLimits' @{priority=$priority;calmActive=@($calm.activeRestraints).Count;busyActive=@($later.activeRestraints).Count;sameSnapshot=$same;writes=@($later.changedItems).Count}
+        Assert ($null -ne $idle -and $null -ne $pressure -and ($probe.TotalProcessorTime-$cpu).TotalMilliseconds -gt 100) 'Two calm samples and cooldown elapsed before pressure returned'
+        Assert ($calm.restorable -and $later.restorable -and $same -and $priority -eq 'Normal' -and @($later.changedItems).Count -eq 1 -and $snapshot.releasedControls -notcontains 'priorityClass') 'The pending restraint and its original snapshot survived without reapplying or confirming the release'
+        $undo=Core 'process-restore' $request
+        $busy.Reset()|Out-Null
+        $retired=Wait-Until {-not (& $readState).restorable} 30
+        Assert ($undo.status -eq 'restored' -and $null -ne $retired -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'After retry a calm poll retired the restraint and preserved Normal'
+    } finally {$busy.Dispose()}
+}
+
 function Invoke-ClaimsUndoPoll([switch]$FailReadback,[switch]$Malformed,[switch]$PollBeforeRetry) {
     Initialize-ClaimsRedirect
     $repo=New-ClaimsRepo
