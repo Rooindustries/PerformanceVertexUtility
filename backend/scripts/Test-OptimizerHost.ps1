@@ -234,6 +234,19 @@ try {
     finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder;[IO.Directory]::Delete($unmarked)}
     $refused=($reply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
     Assert $refused 'A test helper refuses a data folder outside a marked test fixture folder'
+    $policy=[IO.Directory]::CreateDirectory((Join-Path $root 'heartbeat')).FullName
+    $worker=Get-Process -Id $PID
+    $identity=@{processId=$PID;creationTimeFileTimeUtc=$worker.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();executablePath=$worker.Path}
+    $state=@{schemaVersion=1;owner=Get-RooIndustriesOperationOwner;status='running';host=$identity;instances=@();errors=@();updatedAtUtc=[DateTime]::UtcNow.ToString('o')}
+    Write-RooIndustriesOperationJson $state (Join-Path $policy 'host.json')
+    $heartbeat=Join-Path $policy 'heartbeat.json'
+    [IO.File]::WriteAllText($heartbeat,'null')
+    foreach($owned in $true,$false){
+        $body=@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policy;ownedRead=$owned}|ConvertTo-Json -Compress
+        $reply=@($body|& $DotNetPath $hostDll 'policy-status' '-') -join "`n"
+        $status=($reply|ConvertFrom-Json).data
+        Assert ($status.hostRunning -eq $true -and $status.error -ceq 'Operation data is empty.' -and [IO.File]::ReadAllText($heartbeat) -ceq 'null') ('A damaged published heartbeat is reported for a live worker, ownedRead='+$owned)
+    }
     $probeRepo=Join-Path $root 'probe-repo'
     $helperLog=Join-Path $root 'helper-environment.log'
     $probeScripts=Join-Path $probeRepo 'backend\scripts'

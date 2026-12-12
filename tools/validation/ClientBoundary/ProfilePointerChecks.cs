@@ -9,7 +9,7 @@ internal static class ProfilePointerChecks
 
     private sealed record Folder(LiveDataService Service, string Settings, string Pointer, string Apply, string Generation, string Backup);
 
-    public static async Task Run(List<string> failures, string fixture, string repo)
+    public static async Task Run(List<string> failures, string fixture, string repo, OptimizerService operations)
     {
         var index = 0;
         Folder Fresh()
@@ -81,6 +81,67 @@ internal static class ProfilePointerChecks
             finally { File.Delete(script); }
         });
 
+        await Case("A locked apply keeps Restore pending, blocks Apply and recovers the original backup when released", async () =>
+        {
+            var folder = Fresh();
+            Backup(folder);
+            var temporary = Strand(folder.Apply, new ProcessProfileApplyJournal(folder.Backup, folder.Generation), -30);
+            var message = OperationFiles.Finishing + " (process-profile-apply.json)";
+            using (File.Open(temporary, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                try { OperationFiles.Read<ProcessProfileApplyJournal>(folder.Apply); return (false, "read a locked journal"); }
+                catch (OperationStillFinishingException error) when (error.Message == message) { }
+                var pending = folder.Service.ProcessProfileRecovery is null && folder.Service.ProcessProfileRestorePending
+                    && folder.Service.ProcessProfileApplyFinishing;
+                var refused = await folder.Service.ApplyProcessProfileResultAsync();
+                if (!pending || refused.Error != message || File.Exists(folder.Apply) ||
+                    File.Exists(Path.Combine(folder.Settings, "process-profile-operation-generation.json")))
+                    return (false, pending + " " + refused.Error);
+            }
+            var recovery = folder.Service.ProcessProfileRecovery;
+            return (recovery?.Path == folder.Backup && File.Exists(folder.Pointer), recovery?.Path ?? "none");
+        });
+
+        await Case("A locked launch profile keeps the list pending and blocks both checks for a second save", async () =>
+        {
+            var storage = await operations.EnsureStorageAsync();
+            var id = Guid.NewGuid().ToString("N");
+            var root = Path.Combine(storage, "launch-profile-" + id);
+            var plan = new ProtectedSessionPreview
+            {
+                SchemaVersion = 1, OperationId = id, Owner = OperationOwner.Current(),
+                Launcher = new(4, "1", Path.Combine(fixture, "launcher.exe")), LauncherHash = new string('A', 64),
+                GamePath = Path.Combine(fixture, "game.exe"), GameHash = new string('B', 64), GameLength = 1,
+                GameModifiedAtUtc = DateTime.UtcNow, TopologyHash = new string('C', 64), OriginalAffinity = new(0, "0x1"),
+                Controls = new() { ["cpuPriority"] = System.Text.Json.JsonSerializer.SerializeToElement("High") },
+                OriginalLaunchSettings = new() { ImageKeyExisted = false, OptionsKeyExisted = false, Values = new() },
+                LauncherChanges = null, AcceptLauncherScope = true,
+            };
+            var saved = Path.Combine(root, "reviewed-preview.json");
+            OperationFiles.Write(saved, plan);
+            var temporary = Strand(Path.Combine(root, "profile.json"), new LaunchProfile(1, id, plan.Owner, true, OperationFiles.HashFile(saved)), -30);
+            var next = plan with { OperationId = Guid.NewGuid().ToString("N") };
+            var preview = Path.Combine(fixture, "game-review.json");
+            OperationFiles.Write(preview, next);
+            var review = new GameSessionReview(next, preview, OperationFiles.HashFile(preview), Path.Combine(fixture, "session"));
+            var script = Path.Combine(fixture, "backend", "scripts", "Invoke-ProtectedGameSession.ps1");
+            File.WriteAllText(script, "'{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"taskName\":\"fixture\",\"registered\":true}}'");
+            var listed = false;
+            var blocked = false;
+            var refused = false;
+            try
+            {
+                using var held = File.Open(temporary, FileMode.Open, FileAccess.Read, FileShare.None);
+                try { await operations.ReadLaunchProfilesAsync(); } catch (OperationStillFinishingException) { listed = true; }
+                try { operations.RequireNoLaunchProfile(next); } catch (OperationStillFinishingException) { blocked = true; }
+                try { await operations.SaveLaunchProfileAsync(review); } catch (OperationStillFinishingException) { refused = true; }
+            }
+            finally { File.Delete(script); }
+            var profiles = await operations.ReadLaunchProfilesAsync();
+            return (listed && blocked && refused && profiles.Length == 1 && profiles[0].Profile.ProfileId == id && profiles[0].Profile.Enabled,
+                $"list pending {listed}, start blocked {blocked}, save refused {refused}, profiles {profiles.Length}");
+        });
+
         await Case("An interrupted apply whose record was left under its temporary name still offers Restore", () =>
         {
             var folder = Fresh();
@@ -144,11 +205,12 @@ internal static class ProfilePointerChecks
         });
     }
 
-    private static void Strand(string record, object value, int seconds)
+    private static string Strand(string record, object value, int seconds)
     {
         OperationFiles.Write(record, value);
         var temporary = OperationFiles.TemporaryPath(record);
         File.Move(record, temporary);
         File.SetLastWriteTimeUtc(temporary, DateTime.UtcNow.AddSeconds(seconds));
+        return temporary;
     }
 }

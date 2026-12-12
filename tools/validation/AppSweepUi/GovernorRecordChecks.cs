@@ -54,6 +54,16 @@ static partial class GovernorChecks
                 try { OperationFiles.Read<ProcessControlJournal>(journal); }
                 catch (OperationStillFinishingException error) { records[^1].Error = error.Message; }
             }
+            OperationFiles.Write(store.StatePath, Host("stopped", [records[0]], owner: owner));
+            var locked = records[0].JournalPath;
+            using (File.Open(OperationFiles.Temporaries(locked).Single(), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var busy = GovernorProbe.Read(root);
+                var (_, panel) = await Show(busy);
+                check(!busy.Unapplied!.Contains(locked) && GovernorDisplay.Holding(busy).Length == 1 &&
+                    panel.GovernorState == "pausing" && panel.CanPauseGovernor && panel.GovernorDetail == NotPutBack,
+                    "A locked applying record keeps the affected app visible and offers Pause to put its settings back");
+            }
             OperationFiles.Write(store.StatePath, Host("stopped", records.ToArray(), owner: owner));
             var snapshot = GovernorProbe.Read(root);
             var (view, _) = await Show(snapshot);
