@@ -462,16 +462,15 @@ public static class OperationFiles
             {
                 if (attempt >= 41) throw new OperationStillFinishingException();
                 if (attempt < 2 || Published(path) || attempt < 40 && WriteInProgress(path)) { Thread.Sleep(5); continue; }
-                if (accept is null)
-                {
-                    if (Temporaries(path).Any()) throw new OperationStillFinishingException();
-                }
-                else if (ReadTemporary(path, RecoveryAge, accept, publish: !ReadOnlyHost, checkLength) is { } bytes)
+                var pending = accept is null && Temporaries(path).Any();
+                if (accept is not null && ReadTemporary(path, RecoveryAge, accept, publish: !ReadOnlyHost, checkLength) is { } bytes)
                 {
                     if (ReadOnlyHost) return new MemoryStream(bytes, writable: false);
                     continue;
                 }
-                if (!Published(path)) throw;
+                if (Published(path)) continue;
+                if (pending) throw new OperationStillFinishingException();
+                throw;
             }
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
             catch (Exception error) when (error is IOException and not DirectoryNotFoundException or UnauthorizedAccessException)
