@@ -30,20 +30,34 @@ function Get-ValidationTempPaths {
     }
     return @($paths | Sort-Object -Unique)
 }
-function Add-BaselineDescendants($Tree, $Notes, $Owner) {
+function New-BaselineDeadline([int]$Seconds) {
+    return @{ clock=[Diagnostics.Stopwatch]::StartNew(); milliseconds=$Seconds * 1000 }
+}
+function Get-BaselineRemainingMilliseconds($Deadline) {
+    return [int][math]::Max(0L, $Deadline.milliseconds - $Deadline.clock.ElapsedMilliseconds)
+}
+function Get-BaselineProcesses($Deadline, $Notes, $Operation, [string[]]$Properties) {
+    $seconds = [math]::Ceiling((Get-BaselineRemainingMilliseconds $Deadline) / 1000)
+    if ($seconds -eq 0) {
+        $Notes.Add("Skipped $Operation because its deadline expired.")
+        return
+    }
+    Get-CimInstance Win32_Process -Property $Properties -OperationTimeoutSec $seconds
+}
+function Add-BaselineDescendants($Tree, $Notes, $Deadline) {
     $live = @{}
     $children = @{}
     try {
-        foreach ($row in (Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate -OperationTimeoutSec 30)) {
+        foreach ($row in (Get-BaselineProcesses $Deadline $Notes 'process tree snapshot' ProcessId,ParentProcessId,CreationDate)) {
             $id = [int]$row.ProcessId
             $parent = [int]$row.ParentProcessId
-            if ($row.CreationDate) { $live[$id] = $row.CreationDate.ToUniversalTime() }
+            $live[$id] = if ($row.CreationDate) { $row.CreationDate.ToUniversalTime() } else { $null }
             $children[$parent] += @($id)
         }
     } catch { $Notes.Add('Process tree snapshot failed: ' + $_.Exception.Message); return }
     $queue = New-Object System.Collections.Generic.Queue[int]
     foreach ($id in $Tree.Keys) {
-        if ($live[$id] -eq $Tree[$id] -or ($Owner -and $id -eq $Owner.Id -and -not $live.ContainsKey($id))) {
+        if (-not $live.ContainsKey($id) -or $live[$id] -eq $Tree[$id]) {
             $queue.Enqueue($id)
         }
     }
@@ -72,24 +86,22 @@ function Open-BaselineProcess([int]$Id, [datetime]$Created) {
 function Wait-BaselineGrace($Job, [int]$Seconds, $Notes, $Tree) {
     try { $Job.InterruptConsoles((Join-Path $repoRoot 'tools\validation\Shared\InterruptConsoles.ps1')) }
     catch { $Notes.Add('Could not interrupt every suite console: ' + $_.Exception.Message) }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    try { return $Job.TryFinish($Seconds * 1000) -or -not $Job.Running }
+    $deadline = New-BaselineDeadline $Seconds
+    try { return $Job.TryFinish((Get-BaselineRemainingMilliseconds $deadline)) -or -not $Job.Running }
     finally {
-        if ($clock.ElapsedMilliseconds -lt $Seconds * 1000) { Add-BaselineDescendants $Tree $Notes $Job.Process }
+        Add-BaselineDescendants $Tree $Notes $deadline
         foreach ($id in $Tree.Keys) {
-            $remaining = $Seconds * 1000 - $clock.ElapsedMilliseconds
-            if ($remaining -le 0) { break }
+            if ((Get-BaselineRemainingMilliseconds $deadline) -eq 0) { break }
             try {
                 $target = Open-BaselineProcess $id $Tree[$id]
                 if (-not $target) { continue }
-                try { [void]$target.WaitForExit([int]$remaining) } finally { $target.Dispose() }
+                try { [void]$target.WaitForExit((Get-BaselineRemainingMilliseconds $deadline)) } finally { $target.Dispose() }
             } catch { $Notes.Add("Could not wait for PID $id during grace: " + $_.Exception.Message) }
         }
     }
 }
-function Stop-BaselineSurvivors($Tree, $Notes) {
+function Stop-BaselineSurvivors($Tree, $Notes, $Deadline) {
     $pending = [Collections.Generic.List[Diagnostics.Process]]::new()
-    $clock = [Diagnostics.Stopwatch]::StartNew()
     foreach ($id in $Tree.Keys) {
         $target = $null
         try {
@@ -102,21 +114,28 @@ function Stop-BaselineSurvivors($Tree, $Notes) {
             $Notes.Add("Could not stop PID $id - " + $_.Exception.Message)
         }
     }
+    $stopped = 0
     foreach ($target in $pending) {
-        try { [void]$target.WaitForExit([math]::Max(0, 30000 - [int]$clock.ElapsedMilliseconds)) }
+        try {
+            if ($target.WaitForExit((Get-BaselineRemainingMilliseconds $Deadline))) { $stopped++ }
+            else { $Notes.Add("PID $($target.Id) did not exit before the sweep deadline.") }
+        }
         catch { $Notes.Add("Could not confirm exit of PID $($target.Id) - " + $_.Exception.Message) }
         finally { $target.Dispose() }
     }
-    return $pending.Count
+    return $stopped
 }
-function Get-BaselineSurvivors($Tree, $Notes) {
+function Get-BaselineSurvivors($Tree, $Notes, $Deadline) {
     try {
-        foreach ($candidate in (Get-CimInstance Win32_Process -Property ProcessId,CreationDate -OperationTimeoutSec 30)) {
+        foreach ($candidate in (Get-BaselineProcesses $Deadline $Notes 'survivor check' ProcessId,CreationDate,ExecutablePath)) {
             $id = [int]$candidate.ProcessId
             if (-not $Tree.ContainsKey($id)) { continue }
             if (-not $candidate.CreationDate) { $Notes.Add("Could not verify cleanup for PID $id without a creation time.") }
             elseif ($candidate.CreationDate.ToUniversalTime() -eq $Tree[$id]) {
-                [pscustomobject]@{ processId=$id; creationDate=$Tree[$id].ToString('o') }
+                $path = $candidate.ExecutablePath
+                if ($path) { $Notes.Add("Surviving PID $id - $path") }
+                else { $Notes.Add("Surviving PID $id - Windows withheld the executable path.") }
+                [pscustomobject]@{ processId=$id; creationDate=$Tree[$id].ToString('o'); path=$path }
             }
         }
     } catch { $Notes.Add('Process tree cleanup could not be verified: ' + $_.Exception.Message) }
@@ -216,22 +235,23 @@ foreach ($test in $testScripts) {
         $started = $process.StartTime.ToUniversalTime()
         $tree = @{}
         $tree[$process.Id] = $started.AddTicks(-($started.Ticks % 10))
-        Add-BaselineDescendants $tree $testNotes $process
+        Add-BaselineDescendants $tree $testNotes (New-BaselineDeadline 30)
         $graceSeconds = if ($test.Name -eq 'Test-ProcessPolicyWorker.ps1') { 210 } else { 30 }
         try { $graceful = Wait-BaselineGrace $job $graceSeconds $testNotes $tree }
         catch {
             $outputReaderFailure = $true
             $testNotes.Add('The suite could not finish cleanly: ' + $_.Exception.Message)
         }
-        Add-BaselineDescendants $tree $testNotes $process
-        $stopCount = Stop-BaselineSurvivors $tree $testNotes
-        $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes)
+        $sweepDeadline = New-BaselineDeadline 30
+        Add-BaselineDescendants $tree $testNotes $sweepDeadline
+        $stopCount = Stop-BaselineSurvivors $tree $testNotes $sweepDeadline
     } else { $exitCode = $job.ExitCode }
     try { $job.Dispose() }
     catch {
         $outputReaderFailure = $true
         $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
     }
+    if ($timedOut) { $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes $sweepDeadline) }
     $watch.Stop()
     $fired = $true
     try { $fired = $signal.WaitOne(0) }

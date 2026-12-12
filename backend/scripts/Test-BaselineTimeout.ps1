@@ -18,18 +18,18 @@ $TestTimeoutSeconds = 1
 $suiteTimeoutSeconds = @{}
 $root = Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-timeout-' + [guid]::NewGuid().ToString('N'))
 $fixture = @'
-param([switch]$Nested)
+param([switch]$Nested, [switch]$Intermediate)
 $ErrorActionPreference = 'Stop'
 $order = Split-Path $PSScriptRoot -Leaf
-$detached = $order -in 'Breakaway','LateBreakaway','Survivor'
+$detached = $order -in 'Breakaway','LateBreakaway','Intermediate','Survivor'
 $name = 'Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-' + $order
 $ready = [Threading.EventWaitHandle]::OpenExisting($name + '-ready')
 $release = [Threading.EventWaitHandle]::OpenExisting($name + '-release')
-$role = if ($Nested) { 'nested' } else { 'top' }
+$role = if ($Nested) { 'nested' } elseif ($Intermediate) { 'intermediate' } else { 'top' }
 $folder = Join-Path $PSScriptRoot $role
 try {
     [IO.Directory]::CreateDirectory($folder) | Out-Null
-    if (-not $Nested) {
+    if ($role -eq 'top') {
         Write-Host 'before timeout: host'
         Write-Output 'before timeout: output'
         [Console]::Error.WriteLine('before timeout: error')
@@ -52,7 +52,9 @@ public static class HoldConsole {
 "@
         [HoldConsole]::Install($name + '-received')
     }
-    if ($detached -and -not $Nested) {
+    if ($order -eq 'Intermediate' -and $role -eq 'top') {
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Intermediate
+    } elseif ($detached -and -not $Nested) {
         Add-Type -TypeDefinition @"
 using System;
 using System.ComponentModel;
@@ -85,7 +87,8 @@ public static class DetachedWorker {
             if (-not $release.WaitOne(30000)) { throw 'The first snapshot did not finish.' }
             [void]$release.Reset()
         }
-        [DetachedWorker]::Start((Join-Path $PSHOME 'powershell.exe'), $PSCommandPath)
+        if ($Intermediate) { [void]$ready.Set() }
+        else { [DetachedWorker]::Start((Join-Path $PSHOME 'powershell.exe'), $PSCommandPath) }
     } elseif ($order -eq 'DuringGrace' -and -not $Nested) {
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Nested
     } elseif ($order -eq 'Separate' -and -not $Nested) {
@@ -106,6 +109,7 @@ public static class DetachedWorker {
     if ($order -in 'BeforeSignal','DuringKill' -or ($detached -and $Nested)) { [void]$release.WaitOne(90000) }
     else { Start-Sleep -Seconds 90 }
 } finally {
+    if ($Intermediate) { [DetachedWorker]::Start((Join-Path $PSHOME 'powershell.exe'), $PSCommandPath) }
     [IO.Directory]::Delete($folder)
     [IO.File]::WriteAllText($folder + '.done', 'finally ran')
     if ($child) { $child.Dispose() }
@@ -128,13 +132,13 @@ function Invoke-Order([string]$Order) {
     $release = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-release')
     $received = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-received')
     $steps = [Collections.Generic.List[string]]::new()
-    $detached = $Order -in 'Breakaway','LateBreakaway','Survivor'
+    $detached = $Order -in 'Breakaway','LateBreakaway','Intermediate','Survivor'
     $worker = @{}
-    function Add-BaselineDescendants($Tree, $Notes, $Owner) {
+    function Add-BaselineDescendants($Tree, $Notes, $Deadline) {
         if (-not $steps.Contains('grace') -and $Order -ne 'LateBreakaway' -and -not $ready.WaitOne(30000)) {
             throw 'The fixture did not start.'
         }
-        & $realSnapshot $Tree $Notes $Owner
+        & $realSnapshot $Tree $Notes $Deadline
     }
     function Wait-BaselineGrace($Job, $Seconds, $Notes, $Tree) {
         if ($Seconds -ne 30) { throw 'Unexpected default grace period.' }
@@ -142,11 +146,7 @@ function Invoke-Order([string]$Order) {
             [void]$release.Set()
             if (-not $ready.WaitOne(30000)) { throw 'The late child did not start.' }
         }
-        if ($detached) {
-            $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
-            $worker.process = Get-RooIndustriesLimitedTarget $identity
-            if (-not $worker.process) { throw 'The detached child exited before the signal.' }
-        }
+        if ($Order -eq 'Intermediate') { [void]$ready.Reset() }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
@@ -155,18 +155,22 @@ function Invoke-Order([string]$Order) {
         $graceClock.Restart()
         & $realGrace $Job 3 $Notes $Tree
     }
-    function Stop-BaselineSurvivors($Tree, $Notes) {
+    function Stop-BaselineSurvivors($Tree, $Notes, $Deadline) {
         if ($Order -eq 'DuringKill') {
             [void]$release.Set()
             if ($job.WaitForExit(5000)) { $steps.Add('exit') }
         }
         if ($detached) {
+            if (-not $ready.WaitOne(5000)) { throw 'The detached child did not start.' }
+            $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
+            $worker.process = Get-RooIndustriesLimitedTarget $identity
+            if (-not $worker.process) { throw 'The detached child exited before the sweep.' }
             if ($graceClock.ElapsedMilliseconds -lt 3000 -or -not $process.HasExited -or $worker.process.HasExited) {
                 throw 'The detached child must outlive its owner and the grace period.'
             }
             if ($Order -eq 'Survivor') { return 0 }
         }
-        & $realStop $Tree $Notes
+        & $realStop $Tree $Notes $Deadline
     }
     $graceClock = [Diagnostics.Stopwatch]::new()
     try {
@@ -182,21 +186,29 @@ function Invoke-Order([string]$Order) {
         }
         if ($Order -eq 'Ignore' -and $stopCount -lt 1) { throw 'The ignored interrupt did not lead to a forced stop.' }
         $leftovers = $summary.tests[0].leftoverProcesses
-        if ($Order -in 'Breakaway','LateBreakaway' -and (-not $worker.process.HasExited -or $stopCount -lt 1 -or $leftovers.Count)) {
+        if ($detached -and $Order -ne 'Survivor' -and (-not $worker.process.HasExited -or $stopCount -lt 1 -or $leftovers.Count)) {
             throw "The detached child survived the sweep: $testNotes"
-        }
-        if ($Order -eq 'Survivor' -and ($worker.process.HasExited -or $worker.process.Id -notin $leftovers.processId)) {
-            throw "The detached child was missing from the survivor report: $testNotes"
         }
         if ($Order -eq 'DuringKill' -and -not $steps.Contains('exit')) { throw 'The suite did not exit during the kill.' }
         if ($summary.failedCount -ne 1 -or -not $summary.tests[0].timedOut -or $watch.Elapsed.TotalSeconds -gt 60) { throw "$Order did not finish with a timeout." }
         $out = [IO.File]::ReadAllLines($summary.tests[0].stdout)
         $err = [IO.File]::ReadAllLines($summary.tests[0].stderr)
+        if ($Order -eq 'Ignore' -and $err -notcontains 'Skipped process tree snapshot because its deadline expired.') {
+            throw 'The expired grace period did not skip the process query.'
+        }
+        if ($Order -eq 'Survivor') {
+            $survivor = $leftovers | Where-Object { $_.processId -eq $worker.process.Id }
+            if ($worker.process.HasExited -or -not $survivor.creationDate -or $survivor.path -ne $worker.process.MainModule.FileName -or
+                $err -notcontains "Surviving PID $($worker.process.Id) - $($survivor.path)") {
+                throw "The survivor report must include the detached child's identity and path: $testNotes"
+            }
+        }
         if ($summary.outputReaderFailure -or $out -notcontains 'before timeout: host' -or
             $out -notcontains 'before timeout: output' -or $err -notcontains 'before timeout: error') {
             throw "$Order lost output: $out $err"
         }
         $roles = if ($detached -or $Order -in 'DuringGrace','Separate') { 'top','nested' } else { 'top' }
+        if ($Order -eq 'Intermediate') { $roles += 'intermediate' }
         foreach ($role in $roles) {
             $folder = Join-Path $ResultsRoot $role
             $expected = $Order -ne 'Ignore' -and -not ($detached -and $role -eq 'nested')
@@ -216,7 +228,7 @@ function Invoke-Order([string]$Order) {
 }
 
 try {
-    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Breakaway','LateBreakaway','Survivor') { Invoke-Order $case }
+    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Breakaway','LateBreakaway','Intermediate','Survivor') { Invoke-Order $case }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
