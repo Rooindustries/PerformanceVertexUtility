@@ -21,7 +21,7 @@ $fixture = @'
 param([switch]$Nested)
 $ErrorActionPreference = 'Stop'
 $order = Split-Path $PSScriptRoot -Leaf
-$detached = $order -in 'Breakaway','Survivor'
+$detached = $order -in 'Breakaway','LateBreakaway','Survivor'
 $name = 'Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-' + $order
 $ready = [Threading.EventWaitHandle]::OpenExisting($name + '-ready')
 $release = [Threading.EventWaitHandle]::OpenExisting($name + '-release')
@@ -81,6 +81,10 @@ public static class DetachedWorker {
     }
 }
 "@
+        if ($order -eq 'LateBreakaway') {
+            if (-not $release.WaitOne(30000)) { throw 'The first snapshot did not finish.' }
+            [void]$release.Reset()
+        }
         [DetachedWorker]::Start((Join-Path $PSHOME 'powershell.exe'), $PSCommandPath)
     } elseif ($order -eq 'DuringGrace' -and -not $Nested) {
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Nested
@@ -124,21 +128,25 @@ function Invoke-Order([string]$Order) {
     $release = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-release')
     $received = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-received')
     $steps = [Collections.Generic.List[string]]::new()
-    $detached = $Order -in 'Breakaway','Survivor'
+    $detached = $Order -in 'Breakaway','LateBreakaway','Survivor'
     $worker = @{}
     function Add-BaselineDescendants($Tree, $Notes, $Owner) {
-        if ($Owner) {
-            if (-not $ready.WaitOne(30000)) { throw 'The fixture did not start.' }
-            if ($detached) {
-                $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
-                $worker.process = Get-RooIndustriesLimitedTarget $identity
-                if (-not $worker.process) { throw 'The detached child exited before the snapshot.' }
-            }
+        if (-not $steps.Contains('grace') -and $Order -ne 'LateBreakaway' -and -not $ready.WaitOne(30000)) {
+            throw 'The fixture did not start.'
         }
         & $realSnapshot $Tree $Notes $Owner
     }
     function Wait-BaselineGrace($Job, $Seconds, $Notes, $Tree) {
         if ($Seconds -ne 30) { throw 'Unexpected default grace period.' }
+        if ($Order -eq 'LateBreakaway') {
+            [void]$release.Set()
+            if (-not $ready.WaitOne(30000)) { throw 'The late child did not start.' }
+        }
+        if ($detached) {
+            $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
+            $worker.process = Get-RooIndustriesLimitedTarget $identity
+            if (-not $worker.process) { throw 'The detached child exited before the signal.' }
+        }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
@@ -174,7 +182,7 @@ function Invoke-Order([string]$Order) {
         }
         if ($Order -eq 'Ignore' -and $stopCount -lt 1) { throw 'The ignored interrupt did not lead to a forced stop.' }
         $leftovers = $summary.tests[0].leftoverProcesses
-        if ($Order -eq 'Breakaway' -and (-not $worker.process.HasExited -or $stopCount -lt 1 -or $leftovers.Count)) {
+        if ($Order -in 'Breakaway','LateBreakaway' -and (-not $worker.process.HasExited -or $stopCount -lt 1 -or $leftovers.Count)) {
             throw "The detached child survived the sweep: $testNotes"
         }
         if ($Order -eq 'Survivor' -and ($worker.process.HasExited -or $worker.process.Id -notin $leftovers.processId)) {
@@ -208,7 +216,7 @@ function Invoke-Order([string]$Order) {
 }
 
 try {
-    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Breakaway','Survivor') { Invoke-Order $case }
+    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Breakaway','LateBreakaway','Survivor') { Invoke-Order $case }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

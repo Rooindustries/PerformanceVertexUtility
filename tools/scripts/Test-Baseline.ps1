@@ -75,6 +75,7 @@ function Wait-BaselineGrace($Job, [int]$Seconds, $Notes, $Tree) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     try { return $Job.TryFinish($Seconds * 1000) -or -not $Job.Running }
     finally {
+        if ($clock.ElapsedMilliseconds -lt $Seconds * 1000) { Add-BaselineDescendants $Tree $Notes $Job.Process }
         foreach ($id in $Tree.Keys) {
             $remaining = $Seconds * 1000 - $clock.ElapsedMilliseconds
             if ($remaining -le 0) { break }
@@ -222,7 +223,7 @@ foreach ($test in $testScripts) {
             $outputReaderFailure = $true
             $testNotes.Add('The suite could not finish cleanly: ' + $_.Exception.Message)
         }
-        Add-BaselineDescendants $tree $testNotes
+        Add-BaselineDescendants $tree $testNotes $process
         $stopCount = Stop-BaselineSurvivors $tree $testNotes
         $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes)
     } else { $exitCode = $job.ExitCode }
