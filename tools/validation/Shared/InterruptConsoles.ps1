@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
-$job = [IntPtr]::new([long][Console]::ReadLine())
+$inputReader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Console]::InputEncoding, $true)
+try { $job = [IntPtr]::new([long]$inputReader.ReadLine()) }
+finally { $inputReader.Dispose() }
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;

@@ -173,7 +173,12 @@ function Invoke-Suite([string]$Order) {
         }
         $steps.Add('grace')
         $graceClock.Restart()
-        & $realGrace $Job 3 $Notes $Tree
+        if ($Order -ne 'Ignore') { return & $realGrace $Job 3 $Notes $Tree }
+        $encoding = [Console]::InputEncoding
+        try {
+            [Console]::InputEncoding = [Text.Encoding]::UTF8
+            & $realGrace $Job 3 $Notes $Tree
+        } finally { [Console]::InputEncoding = $encoding }
     }
     function Stop-BaselineSurvivors($Tree, $Notes, $Deadline) {
         if ($Order -eq 'DuringKill') {
