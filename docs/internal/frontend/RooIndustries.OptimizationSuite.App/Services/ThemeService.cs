@@ -27,11 +27,12 @@ public sealed class ThemeService
     public event Action? ThemeChanged;
     public event Action? EffectsChanged;
     public event Action? SimpleModeChanged;
-    public bool SimpleMode { get; private set; } = true;
+    public bool SimpleMode { get; private set; }
 
     public ThemeService(SettingsStore settings)
     {
         _settings = settings;
+        SimpleMode = settings.IsReady;
     }
 
     public void ApplyPersistedTheme()
