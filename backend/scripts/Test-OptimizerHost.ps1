@@ -470,8 +470,12 @@ public class RooIndustriesHostRemover {
         $message='A Host started with USERPROFILE, LOCALAPPDATA, APPDATA, TEMP, TMP and ComSpec pointing at marker values'
         $message+=' gives its helpers the same user folders as without them'
         Assert ($poisonedHelpers -ceq $plainHelpers -and $leaked.Count -eq 0) $message
+        $temporary=New-RooIndustriesTemporaryPath $exclusionPath
+        [IO.File]::Move($exclusionPath,$temporary)
+        [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
         $excluded=Core 'cleanup-batch-apply' @{previewPath=$batchPath;reviewHash=(Get-FileHash -LiteralPath $batchPath).Hash;journalPath=$batchJournal;confirm=$true}
         Assert ($excluded.status -eq 'needsReconciliation' -and $excluded.entries[0].error -like '*Excluded path:*') 'The public batch endpoint enforces exclusions added after review'
+        Assert ((Get-FileHash -LiteralPath $exclusionPath).Hash -eq $savedExclusions.revision) 'Cleanup apply recovers the interrupted exclusion list before dispatch'
         foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert ((Test-Path (Join-Path $app.install 'preferences.txt')) -and $null -ne $key) 'Late exclusions preserve both applications before deletion'}finally{if($key){$key.Dispose()}}}
         $null=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$savedExclusions.revision;confirm=$true}
         $batchHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash
