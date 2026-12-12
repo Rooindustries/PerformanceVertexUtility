@@ -46,20 +46,20 @@ function Get-BaselineProcesses($Deadline, $Notes, $Operation, [string[]]$Propert
 }
 function Add-BaselineDescendants($Tree, $Notes, $Deadline, $Job) {
     try {
+        $observed = [datetime]::UtcNow
         $snapshot = Get-BaselineProcesses $Deadline $Notes 'process tree snapshot' ProcessId,ParentProcessId,CreationDate,ExecutablePath
-        Update-BaselineTree $Tree $Notes $snapshot $Job
+        Update-BaselineTree $Tree $Notes $snapshot $Job $observed
     } catch { $Notes.Add('Process tree snapshot failed: ' + $_.Exception.Message) }
 }
-function Update-BaselineTree($Tree, $Notes, $Snapshot, $Job) {
+function Update-BaselineTree($Tree, $Notes, $Snapshot, $Job, [datetime]$Observed) {
     if (-not $Snapshot) { return }
-    $observed = [datetime]::UtcNow
     $live = @{}
     $children = @{}
     foreach ($row in $Snapshot) {
         $id = [int]$row.ProcessId
         $parent = [int]$row.ParentProcessId
         $live[$id] = if ($row.CreationDate) {
-            @{ created=$row.CreationDate.ToUniversalTime(); lastSeen=$observed; path=$row.ExecutablePath; reportOnly=$false }
+            @{ created=$row.CreationDate.ToUniversalTime(); lastSeen=$Observed; path=$row.ExecutablePath; reportOnly=$false }
         }
         $children[$parent] += @($id)
     }
@@ -80,7 +80,7 @@ function Update-BaselineTree($Tree, $Notes, $Snapshot, $Job) {
     foreach ($id in $Tree.Keys) {
         if ($live.ContainsKey($id)) {
             if ($live[$id].created -ne $Tree[$id].created) { continue }
-            $Tree[$id].lastSeen = $observed
+            $Tree[$id].lastSeen = $Observed
             $Tree[$id].path = $live[$id].path
         }
         $queue.Enqueue($id)
@@ -160,8 +160,9 @@ function Stop-BaselineSurvivors($Tree, $Notes, $Deadline) {
 }
 function Get-BaselineSurvivors($Tree, $Notes, $Deadline) {
     try {
+        $observed = [datetime]::UtcNow
         $snapshot = Get-BaselineProcesses $Deadline $Notes 'survivor check' ProcessId,ParentProcessId,CreationDate,ExecutablePath
-        Update-BaselineTree $Tree $Notes $snapshot $null
+        Update-BaselineTree $Tree $Notes $snapshot $null $observed
         foreach ($candidate in $snapshot) {
             $id = [int]$candidate.ProcessId
             if (-not $Tree.ContainsKey($id)) { continue }

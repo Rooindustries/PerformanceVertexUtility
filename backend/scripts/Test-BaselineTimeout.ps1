@@ -121,7 +121,7 @@ public static class DetachedWorker {
         if ($order -eq 'Orphan') { [void]$release.Set() }
         else { [void]$ready.Set() }
     }
-    if ($order -in 'BeforeSignal','DuringKill' -or ($detached -and $Nested)) { [void]$release.WaitOne(90000) }
+    if ($order -in 'BeforeSignal','DuringKill','ReusedPid' -or ($detached -and $Nested)) { [void]$release.WaitOne(90000) }
     else { Start-Sleep -Seconds 90 }
 } finally {
     if ($Intermediate -and $detached) { [DetachedWorker]::Start((Join-Path $PSHOME 'powershell.exe'), $PSCommandPath) }
@@ -162,7 +162,23 @@ function Invoke-Suite([string]$Order) {
     if ($Order -in 'ReusedPid','ReusedChild') {
         function Get-BaselineProcesses($Deadline, $Notes, $Operation, $Properties) {
             if ($fakeRows) { return $fakeRows }
-            foreach ($row in (& $realProcesses $Deadline $Notes $Operation $Properties)) {
+            $rows = & $realProcesses $Deadline $Notes $Operation $Properties
+            if ($Order -eq 'ReusedPid' -and -not $steps.Contains('grace')) {
+                if ($rows.ProcessId -notcontains $process.Id) { throw 'The query missed the original owner.' }
+                [void]$ready.Reset()
+                [void]$release.Set()
+                if (-not $job.TryFinish(5000)) { throw 'The original owner must exit before PID reuse.' }
+                [void]$release.Reset()
+                $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
+                $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $path + '" -Nested'
+                $start.UseShellExecute = $false
+                $start.CreateNoWindow = $true
+                $worker.process = [Diagnostics.Process]::Start($start)
+                if (-not $ready.WaitOne(5000)) { throw 'The unrelated child did not start.' }
+                Open-OrderWorker
+                return $rows
+            }
+            foreach ($row in $rows) {
                 if ($Order -eq 'ReusedPid' -and $worker.process -and $row.ProcessId -eq $worker.process.Id -and $Operation -eq 'process tree snapshot') {
                     $steps.Add('reuse')
                     [pscustomobject]@{ ProcessId=$row.ProcessId; ParentProcessId=$process.Id; CreationDate=$row.CreationDate; ExecutablePath=$row.ExecutablePath }
@@ -190,24 +206,19 @@ function Invoke-Suite([string]$Order) {
             if ($Tree[$worker.process.Id].created -ne $fakeRows[1].CreationDate) { throw 'The original child was not recorded.' }
             return
         }
-        if ($Order -eq 'ReusedPid' -and $steps.Contains('grace') -and -not $worker.process) {
-            if (-not $process.HasExited) { throw 'The original owner must exit before PID reuse.' }
-            $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
-            $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $path + '" -Nested'
-            $start.UseShellExecute = $false
-            $start.CreateNoWindow = $true
-            $worker.process = [Diagnostics.Process]::Start($start)
-            if (-not $ready.WaitOne(5000)) { throw 'The unrelated child did not start.' }
-            Open-OrderWorker
+        & $realSnapshot $Tree $Notes $Deadline $Job
+        if ($Order -eq 'ReusedPid' -and -not $steps.Contains('grace')) {
+            if (-not $worker.created -or $Tree[$process.Id].lastSeen -eq [datetime]::MinValue) {
+                throw "The child must start inside the original owner's query: $Notes"
+            }
             $fakeRows = @(
                 [pscustomobject]@{ ProcessId=$process.Id; ParentProcessId=0; CreationDate=$worker.created.AddTicks(-10) }
                 [pscustomobject]@{ ProcessId=$worker.process.Id; ParentProcessId=$process.Id; CreationDate=$worker.created }
             )
-            & $realSnapshot $Tree $Notes $Deadline $Job
-            if ($Tree.ContainsKey($worker.process.Id)) { throw 'A live replacement parent admitted its unrelated child.' }
-            $fakeRows = $null
+            $replacement = $Tree.Clone()
+            & $realSnapshot $replacement $Notes $Deadline $Job
+            if ($replacement.ContainsKey($worker.process.Id)) { throw 'A live replacement parent admitted its unrelated child.' }
         }
-        & $realSnapshot $Tree $Notes $Deadline $Job
     }
     function Wait-BaselineGrace($Job, $Seconds, $Notes, $Tree) {
         if ($Seconds -ne 30) { throw 'Unexpected default grace period.' }
@@ -215,7 +226,7 @@ function Invoke-Suite([string]$Order) {
             [void]$release.Set()
             if (-not $ready.WaitOne(30000)) { throw 'The late child did not start.' }
         }
-        if ($Order -in 'Intermediate','ReusedPid') { [void]$ready.Reset() }
+        if ($Order -eq 'Intermediate') { [void]$ready.Reset() }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
@@ -228,8 +239,8 @@ function Invoke-Suite([string]$Order) {
             }
             & $realGrace $Job 3 $Notes $Tree
         } finally {
-            $worker.graceClock.Stop()
             if ($Order -eq 'Ignore') { [Console]::InputEncoding = $encoding }
+            if ($worker.graceClock) { $worker.graceClock.Stop() }
         }
     }
     function Stop-BaselineSurvivors($Tree, $Notes, $Deadline) {
@@ -249,7 +260,12 @@ function Invoke-Suite([string]$Order) {
             if ($Order -eq 'AfterSweep' -and $Tree.ContainsKey($worker.process.Id)) { throw 'The child appeared before the sweep snapshot.' }
             if ((-not $reportOnly -or $Order -eq 'AfterSweep') -and $worker.graceClock.ElapsedMilliseconds -lt 3000) { throw 'The sweep started before grace expired.' }
             if ($Order -eq 'Survivor') {
-                $Deadline.milliseconds = 0
+                $Deadline.clock.Stop()
+                $Deadline.milliseconds = $Deadline.clock.ElapsedMilliseconds + 500
+                if (@(Get-BaselineSurvivors $Tree $Notes $Deadline).Count -or
+                    $Notes -notcontains 'Skipped survivor check because its deadline expired.') {
+                    throw 'The survivor query must skip a deadline with only 500 ms left.'
+                }
                 return 0
             }
         }
