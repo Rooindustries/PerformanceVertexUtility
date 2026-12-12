@@ -41,6 +41,9 @@ function Find-Id([string]$Id){
     $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
     $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))
 }
+function Toggle-State([string]$Id){
+    [string](Find-Id $Id).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+}
 function Get-Helper{
     $filter="ParentProcessId=$($app.Id) AND CommandLine LIKE '%tweak-status%'"
     Get-CimInstance Win32_Process -Filter $filter|Select-Object -First 1
@@ -108,7 +111,7 @@ function Stop-App{
     $problem=Stop-RooIndustriesTestProcess $script:app
     if($problem){throw $problem}
 }
-$setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
+$setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE','ROO_INDUSTRIES_TEST_UPDATE_READY')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_HOLD_CHANGE')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
@@ -218,6 +221,26 @@ try {
     if(-not $ended){Stop-OwnedProcess $receipt}
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$null
     Check ([bool]$button -and $waited -and $ended) ('Closing the window while a change runs asks first (asked: '+[bool]$button+'), after Close when done the app stays open while the change runs (stayed: '+$waited+') and ends with exit code 0 once it finishes (ended: '+$ended+')')
+    $settings=Join-Path $data 'settings.json'
+    Write-Json $settings @{downloadUpdatesAutomatically='0';reducedEffects='1';simpleMode='0'}
+    $original=[IO.File]::ReadAllText($settings)
+    $env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0'
+    $hold=[IO.File]::Open($settings,'Open','Read','None')
+    try{
+        $receipt=Start-App
+        $null=Wait-Until {Select-Nav 'Settings'} 'Settings while saved preferences are locked'
+        $automatic=Wait-Until {Find-Id 'AutomaticUpdatesToggle'} 'the automatic download switch'
+        Check (-not $automatic.Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off') 'Automatic downloads stay off while startup preferences are locked'
+    }finally{
+        $hold.Dispose()
+        $env:ROO_INDUSTRIES_TEST_UPDATE_READY=$null
+    }
+    $loaded=try{Wait-Until {
+        (Find-Id 'AutomaticUpdatesToggle').Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off' -and
+            (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'Off'
+    } 'saved update and appearance settings to load in the same window' 30}catch{$false}
+    Check ($loaded -and [IO.File]::ReadAllText($settings) -ceq $original) 'Releasing settings restores the saved download, effects and simple mode choices without a restart or rewrite'
+    Stop-OwnedValidationApp $app $receipt
     New-SavedSettings
     foreach($offset in @(150,350)){
         $landed=$false
