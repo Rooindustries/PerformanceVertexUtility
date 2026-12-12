@@ -111,15 +111,7 @@ public sealed class CleanupExclusionStore(string path)
     {
         string revision;
         CleanupExclusionDocument document;
-        try
-        {
-            if (OperationFiles.ReadOnlyHost) (document, revision) = OperationFiles.ReadHashed<CleanupExclusionDocument>(path);
-            else
-            {
-                revision = OperationFiles.HashFile(path);
-                document = OperationFiles.Read<CleanupExclusionDocument>(path, revision);
-            }
-        }
+        try { (document, revision) = OperationFiles.ReadHashed<CleanupExclusionDocument>(path); }
         catch (FileNotFoundException) { return new(CleanupExclusions.Empty, null); }
         catch (DirectoryNotFoundException) { return new(CleanupExclusions.Empty, null); }
         if (document.SchemaVersion != 1 || document.Owner is null || document.Exclusions is null) throw new InvalidDataException("The cleanup exclusion document is incomplete.");
