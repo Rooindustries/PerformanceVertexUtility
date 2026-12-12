@@ -4,6 +4,11 @@ using RooIndustries.Optimizer;
 using System.Text.Json;
 
 if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The action runner fixture requires Windows PowerShell.");
+if (args is ["host-owner", var action, var output])
+{
+    await new OptimizerService(new BackendLocator(), Path.GetDirectoryName(output)).HoldRestorePointQueryAsync(action, output);
+    return;
+}
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-action-runner-" + Guid.NewGuid().ToString("N"));
 var previousBackend = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT");
 var previousFixture = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_FIXTURE_ROOT");
@@ -51,6 +56,8 @@ try
     await File.WriteAllTextAsync(Path.Combine(scripts, "Invoke-NvidiaNipExecutor.ps1"), FixtureScripts.Nvidia);
     var service = new LiveDataService(new BackendLocator(), recoveryDirectory);
     var reopened = new LiveDataService(new BackendLocator(), recoveryDirectory);
+    foreach (var actionName in new[] { "restore-point-preview", "restore-point-list" })
+        Check(await OptimizerService.OwnerExitAsync(root, actionName), actionName + " must finish a saved preview but end a read when the app exits");
     foreach (var key in new[] { "catalog", "recovery", "status" })
         foreach (var raise in new[] { "on return", "after registration", "during start", "before start", "before preload" })
         {

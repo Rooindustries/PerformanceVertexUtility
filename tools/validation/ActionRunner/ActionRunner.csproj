@@ -11,6 +11,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="PreloadOrders.cs" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
+    <ProjectReference Include="../../../backend/native/Optimizer.Host/Optimizer.Host.csproj" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BackendLocator.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/JsonTolerance.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/AppLog.cs" />

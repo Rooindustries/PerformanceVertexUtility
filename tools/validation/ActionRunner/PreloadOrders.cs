@@ -1,9 +1,69 @@
 using System.Diagnostics;
+using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.Services;
 
 public sealed partial class OptimizerService
 {
+    public async Task HoldRestorePointQueryAsync(string action, string output)
+    {
+        Task query = action == "restore-point-list" ? ReadRestorePointsAsync()
+            : RunCoreAsync<RestorePointPreview>("restore-point-preview", new() { ["outputPath"] = output });
+        if (await Task.WhenAny(query, Task.Run(Console.ReadLine)) == query)
+        {
+            await query;
+            throw new InvalidOperationException("The restore-point query finished before its owner exited.");
+        }
+    }
+
+    public static async Task<bool> OwnerExitAsync(string root, string action)
+    {
+        var backend = Path.Combine(root, "backend");
+        var host = Directory.CreateDirectory(Path.Combine(backend, "bin", "optimizer")).FullName;
+        foreach (var file in new[] { "Optimizer.Host.dll", "Optimizer.Host.runtimeconfig.json", "Optimizer.Host.deps.json", "Optimizer.Core.dll", "Invoke-RooIndustriesScript.ps1", "FullLanguage.Common.ps1" })
+            File.Copy(Path.Combine(AppContext.BaseDirectory, file), Path.Combine(host, file), true);
+        Directory.CreateDirectory(Path.Combine(backend, "profiles"));
+        File.WriteAllText(Path.Combine(backend, "profiles", "protected-processes.json"), """{"protectedProcesses":[]}""");
+        var token = Guid.NewGuid().ToString("N");
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, token);
+        using var release = new EventWaitHandle(false, EventResetMode.ManualReset, token + "-release");
+        File.WriteAllText(Path.Combine(host, "WindowsControls.ps1"), $$"""
+            $ErrorActionPreference = 'Stop'
+            $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+            [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'host.pid'), [string]$parent)
+            [Threading.EventWaitHandle]::OpenExisting('{{token}}').Set() | Out-Null
+            if (-not [Threading.EventWaitHandle]::OpenExisting('{{token}}-release').WaitOne(30000)) { throw 'Query was not released' }
+            '[]'
+            """);
+        var output = Path.Combine(root, "restore-point.json");
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, RedirectStandardInput = true };
+        if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(OptimizerService).Assembly.Location);
+        foreach (var argument in new[] { "host-owner", action, output }) start.ArgumentList.Add(argument);
+        using var owner = Process.Start(start) ?? throw new InvalidOperationException("Could not start the host owner.");
+        Process? child = null;
+        try
+        {
+            if (!ready.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException(action + " did not reach restore-point enumeration.");
+            child = Process.GetProcessById(int.Parse(File.ReadAllText(Path.Combine(host, "host.pid"))));
+            _ = child.SafeHandle;
+            if (child.HasExited) throw new InvalidOperationException(action + " ended before its owner.");
+            owner.StandardInput.Close();
+            await owner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            if (owner.ExitCode != 0) throw new InvalidOperationException("The host owner failed.");
+            if (action == "restore-point-list") return child.WaitForExit(5000);
+            if (child.HasExited) return false;
+            release.Set();
+            return child.WaitForExit(10000) && OperationFiles.Read<RestorePointPreview>(output).Before.Length == 0;
+        }
+        finally
+        {
+            release.Set();
+            owner.StandardInput.Close();
+            if (child is not null) { child.WaitForExit(10000); child.Dispose(); }
+        }
+    }
+
     public async Task<ProcessPriorityClass> PreloadOrderAsync(string key, string raise)
     {
         Task Foreground() => TweakReadAsync(key, TimeSpan.Zero, false, () => Task.FromResult("foreground"));
