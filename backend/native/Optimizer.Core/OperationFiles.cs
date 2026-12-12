@@ -166,6 +166,9 @@ public static class OperationFiles
             using var file = new TemporaryFile(path);
             file.Stream.Write(bytes);
             file.Stream.Flush(flushToDisk: true);
+#if GOVERNOR_TEST_HOOKS
+            Writing?.Invoke(path, bytes);
+#endif
             file.Publish(replace);
         }
         if (replace) RetireTemporaries(path, Publish, accept);
@@ -230,6 +233,7 @@ public static class OperationFiles
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
+    internal static Action<string, byte[]>? Writing { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)

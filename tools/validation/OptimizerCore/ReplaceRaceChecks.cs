@@ -34,6 +34,7 @@ static class ReplaceRaceChecks
         bool Kept(string path, byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous)
             && !Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
         const string Denied = "UnauthorizedAccessException 0x80070005";
+#if GOVERNOR_TEST_HOOKS
         void Hide(string root, string path, bool on)
         {
             using var identity = WindowsIdentity.GetCurrent();
@@ -49,6 +50,7 @@ static class ReplaceRaceChecks
             file.SetAccessControl(fileAcl);
             folder.SetAccessControl(folderAcl);
         }
+#endif
         var clock = new Stopwatch();
         void Row(Action<string> row) => InFolder(Path.GetTempPath(), "roo-industries-mapped-replace",
             root => row(Path.Combine(root, "state.json")));
@@ -66,23 +68,32 @@ static class ReplaceRaceChecks
             check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, image),
                 $"An image held past 5 seconds preserves the old file: {outcome} after {clock.ElapsedMilliseconds} ms");
         });
+#if GOVERNOR_TEST_HOOKS
         Row(path =>
         {
             string outcome;
             using (Image(path, 8000))
             {
-                Hide(Path.GetDirectoryName(path)!, path, true);
+                OperationFiles.Writing = (target, _) =>
+                {
+                    if (target == path) Hide(Path.GetDirectoryName(path)!, path, true);
+                };
                 try
                 {
                     clock.Restart();
                     outcome = Replace(path);
                     clock.Stop();
                 }
-                finally { Hide(Path.GetDirectoryName(path)!, path, false); }
+                finally
+                {
+                    OperationFiles.Writing = null;
+                    Hide(Path.GetDirectoryName(path)!, path, false);
+                }
             }
             check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, image),
                 $"Mapped file kept, temporary removed: {outcome} after {clock.ElapsedMilliseconds} ms");
         });
+#endif
         Row(path =>
         {
             try
