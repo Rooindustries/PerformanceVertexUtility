@@ -186,12 +186,12 @@ try {
 
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
-    Assert-RooIndustriesClaimBackup $backup 'Game priority' $resolvedBackupPath
     $backupDryRun = Get-RooIndustriesPropertyValue $backup 'dryRun' $null
     if ([string](Get-RooIndustriesPropertyValue $backup 'actionId' '') -cne 'performance.gameTune.startSession' -or $backupDryRun -isnot [bool] -or $backupDryRun) {
         throw 'The Game Tune backup is not a confirmed backup for this session type.'
     }
     $sessionIdValue = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) 'The Game Tune session id'
+    Assert-RooIndustriesClaimBackup $backup 'Game priority' $resolvedBackupPath
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
     if ([string]::IsNullOrWhiteSpace($profileId)) {
         throw 'The Game Tune backup identity is incomplete.'

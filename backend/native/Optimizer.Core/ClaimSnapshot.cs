@@ -67,6 +67,7 @@ namespace RooIndustries.Optimizer
                 throw new InvalidDataException("The saved change has no start time or it is invalid.");
 
             bool hasOriginal = false;
+            bool zeroAffinity = false;
             foreach (string control in Controls)
             {
                 string suffix = Char.ToUpperInvariant(control[0]) + control.Substring(1);
@@ -76,7 +77,11 @@ namespace RooIndustries.Optimizer
                     if (value == null) continue;
                     if (snapshot.ContainsKey("controlChanges") || snapshot.ContainsKey("appliedControls"))
                     {
-                        if (prefix == "original" && control == "affinityMask" && Object.Equals(value, 0)) continue;
+                        if (control == "affinityMask" && (Object.Equals(value, 0) || Object.Equals(value, 0L)))
+                        {
+                            zeroAffinity = true;
+                            continue;
+                        }
                         if ((control == "ioPriority" || control == "gpuPriority") && value is string &&
                             System.Text.RegularExpressions.Regex.IsMatch((string)value, @"^Unknown\(-?[0-9]+\)$")) continue;
                     }
@@ -98,6 +103,7 @@ namespace RooIndustries.Optimizer
                     string suffix = Char.ToUpperInvariant(control[0]) + control.Substring(1);
                     if (!Value(control, Get(snapshot, "original" + suffix))) throw new InvalidDataException("Invalid original " + control + ".");
                     if (key == "releasedControls") continue;
+                    if (zeroAffinity && control == "affinityMask") throw new InvalidDataException("Invalid recorded affinity mask.");
                     if (change.ContainsKey("blocked") && !(change["blocked"] is bool) ||
                         change.ContainsKey("state") && Array.IndexOf(new[] { "pending", "unchanged", "applyIntent", "applied", "restored" }, change["state"] as string) < 0 ||
                         change.ContainsKey("outcome") && Array.IndexOf(new[] { "pending", "applyIntent", "applied", "failed" }, change["outcome"] as string) < 0)

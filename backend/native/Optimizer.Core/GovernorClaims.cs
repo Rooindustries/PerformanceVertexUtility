@@ -383,7 +383,12 @@ internal static class GovernorClaims
             var backupPath = Path.Combine(directory, "backup.json");
             if (Linked(directory, backupPath, feature, evidence)) continue;
             using var backup = Open(backupPath, feature, OriginalFields, evidence);
-            if (backup is null) continue;
+            if (backup is null)
+            {
+                if (restorable == JsonValueKind.True && !evidence.Doubts.Any(doubt => doubt.Path == backupPath) && Directory.Exists(directory))
+                    evidence.Doubts.Add(new(feature, backupPath, "the session backup is missing", OriginalFields, GovernorDoubt.NoSnapshot));
+                continue;
+            }
             if (Child(backup.RootElement, "snapshots") is not { ValueKind: JsonValueKind.Array } || Text(backup.RootElement, "sessionId") != sessionId)
             {
                 evidence.Doubts.Add(new(feature, backupPath, "the session backup is incomplete", OriginalFields, GovernorDoubt.NoSnapshot));
@@ -492,17 +497,20 @@ internal static class GovernorClaims
             var session = Path.Combine(directory, "session");
             paths.Add(Path.Combine(session, "launcher-journal.json"));
             var games = Path.Combine(session, "games");
-            paths.AddRange(Directories(games).SelectMany(Directory.EnumerateDirectories).Select(field => Path.Combine(field, "journal.json")));
+            paths.AddRange(Directories(games).SelectMany(game => Directories(game)).Select(field => Path.Combine(field, "journal.json")));
         }
         return paths;
     }
 
     private static bool Linked(string directory, string path, string feature, Evidence evidence)
     {
-        var folder = File.GetAttributes(directory);
+        FileAttributes folder;
+        try { folder = File.GetAttributes(directory); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return true; }
         FileAttributes file;
         try { file = File.GetAttributes(path); }
         catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return true; }
         if (!folder.HasFlag(FileAttributes.ReparsePoint) && !file.HasFlag(FileAttributes.ReparsePoint)) return false;
         evidence.Doubts.Add(new(feature, path, "it is a link to another place", OriginalFields, GovernorDoubt.NotRecord));
         return true;

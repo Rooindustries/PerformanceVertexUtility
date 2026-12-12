@@ -1244,23 +1244,30 @@ function Assert-RooIndustriesClaimSnapshot {
     $record = "$Feature snapshot '$session|$($Snapshot.capturedAtUtc)'"
     $processId = $Snapshot.processId
     $startField = if ($ProcessPolicy) { 'startTimeUtc' } else { 'processStartTimeUtc' }
+    if ($null -eq (ConvertFrom-RooIndustriesClaimTime $Snapshot.$startField)) {
+        throw [IO.InvalidDataException]::new("Live process start time could not be verified. Invalid $startField in $record.")
+    }
     if ($Snapshot -isnot [pscustomobject] -or -not (Test-RooIndustriesClaimNumber $processId ([int]::MaxValue)) -or $processId -eq 0 -or
         ($null -ne $Snapshot.processName -and $Snapshot.processName -isnot [string]) -or
         ($null -ne $Snapshot.executablePath -and $Snapshot.executablePath -isnot [string]) -or
         ([string]::IsNullOrWhiteSpace($Snapshot.processName) -and [string]::IsNullOrWhiteSpace($Snapshot.executablePath)) -or
-        $null -eq (ConvertFrom-RooIndustriesClaimTime $Snapshot.$startField) -or $null -eq (ConvertFrom-RooIndustriesClaimTime $Snapshot.capturedAtUtc) -or
+        $null -eq (ConvertFrom-RooIndustriesClaimTime $Snapshot.capturedAtUtc) -or
         ($Polling -and ($null -eq $session -or $Snapshot.controlChanges -isnot [array])) -or
         ($Snapshot.PSObject.Properties['sessionId'] -and ($session -isnot [string] -or [string]::IsNullOrWhiteSpace($session) -or $session.Contains('|') -or ($SessionId -and $SessionId -cne $session)))) {
         throw [IO.InvalidDataException]::new("Invalid process identity or time in $record.")
     }
     $controls = @{priorityClass='cpuPriority';affinityMask='affinity';ioPriority='ioPriority';memoryPriority='memoryPriority';gpuPriority='gpuPriority'}
     $hasOriginal = $false
+    $zeroAffinity = $false
     foreach ($control in $controls.Keys) {
         foreach ($prefix in 'original','applied','proposed') {
             $value = $Snapshot.($prefix + $control)
             if ($null -eq $value) { continue }
             if ($Snapshot.PSObject.Properties['controlChanges'] -or $Snapshot.PSObject.Properties['appliedControls']) {
-                if ($prefix -eq 'original' -and $control -eq 'affinityMask' -and ($value -is [int] -or $value -is [long]) -and $value -eq 0) { continue }
+                if ($control -eq 'affinityMask' -and ($value -is [int] -or $value -is [long]) -and $value -eq 0) {
+                    $zeroAffinity = $true
+                    continue
+                }
                 if ($control -in 'ioPriority','gpuPriority' -and $value -is [string] -and $value -cmatch '^Unknown\(-?[0-9]+\)$') { continue }
             }
             if (-not (Test-RooIndustriesClaimValue $controls[$control] $value)) {
@@ -1293,6 +1300,7 @@ function Assert-RooIndustriesClaimSnapshot {
                 throw [IO.InvalidDataException]::new("Invalid original $control in $record.")
             }
             if ($key -eq 'releasedControls') { continue }
+            if ($zeroAffinity -and $control -eq 'affinityMask') { throw [IO.InvalidDataException]::new("Invalid recorded affinity mask in $record.") }
             $proposed = $item.proposedValue
             if (-not $item.PSObject.Properties['proposedValue']) {
                 $proposed = $Snapshot.('applied' + $control)

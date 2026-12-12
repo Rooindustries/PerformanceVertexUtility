@@ -51,10 +51,17 @@ static partial class GovernorChecks
 
     internal static ProcessControlJournal Journal(RunningProcess process, OperationOwner owner, params (string Field, JsonElement Observed)[] changes) => new()
     {
-        SchemaVersion = 1, ReviewHash = "review", PreviewPath = "preview.json", Status = "applied", UpdatedAtUtc = DateTime.UtcNow,
-        Preview = new() { SchemaVersion = 1, OperationId = "op", Owner = owner, Identity = process, Original = new(), Desired = changes.ToDictionary(change => change.Field, change => change.Observed), TopologyHash = "topology" },
-        Changes = changes.Select(change => new ControlChange { Name = change.Field, Original = Value("Normal"), Desired = change.Observed, Observed = change.Observed, Status = "applied" }).ToList(),
+        SchemaVersion = 1, ReviewHash = new string('a', 64), PreviewPath = "preview.json", Status = "applied", UpdatedAtUtc = DateTime.UtcNow,
+        Preview = new()
+        {
+            SchemaVersion = 1, OperationId = Guid.NewGuid().ToString("N"), Owner = owner, Identity = process,
+            Original = changes.ToDictionary(change => change.Field, change => new ControlRead(true, Original(change.Field), null)),
+            Desired = changes.ToDictionary(change => change.Field, change => change.Observed), TopologyHash = new string('b', 64),
+        },
+        Changes = changes.Select(change => new ControlChange { Name = change.Field, Original = Original(change.Field), Desired = change.Observed, Observed = change.Observed, Status = "applied" }).ToList(),
     };
+
+    private static JsonElement Original(string field) => field == "cpuPriority" ? Value("Normal") : Value(1);
 
     internal static PolicyHostState Host(string status, PolicyInstance[] instances, PolicyIssue[]? issues = null, string[]? errors = null, OperationOwner? owner = null) => new()
     {

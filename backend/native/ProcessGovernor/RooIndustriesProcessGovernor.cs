@@ -292,7 +292,7 @@ public sealed class RooIndustriesProcessGovernor
                 "sessionStatus", "failed",
                 "completedAtUtc", UtcNow(),
                 "backupManifestPath", backupPath,
-                "restorable", true,
+                "restorable", !(ex is FileNotFoundException || ex is DirectoryNotFoundException),
                 "changedItems", new List<Dictionary<string, object>>(),
                 "skippedItems", new List<Dictionary<string, object>>(),
                 "restoredItems", new List<Dictionary<string, object>>(),

@@ -401,6 +401,14 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (_journal is null) return;
         ProcessControlJournal state;
         try { state = ProcessControlEngine.ReadJournal(_journal); }
+        catch (System.IO.InvalidDataException error)
+        {
+            _finishing = false;
+            RestoreAvailable = true;
+            Status = "Saved controls need attention.";
+            Detail = error.Message;
+            return;
+        }
         catch (System.IO.FileNotFoundException) when (OperationFiles.WriteStarted<ProcessControlJournal>(_journal))
         {
             _finishing = RestoreAvailable = true;

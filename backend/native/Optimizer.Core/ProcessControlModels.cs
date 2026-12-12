@@ -112,7 +112,7 @@ public sealed class ControlChange
     public DateTime? AppliedAtUtc
     {
         get => appliedAtUtc;
-        set => appliedAtUtc = value is { Year: >= 1601 } ? value : throw new JsonException("Invalid application time.");
+        set => appliedAtUtc = value is { Year: < 1601 } ? throw new JsonException("Invalid application time.") : value;
     }
     private List<ReleasedClaim>? released;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
