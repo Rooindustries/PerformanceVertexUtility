@@ -60,8 +60,9 @@ static class FirmwarePageChecks
         var hold = Path.Combine(package, "fixture-import-hold.txt");
         var refusal = Path.Combine(package, "fixture-import-exit.txt");
         var state = Path.Combine(package, "fixture-state.txt");
-        string[] Calls(string kind) => File.Exists(Path.Combine(package, "calls.log"))
-            ? File.ReadAllLines(Path.Combine(package, "calls.log")).Where(line => line.StartsWith(kind + "|", StringComparison.Ordinal)).ToArray() : [];
+        var log = Path.Combine(package, "calls.log");
+        string[] Calls(string kind) => File.Exists(log)
+            ? FixtureCallLog.Read(log).Where(line => line.StartsWith(kind + "|", StringComparison.Ordinal)).ToArray() : [];
         int Sessions() => Directory.Exists(Path.Combine(root, "sessions")) ? Directory.GetDirectories(Path.Combine(root, "sessions")).Length : 0;
         var pending = new List<Task>();
         try

@@ -496,8 +496,14 @@ end;
  if(-not$script:competingWriter.process.WaitForExit(10000) -or $script:competingWriter.process.ExitCode -ne 0 -or -not[IO.File]::ReadAllText((Get-HarnessLongPath $hosts)).EndsWith('SECOND-WRITER') -or [IO.File]::ReadAllText((Get-HarnessLongPath $hosts)).Contains($marker)){throw 'Competing hosts edit did not survive after cleanup'}
  $entry=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'hosts' -and $_.identity.marker -eq $marker -and $_.state -eq 'active'})[0];Set-HarnessEntryState $entry.id 'removed'
  Passed 'F13 concurrent hosts writer is blocked then its edit survives' 'SECOND-WRITER present after cleanup released its exclusive handle'
- $log=Join-Path $directory 'app.log';[IO.File]::WriteAllText((Get-HarnessLongPath $log),'before');$cursor=Get-ShippedLogCursor $log
- [IO.File]::AppendAllText((Get-HarnessLongPath $log),' old-tail');[IO.File]::Move((Get-HarnessLongPath $log),(Get-HarnessLongPath ($log+'.old')));[IO.File]::WriteAllText((Get-HarnessLongPath $log),'new-head')
+ $log=Join-Path $directory 'app.log'
+ $writer=[IO.StreamWriter]::new((Get-HarnessLongPath $log),$true)
+ try{
+  $writer.Write('before');$writer.Flush();$cursor=Get-ShippedLogCursor $log
+  $writer.Write(' old-tail');$writer.Flush()
+  if((Read-ShippedLog $cursor) -cne ' old-tail'){throw 'The open app log lost its latest entry.'}
+ }finally{$writer.Dispose()}
+ [IO.File]::Move((Get-HarnessLongPath $log),(Get-HarnessLongPath ($log+'.old')));[IO.File]::WriteAllText((Get-HarnessLongPath $log),'new-head')
  $read=Read-ShippedLog $cursor;if($read -cne ' old-tailnew-head'){throw 'Rotated log tail was lost.'};Passed 'app-log rotation retains old tail' $read
  $before=@{pid=100;creationTimeUtc='2026-10-01T00:00:00Z'}
  if((Test-ShippedGovernorReplacement $before $before) -or (Test-ShippedGovernorReplacement $before @{pid=101;creationTimeUtc=$before.creationTimeUtc}) -or (Test-ShippedGovernorReplacement $before @{pid=100;creationTimeUtc='2026-10-02T00:00:00Z'}) -or -not(Test-ShippedGovernorReplacement $before @{pid=101;creationTimeUtc='2026-10-02T00:00:00Z'})){throw 'Governor identity checks do not discriminate.'}
