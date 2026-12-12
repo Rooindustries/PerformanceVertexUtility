@@ -205,7 +205,6 @@ function Enter-Scenario([string]$Name){
     $script:policyParent=Join-Path $script:scenarioRoot 'data'
     $script:policyRoot=Join-Path $script:policyParent 'process-rules'
     $script:probes=New-Object System.Collections.Generic.List[object]
-    $script:scenarioJob=$script:probeAssembly.CreateInstance('GovernorFixtureJob')
     $script:governorLaunches=New-Object System.Collections.Generic.List[Diagnostics.Process]
     $script:limitedLaunches=New-Object System.Collections.Generic.List[object]
     $script:roots=New-Object System.Collections.Generic.List[string]
@@ -218,6 +217,7 @@ function Enter-Scenario([string]$Name){
     $scenarioAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),'Modify','ContainerInherit,ObjectInherit','None','Allow'))
     (Get-Item -LiteralPath $script:scenarioRoot).SetAccessControl($scenarioAcl)
     [IO.Directory]::CreateDirectory($script:policyParent)|Out-Null
+    $script:scenarioJob=$script:probeAssembly.CreateInstance('GovernorFixtureJob')
 }
 
 function Stop-ScenarioProbe($Probe){
@@ -348,7 +348,8 @@ function Get-Heartbeat([string]$Folder=$script:policyRoot){
 function Get-WorkerProcess([string]$Folder=$script:policyRoot){
     $status=Core 'policy-status' @{} $Folder
     if($status.hostRunning -ne $true){return $null}
-    return Get-Process -Id $status.state.host.processId -ErrorAction SilentlyContinue
+    $reported=$status.state.host
+    Get-RooIndustriesLimitedTarget @{id=[int]$reported.processId;started=[long]$reported.creationTimeFileTimeUtc}
 }
 
 function Start-ManualWorker([string]$Folder=$script:policyRoot){

@@ -153,12 +153,6 @@ function Uninstall-App {
     for($i=0;$i -lt 60 -and (Test-Path -LiteralPath (Join-Path $app 'app'));$i++){Start-Sleep 1}
     'exit='+$p.ExitCode+' appLeft='+(Test-Path -LiteralPath (Join-Path $app 'app'))
 }
-function Stop-AfterInstall {
-    Start-Sleep -Seconds 3
-    $s=Read-RecoveryScope
-    Get-CimInstance Win32_Process -Filter "Name='notepad.exe'" -ErrorAction Stop|Where-Object {$_.CommandLine -match [regex]::Escape((Join-Path $app 'README')) -and (Get-RecoveryProcessOwner $_) -ceq $s.sid}|ForEach-Object {Stop-ProcessRow $_}
-    Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {$_.ExecutablePath -ieq (Join-Path $app 'app\RooIndustries.OptimizationSuite.App.exe') -and (Get-RecoveryProcessOwner $_) -ceq $s.sid}|ForEach-Object {Stop-ProcessRow $_}
-}
 function Get-VerificationInvocationTask {
     $variable=Get-Variable RooIndustriesVerificationInvocationContext -Scope Global -ErrorAction SilentlyContinue
     if(-not$variable){return $null}
@@ -878,7 +872,6 @@ function Get-RecoveryProbeIdentities {
     $r.probeIdentity
 }
 function Test-RecoveryOwnedProcess($Row,$Scope) {
-    if(Test-RecoveryInstalledPath $Row.ExecutablePath){return (Get-RecoveryProcessOwner $Row) -ceq $Scope.sid}
     foreach($probe in @(Get-RecoveryProbeIdentities)){if($Row.ProcessId -eq $probe.pid){
         $process=Get-Process -Id $probe.pid -ErrorAction SilentlyContinue;if(-not$process){return $false}
         try{$actual=New-OwnedProcess $process;if($actual.Identity.creationTimeFileTimeUtc -cne [string]$probe.creationTimeFileTimeUtc -or $actual.Identity.imagePath -ine [string]$probe.imagePath){return $false};return (Get-RecoveryProcessOwner $Row) -ceq $Scope.sid}finally{$process.Dispose()}
@@ -972,7 +965,11 @@ function Suspend-RecoveryWriters {
     $tasks=@(Get-RecoveryTasks $s);$processes=@(Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {Test-RecoveryOwnedProcess $_ $s})
     Save-RecoveryJson (Join-Path $d ('quiesce-'+$attempt.ToString('D6')+'.json')) @{tasks=@($tasks|ForEach-Object {@{name=$_.task.TaskName;path=$_.task.TaskPath;xml=$_.xml;sddl=$_.sddl;enabled=$_.enabled}});processes=@($processes|ForEach-Object {@{pid=$_.ProcessId;created=$_.CreationDate.ToUniversalTime().ToString('o');image=$_.ExecutablePath;commandLine=$_.CommandLine;sid=$s.sid}})}
     foreach($row in $tasks){$now=@(Get-RecoveryTasks $s|Where-Object {$_.task.TaskName -ceq $row.task.TaskName -and $_.task.TaskPath -ceq $row.task.TaskPath});if($now.Count -ne 1 -or $now[0].xml -cne $row.xml -or $now[0].sddl -cne $row.sddl){throw 'Task changed before quiescence'};Disable-ScheduledTask -InputObject $now[0].task|Out-Null;Stop-ScheduledTask -InputObject $now[0].task}
-    foreach($row in $processes){if(Test-RecoveryInstalledPath $row.ExecutablePath){Stop-ProcessRow $row}else{$probe=@(Get-RecoveryProbeIdentities|Where-Object pid -EQ $row.ProcessId);if($probe.Count -ne 1){throw 'Exact native probe identity is missing'};Stop-OwnedProcessIdentity $probe[0]}}
+    foreach($row in $processes){
+        $probe=@(Get-RecoveryProbeIdentities|Where-Object pid -EQ $row.ProcessId)
+        if($probe.Count -ne 1){throw 'Exact native probe identity is missing'}
+        Stop-OwnedProcessIdentity $probe[0]
+    }
 }
 function Invoke-VerifiedUninstall {
     $result=Uninstall-App;Log ('uninstall: '+$result)
@@ -1210,7 +1207,6 @@ switch($Phase){
     'install-old' {
         Open-RecoveryEpoch 'installed'
         Run 'install-old' {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $OldInstaller -OutDir (Join-Path $Evidence 'install-old')}
-        Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
         $fingerprint|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence 'installed-old.json') -Encoding UTF8
         Log ('installed after install-old: '+($fingerprint|ConvertTo-Json -Compress)+' installer sha256='+(Get-FileHash -LiteralPath $OldInstaller -Algorithm SHA256).Hash)
@@ -1224,7 +1220,6 @@ switch($Phase){
         if($payload.installerSha256 -ne $incoming){throw ('-PayloadHashes '''+$PayloadHashes+''' does not describe the incoming installer '+$NewInstaller+' sha256='+$incoming)}
         $version=(Get-Item -LiteralPath $NewInstaller).VersionInfo.ProductVersion.TrimEnd(' ')
         Invoke-HandoffInstallerStep (Get-InstallerHandoff) 'upgrade' (Join-Path $Evidence 'upgrade') $app {Run 'upgrade' {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $NewInstaller -OutDir (Join-Path $Evidence 'upgrade')}}
-        Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
         $fingerprint|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence 'installed-new.json') -Encoding UTF8
         Log ('installed after upgrade: '+($fingerprint|ConvertTo-Json -Compress)+' installer sha256='+(Get-FileHash -LiteralPath $NewInstaller -Algorithm SHA256).Hash)
@@ -1241,7 +1236,6 @@ switch($Phase){
             Invoke-RecoveryUninstall
             Run ('install-'+$Label) {& (Join-Path $Source 'tools\validation\Governor\Measure-SetupTempAcl.ps1') -Installer $OtherInstaller -OutDir (Join-Path $Evidence ('install-'+$Label))}
         }
-        Stop-AfterInstall
         $fingerprint=Get-InstalledFingerprint
         $fingerprint|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $Evidence ('installed-'+$Label+'.json')) -Encoding UTF8
         Log ('installed '+$Label+': '+($fingerprint|ConvertTo-Json -Compress)+' installer sha256='+(Get-FileHash -LiteralPath $OtherInstaller -Algorithm SHA256).Hash)

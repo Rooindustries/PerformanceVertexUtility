@@ -28,9 +28,14 @@ function New-FixtureJob([string]$Launcher,[string]$Source){
     Add-Type -TypeDefinition ([IO.File]::ReadAllText($Source)) -OutputAssembly $helper -OutputType ConsoleApplication
     $assembly=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($helper))
     $job=$assembly.CreateInstance('GovernorFixtureJob')
-    $body='@echo off' + [Environment]::NewLine + '"%~dp0FixtureJob.exe" ping ' + $job.Name + ' >nul'
-    [IO.File]::WriteAllText($Launcher,$body)
-    return $job
+    try {
+        $command='"%~dp0FixtureJob.exe" ping '+$job.Name+' >nul'
+        [IO.File]::WriteAllText($Launcher,'@echo off'+[Environment]::NewLine+$command)
+        return $job
+    } catch {
+        $job.Dispose()
+        throw
+    }
 }
 function Get-LeftTreeDetail([string]$Tree,$RemoveErrors){
     $lines=@($RemoveErrors|ForEach-Object {'remove error: '+[string]$_.TargetObject+': '+$_.Exception.Message})

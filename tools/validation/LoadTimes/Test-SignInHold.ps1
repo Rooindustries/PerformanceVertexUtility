@@ -20,8 +20,9 @@ $profileId = [Guid]::NewGuid().ToString('N')
 $profileRoot = Join-Path $data ('operations\launch-profile-' + $profileId)
 $flag = Join-Path $work 'hold.flag'
 $plainTask = 'RooIndustriesSignInHoldLimited_' + [Guid]::NewGuid().ToString('N')
-$receipts = [Collections.Generic.List[object]]::new()
-$helpers = [Collections.Generic.List[object]]::new()
+$jobs = [Collections.Generic.List[object]]::new()
+$plainReceipt = $null
+$taskReceipt = $null
 $owned = $false
 
 function Log([string]$m) { [IO.File]::AppendAllText($script:LogPath, (Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff') + 'Z ' + $m + "`r`n") }
@@ -35,7 +36,11 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 function Find-Window($process) { $A::RootElement.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $process.Id)) }
 function Count-Log([string]$like) { $file = Join-Path $data 'logs\app.log'; if (Test-Path -LiteralPath $file) { @(Get-Content -LiteralPath $file | Where-Object { $_ -like $like }).Count } else { 0 } }
 function Get-SignInStart { @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'Performance Vertex Utility Saved Launch Settings *' }) }
-function Add-Helpers($process) { if ($process) { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)") | ForEach-Object { $helpers.Add($_) } } }
+function Start-AdminCopy([string]$Arguments) {
+    $job = [RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]::new($Exe, $Arguments))
+    $jobs.Add($job)
+    return $job.Process
+}
 function Write-Json([string]$Path, $Value) { [IO.File]::WriteAllText($Path, (ConvertTo-Json $Value -Depth 8), [Text.UTF8Encoding]::new($false)) }
 
 try {
@@ -58,15 +63,36 @@ try {
     })
     Write-Json (Join-Path $profileRoot 'profile.json') ([ordered]@{ schemaVersion = 1; profileId = $profileId; owner = $owner; enabled = $true; reviewHash = (Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash })
 
-    $before = @(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue | ForEach-Object Id)
-    $plainAction = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') -Argument ('/d /c "set __COMPAT_LAYER=RunAsInvoker&& "' + $Exe + '""')
+    $marker = Join-Path $local ($plainTask + '.marker')
+    $launch = @'
+$ErrorActionPreference = 'Stop'
+$env:__COMPAT_LAYER = 'RunAsInvoker'
+$start = [Diagnostics.ProcessStartInfo]::new('APP_EXE')
+$start.UseShellExecute = $false
+$copy = [Diagnostics.Process]::Start($start)
+try {
+    $started = $copy.StartTime.ToFileTimeUtc()
+    [IO.File]::WriteAllText('MARKER.tmp', [string]$copy.Id + ' ' + $started)
+    [IO.File]::Move('MARKER.tmp', 'MARKER')
+    $copy.WaitForExit()
+} finally {
+    if (-not $copy.HasExited) { $copy.Kill() }
+    $copy.Dispose()
+}
+'@
+    $launch = Format-RooIndustriesScript $launch @{ APP_EXE = $Exe; MARKER = $marker }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($launch))
+    $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + $encoded
+    $plainAction = New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments
     $plainPrincipal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $plainTask -Action $plainAction -Principal $plainPrincipal | Out-Null
+    $taskReceipt = Get-OwnedTaskReceipt $plainTask
     $script:CurrentStep = "launch without elevation"
     Start-ScheduledTask -TaskName $plainTask
-    $plain = WaitFor { @(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $before -and $_.Path -ieq $Exe })[0] } 60 'the copy without administrator rights to start'
-    $null = $plain.Handle
-    $receipts.Add((New-OwnedProcess $plain))
+    $identity = WaitFor { Read-RooIndustriesLimitedMarker $marker } 60 'the limited app launch receipt'
+    $plain = Get-RooIndustriesLimitedTarget $identity
+    if (-not $plain) { throw 'The limited app exited before its launch could be verified.' }
+    $plainReceipt = New-OwnedProcess $plain
     WaitFor { Find-Window $plain } 120 'the window of the copy without administrator rights' | Out-Null
     if ([RooIndustriesSignInHold]::Elevated($plain.Handle)) { throw 'The copy meant to run without administrator rights started with them' }
 
@@ -74,10 +100,8 @@ try {
     $hooks = Count-Log '*test hooks enabled*'
     $starts = Count-Log '*Started at sign-in for saved launch settings*'
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE = $flag
-    try { $signIn = Start-Process -FilePath $Exe -ArgumentList '--saved-settings' -PassThru }
+    try { $signIn = Start-AdminCopy '--saved-settings' }
     finally { $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE = $null }
-    $receipts.Add((New-OwnedProcess $signIn))
-    $null = $signIn.Handle
     WaitFor { (Count-Log '*Started at sign-in for saved launch settings*') -gt $starts -or $signIn.HasExited } 120 'the sign-in copy to start' | Out-Null
     if ($signIn.HasExited) { throw ('The sign-in copy ended before its change was held, with exit code ' + $signIn.ExitCode) }
     if ((Count-Log '*test hooks enabled*') -le $hooks) { throw 'The installed app has no test hooks; install the -TestHooks build first.' }
@@ -89,8 +113,7 @@ try {
     try {
         $plain.CloseMainWindow() | Out-Null
         if (-not ($plain.WaitForExit(20000) -and $plain.ExitCode -eq 0)) { throw 'The copy without administrator rights did not close with exit code 0' }
-        $admin = Start-Process -FilePath $Exe -PassThru
-        $receipts.Add((New-OwnedProcess $admin))
+        $admin = Start-AdminCopy ''
         WaitFor { Find-Window $admin } 120 'the window of the copy with administrator rights' | Out-Null
     } finally {
         if ([RooIndustriesSignInHold]::NtResumeProcess($signIn.Handle) -ne 0) { throw 'The sign-in copy could not be resumed' }
@@ -101,28 +124,42 @@ try {
     $ended = $cut -or $signIn.WaitForExit(20000)
     $code = if ($ended) { [string]$signIn.ExitCode } else { 'none, still running 20 s after the change finished' }
     Check (-not $cut -and $code -eq '0') 'the sign-in copy waits for its held change before it ends' ('the copy without administrator rights closed and one with them took the single-window key; the sign-in copy ended while its change was held: ' + $cut + $cutDetail + '; exit code once the change finished: ' + $code)
-    Add-Helpers $admin
-    Add-Helpers $signIn
 } catch {
     $script:Failures++
     $step = "sign-in $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
     Log ("FATAL step=$step :: " + ($_ | Out-String))
 }
 finally {
-    function Step([string]$what, [scriptblock]$body) { try { & $body } catch { $script:Failures++; Log ('CLEANUP NEEDED: ' + $what + ': ' + $_.Exception.Message) } }
+    function Step([string]$what, [scriptblock]$body) {
+        try { & $body } catch {
+            $script:Failures++
+            Log ("ERROR step=$what :: " + ($_ | Out-String))
+        }
+    }
     if ($owned) {
-        Step 'stop the helpers the copies started' {
-            foreach ($helper in $helpers) {
-                $deadline = (Get-Date).AddSeconds(60)
-                while ((Get-Date) -lt $deadline -and (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $helper.ProcessId))) { Start-Sleep -Milliseconds 200 }
-                Stop-OwnedRow $helper
+        $prior = $script:Failures
+        Step 'stop the limited app' {
+            try { if ($plainReceipt -and -not $plain.HasExited) { Stop-OwnedProcess $plainReceipt } }
+            finally { if ($plain) { $plain.Dispose() } }
+        }
+        Step 'remove the limited task' { Remove-OwnedTask $taskReceipt }
+        foreach ($job in $jobs) {
+            Step "stop app job $($job.Id)" { $job.Dispose() }
+        }
+        Step 'remove the sign-in start' { Get-SignInStart | Unregister-ScheduledTask -Confirm:$false }
+        if ($script:Failures -eq $prior) {
+            if ($marker) {
+                Step 'remove the limited app receipt' {
+                    [IO.File]::Delete($marker)
+                    [IO.File]::Delete($marker + '.tmp')
+                }
+            }
+            foreach ($folder in $profileRoot, $work) {
+                Step "remove $folder" {
+                    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+                }
             }
         }
-        Step 'stop the copies this row started' { foreach ($receipt in $receipts) { if ($receipt -and -not $receipt.process.HasExited) { Stop-OwnedProcess $receipt } } }
-        Step 'remove the task that started the copy without administrator rights' { Get-ScheduledTask -TaskName $plainTask -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
-        Step 'remove the sign-in start' { Get-SignInStart | Unregister-ScheduledTask -Confirm:$false }
-        Step 'remove the saved launch settings fixture' { if (Test-Path -LiteralPath $profileRoot) { Remove-Item -LiteralPath $profileRoot -Recurse -Force } }
-        Step 'remove the work folder' { if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force } }
         Check (-not (Get-SignInStart).Count -and -not (Test-Path -LiteralPath $profileRoot)) 'no sign-in start or saved launch settings are left' ''
     }
     Log ('RESULT failures=' + $script:Failures + ' skipped=0')

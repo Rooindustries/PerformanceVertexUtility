@@ -72,6 +72,7 @@ try {
             try {Exit-Scenario} catch {
                 $retainWork=$true
                 $script:current.passed=$false
+                $script:current.cleanupError=$_.Exception.Message
                 Write-Output ('FAIL cleanup of '+$name+': '+$_.Exception.Message)
             }
         }

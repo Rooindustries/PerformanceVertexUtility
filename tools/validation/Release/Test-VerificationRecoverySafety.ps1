@@ -145,7 +145,34 @@ Case 'epoch-present-Pending-baseline-refuses' {Fixture 'epoch-baseline-Pending' 
 
 
 Case 'epoch-preflight-existing-remnants-refuse' {Fixture 'epoch-preflight-remnants' -Epoch;$temp=Join-Path $case 'temp';[IO.Directory]::CreateDirectory($temp)|Out-Null;[IO.File]::WriteAllText((Join-Path $temp 'roo-industries-migration-state.json'),'foreign');Expect-Refusal {Assert-RecoveryProbePreflight $temp @()} 'migration State remnant';[IO.File]::Move((Join-Path $temp 'roo-industries-migration-state.json'),(Join-Path $case 'retained-state.json'));[IO.Directory]::CreateDirectory((Join-Path $temp 'roo-industries-governor-installed'))|Out-Null;[IO.File]::WriteAllText((Join-Path $temp 'roo-industries-governor-installed/keep.txt'),'foreign');Expect-Refusal {Assert-RecoveryProbePreflight $temp @()} 'governor TEMP remnant';Assert ([IO.File]::ReadAllText((Join-Path $temp 'roo-industries-governor-installed/keep.txt')) -ceq 'foreign') 'Pre-existing remnant changed'}
-Case 'epoch-exact-process-handle-creation' {Fixture 'epoch-process' -Epoch;Open-RecoveryEpoch 'installed' -AssertIdle {};[IO.Directory]::CreateDirectory($app)|Out-Null;$exe=Join-Path $app 'owned-probe.exe';[IO.File]::Copy((Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE'),$exe);$p=Start-Process -FilePath $exe -ArgumentList '-n','30','127.0.0.1' -WindowStyle Hidden -PassThru;try{$row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id);Assert (Test-RecoveryOwnedProcess $row (Read-RecoveryScope)) 'Own fixture process not recognized';$wrong=[pscustomobject]@{ProcessId=$row.ProcessId;CreationDate=$row.CreationDate.AddSeconds(-1);ExecutablePath=$row.ExecutablePath;CommandLine=$row.CommandLine};Stop-ProcessRow $wrong;Assert (-not$p.HasExited) 'Wrong creation process stopped';Save-RecoveryJson (Join-Path $epochDir 'fixture-process-identity.json') @{pid=$row.ProcessId;created=$row.CreationDate.ToUniversalTime().ToString('o');image=$row.ExecutablePath;sid=(Get-RecoveryProcessOwner $row)};Stop-ProcessRow $row;Assert ($p.WaitForExit(5000)) 'Exact process handle was not stopped';Epoch-Restore}finally{if(-not$p.HasExited){$p.Kill()};$p.Dispose()}}
+Case 'epoch-exact-process-handle-creation' {
+    Fixture 'epoch-process' -Epoch
+    Open-RecoveryEpoch 'installed' -AssertIdle {}
+    [IO.Directory]::CreateDirectory($app)|Out-Null
+    $exe=Join-Path $app 'owned-probe.exe'
+    [IO.File]::Copy((Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE'),$exe)
+    $p=Start-Process -FilePath $exe -ArgumentList '-n','30','127.0.0.1' -WindowStyle Hidden -PassThru
+    try{
+        $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id)
+        Assert (-not (Test-RecoveryOwnedProcess $row (Read-RecoveryScope))) 'Installed path granted ownership'
+        $wrong=[pscustomobject]@{
+            ProcessId=$row.ProcessId;CreationDate=$row.CreationDate.AddSeconds(-1)
+            ExecutablePath=$row.ExecutablePath;CommandLine=$row.CommandLine
+        }
+        Stop-ProcessRow $wrong
+        Assert (-not$p.HasExited) 'Wrong creation process stopped'
+        Save-RecoveryJson (Join-Path $epochDir 'fixture-process-identity.json') @{
+            pid=$row.ProcessId;created=$row.CreationDate.ToUniversalTime().ToString('o')
+            image=$row.ExecutablePath;sid=(Get-RecoveryProcessOwner $row)
+        }
+        Stop-ProcessRow $row
+        Assert ($p.WaitForExit(5000)) 'Exact process handle was not stopped'
+        Epoch-Restore
+    }finally{
+        if(-not$p.HasExited){$p.Kill()}
+        $p.Dispose()
+    }
+}
 Case 'epoch-owned-remnant-move-keeps-data' {Fixture 'epoch-remnant' -Epoch;Open-RecoveryEpoch 'installed' -AssertIdle {};$file=Join-Path $case 'owned-remnant.json';[IO.File]::WriteAllText($file,'owned');$hash=(Get-FileHash -LiteralPath $file).Hash;Move-RecoveryOwnedFile $file $hash 'fixture.json';Assert (-not(Test-Path -LiteralPath $file)) 'Owned remnant stayed';Assert ([IO.File]::ReadAllText((Join-Path $epochDir 'remnant-fixture.json')) -ceq 'owned') 'Remnant evidence bytes differ';$file=Join-Path $case 'changed-remnant.json';[IO.File]::WriteAllText($file,'foreign');Expect-Refusal {Move-RecoveryOwnedFile $file $hash 'changed.json'} 'remnant hash drift';Assert ([IO.File]::ReadAllText($file) -ceq 'foreign') 'Changed remnant lost'}
 
 Case 'epoch-cold-process-resume-and-next-epoch' {

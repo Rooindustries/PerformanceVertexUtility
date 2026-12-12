@@ -13,11 +13,16 @@ function Describe([string]$Path){
     [ordered]@{path=$Path;owner=$acl.Owner;protected=$acl.AreAccessRulesProtected;nonAdminWriters=$writers;icacls=@(& icacls.exe $Path 2>&1|ForEach-Object {[string]$_});files=@(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue|ForEach-Object Name)}
 }
 $log=Join-Path $OutDir 'setup.log'
-$setup=$null;$owned=$null;$failure=$null
+$setup=$null;$job=$null;$failure=$null
 $clock=[Diagnostics.Stopwatch]::StartNew()
 $result=[ordered]@{installer=$Installer;exit=$null;status='failed';completed=$false;process=$null;timeoutSeconds=$TimeoutSeconds;elapsedMilliseconds=0;error='';temporaryFolders=@();setupFolderLeft=$false}
 try {
-    $setup=Start-Process -FilePath $Installer -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+$log+'"') -PassThru
+    if(-not ('RooIndustriesJobChild' -as [type])){
+        Add-Type -Path (Join-Path $PSScriptRoot '..\Shared\JobChild.cs') -IgnoreWarnings
+    }
+    $arguments='/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="'+$log+'"'
+    $job=[RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]::new($Installer,$arguments))
+    $setup=$job.Process
     $handle=$setup.Handle
     $owned=New-OwnedProcess $setup
     $result.process=if($owned){$owned.Identity}else{[pscustomobject]@{pid=$setup.Id;creationTimeFileTimeUtc=[RooIndustriesValidationOwnership.Native]::Created($handle).ToString();imagePath=[RooIndustriesValidationOwnership.Native]::Image($handle)}}
@@ -35,11 +40,18 @@ try {
     $result.status='completed';$result.completed=$true
 } catch {
     $failure=$_;$result.completed=$false;$result.error=$_.Exception.Message
-    if($owned){try{Stop-OwnedProcess $owned}catch{$result.error+='; exact process cleanup failed: '+$_.Exception.Message}}
 } finally {
-    if($setup){
-        try{if($setup.WaitForExit(0)){$setup.Refresh();$result.exit=$setup.ExitCode}}catch{$result.completed=$false;$result.status='failed';$result.error+='; native exit unavailable: '+$_.Exception.Message;$failure=$_}
-        $setup.Dispose()
+    if($job){
+        try{
+            try{if($result.completed -and $job.Running){Start-Sleep -Seconds 3}}
+            finally{$job.Dispose()}
+            $result.exit=$job.ExitCode
+        }catch{
+            $result.completed=$false
+            $result.status='failed'
+            $result.error+='; installer job cleanup failed: '+$_.Exception.Message
+            $failure=$_
+        }
     }
     $result.elapsedMilliseconds=$clock.ElapsedMilliseconds
     $result.temporaryFolders=@($seen.Values)

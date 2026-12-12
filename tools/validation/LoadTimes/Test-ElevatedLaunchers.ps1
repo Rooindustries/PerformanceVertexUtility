@@ -212,7 +212,6 @@ function Test-Inheritance(
 ) {
     if((Test-Path -LiteralPath $controlPath) -or (Get-ScheduledTask -TaskName $controlTask -ErrorAction SilentlyContinue)){throw 'A previous environment control exists; it must be recovered before this scenario.'}
     $controlFile = Copy-OwnedProbe (Join-Path $system 'PING.EXE') $controlPath
-    $controlReceipt = $null
     $controlTaskReceipt = $null
     $process = $null
     try {
@@ -221,7 +220,6 @@ function Test-Inheritance(
         Start-ScheduledTask -TaskName $controlTask
         $row = WaitFor { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -ieq $controlPath -and $_.CreationDate.ToUniversalTime() -ge $controlStarted })[0] } 30 'the launcher-less control process'
         $process = Get-Process -Id $row.ProcessId -ErrorAction Stop
-        $controlReceipt = New-OwnedProcess $process
         $names = @(Env-Names ([LauncherCheckEnv]::Read([int]$row.ProcessId)))
         ($names | Sort-Object) | Set-Content -LiteralPath (Join-Path $OutDir 'environment-names-control.txt') -Encoding UTF8
         $inherited = $names -contains $plantName
@@ -229,10 +227,16 @@ function Test-Inheritance(
         $script:EnvironmentInherited = $inherited
     }
     finally {
-        try { Remove-OwnedTask $controlTaskReceipt } catch { Log ('CLEANUP NEEDED: control task retained: ' + $_.Exception.Message) }
-        try { Stop-OwnedProcess $controlReceipt } catch { Log ('CLEANUP NEEDED: control process retained: ' + $_.Exception.Message) }
-        try { Remove-OwnedProbe $controlFile } catch { Log ('CLEANUP NEEDED: control file retained: ' + $_.Exception.Message) }
-        $controlFile.Dispose()
+        try {
+            Remove-OwnedTask $controlTaskReceipt
+            if ($process -and -not $process.WaitForExit(65000)) {
+                throw 'The environment control remained after its task ended. Its file was retained.'
+            }
+            Remove-OwnedProbe $controlFile
+        } finally {
+            if ($process) { $process.Dispose() }
+            $controlFile.Dispose()
+        }
     }
 }
 function Check-Environment([string]$label, $worker) {

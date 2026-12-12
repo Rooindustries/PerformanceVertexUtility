@@ -34,14 +34,28 @@ public static class HelperStartEnv {
  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct STARTUPINFO { public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
  [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessW(string app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
- [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr thread);
+ [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(IntPtr thread);
+ [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint code);
  static IntPtr suspendedThread;
- public static int StartSuspended(string exe, string directory) {
+ public static System.Diagnostics.Process StartSuspended(string exe, string directory) {
   var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); PROCESS_INFORMATION pi;
   if (!CreateProcessW(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, false, 0x00000004 | 0x00000400, IntPtr.Zero, directory, ref si, out pi)) throw new System.ComponentModel.Win32Exception();
-  suspendedThread = pi.hThread; CloseHandle(pi.hProcess); return pi.dwProcessId;
+  try {
+   var process = System.Diagnostics.Process.GetProcessById(pi.dwProcessId);
+   GC.KeepAlive(process.Handle);
+   suspendedThread = pi.hThread;
+   return process;
+  } catch {
+   CloseHandle(pi.hThread);
+   if (!TerminateProcess(pi.hProcess, 1)) throw new System.ComponentModel.Win32Exception();
+   throw;
+  } finally { CloseHandle(pi.hProcess); }
  }
- public static void Resume() { ResumeThread(suspendedThread); CloseHandle(suspendedThread); suspendedThread = IntPtr.Zero; }
+ public static void Resume() {
+  try {
+   if (ResumeThread(suspendedThread) == uint.MaxValue) throw new System.ComponentModel.Win32Exception();
+  } finally { CloseHandle(suspendedThread); suspendedThread = IntPtr.Zero; }
+ }
  public static string[] Names(int pid) {
   IntPtr h = OpenProcess(0x0410, false, pid);
   if (h == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
@@ -112,10 +126,9 @@ function Start-RooIndustriesApp {
 function Start-SuspendedRooIndustriesApp {
     $script:CurrentStep = 'launch app'
     Stop-RooIndustriesApp
-    $id = [HelperStartEnv]::StartSuspended($Exe, (Split-Path $Exe -Parent))
-    $script:App = Get-Process -Id $id
+    $script:App = [HelperStartEnv]::StartSuspended($Exe, (Split-Path $Exe -Parent))
     $script:AppReceipt = New-OwnedProcess $script:App
-    return $id
+    return $script:App.Id
 }
 function Wait-RooIndustriesWindow {
     $script:Win = WaitFor { @($A::RootElement.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:App.Id)) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0] } 60 'main window'
@@ -182,8 +195,8 @@ try {
         $initialNames = @()
         try {
             $suspendedId = Start-SuspendedRooIndustriesApp
-            $initialNames = @([HelperStartEnv]::Names($suspendedId))
-            [HelperStartEnv]::Resume()
+            try { $initialNames = @([HelperStartEnv]::Names($suspendedId)) }
+            finally { [HelperStartEnv]::Resume() }
             Wait-RooIndustriesWindow
         } finally { $env:ROO_INDUSTRIES_DOTNET_EXE = $null }
         Nav 'Windows tweaks'

@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -44,17 +45,21 @@ public sealed class GovernorFixtureJob : IDisposable
     }
 
     readonly SafeFileHandle job;
+    readonly MemoryMappedFile errors;
     public readonly string Name = @"Global\RooIndustriesFixture-" + Guid.NewGuid().ToString("N");
 
     public GovernorFixtureJob()
     {
         job = CreateJobObject(IntPtr.Zero, Name);
         if (job.IsInvalid) throw new Win32Exception();
-        var limits = new Limits { Flags = 0x2000 };
-        if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits)))) {
-            var error = new Win32Exception();
+        try {
+            var limits = new Limits { Flags = 0x2000 };
+            if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(Limits))))
+                throw new Win32Exception();
+            errors = MemoryMappedFile.CreateNew(Name + "-errors", sizeof(int));
+        } catch {
             job.Dispose();
-            throw error;
+            throw;
         }
     }
 
@@ -76,12 +81,25 @@ public sealed class GovernorFixtureJob : IDisposable
 
     public void Dispose()
     {
+        if (job.IsClosed) return;
         try {
             if (!TerminateJobObject(job, 1)) throw new Win32Exception();
             var clock = Stopwatch.StartNew();
             while (Active != 0 && clock.ElapsedMilliseconds < 10000) Thread.Sleep(20);
             if (Active != 0) throw new TimeoutException("Fixture job still has " + Active + " processes.");
-        } finally { job.Dispose(); }
+            using (var view = errors.CreateViewAccessor()) {
+                int code = view.ReadInt32(0);
+                if (code != 0) throw new Win32Exception(code, EnrollmentError(code));
+            }
+        } finally {
+            errors.Dispose();
+            job.Dispose();
+        }
+    }
+
+    static string EnrollmentError(int code)
+    {
+        return "Fixture job enrollment failed (Win32 " + code + "): " + new Win32Exception(code).Message;
     }
 
     public static void Main(string[] args)
@@ -89,7 +107,17 @@ public sealed class GovernorFixtureJob : IDisposable
         bool enroll = args.Length == 2 && args[1].StartsWith(@"Global\RooIndustriesFixture-", StringComparison.Ordinal);
         if (enroll) {
             using (var target = OpenJobObject(1, false, args[1])) {
-                if (target.IsInvalid || !AssignProcessToJobObject(target, new IntPtr(-1))) Environment.Exit(1);
+                if (target.IsInvalid || !AssignProcessToJobObject(target, new IntPtr(-1))) {
+                    int code = Marshal.GetLastWin32Error();
+                    Console.Error.WriteLine(EnrollmentError(code));
+                    try {
+                        using (var errors = MemoryMappedFile.OpenExisting(args[1] + "-errors"))
+                        using (var view = errors.CreateViewAccessor()) view.Write(0, code);
+                    } catch (Exception error) {
+                        Console.Error.WriteLine(error.Message);
+                    }
+                    Environment.Exit(code);
+                }
             }
         }
         if (args.Length == 0 || args[0] != "ping") {
