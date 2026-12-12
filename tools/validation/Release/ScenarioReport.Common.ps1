@@ -5,7 +5,9 @@ function Write-ScenarioFailureLines([string[]]$Lines) {
             Log ($Matches[1]+' '+$Matches[2])
             $forwardFailure=$true
         }
-        elseif($forwardFailure -and $line -notmatch '^\d{2}:\d{2}:\d{2}\.\d+Z '){Log $line}
+        elseif($forwardFailure -and $line -notmatch '^(?:\d{4}-\d{2}-\d{2}T\S+|\d{2}:\d{2}:\d{2}\.\d+Z) '){
+            Log $line
+        }
         else{$forwardFailure=$false}
     }
 }

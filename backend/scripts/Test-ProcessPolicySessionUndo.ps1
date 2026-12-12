@@ -29,7 +29,8 @@ public static class RooIndustriesPolicyUndoReuse {
         return Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
     }
 
-    public static Process Spawn(string exe, string args, int targetPid, int maxAttempts) {
+    public static Process Spawn(string exe, string args, int targetPid, int maxAttempts,
+                                List<Process> probes, List<string> failures) {
         int attempts = 0;
         while (attempts < maxAttempts) {
             List<Process> wave = new List<Process>();
@@ -37,13 +38,22 @@ public static class RooIndustriesPolicyUndoReuse {
                 for (int i = 0; i < 48 && attempts < maxAttempts; i++) {
                     attempts++;
                     Process candidate = Start(exe, args);
-                    if (candidate.Id == targetPid) return candidate;
+                    if (candidate.Id == targetPid) {
+                        probes.Add(candidate);
+                        return candidate;
+                    }
                     wave.Add(candidate);
                 }
             } finally {
                 foreach (Process candidate in wave) {
-                    try { candidate.Kill(); candidate.WaitForExit(5000); } catch { }
-                    candidate.Dispose();
+                    try {
+                        if (!candidate.HasExited) candidate.Kill();
+                        if (!candidate.WaitForExit(5000)) throw new TimeoutException("Still running after Kill.");
+                        candidate.Dispose();
+                    } catch (Exception error) {
+                        probes.Add(candidate);
+                        failures.Add("Could not stop probe PID " + candidate.Id + ": " + error.Message);
+                    }
                 }
             }
         }
@@ -377,6 +387,7 @@ try {
     $itemsLine = @(Select-String -LiteralPath $snapshotScript -Pattern '^\s*\$items = New-Object System\.Collections\.Generic\.List\[object\]')[0].LineNumber
     $global:RooIndustriesPolicyCimReuse = @{ probe = $cimProbe; exe = (Join-Path $liveRoot 'RooIndustriesPolicyUndoCim.exe'); done = $false; reused = $null; pid = $cimProbe.Id }
     $global:RooIndustriesPolicyCimReuse.probes = $probes
+    $global:RooIndustriesPolicyCimReuse.failures = $failures
     $cimBreak = Set-PSBreakpoint -Script $snapshotScript -Line $itemsLine -Action {
         $reuse = $global:RooIndustriesPolicyCimReuse
         if ($reuse.done) { return }
@@ -385,15 +396,13 @@ try {
         if (-not $reuse.probe.WaitForExit(5000)) { throw "CIM probe $($reuse.pid) did not exit." }
         [void]$reuse.probes.Remove($reuse.probe)
         $reuse.probe.Dispose()
-        $reuse.reused = [RooIndustriesPolicyUndoReuse]::Spawn($reuse.exe, '-t 127.0.0.3', $reuse.pid, 3000)
+        $reuse.reused = [RooIndustriesPolicyUndoReuse]::Spawn(
+            $reuse.exe, '-t 127.0.0.3', $reuse.pid, 3000, $reuse.probes, $reuse.failures)
     }
     try {
         $cimStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = (New-PolicyProfile 'Cim' @('Cim') @{ priorityClass = 'BelowNormal' } @('*127.0.0.2*')); PollIntervalSeconds = 1; MaxDurationSeconds = 1; StateRoot = (Join-Path $liveRoot 'state-Cim'); IncludeCommandLine = $true; ConfirmApply = $true }
-    } finally {
-        Remove-PSBreakpoint -Breakpoint $cimBreak
-        $cimReused = $global:RooIndustriesPolicyCimReuse.reused
-        if ($cimReused) { $probes.Add($cimReused) }
-    }
+    } finally { Remove-PSBreakpoint -Breakpoint $cimBreak }
+    $cimReused = $global:RooIndustriesPolicyCimReuse.reused
     Check ($null -ne $cimReused -and (Get-ProbePriority $cimReused) -eq 'Normal' -and $null -ne $cimStart) 'A process that takes over a matched PID after the command line query is not changed by a rule that matched the old command line' @{ reused = ($null -ne $cimReused); priority = $(if ($cimReused) { Get-ProbePriority $cimReused }); status = $cimStart.status }
 
     Set-RooIndustriesProcessGpuPriority $laterProbe 'BelowNormal'
@@ -505,7 +514,6 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
     if (Test-Path -LiteralPath $liveRoot) { $cleanupErrors.Add("Fixture delete left $liveRoot in place.") }
     foreach ($errorText in $cleanupErrors) {
         $failures.Add($errorText) | Out-Null
-        Write-Host "FAIL cleanup: $errorText"
     }
 }
 Check (-not (Test-Path -LiteralPath $liveRoot)) 'The disposable policy folder was removed'
@@ -516,5 +524,6 @@ if ($failures.Count -eq 0) {
     Write-Host "PASS Policy session undo validation completed. $($passes.Count) checks passed."
     exit 0
 }
+foreach ($failure in $failures) { Write-Host "FAIL $failure" }
 Write-Host "FAIL Policy session undo validation failed. $($failures.Count) failure(s), $($passes.Count) pass(es)."
 exit 1

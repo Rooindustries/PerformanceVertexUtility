@@ -7,7 +7,7 @@ $results=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Add([pscustomobject]@{passed=$Condition;check=$Message;detail=$Detail});if($Condition){"PASS $Message"}else{"FAIL $Message :: $Detail"}}
 function Stop-FixtureRow($Row){
     $result=Stop-RooIndustriesProcess $Row.ProcessId $Row.CreationDate 10 $Row.ExecutablePath 10000
-    if($result -notin 'Stopped','Gone','Different'){
+    if($result -notin 'Stopped','Gone'){
         throw "PID $($Row.ProcessId) did not stop cleanly (result: $result)."
     }
 }
@@ -348,8 +348,10 @@ end;
     if($wait){
         $command=($wait -replace '^-NoProfile -NonInteractive -Command "','') -replace '"$',''
         $live=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) -WindowStyle Hidden -PassThru
+        $script:SetupProcesses.Add($live)
         $other=$command.Replace([string]$setupCreated,[string]($setupCreated-10000000))
         $reused=Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($other))) -WindowStyle Hidden -PassThru
+        $script:SetupProcesses.Add($reused)
         $reusedDone=$reused.WaitForExit(20000)
         Start-Sleep -Seconds 2
         $liveWaiting=-not $live.HasExited
@@ -680,7 +682,7 @@ finally {
         $stopError=$null
         try {Stop-SetupProcess $process}
         catch {$stopError=$_.Exception.Message;$processCleanupFailed=$true}
-        Check ($null -eq $stopError) ('The check ended its setup process (PING.EXE '+$process.Id+')') `
+        Check ($null -eq $stopError) ('The check ended its setup process (PID '+$process.Id+')') `
             $(if($stopError){$stopError}else{'process exited'})
         $process.Dispose()
     }

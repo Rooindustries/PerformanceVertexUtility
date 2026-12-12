@@ -176,8 +176,8 @@ $script:Cleanup = $null
 $script:App = $null
 $script:RegistryBefore = $null
 function Start-RooIndustriesApp {
-    $script:CurrentStep = "app launch"
     Stop-RooIndustriesApp
+    $script:CurrentStep = "app launch"
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
     $script:Win = WaitFor { @($A::RootElement.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:App.Id)) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0] } 60 'main window'
@@ -221,10 +221,16 @@ $probe = $null; $probe2 = $null
 $probeFile = $null
 $script:ProbeReceipts = [Collections.Generic.List[object]]::new()
 function Start-CacheProbe([int]$Seconds) {
+    $script:CurrentStep = "start cache probe for $Seconds seconds"
     $process = Start-Process $probePath -ArgumentList '-n', $Seconds, '127.0.0.1' -WindowStyle Hidden -PassThru
     $script:ProbeReceipts.Add((New-OwnedProcess $process))
     $process | Add-Member -MemberType NoteProperty -Name OwnershipReceipt -Value $script:ProbeReceipts[$script:ProbeReceipts.Count - 1]
     $process
+}
+function Stop-CacheProbe($process, [string]$step) {
+    $script:CurrentStep = "stop cache probe $($process.Id) after $step"
+    Stop-OwnedProcess $process.OwnershipReceipt
+    if (-not $process.WaitForExit(10000)) { throw "Cache probe PID $($process.Id) is still running." }
 }
 $script:RuleSaved = $false
 $script:RuleTest = $false
@@ -297,7 +303,7 @@ try {
     Check (Wait-Listed 'ProcessPicker' $true 20) 'Processes list shows a process started while the page was cached' ''
     Select-Tab 'GamesTab'
     Nav 'Home'; Start-Sleep 1
-    Stop-OwnedProcess $probe.OwnershipReceipt; $probe.WaitForExit(10000) | Out-Null
+    Stop-CacheProbe $probe "leaving Games"
     Start-Sleep 4
     Nav 'Games'; Start-Sleep 1
     Check (Wait-Listed 'GameSessionLauncher' $false 20) 'Games launcher list drops a process that exited while the page was cached' ''
@@ -331,7 +337,8 @@ try {
     while ((Get-Date) -lt $deadline) { $s = ById 'GameSessionStatus'; if ($s -and $s.Current.Name -eq 'Settings changed elsewhere') { $notice = $true; break }; Start-Sleep 1 }
     Check $notice 'the Games tab with a launcher picked says settings changed elsewhere after a change on another page' ("status before=" + $statusBefore + " now=" + (ById 'GameSessionStatus').Current.Name)
     Shot '5-games-notice'
-    Stop-OwnedProcess $probe2.OwnershipReceipt
+    Stop-CacheProbe $probe2 "Games notice"
+    $script:CurrentStep = "check existing governor tasks"
 
     $ruleTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'ProcessRules' })
     $policyRoot = Get-ChildItem $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'OptimizationSuite' } | ForEach-Object { Join-Path $_.FullName 'process-rules' } | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -341,6 +348,7 @@ try {
         Start-Sleep 3
         $rowBefore = Governor-Row
         Log ('Governor row before the rule: ' + $rowBefore); Shot '5-undo-before-rule'
+        $script:CurrentStep = "check existing governor rules"
         if ($rowBefore -ne 'Nothing set up') { throw "The governor already has rules on this PC ($rowBefore); refusing to add a test rule." }
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
         Invoke-Element (WaitFor { ById 'ProcessRefresh' } 20 'process refresh'); Start-Sleep 2
@@ -370,7 +378,7 @@ try {
         $rowDeleted = Governor-Row
         Check ($rowDeleted -eq 'Nothing set up') 'cached Undo page drops the governor rule after it is deleted' ("row=" + $rowDeleted)
         Shot '7-undo-after-delete'
-        Stop-OwnedProcess $probe.OwnershipReceipt
+        Stop-CacheProbe $probe "governor rule deletion"
     }
     elseif ($ruleTasksBefore.Count -or $policyRoot) {
         $script:Skipped++; Log ('SKIPPED the process rule check: this PC already has saved process rules or a rule task (' + $ruleTasksBefore.Count + ' tasks); the test does not touch them')
@@ -408,7 +416,7 @@ try {
         $left = @(Combo-Items 'ProcessRulesList') -join ' | '
         if ($left -notmatch 'RooIndustriesLoadTimesProbe') { $script:RuleSaved = $false }
         Check (-not $script:RuleSaved) 'the test rule was deleted and the rule worker stopped' $left
-        Stop-OwnedProcess $probe2.OwnershipReceipt
+        Stop-CacheProbe $probe2 "test rule deletion"
     }
 
     Stop-RooIndustriesApp

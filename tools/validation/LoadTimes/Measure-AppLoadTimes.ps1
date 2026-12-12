@@ -117,6 +117,7 @@ function Add-Row([string]$tour, [string]$page, [string]$visit, $usable, $complet
 }
 $script:Memory = [Collections.Generic.List[object]]::new()
 function Add-Memory([string]$tour, [string]$when, $process) {
+    $script:CurrentStep = "$tour memory $when"
     $row = [pscustomobject]@{ label = $Label; tour = $tour; when = $when; private_mb = [int]($process.PrivateMemorySize64 / 1MB); working_set_mb = [int]($process.WorkingSet64 / 1MB); cpu_ms = [int]$process.TotalProcessorTime.TotalMilliseconds }
     $script:Memory.Add($row); Log ("MEMORY $tour $when private=$($row.private_mb) MB ws=$($row.working_set_mb) MB cpu=$($row.cpu_ms) ms")
     $script:Memory | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir 'memory.csv')
@@ -186,6 +187,13 @@ function Visit([hashtable]$page, [string]$tour, [string]$visit) {
     if ($page.After) { $tab = ById $page.After; if ($tab) { Activate $tab $page.Name } }
     Start-Sleep -Milliseconds 1500
 }
+function Visit-TourPage($page, $tour, $visit) {
+    try { Visit $page $tour $visit }
+    catch {
+        Log ("ERROR step=$tour $visit $($page.Name) :: " + ($_ | Out-String))
+        Add-Row $tour $page.Name $visit $null $null ("error: " + $_.Exception.Message)
+    }
+}
 function Set-SimpleMode([bool]$simple) {
     Nav 'Settings' | Out-Null
     $toggle = WaitFor { ById 'SimpleModeToggle' } 20 'simple mode toggle'
@@ -202,7 +210,8 @@ function Set-SimpleMode([bool]$simple) {
 $procmon = $null
 try {
     Log "START label=$Label exe=$Exe version=$((Get-Item $Exe).VersionInfo.ProductVersion)"
-    $stopFile = Join-Path $OutDir 'procmon.stop'; Remove-Item $stopFile -ErrorAction SilentlyContinue
+    $stopFile = Join-Path $OutDir "procmon.stop"
+    [IO.File]::Delete($stopFile)
     $procmon = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $PSScriptRoot 'Watch-HelperProcesses.ps1') + '"'), '-OutCsv', ('"' + (Join-Path $OutDir 'processes.csv') + '"'), '-StopFile', ('"' + $stopFile + '"')) -WindowStyle Hidden -PassThru
     Start-Sleep 3
     Wake
@@ -236,7 +245,7 @@ try {
                 catch { Log ("ERROR step=memory pass $pass $($page.Name) :: " + ($_ | Out-String)) }
             }
             Start-Sleep 8
-            $script:CurrentStep = "memory readings after $script:CurrentStep"
+            $script:CurrentStep = "memory readings after pass $pass"
             $p = Get-Process -Id $script:App.Id; $p.Refresh(); Add-Memory 'memory' "after pass $pass" $p
             if ($GcDump) {
                 $dump = Join-Path $OutDir ("pass$pass.gcdump")
@@ -249,7 +258,7 @@ try {
                 Remove-Item $dump -ErrorAction SilentlyContinue
             }
         }
-        $script:CurrentStep = "app shutdown after $script:CurrentStep"
+        $script:CurrentStep = "memory run shutdown"
         Stop-App
         $Tours = 0; $ColdRuns = 0; $ColdTweaksRuns = 0
     }
@@ -271,15 +280,9 @@ try {
         $p = Get-Process -Id $script:App.Id; $p.Refresh()
         Add-Memory "tour$tour" 'after start' $p
         foreach ($visit in 'first', 'revisit', 'third visit') {
-            foreach ($page in $Pages) {
-                try { Visit $page "tour$tour" $visit }
-                catch {
-                    Log ("ERROR step=tour$tour $visit $($page.Name) :: " + ($_ | Out-String))
-                    Add-Row "tour$tour" $page.Name $visit $null $null ('error: ' + $_.Exception.Message)
-                }
-            }
+            foreach ($page in $Pages) { Visit-TourPage $page "tour$tour" $visit }
             Start-Sleep 8
-            $script:CurrentStep = "memory readings after $script:CurrentStep"
+            $script:CurrentStep = "tour$tour memory readings after $visit"
             $p = Get-Process -Id $script:App.Id; $p.Refresh()
             Add-Memory "tour$tour" "after $visit pass" $p
         }
@@ -288,13 +291,7 @@ try {
             try {
                 $wasSimple = Set-SimpleMode $false
                 foreach ($visit in 'first', 'revisit') {
-                    foreach ($page in $Advanced) {
-                        try { Visit $page "tour$tour" $visit }
-                        catch {
-                            Log ("ERROR step=tour$tour $visit $($page.Name) :: " + ($_ | Out-String))
-                            Add-Row "tour$tour" $page.Name $visit $null $null ('error: ' + $_.Exception.Message)
-                        }
-                    }
+                    foreach ($page in $Advanced) { Visit-TourPage $page "tour$tour" $visit }
                 }
             } finally {
                 try { Set-SimpleMode $wasSimple | Out-Null }
@@ -303,7 +300,7 @@ try {
         }
         $script:CurrentStep = "tour$tour final process readings"
         $p = Get-Process -Id $script:App.Id; Log ("tour$tour cpu ms=" + [int]$p.TotalProcessorTime.TotalMilliseconds + " ws MB=" + [int]($p.WorkingSet64 / 1MB))
-        $script:CurrentStep = "app shutdown after $script:CurrentStep"
+        $script:CurrentStep = "tour$tour shutdown"
         Stop-App
     }
 } catch { Log ("FATAL step=$script:CurrentStep :: " + ($_ | Out-String)) }
@@ -312,8 +309,19 @@ finally {
         $script:CurrentStep = 'final app shutdown'
         Stop-App
     } catch { Log ("FATAL step=$script:CurrentStep :: " + ($_ | Out-String)) }
-    'x' | Set-Content (Join-Path $OutDir 'procmon.stop')
-    if ($procmon) { $procmon.WaitForExit(15000) | Out-Null }
+    if ($procmon) {
+        try {
+            [IO.File]::WriteAllText($stopFile, "x")
+            if (-not $procmon.WaitForExit(15000)) { throw "Monitor PID $($procmon.Id) did not exit." }
+            if ($procmon.ExitCode) { throw "Monitor exited with code $($procmon.ExitCode)." }
+        } catch {
+            Log ("ERROR step=stop process monitor :: " + ($_ | Out-String))
+            try {
+                if (-not $procmon.HasExited) { $procmon.Kill() }
+                if (-not $procmon.WaitForExit(5000)) { throw "Monitor PID $($procmon.Id) is still running." }
+            } catch { Log ("ERROR step=end process monitor :: " + ($_ | Out-String)) }
+        } finally { $procmon.Dispose() }
+    }
     $md = @("# App load times: $Label", '', "Machine: $env:COMPUTERNAME. Times in ms from navigation (Start rows: from process launch).", '', '| page | visit | usable ms (median) | state ms (median) | complete ms (median) | samples | timeouts or errors |', '|---|---|---|---|---|---|---|')
     function Median($values) { $v = @($values | Where-Object { $null -ne $_ -and $_ -ne '' } | ForEach-Object { [double]$_ } | Sort-Object); if ($v.Count -eq 0) { return 'timeout' }; if ($v.Count % 2) { return [int]$v[[int][Math]::Floor($v.Count / 2)] }; return [int](($v[$v.Count / 2 - 1] + $v[$v.Count / 2]) / 2) }
     foreach ($group in $script:Rows | Group-Object page, visit) {
