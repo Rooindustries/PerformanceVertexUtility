@@ -86,6 +86,7 @@ public partial class GameSessionViewModel : ObservableObject
     private ProcessControlSnapshot? _launcher;
     private GameSessionReview? _review;
     private string? _turningOff;
+    private (string Status, string Detail, string Error)? _profileFailure;
     private ProtectedSessionStatus? _current;
     private string? _sessionRoot;
     private string? _pendingAffinity;
@@ -488,15 +489,29 @@ public partial class GameSessionViewModel : ObservableObject
 
     public async Task RefreshProfilesAsync()
     {
+        const string failure = "Couldn't check saved launch settings.";
+        var outcome = _outcomes;
         try
         {
             var turning = _turningOff;
             var rows = (await App.Operations.ReadLaunchProfilesAsync()).Select(entry => entry.Root == turning && Profiles.FirstOrDefault(row => row.Root == entry.Root) is { } shown ? shown
                 : new LaunchProfileRow(entry.Root, entry.Title + PresetLabel(entry.Saved.Controls), OptimizerService.DescribeLaunchProfile(entry))).ToArray();
+            if (_profileFailure is { } previous && Status == failure)
+            {
+                Status = previous.Status;
+                if (Detail == previous.Error) Detail = previous.Detail;
+            }
+            _profileFailure = null;
             if (rows.SequenceEqual(Profiles)) return;
             Profiles.Clear(); foreach (var row in rows) Profiles.Add(row);
         }
-        catch (OperationStillFinishingException error) { Status = "Couldn't check saved launch settings."; Detail = error.Message; }
+        catch (OperationStillFinishingException error)
+        {
+            if (outcome != _outcomes || Status == failure) return;
+            _profileFailure = (Status, Detail, error.Message);
+            Status = failure;
+            Detail = error.Message;
+        }
         catch (Exception error) { AppLog.Write("profiles", "Saved launch settings couldn't be listed: " + error.Message); }
     }
 
