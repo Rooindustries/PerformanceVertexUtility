@@ -37,7 +37,7 @@ function Get-BaselineRemainingMilliseconds($Deadline) {
     return [int][math]::Max(0L, $Deadline.milliseconds - $Deadline.clock.ElapsedMilliseconds)
 }
 function Get-BaselineProcesses($Deadline, $Notes, $Operation, [string[]]$Properties) {
-    $seconds = [math]::Ceiling((Get-BaselineRemainingMilliseconds $Deadline) / 1000)
+    $seconds = [math]::Floor((Get-BaselineRemainingMilliseconds $Deadline) / 1000)
     if ($seconds -eq 0) {
         $Notes.Add("Skipped $Operation because its deadline expired.")
         return
@@ -45,26 +45,37 @@ function Get-BaselineProcesses($Deadline, $Notes, $Operation, [string[]]$Propert
     Get-CimInstance Win32_Process -Property $Properties -OperationTimeoutSec $seconds
 }
 function Add-BaselineDescendants($Tree, $Notes, $Deadline, $Job) {
-    $live = @{}
-    $children = @{}
     try {
         $snapshot = Get-BaselineProcesses $Deadline $Notes 'process tree snapshot' ProcessId,ParentProcessId,CreationDate,ExecutablePath
-        if (-not $snapshot) { return }
-        $observed = [datetime]::UtcNow
-        foreach ($row in $snapshot) {
-            $id = [int]$row.ProcessId
-            $parent = [int]$row.ParentProcessId
-            $live[$id] = if ($row.CreationDate) {
-                @{ created=$row.CreationDate.ToUniversalTime(); lastSeen=$observed; path=$row.ExecutablePath; reportOnly=$false }
-            }
-            $children[$parent] += @($id)
+        Update-BaselineTree $Tree $Notes $snapshot $Job
+    } catch { $Notes.Add('Process tree snapshot failed: ' + $_.Exception.Message) }
+}
+function Update-BaselineTree($Tree, $Notes, $Snapshot, $Job) {
+    if (-not $Snapshot) { return }
+    $observed = [datetime]::UtcNow
+    $live = @{}
+    $children = @{}
+    foreach ($row in $Snapshot) {
+        $id = [int]$row.ProcessId
+        $parent = [int]$row.ParentProcessId
+        $live[$id] = if ($row.CreationDate) {
+            @{ created=$row.CreationDate.ToUniversalTime(); lastSeen=$observed; path=$row.ExecutablePath; reportOnly=$false }
         }
-    } catch { $Notes.Add('Process tree snapshot failed: ' + $_.Exception.Message); return }
-    try {
-        foreach ($id in $Job.GetProcessIds()) {
-            if ($live[$id]) { $Tree[$id] = $live[$id] }
+        $children[$parent] += @($id)
+    }
+    if ($Job) {
+        try { $members = $Job.GetProcessIds() }
+        catch { $members = @(); $Notes.Add('Could not read the suite job members: ' + $_.Exception.Message) }
+        foreach ($id in $members) {
+            if (-not $live[$id]) { continue }
+            try {
+                $target = Open-BaselineProcess $id $live[$id]
+                if (-not $target) { continue }
+                $target.Dispose()
+                $Tree[$id] = $live[$id]
+            } catch { $Notes.Add("Could not verify job member PID $id - " + $_.Exception.Message) }
         }
-    } catch { $Notes.Add('Could not read the suite job members: ' + $_.Exception.Message) }
+    }
     $queue = New-Object System.Collections.Generic.Queue[int]
     foreach ($id in $Tree.Keys) {
         if ($live.ContainsKey($id)) {
@@ -77,11 +88,11 @@ function Add-BaselineDescendants($Tree, $Notes, $Deadline, $Job) {
     while ($queue.Count) {
         $parent = $queue.Dequeue()
         foreach ($id in $children[$parent]) {
-            if ($Tree.ContainsKey($id)) { continue }
             if (-not $live[$id]) { $Notes.Add("Could not identify child PID $id without a creation time."); continue }
+            if ($Tree.ContainsKey($id) -and $Tree[$id].created -eq $live[$id].created) { continue }
             if ($live[$id].created -lt $Tree[$parent].created) { continue }
             $Tree[$id] = $live[$id]
-            $Tree[$id].reportOnly = $Tree[$parent].reportOnly -or $live[$id].created -gt $Tree[$parent].lastSeen
+            $Tree[$id].reportOnly = -not $Job -or $Tree[$parent].reportOnly -or $live[$id].created -gt $Tree[$parent].lastSeen
             $queue.Enqueue($id)
         }
     }
@@ -149,7 +160,9 @@ function Stop-BaselineSurvivors($Tree, $Notes, $Deadline) {
 }
 function Get-BaselineSurvivors($Tree, $Notes, $Deadline) {
     try {
-        foreach ($candidate in (Get-BaselineProcesses $Deadline $Notes 'survivor check' ProcessId,CreationDate,ExecutablePath)) {
+        $snapshot = Get-BaselineProcesses $Deadline $Notes 'survivor check' ProcessId,ParentProcessId,CreationDate,ExecutablePath
+        Update-BaselineTree $Tree $Notes $snapshot $null
+        foreach ($candidate in $snapshot) {
             $id = [int]$candidate.ProcessId
             if (-not $Tree.ContainsKey($id)) { continue }
             if (-not $candidate.CreationDate) { $Notes.Add("Could not verify cleanup for PID $id without a creation time.") }
