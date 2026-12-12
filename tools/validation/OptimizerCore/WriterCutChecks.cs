@@ -54,7 +54,10 @@ static class WriterCutChecks
             Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
             File.Copy(Path.Combine(scripts, "Invoke-GovernorSetup.ps1"), copy);
         }
-        File.Copy(Path.Combine(scripts, "BrandCompatibility.Common.ps1"), Path.Combine(local, "full", "BrandCompatibility.Common.ps1"));
+        var publication = Path.Combine(scripts, "..", "native", "Storage", "RooIndustriesPublication.cs");
+        File.Copy(publication, Path.Combine(local, "full", Path.GetFileName(publication)));
+        const string brand = "BrandCompatibility.Common.ps1";
+        File.Copy(Path.Combine(scripts, brand), Path.Combine(local, "full", brand));
         var app = Directory.CreateDirectory(Path.Combine(local, "app")).FullName;
         Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
             "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");

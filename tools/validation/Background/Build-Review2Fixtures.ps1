@@ -15,7 +15,6 @@ foreach($file in Get-ChildItem (Join-Path $Source 'backend\native') -File -Recur
 }
 $inputs=@(
  'backend\catalogs\adobe-hosts.txt'
- 'backend\scripts\BrandCompatibility.Common.ps1'
  'backend\scripts\FullLanguage.Common.ps1'
  'tools\release\update-keys.json'
 )

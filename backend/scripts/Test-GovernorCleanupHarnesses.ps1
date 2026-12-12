@@ -24,10 +24,12 @@ try {
     foreach($folder in 'tools','tools\validation','tools\validation\Governor','tools\validation\LoadTimes','backend','backend\scripts','backend\native','backend\native\ProcessOutput'){
         New-SealedDirectory (Join-Path $source $folder)
     }
+    New-SealedDirectory (Join-Path $source 'backend\native\Storage')
     $files=@{}
     foreach($name in @(
         'tools/validation/Governor/Test-GovernorInstalled.ps1'
         'tools/validation/LoadTimes/CleanupOwnership.Common.ps1'
+        'backend/native/Storage/RooIndustriesPublication.cs'
         'backend/scripts/BrandCompatibility.Common.ps1'
         'backend/scripts/Start-RooIndustriesHelper.cmd'
         'backend/native/ProcessOutput/RooIndustriesProcessStop.cs'

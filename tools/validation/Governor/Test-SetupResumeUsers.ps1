@@ -31,6 +31,7 @@ try {
     $seam='function Get-GovernorTasks {foreach($row in @((Get-Content -LiteralPath '+("'"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($state)+"'")+' -Raw|ConvertFrom-Json))){$row}}'+"`n"+'function Get-RooIndustriesLocalDataRoot {throw ''fixture: this Windows user has a damaged marked data root''}'+"`n"
     $copy=Join-Path $work 'Invoke-GovernorSetup.ps1'
     [IO.File]::WriteAllText($copy,$sourceText.Replace($needle,$seam+$needle),[Text.UTF8Encoding]::new($false))
+    Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Storage\RooIndustriesPublication.cs') -Destination $work
     Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $work
     $log=Join-Path $OutDir 'resume.log'
     $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$copy+'" -Action Resume -AppRoot "'+$work+'" -StatePath "'+$state+'" -LogPath "'+$log+'"'))

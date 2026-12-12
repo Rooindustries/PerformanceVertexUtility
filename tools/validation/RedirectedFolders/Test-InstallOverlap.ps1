@@ -3,6 +3,8 @@ $ErrorActionPreference='Stop'
 [Reflection.Assembly]::LoadFrom((Join-Path $Scratch 'FolderFixture.dll'))|Out-Null
 [FolderFixture]::Begin($Scratch,'install-root','core');$folders=[FolderFixture]::Folders;[FolderFixture]::End()
 $scripts=Join-Path $folders 'custom-install\backend\scripts';[IO.Directory]::CreateDirectory($scripts)|Out-Null
+$publication=Join-Path $Repo 'backend\native\Storage\RooIndustriesPublication.cs'
+Copy-Item -LiteralPath $publication -Destination $scripts -Force
 Copy-Item -LiteralPath (Join-Path $Repo 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $scripts -Force
 $dotnet=$env:ROO_INDUSTRIES_DOTNET_EXE;if(-not $dotnet){$candidate=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.dotnet\dotnet.exe';$dotnet=if(Test-Path -LiteralPath $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}}
 $rows=@()

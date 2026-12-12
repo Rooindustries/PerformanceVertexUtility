@@ -23,6 +23,7 @@ missing=[str(p) for p in setup if not p.is_file()]
 if missing:sys.exit('Setup compiler inputs are missing: '+', '.join(missing))
 files += [root/p for p in [
  'backend/native/ProcessOutput/RooIndustriesProcessStop.cs',
+ 'backend/native/Storage/RooIndustriesPublication.cs',
  'backend/scripts/BrandCompatibility.Common.ps1',
  'backend/scripts/FullLanguage.Common.ps1',
  'backend/scripts/Invoke-GovernorSetup.ps1',
