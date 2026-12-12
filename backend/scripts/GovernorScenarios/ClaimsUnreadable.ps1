@@ -341,7 +341,11 @@ function Test-ScenarioClaimsLinkedRecords {
     $junction=Join-Path $sessions $id
     New-Item -ItemType Junction -Path $junction -Target $outside.directory|Out-Null
     try {Assert-ClaimsRefusedWith $rule @((Join-Path $junction 'session.json'),'it is a link to another place','Game priority','CPU priority') 'A session folder that is a junction to a real session elsewhere is refused by name as a link'}
-    finally {[IO.Directory]::Delete($junction)}
+    finally {
+        [void](Get-RooIndustriesFixturePath $sessions)
+        try {[IO.Directory]::Delete($junction)}
+        catch {throw "step=fixture-unlink $($_.Exception.Message)"}
+    }
     Assert (& $untouched) 'The session behind the junction is left as it was'
     $files=New-ClaimsSessionFiles $repo 'game-tune-sessions' $id (New-ClaimsSession $id)
     New-Item -ItemType SymbolicLink -Path $files.backup -Target $outside.backup|Out-Null

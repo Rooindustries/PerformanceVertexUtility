@@ -292,7 +292,6 @@ try {
     } finally { Remove-RooIndustriesFixtureTree $plainRoot -IfPresent }
 
     $outsideBase = Join-Path $repoRoot ('artifacts\validation\cleanup-outside-' + [guid]::NewGuid().ToString('N'))
-    $links = New-Object System.Collections.Generic.List[string]
     try {
         $linkCases = foreach ($name in 'linked-apply', 'linked-restore') {
             $outside = Join-Path $outsideBase $name
@@ -300,7 +299,6 @@ try {
             [IO.File]::WriteAllText((Join-Path $outside 'sentinel.txt'), 'outside sentinel')
             $root = Join-Path $tempRoot $name
             New-Item -ItemType Junction -Path $root -Target $outside | Out-Null
-            $links.Add($root) | Out-Null
             [pscustomobject]@{ name = $name; root = $root; sentinel = (Join-Path $outside 'sentinel.txt'); result = $null }
         }
         $applyCase = $linkCases[0]
@@ -337,7 +335,6 @@ try {
             } else { Add-Failure ('Cleanup fixture ' + $labels[$case.name] + ' must be refused without touching the outside file') }
         }
     } finally {
-        foreach ($link in $links) { if (Test-Path -LiteralPath $link) { [IO.Directory]::Delete($link) } }
         Remove-RooIndustriesFixtureTree $outsideBase -IfPresent
     }
 

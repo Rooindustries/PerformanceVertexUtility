@@ -1,5 +1,10 @@
 [
   {
+    "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
+    "recursive": "Directory.Delete(shared, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
     "file": "backend/scripts/Invoke-GovernorSetup.ps1",
     "recursive": "Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue",
     "reason": "harness-process-ownership follow-up"

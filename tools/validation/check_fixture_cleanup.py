@@ -256,16 +256,16 @@ def tree_removals(relative, text):
         values = items(args, ps)
         if not values:
             continue
-        recursive = r'\$true|1' if ps else r'(?:recursive\s*:\s*)?true'
-        if re.fullmatch(recursive, values[-1], re.I) or (not ps and 'recursive:true' in args.replace(' ', '')):
+        literal = re.fullmatch(r'\$true|1', values[-1], re.I) if ps else None
+        named = any(re.fullmatch(r'recursive\s*:\s*true', value, re.I) for value in values)
+        if literal or named or values[-1].lower() == 'true':
             start = match.start()
             prefix = re.search(r'[\w.$\[\]]+$', text[:start])
             if prefix:
                 start = prefix.start()
             yield start, text[start:end + 1]
-    if not ps:
-        for match in TREE_HELPER.finditer(text):
-            yield match.start(), match.group()
+    for match in TREE_HELPER.finditer(text):
+        yield match.start(), match.group()
 
 
 def check(root):

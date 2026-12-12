@@ -87,15 +87,17 @@ try {
     }
 } finally {
     if($createdFixture){
-        Assert-PlainRecoveryPath $fixture
         try {Remove-RooIndustriesFixtureTree $fixture}
         catch {$failed+='fixture delete failed for '+$fixture+': '+$_.Exception.Message}
         if(Test-Path -LiteralPath $fixture){$failed+='fixture tree remained after delete: '+$fixture}
-        try {[IO.File]::Delete($marker)}
-        catch {$failed+='fixture marker delete failed for '+$marker+': '+$_.Exception.Message}
+        try {
+            if(Get-RooIndustriesFixturePath $marker -IfPresent){[IO.File]::Delete($marker)}
+        } catch {$failed+='step=fixture-marker-delete '+$_.Exception.Message}
     }
-    try {[IO.Directory]::Delete($frame)}
-    catch {$failed+='fixture frame delete failed for '+$frame+': '+$_.Exception.Message}
+    try {
+        [void](Get-RooIndustriesFixturePath $frame)
+        [IO.Directory]::Delete($frame)
+    } catch {$failed+='step=fixture-frame-delete '+$_.Exception.Message}
 }
 if($failed.Count){throw ('These governor cleanup harnesses did not pass: '+($failed -join '; '))}
 'Completed 5 governor cleanup harnesses.'

@@ -760,7 +760,11 @@ function global:Get-FileHash {
             $refused=(Get-Refusal $placement[1]) -ceq $placed -and -not(Test-Path -LiteralPath $outsideJournal)
             Assert $refused ('A saved fixture file outside the fixture folders is refused: '+$placement[0])
         }
-    } finally {[IO.Directory]::Delete($linked)}
+    } finally {
+        [void](Get-RooIndustriesFixturePath $root)
+        try {[IO.Directory]::Delete($linked)}
+        catch {throw "step=fixture-unlink $($_.Exception.Message)"}
+    }
     $ordinaryPlan=@{schemaVersion=1;kind='bulk-uninstall-plan';queueId=[guid]::NewGuid().ToString('N')}
     $ordinaryPlan+=@{owner=(Get-RooIndustriesOperationOwner);fixtureRoot='';entries=@()}
     $planFile=Join-Path $outside 'ordinary-plan.json'

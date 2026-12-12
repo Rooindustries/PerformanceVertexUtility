@@ -150,6 +150,11 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
         $output.Add(($_|Out-String))
         $code=1
     }
+    for($i=0;$i -lt $output.Count;$i++){
+        if($output[$i] -match '^step=fixture-'){
+            $output[$i]='FAIL '+$Name+' :: '+$output[$i]
+        }
+    }
     $output|Set-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$Name+'.txt')) -Encoding UTF8
     foreach($line in $output){
         if($line -cmatch '^FAIL ' -or ($Name -eq 'recovery-safety' -and $line -cmatch '^PASS ')){Log $line}
@@ -1535,6 +1540,9 @@ switch($Phase){
             $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
             Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
             if($name -eq 'validators'){
+                foreach($line in $lines){
+                    if($line -cmatch '^\S+ (FAIL (?!recovery-safety ).*step=fixture-.*)$'){Log $Matches[1]}
+                }
                 $cases=Join-Path $Evidence 'validators-recovery-safety.txt'
                 if(Test-Path -LiteralPath $cases){
                     foreach($line in Get-Content -LiteralPath $cases -Encoding UTF8){
