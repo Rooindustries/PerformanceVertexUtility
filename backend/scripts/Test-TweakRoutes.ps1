@@ -106,6 +106,7 @@ try {
     $null=($import|ConvertTo-Json)|& $DotNetPath $hostDll 'tweak-custom-import' '-'
     Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $imported)) 'Custom settings import into the fixture folder after a torn first save'
     $catalog=Read-Json (& $router -CapabilityId $capability -Action preview -FixtureRoot $fixture)
+    if($catalog.status -ne 'completed'){throw ('Capability preview failed after import: '+($catalog.errors.message -join ', '))}
     $edgeKey='CurrentUser|'+$edge.Path+'|'+$edge.Name
     $edgeSetting=@($expectedCatalog.settings|Where-Object {
         $keys=@($_.options.changes|ForEach-Object {$_.address.hive+'|'+$_.address.keyPath+'|'+$_.address.valueName})
@@ -114,9 +115,9 @@ try {
     $merged=$catalog.evidence.data.catalog
     $mergedEdge=@($merged.settings|Where-Object {$_.id -eq $edgeSetting.id})[0]
     $customPresets=@($merged.presets|Where-Object {$_.id -like 'custom.*'}).Count
-    $exposed=$catalog.status -eq 'completed' -and $merged.settings.Count -eq ($expectedCatalog.settings.Count+1)
-    $edgeGrew=$mergedEdge.options.Count -eq ($edgeSetting.options.Count+1)
-    Assert ($exposed -and $edgeGrew -and $customPresets -eq 4) 'Capability preview merges the fixture custom settings into the catalog'
+    Assert ($merged.settings.Count -eq ($expectedCatalog.settings.Count+1)) "Capability preview adds one setting to the $($expectedCatalog.settings.Count) built-in settings, got $($merged.settings.Count)"
+    Assert ($mergedEdge.options.Count -eq ($edgeSetting.options.Count+1)) "The imported Edge setting adds one choice to the $($edgeSetting.options.Count) built-in choices, got $($mergedEdge.options.Count)"
+    Assert ($customPresets -eq 4) "Capability preview includes four imported presets, got $customPresets"
     $temporary=New-RooIndustriesTemporaryPath $imported
     [IO.File]::Move($imported,$temporary)
     [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(1))
