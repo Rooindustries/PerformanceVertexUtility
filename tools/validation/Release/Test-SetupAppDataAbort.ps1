@@ -269,8 +269,8 @@ $wrapper
         $hive=Join-Path $work ($(if($case -eq 'valid'){'redirect-string'}else{$case})+'-setup-users.hive')
         $caseRoot=Join-Path $admin $case;$app=Join-Path $caseRoot 'app';New-Item -ItemType Directory -Path $app|Out-Null
         $file=Join-Path $app 'proof-payload.txt';[IO.File]::WriteAllText($file,'original payload')
-        icacls.exe $caseRoot /setowner '*S-1-5-32-544' /T /C /Q|Out-Null;$given=$LASTEXITCODE
-        icacls.exe $caseRoot /reset /T /C /Q|Out-Null
+        icacls.exe $caseRoot /setowner '*S-1-5-32-544' /T /L /C /Q|Out-Null;$given=$LASTEXITCODE
+        icacls.exe $caseRoot /reset /T /L /C /Q|Out-Null
         if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture folder could not be given to administrators'}
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$hive+'" /proofsid='+$sid+' /LOG="'+(Join-Path $OutDir ($case+'-inno.log'))+'"'))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -302,7 +302,17 @@ $wrapper
     $layout=@('protected','file-writable','file-symlink','file-hardlink','file-hardlink-unreadable','unreadable-entry','retry','relaunch','retry-relaunch','skip-relaunch','skip-refused')
     $inheritOnly=@{'app-inherits-writable'='app';'child-inherits-writable'='app\backend'}
     function Get-TreeState([string]$Root){(@(Get-Item -LiteralPath $Root -Force)+@(Get-ChildItem -LiteralPath $Root -Force -Recurse)|ForEach-Object{$_.FullName+'|'+(Get-Acl -LiteralPath $_.FullName).Sddl+'|'+$(if(-not $_.PSIsContainer){try{(Get-FileHash -LiteralPath $_.FullName).Hash}catch{'unreadable'}})}) -join "`n"}
-    function Open-LockedEntry{if(-not $script:locked){return $true};takeown.exe /F $script:locked /A|Out-Null;$given=$LASTEXITCODE;$script:lockedDacl=$(try{Get-Dacl $script:locked}catch{$_.Exception.Message});icacls.exe $script:locked /reset /Q|Out-Null;if($given -ne 0 -or $LASTEXITCODE -ne 0){return $false};$script:locked=$null;$true}
+    function Open-LockedEntry {
+        if(-not $script:locked){return $true}
+        [void](Get-RooIndustriesFixturePath $script:locked)
+        takeown.exe /F $script:locked /A|Out-Null
+        if($LASTEXITCODE){throw "step=fixture-takeown exit=$LASTEXITCODE"}
+        $script:lockedDacl=Get-Dacl $script:locked
+        icacls.exe $script:locked /reset /L /Q|Out-Null
+        if($LASTEXITCODE){throw "step=fixture-icacls exit=$LASTEXITCODE"}
+        $script:locked=$null
+        $true
+    }
     function Start-ProofSetup([string]$Name,[string]$Extra=''){
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $work 'SetupEventProof.exe'),('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="'+$app+'" /proofwork="'+$caseRoot+'" /proofhive="'+$validHive+'" /proofsid='+$validSid+'  /LOG="'+(Join-Path $OutDir ($Name+'-inno.log'))+'"'+$Extra))
         $start.UseShellExecute=$false;$child=[Diagnostics.Process]::Start($start)
@@ -368,8 +378,10 @@ $wrapper
                 New-Item -ItemType Directory -Path $app|Out-Null
             }
             if($case -notin 'link','under-link','child-link','missing-drive','repair'){
-                icacls.exe $caseRoot /setowner '*S-1-5-32-544' /T /C /Q|Out-Null;$given=$LASTEXITCODE
-                if($case -in 'quoted','default','null-acl' -or $case -in $owned -or $case -in $layout){icacls.exe $caseRoot /reset /T /C /Q|Out-Null}
+                icacls.exe $caseRoot /setowner '*S-1-5-32-544' /T /L /C /Q|Out-Null;$given=$LASTEXITCODE
+                if($case -in 'quoted','default','null-acl' -or $case -in $owned -or $case -in $layout){
+                    icacls.exe $caseRoot /reset /T /L /C /Q|Out-Null
+                }
                 if($given -ne 0 -or $LASTEXITCODE -ne 0){throw 'The fixture folder could not be given to administrators'}
             }elseif($case -eq 'child-link'){
                 icacls.exe $caseRoot /setowner '*S-1-5-32-544' /Q|Out-Null;$given=$LASTEXITCODE
@@ -386,7 +398,7 @@ $wrapper
                 if($LASTEXITCODE -ne 0){throw 'The fixture file could not be opened to standard users'}
             }
             if($case -in $owned){
-                icacls.exe $(if($case -eq 'owned-parent'){$top}else{$app}) /setowner ('*'+$me) /T /C /Q|Out-Null
+                icacls.exe $(if($case -eq 'owned-parent'){$top}else{$app}) /setowner ('*'+$me) /T /L /C /Q|Out-Null
                 if($LASTEXITCODE -ne 0){throw 'The install folder fixture could not be handed to the signed-in account'}
             }
             if($case -in 'file-symlink','file-hardlink','file-hardlink-unreadable','retry'){
@@ -489,28 +501,21 @@ $wrapper
     Check ($ran -eq $runs.Count) ('Every one of the '+$runs.Count+' cases runs to the end')
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
-    if(-not $pingStopFailed){Remove-RooIndustriesFixtureLinks $work}
     if($pingStopFailed){
         Check $false 'The check removed its setup fixture trees' `
             'fixture removal skipped because a PING fixture did not stop'
     } elseif($admin){
-        Remove-RooIndustriesFixtureLinks $admin
-        if(Test-Path -LiteralPath $admin){
-            try {Remove-RooIndustriesFixtureTree $admin}
-            catch {
-                Check $false 'The check removed its administrator setup fixture' ('remove error: '+$_.Exception.Message)
-            }
-        }
+        try {Remove-RooIndustriesFixtureTree $admin -ResetDeny -IfPresent}
+        catch {Check $false 'The check removed its administrator setup fixture' ('remove error: '+$_.Exception.Message)}
     }
     if($locked){[void](Open-LockedEntry)}
-    if(-not $pingStopFailed -and $programFiles){Remove-RooIndustriesFixtureLinks $programFiles}
-    if(-not $pingStopFailed -and $programFiles -and (Test-Path -LiteralPath $programFiles)){
-        try {Remove-RooIndustriesFixtureTree $programFiles}
+    if(-not $pingStopFailed -and $programFiles){
+        try {Remove-RooIndustriesFixtureTree $programFiles -ResetDeny -IfPresent}
         catch {Check $false 'The check removed its program files fixture' ('remove error: '+$_.Exception.Message)}
     }
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
-    if(-not $pingStopFailed -and (Test-Path -LiteralPath $work)){
-        try {Remove-RooIndustriesFixtureTree $work}
+    if(-not $pingStopFailed){
+        try {Remove-RooIndustriesFixtureTree $work -ResetDeny -IfPresent}
         catch {Check $false 'The check removed its temporary setup fixture' ('remove error: '+$_.Exception.Message)}
     }
 }

@@ -242,8 +242,8 @@ exit 0
 } catch {
     Add-Failure "Uninstall cleanup runner validation failed: $($_.Exception.Message)"
 } finally {
-    if (-not $cleanupDone -and (Test-Path -LiteralPath $tempRoot)) {
-        try { Remove-RooIndustriesFixtureTree $tempRoot }
+    if (-not $cleanupDone) {
+        try { Remove-RooIndustriesFixtureTree $tempRoot -IfPresent }
         catch { Add-Failure "Could not delete $tempRoot because $($_.Exception.Message)" }
     }
 }

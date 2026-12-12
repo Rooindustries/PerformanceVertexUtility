@@ -238,9 +238,7 @@ function Invoke-RooIndustriesUninstallFixture {
         $problems = @()
         foreach ($folder in $Folders) {
             try {
-                if (Test-Path -LiteralPath $folder) {
-                    Remove-RooIndustriesFixtureTree $folder
-                }
+                Remove-RooIndustriesFixtureTree $folder -ResetDeny -IfPresent
                 if (Test-Path -LiteralPath $folder) { $problems += "Fixture folder remains: $folder" }
             } catch { $problems += "Could not delete $folder because $($_.Exception.Message)" }
         }

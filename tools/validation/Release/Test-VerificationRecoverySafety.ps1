@@ -164,12 +164,39 @@ Case 'reparse-refuses-without-traversal' {
     [IO.Directory]::CreateDirectory($external)|Out-Null
     $keep=Join-Path $external 'keep.txt'
     [IO.File]::WriteAllText($keep,'outside')
-    New-Item -ItemType Junction -Path (Join-Path $path 'junction') -Value $external|Out-Null
+    $link=Join-Path $path 'junction'
+    $nested=Join-Path $external 'nested'
+    $other=Join-Path $case 'other'
+    [void][IO.Directory]::CreateDirectory($other)
+    New-Item -ItemType Junction -Path $nested -Value $other|Out-Null
+    New-Item -ItemType Junction -Path $link -Value $external|Out-Null
+    $group=[Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid
+    $admins=[Security.Principal.SecurityIdentifier]::new($group,$null)
+    $acl=Get-Acl -LiteralPath $external
+    $deny=[Security.AccessControl.FileSystemAccessRule]::new($admins,'DeleteSubdirectoriesAndFiles','Deny')
+    $acl.AddAccessRule($deny)
+    Set-Acl -LiteralPath $external -AclObject $acl
+    $before=(Get-Acl -LiteralPath $external).Sddl
+    function Assert-Sibling {
+        Assert ((Get-Acl -LiteralPath $external).Sddl -ceq $before) 'Sibling permissions changed'
+        Assert ([IO.File]::ReadAllText($keep) -ceq 'outside') 'Sibling contents changed'
+        $flags=[IO.File]::GetAttributes($nested)
+        Assert ([bool]($flags -band [IO.FileAttributes]::ReparsePoint)) 'Sibling junction changed'
+    }
     Expect-Refusal {Copy-VerifiedTree $path (Join-Path $case 'copy')} 'reparse'
     Assert ([IO.File]::ReadAllText($keep) -ceq 'outside') 'Reparse target changed'
-    Remove-RooIndustriesFixtureTree $path
+    foreach($kind in 'root','ancestor'){
+        $target=if($kind -eq 'root'){$link}else{Join-Path $link 'keep.txt'}
+        $failure=$null
+        try {Remove-RooIndustriesFixtureTree $target -ResetDeny -IfPresent}
+        catch {$failure=$_.Exception.Message}
+        Assert ($failure -like "step=fixture-$kind-link *") "Missing linked $kind failure"
+        Assert ([bool]([IO.File]::GetAttributes($link) -band [IO.FileAttributes]::ReparsePoint)) 'Root link lost'
+        Assert-Sibling
+    }
+    Remove-RooIndustriesFixtureTree $path -ResetDeny
     Assert (-not [IO.Directory]::Exists($path)) 'The linked fixture was not removed'
-    Assert ([IO.File]::ReadAllText($keep) -ceq 'outside') 'Fixture cleanup followed the junction'
+    Assert-Sibling
 }
 
 
@@ -464,7 +491,7 @@ $results|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $OutDir 'ch
 } finally {
     $env:TEMP=$oldTempRoot
     $env:TMP=$oldTmpRoot
-    if([IO.Directory]::Exists($compile)){Remove-RooIndustriesFixtureTree $compile}
+    Remove-RooIndustriesFixtureTree $compile -IfPresent
 }
 if($results.Count -eq 0 -or @($results|Where-Object {-not$_.passed}).Count){exit 1}
 exit 0

@@ -54,7 +54,7 @@ function Remove-ClaimsProfile([string]$Folder){
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     $prefix=[IO.Path]::GetFullPath($Folder).TrimEnd('\').ToUpperInvariant()+'\'
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($prefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    if(Test-Path -LiteralPath $Folder){Remove-RooIndustriesFixtureTree $Folder}
+    Remove-RooIndustriesFixtureTree $Folder -IfPresent
 }
 
 function Initialize-ClaimsRedirect {
@@ -1641,6 +1641,6 @@ function Test-ScenarioCleanupMarkerIsolation {
         if($null -ne (Get-Item -LiteralPath $key).GetValue($name)){
             Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction Stop
         }
-        if(Test-Path -LiteralPath $outside){Remove-RooIndustriesFixtureTree $outside}
+        Remove-RooIndustriesFixtureTree $outside -IfPresent
     }
 }

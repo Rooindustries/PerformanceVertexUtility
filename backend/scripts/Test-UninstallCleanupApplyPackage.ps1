@@ -147,7 +147,7 @@ try {
         $result=Read-Result (& $applyScript @a)
         Assert (Test-RooIndustriesAdminCanary $canary) 'A leftover under a link the check cannot read never reaches the link target'
         Assert ($result.status -eq 'success' -and $result.summary.deletedCount -eq 2 -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $linked -and $result.skipped[0].reason -like '*link*' -and -not (Test-Path -LiteralPath $case.targets[0])) 'That leftover is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
-    } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    } finally { Remove-RooIndustriesFixtureTree $case.root -ResetDeny }
     $case=New-Case 'unreadable-leftover'; $a=$case.args; $a.FixtureRoot=$claims
     try {
         $unreadable=Join-Path $case.root 'held'; New-Item -ItemType Directory -Path (Join-Path $unreadable 'sealed') -Force | Out-Null
@@ -156,7 +156,7 @@ try {
         $case.manifest.items += @{itemId='held'; type='folder'; target=$unreadable; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $unreadable); Refresh-Hashes $case
         $result=Read-Result (& $applyScript @a)
         Assert ($result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $unreadable -and [IO.Directory]::Exists($unreadable) -and -not (Test-Path -LiteralPath $case.targets[0])) 'A leftover holding a folder the check cannot read is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
-    } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    } finally { Remove-RooIndustriesFixtureTree $case.root -ResetDeny }
     $case=New-Case 'kind-mismatch'; $a=$case.args; $a.FixtureRoot=$claims
     $canary=Join-Path $tempRoot 'kind-canary'; New-RooIndustriesAdminCanary $canary
     try {
@@ -164,7 +164,7 @@ try {
         $case.manifest.items += @{itemId='note'; type='file'; target=$swapped; protected=$false}; $a.ExactTargetAllowlist=@($case.targets + $swapped); Refresh-Hashes $case
         $result=Read-Result (& $applyScript @a)
         Assert ((Test-RooIndustriesAdminCanary $canary) -and $result.status -eq 'success' -and $result.summary.skippedCount -eq 1 -and $result.skipped[0].target -eq $swapped -and -not (Test-Path -LiteralPath $case.targets[0])) 'A file leftover replaced by a folder link is named as left in place and the other leftovers are removed' ($result | Select-Object status, summary, skipped, errors, gates | ConvertTo-Json -Depth 8 -Compress)
-    } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    } finally { Remove-RooIndustriesFixtureTree $case.root -ResetDeny }
     $case=New-Case 'success'; $a=$case.args
     $case.official.commands[0].reviewRequired=$true; Refresh-Hashes $case; $a.ManualReviewApproved=$true
     $result=Read-Result (& $applyScript @a)
@@ -508,7 +508,6 @@ function global:Start-Sleep {
     $a.ExecutorMode='Preview'
     $linked=Read-Result (& $applyScript @a)
     Assert ((Test-Path -LiteralPath $linkDir) -and $linked.status -eq 'preview' -and @($linked.gates | Where-Object { $_.gateId -eq 'reviewed-executable-unchanged' -and $_.blocking }).Count -eq 1 -and -not (Test-Path -LiteralPath ($case.remover+'.launches'))) 'A remover reached through a junction fails its review gate'
-    cmd.exe /c rmdir "$linkDir" | Out-Null
     $case=New-Case 'swapped-inside-lease'; $a=$case.args
     $ownExe=Join-Path $case.root 'Roo Industries Swapped Remover.exe'; Copy-Item -LiteralPath $handoffExe -Destination $ownExe
     $case.remover=Join-Path $case.root 'remover state'
@@ -563,7 +562,6 @@ function global:Get-FileHash {
 '@
     $linkedOutput=Invoke-ChildApply $a $linkPrelude $case.root
     $linkedJunction=(Get-Item -LiteralPath $binDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint
-    cmd.exe /c rmdir "$binDir" | Out-Null
     Assert ($linkedJunction -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path -LiteralPath $claimPath) -and (($linkedOutput -join ' ') -like '*reached through a link*')) 'A remover path that becomes a link after the review gate is refused inside the launch lease'
     $waitShell=[powershell]::Create()
     [void]$waitShell.AddScript(". '" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')) + "'`n" + '$tree=[pscustomobject]@{Count=1}; $tree | Add-Member ScriptMethod Refresh { $this.Count++ }; $tree | Add-Member ScriptMethod Live { ,@() }; Wait-RooIndustriesRemoverTree ([pscustomobject]@{Id=0;HasExited=$true}) $tree 2 $null; $tree.Count')

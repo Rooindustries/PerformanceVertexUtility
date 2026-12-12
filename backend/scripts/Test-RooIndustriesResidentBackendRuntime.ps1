@@ -1296,9 +1296,8 @@ try {
     $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     if ($processStopFailed) {
         Add-Failure "Temporary fixture cleanup left $fullTempRoot because a fixture process did not stop."
-    } elseif ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $fullTempRoot)) {
-        try { Remove-RooIndustriesFixtureTree $fullTempRoot }
+    } elseif ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        try { Remove-RooIndustriesFixtureTree $fullTempRoot -IfPresent }
         catch { Add-Failure "Temporary fixture delete failed for $fullTempRoot`: $($_.Exception.Message)" }
     }
     $cleanupDone = -not (Test-Path -LiteralPath $fullTempRoot)

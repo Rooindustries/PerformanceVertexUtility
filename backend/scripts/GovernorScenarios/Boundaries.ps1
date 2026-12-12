@@ -316,7 +316,7 @@ try {[IO.Directory]::Move('PARENT','MOVED');$r='moved'} catch {$r='refused: '+$_
     $attempt=if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)}else{'no report'}
     $result=Read-HostLater $call
     if(Test-Path -LiteralPath $moved){
-        if(Test-Path -LiteralPath $script:policyParent){Remove-RooIndustriesFixtureTree $script:policyParent}
+        Remove-RooIndustriesFixtureTree $script:policyParent -IfPresent
         [IO.Directory]::Move($moved,$script:policyParent)
     }
     Note 'rootLease' ([ordered]@{attempt=$attempt;save=$result.status;error=$result.error.message})

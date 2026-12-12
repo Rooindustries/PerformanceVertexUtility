@@ -107,28 +107,15 @@ public static class FakeHost {
         $cleanupErrors.Add("Fixture deletes skipped because a task may still use $app.")
     } else {
         foreach($case in $cases){
-            $policy=Join-Path $case.root 'process-rules'
-            if(Test-Path -LiteralPath $policy){
-                if((Get-Item -LiteralPath $policy -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){
-                    cmd.exe /c rmdir ('"'+$policy+'"')|Out-Null
-                    if($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $policy)){
-                        $cleanupErrors.Add("Junction delete failed for $policy (exit $LASTEXITCODE).")
-                    }
-                }
-            }
             foreach($path in @($case.root,($case.root+'-target'))){
-                if(Test-Path -LiteralPath $path){
-                    try {Remove-RooIndustriesFixtureTree $path}
-                    catch {$cleanupErrors.Add("Fixture delete failed for $path`: $($_.Exception.Message)")}
-                    if(Test-Path -LiteralPath $path){$cleanupErrors.Add("Fixture remained after delete: $path")}
-                }
+                try {Remove-RooIndustriesFixtureTree $path -IfPresent}
+                catch {$cleanupErrors.Add("Fixture delete failed for $path`: $($_.Exception.Message)")}
+                if(Test-Path -LiteralPath $path){$cleanupErrors.Add("Fixture remained after delete: $path")}
             }
         }
-        if(Test-Path -LiteralPath $app){
-            try {Remove-RooIndustriesFixtureTree $app}
-            catch {$cleanupErrors.Add("Fixture delete failed for $app`: $($_.Exception.Message)")}
-            if(Test-Path -LiteralPath $app){$cleanupErrors.Add("Fixture remained after delete: $app")}
-        }
+        try {Remove-RooIndustriesFixtureTree $app -IfPresent}
+        catch {$cleanupErrors.Add("Fixture delete failed for $app`: $($_.Exception.Message)")}
+        if(Test-Path -LiteralPath $app){$cleanupErrors.Add("Fixture remained after delete: $app")}
     }
     foreach($errorText in $cleanupErrors){Write-Output ('FAIL cleanup: '+$errorText);$script:Failed++}
 }

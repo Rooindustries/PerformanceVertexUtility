@@ -57,6 +57,6 @@ try {
     Restore-RooIndustriesEnvironment $savedEnvironment
     [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false)
     foreach ($folder in $fixture, $unmarked) {
-        if (Test-Path -LiteralPath $folder) { Remove-RooIndustriesFixtureTree $folder }
+        Remove-RooIndustriesFixtureTree $folder -IfPresent
     }
 }

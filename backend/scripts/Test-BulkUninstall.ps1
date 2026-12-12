@@ -503,8 +503,11 @@ function global:Get-FileHash {
 '@
     $linkedOutput=Invoke-ChildQueue $a $linkPrelude $case.directory
     $linkedJournal=(Read-RooIndustriesOperationJson $a.JournalPath).data
+    [void](Get-RooIndustriesFixturePath $case.directory)
     $wasLinked=(Get-Item -LiteralPath $binDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint
-    cmd.exe /c rmdir "$binDir" | Out-Null
+    if(-not $wasLinked){throw 'step=fixture-unlink Expected a linked bin folder'}
+    try {[IO.Directory]::Delete($binDir)}
+    catch {throw "step=fixture-unlink $($_.Exception.Message)"}
     [IO.Directory]::Move($binDir+'-real',$binDir)
     Assert ($wasLinked -and -not(Test-Path $case.counter) -and $linkedJournal.entries[0].state -eq 'failed-before-start' -and $linkedJournal.entries[0].error -like '*reached through a link*') "A queue remover whose path becomes a link after review is refused inside the launch lease ($($linkedJournal.entries[0].state): $($linkedJournal.entries[0].error))"
     $case=New-Case 'queue-start-failed' -BrokenExe;$a=$case.args

@@ -1,4 +1,1391 @@
 [
+  {
+    "file": "backend/scripts/Invoke-GovernorSetup.ps1",
+    "recursive": "Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-AppxScopes.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-BaselineTimeout.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-BrandCompatibility.ps1",
+    "recursive": "Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-BrandCompatibility.ps1",
+    "recursive": "Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CapabilityRouterCleanup.ps1",
+    "recursive": "Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CapabilityRouterDrivers.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixtureRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CapabilityRouterProcessControls.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction Stop",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CapabilityRouterSystemOpt.ps1",
+    "recursive": "Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ChildEnvironment.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CleanupAuthority.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CleanupExclusionPolicy.ps1",
+    "recursive": "Remove-Item -LiteralPath $scripts -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CleanupExclusionPolicy.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CleanupExclusions.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-CloseWhileLoadingUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
+    "recursive": [
+      "Get-ChildItem -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue|ForEach-Object",
+      "{$_.FullName}|Where-Object {-not $kept.ContainsKey($_)}|Sort-Object Length",
+      "-Descending|ForEach-Object {Remove-Item"
+    ],
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
+    "recursive": [
+      "Remove-Item -LiteralPath $languageFile,$run,$root,$backups -Recurse -Force -ErrorAction",
+      "SilentlyContinue"
+    ],
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-DataFolderGuards.ps1",
+    "recursive": "Remove-Item -LiteralPath $frame -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-DataRootMarkerPaths.ps1",
+    "recursive": "Remove-Item -LiteralPath $long -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-DeadlineReport.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-EarlierVersionGate.ps1",
+    "recursive": "Remove-Item -LiteralPath $path -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-EarlierVersionGate.ps1",
+    "recursive": "Remove-Item -LiteralPath $leftover.FullName -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ElevatedDeleteNoReparse.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-FirmwareWorkflow.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-GameTuneRecovery.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-GameTuneReviewBinding.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-GameTuneSessionRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $previewRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-GameTuneSessionRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction Stop",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-GameTuneSessionRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullClosedRoot -Recurse -Force -ErrorAction Stop",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-InstalledAppIdentity.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-LanguageGuard.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-LeftoverSharedOwnership.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-LegacyModuleRollback.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-LegacySmokeTest.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NativeGovernorRecovery.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NativeGovernorRestoreOwnership.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NativeProcessGovernorRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $full -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NvidiaNipCapabilityProbe.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NvidiaNipCapabilityProbe.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NvidiaNipExecutionContract.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NvidiaNipExecutionContract.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NvidiaNipExecutor.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-NvidiaNipExecutor.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-OperationStateFiles.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-OptimizerHost.ps1",
+    "recursive": "Remove-Item -LiteralPath $caseRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-OptimizerHost.ps1",
+    "recursive": "Remove-Item -LiteralPath $linkedPolicy -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-OptimizerHost.ps1",
+    "recursive": "Remove-Item -LiteralPath $catalogRepo -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-OptimizerHost.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessCpuSets.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessGovernorReliability.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction Stop",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessGovernorRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessGovernorRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessPolicyRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessPolicyRuntime.ps1",
+    "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessProfileBackend.ps1",
+    "recursive": "Remove-Item -LiteralPath $strandedRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-ProcessStopCallers.ps1",
+    "recursive": "Remove-Item -LiteralPath $base -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-RecoveryHarnesses.ps1",
+    "recursive": "Remove-Item -LiteralPath $native -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-RedirectedFolderHarnesses.ps1",
+    "recursive": "Remove-Item -LiteralPath $machine -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-RedirectedFolderHarnesses.ps1",
+    "recursive": "Remove-Item -LiteralPath $scratch -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-RooIndustriesValidationTempArtifacts.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-RooIndustriesValidationTempArtifacts.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-SessionRestoreBinding.ps1",
+    "recursive": "[IO.Directory]::Delete($tempRoot, $true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-SetupAppDataAbort.ps1",
+    "recursive": "Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction Continue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StateFileVolumes.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $plainRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $markedCache -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $outsideBase -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationExecutorContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $shortRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationExecutorContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationExecutorContracts.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationRealExecutors.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-StutterOptimizationRealExecutors.ps1",
+    "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-TweakRoutes.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-TweakRoutes.ps1",
+    "recursive": "Remove-Item -LiteralPath $unmarked -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-TweakRoutes.ps1",
+    "recursive": "Remove-Item -LiteralPath $linkedFixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-TweakRoutes.ps1",
+    "recursive": "Remove-Item -LiteralPath $outside -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-UninstallClosesApp.ps1",
+    "recursive": "Remove-Item -LiteralPath $base -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-WindowsControlOutput.ps1",
+    "recursive": "[IO.Directory]::Delete($fixture,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-WindowsTweaksNewerBuildUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-WindowsTweaksPowerShellCheck.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "backend/scripts/Test-WriteIntentRecovery.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ActionRunner/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
+    "recursive": "Directory.Delete(fixture, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
+    "recursive": "Directory.Delete(fixture, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
+    "recursive": "Directory.Delete(fixture, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
+    "recursive": "Directory.Delete(fixture, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
+    "recursive": "Directory.Delete(fixture, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/CleanupRunChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/FirmwarePageChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/GameSessionPresetChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/GameTuneRestoreChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/GovernorChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/GovernorChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/GovernorRecordChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Invoke-FirmwarePageUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $firmwareRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Invoke-FirmwarePageUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/ProcessUndoChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/ProcessUndoChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(fixtures, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(fixtures, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(generatedOutput.FullName, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(game.Root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(governor.Root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(wrongBackup.Root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(nvidiaRoot, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(runsRoot, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Program.cs",
+    "recursive": "Directory.Delete(rollbackRoot, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/RevisitChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Test-FirmwarePage.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/Test-GovernorTask.ps1",
+    "recursive": "Remove-Item -LiteralPath $scratch -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/AppSweepUi/UpdateInstallChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Background/Invoke-RestoreKeptUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $operation -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Background/Test-InterruptedApplyUi.ps1",
+    "recursive": "Remove-Item -LiteralPath $created.FullName -Recurse",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Background/Test-RestoreKeepsOtherValue.ps1",
+    "recursive": "[IO.Directory]::Delete($damaged,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Background/Test-RestoreKeepsOtherValue.ps1",
+    "recursive": "[IO.Directory]::Delete($damaged,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Background/Test-RestoreOwnershipScale.ps1",
+    "recursive": "[IO.Directory]::Delete($fixture,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Background/Test-RestoreSummaryOutput.ps1",
+    "recursive": "[IO.Directory]::Delete($identity.path,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/BackgroundPolling/Invoke-BackgroundPolling.ps1",
+    "recursive": "Remove-Item -LiteralPath $operation.FullName -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ChildEnvironment/ChildEnv.cs",
+    "recursive": "Directory.Delete(Folder, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(top, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/GameSessionChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/LaunchPresetChecks.cs",
+    "recursive": "folder.Delete(true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/LaunchProfileChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/Program.cs",
+    "recursive": "Directory.Delete(recoveryRoot, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ClientBoundary/Program.cs",
+    "recursive": "Directory.Delete(fixture, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/GameTune/Invoke-GameTuneReviewUi.ps1",
+    "recursive": "Remove-Item -LiteralPath (Join-Path $stateRoot 'game-tune-sessions') -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/GameTune/Test-GameTuneRecoveryOwnership.ps1",
+    "recursive": "Remove-Item -LiteralPath $stateRoot -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Governor/Measure-TaskRestart.ps1",
+    "recursive": "Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Governor/Test-GovernorFixtureBaseline.ps1",
+    "recursive": "Remove-Item -LiteralPath $probeDirectory -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Governor/Test-GovernorOtherUser.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Governor/Test-GovernorOtherUser.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Governor/Test-GovernorOtherUserCleanup.ps1",
+    "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Governor/Test-GovernorOtherUserInterrupted.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Governor/Test-SetupResumeUsers.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/LoadTimes/Test-CleanupOwnership.ps1",
+    "recursive": "Remove-Item[^\\r\\n]+\\$ifeo[^\\r\\n]+-Recurse') ('Broad cleanup '+$f)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/MemoryUi/Test-MemoryPage.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerBench/CpuContention.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerBench/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/AliasOwnershipChecks.cs",
+    "recursive": "Directory.Delete(parent, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/AliasOwnershipChecks.cs",
+    "recursive": "Directory.Delete(moved, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/AliasOwnershipChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ApplicationCleanupChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/BrandCompatibilityChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(marker, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(folder, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/CleanupBatchChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/CleanupBatchStateChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/CleanupUndoChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ControlReadFaultChecks.cs",
+    "recursive": "folder.Delete(true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/DataRootRulesChecks.cs",
+    "recursive": "Directory.Delete(folder, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
+    "recursive": "Directory.Delete(microsoftData, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ExclusionChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/FileChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/FileConflictChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/FirmwareChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/FirmwareEvidenceAuthorityChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/FirmwareProviderChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/FirmwareVerificationChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/GovernorRestoreChecks.cs",
+    "recursive": "Directory.Delete(parent, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/GovernorRestoreChecks.cs",
+    "recursive": "Directory.Delete(operations, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/KilledWriterChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/MissingCommandChecks.cs",
+    "recursive": "folder.Delete(true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/MissingCommandChecks.cs",
+    "recursive": "folder.Delete(true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/MitigationCommandChecks.cs",
+    "recursive": "folder.Delete(true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/OperationFileChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PathSpellingChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PolicyChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PrivilegeChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ProcessIdentityChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PrunedOperationChecks.cs",
+    "recursive": "Directory.Delete(parent, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PrunedOperationChecks.cs",
+    "recursive": "Directory.Delete(operation, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PrunedOperationChecks.cs",
+    "recursive": "Directory.Delete(operation, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/RefusalChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/RegistryChecks.cs",
+    "recursive": "Directory.Delete(files, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/RegistryConflictChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/RegistryRefusalChecks.cs",
+    "recursive": "Directory.Delete(files, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/RelevantOwnerChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/RelevantOwnerChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ReplaceFaultChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ReplaceRaceChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/RestartChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/ScewinSetupChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/TemporaryRecordChecks.cs",
+    "recursive": "Directory.Delete(parent, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
+    "recursive": "Directory.Delete(policy, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
+    "recursive": "Directory.Delete(hardPolicy, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
+    "recursive": "Directory.Delete(elsewhere, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
+    "recursive": "Directory.Delete(marked, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
+    "recursive": "Directory.Delete(folder, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
+    "recursive": "Directory.Delete(folder, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/WriterCutChecks.cs",
+    "recursive": "Directory.Delete(local, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerCore/WriterCutChecks.cs",
+    "recursive": "Directory.Delete(shortRoot, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerGpuBench/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/OptimizerIoBench/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ProcessInheritance/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ProtectedSessions/Capture-AffinityAppUi.ps1",
+    "recursive": "[IO.Directory]::Delete($folder,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ProtectedSessions/Capture-SavedSettingsUi.ps1",
+    "recursive": "[IO.Directory]::Delete($folder,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ProtectedSessions/FixtureCleanupChecks.cs",
+    "recursive": "Directory.Delete(legacy, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ProtectedSessions/FixtureOwnership.cs",
+    "recursive": "Directory.Delete(Root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ProtectedSessions/Program.cs",
+    "recursive": "Directory.Delete(copiedRoot,true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ProtectedSessions/Program.cs",
+    "recursive": "Directory.Delete(holderDir,true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/RedirectedFolders/Clear-DirectPoisonControl.ps1",
+    "recursive": "$files=@(Get-ChildItem -LiteralPath $root -Force -Recurse",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/RedirectedFolders/Clear-DirectPoisonControl.ps1",
+    "recursive": "foreach($directory in @(Get-ChildItem -LiteralPath $root -Force -Recurse",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-BlackwellInteractiveReadme.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-DataFolderGuardEvidence.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-ProtectedScriptParity.ps1",
+    "recursive": "icacls $Path /setowner ('*'+$Sid) /T /C",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-ProtectedScriptParity.ps1",
+    "recursive": "Remove-Item -LiteralPath $folder -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-TimerWriteInterruption.ps1",
+    "recursive": "Remove-Item -LiteralPath $item.FullName -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-TimerWriteInterruption.ps1",
+    "recursive": "icacls $install /setowner '*<group>' /T /C",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-TimerWriteInterruption.ps1",
+    "recursive": "Remove-Item -LiteralPath $base -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
+    "recursive": "Remove-Item -LiteralPath $path -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
+    "recursive": "Remove-Item -LiteralPath $shared -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
+    "recursive": "Remove-Item -LiteralPath $task -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Shared/Initialize-SetupModuleCache.ps1",
+    "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ThemeSwitch/Invoke-ThemeSwitch.ps1",
+    "recursive": "[IO.Directory]::Delete($entry,$true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ToolLauncher/Test-BlackwellShellHandoff.ps1",
+    "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
+    "recursive": "Directory.Delete(cacheRoot, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
+    "recursive": "Directory.Delete(root, recursive: true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/CatalogMatrixChecks.cs",
+    "recursive": "Directory.Delete(directory, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/CatalogMatrixChecks.cs",
+    "recursive": "Directory.Delete(directory, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/DownloadBlockerChecks.cs",
+    "recursive": "Directory.Delete(path, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/DownloadBlockerChecks.cs",
+    "recursive": "Directory.Delete(path, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/DownloadBlockerChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/HostsChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/NativeCoverageChecks.cs",
+    "recursive": "Directory.Delete(directory, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/NativeFileControlChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/PowerPlanChecks.cs",
+    "recursive": "Directory.Delete(Path.GetDirectoryName(root)!, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/Test-TimerStartup.ps1",
+    "recursive": "icacls.exe') $build '/grant:r' ('*' + $userSid + ':(OI)(CI)(RX)') '/T' 2>&1",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/Test-TimerStartup.ps1",
+    "recursive": "[IO.Directory]::Delete($build, $true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/TimerChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/TimerChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/TimerChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/TimerStartupChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/Tweaks/TimerStartupChecks.cs",
+    "recursive": "Directory.Delete(probeRoot, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/DeniedReleaseChecks.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/WindowsTweaksUi/Program.cs",
+    "recursive": "Directory.Delete(root, true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/check_powershell.ps1",
+    "recursive": "[IO.Directory]::Delete($temporary, $true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/check_powershell.ps1",
+    "recursive": "[IO.Directory]::Delete($temporary, $true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/check_powershell.ps1",
+    "recursive": "[IO.Directory]::Delete($temporary, $true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/check_powershell.ps1",
+    "recursive": "[IO.Directory]::Delete($temporary, $true)",
+    "reason": "harness-process-ownership follow-up"
+  },
+  {
+    "file": "tools/validation/check_powershell.ps1",
+    "recursive": "[IO.Directory]::Delete($temporary, $true)",
+    "reason": "harness-process-ownership follow-up"
+  },
   {"file": "backend/scripts/Test-GovernorCleanupHarnesses.ps1", "target": "$marker", "reason": "Only the run that exclusively created the sealed frame enters cleanup and removes its marker."},
   {"file": "backend/scripts/Test-GovernorCleanupHarnesses.ps1", "target": "$frame", "reason": "Exclusive sealed directory creation must succeed before cleanup is armed. Non-recursive removal fails if anything remains after deleting this run's GUID folder and marker."},
   {"file": "backend/scripts/GovernorScenarios/Boundaries.ps1", "target": "'LOG'", "reason": "Placeholder in a limited-user probe script; it is replaced with this scenario's own log file before the probe runs, and the probe expects the delete to be refused."},

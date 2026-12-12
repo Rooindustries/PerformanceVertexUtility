@@ -192,8 +192,7 @@ public static class RooIndustriesGovernorScenarioOracle {
 }
 
 function Remove-ScenarioTree([string]$Path){
-    if(-not (Test-Path -LiteralPath $Path)){return}
-    Remove-RooIndustriesFixtureTree $Path
+    Remove-RooIndustriesFixtureTree $Path -IfPresent
 }
 
 function Enter-Scenario([string]$Name){

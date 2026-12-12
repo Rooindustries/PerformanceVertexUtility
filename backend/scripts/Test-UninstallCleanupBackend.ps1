@@ -186,7 +186,7 @@ try {
 } catch {
     Add-Failure "Removal path command-line review failed: $($_.Exception.Message)"
 } finally {
-    if (Test-Path -LiteralPath $commandLineRoot) { Remove-RooIndustriesFixtureTree $commandLineRoot }
+    Remove-RooIndustriesFixtureTree $commandLineRoot -IfPresent
 }
 
 try {
@@ -304,7 +304,7 @@ try {
 } catch {
     Add-Failure "Leftover ownership scan failed: $($_.Exception.Message)"
 } finally {
-    if (Test-Path -LiteralPath $ownershipRoot) { Remove-RooIndustriesFixtureTree $ownershipRoot }
+    Remove-RooIndustriesFixtureTree $ownershipRoot -IfPresent
 }
 
 try {
@@ -325,7 +325,7 @@ try {
 } catch {
     Add-Failure "Cleanup deletion manifest preview failed: $($_.Exception.Message)"
 } finally {
-    if (Test-Path -LiteralPath $fixtureData) { Remove-RooIndustriesFixtureTree $fixtureData }
+    Remove-RooIndustriesFixtureTree $fixtureData -IfPresent
 }
 
 try {
@@ -480,8 +480,8 @@ try {
 } catch {
     Add-Failure "Cleanup executor fixture validation failed: $($_.Exception.Message)"
 } finally {
-    if (-not $fixtureCleanupDone -and (Test-Path -LiteralPath $fixtureRoot)) {
-        try { Remove-RooIndustriesFixtureTree $fixtureRoot }
+    if (-not $fixtureCleanupDone) {
+        try { Remove-RooIndustriesFixtureTree $fixtureRoot -IfPresent }
         catch { Add-Failure "Could not delete $fixtureRoot because $($_.Exception.Message)" }
     }
 }

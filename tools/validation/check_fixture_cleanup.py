@@ -204,6 +204,70 @@ def findings(relative, text, constants):
     return found
 
 
+TREE_SCOPE = re.compile(r'^(?:tools/validation|backend/scripts)/.+\.(?:ps1|psm1|psd1|cs)$', re.I)
+DELETE_CALL = re.compile(r'(?:\.\s*|::\s*)Delete\s*\(', re.I)
+TREE_HELPER = re.compile(r'\b\w*(?:(?:Delete|Remove)\w*Recurs|Recurs\w*(?:Delete|Remove))\w*\s*\(', re.I)
+PS_REMOVE = r'(?<![\w$-])(?:Remove-Item|ri|rm|del|erase|rd|rmdir)(?![\w-])'
+PS_TREE = re.compile(
+    rf'{PS_REMOVE}[^;\n|}}]*?-(?:Recurse|Rec|Re|R)\b'
+    r'|(?<![\w-])(?:rd|rmdir)\b[^;\n|}]*?/s\b'
+    r'|\bicacls(?:\.exe)?\b[^;\n|]*?/T\b'
+    r'|(?<![\w-])(?:Get-ChildItem|gci|dir|ls)\b[^;\n|]*?-Recurse\b[^;\n|]*\|\s*'
+    rf'(?:[^;\n]*?\|\s*)?(?:{PS_REMOVE}|(?:ForEach-Object|%)\s*\{{[^}}]*?(?:{PS_REMOVE}|(?:\.|::)Delete\s*\())',
+    re.I,
+)
+
+
+PS_WALK = re.compile(
+    r'(?:foreach\s*\(\s*)?(\$\w+)\s*(?:in\b|=)\s*@?\(?\s*(?:Get-ChildItem|gci|dir|ls)\b'
+    r'[^;\n|)}]*?-Recurse\b[^;\n]*',
+    re.I,
+)
+
+
+def tree_removals(relative, text):
+    ps = not relative.lower().endswith('.cs')
+    if ps:
+        text = re.sub(r'\x60\r?\n', lambda m: ' ' * len(m.group()), text)
+        for match in PS_WALK.finditer(text):
+            statement = match.group().strip()
+            if statement.lower().startswith('foreach'):
+                body = statement + text[match.end():].split('}', 1)[0]
+            else:
+                loop = re.search(r'foreach\s*\(\s*\$\w+\s+in\s+' + re.escape(match[1]) + r'\s*\)\s*\{([^}]*)',
+                                 text[match.end():], re.I)
+                body = loop[1] if loop else ''
+            if re.search(rf'{PS_REMOVE}|(?:\.|::)Delete\s*\(', body, re.I):
+                yield match.start(), re.split('-Recurse', statement, flags=re.I)[0] + '-Recurse'
+        for match in PS_TREE.finditer(text):
+            command = match.group()
+            if command.lower().startswith('icacls'):
+                command = re.split(r'[;\n|]', text[match.start():], maxsplit=1)[0]
+                if re.search(r'/L\b', command, re.I):
+                    continue
+                command = re.sub(r'S-1-[\d-]+', '<group>', command)
+            elif re.match(PS_REMOVE, command, re.I):
+                command = re.split(r'[;\n|}]', text[match.start():], maxsplit=1)[0]
+                if re.match(r"Remove-Item\s+-LiteralPath\s+\('(?:HKCU|HKLM|Registry):", command, re.I):
+                    continue
+            yield match.start(), command
+    for match in DELETE_CALL.finditer(text):
+        args, end = scan(text, match.end(), '', ps)
+        values = items(args, ps)
+        if not values:
+            continue
+        recursive = r'\$true|1' if ps else r'(?:recursive\s*:\s*)?true'
+        if re.fullmatch(recursive, values[-1], re.I) or (not ps and 'recursive:true' in args.replace(' ', '')):
+            start = match.start()
+            prefix = re.search(r'[\w.$\[\]]+$', text[:start])
+            if prefix:
+                start = prefix.start()
+            yield start, text[start:end + 1]
+    if not ps:
+        for match in TREE_HELPER.finditer(text):
+            yield match.start(), match.group()
+
+
 def check(root):
     failures = []
     if (root / '.git').exists():
@@ -212,7 +276,9 @@ def check(root):
         paths = [p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file() and not {'bin', 'obj', '.git'}.intersection(p.parts)]
     sources = {}
     for relative in paths:
-        if relative and SCOPE.match(relative) and not {'bin', 'obj'}.intersection(relative.split('/')) and (root / relative).is_file():
+        if not relative or not (SCOPE.match(relative) or TREE_SCOPE.match(relative)):
+            continue
+        if not {'bin', 'obj'}.intersection(relative.split('/')) and (root / relative).is_file():
             sources[relative] = (root / relative).read_text(encoding='utf-8-sig', errors='replace')
     constants = {}
     for relative, text in sources.items():
@@ -228,17 +294,33 @@ def check(root):
         for entry in json.loads(manifest.read_text(encoding='utf-8-sig')):
             if not str(entry.get('reason', '')).strip():
                 failures.append(f'{ALLOWLIST}: {entry.get("file")} {entry.get("target")!r} needs the proof that the fixture created it')
+            if isinstance(entry.get('recursive'), list):
+                entry['recursive'] = ' '.join(entry['recursive'])
             entries.append(entry)
     used = set()
     for relative in sorted(sources):
-        for path, line, target in findings(relative, sources[relative], constants):
+        source = sources[relative]
+        if TREE_SCOPE.match(relative):
+            for position, command in tree_removals(relative, source):
+                statement = ' '.join(command.split())
+                match = next((i for i, entry in enumerate(entries) if i not in used
+                              and entry.get('file') == relative and entry.get('recursive') == statement), None)
+                if match is None:
+                    line = source.count('\n', 0, position) + 1
+                    failures.append(f'{relative}:{line}: unsafe recursive cleanup: {statement}')
+                else:
+                    used.add(match)
+        if not SCOPE.match(relative):
+            continue
+        for path, line, target in findings(relative, source, constants):
             matches = [i for i, e in enumerate(entries) if e.get('file') == path and ' '.join(str(e.get('target', '')).split()) == target]
             used.update(matches)
             if not matches:
                 failures.append(f'{path}:{line}: cleanup removes the fixed name {target}; prove the fixture created it or list the proof in {ALLOWLIST}')
     for i, entry in enumerate(entries):
         if i not in used:
-            failures.append(f'{ALLOWLIST}: stale entry {entry.get("file")} {entry.get("target")!r}')
+            target = entry.get("target", entry.get("recursive"))
+            failures.append(f'{ALLOWLIST}: stale entry {entry.get("file")} {target!r}')
     return failures
 
 

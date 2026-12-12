@@ -652,7 +652,7 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         catch {$cleanupProblems.Add("Delete failed for $file`: $($_.Exception.Message)")}
     }
     if($moved -and (Test-Path -LiteralPath $moved)){
-        if(Test-Path -LiteralPath $policyRoot){Remove-RooIndustriesFixtureTree $policyRoot}
+        Remove-RooIndustriesFixtureTree $policyRoot -IfPresent
         [IO.Directory]::Move($moved,$policyRoot)
     }
     if(Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll')){
@@ -682,8 +682,8 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     }
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    if(-not $cleanupProblems.Count -and (Test-Path -LiteralPath $root)){
-        try {Remove-RooIndustriesFixtureTree $root}
+    if(-not $cleanupProblems.Count){
+        try {Remove-RooIndustriesFixtureTree $root -IfPresent}
         catch {$cleanupProblems.Add("Delete failed for $root`: $($_.Exception.Message)")}
     }
     foreach($problem in $cleanupProblems){Write-Output ("Cleanup: "+$problem)}

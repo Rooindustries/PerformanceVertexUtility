@@ -486,7 +486,7 @@ try {Remove-Item -LiteralPath '@@RULE@@' -Force -ErrorAction Stop;$r+='deleted'}
     $null=Wait-Until {Test-Path -LiteralPath $out} 30
     $attempt=if(Test-Path -LiteralPath $out){[IO.File]::ReadAllText($out)}else{'no report'}
     if(Test-Path -LiteralPath $moved){
-        if(Test-Path -LiteralPath $script:policyParent){Remove-RooIndustriesFixtureTree $script:policyParent}
+        Remove-RooIndustriesFixtureTree $script:policyParent -IfPresent
         [IO.Directory]::Move($moved,$script:policyParent)
     }
     Note 'workerRootLease' ([ordered]@{attempt=$attempt;workerAlive=-not $worker.HasExited})

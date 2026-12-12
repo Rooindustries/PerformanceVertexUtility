@@ -286,10 +286,17 @@ def fixture_cleanup_negative_controls():
         'fixed registry parent': ([], {cs: parent}, [f'{cs}:1:']),
         'unique registry key': ([], {cs: 'var name = "Software\\\\X\\\\" + Guid.NewGuid().ToString("N");\nhive.DeleteSubKeyTree(name, false);'}, []),
         'helper-owned registry key': ([], {cs: 'owned?.Dispose();\nhive.DeleteSubKey(created[index], false);'}, []),
-        'class constant': ([], {cs: 'static class Other { public const string Root = @"Software\\X"; }\nstatic class Uses { void Run() { hive.DeleteSubKeyTree(Other.Root, false); game.Root.Delete(); Directory.Delete(game.Root, true); } }'}, [f'{cs}:2:']),
+        'class constant': ([], {cs: 'static class Other { public const string Root = @"Software\\X"; }\n'
+                                     'static class Uses { void Run() { hive.DeleteSubKeyTree(Other.Root, false); '
+                                     'game.Root.Delete(); Directory.Delete(game.Root, true); } }'},
+                           [f'{cs}:2: unsafe recursive', f'{cs}:2: cleanup removes']),
         'fixed task through a variable': ([], {ps: "$task='RooIndustriesExample'\nUnregister-ScheduledTask -TaskName $task -Confirm:$false"}, [f'{ps}:2:']),
-        'fixed folder from environment': ([], {ps: "$work=Join-Path $env:ProgramData 'RooIndustriesExample'\nRemove-Item -LiteralPath $work -Recurse -Force"}, [f'{ps}:2:']),
-        'unique folder': ([], {ps: "$work=Join-Path $env:TEMP ('roo-industries-'+[Guid]::NewGuid().ToString('N'))\nRemove-Item -LiteralPath $work -Recurse -Force"}, []),
+        'fixed folder from environment': (
+            [], {ps: "$work=Join-Path $env:ProgramData 'RooIndustriesExample'\n"
+                     "Remove-Item -LiteralPath $work -Recurse -Force"},
+            [f'{ps}:2: unsafe recursive', f'{ps}:2: cleanup removes']),
+        'unique folder': ([], {ps: "$work=Join-Path $env:TEMP ('roo-industries-'+[Guid]::NewGuid().ToString('N'))\n"
+                                    "Remove-Item -LiteralPath $work -Recurse -Force"}, [f'{ps}:2: unsafe recursive']),
         'fixed task through a wrapper': ([], {ps: "function Remove-Task([string]$Name){Unregister-ScheduledTask -TaskName $Name -Confirm:$false}\n$stray='RooIndustriesExample'\nRemove-Task $stray"}, [f'{ps}:3:']),
         'fixed task from a case table': ([], {ps: "$cases=@(\n@{name='RooIndustriesExample';exe='x.exe'}\n)\nforeach($case in $cases){Unregister-ScheduledTask -TaskName $case.name -Confirm:$false}"}, [f'{ps}:4:']),
         'fixed account': ([], {ps: "$account='rooexample'\n& net.exe user $account /delete"}, [f'{ps}:2:']),

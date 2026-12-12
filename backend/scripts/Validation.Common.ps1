@@ -169,7 +169,7 @@ if($plan.packages){
 foreach($key in @($plan.keys)){[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($key,$false)}
 foreach($key in @($plan.machineKeys)){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($key,$false)}
 foreach($folder in @($plan.folders)){
-    if([IO.Directory]::Exists($folder)){Remove-RooIndustriesFixtureTree $folder}
+    Remove-RooIndustriesFixtureTree $folder -IfPresent -ResetDeny
 }
 '@
     $cleanup=Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureTree.ps1') -Raw
@@ -187,7 +187,7 @@ function New-RooIndustriesAdminCanary([string]$Path) {
     [IO.File]::WriteAllText((Join-Path $Path 'keep.txt'), 'canary')
     if (-not $script:RooIndustriesCanaryIds) { $script:RooIndustriesCanaryIds = @{} }
     $script:RooIndustriesCanaryIds[[IO.Path]::GetFullPath($Path)] = Get-RooIndustriesFileId (Join-Path $Path 'keep.txt')
-    icacls.exe $Path /setowner '*S-1-5-32-544' /T /Q | Out-Null
+    icacls.exe $Path /setowner '*S-1-5-32-544' /T /L /Q | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be given to administrators: ' + $Path) }
     icacls.exe $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw ('The canary folder could not be limited to administrators: ' + $Path) }
@@ -228,17 +228,5 @@ function Block-RooIndustriesFolderDelete([string]$Folder) {
 }
 
 function Remove-RooIndustriesFixtureLinks([string]$Root) {
-    if (-not [IO.Directory]::Exists($Root)) { return }
-    $pending = New-Object System.Collections.Generic.Stack[string]
-    $pending.Push($Root)
-    while ($pending.Count -gt 0) {
-        $folder = $pending.Pop()
-        icacls.exe $folder /remove:d '*S-1-5-32-544' | Out-Null
-        foreach ($child in ([IO.DirectoryInfo]$folder).GetDirectories()) {
-            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                icacls.exe $child.FullName /remove:d '*S-1-5-32-544' /L | Out-Null
-                cmd.exe /d /c ('rmdir "' + $child.FullName + '"') | Out-Null
-            } else { $pending.Push($child.FullName) }
-        }
-    }
+    Remove-RooIndustriesFixtureTree $Root -ResetDeny -IfPresent
 }

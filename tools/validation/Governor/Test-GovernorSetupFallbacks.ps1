@@ -43,11 +43,23 @@ function Get-LeftTreeDetail([string]$Tree,$RemoveErrors){
     $processes=@{}
     try {foreach($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)){$processes[[long]$row.ProcessId]=$row}} catch {$lines+='process list error: '+$_.Exception.Message}
     try {if(-not ('RooIndustriesFixtureFileUsers' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot '..\Shared\FixtureFileUsers.cs')}} catch {$lines+='open handle query error: '+$_.Exception.Message}
-    $items=@(Get-Item -LiteralPath $Tree -Force -ErrorAction SilentlyContinue -ErrorVariable listErrors)+@(Get-ChildItem -LiteralPath $Tree -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable +listErrors)
-    $lines+=@($listErrors|ForEach-Object {'list error: '+[string]$_.TargetObject+': '+$_.Exception.Message})
+    $folders=[Collections.Generic.Stack[string]]::new()
+    $folders.Push($Tree)
+    $items=[Collections.Generic.List[object]]::new()
+    try {
+        while($folders.Count){
+            $path=Get-RooIndustriesFixturePath ($folders.Pop())
+            $folder=[IO.DirectoryInfo]::new($path)
+            $items.Add($folder)
+            foreach($child in $folder.GetFileSystemInfos()){
+                if($child.Attributes -band [IO.FileAttributes]::ReparsePoint){continue}
+                if($child -is [IO.DirectoryInfo]){$folders.Push($child.FullName)}
+                else{$items.Add($child)}
+            }
+        }
+    }catch{$lines+='step=fixture-list '+$_.Exception.Message}
     foreach($item in $items){
         $line='left: '+$item.FullName
-        try {$acl=Get-Acl -LiteralPath $item.FullName -ErrorAction Stop;$line+=' owner='+$acl.Owner+' acl='+$acl.Sddl} catch {$line+=' acl error='+$_.Exception.Message}
         $ids=@($processes.Values|Where-Object {[string]$_.ExecutablePath -eq $item.FullName}|ForEach-Object {[long]$_.ProcessId})
         if('RooIndustriesFixtureFileUsers' -as [type]){try {$ids+=@([RooIndustriesFixtureFileUsers]::Of($item.FullName))} catch {$line+=' handle query error='+$_.Exception.Message}}
         $holders=@($ids|Select-Object -Unique|ForEach-Object {$holder=$processes[[long]$_];if($holder){[string]$_+' '+$holder.Name+' '+$holder.CommandLine}else{[string]$_}})
@@ -137,7 +149,7 @@ function Set-Fixture([bool]$Disabled,[bool]$Rules,[bool]$Paused){
     if($Rules){
         New-Item -ItemType Directory -Force -Path $rulesFolder|Out-Null
         [IO.File]::WriteAllText((Join-Path $rulesFolder 'rule.json'),'{}')
-    }elseif(Test-Path -LiteralPath $rulesFolder){Remove-RooIndustriesFixtureTree $rulesFolder}
+    }else{Remove-RooIndustriesFixtureTree $rulesFolder -IfPresent}
     $pause=Join-Path $policyRoot 'governor.json'
     if($Paused){[IO.File]::WriteAllText($pause,'{"schemaVersion":1,"paused":true}')}else{[IO.File]::Delete($pause)}
     if($Disabled){Disable-ScheduledTask -TaskName $taskName|Out-Null}else{Enable-ScheduledTask -TaskName $taskName|Out-Null}
@@ -681,12 +693,18 @@ finally {
         $removeErrors=@()
         if($taskCleanupFailed -or $processCleanupFailed){
             $removeDetail='not removed because a fixture task or process did not stop'
-        }elseif(-not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw).Trim() -ne $id){
-            $removeDetail='ownership marker missing or different: '+$marker
         }else{
-            try {Remove-RooIndustriesFixtureTree $tree}
-            catch {$removeErrors+=$_}
-            $removeDetail='removed'
+            try {
+                [void](Get-RooIndustriesFixturePath $marker)
+                if([IO.File]::ReadAllText($marker).Trim() -ne $id){
+                    throw 'step=fixture-marker Ownership marker differs'
+                }
+                Remove-RooIndustriesFixtureTree $tree
+                $removeDetail='removed'
+            }catch{
+                $removeDetail='step=fixture-cleanup '+$_.Exception.Message
+                $removeErrors+=$_
+            }
         }
         $left=Test-Path -LiteralPath $tree
         if($left -or $removeErrors.Count){
