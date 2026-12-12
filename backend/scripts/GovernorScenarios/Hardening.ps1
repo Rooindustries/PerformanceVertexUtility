@@ -613,12 +613,22 @@ function Test-ScenarioDisposableGateRefusesUnmarkedMachine {
     [IO.Directory]::CreateDirectory($programData)|Out-Null
     $start=[Diagnostics.ProcessStartInfo]::new((Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'),('-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". ''{0}''; try {{Assert-RooIndustriesDisposableMachine}} catch {{[Console]::Out.Write($_.Exception.Message);exit 3}}" ' -f (Join-Path $repoRoot 'tools\validation\Shared\RegistryRedirect.ps1')))
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-    foreach($name in 'GITHUB_ACTIONS','RUNNER_ENVIRONMENT'){$start.EnvironmentVariables.Remove($name)}
     $start.EnvironmentVariables['ProgramData']=$programData
-    $child=[Diagnostics.Process]::Start($start)
-    try {$errors=$child.StandardError.ReadToEndAsync();$text=$child.StandardOutput.ReadToEnd()+$errors.Result;if(-not $child.WaitForExit(30000)){$child.Kill();throw 'The gate check did not end within 30 seconds.'};$code=$child.ExitCode} finally {$child.Dispose()}
-    Note 'unmarkedGate' $text
-    Assert ($code -eq 3 -and $text.Contains((Join-Path $programData 'RooIndustries-disposable-test-vm.txt')+' after boot')) 'A machine that is neither a GitHub-hosted runner nor a booked test VM session is refused, whatever hardware it runs on'
+    $cases=[ordered]@{
+        unmarkedGate=@{}
+        nonDepotRunner=@{GITHUB_ACTIONS='true';RUNNER_ENVIRONMENT='self-hosted';RUNNER_NAME='local-runner';DEPOT_ORG_ID='fixture'}
+        missingDepotOrg=@{GITHUB_ACTIONS='true';RUNNER_ENVIRONMENT='self-hosted';RUNNER_NAME='depot-test'}
+        blankDepotOrg=@{GITHUB_ACTIONS='true';RUNNER_ENVIRONMENT='self-hosted';RUNNER_NAME='depot-test';DEPOT_ORG_ID=' '}
+        outsideActions=@{RUNNER_ENVIRONMENT='self-hosted';RUNNER_NAME='depot-test';DEPOT_ORG_ID='fixture'}
+    }
+    foreach($case in $cases.GetEnumerator()){
+        foreach($name in 'GITHUB_ACTIONS','RUNNER_ENVIRONMENT','RUNNER_NAME','DEPOT_ORG_ID'){$start.EnvironmentVariables.Remove($name)}
+        foreach($entry in $case.Value.GetEnumerator()){$start.EnvironmentVariables[$entry.Key]=$entry.Value}
+        $child=[Diagnostics.Process]::Start($start)
+        try {$errors=$child.StandardError.ReadToEndAsync();$text=$child.StandardOutput.ReadToEnd()+$errors.Result;if(-not $child.WaitForExit(30000)){$child.Kill();throw 'The gate check did not end within 30 seconds.'};$code=$child.ExitCode} finally {$child.Dispose()}
+        Note $case.Key $text
+        Assert ($code -eq 3 -and $text.Contains((Join-Path $programData 'RooIndustries-disposable-test-vm.txt')+' after boot')) ('The machine key guard refuses an unmarked machine: '+$case.Key)
+    }
 }
 
 function Test-ScenarioOtherUserKeyDifferenceExitsNonZero {

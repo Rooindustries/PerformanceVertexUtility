@@ -81,11 +81,12 @@ function Remove-RooIndustriesRecordedAbsentNames([string]$Before,[string]$Produc
 }
 
 function Assert-RooIndustriesDisposableMachine {
-    if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){return}
+    $isDepotRunner = $env:RUNNER_ENVIRONMENT -eq 'self-hosted' -and $env:RUNNER_NAME -like 'depot-*' -and -not [string]::IsNullOrWhiteSpace($env:DEPOT_ORG_ID)
+    if($env:GITHUB_ACTIONS -eq 'true' -and ($env:RUNNER_ENVIRONMENT -eq 'github-hosted' -or $isDepotRunner)){return}
     $marker=Join-Path $env:ProgramData 'RooIndustries-disposable-test-vm.txt'
     $file=Get-Item -LiteralPath $marker -ErrorAction SilentlyContinue
     if($file -and [IO.File]::ReadAllText($marker).Trim() -ceq 'disposable test VM session' -and $file.LastWriteTimeUtc -gt (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime() -and (Get-Acl -LiteralPath $marker).GetOwner([Security.Principal.SecurityIdentifier]).Value -in 'S-1-5-32-544','S-1-5-18'){return}
-    throw ('This suite writes the real Roo Industries machine keys, so it runs only on a GitHub-hosted runner or a test VM session whose booking wrote '+$marker+' after boot.')
+    throw ('This suite writes the real Roo Industries machine keys, so it runs only on a GitHub-hosted runner, a Depot runner in GitHub Actions, or a test VM session whose booking wrote '+$marker+' after boot.')
 }
 
 function Assert-RooIndustriesHostReadsRedirect([string]$HostDirectory,[string]$DotNetPath) {
