@@ -4,6 +4,7 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -57,6 +58,16 @@ function Find-Id([string]$Id){
 }
 function Toggle-State([string]$Id){
     [string](Find-Id $Id).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+}
+function Wait-SavedPreferences{
+    try{
+        Wait-Until {
+            (Find-Id 'AutomaticUpdatesToggle').Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off' -and
+                (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'Off' -and
+                (Find-Id 'ThemePicker').Current.IsEnabled -and
+                (Find-Id 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name -ceq 'Blue'
+        } 'saved update and appearance settings' 30
+    }catch{Write-Host $_.Exception.Message;return $false}
 }
 function Get-Helper{
     $filter="ParentProcessId=$($app.Id) AND CommandLine LIKE '%tweak-status%'"
@@ -258,13 +269,41 @@ try {
         $hold.Dispose()
         $env:ROO_INDUSTRIES_TEST_UPDATE_READY=$null
     }
-    $loaded=try{Wait-Until {
-        (Find-Id 'AutomaticUpdatesToggle').Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off' -and
-            (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'Off' -and
-            (Find-Id 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name -ceq 'Blue'
-    } 'saved update and appearance settings to load in the same window' 30}catch{$false}
-    Check ($loaded -and (Get-RequiredWindow 'loaded preferences').Current.NativeWindowHandle -eq $handle) 'Releasing settings restores Blue, reduced effects, simple mode off and automatic downloads off in the same window'
+    Check ((Wait-SavedPreferences) -and (Get-RequiredWindow 'loaded preferences').Current.NativeWindowHandle -eq $handle) 'Releasing settings restores Blue, reduced effects, simple mode off and automatic downloads off in the same window'
     Check ((Get-FileHash -LiteralPath $settings).Hash -eq $original) 'Loading the saved preferences leaves the file unchanged'
+    Stop-OwnedValidationApp $app $receipt
+    $saved=New-RooIndustriesTemporaryPath $settings
+    [IO.File]::Move($settings,$saved)
+    $operations=Join-Path $data 'operations'
+    $folder=Join-Path $operations ('cpu-'+[guid]::NewGuid().ToString('N'))
+    $null=New-Item -ItemType Directory -Path $folder -Force
+    $journal=Join-Path $folder 'journal.json'
+    $process=Get-Process -Id $PID
+    Write-Json $journal @{status='applied';preview=@{identity=@{processId=$PID;creationTimeFileTimeUtc=$process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();executablePath=$process.Path}}}
+    $pointer=Join-Path $operations 'cpu-active.txt'
+    $ticket=New-RooIndustriesTemporaryPath $pointer
+    [IO.File]::WriteAllText($ticket,$journal,[Text.UTF8Encoding]::new($false))
+    foreach($file in $saved,$ticket){[IO.File]::SetLastWriteTimeUtc($file,[DateTime]::UtcNow.AddMinutes(-1))}
+    $env:ROO_INDUSTRIES_TEST_UPDATE_READY='99.0.0'
+    $receipt=Start-App
+    $env:ROO_INDUSTRIES_TEST_UPDATE_READY=$null
+    $null=Wait-Until {Select-Nav 'Settings'} 'Settings after an interrupted first save'
+    Check ((Wait-SavedPreferences) -and (Get-FileHash -LiteralPath $settings).Hash -eq $original) 'An interrupted first save restores the saved preferences and enables the theme picker'
+    $null=Wait-Until {Select-Nav 'Games'} 'Games after an interrupted CPU save'
+    $tab=Wait-Until {Find-Id 'ProcessesTab'} 'the Processes tab'
+    Invoke-Element $tab -SelectFirst -Page 'Games'
+    $offered=try{
+        $section=Wait-Until {
+            $window=Get-RequiredWindow 'CPU recovery'
+            $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,'Restore earlier CPU settings'))
+        } 'the earlier CPU settings' 60
+        $section.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        Wait-Until {
+            $restore=Find-Id 'CpuRestore'
+            $restore.Current.IsEnabled -and $restore.Current.Name -eq ('Restore '+$process.MainModule.ModuleName)
+        } 'Restore for the saved CPU selection' 60
+    }catch{Write-Host $_.Exception.Message;$false}
+    Check ($offered -and [IO.File]::ReadAllText($pointer) -ceq $journal) 'An interrupted CPU pointer save offers Restore for the original process'
     Stop-OwnedValidationApp $app $receipt
     New-SavedSettings
     foreach($offset in @(150,350)){
