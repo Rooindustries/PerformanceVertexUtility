@@ -4,11 +4,13 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $runner = Get-Command (Join-Path $repoRoot 'tools\scripts\Test-Baseline.ps1')
 $statements = $runner.ScriptBlock.Ast.EndBlock.Statements
-$wait = $statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Wait-BaselineGrace' }
+$functions = $statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -like '*-Baseline*' }
 $loop = $statements | Where-Object { $_ -is [Management.Automation.Language.ForEachStatementAst] -and $_.Extent.Text.Contains('[RooIndustriesJobChild]::Start') }
 $record = $statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$summary' }
-. ([scriptblock]::Create($wait.Extent.Text))
+foreach ($definition in $functions) { . ([scriptblock]::Create($definition.Extent.Text)) }
+$realSnapshot = (Get-Command Add-BaselineDescendants).ScriptBlock
 $realGrace = (Get-Command Wait-BaselineGrace).ScriptBlock
+$realStop = (Get-Command Stop-BaselineSurvivors).ScriptBlock
 $runSuite = [scriptblock]::Create($loop.Extent.Text)
 $summarize = [scriptblock]::Create($record.Extent.Text)
 $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
@@ -19,6 +21,7 @@ $fixture = @'
 param([switch]$Nested)
 $ErrorActionPreference = 'Stop'
 $order = Split-Path $PSScriptRoot -Leaf
+$detached = $order -in 'Breakaway','Survivor'
 $name = 'Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-' + $order
 $ready = [Threading.EventWaitHandle]::OpenExisting($name + '-ready')
 $release = [Threading.EventWaitHandle]::OpenExisting($name + '-release')
@@ -49,7 +52,37 @@ public static class HoldConsole {
 "@
         [HoldConsole]::Install($name + '-received')
     }
-    if ($order -eq 'DuringGrace' -and -not $Nested) {
+    if ($detached -and -not $Nested) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class DetachedWorker {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Startup {
+        public int size;
+        public IntPtr reserved, desktop, title;
+        public int x, y, width, height, columns, rows, fill, flags;
+        public short show, count;
+        public IntPtr data, input, output, error;
+    }
+    public struct Info { public IntPtr process, thread; public int pid, tid; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcessW(string app, StringBuilder command, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref Startup startup, out Info info);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    public static void Start(string exe, string script) {
+        Startup startup = new Startup { size = Marshal.SizeOf(typeof(Startup)) };
+        var command = new StringBuilder("\"" + exe + "\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Nested");
+        Info info;
+        if (!CreateProcessW(exe, command, IntPtr.Zero, IntPtr.Zero, false, 0x09000000, IntPtr.Zero, null, ref startup, out info)) throw new Win32Exception();
+        CloseHandle(info.thread);
+        CloseHandle(info.process);
+    }
+}
+"@
+        [DetachedWorker]::Start((Join-Path $PSHOME 'powershell.exe'), $PSCommandPath)
+    } elseif ($order -eq 'DuringGrace' -and -not $Nested) {
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Nested
     } elseif ($order -eq 'Separate' -and -not $Nested) {
         $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
@@ -59,8 +92,14 @@ public static class HoldConsole {
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
         $child = [Diagnostics.Process]::Start($start)
-    } else { [void]$ready.Set() }
-    if ($order -in 'BeforeSignal','DuringKill') { [void]$release.WaitOne(90000) }
+    } else {
+        if ($detached) {
+            $started = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
+            [IO.File]::WriteAllText($folder + '.marker', [string]$PID + ' ' + $started)
+        }
+        [void]$ready.Set()
+    }
+    if ($order -in 'BeforeSignal','DuringKill' -or ($detached -and $Nested)) { [void]$release.WaitOne(90000) }
     else { Start-Sleep -Seconds 90 }
 } finally {
     [IO.Directory]::Delete($folder)
@@ -85,31 +124,61 @@ function Invoke-Order([string]$Order) {
     $release = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-release')
     $received = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-received')
     $steps = [Collections.Generic.List[string]]::new()
-    function Wait-BaselineGrace($Job, $Seconds, $Notes) {
+    $detached = $Order -in 'Breakaway','Survivor'
+    $worker = @{}
+    function Add-BaselineDescendants($Tree, $Notes, $Owner) {
+        if ($Owner) {
+            if (-not $ready.WaitOne(30000)) { throw 'The fixture did not start.' }
+            if ($detached) {
+                $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
+                $worker.process = Get-RooIndustriesLimitedTarget $identity
+                if (-not $worker.process) { throw 'The detached child exited before the snapshot.' }
+            }
+        }
+        & $realSnapshot $Tree $Notes $Owner
+    }
+    function Wait-BaselineGrace($Job, $Seconds, $Notes, $Tree) {
         if ($Seconds -ne 30) { throw 'Unexpected default grace period.' }
-        if (-not $ready.WaitOne(30000)) { throw 'The fixture did not start.' }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
         }
         $steps.Add('grace')
-        & $realGrace $Job 3 $Notes
+        $graceClock.Restart()
+        & $realGrace $Job 3 $Notes $Tree
     }
-    function Get-CimInstance($ClassName, [string[]]$Property, [int]$OperationTimeoutSec) {
-        CimCmdlets\Get-CimInstance @PSBoundParameters
-        if ($steps.Contains('kill')) { return }
-        $steps.Add('kill')
+    function Stop-BaselineSurvivors($Tree, $Notes) {
         if ($Order -eq 'DuringKill') {
             [void]$release.Set()
             if ($job.WaitForExit(5000)) { $steps.Add('exit') }
         }
+        if ($detached) {
+            if ($graceClock.ElapsedMilliseconds -lt 3000 -or -not $process.HasExited -or $worker.process.HasExited) {
+                throw 'The detached child must outlive its owner and the grace period.'
+            }
+            if ($Order -eq 'Survivor') { return 0 }
+        }
+        & $realStop $Tree $Notes
     }
+    $graceClock = [Diagnostics.Stopwatch]::new()
     try {
-        . $runSuite
+        try { . $runSuite }
+        catch {
+            if ($job) { $job.Dispose() }
+            throw
+        }
         . $summarize
         $forced = $Order -in 'Ignore','DuringKill'
-        if (-not $steps.Contains('grace') -or $forced -ne $steps.Contains('kill') -or $forced -ne $received.WaitOne(0)) {
+        if (-not $steps.Contains('grace') -or $graceful -eq $forced -or $forced -ne $received.WaitOne(0)) {
             throw "$Order took the wrong stop path: $steps $testNotes"
+        }
+        if ($Order -eq 'Ignore' -and $stopCount -lt 1) { throw 'The ignored interrupt did not lead to a forced stop.' }
+        $leftovers = $summary.tests[0].leftoverProcesses
+        if ($Order -eq 'Breakaway' -and (-not $worker.process.HasExited -or $stopCount -lt 1 -or $leftovers.Count)) {
+            throw "The detached child survived the sweep: $testNotes"
+        }
+        if ($Order -eq 'Survivor' -and ($worker.process.HasExited -or $worker.process.Id -notin $leftovers.processId)) {
+            throw "The detached child was missing from the survivor report: $testNotes"
         }
         if ($Order -eq 'DuringKill' -and -not $steps.Contains('exit')) { throw 'The suite did not exit during the kill.' }
         if ($summary.failedCount -ne 1 -or -not $summary.tests[0].timedOut -or $watch.Elapsed.TotalSeconds -gt 60) { throw "$Order did not finish with a timeout." }
@@ -119,14 +188,19 @@ function Invoke-Order([string]$Order) {
             $out -notcontains 'before timeout: output' -or $err -notcontains 'before timeout: error') {
             throw "$Order lost output: $out $err"
         }
-        $roles = if ($Order -in 'DuringGrace','Separate') { 'top','nested' } else { 'top' }
+        $roles = if ($detached -or $Order -in 'DuringGrace','Separate') { 'top','nested' } else { 'top' }
         foreach ($role in $roles) {
             $folder = Join-Path $ResultsRoot $role
-            $expected = $Order -ne 'Ignore'
+            $expected = $Order -ne 'Ignore' -and -not ($detached -and $role -eq 'nested')
             if ([IO.File]::Exists($folder + '.done') -ne $expected -or [IO.Directory]::Exists($folder) -eq $expected) { throw "$Order failed cleanup for $role." }
         }
         Write-Host "PASS $Order"
     } finally {
+        [void]$release.Set()
+        if ($worker.process) {
+            try { if (-not $worker.process.WaitForExit(5000)) { Stop-RooIndustriesTestProcess $worker.process } }
+            finally { $worker.process.Dispose() }
+        }
         $received.Dispose()
         $release.Dispose()
         $ready.Dispose()
@@ -134,7 +208,7 @@ function Invoke-Order([string]$Order) {
 }
 
 try {
-    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate') { Invoke-Order $case }
+    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Breakaway','Survivor') { Invoke-Order $case }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
