@@ -539,13 +539,33 @@ try {
     try {
         $start = Start-Governor
         $registered = @(Get-FixtureTask).Count -gt 0
-        if ($start.sync.status -ne 'completed' -and $registered) {
+        $pending = 'The last apply is still finishing. Try again in a moment. (host.json)'
+        if ($start.sync.status -eq 'failed' -and $start.sync.errors.message -ccontains $pending -and -not $registered) {
+            Add-Pass 'A busy state file stops Sync before it registers the rules task'
+        } else {
+            Add-Failure "Sync did not report pending state before registration: status=$($start.sync.status) registered=$registered error=$($start.sync.errors.message)"
+        }
+    } finally { $hold.Dispose() }
+
+    $registration = @{ hold = $null }
+    function Register-ScheduledTask {
+        param($TaskName, $Description, $Action, $Principal, $Settings, $Trigger, [switch]$Force)
+        $registration.hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
+        ScheduledTasks\Register-ScheduledTask @PSBoundParameters
+    }
+    try {
+        $start = Start-Governor
+        $registered = @(Get-FixtureTask).Count -gt 0
+        if ($start.sync.status -eq 'failed' -and $registration.hold -and $registered) {
             Add-Pass 'With the state file held open, Sync failed after registering the rules task'
         } else {
             Add-Failure "Sync did not fail after registering the task: status=$($start.sync.status) registered=$registered"
         }
         $cleanup = Remove-Governor
-    } finally { $hold.Dispose() }
+    } finally {
+        if ($registration.hold) { $registration.hold.Dispose() }
+        Remove-Item -LiteralPath Function:\Register-ScheduledTask
+    }
     $tasksLeft = @(Get-FixtureTask).Count
     $after = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
     $strays = @($after.governors)
