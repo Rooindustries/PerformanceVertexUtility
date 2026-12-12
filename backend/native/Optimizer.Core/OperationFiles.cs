@@ -359,23 +359,28 @@ public static class OperationFiles
             finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
-            if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
-            if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
-            if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) { published = true; return; }
-            if (!replace) Fail();
+            WhileDenied(target, () =>
+            {
+                published = Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix);
+                if (!published && !RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
+            });
+            if (published) return;
+            WhileDenied(target, () =>
+            {
+                published = Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0);
+                if (!published && (!replace || Marshal.GetLastWin32Error() == 5)) Fail();
+            });
+            if (published) return;
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
-            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
-            try
+            WhileDenied(target, () =>
             {
-                if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
-                else File.Move(name, target);
-            }
-            catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
-            {
-                File.Move(name, target);
-            }
+                if (!Ours())
+                    throw new IOException($"Another program replaced the temporary file {name}. It was left as it is.")
+                        .WithReason(GovernorReason.TemporaryReplaced);
+                File.Move(name, target, overwrite: true);
+            });
             published = true;
         }
 
@@ -383,17 +388,39 @@ public static class OperationFiles
         {
             try
             {
-                if (published || finished && !File.Exists(target)) return;
+                if (published || finished && Missing(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }
             finally { Stream.Dispose(); }
         }
 
+        private static bool Missing(string path)
+        {
+            using var file = CreateFile(path, ReadAttributes, FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
+            return file.IsInvalid && Marshal.GetLastWin32Error() is 2 or 3;
+        }
+
         private bool Ours()
         {
             using var file = CreateFile(name, ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
             return !file.IsInvalid && Identity(file) == identity;
+        }
+    }
+
+    public static void WhileDenied(string target, Action move)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        for (var wait = 25; ; wait = Math.Min(wait * 2, 250))
+        {
+            try { move(); return; }
+            catch (Exception error) when (error.HResult == unchecked((int)0x80070005)
+                && timer.ElapsedMilliseconds < 5000
+                && new FileInfo(target) is not { Exists: true, IsReadOnly: true })
+            {
+                Thread.Sleep((int)Math.Clamp(5000 - timer.ElapsedMilliseconds, 0, wait));
+            }
         }
     }
 

@@ -435,6 +435,8 @@ using Microsoft.Win32.SafeHandles;
 public sealed class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileEx(string from, string to, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFileW(
         string name, int access, FileShare share, IntPtr security, FileMode mode, int flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -469,15 +471,26 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
-            if (Renamed(22, 3)) { published = true; return; }
-            int refused = Marshal.GetLastWin32Error();
-            if (refused != 1 && refused != 50 && refused != 87) Fail();
-            if (Renamed(3, 1)) { published = true; return; }
+            WhileDenied(delegate {
+                published = Renamed(22, 3);
+                if (published) return;
+                int refused = Marshal.GetLastWin32Error();
+                if (refused != 1 && refused != 50 && refused != 87) Fail();
+                published = Renamed(3, 1);
+                if (!published && Marshal.GetLastWin32Error() == 5) Fail();
+            });
+            if (published) return;
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
+            WhileDenied(delegate {
+                Owned();
+                if (!MoveFileEx(Name, target, 1)) Fail();
+            });
+            published = true;
+            return;
         }
-        if (!Ours()) throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
+        Owned();
         try {
             if (File.Exists(target)) File.Replace(Name, target, null);
             else File.Move(Name, target);
@@ -488,12 +501,35 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         }
         published = true;
     }
+    void Owned() {
+        if (!Ours())
+            throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
+    }
+    void WhileDenied(Action move) {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        for (int wait = 25; ; wait = Math.Min(wait * 2, 250)) {
+            try { move(); return; }
+            catch (UnauthorizedAccessException) {
+                FileInfo current = new FileInfo(target);
+                if (timer.ElapsedMilliseconds >= 5000 || current.Exists && current.IsReadOnly) throw;
+            }
+            System.Threading.Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
+        }
+    }
     public void Dispose() {
         try {
-            if (published || finished && !File.Exists(target)) return;
+            if (published || finished && Missing()) return;
             if (held && Windows) SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1);
             else if (Ours()) File.Delete(Name);
         } finally { Stream.Dispose(); }
+    }
+    bool Missing() {
+        if (!Windows) return !File.Exists(target);
+        using (SafeFileHandle file = CreateFileW(target, 0x80, FileShare.ReadWrite | FileShare.Delete,
+            IntPtr.Zero, FileMode.Open, 0x200000, IntPtr.Zero)) {
+            int error = Marshal.GetLastWin32Error();
+            return file.IsInvalid && (error == 2 || error == 3);
+        }
     }
     bool Renamed(int kind, byte flags) {
         byte[] name = Encoding.Unicode.GetBytes(target);
