@@ -94,7 +94,7 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds){$clock=[Diagnostic
 $probeExe=Join-Path $Work 'probe\RooIndustriesGovernorProbe.exe'
 function Assert-GiProbeReceipt($Row){
  if(-not$Row -or -not$Row.identity -or -not$Row.file -or -not$Row.identity.pid -or -not$Row.identity.creationTimeFileTimeUtc -or -not$Row.identity.imagePath -or -not$Row.file.id -or -not$Row.file.hash -or $Row.file.path -ine $probeExe){throw 'Incomplete or foreign GI probe receipt; retained'}
- $file=Open-OwnedProbe $Row.file
+ $file=Open-OwnedProbeImage $Row.file
  try{if($Row.identity.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical($Row.file.path)){throw 'Probe receipt image differs; retained'}}finally{$file.Dispose()}
 }
 function Get-GiProbe($Row){
@@ -105,7 +105,7 @@ function Get-GiProbe($Row){
 }
 function Get-Probe([int]$Id){$rows=@($state.probes|Where-Object {$_.identity.pid -eq $Id -and -not$_.stopped});if($rows.Count -ne 1){throw 'Probe has no unique retained receipt'};Get-GiProbe $rows[0]}
 function Start-Probe {
- $file=Open-OwnedProbe $state.probeFile;$receipt=$null
+ $file=Open-OwnedProbeImage $state.probeFile;$receipt=$null
  try{$info=[Diagnostics.ProcessStartInfo]::new($probeExe,'7200');$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$p=[Diagnostics.Process]::Start($info);$receipt=New-OwnedProcess $p
  $row=[pscustomobject]@{identity=$receipt.Identity;file=$state.probeFile;original=$null;stopped=$false;bootUtc=$bootUtc};Set-StateValue 'probes' @(@($state.probes)+@($row));Save-State
  $row.original=Read-Controls $p;Save-State;return $p

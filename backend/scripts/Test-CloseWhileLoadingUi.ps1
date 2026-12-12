@@ -28,25 +28,39 @@ function Check([bool]$Condition,[string]$Name){
     Write-Output ('FAIL '+$Name)
     $failures.Add($Name)
 }
-function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120){
-    $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
-    while([DateTime]::UtcNow -lt $deadline){
-        try{$value=& $Probe}catch{$value=$null}
+function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120,[DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds($Seconds)){
+    while([DateTime]::UtcNow -lt $Deadline){
+        try{$value=& $Probe}catch [IO.InvalidDataException]{throw}catch{$value=$null}
         if($value){return $value}
         Start-Sleep -Milliseconds 100
     }
     throw ('Timed out waiting for '+$What)
 }
+function Get-AppWindow{
+    $A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+}
+function Get-RequiredWindow([string]$Target){
+    $window=Get-AppWindow
+    if($window){return $window}
+    $message="Lost the app window looking for $Target (pid=$($app.Id) HasExited=$($app.HasExited) exitCode=$(if($app.HasExited){$app.ExitCode}else{'running'}))"
+    $failures.Add($message)
+    Write-Host "FAIL $message"
+    if(-not ('LoadingWindows' -as [type])){Add-Type -Path (Join-Path $root 'tools\validation\Shared\LoadingWindows.cs')}
+    Write-Host ('Native windows: '+([LoadingWindows]::Describe($app.Id) -join '; '))
+    Write-Host ("app.log tail:`n"+((Get-LogLine '*'|Select-Object -Last 15) -join "`n"))
+    Write-Host ("Crashes:`n"+((Get-Crashes) -join "`n"))
+    throw [IO.InvalidDataException]::new($message)
+}
 function Find-Id([string]$Id){
-    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $window=Get-RequiredWindow $Id
     $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))
 }
 function Get-Helper{
     $filter="ParentProcessId=$($app.Id) AND CommandLine LIKE '%tweak-status%'"
     Get-CimInstance Win32_Process -Filter $filter|Select-Object -First 1
 }
-function Wait-Settled{
-    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^\d+ settings' -and $status -notmatch 'checking'} 'the Windows tweaks page to finish reading' 300|Out-Null
+function Wait-Settled([DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds(300)){
+    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^\d+ settings' -and $status -notmatch 'checking'} 'the Windows tweaks page to finish reading' -Deadline $Deadline|Out-Null
 }
 function Start-Read{
     (Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -66,17 +80,22 @@ function Stop-Helpers{
 }
 function Start-App{
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
-    New-OwnedProcess $script:app
+    $owner=New-OwnedProcess $script:app
+    $deadline=[DateTime]::UtcNow.AddSeconds(300)
+    try{Wait-Until {(Get-AppWindow) -or $app.HasExited} 'the app window' -Deadline $deadline|Out-Null}
+    catch{$null=Get-RequiredWindow 'startup';throw}
+    Wait-Settled $deadline
+    $owner
 }
 function Select-Nav([string]$Name){
-    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $window=Get-RequiredWindow $Name
     $item=@($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem})[0]
     if(-not $item){return $false}
     try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
     $true
 }
 function Find-Name([string]$Name){
-    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $window=Get-RequiredWindow $Name
     $window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::Button)))
 }
 function Get-LogLine([string]$Like){@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName}|Where-Object {$_ -like $Like})}
@@ -142,9 +161,7 @@ try {
     $counted=0
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
         $offset=$offsets[$attempt%$offsets.Count]
-        $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
-        $receipt=New-OwnedProcess $app
-        Wait-Settled
+        $receipt=Start-App
         $read=Start-Read
         if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
         $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds
@@ -166,7 +183,6 @@ try {
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
     $failedBefore=@(Get-LogLine '* Page load failed: *').Count
     $receipt=Start-App
-    Wait-Settled
     $read=Start-Read
     $left=(Select-Nav 'Home') -and -not $read.HasExited
     if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
@@ -178,7 +194,7 @@ try {
     foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
     $stuck=@(foreach($name in $pages){
         $null=Select-Nav $name
-        $loaded=try{Wait-Until {$window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id));-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
+        $loaded=try{Wait-Until {$window=Get-RequiredWindow $name;-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
         if(-not $loaded){$name}
     })
     $null=Select-Nav 'Tools'
@@ -205,7 +221,6 @@ try {
     $flag=Join-Path $work 'hold-change.flag'
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag
     $receipt=Start-App
-    Wait-Settled
     New-Item -ItemType File -Path $flag|Out-Null
     Start-Sleep -Seconds 1
     $app.CloseMainWindow()|Out-Null
@@ -223,7 +238,6 @@ try {
         $landed=$false
         for($attempt=1;-not $landed -and $attempt -le 3;$attempt++){
             $receipt=Start-App
-            Wait-Settled
             $read=Start-Read
             if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
             $length=[int]($read.ExitTime-$read.StartTime).TotalMilliseconds

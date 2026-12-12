@@ -817,8 +817,8 @@ try {
     $lockedExe = Join-Path (Join-Path $tempRoot 'locked') 'Optimizer.Host.exe'
     $null = New-Item -ItemType Directory -Path (Split-Path $lockedExe -Parent) -Force
     Copy-Item -LiteralPath $probeExe -Destination $lockedExe
-    $locked = Start-Process -FilePath $lockedExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
-    $decoys.Add($locked)
+    $locked = New-Object RooIndustriesSuspendedProcess -ArgumentList $lockedExe, $fixtureArguments
+    $suspended.Add($locked)
     $strangers = foreach ($start in @(@($lockedExe, ''), @($hostExe, ('policy-run "' + $lockedExe + '"')))) {
         $stranger = New-Object RooIndustriesSuspendedProcess -ArgumentList $start
         $suspended.Add($stranger)
@@ -839,6 +839,7 @@ try {
     try {
         $unreadable = $false
         try { $null = [RooIndustriesGovernorHandle]::FileKey($lockedExe) } catch { $unreadable = $true }
+        if ($locked.Exited) { throw "The locked fixture exited before cleanup (pid $($locked.Id))" }
         $unresolved = Remove-Governor
         $strangerSaid = foreach ($stranger in $strangers) {
             @((Invoke-Footprint $policyRoot $stranger.process.Id 5 $stranger.created).result.errors | ForEach-Object { $_.message }) -join ' '
@@ -851,12 +852,11 @@ try {
         $null = $fileAcl.RemoveAccessRule($fileRule)
         $lockedFile.SetAccessControl($fileAcl)
     }
-    $locked.Refresh()
     $named = @($unresolved.problems | Where-Object { $_ -like "process $($locked.Id):*" }).Count -gt 0
-    if ($unreadable -and -not $unresolved.clean -and $named -and -not $locked.HasExited) {
+    if ($unreadable -and -not $unresolved.clean -and $named -and -not $locked.Exited) {
         Add-Pass 'A candidate whose program file cannot be opened is left alone and fails cleanup as unresolved'
     } else {
-        $seen = "unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.HasExited)"
+        $seen = "pid=$($locked.Id) unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.Exited)"
         Add-Failure "A candidate whose program could not be checked was treated as settled: $seen"
     }
     $strangerNamed = @($unresolved.problems | Where-Object { $_ -like "process $($strangers[1].process.Id):*" }).Count -gt 0
@@ -866,7 +866,7 @@ try {
         Add-Failure "A process that is not a governor, whose program or named request file cannot be read, gave an error: named=$strangerNamed $($strangerSaid -join ' | ')"
     }
     foreach ($stranger in $strangers) { $stranger.process.Dispose() }
-    Stop-RooIndustriesValidationProcess $locked
+    $locked.Dispose()
     Assert-Clean (Remove-Governor)
 
     $requestPath = Join-Path $policyRoot 'worker-request.json'
