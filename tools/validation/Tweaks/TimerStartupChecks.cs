@@ -348,7 +348,12 @@ static class TimerStartupChecks
 
     private static string DiagnosticText(string path)
     {
-        try { return File.Exists(path) ? File.ReadAllText(path) : "<missing>"; }
+        if (!File.Exists(path)) return "<missing>";
+        try
+        {
+            using var reader = new StreamReader(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            return reader.ReadToEnd();
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return "<unreadable: " + error.Message + ">"; }
     }
 
