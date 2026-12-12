@@ -3,9 +3,36 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.OptimizationSuite.Services;
+
+internal sealed class PreloadPriorities
+{
+    private readonly HashSet<string> _foreground = new(StringComparer.Ordinal);
+    private readonly Dictionary<BackgroundPriority, string> _active = new();
+
+    public async Task<T> ReadAsync<T>(string key, bool background, Func<BackgroundPriority?, Task<T>> read)
+    {
+        BackgroundPriority? priority = null;
+        lock (_active)
+        {
+            if (background && !_foreground.Contains(key))
+            {
+                priority = new();
+                _active.Add(priority, key);
+            }
+            else if (!background && _foreground.Add(key))
+            {
+                foreach (var (running, name) in _active)
+                    if (name == key) running.Raise();
+            }
+        }
+        try { return await read(priority).ConfigureAwait(false); }
+        finally { if (priority is not null) lock (_active) _active.Remove(priority); }
+    }
+}
 
 public sealed class BackgroundPriority
 {

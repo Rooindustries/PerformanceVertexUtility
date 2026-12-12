@@ -59,6 +59,8 @@ try
     object data;
     switch (action)
     {
+        case "timer-refresh-status":
+            data = new { message = TimerStartupControl.InstalledRefreshStatus() }; break;
         case "timer-refresh-installed":
             RequireConfirmation(request);
             data = new { message = TimerStartupControl.RefreshInstalled() }; break;

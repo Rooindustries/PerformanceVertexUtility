@@ -149,7 +149,7 @@ public sealed partial class LiveDataService
     private static readonly TimeSpan AppsAge = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan StaleAge = TimeSpan.FromMinutes(5);
     private static readonly AsyncLocal<BackgroundPriority?> Background = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, BackgroundPriority> _backgroundReads = new(StringComparer.Ordinal);
+    private readonly PreloadPriorities _backgroundReads = new();
 
     public async Task<ProcessInventory?> GetProcessInventoryAsync(CancellationToken ct = default)
         => (await GetProcessInventoryResultAsync(ct)).Value;
@@ -163,18 +163,15 @@ public sealed partial class LiveDataService
 
     private async Task<LiveDataResult<T>> SharedResultAsync<T>(string key, TimeSpan maxAge, string scriptFile, CancellationToken ct, Func<T, bool> complete, (string Name, object Value)[]? parameters = null, bool background = false, TimeSpan settle = default) where T : class
     {
-        if (ct.CanBeCanceled) return await RunResultAsync<T>(scriptFile, ct, parameters);
-        if (!background && _backgroundReads.TryGetValue(key, out var running)) running.Raise();
-        var priority = background ? new BackgroundPriority() : null;
-        if (priority is not null) _backgroundReads[key] = priority;
-        (LiveDataResult<T>? value, TimeSpan age) read;
-        try
+        Task<LiveDataResult<T>> Run(BackgroundPriority? priority)
         {
-            read = await _shared.ReadAsync(key, maxAge, () => { Background.Value = priority; return RunResultAsync<T>(scriptFile, CancellationToken.None, parameters); },
-                result => result.Value is not null && result.Error is null && complete(result.Value), settle);
+            Background.Value = priority;
+            return RunResultAsync<T>(scriptFile, ct, parameters);
         }
-        finally { if (priority is not null) _backgroundReads.TryRemove(new(key, priority)); }
-        var (value, age) = read;
+        if (ct.CanBeCanceled) return await _backgroundReads.ReadAsync(key, background, Run);
+        var (value, age) = await _backgroundReads.ReadAsync(key, background, priority =>
+            _shared.ReadAsync(key, maxAge, () => Run(priority),
+                result => result.Value is not null && result.Error is null && complete(result.Value), settle));
         var result = value ?? new LiveDataResult<T>(null, AppLog.Failed);
         if (result.Error is not null) LastError = result.Error;
         return age > LiveAge && result.Value is not null ? result with { Stale = true } : result;
