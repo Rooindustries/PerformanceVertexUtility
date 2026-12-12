@@ -84,6 +84,22 @@ function New-OwnedProcess($Process) {
     } catch {if($Process.HasExited){return $null};throw}
 }
 
+function Stop-ProcessMonitor($Monitor, [string]$StopFile) {
+    try {
+        [IO.File]::WriteAllText($StopFile, 'x')
+        if (-not $Monitor.WaitForExit(15000)) { throw "Monitor PID $($Monitor.Id) did not exit." }
+        if ($Monitor.ExitCode) { throw "Monitor exited with code $($Monitor.ExitCode)." }
+    } catch {
+        Log ("ERROR step=stop process monitor :: " + ($_ | Out-String))
+        try {
+            if (-not $Monitor.HasExited) { $Monitor.Kill() }
+            if (-not $Monitor.WaitForExit(5000)) { throw "Monitor PID $($Monitor.Id) is still running." }
+        } catch { Log ("ERROR step=end process monitor :: " + ($_ | Out-String)) }
+        return $false
+    } finally { $Monitor.Dispose() }
+    return $true
+}
+
 function Stop-OwnedProcess($Receipt) {
     if($Receipt){Stop-OwnedProcessIdentity $Receipt.Identity}
 }

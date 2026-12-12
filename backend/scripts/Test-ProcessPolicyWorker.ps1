@@ -16,6 +16,8 @@ $limitedOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-li
 $probes=New-Object System.Collections.Generic.List[Diagnostics.Process]
 $taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$watchReady=$null;$decoy=$null
 $limitedLaunches=New-Object System.Collections.Generic.List[object]
+$governorLaunches=New-Object System.Collections.Generic.List[Diagnostics.Process]
+$manualJob=$null
 $cleanupProblems=New-Object System.Collections.Generic.List[string]
 $legacyRoot=Join-Path $root 'legacy rules\process-rules'
 $evidence=[ordered]@{startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{}}
@@ -29,6 +31,7 @@ function Worker([string]$WorkerAction,[string]$Folder=$policyRoot){
     $text=@(& (Join-Path $PSScriptRoot 'Invoke-ProcessPolicyWorker.ps1') -Action $WorkerAction -PolicyRoot $Folder -DotNetPath $DotNetPath -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
     $result=$text|ConvertFrom-Json
     if($result.status -ne 'completed'){throw ('Governor '+$WorkerAction+' failed: '+(@($result.errors|ForEach-Object {$_.message}) -join '; '))}
+    if($WorkerAction -eq 'Sync'){Register-RooIndustriesGovernorLaunch $result.data.worker $governorLaunches}
     return $result.data
 }
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -469,8 +472,8 @@ public static class RooIndustriesGovernorDenied {
     Worker 'Pause'|Out-Null
     Core 'policy-pause' @{paused=$false}|Out-Null
     $env:ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS='4000'
-    $manual=Start-Process -FilePath $DotNetPath -ArgumentList ('"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') -WindowStyle Hidden -PassThru
-    $probes.Add($manual)
+    $manualJob=Start-RooIndustriesManualGovernor $DotNetPath $hostDirectory $policyRoot
+    $manual=$manualJob.Process
     Remove-Item Env:\ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS
     $crashActive={@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]}
     $null=$manual.Handle
@@ -480,7 +483,7 @@ public static class RooIndustriesGovernorDenied {
     $crashRule.enabled=$false
     Core 'rule-save' @{rule=$crashRule}|Out-Null
     $midway=Wait-Until {@((Read-RooIndustriesOperationJson $crashInstance.journalPath).data.changes|Where-Object {$_.status -eq 'restored'}).Count -eq 1} 120 100
-    Stop-Fixture $manual
+    $manualJob.Kill()
     $crashJournal=(Read-RooIndustriesOperationJson $crashInstance.journalPath).data
     $controlsAtCrash=Read-Controls $first
     Note 'crashDuringRestore' ([ordered]@{journalStatus=$crashJournal.status;changes=@($crashJournal.changes|ForEach-Object {$_.name+':'+$_.status});controls=$controlsAtCrash})
@@ -660,13 +663,10 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         try {Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
         catch {$cleanupProblems.Add("Task removal failed for $taskName`: $($_.Exception.Message)")}
     }
-    foreach($folder in $policyRoot,$legacyRoot){
-        try {
-            foreach($problem in Stop-RooIndustriesFixtureGovernor $folder $hostDirectory $DotNetPath){
-                $cleanupProblems.Add($problem)
-            }
-        } catch {$cleanupProblems.Add("Governor cleanup failed for $folder`: $($_.Exception.Message)")}
+    if($manualJob){
+        try {$manualJob.Dispose()} catch {$cleanupProblems.Add("Manual governor job: "+$_.Exception.Message)}
     }
+    foreach($problem in Wait-RooIndustriesGovernorLaunches $governorLaunches){$cleanupProblems.Add($problem)}
     if($sessionActive){
         try {
             & (Join-Path $PSScriptRoot "Invoke-ProtectedGameSession.ps1") -Action Stop -SessionRoot $sessionRoot `

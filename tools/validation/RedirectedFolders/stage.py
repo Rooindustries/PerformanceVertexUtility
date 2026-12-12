@@ -22,6 +22,7 @@ setup=setup_inputs(root/'tools/release/SetupProcess.Test.iss')
 missing=[str(p) for p in setup if not p.is_file()]
 if missing:sys.exit('Setup compiler inputs are missing: '+', '.join(missing))
 files += [root/p for p in ['backend/scripts/BrandCompatibility.Common.ps1','backend/scripts/Invoke-GovernorSetup.ps1','tools/validation/Governor/Test-GovernorSetupFallbacks.ps1','tools/validation/Shared/FixtureFileUsers.cs']]+setup
+files.append(root/'tools/validation/Governor/FixtureJob.cs')
 manifest={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 local=root/'artifacts/continuation/redirected-folders-implementation';local.mkdir(exist_ok=True)
 (local/(phase+'-source-hashes.json')).write_text(json.dumps(manifest,indent=2))

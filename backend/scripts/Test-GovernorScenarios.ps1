@@ -55,6 +55,7 @@ $sourceHashes=[ordered]@{}
 foreach($file in @(Get-ChildItem -LiteralPath (Join-Path $scriptsRoot 'GovernorScenarios') -File)+@(Get-Item -LiteralPath $PSCommandPath,(Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1'),(Join-Path $hostDirectory 'Optimizer.Host.dll'),(Join-Path $hostDirectory 'Optimizer.Core.dll'))){$sourceHashes[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash}
 $evidence=[ordered]@{sourceHashes=$sourceHashes;startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;scenarios=[ordered]@{}}
 $failed=0
+$retainWork=$false
 try {
     foreach($name in $selected){
         $script:current=[ordered]@{passed=$true;error=$null;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{};startedAtUtc=[DateTime]::UtcNow.ToString('o')}
@@ -68,7 +69,11 @@ try {
             Write-Output ($_.ScriptStackTrace -split "`n"|Select-Object -First 3)
         }
         finally {
-            try {Exit-Scenario} catch {$script:current.passed=$false;Write-Output ('FAIL cleanup of '+$name+': '+$_.Exception.Message)}
+            try {Exit-Scenario} catch {
+                $retainWork=$true
+                $script:current.passed=$false
+                Write-Output ('FAIL cleanup of '+$name+': '+$_.Exception.Message)
+            }
         }
         $said=[RooIndustriesJobChild]::Report()
         if(-not $script:current.passed){$failed++}
@@ -79,9 +84,17 @@ try {
 } finally {
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))}
-    foreach($task in @(Get-ScheduledTask -TaskName 'Roo Industries Protected Session *' -ErrorAction SilentlyContinue|Where-Object {@($_.Actions|Where-Object {([string]$_.Execute).StartsWith($work,[StringComparison]::OrdinalIgnoreCase)}).Count -gt 0})){Unregister-ScheduledTask -TaskName $task.TaskName -Confirm:$false -ErrorAction SilentlyContinue}
-    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
-    if(Test-Path -LiteralPath $work){Remove-ScenarioTree $work}
+    $prefix=$work.TrimEnd('\')+'\'
+    foreach($task in @(Get-ScheduledTask -ErrorAction Stop)){
+        if($task.TaskName -notlike 'Roo Industries Protected Session *'){continue}
+        if(@($task.Actions|Where-Object {
+            ([string]$_.Execute).StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)
+        }).Count){
+            Unregister-ScheduledTask -InputObject $task -Confirm:$false -ErrorAction Stop
+        }
+    }
+    if($retainWork){Write-Output "Retained $work because a scenario did not clean up."}
+    else {Remove-ScenarioTree $work}
 }
 Write-Output ('SUMMARY '+($selected.Count-$failed)+' of '+$selected.Count+' scenarios passed')
 if($failed -gt 0){exit 1}

@@ -7,7 +7,9 @@ function Invoke-HostLater([string]$CoreAction,[hashtable]$Values,[hashtable]$Env
     $script=('Get-Content -LiteralPath ''{0}'' -Raw | & ''{1}'' ''{2}'' {3} - *> ''{4}''' -f @($requestFile,$DotNetPath,(Join-Path $hostDirectory 'Optimizer.Host.dll'),$CoreAction,$output|ForEach-Object{[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$_)}))
     foreach($key in $Environment.Keys){Set-Item -LiteralPath ('Env:\'+$key) -Value $Environment[$key]}
     try {$process=Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))) -WindowStyle Hidden -PassThru}
-    finally {foreach($key in $Environment.Keys){Remove-Item -LiteralPath ('Env:\'+$key) -ErrorAction SilentlyContinue}}
+    finally {
+        foreach($key in $Environment.Keys){[Environment]::SetEnvironmentVariable($key,$null,'Process')}
+    }
     $script:probes.Add($process)
     return [pscustomobject]@{process=$process;output=$output}
 }
@@ -40,7 +42,13 @@ function New-GameSession($Context){
     $result=(@(& (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') -Action Preview -LauncherProcessId $Context.launcher.Id -GamePath $Context.game -ControlsPath $Context.controls -PreviewPath $file -AcceptLauncherScope -HostDirectory $hostDirectory -DotNetPath $DotNetPath) -join "`n")|ConvertFrom-Json
     if($result.status -ne 'completed'){throw ('Game session preview failed: '+(@($result.errors|ForEach-Object {$_.message}) -join '; ')+$result.error.message)}
     $session=[pscustomobject]@{file=$file;hash=$result.data.reviewHash;root=(Join-Path $directory 'session')}
-    $stop={try {& (Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $session.root -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply|Out-Null} catch {}}.GetNewClosure()
+    $stop={
+        $scriptPath=Join-Path $scriptsRoot 'Invoke-ProtectedGameSession.ps1'
+        $reply=& $scriptPath -Action Stop -SessionRoot $session.root -HostDirectory $hostDirectory `
+            -DotNetPath $DotNetPath -ConfirmApply
+        $result=($reply -join [Environment]::NewLine)|ConvertFrom-Json
+        if($result.status -ne 'completed'){throw "Session stop failed: $reply"}
+    }.GetNewClosure()
     $script:cleanups.Add({if(Test-Path -LiteralPath (Join-Path $session.root 'session.json')){& $stop}}.GetNewClosure())
     return $session
 }
@@ -190,7 +198,7 @@ function Test-ScenarioMigrationBusy {
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WorkingDirectory=$legacy
     $holder=[Diagnostics.Process]::Start($info)
     $script:probes.Add($holder)
-    $script:cleanups.Add({if(-not $holder.HasExited){$holder.Kill();$holder.WaitForExit(10000)|Out-Null}}.GetNewClosure())
+    $script:cleanups.Add({Stop-ScenarioProbe $holder}.GetNewClosure())
     Start-Sleep -Seconds 1
     $failure=$null
     try {Core 'policy-secure'|Out-Null} catch {$failure=$_.Exception.Message}
@@ -207,8 +215,7 @@ function Test-ScenarioMigrationBusy {
     Assert ($savedCopy -and (Test-Path -LiteralPath $savedCopy) -and (Test-SameText (Get-FileHash -LiteralPath $savedCopy).Hash $before) -and (Get-ExposedWriters $savedCopy).Count -eq 0) 'The retained copy contains the exact saved rule bytes under a protected file ACL'
     Note 'migrationBusyKept' ([ordered]@{copy=$copy;copyId=$copyId;exposed=if($copy){@(Get-ExposedWriters $copy)}else{$null}})
     Assert ((Test-Path -LiteralPath $ruleFile) -and (Test-SameText (Get-FileHash -LiteralPath $ruleFile).Hash $before) -and $null -ne $copyId -and (Get-ExposedWriters $copy).Count -eq 0) 'The earlier folder is untouched and the unfinished protected copy is kept, administrators-only and marked as unfinished, for the retry'
-    if(-not $holder.HasExited){$holder.Kill()}
-    $holder.WaitForExit(10000)|Out-Null
+    Stop-ScenarioProbe $holder
     Core 'policy-secure'|Out-Null
     $leftover=@(Get-ChildItem -LiteralPath $script:policyParent -Directory|Where-Object {-not (Test-SameText $_.Name 'process-rules')})
     $finishedId=if(Test-Path -LiteralPath (Join-Path $legacy '.migrated')){(Get-Content -LiteralPath (Join-Path $legacy '.migrated') -Raw|ConvertFrom-Json).id}else{$null}

@@ -70,6 +70,7 @@ $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope
 $Tag = if ($Before) { $Check + '-before' } else { $Check }
 $script:LogPath = Join-Path $OutDir ($Tag + '.log')
 $script:Failures = 0
+$script:CurrentStep = 'initialization'
 $script:Renamed = @()
 $script:App = $null
 $script:Starts = [Collections.Generic.List[object]]::new()
@@ -87,6 +88,7 @@ function Shot([string]$name) {
     $g.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $b.Size); $b.Save((Join-Path $OutDir ('shot-' + $Tag + '-' + $name + '.png')), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()
 }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = "wait for $what"
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
@@ -97,15 +99,18 @@ function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
+    $script:CurrentStep = "check $name"
     Log "nav $name"
 }
 function Start-RooIndustriesApp {
+    $script:CurrentStep = 'launch app'
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
     Wait-RooIndustriesWindow
 }
 function Start-SuspendedRooIndustriesApp {
+    $script:CurrentStep = 'launch app'
     Stop-RooIndustriesApp
     $id = [HelperStartEnv]::StartSuspended($Exe, (Split-Path $Exe -Parent))
     $script:App = Get-Process -Id $id
@@ -158,7 +163,7 @@ $stopFile = Join-Path $OutDir 'procmon.stop'
 try {
     Log ("check=$Check before=$([bool]$Before) install=$install version=" + (Get-Item $Exe).VersionInfo.ProductVersion)
     Register-CimIndicationEvent -ClassName Win32_ProcessStartTrace -SourceIdentifier RooIndustriesHelperStartWatch | Out-Null
-    Remove-Item $stopFile -ErrorAction SilentlyContinue
+    [IO.File]::Delete($stopFile)
     $watcher = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $PSScriptRoot 'Watch-HelperProcesses.ps1') + '"'), '-OutCsv', ('"' + (Join-Path $OutDir ($Tag + '-processes.csv')) + '"'), '-StopFile', ('"' + $stopFile + '"')) -WindowStyle Hidden -PassThru
     WaitFor { Test-Path (Join-Path $OutDir ($Tag + '-processes.csv.ready')) } 30 'the process watcher' | Out-Null
     Log ('dotnet.exe candidates on this PC: ' + ((Dotnet-Candidates) -join '; '))
@@ -180,7 +185,7 @@ try {
             $initialNames = @([HelperStartEnv]::Names($suspendedId))
             [HelperStartEnv]::Resume()
             Wait-RooIndustriesWindow
-        } finally { Remove-Item Env:ROO_INDUSTRIES_DOTNET_EXE -ErrorAction SilentlyContinue }
+        } finally { $env:ROO_INDUSTRIES_DOTNET_EXE = $null }
         Nav 'Windows tweaks'
         $list = WaitFor { ById 'WindowsTweaksList' } 60 'Windows tweaks list'
         $rows = WaitFor { $c = @($list.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))).Count; if ($c -gt 0) { $c } } 180 'Windows tweaks rows'
@@ -239,6 +244,7 @@ try {
             @{ Script = 'Invoke-CleanupExclusions.ps1'; Arguments = @('-Action', 'Status') },
             @{ Script = 'Invoke-ProtectedGameSession.ps1'; Arguments = @('-Action', 'Status', '-SessionRoot', $sessionRoot) })) {
             Flush-Starts; $script:Starts.Clear()
+            $script:CurrentStep = "run $($case.Script)"
             $run = Run-Script $case.Script $case.Arguments
             Start-Sleep 1
             Flush-Starts
@@ -255,15 +261,31 @@ try {
         Check (Test-Path -LiteralPath $dll) 'hostpolicy.dll is back in place' $dll
     }
 }
-catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }
+catch {
+    $script:Failures++
+    $step = "helper $Check $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+    Log ("FATAL step=$step :: " + ($_ | Out-String))
+    try { Shot 'fatal' }
+    catch { Log ('ERROR step=failure screenshot :: ' + ($_ | Out-String)) }
+}
 finally {
     foreach ($receipt in @($script:Renamed)) { try { Restore-OwnedFile $receipt; Log ('restored ' + (Split-Path $receipt.Identity.path -Leaf)) } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
-    Remove-Item Env:ROO_INDUSTRIES_DOTNET_EXE -ErrorAction SilentlyContinue
-    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
-    try { Flush-Starts; $script:AllStarts | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir ($Tag + '-process-starts.csv')) } catch {}
+    $env:ROO_INDUSTRIES_DOTNET_EXE = $null
+    try { Stop-RooIndustriesApp }
+    catch {
+        $script:Failures++
+        Log ('FATAL step=stop app :: ' + ($_ | Out-String))
+    }
+    if ($watcher -and -not (Stop-ProcessMonitor $watcher $stopFile)) { $script:Failures++ }
+    try {
+        Flush-Starts
+        $csv = Join-Path $OutDir ($Tag + '-process-starts.csv')
+        $script:AllStarts | Export-Csv -NoTypeInformation -Encoding UTF8 -Path $csv
+    } catch {
+        $script:Failures++
+        Log ('ERROR step=export process starts :: ' + ($_ | Out-String))
+    }
     Get-EventSubscriber -SourceIdentifier RooIndustriesHelperStartWatch -ErrorAction SilentlyContinue | Unregister-Event
-    'x' | Set-Content $stopFile
-    if ($watcher) { $watcher.WaitForExit(15000) | Out-Null }
     Log ('RESULT failures=' + $script:Failures)
     'x' | Set-Content (Join-Path $OutDir ($Tag + '.done'))
 }

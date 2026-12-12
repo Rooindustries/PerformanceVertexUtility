@@ -23,6 +23,9 @@ function Worker([string]$WorkerAction,[string]$Folder=$script:policyRoot){
     $text=@(& (Join-Path $scriptsRoot 'Invoke-ProcessPolicyWorker.ps1') -Action $WorkerAction -PolicyRoot $Folder -DotNetPath $DotNetPath -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
     $result=$text|ConvertFrom-Json
     if($result.status -ne 'completed'){throw ('Governor '+$WorkerAction+' failed: '+(@($result.errors|ForEach-Object {$_.message}) -join '; '))}
+    if($WorkerAction -eq 'Sync'){
+        Register-RooIndustriesGovernorLaunch $result.data.worker $script:governorLaunches
+    }
     if($result.data.taskName -and -not (Test-Listed $script:tasks $result.data.taskName)){$script:tasks.Add($result.data.taskName)}
     if(-not (Test-Listed $script:roots $Folder)){$script:roots.Add($Folder)}
     return $result.data
@@ -90,7 +93,10 @@ function Test-InOneEntry([string]$Text,[string]$First,[string]$Then){
 function Initialize-ScenarioFixtures {
     [Diagnostics.Process]::EnterDebugMode()
     [IO.Directory]::CreateDirectory($probeDirectory)|Out-Null
-    Add-Type -TypeDefinition 'public static class RooIndustriesGovernorScenarioProbe { public static void Main(string[] args) { System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly (Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe') -OutputType ConsoleApplication
+    $probe=Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'
+    $source=Join-Path $repoRoot 'tools\validation\Governor\FixtureJob.cs'
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText($source)) -OutputAssembly $probe -OutputType ConsoleApplication
+    $script:probeAssembly=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($probe))
     Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading;
 public static class RooIndustriesGovernorScenarioFixture {
@@ -187,7 +193,10 @@ public static class RooIndustriesGovernorScenarioOracle {
 
 function Remove-ScenarioTree([string]$Path){
     if(-not (Test-Path -LiteralPath $Path)){return}
-    & cmd.exe /d /c ('rd /s /q "\\?\'+$Path+'"') 2>&1|Out-Null
+    $output=@(& cmd.exe /d /c ('rd /s /q "\\?\'+$Path+'"') 2>&1)
+    if($LASTEXITCODE -or (Test-Path -LiteralPath $Path)){
+        throw "Delete $Path failed (exit $LASTEXITCODE): $($output -join ' ')"
+    }
 }
 
 function Enter-Scenario([string]$Name){
@@ -196,6 +205,9 @@ function Enter-Scenario([string]$Name){
     $script:policyParent=Join-Path $script:scenarioRoot 'data'
     $script:policyRoot=Join-Path $script:policyParent 'process-rules'
     $script:probes=New-Object System.Collections.Generic.List[object]
+    $script:scenarioJob=$script:probeAssembly.CreateInstance('GovernorFixtureJob')
+    $script:governorLaunches=New-Object System.Collections.Generic.List[Diagnostics.Process]
+    $script:limitedLaunches=New-Object System.Collections.Generic.List[object]
     $script:roots=New-Object System.Collections.Generic.List[string]
     $script:tasks=New-Object System.Collections.Generic.List[string]
     $script:cleanups=New-Object System.Collections.Generic.List[scriptblock]
@@ -208,6 +220,11 @@ function Enter-Scenario([string]$Name){
     [IO.Directory]::CreateDirectory($script:policyParent)|Out-Null
 }
 
+function Stop-ScenarioProbe($Probe){
+    if($Probe -is [RooIndustriesJobChild]){$Probe.Kill();return}
+    foreach($problem in Stop-RooIndustriesTestProcess $Probe){throw $problem}
+}
+
 function Exit-Scenario {
     $problems=New-Object System.Collections.Generic.List[string]
     for($index=$script:cleanups.Count-1;$index -ge 0;$index--){try {& $script:cleanups[$index]} catch {$problems.Add($_.Exception.Message)}}
@@ -215,28 +232,34 @@ function Exit-Scenario {
     foreach($folder in $script:roots){
         if(Test-Path -LiteralPath (Join-Path $folder 'rules')){try {Worker 'Remove' $folder|Out-Null} catch {$problems.Add('Remove '+$folder+': '+$_.Exception.Message)}}
     }
-    foreach($task in $script:tasks){if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $task -Confirm:$false}}
-    foreach($probe in $script:probes){try {if(-not $probe.HasExited){$probe.Kill()};$probe.WaitForExit(10000)|Out-Null;$probe.Dispose()} catch {}}
-    $markerPrefix=[IO.Path]::GetFullPath($script:scenarioRoot).TrimEnd('\').ToUpperInvariant()+'\'
-    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {Test-HasText $_.CommandLine $script:scenarioRoot})){
-        $owned=$null
+    foreach($task in $script:tasks){
         try {
-            try {$owned=Get-Process -Id $process.ProcessId -ErrorAction Stop}
-            catch {if($_.FullyQualifiedErrorId -cne 'NoProcessFoundForGivenId,Microsoft.PowerShell.Commands.GetProcessCommand'){throw};continue}
-            $null=$owned.Handle
-            if([Math]::Abs(($owned.StartTime.ToUniversalTime()-$process.CreationDate.ToUniversalTime()).Ticks) -ge 10){throw 'Fixture process creation identity changed; retained'}
-            if(-not $owned.HasExited){$owned.Kill();$owned.WaitForExit(10000)|Out-Null}
-        } catch {$problems.Add('Fixture process cleanup: '+$_.Exception.Message)}
-        finally {if($owned){$owned.Dispose()}}
+            if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){
+                Stop-ScheduledTask -TaskName $task -ErrorAction Stop
+                Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction Stop
+            }
+        } catch {$problems.Add("Task $task cleanup failed: $($_.Exception.Message)")}
     }
-    Start-Sleep -Milliseconds 500
+    if($script:scenarioJob){
+        try {$script:scenarioJob.Dispose()} catch {$problems.Add("Scenario job stop: $($_.Exception.Message)")}
+        $script:scenarioJob=$null
+    }
+    foreach($problem in Wait-RooIndustriesGovernorLaunches $script:governorLaunches){$problems.Add($problem)}
+    foreach($problem in Close-RooIndustriesLimited $script:limitedLaunches 30){$problems.Add($problem)}
+    $script:limitedLaunches.Clear()
+    foreach($probe in $script:probes){
+        try {Stop-ScenarioProbe $probe}
+        catch {$problems.Add("Stop probe PID $($probe.Id): $($_.Exception.Message)")}
+        finally {
+            try {$probe.Dispose()} catch {$problems.Add("Dispose probe PID $($probe.Id): $($_.Exception.Message)")}
+        }
+    }
+    $script:probes.Clear()
+    $markerPrefix=[IO.Path]::GetFullPath($script:scenarioRoot).TrimEnd('\').ToUpperInvariant()+'\'
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
-        try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}
-    }
-    if(Test-Path -LiteralPath $script:scenarioRoot){$problems.Add('The scenario folder could not be removed: '+$script:scenarioRoot)}
-    if($problems.Count -gt 0){throw ($problems -join '; ')}
+    if($problems.Count){throw ($problems -join '; ')}
+    Remove-ScenarioTree $script:scenarioRoot
 }
 
 function Copy-Probe([string]$Name='RooIndustriesGovernorProbe.exe',[string]$Folder='probes',[string]$Source='RooIndustriesGovernorProbe.exe'){
@@ -329,9 +352,9 @@ function Get-WorkerProcess([string]$Folder=$script:policyRoot){
 }
 
 function Start-ManualWorker([string]$Folder=$script:policyRoot){
-    $process=Start-Process -FilePath $DotNetPath -ArgumentList ('"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" policy-run "'+(Join-Path $Folder 'worker-request.json')+'"') -WindowStyle Hidden -PassThru
-    $script:probes.Add($process)
-    return $process
+    $job=Start-RooIndustriesManualGovernor $DotNetPath $hostDirectory $Folder
+    $script:probes.Add($job)
+    return $job.Process
 }
 
 function Hold-File([string]$Path,[int]$Milliseconds){
@@ -340,23 +363,18 @@ function Hold-File([string]$Path,[int]$Milliseconds){
 }
 
 function Start-Limited([string]$Script){
-    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
-    $runas=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList ('/trustlevel:0x20000 "'+(Join-Path $env:SystemRoot 'System32\conhost.exe')+' --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '+$encoded+'"') -WindowStyle Hidden -PassThru
-    return $runas
+    Start-RooIndustriesLimited $script:scenarioRoot $Script $script:limitedLaunches
 }
 
 function Start-SystemProcess([string]$Path,[string]$Arguments='600'){
     $task='RooIndustries_GovernorScenarioSystem_'+[Guid]::NewGuid().ToString('N').Substring(0,8)
-    $action=New-ScheduledTaskAction -Execute $Path -Argument $Arguments
+    $action=New-ScheduledTaskAction -Execute $Path -Argument ($Arguments+' '+$script:scenarioJob.Name)
     $principal=New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30)) -Force|Out-Null
     $script:tasks.Add($task)
     Start-ScheduledTask -TaskName $task
-    $found=$null
-    $null=Wait-Until {$script:systemProcess=@(Get-CimInstance Win32_Process -Filter ("Name='"+(Split-Path $Path -Leaf)+"'")|Where-Object {Test-SamePath $_.ExecutablePath $Path})[0];$null -ne $script:systemProcess} 20 200
-    if($null -eq $script:systemProcess){throw 'The SYSTEM probe did not start.'}
-    $found=Get-Process -Id $script:systemProcess.ProcessId
-    $script:probes.Add($found)
+    $found=Wait-ProbeProcess $Path
+    if($null -eq $found){throw 'The SYSTEM probe did not start.'}
     return $found
 }
 

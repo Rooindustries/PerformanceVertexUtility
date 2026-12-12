@@ -7,10 +7,12 @@ $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $script:LogPath = Join-Path $OutDir 'permissions.log'
 $script:Failures = 0
+$script:CurrentStep = 'initialization'
 function Log([string]$m) { [IO.File]::AppendAllText($script:LogPath, (Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff') + 'Z ' + $m + "`r`n") }
 function Check([bool]$ok, [string]$name, [string]$detail) { if (-not $ok) { $script:Failures++ }; Log ($(if ($ok) { 'PASS ' } else { 'FAIL ' }) + $name + ' :: ' + $detail) }
 $trusted = @('S-1-5-32-544', 'S-1-5-18')
 $writeMask = 0x500D0156
+$results = $inner = $null
 $created = New-Object System.Collections.Generic.List[string]
 try {
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -31,6 +33,7 @@ try {
     if ($timerStateExists) { $paths['timerState'] = $timerState } else { Log ('SKIPPED the sign-in timer state folder checks :: ' + $timerState + ' does not exist; it appears only after the sign-in timer has run on this PC') }
     $report = [ordered]@{}
     foreach ($key in $paths.Keys) {
+        $script:CurrentStep = "read permissions for $key"
         $acl = Get-Acl -LiteralPath $paths[$key]
         $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object {
             $name = try { $_.IdentityReference.Translate([Security.Principal.NTAccount]).Value } catch { $_.IdentityReference.Value }
@@ -54,7 +57,7 @@ try {
     $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutDir 'permissions.json') -Encoding UTF8
 
     $results = Join-Path $env:TEMP ('roo-industries-standard-token-' + [Guid]::NewGuid().ToString('N') + '.json')
-    $inner = Join-Path $env:TEMP 'roo-industries-standard-token.ps1'
+    $inner = [IO.Path]::ChangeExtension($results, '.ps1')
     $targets = ($paths.Keys | ForEach-Object { "'" + $_ + "'='" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($paths[$_]) + "'" }) -join ';'
     $log = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $paths['logs'] 'app.log'))
     @"
@@ -69,6 +72,7 @@ foreach(`$key in `$targets.Keys){
 try { `$out['logRead']='READ '+@(Get-Content -LiteralPath '$log' -TotalCount 1 -ErrorAction Stop).Count } catch { `$out['logRead']='FAILED '+`$_.Exception.Message }
 `$out | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($results))' -Encoding UTF8
 "@ | Set-Content -LiteralPath $inner -Encoding UTF8
+    $script:CurrentStep = "run standard token probe"
     & runas.exe /trustlevel:0x20000 ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $inner + '"')
     Log ('runas exit=' + $LASTEXITCODE)
     for ($i = 0; $i -lt 60 -and -not (Test-Path -LiteralPath $results); $i++) { Start-Sleep 1 }
@@ -77,6 +81,7 @@ try { `$out['logRead']='READ '+@(Get-Content -LiteralPath '$log' -TotalCount 1 -
     Copy-Item -LiteralPath $results -Destination (Join-Path $OutDir 'standard-token.json')
     Check ((@($standard.groups) -join ' ') -match 'deny only') 'runas /trustlevel:0x20000 gave a standard token (Administrators deny-only)' (@($standard.groups) -join ' ')
     foreach ($key in $paths.Keys) {
+        $script:CurrentStep = "check standard access to $key"
         $value = [string]$standard.$key
         if ($key -eq 'timerState') {
             Check ($value -like 'WROTE *') 'a standard token can write the sign-in timer state folder, the only user-writable place' $value
@@ -89,10 +94,28 @@ try { `$out['logRead']='READ '+@(Get-Content -LiteralPath '$log' -TotalCount 1 -
         Check ($listed -like 'LISTED *') "a standard token can read (list) $key" $listed
     }
     Check ([string]$standard.logRead -like 'READ *') 'a standard token can read the app log' ([string]$standard.logRead)
-    Remove-Item -LiteralPath $results, $inner -Force -ErrorAction SilentlyContinue
-} catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
+} catch {
+    $script:Failures++
+    $step = "permissions $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+    Log ("FATAL step=$step :: " + ($_ | Out-String))
+}
 finally {
-    foreach ($path in $created) { Remove-Item -LiteralPath $path -Force -Recurse -ErrorAction SilentlyContinue }
+    foreach ($file in @($results, $inner)) {
+        if (-not $file) { continue }
+        try { [IO.File]::Delete($file) }
+        catch {
+            $script:Failures++
+            Log ("ERROR step=delete $file :: " + ($_ | Out-String))
+        }
+    }
+    $created.Reverse()
+    foreach ($path in $created) {
+        try { [IO.Directory]::Delete($path) }
+        catch {
+            $script:Failures++
+            Log ("ERROR step=delete created directory $path :: " + ($_ | Out-String))
+        }
+    }
     Log ('RESULT failures=' + $script:Failures)
     'x' | Set-Content (Join-Path $OutDir 'permissions.done')
 }

@@ -110,19 +110,20 @@ function Test-ScenarioLauncherCleansEnvironment {
         Register-ScheduledTask -TaskName $task -Action $Action -Principal $principal -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 10)) -Force|Out-Null
         $script:tasks.Add($task)
         Start-ScheduledTask -TaskName $task
-        $found=$null
-        $null=Wait-Until {$script:envProcess=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $Path})[0];$null -ne $script:envProcess} 20 200
-        if($null -eq $script:envProcess){throw ('The '+$Name+' probe did not start.')}
-        $script:probes.Add($script:envProcess)
-        return $script:envProcess
+        $found=Wait-ProbeProcess $Path
+        if($null -eq $found){throw ('The '+$Name+' probe did not start.')}
+        return $found
     }
     $direct=Copy-Probe 'RooIndustriesGovernorEnvDirect.exe' 'env'
     $viaLauncher=Copy-Probe 'RooIndustriesGovernorEnvLauncher.exe' 'env'
-    $directProcess=Start-ProbeTask 'direct' (New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$direct+'" 900') -WorkingDirectory (Split-Path $direct -Parent)) $direct
+    $action=New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$direct+'" 900 '+$scenarioJob.Name) `
+        -WorkingDirectory (Split-Path $direct -Parent)
+    $directProcess=Start-ProbeTask 'direct' $action $direct
     $directNames=@([RooIndustriesGovernorEnvOracle]::Names($directProcess.Handle))
     Note 'directLaunchEnvironment' @($directNames|Where-Object {Test-ClearedName $_})
     Assert ((Test-Listed $directNames 'CORECLR_ENABLE_PROFILING') -and (Test-Listed $directNames 'CORECLR_PROFILER_PATH') -and (Test-Listed $directNames 'DOTNET_DiagnosticPorts')) 'Without the launcher a task started for this user inherits the profiler and diagnostic port settings'
-    $launcherProcess=Start-ProbeTask 'launcher' (New-RooIndustriesElevatedTaskAction $viaLauncher @('900') (Split-Path $viaLauncher -Parent)) $viaLauncher
+    $action=New-RooIndustriesElevatedTaskAction $viaLauncher @('900',$scenarioJob.Name) (Split-Path $viaLauncher)
+    $launcherProcess=Start-ProbeTask 'launcher' $action $viaLauncher
     $launcherNames=@([RooIndustriesGovernorEnvOracle]::Names($launcherProcess.Handle))
     Note 'launcherEnvironment' @($launcherNames|Where-Object {Test-ClearedName $_})
     $launcherEntries=@([RooIndustriesGovernorEnvOracle]::Entries($launcherProcess.Handle))
@@ -273,8 +274,13 @@ function Wait-ScenarioTaskFinished([string]$Task,[double]$Seconds=90) {
 
 function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {
     $script:foundProbe=$null
-    $null=Wait-Until {$script:foundProbe=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {Test-SamePath $_.Path $Path})[0];$null -ne $script:foundProbe} $Seconds 200
-    if($null -ne $script:foundProbe){$script:probes.Add($script:foundProbe)}
+    $null=Wait-Until {
+        $script:foundProbe=@(Get-Process -ErrorAction SilentlyContinue|Where-Object {
+            (Test-SamePath $_.Path $Path) -and $script:scenarioJob.Contains($_)
+        })[0]
+        $null -ne $script:foundProbe
+    } $Seconds 200
+    if($script:foundProbe){$script:probes.Add($script:foundProbe)}
     return $script:foundProbe
 }
 
@@ -330,14 +336,17 @@ function Test-ScenarioLauncherClearsByPrefix {
     $conhost=Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
     $direct=Copy-Probe 'RooIndustriesGovernorEnvDirect.exe' 'env'
     $viaLauncher=Copy-Probe 'RooIndustriesGovernorEnvLauncher.exe' 'env'
-    $null=Start-ScenarioTask 'direct' (New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$direct+'" 900') -WorkingDirectory (Split-Path $direct -Parent))
+    $arguments='--headless "'+$direct+'" 900 '+$scenarioJob.Name
+    $action=New-ScheduledTaskAction -Execute $conhost -Argument $arguments -WorkingDirectory (Split-Path $direct)
+    $null=Start-ScenarioTask 'direct' $action
     $directProcess=Wait-ProbeProcess $direct
     if($null -eq $directProcess){throw 'The direct probe did not start.'}
     $directNames=@([RooIndustriesGovernorEnvOracle]::Names($directProcess.Handle))
     $missing=@($plantedPrefixed|Where-Object {$directNames -cnotcontains $_})
     Note 'plantedButNotDeliveredWithoutLauncher' @($missing|ForEach-Object {if($_.Length -gt 50){$_.Substring(0,50)+'...'}else{$_}})
     Assert ($missing.Count -eq 0) 'Without the launcher the task hands the program every planted variable that starts with a .NET prefix, so the checks below can fail'
-    $null=Start-ScenarioTask 'launcher' (New-RooIndustriesElevatedTaskAction $viaLauncher @('900') (Split-Path $viaLauncher -Parent))
+    $action=New-RooIndustriesElevatedTaskAction $viaLauncher @('900',$scenarioJob.Name) (Split-Path $viaLauncher)
+    $null=Start-ScenarioTask 'launcher' $action
     $launcherProcess=Wait-ProbeProcess $viaLauncher
     if($null -eq $launcherProcess){throw 'The probe did not start through the launcher.'}
     $launcherEntries=@([RooIndustriesGovernorEnvOracle]::Entries($launcherProcess.Handle))
@@ -392,7 +401,9 @@ function Test-ScenarioLauncherFailsClosed {
     function New-WrappedAction([string]$Name,[string]$Probe){
         $code=Join-Path $script:scenarioRoot ($Name+'-exit-code.txt')
         $wrapper=Join-Path $script:scenarioRoot ($Name+'-wrapper.cmd')
-        [IO.File]::WriteAllText($wrapper,("@echo off`r`ncall `""+$launcher+"`" `" ?"+$Probe+"?900`"`r`necho %ERRORLEVEL%> `""+$code+"`"`r`n"),[Text.Encoding]::ASCII)
+        $call='call "'+$launcher+'" " ?'+$Probe+'?900?'+$scenarioJob.Name+'"'
+        $body=@('@echo off',$call,('echo %ERRORLEVEL%> "'+$code+'"')) -join [Environment]::NewLine
+        [IO.File]::WriteAllText($wrapper,$body,[Text.Encoding]::ASCII)
         return [pscustomobject]@{code=$code;action=(New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$cmd+'" /d /v:off /c call "'+$wrapper+'"') -WorkingDirectory $script:scenarioRoot)}
     }
     $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -497,7 +508,9 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     Set-UserEnvironment $planted
     $conhost=Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe'
     $probePath=Copy-Probe 'RooIndustriesGovernorEnvOwn.exe' 'env'
-    $null=Start-ScenarioTask 'own-probe' (New-ScheduledTaskAction -Execute $conhost -Argument ('--headless "'+$probePath+'" 900') -WorkingDirectory (Split-Path $probePath -Parent))
+    $arguments='--headless "'+$probePath+'" 900 '+$scenarioJob.Name
+    $action=New-ScheduledTaskAction -Execute $conhost -Argument $arguments -WorkingDirectory (Split-Path $probePath)
+    $null=Start-ScenarioTask 'own-probe' $action
     $probeProcess=Wait-ProbeProcess $probePath
     if($null -eq $probeProcess){
         Note 'ownTaskStartupFailure' @($script:tasks|ForEach-Object {$task=Get-ScheduledTask -TaskName $_;$info=Get-ScheduledTaskInfo -TaskName $_;[ordered]@{name=$task.TaskName;state=[string]$task.State;lastResult=$info.LastTaskResult;lastRun=$info.LastRunTime;action=$task.Actions|Select-Object Execute,Arguments,WorkingDirectory}})
@@ -510,7 +523,8 @@ function Test-ScenarioLauncherTaskOwnEnvironment {
     Note 'markerNamesWindowsSetItself' @($planted.Keys|Where-Object {-not (Test-Listed $delivered $_ -Exact)})
     Assert (@('windir','SystemRoot','ComSpec','PATHEXT'|Where-Object {-not (Test-Listed $delivered $_ -Exact)}).Count -eq 0) 'The task hands a program the marker values for windir, SystemRoot, ComSpec and PATHEXT (so the check below can fail)'
     $extensionProbe=Copy-Probe 'RooIndustriesGovernorEnvExtensions.exe' 'env'
-    $extensionAction=New-RooIndustriesElevatedTaskAction $extensionProbe @('900') (Split-Path $extensionProbe -Parent)
+    $extensionAction=New-RooIndustriesElevatedTaskAction $extensionProbe @('900',$scenarioJob.Name) `
+        (Split-Path $extensionProbe)
     $null=Start-ScenarioTask 'extensions' (New-ScheduledTaskAction -Execute $extensionAction.Execute -Argument ($extensionAction.Arguments.Replace('/d ','/d /e:off ')) -WorkingDirectory $extensionAction.WorkingDirectory)
     $extensionProcess=Wait-ProbeProcess $extensionProbe
     Assert ($null -ne $extensionProcess) 'The actual action overrides disabled command extensions and starts under every planted native value'

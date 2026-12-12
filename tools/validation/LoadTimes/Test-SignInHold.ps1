@@ -12,6 +12,7 @@ Add-Type 'using System;using System.Runtime.InteropServices;public static class 
 $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope]
 $script:LogPath = Join-Path $OutDir 'sign-in-hold.log'
 $script:Failures = 0
+$script:CurrentStep = 'initialization'
 $local = [Environment]::GetFolderPath('LocalApplicationData')
 $data = Join-Path $local $(if (Test-Path (Join-Path $local ('RooIndustriesOptimizationSuite' -replace 'Industries', ''))) { 'RooIndustriesOptimizationSuite' -replace 'Industries', '' } else { 'RooIndustriesOptimizationSuite' })
 $work = Join-Path $env:TEMP ('roo-industries-sign-in-hold-' + [Guid]::NewGuid().ToString('N'))
@@ -26,6 +27,7 @@ $owned = $false
 function Log([string]$m) { [IO.File]::AppendAllText($script:LogPath, (Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff') + 'Z ' + $m + "`r`n") }
 function Check([bool]$ok, [string]$name, [string]$detail) { if (-not $ok) { $script:Failures++ }; Log ($(if ($ok) { 'PASS ' } else { 'FAIL ' }) + $name + ' :: ' + $detail) }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = "wait for $what"
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
@@ -60,6 +62,7 @@ try {
     $plainAction = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') -Argument ('/d /c "set __COMPAT_LAYER=RunAsInvoker&& "' + $Exe + '""')
     $plainPrincipal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $plainTask -Action $plainAction -Principal $plainPrincipal | Out-Null
+    $script:CurrentStep = "launch without elevation"
     Start-ScheduledTask -TaskName $plainTask
     $plain = WaitFor { @(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $before -and $_.Path -ieq $Exe })[0] } 60 'the copy without administrator rights to start'
     $null = $plain.Handle
@@ -67,11 +70,12 @@ try {
     WaitFor { Find-Window $plain } 120 'the window of the copy without administrator rights' | Out-Null
     if ([RooIndustriesSignInHold]::Elevated($plain.Handle)) { throw 'The copy meant to run without administrator rights started with them' }
 
+    $script:CurrentStep = "start held sign-in change"
     $hooks = Count-Log '*test hooks enabled*'
     $starts = Count-Log '*Started at sign-in for saved launch settings*'
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE = $flag
     try { $signIn = Start-Process -FilePath $Exe -ArgumentList '--saved-settings' -PassThru }
-    finally { Remove-Item Env:ROO_INDUSTRIES_TEST_HOLD_CHANGE -ErrorAction SilentlyContinue }
+    finally { $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE = $null }
     $receipts.Add((New-OwnedProcess $signIn))
     $null = $signIn.Handle
     WaitFor { (Count-Log '*Started at sign-in for saved launch settings*') -gt $starts -or $signIn.HasExited } 120 'the sign-in copy to start' | Out-Null
@@ -99,7 +103,11 @@ try {
     Check (-not $cut -and $code -eq '0') 'the sign-in copy waits for its held change before it ends' ('the copy without administrator rights closed and one with them took the single-window key; the sign-in copy ended while its change was held: ' + $cut + $cutDetail + '; exit code once the change finished: ' + $code)
     Add-Helpers $admin
     Add-Helpers $signIn
-} catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
+} catch {
+    $script:Failures++
+    $step = "sign-in $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+    Log ("FATAL step=$step :: " + ($_ | Out-String))
+}
 finally {
     function Step([string]$what, [scriptblock]$body) { try { & $body } catch { $script:Failures++; Log ('CLEANUP NEEDED: ' + $what + ': ' + $_.Exception.Message) } }
     if ($owned) {

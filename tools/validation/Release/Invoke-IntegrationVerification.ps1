@@ -1117,7 +1117,10 @@ function Invoke-Helper([string]$Path,[string[]]$Arguments,[hashtable]$Environmen
         return [pscustomobject]@{Exit=$process.ExitCode;Text=((@($text)|ForEach-Object {[string]$_}) -join "`n")}
     } finally {
         foreach($name in $Environment.Keys){[Environment]::SetEnvironmentVariable($name,$previous[$name],'Process')}
-        Remove-Item -Path ($stem+'.*') -Force -ErrorAction SilentlyContinue
+        foreach($suffix in '.in','.out','.err'){
+            try {[IO.File]::Delete($stem+$suffix)}
+            catch {Check $false ('remove helper stream '+$stem+$suffix) $_.Exception.Message}
+        }
     }
 }
 

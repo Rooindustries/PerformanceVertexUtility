@@ -28,6 +28,7 @@ public static class ModeCheckU32 {
 $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope]; $CT = [Windows.Automation.ControlType]
 $script:LogPath = Join-Path $OutDir 'modes.log'
 $script:Failures = 0
+$script:CurrentStep = 'initialization'
 $script:Renamed = @()
 $script:HangFlag = $null
 $script:OwnershipFileReceipt = $null
@@ -41,6 +42,7 @@ function Shot([string]$name) {
     $g.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $b.Size); $b.Save((Join-Path $OutDir ('shot-' + $name + '.png')), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()
 }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = "wait for $what"
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
@@ -57,9 +59,11 @@ function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
+    $script:CurrentStep = "check $name"
     Log "nav $name"; Start-Sleep -Milliseconds 800
 }
 function Start-RooIndustriesApp {
+    $script:CurrentStep = 'launch app'
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
@@ -188,7 +192,7 @@ try {
     $env:ROO_INDUSTRIES_TEST_FEATURE_HANG = $flag
     $hookBefore = Hook-Count
     $launched = [Diagnostics.Stopwatch]::StartNew()
-    try { Start-RooIndustriesApp } finally { Remove-Item Env:ROO_INDUSTRIES_TEST_FEATURE_HANG -ErrorAction SilentlyContinue }
+    try { Start-RooIndustriesApp } finally { $env:ROO_INDUSTRIES_TEST_FEATURE_HANG = $null }
     if (-not (Eventually { (Hook-Count) -gt $hookBefore } 30)) {
         $script:Skipped++; Log 'NOT RUN the Windows features hang check: it needs a build with test hooks (build the installer with Build-Release.ps1 -TestHooks); a production installer cannot run it'
         Stop-RooIndustriesApp
@@ -270,13 +274,23 @@ try {
     Check ($set -gt 30 -and [Math]::Abs($kept - $set) -lt 15) 'the Background apps list keeps its scroll position after a revisit refreshes it' ("set=" + [Math]::Round($set, 1) + "% after revisit=" + [Math]::Round($kept, 1) + "%")
     Shot 'games-scroll-after-revisit'
     }
-} catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }
+} catch {
+    $script:Failures++
+    $step = "modes $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+    Log ("FATAL step=$step :: " + ($_ | Out-String))
+    try { Shot 'fatal' }
+    catch { Log ('ERROR step=failure screenshot :: ' + ($_ | Out-String)) }
+}
 finally {
     try { Stop-SecondaryApps } catch { Log ('CLEANUP NEEDED: secondary app retained: ' + $_.Exception.Message) }
     foreach ($receipt in @($script:HangFlag, $script:OwnershipFileReceipt)) { try { Remove-OwnedProbe $receipt } catch { $script:Failures++; Log ('CLEANUP NEEDED: file retained: ' + $_.Exception.Message); if ($receipt) { $receipt.Dispose() } } }
     foreach ($receipt in @($script:Renamed)) { try { Restore-Script $receipt.Identity.path } catch { $script:Failures++; Log ('CLEANUP NEEDED: restore ' + $receipt.Identity.path + ': ' + $_.Exception.Message); $receipt.Dispose() } }
     if ($null -ne $wasSimple) { try { Restart-ExitedValidationApp; Set-Simple $wasSimple | Out-Null } catch { $script:Failures++; Log ('CLEANUP NEEDED: simple mode ' + $wasSimple + ': ' + $_.Exception.Message) } }
-    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
+    try { Stop-RooIndustriesApp }
+    catch {
+        $script:Failures++
+        Log ('FATAL step=stop app :: ' + ($_ | Out-String))
+    }
     Log ('RESULT failures=' + $script:Failures + ' skipped=' + $script:Skipped)
     'x' | Set-Content (Join-Path $OutDir 'modes.done')
 }

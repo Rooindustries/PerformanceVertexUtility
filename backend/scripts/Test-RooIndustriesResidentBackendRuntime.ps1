@@ -198,8 +198,10 @@ function Assert-Measured {
 }
 
 function Start-ManualGovernor {
-    $manual = Start-Process -FilePath $hostExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
-    $decoys.Add($manual)
+    $start = [Diagnostics.ProcessStartInfo]::new($hostExe, $fixtureArguments)
+    $job = [RooIndustriesJobChild]::Start($start)
+    $manualJobs.Add($job)
+    $manual = $job.Process
     $script:governorStarted = $true
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     do {
@@ -234,6 +236,15 @@ function Remove-Governor {
         foreach ($problem in $inventory.errors) { $problems.Add($problem) }
         foreach ($found in $inventory.governors) {
             try {
+                $owned = $script:governor -and $found.ProcessId -eq $script:governor.ProcessId -and
+                    $found.CreationFileTime -eq $script:governor.CreationFileTime
+                foreach ($job in $manualJobs) {
+                    if (-not $job.HasExited -and $found.ProcessId -eq $job.Id) { $owned = $true }
+                }
+                foreach ($item in $suspended) {
+                    if ($found.ProcessId -eq $item.Id -and -not $item.Exited) { $owned = $true }
+                }
+                if (-not $owned) { $problems.Add("Unowned governor PID $($found.ProcessId) retained"); continue }
                 if (-not $found.Terminate()) { $problems.Add("governor $($found.ProcessId) did not end") }
             } catch {
                 $problems.Add("governor $($found.ProcessId): $($_.Exception.Message)")
@@ -301,6 +312,7 @@ $governorStarted = $false
 $governor = $null
 $probe = $null
 $decoys = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
+$manualJobs = New-Object System.Collections.Generic.List[object]
 $suspended = New-Object System.Collections.Generic.List[object]
 $onReady = $null
 if (-not ('RooIndustriesSuspendedProcess' -as [type])) {
@@ -323,7 +335,8 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
         ref StartupInfo startup, out ProcessInfo info);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr handle, uint code);
-    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(
@@ -411,12 +424,17 @@ public sealed class RooIndustriesSuspendedProcess : IDisposable {
             return information.volume.ToString("X8") + ":" + index;
         }
     }
-    public bool Exited { get { return WaitForSingleObject(process, 0) == 0; } }
+    public bool Exited { get { return process == IntPtr.Zero || WaitForSingleObject(process, 0) == 0; } }
     public void Dispose() {
         if (process == IntPtr.Zero) return;
-        TerminateProcess(process, 1);
-        WaitForSingleObject(process, 5000);
-        CloseHandle(process);
+        if (!Exited && !TerminateProcess(process, 1)) {
+            var error = new Win32Exception();
+            if (!Exited) throw error;
+        }
+        uint wait = WaitForSingleObject(process, 5000);
+        if (wait == uint.MaxValue) throw new Win32Exception();
+        if (wait != 0) throw new TimeoutException("Suspended fixture PID " + Id + " did not exit.");
+        if (!CloseHandle(process)) throw new Win32Exception();
         process = IntPtr.Zero;
     }
 }
@@ -633,8 +651,11 @@ try {
 
     Assert-GovernorStarted (Start-Governor) 'before it is replaced'
     $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
-    if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }
-    if ($first) { $first.Dispose() }
+    try {
+        if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime -and -not $first.Terminate()) {
+            throw "Governor PID $($first.ProcessId) did not terminate."
+        }
+    } finally { if ($first) { $first.Dispose() } }
     $replacement = Start-ManualGovernor
     $hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
     try { $cleanup = Remove-Governor } finally { $hold.Dispose() }
@@ -906,8 +927,11 @@ try {
 
     Assert-GovernorStarted (Start-Governor) 'before its task launches again'
     $first = [RooIndustriesGovernorHandle]::Open($script:governor.ProcessId, $true)
-    if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime) { $null = $first.Terminate() }
-    if ($first) { $first.Dispose() }
+    try {
+        if ($first -and $first.CreationFileTime -eq $script:governor.CreationFileTime -and -not $first.Terminate()) {
+            throw "Governor PID $($first.ProcessId) did not terminate."
+        }
+    } finally { if ($first) { $first.Dispose() } }
     $taskName = Get-FixtureTaskName
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     do {
@@ -1239,15 +1263,11 @@ try {
             Add-Failure "Final governor cleanup failed: $($final.problems -join '; ')"
         }
     }
-    if ($policyRoot) {
-        try {
-            foreach ($problem in Stop-RooIndustriesFixtureGovernor $policyRoot $hostDirectory $DotNetPath) {
-                $processStopFailed = $true
-                Add-Failure $problem
-            }
-        } catch {
+    foreach ($job in $manualJobs) {
+        try { $job.Dispose() }
+        catch {
             $processStopFailed = $true
-            Add-Failure "Governor cleanup failed: $($_.Exception.Message)"
+            Add-Failure "Manual governor job $($job.Id) did not stop: $($_.Exception.Message)"
         }
     }
     if ($probe) {
@@ -1264,7 +1284,13 @@ try {
             Add-Failure "Decoy process $($decoy.Id) did not stop: $($_.Exception.Message)"
         }
     }
-    foreach ($item in $suspended) { $item.Dispose() }
+    foreach ($item in $suspended) {
+        try { $item.Dispose() }
+        catch {
+            $processStopFailed = $true
+            Add-Failure "Suspended fixture PID $($item.Id) did not stop: $($_.Exception.Message)"
+        }
+    }
     try { Remove-GovernorMarker } catch { Add-Failure "Governor marker cleanup failed: $($_.Exception.Message)" }
     $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
     $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())

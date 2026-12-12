@@ -26,6 +26,7 @@ public static class MigrationU32 {
 $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope]; $CT = [Windows.Automation.ControlType]
 $script:LogPath = Join-Path $OutDir ('migration-' + $Phase + '.log')
 $script:Failures = 0
+$script:CurrentStep = 'initialization'
 $Setting = 'windows.0689e69eedc05770'
 $TimerSetting = 'windows.e9d78835a38cf818'
 $BlockerSetting = 'windows.71e22a554a5cb947'
@@ -171,6 +172,7 @@ function Shot([string]$name) {
     $g.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $b.Size); $b.Save((Join-Path $OutDir ('shot-' + $Phase + '-' + $name + '.png')), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()
 }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = "wait for $what"
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
@@ -203,6 +205,7 @@ function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
+    $script:CurrentStep = "check $name"
     Log "nav $name"
 }
 function Older-Dialog { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Saved by an older version')) }
@@ -387,6 +390,7 @@ function Simple-TimerRow([string]$repair) {
 }
 function Timer-Workers { @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -ieq $hostExe -and [string]$_.CommandLine -match '--timer-worker' }) }
 function Open-App {
+    $script:CurrentStep = 'launch app'
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'An app is already open; refusing to stop an unowned process.' }
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
@@ -689,7 +693,9 @@ try {
                     $cleared = WaitFor { if (-not (Timer-Task) -and -not (Test-Path -LiteralPath $receiptPath) -and -not (Timer-Workers)) { $true } } 90 'the timer profile cleanup'
                 } catch { Log ('timer profile cleanup failed: ' + $_.Exception.Message) }
                 $stray = @(Timer-Workers)
-                foreach ($row in $stray) { try { Stop-OwnedRow $row; Log ('stopped a timer worker left after the cleanup: pid=' + $row.ProcessId) } catch { Log ('CLEANUP NEEDED: timer worker pid=' + $row.ProcessId + ' retained: ' + $_.Exception.Message) } }
+                foreach ($row in $stray) {
+                    Check $false 'timer worker survived cleanup' "Unverified PID $($row.ProcessId) retained"
+                }
                 Check ([bool]$cleared) 'the timer profile cleanup leaves no sign-in task, receipt or timer worker' ('task=' + [bool](Timer-Task) + ' receipt=' + (Test-Path -LiteralPath $receiptPath) + ' workers=' + $stray.Count)
                 if (-not $cleared) { Log ('CLEANUP NEEDED: restore the ' + ($owned -join ' and ') + ' profiles in Windows tweaks') }
             }
@@ -807,7 +813,13 @@ try {
             Check (@(Get-ScheduledTask -TaskName $timerTaskReceipt.name -TaskPath $timerTaskReceipt.path -ErrorAction SilentlyContinue).Count -eq 0) 'the timer profile cleanup removes the exact upgraded sign-in task' $timerTaskReceipt.name
         } finally { $timerProcess.Dispose() }
     }
-} catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }
+} catch {
+    $script:Failures++
+    $step = "migration $Phase $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+    Log ("FATAL step=$step :: " + ($_ | Out-String))
+    try { Shot 'fatal' }
+    catch { Log ('ERROR step=failure screenshot :: ' + ($_ | Out-String)) }
+}
 finally {
     if ($script:AfterOpened) { try { Remove-AfterChanges } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $RuleName + ' rule may still be saved: ' + $_.Exception.Message) } }
     try { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } } catch { Log ('CLEANUP NEEDED: migration app retained: ' + $_.Exception.Message) }

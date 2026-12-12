@@ -146,7 +146,7 @@ function Test-ScenarioClaimsNoRecordedOriginal {
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A value changed by someone else, which Background limits would preserve, does not block'
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @('Undo the Background limits change on ClaimsNoOriginal.exe') 'The restrained app is held again once it carries the restraint value'
-    $probe.Kill();$probe.WaitForExit(10000)|Out-Null
+    Stop-ScenarioProbe $probe
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A repaired record for an exited process is ignored'
 }
 
@@ -244,8 +244,7 @@ function Test-ScenarioClaimsGameBackupFirst {
     $ready=Wait-Until {$null -ne (& $recorded)} 90 100
     Note 'secondsToRecordedSession' $ready
     $cpuAtRecord=Read-Field $probe 'cpuPriority'
-    try {& (Join-Path $env:SystemRoot 'System32\taskkill.exe') /PID $child.process.Id /T /F 2>&1|Out-Null} catch {}
-    $null=$child.process.WaitForExit(15000)
+    $child.job.Kill()
     $sessionFile=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0].FullName
     Assert ($null -ne $ready -and $child.process.HasExited) ('The session recorded itself as restorable and the PowerShell tree was then killed during the apply pause'+$(if($null -eq $ready){': '+$child.job.Output+$child.job.Error}))
     Assert ($cpuAtRecord -eq 'Normal' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'No change had landed on the probe when the session first recorded itself, nor when it was killed'

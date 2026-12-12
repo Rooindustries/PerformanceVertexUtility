@@ -204,31 +204,29 @@ function Stop-RooIndustriesTestProcess($Process) {
 
 function Stop-RooIndustriesLimited($Launch) { Stop-RooIndustriesTestProcess $Launch.target }
 
-function Stop-RooIndustriesFixtureGovernor($PolicyRoot, $HostDirectory, $DotNetPath) {
+function Start-RooIndustriesManualGovernor($DotNetPath, $HostDirectory, $PolicyRoot) {
+    $dll = Join-Path $HostDirectory 'Optimizer.Host.dll'
     $request = Join-Path $PolicyRoot 'worker-request.json'
-    $launcher = Join-Path $PSScriptRoot 'Start-RooIndustriesHelper.cmd'
-    $hostBase = Join-Path $HostDirectory 'Optimizer.Host'
-    $system = [Environment]::SystemDirectory
-    $shells = @((Join-Path $system 'conhost.exe'), (Join-Path $system 'cmd.exe'))
-    $suffix = '?policy-run?'+$request+'"'
-    $call = '&call "'+$launcher+'" " ?'
-    $argsText = '" "policy-run" "'+$request+'"'
-    $ignoreCase = [StringComparison]::OrdinalIgnoreCase
-    $rows = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-        $line = [string]$_.CommandLine
-        ($_.ExecutablePath -in $shells -and (
-            $line.EndsWith($call+$hostBase+'.exe'+$suffix, $ignoreCase) -or
-            $line.EndsWith($call+$DotNetPath+'?'+$hostBase+'.dll'+$suffix, $ignoreCase)
-        )) -or
-        ($_.ExecutablePath -eq ($hostBase+'.exe') -and $line.EndsWith($hostBase+'.exe'+$argsText, $ignoreCase)) -or
-        ($_.ExecutablePath -eq $DotNetPath -and $line.EndsWith($hostBase+'.dll'+$argsText, $ignoreCase))
-    }
-    foreach ($row in $rows) {
+    $arguments = '"{0}" policy-run "{1}"' -f $dll, $request
+    [RooIndustriesJobChild]::Start([Diagnostics.ProcessStartInfo]::new($DotNetPath, $arguments))
+}
+
+function Register-RooIndustriesGovernorLaunch($Worker, $Launches) {
+    if ($Worker.hostRunning -ne $true) { return }
+    $reported = $Worker.state.host
+    $identity = @{id = [int]$reported.processId; started = [long]$reported.creationTimeFileTimeUtc}
+    $process = Get-RooIndustriesLimitedTarget $identity
+    if ($process) { $Launches.Add($process) }
+}
+
+function Wait-RooIndustriesGovernorLaunches($Launches) {
+    foreach ($process in $Launches) {
         try {
-            $result = Stop-RooIndustriesProcess $row.ProcessId $row.CreationDate 10 $row.ExecutablePath 10000
-            if ($result -notin 'Stopped','Gone') { throw "stop returned $result" }
-        } catch { "Governor fixture PID $($row.ProcessId) stop failed: $($_.Exception.Message)" }
+            if (-not $process.WaitForExit(10000)) { "Governor PID $($process.Id) remained after task removal." }
+        } catch { "Governor PID $($process.Id) exit check failed: $($_.Exception.Message)" }
+        finally { $process.Dispose() }
     }
+    $Launches.Clear()
 }
 
 function Close-RooIndustriesLimited($Launches, [double]$Seconds) {

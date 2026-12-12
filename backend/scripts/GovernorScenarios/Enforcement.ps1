@@ -689,7 +689,9 @@ function Test-ScenarioPidReuse {
     $consumed=Wait-Until {-not (Test-Path -LiteralPath (Join-Path $script:policyRoot 'tick-pause.request'))} 5 20
     Assert ($null -ne $consumed) 'The governor is inside a check that lasts 25 seconds'
     $pausedAt.Restart()
-    $denied.Kill();$denied.WaitForExit();$denied.Dispose()
+    Stop-ScenarioProbe $denied
+    [void]$script:probes.Remove($denied)
+    $denied.Dispose()
     $found=$null;$tries=0
     $search=[Diagnostics.Stopwatch]::StartNew()
     while($null -eq $found -and $search.Elapsed.TotalSeconds -lt 18){
@@ -698,7 +700,11 @@ function Test-ScenarioPidReuse {
         $info.UseShellExecute=$false;$info.CreateNoWindow=$true
         $candidate=[Diagnostics.Process]::Start($info)
         if($candidate.Id -eq $reused){$found=$candidate;$script:probes.Add($candidate)}
-        else {try {$candidate.Kill();$candidate.WaitForExit()} catch {};$candidate.Dispose()}
+        else {
+            try {Stop-ScenarioProbe $candidate}
+            catch {$script:probes.Add($candidate);throw}
+            $candidate.Dispose()
+        }
     }
     Note 'reuse' ([ordered]@{processId=$reused;tries=$tries;seconds=[Math]::Round($search.Elapsed.TotalSeconds,1)})
     Assert ($null -ne $found) 'A new app with the same file name was given the process ID of the one that denied access'

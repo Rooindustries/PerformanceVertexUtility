@@ -263,7 +263,8 @@ try {
                 $report = (& $GcDump report $dump 2>&1) -join "`n"
                 $heap = [regex]::Match($report, '([\d,]+)\s+GC Heap bytes').Groups[1].Value
                 Log ("GCDUMP pass $pass managed heap bytes=" + $heap + " :: " + ($report.Substring(0, [Math]::Min(160, $report.Length)) -replace '\s+', ' '))
-                Remove-Item $dump -ErrorAction SilentlyContinue
+                $script:CurrentStep = "delete memory dump for pass $pass"
+                Remove-Item -LiteralPath $dump -ErrorAction Stop
             }
         }
         $script:CurrentStep = "memory run shutdown"
@@ -317,19 +318,7 @@ finally {
         $script:CurrentStep = 'final app shutdown'
         Stop-App
     } catch { Log ("FATAL step=$script:CurrentStep :: " + ($_ | Out-String)) }
-    if ($procmon) {
-        try {
-            [IO.File]::WriteAllText($stopFile, "x")
-            if (-not $procmon.WaitForExit(15000)) { throw "Monitor PID $($procmon.Id) did not exit." }
-            if ($procmon.ExitCode) { throw "Monitor exited with code $($procmon.ExitCode)." }
-        } catch {
-            Log ("ERROR step=stop process monitor :: " + ($_ | Out-String))
-            try {
-                if (-not $procmon.HasExited) { $procmon.Kill() }
-                if (-not $procmon.WaitForExit(5000)) { throw "Monitor PID $($procmon.Id) is still running." }
-            } catch { Log ("ERROR step=end process monitor :: " + ($_ | Out-String)) }
-        } finally { $procmon.Dispose() }
-    }
+    if ($procmon) { $null = Stop-ProcessMonitor $procmon $stopFile }
     $md = @("# App load times: $Label", '', "Machine: $env:COMPUTERNAME. Times in ms from navigation (Start rows: from process launch).", '', '| page | visit | usable ms (median) | state ms (median) | complete ms (median) | samples | timeouts or errors |', '|---|---|---|---|---|---|---|')
     function Median($values) { $v = @($values | Where-Object { $null -ne $_ -and $_ -ne '' } | ForEach-Object { [double]$_ } | Sort-Object); if ($v.Count -eq 0) { return 'timeout' }; if ($v.Count % 2) { return [int]$v[[int][Math]::Floor($v.Count / 2)] }; return [int](($v[$v.Count / 2 - 1] + $v[$v.Count / 2]) / 2) }
     foreach ($group in $script:Rows | Group-Object page, visit) {

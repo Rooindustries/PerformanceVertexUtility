@@ -42,6 +42,7 @@ $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope
 $Tag = if ($Part -eq 'both') { 'launchers' } else { 'launchers-' + $Part }
 $script:LogPath = Join-Path $OutDir ($Tag + '.log')
 $script:Failures = 0
+$script:CurrentStep = 'initialization'
 $script:App = $null
 $install = Split-Path (Split-Path $Exe -Parent) -Parent
 $scripts = Join-Path $install 'backend\scripts'
@@ -74,6 +75,7 @@ function Shot([string]$name) {
     $g.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $b.Size); $b.Save((Join-Path $OutDir ('shot-' + $name + '.png')), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()
 }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = "wait for $what"
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
@@ -83,6 +85,7 @@ function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
+    $script:CurrentStep = "check $name"
     Log "nav $name"
 }
 function Select-Tab([string]$id) { Invoke-Element (WaitFor { ById $id } 20 $id); Start-Sleep 1 }
@@ -126,6 +129,7 @@ function Pick([string]$id, [string]$like) {
 }
 function Process-Status([string]$pattern, [double]$seconds, [string]$what) { WaitFor { $s = ById 'ProcessStatus'; if ($s -and $s.Current.Name -match $pattern) { $s.Current.Name } } $seconds $what }
 function Start-RooIndustriesApp {
+    $script:CurrentStep = 'launch app'
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
@@ -278,7 +282,11 @@ try {
     try { $controlEnv = @([LauncherCheckEnv]::Read($controlProcess.Id)) } finally { Stop-OwnedProcess $directControlReceipt; $controlProcess.Dispose() }
     Check (@($controlEnv | Where-Object { $_ -like 'DOTNET_STARTUP_HOOKS=*' }).Count -eq 1) 'control: the environment reader sees DOTNET_STARTUP_HOOKS in a process that was started with it' ("variables read=" + $controlEnv.Count)
 }
-catch { $script:Failures++; Log ('FATAL list check ' + ($_ | Out-String)) }
+catch {
+    $script:Failures++
+    $step = "list check $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+    Log ("FATAL step=$step :: " + ($_ | Out-String))
+}
 
 if ($Part -in 'both', 'governor') {
     try {
@@ -359,7 +367,13 @@ if ($Part -in 'both', 'governor') {
         Check ([bool]$released) 'deleting the rule gives the process it was applied to its normal priority back' ('priority=' + $(if ($secondId) { Probe-Priority $secondId } else { '<no process>' }))
         Shot 'rule-deleted'
     }
-    catch { $script:Failures++; Log ('FATAL governor part ' + ($_ | Out-String)); try { Shot 'fatal-governor' } catch {} }
+    catch {
+        $script:Failures++
+        $step = "governor part $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+        Log ("FATAL step=$step :: " + ($_ | Out-String))
+        try { Shot 'fatal-governor' }
+        catch { Log ('ERROR step=failure screenshot :: ' + ($_ | Out-String)) }
+    }
     finally {
         if ($script:RuleSaved) {
             try {
@@ -483,7 +497,13 @@ if ($Part -in 'both', 'session') {
         Check ([bool]$gone) 'the protected-session task and every SessionHost process of this session are gone after the stop' ("task=" + [bool](Get-ScheduledTask -TaskName $script:SessionTask -ErrorAction SilentlyContinue) + " workers=" + @(Session-Workers $script:ExpectedSessionRoot).Count)
         Check ($null -ne $after -and (Probe-Priority $sessionLauncher.Id) -eq $baselinePriority) 'the launcher probe has its original affinity, memory priority, I/O priority and CPU priority back after the stop' ("before=" + ($baseline | ConvertTo-Json -Compress) + " after=" + (Launcher-State $sessionLauncher.Id | ConvertTo-Json -Compress) + " cpu before=$baselinePriority after=" + (Probe-Priority $sessionLauncher.Id))
     }
-    catch { $script:Failures++; Log ('FATAL protected-session part ' + ($_ | Out-String)); try { Shot 'fatal-session' } catch {} }
+    catch {
+        $script:Failures++
+        $step = "protected-session part $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+        Log ("FATAL step=$step :: " + ($_ | Out-String))
+        try { Shot 'fatal-session' }
+        catch { Log ('ERROR step=failure screenshot :: ' + ($_ | Out-String)) }
+    }
     finally {
         Unplant-Name
         $recoverRoot = if ($script:SessionStopped) { $null } elseif ($script:SessionRoot) { $script:SessionRoot } elseif ($script:ExpectedSessionRoot -and (Test-Path -LiteralPath (Join-Path $script:ExpectedSessionRoot 'session.json'))) { $script:ExpectedSessionRoot } else { $null }

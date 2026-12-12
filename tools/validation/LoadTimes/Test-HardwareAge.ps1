@@ -24,11 +24,13 @@ public static class HardwareCheckU32 {
 $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope]; $CT = [Windows.Automation.ControlType]
 $script:LogPath = Join-Path $OutDir 'hardware.log'
 $script:Failures = 0
+$script:CurrentStep = 'initialization'
 $script:App = $null
 
 function Log([string]$m) { [IO.File]::AppendAllText($script:LogPath, (Get-Date).ToUniversalTime().ToString('HH:mm:ss.fff') + 'Z ' + $m + "`r`n") }
 function Check([bool]$ok, [string]$name, [string]$detail) { if (-not $ok) { $script:Failures++ }; Log ($(if ($ok) { 'PASS ' } else { 'FAIL ' }) + $name + ' :: ' + $detail) }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = "wait for $what"
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
@@ -37,9 +39,11 @@ function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
+    $script:CurrentStep = "check $name"
     Log "nav $name"; Start-Sleep -Milliseconds 800
 }
 function Start-RooIndustriesApp {
+    $script:CurrentStep = 'launch app'
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedProcess $script:App
@@ -94,9 +98,17 @@ try {
     $reread = $false; $deadline = (Get-Date).AddSeconds(60)
     while ((Get-Date) -lt $deadline -and -not $reread) { $reread = (Hardware-Reads) -gt $quick; if (-not $reread) { Start-Sleep 1 } }
     Check $reread 'Home reads the hardware summary again on a visit more than 10 minutes after the last read' ("reads before=$quick after=" + (Hardware-Reads))
-} catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
+} catch {
+    $script:Failures++
+    $step = "hardware $script:CurrentStep at line $($_.InvocationInfo.ScriptLineNumber)"
+    Log ("FATAL step=$step :: " + ($_ | Out-String))
+}
 finally {
-    try { Stop-RooIndustriesApp } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)) }
+    try { Stop-RooIndustriesApp }
+    catch {
+        $script:Failures++
+        Log ('FATAL step=stop app :: ' + ($_ | Out-String))
+    }
     Log ('RESULT failures=' + $script:Failures)
     'x' | Set-Content (Join-Path $OutDir 'hardware.done')
 }

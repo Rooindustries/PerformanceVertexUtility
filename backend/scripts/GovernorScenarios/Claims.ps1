@@ -78,7 +78,7 @@ function Initialize-ClaimsRedirect {
     $script:cleanups.Add({
         $status=Core 'policy-status' @{} $script:claimsRules
         if($status.hostRunning -ne $false){throw ('A governor is still running for '+$script:claimsRules)}
-        foreach($child in $script:probes){if(-not $child.HasExited){$child.Kill();$child.WaitForExit(10000)|Out-Null}}
+        foreach($child in $script:probes){Stop-ScenarioProbe $child}
         Remove-ClaimsProfile $script:claimsProfile
         $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
     })
@@ -1039,7 +1039,7 @@ function Test-ScenarioClaimsExitedProcessIgnored {
     $probe=Start-Probe $path
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
     Assert ($applied.status -eq 'applied') 'Apply once changed the probe'
-    $probe.Kill();$probe.WaitForExit(10000)|Out-Null
+    Stop-ScenarioProbe $probe
     $journal=(Read-RooIndustriesOperationJson $applied.journal).data
     Assert ($journal.status -eq 'applied') 'The journal still says applied after the process exited'
     Save-ClaimsRule (New-Rule $path @{cpuPriority='High'})|Out-Null
@@ -1477,7 +1477,7 @@ function Test-ScenarioClaimsRestoreAfterExit {
     $probe=Start-Probe $path
     $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
     Assert ($applied.status -eq 'applied') 'Apply once changed the probe'
-    $probe.Kill();$probe.WaitForExit(10000)|Out-Null
+    Stop-ScenarioProbe $probe
     Save-ClaimsRule (New-Rule $path @{cpuPriority='High'})|Out-Null
     Assert $true 'A rule for the same app saves because the changed process has exited'
     $status=Restore-ClaimsApplyOnce $applied.journal
@@ -1641,7 +1641,9 @@ function Test-ScenarioCleanupMarkerIsolation {
         Note 'cleanupMarkerIsolation' @{outsideName=$name;outsideValue=$markers.GetValue($name);ownRemaining=$remaining}
         Assert ((Test-Exact $markers.GetValue($name) $sid) -and $remaining.Count -eq 0) 'Cleanup removes its exact root markers while preserving another fixture with the same scenario leaf'
     } finally {
-        Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
+        if($null -ne (Get-Item -LiteralPath $key).GetValue($name)){
+            Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction Stop
+        }
         if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction Stop}
     }
 }

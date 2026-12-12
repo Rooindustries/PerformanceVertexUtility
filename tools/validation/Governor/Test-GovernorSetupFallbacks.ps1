@@ -23,32 +23,14 @@ function Stop-SetupProcess($Process) {
     }
     if(-not $Process.HasExited){throw "PID $($Process.Id) is still running."}
 }
-function Get-FixtureProcessTree {
-    $processes=@(Get-CimInstance Win32_Process -ErrorAction Stop)
-    $owned=@($processes|Where-Object {
-        $_.CreationDate -ge $started -and (
-            $_.ExecutablePath -eq $helperPing -or
-            [string]$_.CommandLine -like ('*"' + $launcher + '"*') -or
-            [string]$_.ExecutablePath -eq $hostExe
-        )
-    }|ForEach-Object ProcessId)
-    do {
-        $children=@(foreach($parentId in $owned){
-            $parentRow=$processes|Where-Object ProcessId -eq $parentId
-            $processes|Where-Object {
-                $_.ParentProcessId -eq $parentId -and $_.CreationDate -ge $parentRow.CreationDate -and
-                    $_.ProcessId -notin $owned
-            }|ForEach-Object ProcessId
-        })
-        $owned+=@($children)
-    }while($children.Count)
-    @($processes|Where-Object {$_.ProcessId -in $owned}|Sort-Object CreationDate -Descending)
-}
-function Track-FixtureProcesses {
-    foreach($process in Get-FixtureProcessTree){
-        $key=[string]$process.ProcessId+'|'+[string]($process.CreationDate.ToFileTimeUtc())
-        $script:HelperProcesses[$key]=$process
-    }
+function New-FixtureJob([string]$Launcher,[string]$Source){
+    $helper=Join-Path (Split-Path $Launcher) 'FixtureJob.exe'
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText($Source)) -OutputAssembly $helper -OutputType ConsoleApplication
+    $assembly=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($helper))
+    $job=$assembly.CreateInstance('GovernorFixtureJob')
+    $body='@echo off' + [Environment]::NewLine + '"%~dp0FixtureJob.exe" ping ' + $job.Name + ' >nul'
+    [IO.File]::WriteAllText($Launcher,$body)
+    return $job
 }
 function Get-LeftTreeDetail([string]$Tree,$RemoveErrors){
     $lines=@($RemoveErrors|ForEach-Object {'remove error: '+[string]$_.TargetObject+': '+$_.Exception.Message})
@@ -73,8 +55,7 @@ $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWa
 if(-not $gateHeld -or @(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue).Count -gt 0 -or (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)){Check $false 'The setup fallback fixture has an isolated Task Scheduler' 'Existing governor or recovery tasks, or another run using them; refusing to touch them';$results|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'setup-fallbacks.json') -Encoding UTF8;'RESULT failures=1';if($gateHeld){$watchdogGate.ReleaseMutex()};$watchdogGate.Dispose();exit 1}
 $id=[Guid]::NewGuid().ToString('N').Substring(0,12)
 $script:SetupProcesses=New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'
-$script:HelperProcesses=@{}
-$started=Get-Date
+$fixtureJob=$null
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $work=Join-Path $env:SystemRoot ('Temp\roo-industries-setup-check-'+$id)
@@ -106,9 +87,6 @@ Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Pare
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination (Join-Path $appRoot 'backend\scripts')
 Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination (Join-Path $appRoot 'backend\scripts')
 $launcher=Join-Path $appRoot 'backend\scripts\Start-RooIndustriesHelper.cmd'
-$helperPing=Join-Path (Split-Path $launcher) 'PING.EXE'
-Copy-Item -LiteralPath $ping -Destination $helperPing
-[IO.File]::WriteAllText($launcher,"@echo off`r`n`"%~dp0PING.EXE`" -n 900 127.0.0.1 >nul`r`n")
 . (Join-Path $appRoot 'backend\scripts\BrandCompatibility.Common.ps1')
 function Set-Worker([string]$Status){
     $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+'[pscustomobject]@{schemaVersion=1;status='''+$Status+''';data=[pscustomobject]@{registered=$true;enabled=$true;paused=$false;worker=[pscustomobject]@{hostRunning=$true}};errors=@([pscustomobject]@{message=''forced '+$Status+'''})}|ConvertTo-Json -Depth 5'
@@ -133,10 +111,8 @@ function Start-Fixture {
     Start-ScheduledTask -TaskName $taskName
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while([string](Get-ScheduledTask -TaskName $taskName).State -ne 'Running' -and $clock.Elapsed.TotalSeconds -lt 20){
-        Track-FixtureProcesses
         Start-Sleep -Milliseconds 200
     }
-    Track-FixtureProcesses
 }
 function Register-UntrustedGovernor {
     $root=Join-Path $work 'untrusted\process-rules'
@@ -222,6 +198,7 @@ function Set-Content {
 $modes=@(@{name='full';prefix=''},@{name='clm';prefix=$clm},@{name='nowmi';prefix=$noTasks})
 $setup=$null
 try {
+    $fixtureJob=New-FixtureJob $launcher (Join-Path $PSScriptRoot 'FixtureJob.cs')
     $setup=Start-SetupPing
     $setupCreated=$setup.StartTime.ToUniversalTime().ToFileTimeUtc()
 
@@ -362,14 +339,12 @@ end;
     } else {Check $false 'The recovery wait returns at once for another process with the same ID and waits for the real setup until it exits' 'no recovery action'}
 
     Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Track-FixtureProcesses
     $run=Invoke-Setup 'nowmi-all-suspend' 'Suspend' $noTasks $setup.Id
     $task=Get-ScheduledTask -TaskName $taskName
     Check ($run.exit -eq 0 -and [string]$task.State -eq 'Disabled' -and $null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and $run.log -match 'could not list the governor tasks') 'When Windows cannot list scheduled tasks or processes, setup finds the governor through schtasks, stops it and continues' ("exit="+$run.exit+" state="+$task.State+" "+$run.log)
     $run=Invoke-Setup 'nowmi-all-resume' 'Resume' $noTasks $setup.Id
     Check ($run.exit -eq 0 -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'Without scheduled-task listing, resume turns the governor back on through schtasks' ("exit="+$run.exit+" "+$run.log)
     Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Track-FixtureProcesses
     $run=Invoke-Setup 'nowmi-suspend' 'Suspend' $noWmi $setup.Id
     $task=Get-ScheduledTask -TaskName $taskName
     Check ($run.exit -eq 0 -and [string]$task.State -eq 'Disabled' -and $null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'When Windows cannot list processes, setup still stops the governor through Task Scheduler and continues' ("exit="+$run.exit+" state="+$task.State+" "+$run.log)
@@ -686,24 +661,14 @@ finally {
             $(if($stopError){$stopError}else{'process exited'})
         $process.Dispose()
     }
-    try {Track-FixtureProcesses}
-    catch {
-        Check $false 'The check listed its helper processes before fixture cleanup' $_.Exception.Message
-        $processCleanupFailed=$true
-    }
-    foreach($leftover in @($script:HelperProcesses.Values|Sort-Object CreationDate -Descending)){
-        $stopError=$null
+    if($fixtureJob){
         try {
-            Stop-FixtureRow $leftover
-            $still=Get-CimInstance Win32_Process -Filter ('ProcessId='+$leftover.ProcessId) -ErrorAction Stop |
-                Where-Object {$_.CreationDate -eq $leftover.CreationDate}
-            if($still){throw "PID $($leftover.ProcessId) is still running after the stop request."}
+            $fixtureJob.Dispose()
+            Check $true 'The fixture launcher job and its children exited'
         } catch {
-            $stopError=$_.Exception.Message
             $processCleanupFailed=$true
+            Check $false 'The fixture launcher job and its children exited' $_.Exception.Message
         }
-        $label='The check ended the process it started ('+$leftover.Name+' '+$leftover.ProcessId+')'
-        Check ($null -eq $stopError) $label $stopError
     }
     foreach($tree in @($work,$policyParent)){
         $marker=Join-Path $tree 'fixture-owner.txt'

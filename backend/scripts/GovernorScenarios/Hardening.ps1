@@ -204,7 +204,10 @@ function Test-ScenarioHostStateReloadFails {
     Save-Rule (New-Rule (Copy-Probe) @{cpuPriority='AboveNormal'} 'Reload rule')|Out-Null
     $statePath=Join-Path $script:policyRoot 'host.json'
     $pause=Join-Path $script:policyRoot 'state-reload-pause.request'
-    $script:cleanups.Add({Remove-Item -LiteralPath $statePath,$pause -Force -ErrorAction SilentlyContinue}.GetNewClosure())
+    $script:cleanups.Add({
+        [IO.File]::Delete($statePath)
+        [IO.File]::Delete($pause)
+    }.GetNewClosure())
     Core 'policy-run' @{durationSeconds=0}|Out-Null
     $saved=(Read-RooIndustriesOperationJson $statePath).data
     $breaks=[ordered]@{
