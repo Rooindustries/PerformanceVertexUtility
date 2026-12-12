@@ -452,7 +452,8 @@ public class RooIndustriesHostRemover {
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
         $batchJournal=Join-Path $operations 'batch-journal.json'
         $originalExclusions=Core 'cleanup-exclusions-status' @{}
-        $protectedExclusions=@{paths=@($originalExclusions.exclusions.paths)+@((Join-Path $apps[0].install 'preferences.txt'));registry=@($originalExclusions.exclusions.registry)}
+        $protectedFile=Join-Path $apps[0].install 'preferences.txt'
+        $protectedExclusions=@{paths=@($originalExclusions.exclusions.paths)+@($protectedFile);registry=@($originalExclusions.exclusions.registry)}
         $savedExclusions=Core 'cleanup-exclusions-save' @{exclusions=$protectedExclusions;expectedRevision=$originalExclusions.revision;confirm=$true}
         $markerRoot=Join-Path $root 'poisoned-environment'
         foreach($folder in 'profile','local','roaming','temp'){
@@ -473,13 +474,23 @@ public class RooIndustriesHostRemover {
         $temporary=New-RooIndustriesTemporaryPath $exclusionPath
         [IO.File]::Move($exclusionPath,$temporary)
         [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
-        $excluded=Core 'cleanup-batch-apply' @{previewPath=$batchPath;reviewHash=(Get-FileHash -LiteralPath $batchPath).Hash;journalPath=$batchJournal;confirm=$true}
+        $batchHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash
+        $batchApply=@{previewPath=$batchPath;reviewHash=$batchHash;journalPath=$batchJournal;confirm=$true}
+        $reader=[IO.File]::OpenRead($temporary)
+        try {
+            $statusBody=@{schemaVersion=1;repoRoot=$repoRoot;ownedRead=$true}|ConvertTo-Json -Compress
+            $reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"
+            $shown=($reply|ConvertFrom-Json).data
+            Assert ($shown.revision -eq $savedExclusions.revision -and $shown.exclusions.paths -contains $protectedFile) 'Status reads the exclusion while another reader holds its temporary copy'
+            $held=Core 'cleanup-batch-apply' $batchApply
+            $blocked=$held.status -eq 'needsReconciliation' -and $held.entries[0].error -like '*still finishing*'
+            Assert ($blocked -and (Test-Path -LiteralPath $protectedFile)) 'A busy exclusion list stops cleanup before it deletes the protected file'
+        } finally {$reader.Dispose()}
+        $excluded=Core 'cleanup-batch-apply' $batchApply
         Assert ($excluded.status -eq 'needsReconciliation' -and $excluded.entries[0].error -like '*Excluded path:*') 'The public batch endpoint enforces exclusions added after review'
         Assert ((Get-FileHash -LiteralPath $exclusionPath).Hash -eq $savedExclusions.revision) 'Cleanup apply recovers the interrupted exclusion list before dispatch'
         foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert ((Test-Path (Join-Path $app.install 'preferences.txt')) -and $null -ne $key) 'Late exclusions preserve both applications before deletion'}finally{if($key){$key.Dispose()}}}
         $null=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$savedExclusions.revision;confirm=$true}
-        $batchHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash
-        $batchApply=@{previewPath=$batchPath;reviewHash=$batchHash;journalPath=$batchJournal;confirm=$true}
         if($makeappx){
             $lookalike='A Store app named like a framework but not one by its manifest'
             $late=@(,@('RooIndustries.NET.Native.Framework.Lookalike',$lookalike))

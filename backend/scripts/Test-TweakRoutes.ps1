@@ -96,6 +96,20 @@ try {
     $exposed=$catalog.status -eq 'completed' -and $merged.settings.Count -eq ($expectedCatalog.settings.Count+1)
     $edgeGrew=$mergedEdge.options.Count -eq ($edgeSetting.options.Count+1)
     Assert ($exposed -and $edgeGrew -and $customPresets -eq 4) 'Capability preview merges the fixture custom settings into the catalog'
+    $temporary=New-RooIndustriesTemporaryPath $imported
+    [IO.File]::Move($imported,$temporary)
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
+    $query=@{schemaVersion=1;repoRoot=$root;fixturePath=$fixture;ownedRead=$true}|ConvertTo-Json -Compress
+    $shown=Read-Json ($query|& $DotNetPath $hostDll 'tweak-catalog' '-')
+    Assert ($shown.data.catalog.settings.name -contains 'Own' -and -not(Test-Path -LiteralPath $imported)) 'The catalog shows the interrupted import without publishing it'
+    $next=$own.Clone()
+    $next.Name='SecondProbe'
+    Save $constructor @{switches=@{second=@{Type='Gp';Header='Second';Params=$next}}}
+    $result=Read-Json (($import|ConvertTo-Json)|& $DotNetPath $hostDll 'tweak-custom-import' '-')
+    Assert ($result.status -eq 'completed') 'A second custom settings import completes'
+    $after=Read-Json ($query|& $DotNetPath $hostDll 'tweak-catalog' '-')
+    $names=$after.data.catalog.settings.name
+    Assert ($names -contains 'Own' -and $names -contains 'Second') 'Import keeps the custom setting shown from an interrupted save alongside the new setting'
     $requestScript=Join-Path $scripts 'Invoke-WindowsTweakRequest.ps1'
     $accepted=try {
         $null=& $requestScript -Action Preview -FixturePath $fixture -DotNetPath $DotNetPath
