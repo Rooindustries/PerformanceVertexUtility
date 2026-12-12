@@ -38,7 +38,14 @@ $plantedValue='C:\RooIndustriesNoSuchFolder\hook.dll'
 $rooHklm='HKLM\SOFTWARE\RooIndustries'
 $knownSkips=@{
     'optimizer-core'=@('SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner')
-    'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
+    'protected-sessions'=@(
+        'SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)',
+        'SKIP The armed session reads the process list at most 5 times a second while it waits for the game and while the game runs (this Windows build has no native launch capture)',
+        'SKIP The session catches the game within 50 ms of its launch (this Windows build has no native launch capture)',
+        'SKIP A second copy started while the game runs is caught within 50 ms (this Windows build has no native launch capture)',
+        'SKIP The armed session catches a later game start within 50 ms (this Windows build has no native launch capture)',
+        'SKIP A new session catches its game within 50 ms (this Windows build has no native launch capture)'
+    )
 }
 $requiredChecks=@{
     'validators'=@(
