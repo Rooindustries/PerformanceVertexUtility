@@ -410,6 +410,9 @@ public sealed class ProcessControlEngine
                 {
                     if (released.Length == 0) return;
                     change.Released = (change.Released ?? []).Concat(released).DistinctBy(claim => claim.Feature + "\n" + claim.Original.GetRawText() + "\n" + claim.Record).ToList();
+#if GOVERNOR_TEST_HOOKS
+                    if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_FAIL_RELEASE_SAVE") == "1") throw new IOException("Could not save the release.");
+#endif
                     Save(journalPath, journal);
                 }
             }
