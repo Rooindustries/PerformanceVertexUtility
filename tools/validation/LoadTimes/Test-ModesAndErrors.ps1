@@ -127,8 +127,17 @@ function Restore-Script([string]$path) {
     $script:Renamed = @($script:Renamed | Where-Object { $_ -ne $receipts[0] }); Log ("restored " + (Split-Path $path -Leaf))
 }
 function Memory-Error { @(Named "Couldn't check your memory").Count -gt 0 }
-function Memory-Loaded { (@(Named 'Apps using the most RAM').Count -gt 0) -and -not (Memory-Error) }
-function Memory-Note { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -like "Couldn't see which apps use the most RAM*" }).Count -gt 0 }
+function Memory-Loaded {
+    $heading = [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Apps using the most RAM')
+    (@(Named 'Memory usage').Count -gt 0) -and $script:Win.FindFirst($TS::Descendants, $heading) -and
+        -not (Memory-Error)
+}
+function Memory-Note {
+    $text = [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)
+    @($script:Win.FindAll($TS::Descendants, $text) | Where-Object {
+        $_.Current.Name -like "Couldn't see which apps use the most RAM*"
+    }).Count -gt 0
+}
 
 $wasSimple = $null
 try {
