@@ -25,4 +25,17 @@
     <Compile Remove="GovernorRunRecord.cs" Condition="'$(GovernorTestHooks)' != 'true'" />
     <Compile Include="../ProcessOutput/RooIndustriesProcessStop.cs" Link="Interop/ProcessStop.cs" />
   </ItemGroup>
+  <Target Name="CompilePublication" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <CommonScript>$(MSBuildProjectDirectory)/../../scripts/BrandCompatibility.Common.ps1</CommonScript>
+      <CommonText>$([System.IO.File]::ReadAllText('$(CommonScript)'))</CommonText>
+      <SourcePattern>(?ms)^namespace RooIndustries\.Storage\s*\{.*?^\}</SourcePattern>
+      <Publication>$([System.Text.RegularExpressions.Regex]::Match($(CommonText), $(SourcePattern)).Value)</Publication>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)Publication.cs" Overwrite="true"
+                      Lines="$([MSBuild]::Escape($(Publication)))" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)Publication.cs" />
+    </ItemGroup>
+  </Target>
 </Project>

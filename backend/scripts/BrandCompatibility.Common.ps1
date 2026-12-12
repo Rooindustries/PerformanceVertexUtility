@@ -424,14 +424,169 @@ function New-RooIndustriesTemporaryPath([string]$Path) {
     return Join-RooIndustriesPathSegment ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name 'The temporary file' 0
 }
 
-function New-RooIndustriesTemporaryFile([string]$Path) {
+function Get-RooIndustriesPublicationSource {
+    return @'
+namespace RooIndustries.Storage
+{
+    using System;
+    using System.IO;
+    using System.Runtime.InteropServices;
+    using System.Security.Cryptography;
+    using System.Security.Principal;
+    using System.Text;
+    using System.Threading;
+    using Microsoft.Win32.SafeHandles;
+
+    public sealed class Publication : IDisposable
+    {
+        public const int DeleteOnClose = 0x04000000;
+        const uint HardLinks = 0x00400000;
+        const uint SynchronizeAndModify = 0x100001;
+        readonly Mutex mutex;
+
+        public static bool SupportsLinks(string path)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(path));
+            string unc = new string(Path.DirectorySeparatorChar, 2);
+            string extended = unc + "?" + Path.DirectorySeparatorChar;
+            if (folder.StartsWith(unc, StringComparison.Ordinal)
+                && (!folder.StartsWith(extended, StringComparison.Ordinal)
+                    || folder.StartsWith(extended + "UNC" + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase))) return false;
+            var volume = new StringBuilder(32768);
+            if (!GetVolumePathName(folder, volume, volume.Capacity)) Fail();
+            string root = volume.ToString();
+            if (GetDriveType(root) == 4) return false;
+            uint flags;
+            if (!GetVolumeInformation(root, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out flags, IntPtr.Zero, 0))
+                Fail();
+            return (flags & HardLinks) != 0;
+        }
+
+        public static string Canonical(string path)
+        {
+            string existing = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+            string rest = "";
+            while (!Directory.Exists(existing))
+            {
+                string parent = Path.GetDirectoryName(existing);
+                if (String.IsNullOrEmpty(parent)) break;
+                rest = Path.Combine(Path.GetFileName(existing), rest);
+                existing = parent;
+            }
+            var buffer = new StringBuilder(1024);
+            uint length = GetLongPathName(existing, buffer, (uint)buffer.Capacity);
+            string full = length == 0 || length >= buffer.Capacity ? existing : buffer.ToString();
+            return Path.GetFullPath(rest.Length == 0 ? full : Path.Combine(full, rest)).TrimEnd(Path.DirectorySeparatorChar);
+        }
+
+        public static string Marker(string folder) { return Canonical(folder).ToUpperInvariant(); }
+
+        public static string MutexName(string marker)
+        {
+            using (var sha = SHA256.Create())
+                return "Global" + Path.DirectorySeparatorChar + "RooIndustriesGovernorSecure-" +
+                    BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(marker)), 0, 16).Replace("-", "");
+        }
+
+        public static Mutex Open(string marker)
+        {
+            string user;
+            using (var identity = WindowsIdentity.GetCurrent()) user = identity.User.Value;
+            string rights = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + user + ")S:(ML;;NW;;;ME)";
+            var attributes = new SecurityAttributes();
+            attributes.Length = Marshal.SizeOf(attributes);
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptor(rights, 1, out attributes.Descriptor, IntPtr.Zero))
+                Fail();
+            try
+            {
+                var handle = CreateMutexEx(ref attributes, MutexName(marker), 0, SynchronizeAndModify);
+                if (handle.IsInvalid) Fail();
+                var result = new Mutex();
+                result.SafeWaitHandle.Dispose();
+                result.SafeWaitHandle = handle;
+                return result;
+            }
+            finally { LocalFree(attributes.Descriptor); }
+        }
+
+        public Publication(string path)
+        {
+            mutex = Open(Marker(Path.GetDirectoryName(Path.GetFullPath(path))));
+            try
+            {
+                if (!mutex.WaitOne(5000))
+                    throw new IOException("The app is moving its data folder. Try saving again in a moment.");
+            }
+            catch (AbandonedMutexException) { }
+            catch { mutex.Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            try { mutex.ReleaseMutex(); }
+            finally { mutex.Dispose(); }
+        }
+
+        public static void Link(FileStream stream, string path)
+        {
+            byte[] name = Encoding.Unicode.GetBytes(Path.GetFileName(path));
+            int offset = IntPtr.Size == 8 ? 20 : 12;
+            byte[] data = new byte[offset + 4 + name.Length];
+            data[0] = 3;
+            BitConverter.GetBytes(name.Length).CopyTo(data, offset - 4);
+            name.CopyTo(data, offset);
+            using (new Publication(path))
+            {
+                IoStatus result;
+                int status = NtSetInformationFile(stream.SafeFileHandle, out result, data, data.Length, 72);
+                if (status != 0)
+                    Marshal.ThrowExceptionForHR(unchecked((int)0x80070000) | RtlNtStatusToDosError(status));
+                stream.Dispose();
+            }
+        }
+
+        static void Fail() { Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error()); }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct IoStatus { public IntPtr Result, Information; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct SecurityAttributes { public int Length; public IntPtr Descriptor; public int Inherit; }
+
+        [DllImport("ntdll.dll")]
+        static extern int NtSetInformationFile(SafeFileHandle file, out IoStatus result, byte[] data, int size, int kind);
+        [DllImport("ntdll.dll")]
+        static extern int RtlNtStatusToDosError(int status);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(
+            string text, int revision, out IntPtr descriptor, IntPtr size);
+        [DllImport("kernel32.dll")]
+        static extern IntPtr LocalFree(IntPtr block);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeWaitHandle CreateMutexEx(ref SecurityAttributes attributes, string name, int flags, uint access);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern uint GetLongPathName(string path, StringBuilder full, uint length);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool GetVolumePathName(string path, StringBuilder root, int length);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetDriveType(string root);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool GetVolumeInformation(string root, IntPtr name, int size, IntPtr number,
+            IntPtr componentLength, out uint flags, IntPtr format, int capacity);
+    }
+}
+'@
+}
+
+function Import-RooIndustriesTemporaryFile {
     if (-not ('RooIndustriesTemporaryFile' -as [type])) {
-        Add-Type -TypeDefinition @'
+        $source = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Storage;
 public sealed class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -450,6 +605,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     public readonly string Name;
     public readonly FileStream Stream;
     readonly string target;
+    bool link;
     string identity;
     bool held = true, finished, published;
     RooIndustriesTemporaryFile(string name, string path, FileStream stream) { Name = name; target = path; Stream = stream; }
@@ -458,8 +614,11 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             try { return new RooIndustriesTemporaryFile(name, path, new FileStream(name, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1)); }
             catch (IOException) { if (File.Exists(name)) return null; throw; }
         }
-        SafeFileHandle file = CreateFileW(name, 0x40010000, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
-        if (!file.IsInvalid) return new RooIndustriesTemporaryFile(name, path, new FileStream(file, FileAccess.Write, 1));
+        bool links = Publication.SupportsLinks(path);
+        SafeFileHandle file = CreateFileW(name, 0x40010000, FileShare.Read, IntPtr.Zero,
+            FileMode.CreateNew, links ? Publication.DeleteOnClose : 0, IntPtr.Zero);
+        if (!file.IsInvalid)
+            return new RooIndustriesTemporaryFile(name, path, new FileStream(file, FileAccess.Write, 1)) { link = links };
         if (Marshal.GetLastWin32Error() != 80) Fail();
         return null;
     }
@@ -471,6 +630,11 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
+            if (link) {
+                WhileDenied(delegate { Publication.Link(Stream, target); });
+                published = true;
+                return;
+            }
             WhileDenied(delegate {
                 published = Renamed(22, 3);
                 if (published) return;
@@ -561,7 +725,12 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     static void Fail() { Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error()); }
 }
 '@
+        Add-Type -TypeDefinition ($source + [Environment]::NewLine + (Get-RooIndustriesPublicationSource))
     }
+}
+
+function New-RooIndustriesTemporaryFile([string]$Path) {
+    Import-RooIndustriesTemporaryFile
     $full = [IO.Path]::GetFullPath($Path)
     for ($attempt = 0; $attempt -lt 16; $attempt++) {
         $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full)), $full)

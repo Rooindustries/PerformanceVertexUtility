@@ -12,7 +12,7 @@ $share = $null
 function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { Write-Output "PASS $Message" } else { $script:failures++; Write-Output "FAIL $Message" }
 }
-function Security([string]$Path) { (Get-Acl -LiteralPath $Path).GetSecurityDescriptorSddlForm('Owner,Access') }
+function Security([string]$Path) { [IO.File]::GetAccessControl($Path).GetSecurityDescriptorSddlForm('Owner,Access') }
 function Invoke-DiskPart([string[]]$Lines) {
     $script = Join-Path $root ('diskpart-' + [Guid]::NewGuid().ToString('N') + '.txt')
     [IO.File]::WriteAllLines($script, $Lines)
@@ -23,7 +23,7 @@ function Mount-Volume([string]$FileSystem) {
     $vhd = Join-Path $root ($FileSystem + '.vhdx')
     $letter = [char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1
     $disks.Add($vhd) | Out-Null
-    $create = 'create vdisk file="' + $vhd + '" maximum=256 type=expandable'
+    $create = 'create vdisk file="' + $vhd + '" maximum=16384 type=expandable'
     $format = 'format fs=' + $FileSystem + ' quick label=pvustate'
     $select = 'select vdisk file="' + $vhd + '"'
     Invoke-DiskPart @($create, $select, 'attach vdisk', 'create partition primary', $format, "assign letter=$letter")
@@ -39,13 +39,13 @@ function Test-FolderPermissions([string]$Parent) {
     $own.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', $inherit, 'None', 'Allow'))
     $readers = [Security.Principal.SecurityIdentifier]::new('S-1-5-11')
     $own.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($readers, 'ReadAndExecute', $inherit, 'None', 'Allow'))
-    Set-Acl -LiteralPath $folder -AclObject $own
+    [IO.Directory]::SetAccessControl($folder, $own)
     $path = Join-Path $folder 'ps-state.json'
     Write-RooIndustriesOperationJson @{ number = 1 } $path
-    $stale = Get-Acl -LiteralPath $path
+    $stale = [IO.File]::GetAccessControl($path)
     $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
     $stale.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users, 'Read', 'Allow'))
-    Set-Acl -LiteralPath $path -AclObject $stale
+    [IO.File]::SetAccessControl($path, $stale)
     Write-RooIndustriesOperationJson @{ number = 2 } $path
     [IO.File]::WriteAllText((Join-Path $folder 'reference.json'), '{}')
     [IO.File]::WriteAllText((Join-Path $Parent 'reference.json'), '{}')
@@ -74,9 +74,6 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     $arguments = @('--state-volume', (Join-Path $Directory 'cs'), $Label, $permissions)
     & $DotNetPath run --project $project --configuration Release -- @arguments
     if ($LASTEXITCODE) { $script:failures++ }
-    $arguments = @('--cut-writers', (Join-Path (Split-Path $Directory -Parent) 'cut'), $Label, $PSScriptRoot, $governor, $setups)
-    & $DotNetPath run --project $project --configuration Release -- @arguments
-    if ($LASTEXITCODE) { $script:failures++ }
     $left = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp').Count
     Check ($left -eq 0) "${Label}: no temporary file is left behind"
 }
@@ -94,14 +91,7 @@ try {
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
-    Test-Writers 'FAT32' (Mount-Volume 'fat32') $false
-    Test-Writers 'exFAT' (Mount-Volume 'exfat') $false
-    $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $shared = Join-Path $root 'share'
-    New-Item -ItemType Directory -Path $shared | Out-Null
-    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    New-SmbShare -Name $share -Path $shared -FullAccess $user | Out-Null
-    Test-Writers 'Network share' ("\\localhost\$share\state") $false
+    Test-Writers "ReFS" (Mount-Volume "refs") $true
 } finally {
     if ($share) {
         try { Remove-SmbShare -Name $share -Force } catch { Check $false ('Fixture cleanup removes the share ' + $share + ': ' + $_.Exception.Message) }

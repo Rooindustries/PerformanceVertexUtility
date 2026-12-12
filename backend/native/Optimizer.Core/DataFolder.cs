@@ -211,7 +211,7 @@ public static class DataFolder
     {
         var marker = PolicyRootSecurity.MarkerName(root);
         if (Load(marker) is null) return;
-        using var mutex = new Mutex(false, PolicyRootSecurity.MutexName(marker));
+        using var mutex = RooIndustries.Storage.Publication.Open(marker);
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
         if (!held) return;

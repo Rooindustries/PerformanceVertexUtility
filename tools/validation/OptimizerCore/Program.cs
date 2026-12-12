@@ -18,6 +18,31 @@ void Check(bool condition, string message)
     Console.WriteLine("PASS " + message);
 }
 if (args is ["--state-volume", var volumeDirectory, var volumeLabel, var volumePermissions]) { VolumeWriteChecks.Run(Check, volumeDirectory, volumeLabel, volumePermissions == "keeps-permissions"); return; }
+if (args.Length == 0)
+{
+    continueOnFailure = true;
+    OperationFileChecks.Run(Check);
+    ReplaceRaceChecks.Run(Check);
+    KilledWriterChecks.Run(Check);
+    ReplaceRaceChecks.InFolder(Path.GetTempPath(), "governor-proof", root =>
+    {
+        var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var governor = Path.Combine(root, "RooIndustriesProcessGovernor.exe");
+        var script = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..",
+            "backend", "scripts", "Build-NativeProcessGovernor.ps1");
+        using var build = Process.Start(new ProcessStartInfo(shell)
+        {
+            ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+                "-OutputPath", governor, "-Force" }
+        })!;
+        build.WaitForExit();
+        if (build.ExitCode != 0) throw new InvalidOperationException("Governor build failed");
+        var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',"
+            + "[Reflection.BindingFlags]'NonPublic,Static')";
+        WriterCutChecks.Mapped(Check, shell, governor, method, root);
+    });
+    return;
+}
 if (args is ["--firmware-provider", var firmwareFixture]) { FirmwareProviderChecks.Run(Check, firmwareFixture); return; }
 if (args is ["--firmware-setup", var setupFixture]) { await ScewinSetupChecks.Run(Check, setupFixture); return; }
 if (args is ["--firmware-download", var downloadDirectory])

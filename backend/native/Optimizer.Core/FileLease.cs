@@ -94,6 +94,7 @@ public sealed class FileLease : IDisposable
     public (FileIdentity Identity, long CreationTime, byte[] Security, uint Attributes) ReadPolicy()
     {
         RequireOrdinary(_handle);
+        using var publication = new RooIndustries.Storage.Publication(Path);
         if (!Standard(_handle).Directory && Standard(_handle).NumberOfLinks != 1) throw new InvalidDataException("Hard-linked file permissions require a separate review.");
         var basic = Basic(_handle);
         return (Identity(_handle), basic.CreationTime, ReadSecurity(_handle), basic.FileAttributes);
@@ -132,6 +133,7 @@ public sealed class FileLease : IDisposable
     {
         RequireOrdinary(_handle);
         var basic = Basic(_handle);
+        using var publication = new RooIndustries.Storage.Publication(Path);
         var standard = Standard(_handle);
         if (!standard.Directory && standard.NumberOfLinks != 1) throw new InvalidDataException("Hard-linked files require a separate ownership review.");
         var canonical = CanonicalName(_handle);

@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -163,7 +164,7 @@ public static class OperationFiles
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         void Publish()
         {
-            using var file = new TemporaryFile(path);
+            using var file = new TemporaryFile(path, replace && Publication.SupportsLinks(path));
             file.Stream.Write(bytes);
             file.Stream.Flush(flushToDisk: true);
 #if GOVERNOR_TEST_HOOKS
@@ -346,13 +347,17 @@ public static class OperationFiles
         private string? identity;
         private bool held = true, finished, published;
 
-        public TemporaryFile(string path)
+        private readonly bool link;
+
+        public TemporaryFile(string path, bool link)
         {
             target = path;
+            this.link = link;
             for (var attempt = 0; ; attempt++)
             {
                 name = TemporaryPath(path);
-                var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
+                var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero,
+                    FileMode.CreateNew, link ? (uint)Publication.DeleteOnClose : 0, IntPtr.Zero);
                 if (!file.IsInvalid) { Stream = new FileStream(file, FileAccess.Write, 1); return; }
                 if (Marshal.GetLastWin32Error() != FileExists || attempt == 15) Fail();
             }
@@ -363,6 +368,12 @@ public static class OperationFiles
             finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
+            if (link)
+            {
+                WhileDenied(target, () => Publication.Link(Stream, target));
+                published = true;
+                return;
+            }
             WhileDenied(target, () =>
             {
                 published = Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix);
