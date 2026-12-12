@@ -26,6 +26,7 @@ $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope
 $script:LogPath = Join-Path $OutDir 'invalidation.log'
 $script:Failures = 0
 $script:Skipped = 0
+$script:CurrentStep = 'initialization'
 $Setting = 'windows.0689e69eedc05770'
 $CheckProfile = 'roo-industries-cache-check'
 $Personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -38,6 +39,7 @@ function Shot([string]$name) {
     $g.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $b.Size); $b.Save((Join-Path $OutDir ('shot-' + $name + '.png')), [Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $b.Dispose()
 }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = $what
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
@@ -49,6 +51,7 @@ function Set-Toggle($e, [bool]$on) {
     if (([string]$pattern.Current.ToggleState -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
 }
 function Nav([string]$name) {
+    $script:CurrentStep = "navigate $name"
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
@@ -239,7 +242,10 @@ try {
     $advanced = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options'
     Set-Toggle $advanced $true; Start-Sleep 1
     $expander = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profiles & tools')) } 20 'Profiles & tools'
-    try { $expander.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
+    Use-Control $expander {
+        $expander.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    } 'Windows tweaks'
+    Start-Sleep 1
     $name = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profile name'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Edit))) } 20 'profile name'
     $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($CheckProfile); Start-Sleep 1
     Log ('profile name set to ' + $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value)
@@ -408,6 +414,7 @@ try {
     Log ('preload helpers before opening Windows tweaks: ' + ((@(Host-Tree $script:App.Id) | ForEach-Object { $_.Name + ':' + (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).PriorityClass }) -join ', '))
     Nav 'Windows tweaks'
     $seen = @{}; $low = @()
+    $script:CurrentStep = 'monitor Windows tweaks preload priority'
     $sample = [Diagnostics.Stopwatch]::StartNew()
     while ($sample.ElapsedMilliseconds -lt 4000) {
         foreach ($p in @(Host-Tree $script:App.Id)) {
@@ -417,7 +424,11 @@ try {
     }
     $summary = ($seen.GetEnumerator() | Sort-Object Value | ForEach-Object { $_.Key + '@' + $_.Value + 'ms' }) -join ', '
     Check ($seen.Count -gt 0 -and $low.Count -eq 0) 'opening Windows tweaks while its preload runs raises the preload helper processes to normal priority' $summary
-} catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }
+} catch {
+    $script:Failures++
+    Log ('FATAL step=' + $script:CurrentStep + ' :: ' + ($_ | Out-String))
+    try { Shot 'fatal' } catch { Log ('ERROR step=fatal screenshot :: ' + $_.Exception.Message) }
+}
 finally {
     foreach ($receipt in $script:ProbeReceipts) { try { Stop-OwnedProcess $receipt } catch { $script:Failures++; Log ('CLEANUP NEEDED: probe retained: ' + $_.Exception.Message) } }
     if ($script:GovernorRule) {

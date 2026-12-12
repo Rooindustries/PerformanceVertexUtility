@@ -475,12 +475,30 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
     $failures.Add("Policy session undo validation failed: $($_.Exception.Message)") | Out-Null
     Write-Host "FAIL Policy session undo validation failed: $($_.Exception.Message)"
 } finally {
+    $cleanupErrors = New-Object System.Collections.Generic.List[string]
+    $processStopFailed = $false
     foreach ($probe in $probes) {
-        try { if (-not $probe.HasExited) { $probe.Kill(); $probe.WaitForExit(5000) | Out-Null } } catch { }
-        $probe.Dispose()
+        try {
+            if (-not $probe.HasExited) { $probe.Kill() }
+            if (-not $probe.WaitForExit(5000)) { throw 'process did not exit after Kill' }
+        } catch {
+            $processStopFailed = $true
+            $cleanupErrors.Add("PID $($probe.Id) stop failed: $($_.Exception.Message)")
+        }
+        finally { $probe.Dispose() }
     }
     foreach ($handle in @($job, $failJob)) { if ($handle -ne [IntPtr]::Zero) { [RooIndustriesPolicyUndoJob]::CloseHandle($handle) | Out-Null } }
-    Remove-Item -LiteralPath $liveRoot -Recurse -Force -ErrorAction SilentlyContinue
+    if ($processStopFailed) {
+        $cleanupErrors.Add("Fixture delete skipped because a probe process did not stop: $liveRoot")
+    } else {
+        try { Remove-Item -LiteralPath $liveRoot -Recurse -Force -ErrorAction Stop }
+        catch { $cleanupErrors.Add("Fixture delete failed for $liveRoot`: $($_.Exception.Message)") }
+    }
+    if (Test-Path -LiteralPath $liveRoot) { $cleanupErrors.Add("Fixture delete left $liveRoot in place.") }
+    foreach ($errorText in $cleanupErrors) {
+        $failures.Add($errorText) | Out-Null
+        Write-Host "FAIL cleanup: $errorText"
+    }
 }
 Check (-not (Test-Path -LiteralPath $liveRoot)) 'The disposable policy folder was removed'
 $stateRoot = Join-Path $repoRoot 'backend\state'

@@ -85,14 +85,50 @@ public static class FakeHost {
         Check ($LASTEXITCODE -ne 0 -and ($output -join ' ') -match 'setup file is empty' -and $kept) ('The '+$copy.label+' Resume refuses an empty setup record and keeps setup recovery: '+(($output|Select-Object -Last 2) -join ' / '))
     }
 } finally {
-    Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
-    foreach($case in $cases){
-        Unregister-ScheduledTask -TaskName $case.task -Confirm:$false -ErrorAction SilentlyContinue
-        $policy=Join-Path $case.root 'process-rules'
-        if(Test-Path -LiteralPath $policy){if((Get-Item -LiteralPath $policy -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){cmd.exe /c rmdir ('"'+$policy+'"')|Out-Null}}
-        foreach($path in @($case.root,($case.root+'-target'))){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
+    $cleanupErrors=New-Object 'System.Collections.Generic.List[string]'
+    $taskCleanupFailed=$false
+    foreach($name in @($watchdog)+@($cases|ForEach-Object {$_.task})){
+        try {
+            $task=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+            if($task){
+                if([string]$task.State -eq 'Running'){Stop-ScheduledTask -TaskName $name -ErrorAction Stop}
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction Stop
+            }
+        } catch {
+            $taskCleanupFailed=$true
+            $cleanupErrors.Add("Task $name cleanup failed: $($_.Exception.Message)")
+        }
+        if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){
+            $taskCleanupFailed=$true
+            $cleanupErrors.Add("Task $name remains registered.")
+        }
     }
-    if(Test-Path -LiteralPath $app){Remove-Item -LiteralPath $app -Recurse -Force}
+    if($taskCleanupFailed){
+        $cleanupErrors.Add("Fixture deletes skipped because a task may still use $app.")
+    } else { foreach($case in $cases){
+        $policy=Join-Path $case.root 'process-rules'
+        if(Test-Path -LiteralPath $policy){
+            if((Get-Item -LiteralPath $policy -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){
+                cmd.exe /c rmdir ('"'+$policy+'"')|Out-Null
+                if($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $policy)){
+                    $cleanupErrors.Add("Junction delete failed for $policy (exit $LASTEXITCODE).")
+                }
+            }
+        }
+        foreach($path in @($case.root,($case.root+'-target'))){
+            if(Test-Path -LiteralPath $path){
+                try {Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop}
+                catch {$cleanupErrors.Add("Fixture delete failed for $path`: $($_.Exception.Message)")}
+                if(Test-Path -LiteralPath $path){$cleanupErrors.Add("Fixture remained after delete: $path")}
+            }
+        }
+    }
+    if(Test-Path -LiteralPath $app){
+        try {Remove-Item -LiteralPath $app -Recurse -Force -ErrorAction Stop}
+        catch {$cleanupErrors.Add("Fixture delete failed for $app`: $($_.Exception.Message)")}
+        if(Test-Path -LiteralPath $app){$cleanupErrors.Add("Fixture remained after delete: $app")}
+    }}
+    foreach($errorText in $cleanupErrors){Write-Output ('FAIL cleanup: '+$errorText);$script:Failed++}
 }
 Check (-not(Test-Path -LiteralPath $app) -and @(Get-ScheduledTask -TaskName ('*'+$id+'*') -ErrorAction SilentlyContinue).Count -eq 0 -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'The scenario removes its tasks, setup recovery task, helper and folders'
 $watchdogGate.ReleaseMutex()

@@ -71,6 +71,7 @@ function Compile([string]$Script,[string]$OutputName){
 try {
     $ping=Join-Path ([Environment]::SystemDirectory) 'ping.exe'
     $pings=@()
+    $pingStopFailed=$false
     try{
         foreach($name in 'older','parent','child'){
             $pings+=Start-Process -FilePath $ping -ArgumentList '-n 900 127.0.0.1' -WindowStyle Hidden -PassThru
@@ -87,9 +88,17 @@ try {
         Check $kept 'The timeout cleanup stops only processes started after their parent' ($left -join '; ')
     }
     finally{
+        $stopErrors=@()
         foreach($process in $pings){
-            if(-not $process.HasExited){$process.Kill();[void]$process.WaitForExit(5000)}
-            $process.Dispose()
+            try {
+                if(-not $process.HasExited){$process.Kill()}
+                if(-not $process.WaitForExit(5000)){throw 'process did not exit after Kill'}
+            } catch {$stopErrors+='PING pid='+$process.Id+' stop error: '+$_.Exception.Message}
+            finally {$process.Dispose()}
+        }
+        if($stopErrors.Count){
+            $pingStopFailed=$true
+            Check $false 'The check stopped its PING fixtures before removing their files' ($stopErrors -join '; ')
         }
     }
     $iscc=@((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),(Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
@@ -480,13 +489,30 @@ $wrapper
     Check ($ran -eq $runs.Count) ('Every one of the '+$runs.Count+' cases runs to the end')
 } finally {
     if('FolderFixture' -as [type]){[FolderFixture]::End()}
-    Remove-RooIndustriesFixtureLinks $work
-    if($admin){Remove-RooIndustriesFixtureLinks $admin;if(Test-Path -LiteralPath $admin){Remove-Item -LiteralPath $admin -Recurse -Force -ErrorAction Continue}}
+    if(-not $pingStopFailed){Remove-RooIndustriesFixtureLinks $work}
+    if($pingStopFailed){
+        Check $false 'The check removed its setup fixture trees' `
+            'fixture removal skipped because a PING fixture did not stop'
+    } elseif($admin){
+        Remove-RooIndustriesFixtureLinks $admin
+        if(Test-Path -LiteralPath $admin){
+            try {Remove-Item -LiteralPath $admin -Recurse -Force -ErrorAction Stop}
+            catch {
+                Check $false 'The check removed its administrator setup fixture' ('remove error: '+$_.Exception.Message)
+            }
+        }
+    }
     if($locked){[void](Open-LockedEntry)}
-    if($programFiles){Remove-RooIndustriesFixtureLinks $programFiles}
-    if($programFiles -and (Test-Path -LiteralPath $programFiles)){Remove-Item -LiteralPath $programFiles -Recurse -Force -ErrorAction Continue}
+    if(-not $pingStopFailed -and $programFiles){Remove-RooIndustriesFixtureLinks $programFiles}
+    if(-not $pingStopFailed -and $programFiles -and (Test-Path -LiteralPath $programFiles)){
+        try {Remove-Item -LiteralPath $programFiles -Recurse -Force -ErrorAction Stop}
+        catch {Check $false 'The check removed its program files fixture' ('remove error: '+$_.Exception.Message)}
+    }
     $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
-    if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue}
+    if(-not $pingStopFailed -and (Test-Path -LiteralPath $work)){
+        try {Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop}
+        catch {Check $false 'The check removed its temporary setup fixture' ('remove error: '+$_.Exception.Message)}
+    }
 }
 Check (-not(Test-Path -LiteralPath $work) -and -not($admin -and (Test-Path -LiteralPath $admin)) -and -not($programFiles -and (Test-Path -LiteralPath $programFiles))) 'The compiled private installer, hive and app folder fixtures are removed'
 $rows|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8

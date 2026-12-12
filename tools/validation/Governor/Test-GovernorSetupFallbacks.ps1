@@ -6,7 +6,45 @@ New-Item -ItemType Directory -Force -Path $OutDir|Out-Null
 $results=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Add([pscustomobject]@{passed=$Condition;check=$Message;detail=$Detail});if($Condition){"PASS $Message"}else{"FAIL $Message :: $Detail"}}
 function Stop-FixtureRow($Row){
-    if((Stop-RooIndustriesProcess $Row.ProcessId $Row.CreationDate 10 $Row.ExecutablePath 10000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
+    $result=Stop-RooIndustriesProcess $Row.ProcessId $Row.CreationDate 10 $Row.ExecutablePath 10000
+    if($result -notin 'Stopped','Gone','Different'){
+        throw "PID $($Row.ProcessId) did not stop cleanly (result: $result)."
+    }
+}
+function Start-SetupPing {
+    $process=Start-Process -FilePath $ping -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
+    $script:SetupProcesses.Add($process)
+    return $process
+}
+function Stop-SetupProcess($Process) {
+    if(-not $Process.HasExited){
+        $Process.Kill()
+        if(-not $Process.WaitForExit(5000)){throw "PID $($Process.Id) did not exit after Kill."}
+    }
+    if(-not $Process.HasExited){throw "PID $($Process.Id) is still running."}
+}
+function Get-FixtureProcessTree {
+    $rows=@(Get-CimInstance Win32_Process -ErrorAction Stop)
+    $owned=@($rows|Where-Object {
+        $_.CreationDate -ge $started -and [string]$_.CommandLine -like ('*'+$work+'*')
+    }|ForEach-Object {$_.ProcessId})
+    do {
+        $children=@(foreach($parentId in $owned){
+            $parentRow=$rows|Where-Object ProcessId -eq $parentId
+            $rows|Where-Object {
+                $_.ParentProcessId -eq $parentId -and $_.CreationDate -ge $parentRow.CreationDate -and
+                    $_.ProcessId -notin $owned
+            }|ForEach-Object ProcessId
+        })
+        $owned+=@($children)
+    }while($children.Count)
+    @($rows|Where-Object {$_.ProcessId -in $owned}|Sort-Object CreationDate -Descending)
+}
+function Track-FixtureProcesses {
+    foreach($process in Get-FixtureProcessTree){
+        $key=[string]$process.ProcessId+'|'+[string]($process.CreationDate.ToFileTimeUtc())
+        $script:HelperProcesses[$key]=$process
+    }
 }
 function Get-LeftTreeDetail([string]$Tree,$RemoveErrors){
     $lines=@($RemoveErrors|ForEach-Object {'remove error: '+[string]$_.TargetObject+': '+$_.Exception.Message})
@@ -30,6 +68,8 @@ $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWatchdogFixture');$gateHeld=$false;try{$gateHeld=$watchdogGate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$gateHeld=$true}
 if(-not $gateHeld -or @(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue).Count -gt 0 -or (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)){Check $false 'The setup fallback fixture has an isolated Task Scheduler' 'Existing governor or recovery tasks, or another run using them; refusing to touch them';$results|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'setup-fallbacks.json') -Encoding UTF8;'RESULT failures=1';if($gateHeld){$watchdogGate.ReleaseMutex()};$watchdogGate.Dispose();exit 1}
 $id=[Guid]::NewGuid().ToString('N').Substring(0,12)
+$script:SetupProcesses=New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'
+$script:HelperProcesses=@{}
 $started=Get-Date
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $local=[Environment]::GetFolderPath('LocalApplicationData')
@@ -85,7 +125,11 @@ function Register-FakeGovernor {
 function Start-Fixture {
     Start-ScheduledTask -TaskName $taskName
     $clock=[Diagnostics.Stopwatch]::StartNew()
-    while([string](Get-ScheduledTask -TaskName $taskName).State -ne 'Running' -and $clock.Elapsed.TotalSeconds -lt 20){Start-Sleep -Milliseconds 200}
+    while([string](Get-ScheduledTask -TaskName $taskName).State -ne 'Running' -and $clock.Elapsed.TotalSeconds -lt 20){
+        Track-FixtureProcesses
+        Start-Sleep -Milliseconds 200
+    }
+    Track-FixtureProcesses
 }
 function Register-UntrustedGovernor {
     $root=Join-Path $work 'untrusted\process-rules'
@@ -163,7 +207,7 @@ function Set-Content {
 $modes=@(@{name='full';prefix=''},@{name='clm';prefix=$clm},@{name='nowmi';prefix=$noTasks})
 $setup=$null
 try {
-    $setup=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
+    $setup=Start-SetupPing
     $setupCreated=$setup.StartTime.ToUniversalTime().ToFileTimeUtc()
 
     if($Scenario -in @('All','UpgradeCommon')){
@@ -294,19 +338,21 @@ end;
         $reusedDone=$reused.WaitForExit(20000)
         Start-Sleep -Seconds 2
         $liveWaiting=-not $live.HasExited
-        $setup.Kill(); $setup.WaitForExit(5000)|Out-Null
+        Stop-SetupProcess $setup
         $liveDone=$live.WaitForExit(20000)
         Check ($reusedDone -and $liveWaiting -and $liveDone) 'The recovery wait returns at once for another process with the same ID and waits for the real setup until it exits' ("reusedDone="+$reusedDone+" liveWaiting="+$liveWaiting+" liveDone="+$liveDone)
-        $setup=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
+        $setup=Start-SetupPing
     } else {Check $false 'The recovery wait returns at once for another process with the same ID and waits for the real setup until it exits' 'no recovery action'}
 
     Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Track-FixtureProcesses
     $run=Invoke-Setup 'nowmi-all-suspend' 'Suspend' $noTasks $setup.Id
     $task=Get-ScheduledTask -TaskName $taskName
     Check ($run.exit -eq 0 -and [string]$task.State -eq 'Disabled' -and $null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and $run.log -match 'could not list the governor tasks') 'When Windows cannot list scheduled tasks or processes, setup finds the governor through schtasks, stops it and continues' ("exit="+$run.exit+" state="+$task.State+" "+$run.log)
     $run=Invoke-Setup 'nowmi-all-resume' 'Resume' $noTasks $setup.Id
     Check ($run.exit -eq 0 -and [string](Get-ScheduledTask -TaskName $taskName).State -ne 'Disabled' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'Without scheduled-task listing, resume turns the governor back on through schtasks' ("exit="+$run.exit+" "+$run.log)
     Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Track-FixtureProcesses
     $run=Invoke-Setup 'nowmi-suspend' 'Suspend' $noWmi $setup.Id
     $task=Get-ScheduledTask -TaskName $taskName
     Check ($run.exit -eq 0 -and [string]$task.State -eq 'Disabled' -and $null -ne (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'When Windows cannot list processes, setup still stops the governor through Task Scheduler and continues' ("exit="+$run.exit+" state="+$task.State+" "+$run.log)
@@ -336,11 +382,11 @@ end;
         $run=Invoke-Setup ('denied-'+$mode.name+'-suspend') 'Suspend' ($mode.prefix+$denyWatchdog) $setup.Id
         $taskState=[string](Get-ScheduledTask -TaskName $taskName).State
         Check ($run.exit -eq 4 -and $taskState -eq 'Running' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue) -and $run.log -match 'could not register setup recovery \(exit [1-9]' -and $run.log -match 'tasks were left running') ('When the recovery task cannot be registered, setup refuses and leaves the governor task enabled and running ('+$mode.name+' mode)') ("exit="+$run.exit+" state="+$taskState+" "+$run.log)
-        $setup.Kill(); $setup.WaitForExit(5000)|Out-Null
+        Stop-SetupProcess $setup
         Start-Sleep -Seconds 3
         $taskState=[string](Get-ScheduledTask -TaskName $taskName).State
         Check ($taskState -eq 'Running' -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) ('Killing setup after the refused suspend leaves the governor task enabled ('+$mode.name+' mode)') ('state='+$taskState)
-        $setup=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n','900','127.0.0.1' -WindowStyle Hidden -PassThru
+        $setup=Start-SetupPing
         $run=Invoke-Setup ('denied-'+$mode.name+'-resume') 'Resume' $mode.prefix $setup.Id
         $taskState=[string](Get-ScheduledTask -TaskName $taskName).State
         Check ($run.exit -eq 0 -and $taskState -ne 'Disabled') ('The installer runs resume after the refused suspend and it succeeds with the governor enabled ('+$mode.name+' mode)') ("exit="+$run.exit+" state="+$taskState+" "+$run.log)
@@ -583,28 +629,91 @@ public static class RooIndustriesSetupResponseHelper {
     }
 } catch {Check $false 'The setup fallback check ran to the end' ($_|Out-String)}
 finally {
+    $taskCleanupFailed=$false
     foreach($name in @($taskName,$untrustedName,$probeName,$watchdog)+@($decoyNames)){
-        try {if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $name -Confirm:$false}} catch {}
-        $ErrorActionPreference='Continue'; & (Join-Path $env:SystemRoot 'System32\schtasks.exe') /Delete /TN ('\'+$name) /F 2>$null|Out-Null; $ErrorActionPreference='Stop'
-        Check ($null -eq (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)) ('The check removed its task '+$name)
+        $taskErrors=@()
+        try {
+            $task=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+            if($task){
+                if([string]$task.State -eq 'Running'){
+                    Stop-ScheduledTask -TaskName $name -ErrorAction Stop
+                }
+                Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction Stop
+            }
+        } catch {$taskErrors+=$_.Exception.Message}
+        if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){
+            $deleteOutput=@(& (Join-Path $env:SystemRoot 'System32\schtasks.exe') /Delete /TN ('\'+$name) /F 2>&1)
+            if($LASTEXITCODE -ne 0){
+                $deleteError=if($deleteOutput.Count){$deleteOutput -join ' '}
+                    else{"schtasks.exe exited $LASTEXITCODE without details."}
+                $taskErrors+=$deleteError
+            }
+        }
+        $taskRemains=$null -ne (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue)
+        $taskDetail=if($taskErrors.Count){$taskErrors -join '; '}
+            elseif($taskRemains){'Task Scheduler still lists '+$name}else{'removed'}
+        Check (-not $taskRemains -and -not $taskErrors.Count) ('The check removed its task '+$name) `
+            $taskDetail
+        if($taskRemains -or $taskErrors.Count){$taskCleanupFailed=$true}
     }
-    if($setup -and -not $setup.HasExited){$setup.Kill();$setup.WaitForExit(5000)|Out-Null}
-    $processes=@(Get-CimInstance Win32_Process)
-    $owned=@($processes|Where-Object {[string]$_.CommandLine -like ('*'+$work+'*')}|ForEach-Object {$_.ProcessId})
-    do {$children=@(foreach($parentId in $owned){$parentRow=$processes|Where-Object ProcessId -eq $parentId;$processes|Where-Object {$_.ParentProcessId -eq $parentId -and $_.CreationDate -ge $parentRow.CreationDate -and $_.ProcessId -notin $owned}|ForEach-Object ProcessId});$owned+=@($children)}while($children.Count)
-    foreach($leftover in @($processes|Where-Object {$_.ProcessId -in $owned -and $_.CreationDate -ge $started})){
+    $processCleanupFailed=$false
+    foreach($process in $script:SetupProcesses){
         $stopError=$null
-        try {Stop-FixtureRow $leftover} catch {$stopError=$_.Exception.Message}
-        $still=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$leftover.ProcessId)|Where-Object {$_.CreationDate -eq $leftover.CreationDate})
-        Check ($null -eq $stopError -and $still.Count -eq 0) ('The check ended the process it started ('+$leftover.Name+' '+$leftover.ProcessId+')') ([string]$stopError)
+        try {Stop-SetupProcess $process}
+        catch {$stopError=$_.Exception.Message;$processCleanupFailed=$true}
+        Check ($null -eq $stopError) ('The check ended its setup process (PING.EXE '+$process.Id+')') `
+            $(if($stopError){$stopError}else{'process exited'})
+        $process.Dispose()
+    }
+    $stopped=@{}
+    for($attempt=0;$attempt -lt 10;$attempt++){
+        try {$processes=Get-FixtureProcessTree}
+        catch {
+            Check $false 'The check listed its helper processes before fixture cleanup' $_.Exception.Message
+            $processCleanupFailed=$true
+            break
+        }
+        if(-not $processes.Count){break}
+        foreach($leftover in $processes){
+            $key=[string]$leftover.ProcessId+'|'+[string]($leftover.CreationDate.ToFileTimeUtc())
+            $script:HelperProcesses[$key]=$leftover
+            if(-not $stopped.ContainsKey($key)){$stopped[$key]=[Collections.Generic.List[string]]::new()}
+            try {Stop-FixtureRow $leftover} catch {$stopped[$key].Add($_.Exception.Message)}
+            try {
+                $still=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$leftover.ProcessId) -ErrorAction Stop|
+                    Where-Object {$_.CreationDate -eq $leftover.CreationDate})
+        if($still.Count){$stopped[$key].Add('PID '+$leftover.ProcessId+' is still running.')}
+            } catch {$stopped[$key].Add('Could not verify PID '+$leftover.ProcessId+': '+$_.Exception.Message)}
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    foreach($process in $script:HelperProcesses.Values){
+        $key=[string]$process.ProcessId+'|'+[string]($process.CreationDate.ToFileTimeUtc())
+        if(-not $stopped.ContainsKey($key)){$stopped[$key]=[Collections.Generic.List[string]]::new()}
+        try {Stop-FixtureRow $process} catch {$stopped[$key].Add($_.Exception.Message)}
+    }
+    foreach($entry in $stopped.GetEnumerator()){
+        $failed=$entry.Value.Count -gt 0
+        if($failed){$processCleanupFailed=$true}
+        $row=$entry.Key -split '\|'
+        Check (-not $failed) ('The check ended its helper process (PID '+$row[0]+')') `
+            $(if($failed){$entry.Value -join '; '}else{'process exited'})
     }
     Start-Sleep -Seconds 1
     foreach($tree in @($work,$policyParent)){
         $marker=Join-Path $tree 'fixture-owner.txt'
         $removeErrors=@()
-        if((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $id){Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable removeErrors}
+        if($taskCleanupFailed -or $processCleanupFailed){
+            $removeDetail='not removed because a fixture task or process did not stop'
+        } elseif((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $id){
+            try {Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction Stop}
+            catch {$removeErrors+= $_}
+        }
         $left=Test-Path -LiteralPath $tree
-        Check (-not $left) 'The check removed its marker-owned fixture tree' $(if($left){Get-LeftTreeDetail $tree $removeErrors})
+        $removeDetail=if($removeErrors.Count){'remove error: '+$removeErrors[0].Exception.Message}
+            elseif($left){Get-LeftTreeDetail $tree $removeErrors}else{'removed'}
+        Check (-not $left -and -not $removeErrors.Count) 'The check removed its marker-owned fixture tree' `
+            $removeDetail
     }
     if($gateHeld){$watchdogGate.ReleaseMutex()}
     $watchdogGate.Dispose()

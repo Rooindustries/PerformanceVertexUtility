@@ -1231,16 +1231,6 @@ try {
 
     Remove-GovernorMarker
     $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
-    $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
-    if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {
-        Remove-Item -LiteralPath $fullTempRoot -Recurse -Force
-    }
-    $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $fullTempRoot)) {
-        Add-Pass 'Resident validation temp output was cleaned up'
-    } else {
-        Add-Failure 'Resident validation temp output remained after cleanup'
-    }
 } catch {
     Add-Failure "Resident backend runtime validation failed: $($_.Exception.Message)"
 } finally {
@@ -1248,16 +1238,36 @@ try {
         $final = Remove-Governor
         if (-not $final.clean) { Add-Failure "Final cleanup could not show the task and governor gone: $($final.problems -join '; ')" }
     }
-    if ($probe) { try { Stop-RooIndustriesValidationProcess $probe } catch { } }
-    foreach ($decoy in $decoys) { try { Stop-RooIndustriesValidationProcess $decoy } catch { } }
+    $processStopFailed = $false
+    if ($probe) {
+        try { Stop-RooIndustriesValidationProcess $probe }
+        catch {
+            $processStopFailed = $true
+            Add-Failure "Probe process $($probe.Id) did not stop: $($_.Exception.Message)"
+        }
+    }
+    foreach ($decoy in $decoys) {
+        try { Stop-RooIndustriesValidationProcess $decoy }
+        catch {
+            $processStopFailed = $true
+            Add-Failure "Decoy process $($decoy.Id) did not stop: $($_.Exception.Message)"
+        }
+    }
     foreach ($item in $suspended) { $item.Dispose() }
     if (-not $cleanupDone) {
-        try { Remove-GovernorMarker } catch { Write-Host "Cleanup: $($_.Exception.Message)" }
+        try { Remove-GovernorMarker } catch { Add-Failure "Governor marker cleanup failed: $($_.Exception.Message)" }
         $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
         $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
-        if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {
-            Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if ($processStopFailed) {
+            Add-Failure "Temporary fixture cleanup left $fullTempRoot because a fixture process did not stop."
+        } elseif ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and
+            (Test-Path -LiteralPath $fullTempRoot)) {
+            try { Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction Stop }
+            catch { Add-Failure "Temporary fixture delete failed for $fullTempRoot`: $($_.Exception.Message)" }
         }
+        $cleanupDone = -not (Test-Path -LiteralPath $fullTempRoot)
+        if ($cleanupDone) { Add-Pass 'Resident validation temp output was cleaned up' }
+        else { Add-Failure "Resident validation temp output remained: $fullTempRoot" }
     }
 }
 

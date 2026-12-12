@@ -22,6 +22,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
+. (Join-Path $PSScriptRoot 'ScenarioReport.Common.ps1')
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -1302,19 +1303,41 @@ switch($Phase){
         $skipped=@($lines|Where-Object {$_ -cmatch '^\S+ (SKIPPED|NOT RUN) '})
         $cleanup=@($lines|Where-Object {$_ -match 'CLEANUP NEEDED'})+@($console|Where-Object {$_ -match 'CLEANUP NEEDED'})
         $result=@($lines|Where-Object {$_ -match 'RESULT failures=(\d+)'})|Select-Object -Last 1
+        Write-ScenarioFailureLines $lines
         foreach($line in $lines){
             if($line -cmatch '^\S+ (PASS|FAIL|SKIPPED) (.*)$'){$text=$Matches[2];$length=[Math]::Min(700,$text.Length);Log ($Matches[1]+' '+$text.Substring(0,$length))}
             elseif($line -cmatch '^\S+ NOT RUN (.*)$'){Log ('SKIPPED '+$Matches[1])}
         }
         if($Scenario -eq 'loadtimes'){
             $rows=@(if(Test-Path -LiteralPath (Join-Path $dir 'loadtimes.csv')){Import-Csv -LiteralPath (Join-Path $dir 'loadtimes.csv')})
-            $bad=@($rows|Where-Object {$_.note -match 'timeout|error' -or -not $_.complete_ms -or -not $_.usable_ms})
-            $aborted=@($lines|Where-Object {$_ -cmatch '^\S+ (FATAL|ERROR) '})
+            $report=Get-LoadtimesFailureDetail $rows $lines
+            $bad=$report.Bad
+            $aborted=$report.Aborted
+            $failureDetail=$report.Detail
             $pageNames='Games','Games/Processes','Games/Background','Remove apps','Graphics drivers','Windows tweaks','Tools','Tools/BIOS settings','Undo changes','Report a bug','Settings','Home','Remove apps/Leftovers','Startup & services','Memory','Timer & cache'
-            foreach($tour in 'tour1','tour2'){foreach($page in $pageNames){$visits=if($page -in 'Remove apps/Leftovers','Startup & services','Memory','Timer & cache'){@('first','revisit')}else{@('first','revisit','third visit')};foreach($visit in $visits){Check (@($rows|Where-Object {$_.tour -eq $tour -and $_.page -eq $page -and $_.visit -eq $visit}).Count -eq 1) ('loadtimes measured '+$tour+' '+$page+' '+$visit) ''}}}
-            foreach($page in 'Start: window','Start: Home'){Check (@($rows|Where-Object {$_.page -eq $page -and $_.tour -like 'cold*'}).Count -eq 3) ('loadtimes measured three cold runs of '+$page) ''}
-            Check (@($rows|Where-Object {$_.page -eq 'Start: Windows tweaks right after launch'}).Count -eq 2) 'loadtimes measured both cold Windows tweaks runs' ''
-            Check ((Test-Path -LiteralPath $done) -and $rows.Count -gt 0 -and $bad.Count -eq 0 -and $aborted.Count -eq 0) 'loadtimes finished and no page timed out or failed' ('rows='+$rows.Count+' bad='+$bad.Count+' '+(@($bad|Select-Object -First 3|ForEach-Object {$_.page+' '+$_.visit+' '+$_.note}) -join ' / '))
+            foreach($tour in 'tour1','tour2'){
+                foreach($page in $pageNames){
+                    $visits=if($page -in 'Remove apps/Leftovers','Startup & services','Memory','Timer & cache'){
+                        @('first','revisit')
+                    }else{@('first','revisit','third visit')}
+                    foreach($visit in $visits){
+                        $count=@($rows|Where-Object {
+                            $_.tour -eq $tour -and $_.page -eq $page -and $_.visit -eq $visit
+                        }).Count
+                        Check ($count -eq 1) ('loadtimes measured '+$tour+' '+$page+' '+$visit) $failureDetail
+                    }
+                }
+            }
+            foreach($page in 'Start: window','Start: Home'){
+                $count=@($rows|Where-Object {$_.page -eq $page -and $_.tour -like 'cold*'}).Count
+                Check ($count -eq 3) ('loadtimes measured three cold runs of '+$page) $failureDetail
+            }
+            $tweakRows=@($rows|Where-Object {$_.page -eq 'Start: Windows tweaks right after launch'})
+            Check ($tweakRows.Count -eq 2) 'loadtimes measured both cold Windows tweaks runs' $failureDetail
+            $badDetail=@($bad|Select-Object -First 3|ForEach-Object {$_.page+' '+$_.visit+' '+$_.note}) -join ' / '
+            $finished=(Test-Path -LiteralPath $done) -and $rows.Count -gt 0 -and
+                $bad.Count -eq 0 -and $aborted.Count -eq 0
+            Check $finished 'loadtimes finished and no page timed out or failed' ($failureDetail+' '+$badDetail)
         } else {
             Check ((Test-Path -LiteralPath $done) -and $failed -eq 0 -and $passed -gt 0 -and $result -match 'RESULT failures=0') ('scenario '+$Scenario+': PASS '+$passed+' FAIL '+$failed+' SKIPPED '+$skipped.Count) ($(if($result){$result}else{'no RESULT line'})+$(if(-not (Test-Path -LiteralPath $done)){' (not finished)'}else{''}))
             Check ($skipped.Count -eq 0) ('scenario '+$Scenario+' skipped no check') (($skipped|Select-Object -First 3) -join ' / ')

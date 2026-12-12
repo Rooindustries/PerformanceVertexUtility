@@ -11,6 +11,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 $ProgressPreference = 'SilentlyContinue'
@@ -31,6 +32,7 @@ public static class LoadTimesU32 {
 [LoadTimesU32]::SetThreadExecutionState([uint32]2147483651) | Out-Null
 $A = [Windows.Automation.AutomationElement]; $TS = [Windows.Automation.TreeScope]; $CT = [Windows.Automation.ControlType]
 $script:LogPath = Join-Path $OutDir 'loadtimes.log'
+$script:CurrentStep = 'initialization'
 $script:Rows = [Collections.Generic.List[object]]::new()
 $script:App = $null; $script:Win = $null
 
@@ -48,12 +50,12 @@ function HasName($name) { Visible (ByName $name) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
 function HasText([string]$pattern) { [bool](@(Texts) -match $pattern) }
 function Enabled($id) { $e = ById $id; $e -and $e.Current.IsEnabled -and -not $e.Current.IsOffscreen }
-function Activate($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+function Activate($e, [string]$page) {
+    $script:CurrentStep = "activate $page"
+    Invoke-Element $e -Page $page
 }
 function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
+    $script:CurrentStep = $what
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 50 }
     throw "Timed out waiting for $what"
@@ -116,7 +118,7 @@ function Add-Memory([string]$tour, [string]$when, $process) {
 }
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    $sw = [Diagnostics.Stopwatch]::StartNew(); Activate $item; return $sw
+    $sw = [Diagnostics.Stopwatch]::StartNew(); Activate $item $name; return $sw
 }
 function Measure-Cycle([Diagnostics.Stopwatch]$sw, [scriptblock]$usable, [string]$id, [double]$timeout) {
     $u = $null; $enabledAt = $null; $seen = $false; $deadline = $sw.ElapsedMilliseconds + $timeout * 1000
@@ -154,15 +156,16 @@ $Advanced = @(
     @{ Name = 'Timer & cache'; Nav = 'Timer & cache'; Usable = { HasName 'Timer & shader cache' }; Complete = 'settle'; Timeout = 60 }
 )
 function Visit([hashtable]$page, [string]$tour, [string]$visit) {
+    $script:CurrentStep = "$tour $visit $($page.Name)"
     if ($page.Before) { Nav $page.Before | Out-Null; Start-Sleep -Milliseconds 1500 }
     if ($page.Nav) { $sw = Nav $page.Nav }
     else {
         $target = WaitFor { ById ($(if ($page.Tab) { $page.Tab } else { $page.Invoke })) } 30 $page.Name
-        $sw = [Diagnostics.Stopwatch]::StartNew(); Activate $target
+        $sw = [Diagnostics.Stopwatch]::StartNew(); Activate $target $page.Name
     }
     if ($page.Nav -and $page.Tab) {
         $target = WaitFor { ById $page.Tab } 30 $page.Name
-        Activate $target
+        Activate $target $page.Name
     }
     if ($page.Tab) {
         WaitFor { $tab = ById $page.Tab; $tab -and $tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } 10 ($page.Name + ' tab selected') | Out-Null
@@ -194,6 +197,7 @@ try {
     Start-Sleep 3
     Wake
     for ($run = 1; $run -le $ColdRuns; $run++) {
+        $script:CurrentStep = "cold run $run launch"
         $s = Start-App
 
         $r = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
@@ -218,7 +222,10 @@ try {
         $null = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
         Start-Sleep 8
         for ($pass = 1; $pass -le $MemoryPasses; $pass++) {
-            foreach ($page in $Pages) { try { Visit $page 'memory' "pass $pass" } catch { Log ("ERROR memory pass $pass $($page.Name) :: " + $_.Exception.Message) } }
+            foreach ($page in $Pages) {
+                try { Visit $page 'memory' "pass $pass" }
+                catch { Log ("ERROR step=memory pass $pass $($page.Name) :: " + ($_ | Out-String)) }
+            }
             Start-Sleep 8
             $p = Get-Process -Id $script:App.Id; $p.Refresh(); Add-Memory 'memory' "after pass $pass" $p
             if ($GcDump) {
@@ -237,6 +244,7 @@ try {
     }
     $tweaks = $Pages | Where-Object { $_.Name -eq 'Windows tweaks' }
     for ($run = 1; $run -le $ColdTweaksRuns; $run++) {
+        $script:CurrentStep = "cold Windows tweaks run $run launch"
         $s = Start-App
         $null = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasName 'Start here' } 90
         $sw = Nav 'Windows tweaks'
@@ -246,6 +254,7 @@ try {
         Start-Sleep 2
     }
     for ($tour = 1; $tour -le $Tours; $tour++) {
+        $script:CurrentStep = "tour$tour Home launch"
         $s = Start-App
         $r = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
         Add-Row "tour$tour" 'Start: Home' 'cold' $r[0] $r[1]
@@ -254,7 +263,11 @@ try {
         Add-Memory "tour$tour" 'after start' $p
         foreach ($visit in 'first', 'revisit', 'third visit') {
             foreach ($page in $Pages) {
-                try { Visit $page "tour$tour" $visit } catch { Log ("ERROR $($page.Name) $visit :: " + $_.Exception.Message); Add-Row "tour$tour" $page.Name $visit $null $null ('error: ' + $_.Exception.Message) }
+                try { Visit $page "tour$tour" $visit }
+                catch {
+                    Log ("ERROR step=tour$tour $visit $($page.Name) :: " + ($_ | Out-String))
+                    Add-Row "tour$tour" $page.Name $visit $null $null ('error: ' + $_.Exception.Message)
+                }
             }
             Start-Sleep 8
             $p = Get-Process -Id $script:App.Id; $p.Refresh()
@@ -264,15 +277,29 @@ try {
             $wasSimple = $true
             try {
                 $wasSimple = Set-SimpleMode $false
-                foreach ($visit in 'first', 'revisit') { foreach ($page in $Advanced) { try { Visit $page "tour$tour" $visit } catch { Add-Row "tour$tour" $page.Name $visit $null $null ('error: ' + $_.Exception.Message) } } }
-            } finally { try { Set-SimpleMode $wasSimple | Out-Null } catch { Log ('could not restore simple mode: ' + $_.Exception.Message) } }
+                foreach ($visit in 'first', 'revisit') {
+                    foreach ($page in $Advanced) {
+                        try { Visit $page "tour$tour" $visit }
+                        catch {
+                            Log ("ERROR step=tour$tour $visit $($page.Name) :: " + ($_ | Out-String))
+                            Add-Row "tour$tour" $page.Name $visit $null $null ('error: ' + $_.Exception.Message)
+                        }
+                    }
+                }
+            } finally {
+                try { Set-SimpleMode $wasSimple | Out-Null }
+                catch { Log ('ERROR step=tour' + $tour + ' restore simple mode :: ' + ($_ | Out-String)) }
+            }
         }
         $p = Get-Process -Id $script:App.Id; Log ("tour$tour cpu ms=" + [int]$p.TotalProcessorTime.TotalMilliseconds + " ws MB=" + [int]($p.WorkingSet64 / 1MB))
         Stop-App
     }
-} catch { Log ("FATAL " + ($_ | Out-String)) }
+} catch { Log ("FATAL step=$script:CurrentStep :: " + ($_ | Out-String)) }
 finally {
-    try { Stop-App } catch { Log ("FATAL " + ($_ | Out-String)) }
+    try {
+        $script:CurrentStep = 'final app shutdown'
+        Stop-App
+    } catch { Log ("FATAL step=$script:CurrentStep :: " + ($_ | Out-String)) }
     'x' | Set-Content (Join-Path $OutDir 'procmon.stop')
     if ($procmon) { $procmon.WaitForExit(15000) | Out-Null }
     $md = @("# App load times: $Label", '', "Machine: $env:COMPUTERNAME. Times in ms from navigation (Start rows: from process launch).", '', '| page | visit | usable ms (median) | state ms (median) | complete ms (median) | samples | timeouts or errors |', '|---|---|---|---|---|---|---|')

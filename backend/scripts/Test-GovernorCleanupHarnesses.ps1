@@ -88,10 +88,14 @@ try {
 } finally {
     if($createdFixture){
         Assert-PlainRecoveryPath $fixture
-        Remove-Item -LiteralPath $fixture -Recurse -Force
-        [IO.File]::Delete($marker)
+        try {Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop}
+        catch {$failed+='fixture delete failed for '+$fixture+': '+$_.Exception.Message}
+        if(Test-Path -LiteralPath $fixture){$failed+='fixture tree remained after delete: '+$fixture}
+        try {[IO.File]::Delete($marker)}
+        catch {$failed+='fixture marker delete failed for '+$marker+': '+$_.Exception.Message}
     }
-    [IO.Directory]::Delete($frame)
+    try {[IO.Directory]::Delete($frame)}
+    catch {$failed+='fixture frame delete failed for '+$frame+': '+$_.Exception.Message}
 }
 if($failed.Count){throw ('These governor cleanup harnesses did not pass: '+($failed -join '; '))}
 'Completed 5 governor cleanup harnesses.'
