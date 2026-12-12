@@ -352,6 +352,9 @@ function Test-ScenarioClaimsLinkedRecords {
     $saved=New-ClaimsSession $id
     $saved['backupManifestPath']=$outside.backup
     Write-ClaimsRecord $files.session $saved
+    Assert-ClaimsRefusedWith $rule @($files.backup,'the session backup is missing','Game priority','CPU priority') 'A restorable session requires its own backup even when its saved path points elsewhere'
+    $saved.restorable=$false
+    Write-ClaimsRecord $files.session $saved
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A session with no backup.json is not read through the full backup path it saved, which points elsewhere'
     Assert (& $untouched) 'The backup that path names is left as it was'
     Write-ClaimsRecord $files.backup ([IO.File]::ReadAllText($outside.backup))

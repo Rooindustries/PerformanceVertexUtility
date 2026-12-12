@@ -748,6 +748,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             var resultSummary = ExtractString(root, "result", "summary");
             if (!string.IsNullOrWhiteSpace(resultSummary)) return resultSummary! + SummarizeControls(root);
 
+            var issue = ExtractIssue(root, "errors") ?? ExtractIssue(root, "warnings");
+            if (!string.IsNullOrWhiteSpace(issue)) return issue;
             var status = ExtractString(root, "status");
             var previewCount = root.TryGetProperty("preview", out var preview) && preview.ValueKind == JsonValueKind.Array ? preview.GetArrayLength() : 0;
             if (previewCount > 0) return (status ?? "Ready") + ": " + previewCount.ToString(CultureInfo.InvariantCulture) + " process control item" + (previewCount == 1 ? "" : "s") + " reviewed." + SummarizeControls(root);
