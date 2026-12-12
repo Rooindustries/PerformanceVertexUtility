@@ -1,4 +1,6 @@
 [
+  {"file": "backend/scripts/Test-GovernorCleanupHarnesses.ps1", "target": "$marker", "reason": "Only the run that exclusively created the sealed frame enters cleanup and removes its marker."},
+  {"file": "backend/scripts/Test-GovernorCleanupHarnesses.ps1", "target": "$frame", "reason": "Exclusive sealed directory creation must succeed before cleanup is armed. Non-recursive removal fails if anything remains after deleting this run's GUID folder and marker."},
   {"file": "backend/scripts/GovernorScenarios/Boundaries.ps1", "target": "'LOG'", "reason": "Placeholder in a limited-user probe script; it is replaced with this scenario's own log file before the probe runs, and the probe expects the delete to be refused."},
   {"file": "backend/scripts/GovernorScenarios/Hardening.ps1", "target": "'@@RULE@@'", "reason": "Placeholder in a limited-user probe script; it is replaced with this scenario's own rule file before the probe runs, and the probe expects the delete to be refused."},
   {"file": "backend/scripts/Test-ProcessPolicyWorker.ps1", "target": "'RULE'", "reason": "Placeholder in a limited-user probe script; it is replaced with this test's own rule file before the probe runs, and the probe expects the delete to be refused."},
