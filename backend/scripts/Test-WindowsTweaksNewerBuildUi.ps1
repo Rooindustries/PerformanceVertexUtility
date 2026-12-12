@@ -4,6 +4,8 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\WindowsTweaksUi\SectionLayout.ps1')
+. (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
+$script:ClickPage='Windows tweaks'
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -67,7 +69,6 @@ function Get-Window{$A::RootElement.FindFirst($TS::Children,(Has $A::ProcessIdPr
 function Find-Id([string]$Id){(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))}
 function Find-Named([string]$Name){(Get-Window).FindFirst($TS::Descendants,(Has $A::NameProperty $Name))}
 function Get-Status{(Find-Id 'WindowsTweaksStatus').Current.Name}
-function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Wait-Enabled([string]$Id,[string]$What,[int]$Seconds=120){
     Wait-Until {$found=Find-Id $Id;if($found -and $found.Current.IsEnabled){$found}} "$What ($Id)" $Seconds
 }
@@ -89,13 +90,13 @@ function Read-FixtureValue([string]$KeySuffix,[string]$Name){
     $null
 }
 function Submit-Review([string]$OpenId,[string]$What){
-    Invoke-Element (Wait-Enabled $OpenId ('the button to review '+$What))
+    Invoke-Element (Wait-Until {Find-Id $OpenId} ('the button to review '+$What)) -Seconds 120
     $approval=Wait-Until {
         $box=Find-Named '2. Yes, these changes look right'
         if($box -and $box.Current.IsEnabled){$box}
     } ('the review of '+$What)
     $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-    Invoke-Element (Wait-Enabled 'WindowsTweaksApply' 'Apply')
+    Invoke-Element (Wait-Until {Find-Id 'WindowsTweaksApply'} 'Apply') -Seconds 120
     Wait-Until {
         $text=Get-Status
         $finished=$text -in 'Windows settings saved','Profile saved'
@@ -295,12 +296,12 @@ try {
         Check ($null -eq $mode) 'Undo removes the preset values'
     }
     Invoke-Step 'The fresh restore point' {
-        Invoke-Element (Wait-Enabled 'WindowsRestorePoints' 'restore points')
+        Invoke-Element (Wait-Until {Find-Id 'WindowsRestorePoints'} 'restore points') -Seconds 120
         Invoke-Element (Wait-Until {Find-Named ('Create restore point'+[char]0x2026)} 'the restore point menu')
         $freshName='Allow a new point even if Windows created one recently'
         $fresh=Wait-Until {Find-Named $freshName} 'the restore point dialog'
         $fresh.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-        Invoke-Element (Wait-Enabled 'PrimaryButton' 'restore point confirmation')
+        Invoke-Element (Wait-Until {Find-Id 'PrimaryButton'} 'restore point confirmation') -Seconds 120
         $status=Wait-Until {$text=Get-Status;if($text -notlike 'Creating*'){$text}} 'the restore point' 120
         Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created'+$on+': '+$status)
         $frequency=Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency'
@@ -308,7 +309,7 @@ try {
     }
     Invoke-Step 'The imported switch round trip' {
         Wait-Ready
-        Invoke-Element (Wait-Enabled 'WindowsImportChoices' 'import')
+        Invoke-Element (Wait-Until {Find-Id 'WindowsImportChoices'} 'import') -Seconds 120
         $dialog=Wait-Until {
             foreach($window in Get-AppWindows){
                 if($window.Current.ClassName -eq '#32770'){return $window}

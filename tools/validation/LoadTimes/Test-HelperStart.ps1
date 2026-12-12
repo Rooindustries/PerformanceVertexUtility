@@ -6,6 +6,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 $ProgressPreference = 'SilentlyContinue'
@@ -92,14 +93,11 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
-function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-}
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"
 }
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp

@@ -4,6 +4,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 $script:SecondaryAppReceipts = [Collections.Generic.List[object]]::new()
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
@@ -52,14 +53,11 @@ function Named([string]$name, $type) {
     if ($type) { $condition = [Windows.Automation.AndCondition]::new($condition, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $type)) }
     @($script:Win.FindAll($TS::Descendants, $condition) | Where-Object { -not $_.Current.IsOffscreen })
 }
-function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-}
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"; Start-Sleep -Milliseconds 800
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"; Start-Sleep -Milliseconds 800
 }
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp

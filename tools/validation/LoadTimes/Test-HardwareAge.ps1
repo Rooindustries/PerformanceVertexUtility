@@ -4,6 +4,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -32,14 +33,11 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
 }
-function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-}
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"; Start-Sleep -Milliseconds 800
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"; Start-Sleep -Milliseconds 800
 }
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp
@@ -70,6 +68,8 @@ try {
     $script:Started = (Get-Date).AddSeconds(-2)
     $before = Hardware-Reads
     $catalogs = @(Timing-Lines 'tweak-catalog').Count
+    $statusBefore = @(Timing-Lines 'timer-refresh-status').Count
+    $confirmedBefore = @(Timing-Lines 'timer-refresh-installed').Count
     Start-RooIndustriesApp
     Nav 'Home'
     $first = $before + 1
@@ -77,7 +77,9 @@ try {
     Check (@(Timing-Lines 'Get-DriverHardwareSummary.ps1')[$before] -match ' ms completed$') 'Home completed the first hardware summary read' ''
     WaitFor { @(Timing-Lines 'tweak-catalog').Count -gt $catalogs } 120 'the Windows tweaks preload after sign-in refresh' | Out-Null
     $startup = Hardware-Reads
-    Check ($startup -eq $first) 'startup without a settings change keeps the first hardware summary' ("reads before=$first after=$startup")
+    $status = @(Timing-Lines 'timer-refresh-status').Count - $statusBefore
+    $confirmed = @(Timing-Lines 'timer-refresh-installed').Count - $confirmedBefore
+    Check ($startup -eq $first) 'startup without a settings change keeps the first hardware summary' "reads before=$first after=$startup timer status=$status confirmed=$confirmed"
     Nav 'Settings'; Start-Sleep 3
     $inventories = @(Timing-Lines 'Get-ProcessInventory.ps1').Count
     Nav 'Home'
