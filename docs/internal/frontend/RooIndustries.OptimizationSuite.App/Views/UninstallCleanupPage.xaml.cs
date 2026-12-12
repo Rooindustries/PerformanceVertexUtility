@@ -20,13 +20,20 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
-            LeftoversTab.Visibility = App.Theme.SimpleMode ? Visibility.Collapsed : Visibility.Visible;
-            if (App.Theme.SimpleMode && ReferenceEquals(CleanupTabs.SelectedItem, LeftoversTab)) CleanupTabs.SelectedIndex = 0;
+            App.Theme.SimpleModeChanged += ApplySimpleMode;
+            ApplySimpleMode();
             ResizeContent();
             await ViewModel.InitializeAsync();
             ResizeContent();
         };
+        Unloaded += (_, _) => App.Theme.SimpleModeChanged -= ApplySimpleMode;
         SizeChanged += (_, _) => ResizeContent();
+    }
+
+    private void ApplySimpleMode()
+    {
+        LeftoversTab.Visibility = App.Theme.SimpleMode ? Visibility.Collapsed : Visibility.Visible;
+        if (App.Theme.SimpleMode && ReferenceEquals(CleanupTabs.SelectedItem, LeftoversTab)) CleanupTabs.SelectedIndex = 0;
     }
 
     public void ShowGroup(string group) { CleanupTabs.SelectedIndex = 0; BulkRemoval.ViewModel.ShowGroup(group); }

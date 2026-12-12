@@ -1,6 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Name,[string]$Click='',[string]$Page='Games',[int]$SettleSeconds=6)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../LoadTimes/CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '../Shared/UiClick.Common.ps1')
 $script:AppReceipt=$null
 $ProgressPreference='SilentlyContinue'
 $W=Join-Path ([IO.Path]::GetTempPath()) 'roo-industries-governor-ui'
@@ -24,7 +25,6 @@ function Log([string]$m){Add-Content -LiteralPath $log -Value ((Get-Date).ToUniv
 function WaitFor([scriptblock]$probe,[double]$seconds,[string]$what){$deadline=(Get-Date).AddSeconds($seconds);while((Get-Date) -lt $deadline){try{$r=& $probe}catch{$r=$null};if($r){return $r};Start-Sleep -Milliseconds 200};throw "Timed out waiting for $what"}
 function ById($root,$id){$root.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$id))}
 function ByNameType($root,$name,$type){$root.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$type)))}
-function Invoke-Element($e){try{$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}}
 function Shot([string]$n){$bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds;$b=New-Object Drawing.Bitmap $bounds.Width,$bounds.Height;$g=[Drawing.Graphics]::FromImage($b);$g.CopyFromScreen($bounds.X,$bounds.Y,0,0,$b.Size);$f=Join-Path $W ('shot-'+$n+'.png');$b.Save($f,[Drawing.Imaging.ImageFormat]::Png);$g.Dispose();$b.Dispose();Log ('screenshot '+$f)}
 function Start-GovernorCaptureApp {
     Stop-GovernorCaptureApp
@@ -41,16 +41,16 @@ try {
     $win=WaitFor {@($A::RootElement.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))|Where-Object {$_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*')})[0]} 120 'main window'
     $h=[IntPtr]::new($win.Current.NativeWindowHandle);[RooIndustriesGovernorUser32]::ShowWindow($h,3)|Out-Null;[RooIndustriesGovernorUser32]::SetForegroundWindow($h)|Out-Null
     $nav=WaitFor {ByNameType $win $Page ([Windows.Automation.ControlType]::ListItem)} 60 ('nav '+$Page)
-    Invoke-Element $nav
+    Invoke-Element $nav -Page $Page -SelectFirst
     if($Page -eq 'Games'){
         $tab=WaitFor {ById $win 'ProcessesTab'} 60 'Processes tab'
-        Invoke-Element $tab
+        Invoke-Element $tab -Page $Page -SelectFirst
         $status=WaitFor {$e=ById $win 'GovernorStatus';if($e -and $e.Current.Name -and $e.Current.Name -notlike 'Checking*'){$e}} 60 'governor status'
         Start-Sleep -Seconds $SettleSeconds
         if($Click){
-            $button=WaitFor {$e=ById $win $Click;if($e -and $e.Current.IsEnabled){$e}} 30 ('enabled '+$Click)
+            $button=WaitFor {ById $win $Click} 30 $Click
             Log ('click '+$Click)
-            Invoke-Element $button
+            Invoke-Element $button -Page $Page -SelectFirst -Seconds 30
             WaitFor {$e=ById $win $Click;$e -and -not $e.Current.IsEnabled} 10 'busy' |Out-Null
             WaitFor {$s=ById $win 'ProcessStatus';$s -and $s.Current.Name -match 'Governor (paused|started)|needs attention'} 120 'governor action result'|Out-Null
             Start-Sleep -Seconds $SettleSeconds

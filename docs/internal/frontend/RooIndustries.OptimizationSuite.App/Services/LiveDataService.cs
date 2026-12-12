@@ -84,7 +84,7 @@ public sealed partial class LiveDataService
             if (invalid is not null)
             {
                 var archive = ProcessRecoveryPath + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
-                File.Move(ProcessRecoveryPath, archive);
+                RooIndustries.Optimizer.OperationFiles.Retire(ProcessRecoveryPath, archive);
                 if (!validCurrent) Interlocked.Exchange(ref _processRecoverySetAside, 1);
                 AppLog.Write("backend", invalid + " Kept the old reference at " + archive);
             }
@@ -149,7 +149,7 @@ public sealed partial class LiveDataService
     private static readonly TimeSpan AppsAge = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan StaleAge = TimeSpan.FromMinutes(5);
     private static readonly AsyncLocal<BackgroundPriority?> Background = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, BackgroundPriority> _backgroundReads = new(StringComparer.Ordinal);
+    private readonly PreloadPriorities _backgroundReads = new();
 
     public async Task<ProcessInventory?> GetProcessInventoryAsync(CancellationToken ct = default)
         => (await GetProcessInventoryResultAsync(ct)).Value;
@@ -163,18 +163,15 @@ public sealed partial class LiveDataService
 
     private async Task<LiveDataResult<T>> SharedResultAsync<T>(string key, TimeSpan maxAge, string scriptFile, CancellationToken ct, Func<T, bool> complete, (string Name, object Value)[]? parameters = null, bool background = false, TimeSpan settle = default) where T : class
     {
-        if (ct.CanBeCanceled) return await RunResultAsync<T>(scriptFile, ct, parameters);
-        if (!background && _backgroundReads.TryGetValue(key, out var running)) running.Raise();
-        var priority = background ? new BackgroundPriority() : null;
-        if (priority is not null) _backgroundReads[key] = priority;
-        (LiveDataResult<T>? value, TimeSpan age) read;
-        try
+        Task<LiveDataResult<T>> Run(BackgroundPriority priority)
         {
-            read = await _shared.ReadAsync(key, maxAge, () => { Background.Value = priority; return RunResultAsync<T>(scriptFile, CancellationToken.None, parameters); },
-                result => result.Value is not null && result.Error is null && complete(result.Value), settle);
+            Background.Value = priority;
+            return RunResultAsync<T>(scriptFile, ct, parameters);
         }
-        finally { if (priority is not null) _backgroundReads.TryRemove(new(key, priority)); }
-        var (value, age) = read;
+        if (ct.CanBeCanceled) return await _backgroundReads.ReadAsync(key, background, Run);
+        var (value, age) = await _backgroundReads.ReadAsync(key, background, priority =>
+            _shared.ReadAsync(key, maxAge, () => Run(priority),
+                result => result.Value is not null && result.Error is null && complete(result.Value), settle));
         var result = value ?? new LiveDataResult<T>(null, AppLog.Failed);
         if (result.Error is not null) LastError = result.Error;
         return age > LiveAge && result.Value is not null ? result with { Stale = true } : result;
@@ -231,6 +228,10 @@ public sealed partial class LiveDataService
                 if (ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return new(null, RooIndustries.Optimizer.OperationFiles.Finishing);
             }
         }
+        catch (RooIndustries.Optimizer.OperationStillFinishingException error) when (error.InnerException is not UnauthorizedAccessException)
+        {
+            return new(null, ProcessProfileRecovery.Saved(ProcessRecoveryPath) ? "Restore the last change first" : error.Message);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return new(null, "The last process recovery could not be checked: " + error.Message);
@@ -240,7 +241,9 @@ public sealed partial class LiveDataService
         catch (Exception error) { return new(null, error.Message); }
         using var governorGate = gate;
         if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
-        var previousGeneration = ReadGeneration(ProcessGenerationPath);
+        string? previousGeneration;
+        try { previousGeneration = ReadGeneration(ProcessGenerationPath); }
+        catch (IOException error) { return new(null, error.Message); }
         var generation = Guid.NewGuid().ToString("N");
         if (!TryWriteGeneration(ProcessGenerationPath, generation, "process profile", out var generationError))
             return new(null, generationError);
@@ -254,7 +257,11 @@ public sealed partial class LiveDataService
             ct,
             [("-ConfirmApply", true), ("-Preset", preset), ("-RecoveryJournal", ProcessApplyPath), ("-RecoveryGeneration", generation)]).ConfigureAwait(false);
         (ProcessProfileRecovery? Recovery, string? Error) settled;
-        try { settled = SettleProcessApply(TimeSpan.FromSeconds(15)); }
+        try { settled = SettleProcessApply(TimeSpan.FromSeconds(15), generation); }
+        catch (RooIndustries.Optimizer.OperationStillFinishingException)
+        {
+            settled = (null, "The apply is still finishing. Restore will be offered once it's done.");
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             settled = (null, "The process apply could not be checked for a restore point: " + error.Message);
@@ -284,7 +291,7 @@ public sealed partial class LiveDataService
     public async Task<LiveDataResult<string>> RestoreProcessProfileResultAsync(ProcessProfileRecovery recovery, CancellationToken ct = default)
     {
         try { await EarlierVersionConsent.RequireAsync(recovery.Path).ConfigureAwait(false); }
-        catch (RooIndustries.Optimizer.EarlierVersionException error) { return new(null, error.Message); }
+        catch (Exception error) when (error is RooIndustries.Optimizer.EarlierVersionException or IOException) { return new(null, error.Message); }
         if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         using var operation = TryOperationLease(ProcessOperationPath, "process profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
@@ -431,7 +438,9 @@ public sealed partial class LiveDataService
         using var operation = TryOperationLease(NvidiaOperationPath, "NVIDIA profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         var realApplyApproved = exportReviewed && userApproved && benchmarkEvidenceAttached;
-        var previousGeneration = ReadGeneration(NvidiaGenerationPath);
+        string? previousGeneration;
+        try { previousGeneration = ReadGeneration(NvidiaGenerationPath); }
+        catch (IOException error) { return new(null, error.Message); }
         string? generation = null;
         if (realApplyApproved)
         {
@@ -499,14 +508,13 @@ public sealed partial class LiveDataService
             && ValidNvidiaRecovery(volatileRecovery, profileId)
             && SameGeneration(volatileRecovery.Generation, generation)) return Task.FromResult<NvidiaProfileRecovery?>(volatileRecovery);
         var path = NvidiaRecoveryIndexPath;
-        if (!File.Exists(path)) return Task.FromResult<NvidiaProfileRecovery?>(null);
         try
         {
-            var recovery = RooIndustries.Optimizer.OperationFiles.Read<NvidiaProfileRecovery>(path);
-            return Task.FromResult(ValidNvidiaRecovery(recovery, profileId)
+            var recovery = RooIndustries.Optimizer.OperationFiles.ReadIfPresent<NvidiaProfileRecovery>(path);
+            return Task.FromResult(recovery is not null && ValidNvidiaRecovery(recovery, profileId)
                 && SameGeneration(recovery.Generation, generation) ? recovery : null);
         }
-        catch
+        catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException)
         {
             return Task.FromResult<NvidiaProfileRecovery?>(null);
         }
@@ -534,7 +542,7 @@ public sealed partial class LiveDataService
     {
         if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } refusal) return new(null, refusal);
         try { await EarlierVersionConsent.RequireAsync(recovery.RollbackManifestPath).ConfigureAwait(false); }
-        catch (RooIndustries.Optimizer.EarlierVersionException error) { return new(null, error.Message); }
+        catch (Exception error) when (error is RooIndustries.Optimizer.EarlierVersionException or IOException) { return new(null, error.Message); }
         using var operation = TryOperationLease(NvidiaOperationPath, "NVIDIA profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         if (await CurrentNvidiaProfileIdAsync(recovery).ConfigureAwait(false) is not { } profileId)
@@ -904,8 +912,8 @@ public sealed partial class LiveDataService
 
     private static string? ReadGeneration(string path)
     {
-        try { return RooIndustries.Optimizer.OperationFiles.Read<RecoveryOperationGeneration>(path).Id; }
-        catch (Exception error) when (error is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException) { return null; }
+        try { return RooIndustries.Optimizer.OperationFiles.ReadIfPresent<RecoveryOperationGeneration>(path)?.Id; }
+        catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { return null; }
     }
 
     private static bool SameGeneration(string? recoveryGeneration, string? currentGeneration)
@@ -932,7 +940,7 @@ public sealed partial class LiveDataService
     {
         if (generation is null)
         {
-            if (File.Exists(path)) File.Delete(path);
+            RooIndustries.Optimizer.OperationFiles.Retire(path);
             return;
         }
         RooIndustries.Optimizer.OperationFiles.Write(path, new RecoveryOperationGeneration(generation));
@@ -992,18 +1000,18 @@ public sealed partial class LiveDataService
 
     private void ClearProcessRecovery(ProcessProfileRecovery recovery)
     {
-        if (ReadProcessRecovery(discardInvalid: false) == recovery && File.Exists(ProcessRecoveryPath)) File.Delete(ProcessRecoveryPath);
-        if (File.Exists(ProcessApplyPath))
+        if (ReadProcessRecovery(discardInvalid: false) == recovery) RooIndustries.Optimizer.OperationFiles.Retire(ProcessRecoveryPath);
+        if (ProcessProfileApplyJournal.Saved(ProcessApplyPath))
         {
-            try { if (PathsEqual(RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileApplyJournal>(ProcessApplyPath).Path, recovery.Path)) File.Delete(ProcessApplyPath); }
+            try { if (PathsEqual(RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileApplyJournal>(ProcessApplyPath).Path, recovery.Path)) RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath); }
             catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
         }
-        if (File.Exists(ProcessGenerationPath)) File.Delete(ProcessGenerationPath);
+        RooIndustries.Optimizer.OperationFiles.Retire(ProcessGenerationPath);
         if (VolatileProcessRecovery.TryGetValue(_recoveryKey, out var current) && current == recovery)
             VolatileProcessRecovery.TryRemove(_recoveryKey, out _);
     }
 
-    private (ProcessProfileRecovery? Recovery, string? Error) SettleProcessApply(TimeSpan wait)
+    private (ProcessProfileRecovery? Recovery, string? Error) SettleProcessApply(TimeSpan wait, string? applyingGeneration = null)
     {
         if (!ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return (null, null);
         using var journalLock = TryProcessApplyLock(wait);
@@ -1020,10 +1028,10 @@ public sealed partial class LiveDataService
         if (!File.Exists(journal.Path))
         {
             var folder = Path.GetDirectoryName(journal.Path)!;
-            if (!RooIndustries.Optimizer.OperationFiles.Temporaries(journal.Path).Any())
+            if (!RooIndustries.Optimizer.OperationFiles.HasInput(journal.Path))
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder);
-                File.Delete(ProcessApplyPath);
+                RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath);
                 return (null, null);
             }
             if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes)))
@@ -1033,29 +1041,32 @@ public sealed partial class LiveDataService
         try { recovery = ProcessProfileRecovery.FromBackup(journal.Path, journal.Generation); }
         catch (JsonException error) { return SetProcessApplyAside("The process backup contains invalid JSON: " + error.Message); }
         if (recovery.ValidationError() is { } invalid) return SetProcessApplyAside(invalid);
-        if (File.Exists(ProcessRecoveryPath))
+        (ProcessProfileRecovery, string) Unsaved(Exception error)
+        {
+            VolatileProcessRecovery[_recoveryKey] = recovery;
+            return (recovery, "The process backup exists, but its recovery reference could not be saved: " + error.Message);
+        }
+        if (ProcessProfileRecovery.Saved(ProcessRecoveryPath))
         {
             ProcessProfileRecovery? saved = null;
             try { saved = RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileRecovery>(ProcessRecoveryPath); }
+            catch (RooIndustries.Optimizer.OperationStillFinishingException error) when (SameGeneration(applyingGeneration, journal.Generation)) { return Unsaved(error); }
             catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
-            if (PathsEqual(saved?.Path, journal.Path)) File.Delete(ProcessApplyPath);
+            if (PathsEqual(saved?.Path, journal.Path)) RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath);
             return (null, null);
         }
         if (!TryWriteGeneration(ProcessGenerationPath, journal.Generation, "process profile", out var generationError)) return (null, generationError);
-        VolatileProcessRecovery[_recoveryKey] = recovery;
         try { RooIndustries.Optimizer.OperationFiles.Write(ProcessRecoveryPath, recovery); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return (recovery, "The process backup exists, but its recovery reference could not be saved: " + error.Message);
-        }
-        File.Delete(ProcessApplyPath);
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Unsaved(error); }
+        VolatileProcessRecovery[_recoveryKey] = recovery;
+        RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath);
         return (recovery, null);
     }
 
     private (ProcessProfileRecovery? Recovery, string? Error) SetProcessApplyAside(string reason)
     {
         var archive = ProcessApplyPath + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
-        File.Move(ProcessApplyPath, archive);
+        RooIndustries.Optimizer.OperationFiles.Retire(ProcessApplyPath, archive);
         Interlocked.Exchange(ref _processRecoverySetAside, 1);
         AppLog.Write("backend", reason + " Kept the old journal at " + archive);
         return (null, null);
@@ -1143,8 +1154,8 @@ public sealed partial class LiveDataService
     private void ClearNvidiaRecovery(NvidiaProfileRecovery recovery)
     {
         var path = NvidiaRecoveryIndexPath;
-        if (File.Exists(path)) File.Delete(path);
-        if (File.Exists(NvidiaGenerationPath)) File.Delete(NvidiaGenerationPath);
+        RooIndustries.Optimizer.OperationFiles.Retire(path);
+        RooIndustries.Optimizer.OperationFiles.Retire(NvidiaGenerationPath);
         if (VolatileNvidiaRecovery.TryGetValue(_recoveryKey, out var current) && current == recovery)
             VolatileNvidiaRecovery.TryRemove(_recoveryKey, out _);
     }

@@ -209,8 +209,9 @@ public sealed class ProtectedSessions
     }
     public ProtectedSessionStatus Status(string root)
     {
-        if (!File.Exists(StatePath(root))) return new(null, Starting(root), null);
-        var state = ReadState(root);
+        var state = OperationFiles.ReadIfPresent<ProtectedSessionState>(StatePath(root));
+        if (state is null) return new(null, Starting(root), null);
+        VerifyReviewedState(root, state);
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
         catch (Exception error) { return new(state, null, error.Message); }
     }
@@ -233,7 +234,7 @@ public sealed class ProtectedSessions
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
         root = Path.GetFullPath(root); previewPath = Path.GetFullPath(previewPath);
         using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
-        if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
+        if (OperationFiles.WriteStarted<ProtectedSessionState>(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
         if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
@@ -330,7 +331,7 @@ public sealed class ProtectedSessions
             finally
             {
                 try { Release(root, state, job, gpuHandles); }
-                finally { gpuHandles?.Dispose(); job?.Dispose(); File.Delete(CommandPath(root)); }
+                finally { gpuHandles?.Dispose(); job?.Dispose(); OperationFiles.Retire(CommandPath(root)); }
             }
             return state;
         }
@@ -339,13 +340,13 @@ public sealed class ProtectedSessions
 
     public bool CancelStart(string root)
     {
-        if (File.Exists(StatePath(root))) return false;
+        if (OperationFiles.WriteStarted<ProtectedSessionState>(StatePath(root))) return false;
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
         using (lease)
         {
-            if (File.Exists(StatePath(root))) return false;
+            if (OperationFiles.WriteStarted<ProtectedSessionState>(StatePath(root))) return false;
             OperationFiles.Write(CancelPath(root), new { atUtc = DateTime.UtcNow });
             return true;
         }
@@ -671,12 +672,12 @@ public sealed class ProtectedSessions
         catch (Exception error) when (error is InvalidDataException or JsonException or FormatException or OverflowException)
         {
             OperationFiles.Write(Path.Combine(root, "command-rejected.json"), new { state.Preview.OperationId, error = error.Message, atUtc = DateTime.UtcNow });
-            File.Delete(CommandPath(root)); return false;
+            OperationFiles.Retire(CommandPath(root)); return false;
         }
-        if (command.Action == "stop") { File.Delete(CommandPath(root)); return true; }
+        if (command.Action == "stop") { OperationFiles.Retire(CommandPath(root)); return true; }
         foreach (var field in state.Games.SelectMany(game => game.Fields).Where(field => field.Name == "affinity")) field.Status = "pending";
         state.DesiredAffinity = command.Affinity!; Save(root, state);
-        job.SetAffinity(ProcessTarget.ParseMask(command.Affinity!.Mask)); File.Delete(CommandPath(root)); return false;
+        job.SetAffinity(ProcessTarget.ParseMask(command.Affinity!.Mask)); OperationFiles.Retire(CommandPath(root)); return false;
     }
     private void VerifyLaunch(ProtectedSessionPreview plan)
     {
@@ -720,12 +721,16 @@ public sealed class ProtectedSessions
     private static ProtectedSessionState ReadState(string root)
     {
         var state = OperationFiles.Read<ProtectedSessionState>(StatePath(root));
+        VerifyReviewedState(root, state);
+        return state;
+    }
+    private static void VerifyReviewedState(string root, ProtectedSessionState state)
+    {
         if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.").WithReason(GovernorReason.IncompleteSessionState);
         ValidatePlan(state.Preview);
         var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash);
         if (state.SchemaVersion != 1 || JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.").WithReason(GovernorReason.SessionSourceChanged);
         ValidateState(root, state);
-        return state;
     }
     // Save runs the same checks before it writes, so the watcher and recovery can always read back the last saved state.
     private static void ValidateState(string root, ProtectedSessionState state)

@@ -504,7 +504,7 @@ public static class PolicyRootSecurity
         if (legacy is not null) FileLease.DeleteTree(temporary, created, relative => relative is ".migrated" or ".migrating" || run.Kept.Contains(relative));
         WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
         var building = Path.Combine(temporary, ".migrating");
-        if (File.Exists(building)) File.Delete(building);
+        OperationFiles.Retire(building);
     }
 
     private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidOperationException;
@@ -565,7 +565,7 @@ public static class PolicyRootSecurity
                         if (CarryFolder(entry.FullName, relative, destination, sourceFinal, kind, run, Skip)) pending.Push((entry.FullName, relative));
                         continue;
                     }
-                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OnlyCopy(entry)) { run.Dropped++; run.Retire.Add(relative); continue; }
+                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OperationFiles.OnlyCopy(entry)) { run.Dropped++; run.Retire.Add(relative); continue; }
                     CarryFile(entry.FullName, relative, destination, sourceFinal, kind, run, final, merge, Skip);
                 }
                 catch (Exception error) when (Recoverable(error) && kind.KeepUntrusted)
@@ -577,15 +577,6 @@ public static class PolicyRootSecurity
             }
         }
         run.Tick(true);
-    }
-
-    private static bool OnlyCopy(FileSystemInfo entry)
-    {
-        var folder = Path.GetDirectoryName(entry.FullName)!;
-        var match = System.Text.RegularExpressions.Regex.Match(entry.Name, @"^(?<target>.+)\.[0-9a-fA-F]{32}\.tmp$");
-        if (match.Success) return !Path.Exists(Path.Combine(folder, match.Groups["target"].Value));
-        if (!System.Text.RegularExpressions.Regex.IsMatch(entry.Name, @"^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$")) return false;
-        return !Directory.EnumerateFileSystemEntries(folder).Any(sibling => entry.Name.StartsWith(OperationFiles.TemporaryPrefix(sibling), StringComparison.Ordinal));
     }
 
     private static bool CarryFolder(string path, string relative, string destination, string sourceFinal, ProtectedFolder kind, Run run, Action<string, string> skip)
@@ -762,7 +753,7 @@ public static class PolicyRootSecurity
                         if (Directory.Exists(Path.Combine(root, relative))) { run.Retire.Add(relative); pending.Push((entry.FullName, relative)); }
                         continue;
                     }
-                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OnlyCopy(entry)) { run.Retire.Add(relative); continue; }
+                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OperationFiles.OnlyCopy(entry)) { run.Retire.Add(relative); continue; }
                     var target = new FileInfo(Path.Combine(root, relative));
                     var source = (FileInfo)entry;
                     if (target.Exists && target.Length == source.Length && target.LastWriteTimeUtc == source.LastWriteTimeUtc)
@@ -946,8 +937,7 @@ public static class PolicyRootSecurity
     public static bool SavedBeforeProtection(string file)
     {
         var full = Normalize(file);
-        var temporaries = OperationFiles.Temporaries(full).Where(File.Exists).ToArray();
-        string[] saved = File.Exists(full) ? [full] : temporaries;
+        var saved = OperationFiles.SavedPaths(full);
         if (saved.Length == 0) return false;
         for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
             if (Marked(MarkerName(directory))) return saved.Any(path => !WrittenAfterProtection(path));

@@ -24,6 +24,25 @@ public sealed class ProcessJob : IDisposable
         if (error == 183) { handle.Dispose(); throw new InvalidOperationException("This session job already exists."); }
         return new(handle);
     }
+    public static bool IsReadOnly(string action) => action is
+        "tweak-catalog" or "tweak-recovery" or "tweak-status" or "restore-point-list" or
+        "protected-session-check" or "protected-session-status" or "process-status" or
+        "policy-status" or "policy-summary" or "governor-log-read" or
+        "cleanup-authority" or "cleanup-exclusions-status" or "cleanup-exclusions-check" or "cleanup-scan" or "tree-entries";
+
+    public static IDisposable OwnRead(SafeProcessHandle process)
+    {
+        var handle = CreateJobObject(IntPtr.Zero, null);
+        try
+        {
+            Check(!handle.IsInvalid, "CreateJobObject");
+            var limits = new ExtendedLimits { Basic = new Limits { Flags = 0x2000 } };
+            Check(SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>()), "SetInformationJobObject(kill on close)");
+            Check(AssignProcessToJobObject(handle, process), "AssignProcessToJobObject");
+            return handle;
+        }
+        catch { handle.Dispose(); throw; }
+    }
     public static ProcessJob? Open(string operationId)
     {
         var handle = OpenJobObject(0x6, false, Name(operationId));
@@ -102,14 +121,22 @@ public sealed class ProcessJob : IDisposable
         public UIntPtr Affinity;
         public uint PriorityClass, SchedulingClass;
     }
+    [StructLayout(LayoutKind.Sequential)] private struct ExtendedLimits
+    {
+        public Limits Basic;
+        public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
     [StructLayout(LayoutKind.Sequential)] private struct CompletionPort { public IntPtr Key, Port; }
     private sealed class JobHandle() : SafeHandleZeroOrMinusOneIsInvalid(true)
     {
         protected override bool ReleaseHandle() => CloseHandle(handle);
     }
-    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern JobHandle CreateJobObject(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern JobHandle CreateJobObject(IntPtr attributes, string? name);
     [DllImport("kernel32.dll", EntryPoint = "OpenJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern JobHandle OpenJobObject(uint access, bool inherit, string name);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(JobHandle job, ProcessHandle process);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(JobHandle job, SafeProcessHandle process);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(JobHandle job, int kind, ref ExtendedLimits value, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool IsProcessInJob(ProcessHandle process, JobHandle job, out bool result);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(JobHandle job, int kind, ref Limits value, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(JobHandle job, int kind, ref CompletionPort value, uint size);

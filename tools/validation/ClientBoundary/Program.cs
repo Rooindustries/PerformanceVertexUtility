@@ -258,7 +258,7 @@ try
     }
     var stranded = new List<string>();
     await CpuPanelChecks.Run(stranded, repo, fixture);
-    await ProfilePointerChecks.Run(stranded, fixture, repo);
+    await ProfilePointerChecks.Run(stranded, fixture, repo, cleanupOperations);
     using (var realMarkers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots"))
     {
         var leaked = (realMarkers?.GetValueNames() ?? []).Where(name => name.StartsWith(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(fixture), StringComparison.OrdinalIgnoreCase)).ToArray();

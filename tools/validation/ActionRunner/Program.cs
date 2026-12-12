@@ -4,6 +4,11 @@ using RooIndustries.Optimizer;
 using System.Text.Json;
 
 if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The action runner fixture requires Windows PowerShell.");
+if (args is ["host-owner", var action, var output])
+{
+    await new OptimizerService(new BackendLocator(), Path.GetDirectoryName(output)).HoldRestorePointQueryAsync(action, output);
+    return;
+}
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-action-runner-" + Guid.NewGuid().ToString("N"));
 var previousBackend = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT");
 var previousFixture = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_FIXTURE_ROOT");
@@ -51,6 +56,21 @@ try
     await File.WriteAllTextAsync(Path.Combine(scripts, "Invoke-NvidiaNipExecutor.ps1"), FixtureScripts.Nvidia);
     var service = new LiveDataService(new BackendLocator(), recoveryDirectory);
     var reopened = new LiveDataService(new BackendLocator(), recoveryDirectory);
+    var profile = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "backend", "profiles")).FullName, "protected-processes.json");
+    var orphan = OperationFiles.TemporaryPath(profile);
+    File.WriteAllText(orphan, """{"protectedProcesses":[]}""");
+    File.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-1));
+    Check(await OptimizerService.OwnerExitAsync(root, "restore-point-preview") && File.Exists(profile) && !File.Exists(orphan),
+        "restore-point-preview publishes recovered input and finishes its write after the owner exits");
+    Check(await OptimizerService.OwnerExitAsync(root, "restore-point-list"), "restore-point-list exits with the owner during enumeration");
+    Check(await new OptimizerService(new BackendLocator(), recoveryDirectory).ReadOrphanAsync(root),
+        "policy-summary ignores a torn first save and reports locked or damaged published settings");
+    foreach (var key in new[] { "catalog", "recovery", "status" })
+        foreach (var raise in new[] { "on return", "after registration", "during start", "before start", "before preload" })
+        {
+            var priority = await new OptimizerService(new BackendLocator(), recoveryDirectory).PreloadOrderAsync(key, raise);
+            Check(priority == System.Diagnostics.ProcessPriorityClass.Normal, $"{key} helper runs at normal priority when raised {raise}", priority);
+        }
 
     var generic = Path.Combine(scripts, "fixture.ps1");
     const int failedExit = 7;

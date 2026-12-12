@@ -188,7 +188,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyEffects()
     {
-        RadialOverlay.Visibility = App.Theme.ReducedEffects ? Visibility.Collapsed : Visibility.Visible;
+        RadialOverlay.Visibility = App.Settings.IsReady && !App.Theme.ReducedEffects ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void SelectNav(string tag)

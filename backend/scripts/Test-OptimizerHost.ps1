@@ -234,6 +234,19 @@ try {
     finally {$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$dataFolder;[IO.Directory]::Delete($unmarked)}
     $refused=($reply|ConvertFrom-Json).error.message -like '*marked test fixture folder*'
     Assert $refused 'A test helper refuses a data folder outside a marked test fixture folder'
+    $policy=[IO.Directory]::CreateDirectory((Join-Path $root 'heartbeat')).FullName
+    $worker=Get-Process -Id $PID
+    $identity=@{processId=$PID;creationTimeFileTimeUtc=$worker.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();executablePath=$worker.Path}
+    $state=@{schemaVersion=1;owner=Get-RooIndustriesOperationOwner;status='running';host=$identity;instances=@();errors=@();updatedAtUtc=[DateTime]::UtcNow.ToString('o')}
+    Write-RooIndustriesOperationJson $state (Join-Path $policy 'host.json')
+    $heartbeat=Join-Path $policy 'heartbeat.json'
+    [IO.File]::WriteAllText($heartbeat,'null')
+    foreach($owned in $true,$false){
+        $body=@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policy;ownedRead=$owned}|ConvertTo-Json -Compress
+        $reply=@($body|& $DotNetPath $hostDll 'policy-status' '-') -join "`n"
+        $status=($reply|ConvertFrom-Json).data
+        Assert ($status.hostRunning -eq $true -and $status.error -ceq 'Operation data is empty.' -and [IO.File]::ReadAllText($heartbeat) -ceq 'null') ('A damaged published heartbeat is reported for a live worker, ownedRead='+$owned)
+    }
     $probeRepo=Join-Path $root 'probe-repo'
     $helperLog=Join-Path $root 'helper-environment.log'
     $probeScripts=Join-Path $probeRepo 'backend\scripts'
@@ -452,7 +465,8 @@ public class RooIndustriesHostRemover {
         Core 'cleanup-batch-preview' @{cleanupOperations=@($reviews|ForEach-Object {$_.operation});outputPath=$batchPath}|Out-Null
         $batchJournal=Join-Path $operations 'batch-journal.json'
         $originalExclusions=Core 'cleanup-exclusions-status' @{}
-        $protectedExclusions=@{paths=@($originalExclusions.exclusions.paths)+@((Join-Path $apps[0].install 'preferences.txt'));registry=@($originalExclusions.exclusions.registry)}
+        $protectedFile=Join-Path $apps[0].install 'preferences.txt'
+        $protectedExclusions=@{paths=@($originalExclusions.exclusions.paths)+@($protectedFile);registry=@($originalExclusions.exclusions.registry)}
         $savedExclusions=Core 'cleanup-exclusions-save' @{exclusions=$protectedExclusions;expectedRevision=$originalExclusions.revision;confirm=$true}
         $markerRoot=Join-Path $root 'poisoned-environment'
         foreach($folder in 'profile','local','roaming','temp'){
@@ -470,12 +484,29 @@ public class RooIndustriesHostRemover {
         $message='A Host started with USERPROFILE, LOCALAPPDATA, APPDATA, TEMP, TMP and ComSpec pointing at marker values'
         $message+=' gives its helpers the same user folders as without them'
         Assert ($poisonedHelpers -ceq $plainHelpers -and $leaked.Count -eq 0) $message
-        $excluded=Core 'cleanup-batch-apply' @{previewPath=$batchPath;reviewHash=(Get-FileHash -LiteralPath $batchPath).Hash;journalPath=$batchJournal;confirm=$true}
-        Assert ($excluded.status -eq 'needsReconciliation' -and $excluded.entries[0].error -like '*Excluded path:*') 'The public batch endpoint enforces exclusions added after review'
-        foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert ((Test-Path (Join-Path $app.install 'preferences.txt')) -and $null -ne $key) 'Late exclusions preserve both applications before deletion'}finally{if($key){$key.Dispose()}}}
-        $null=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$savedExclusions.revision;confirm=$true}
+        $temporary=New-RooIndustriesTemporaryPath $exclusionPath
+        [IO.File]::Move($exclusionPath,$temporary)
+        [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
         $batchHash=(Get-FileHash -LiteralPath $batchPath -Algorithm SHA256).Hash
         $batchApply=@{previewPath=$batchPath;reviewHash=$batchHash;journalPath=$batchJournal;confirm=$true}
+        $statusBody=@{schemaVersion=1;repoRoot=$repoRoot;ownedRead=$true}|ConvertTo-Json -Compress
+        $reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"
+        $shown=($reply|ConvertFrom-Json).data
+        Assert ($shown.revision -eq $savedExclusions.revision -and $shown.exclusions.paths -contains $protectedFile) 'Status reads the interrupted exclusion before another reader takes the file'
+        $reader=[IO.File]::OpenRead($temporary)
+        try {
+            $reply=@($statusBody|& $DotNetPath $hostDll 'cleanup-exclusions-status' '-') -join "`n"
+            $busy=$reply|ConvertFrom-Json
+            Assert ($busy.status -eq 'failed' -and $busy.error.type -eq 'OperationStillFinishingException') 'Status asks for a retry while another reader holds the exclusion list'
+            $held=Core 'cleanup-batch-apply' $batchApply
+            $blocked=$held.status -eq 'needsReconciliation' -and $held.entries[0].error -like '*still finishing*'
+            Assert ($blocked -and (Test-Path -LiteralPath $protectedFile)) 'A busy exclusion list stops cleanup before it deletes the protected file'
+        } finally {$reader.Dispose()}
+        $excluded=Core 'cleanup-batch-apply' $batchApply
+        Assert ($excluded.status -eq 'needsReconciliation' -and $excluded.entries[0].error -like '*Excluded path:*') 'The public batch endpoint enforces exclusions added after review'
+        Assert ((Get-FileHash -LiteralPath $exclusionPath).Hash -eq $savedExclusions.revision) 'Cleanup apply recovers the interrupted exclusion list before dispatch'
+        foreach($app in $apps){$key=$hive.OpenSubKey($app.dataPath);try{Assert ((Test-Path (Join-Path $app.install 'preferences.txt')) -and $null -ne $key) 'Late exclusions preserve both applications before deletion'}finally{if($key){$key.Dispose()}}}
+        $null=Core 'cleanup-exclusions-save' @{exclusions=$originalExclusions.exclusions;expectedRevision=$savedExclusions.revision;confirm=$true}
         if($makeappx){
             $lookalike='A Store app named like a framework but not one by its manifest'
             $late=@(,@('RooIndustries.NET.Native.Framework.Lookalike',$lookalike))

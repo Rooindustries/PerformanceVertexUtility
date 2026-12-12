@@ -25,6 +25,7 @@ try
     if (args.Length > 2 && !string.Equals(Path.GetFullPath(request.RepoRoot), Path.GetFullPath(args[2]), StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Request repository differs from the selected application backend.");
     if (request.SchemaVersion != 1) throw new InvalidDataException("Unsupported optimizer request version.");
+    OperationFiles.ReadOnlyHost = fromInput && request.OwnedRead && request.Confirm != true && ProcessJob.IsReadOnly(action);
 #if GOVERNOR_TEST_HOOKS
     if (TestStorage.DataTree is not null)
     {
@@ -59,6 +60,8 @@ try
     object data;
     switch (action)
     {
+        case "timer-refresh-status":
+            data = new { message = TimerStartupControl.InstalledRefreshStatus() }; break;
         case "timer-refresh-installed":
             RequireConfirmation(request);
             data = new { message = TimerStartupControl.RefreshInstalled() }; break;
@@ -283,7 +286,7 @@ try
             new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).SetPaused(request.Paused ?? throw new InvalidDataException("Choose whether the governor is paused."), Require(request.RepoRoot, "repository root"));
             data = new { paused = request.Paused };
             break;
-        case "cleanup-authority": data = Authority(request); break;
+        case "cleanup-authority": data = Authority(request, out _); break;
         case "cleanup-exclusions-status":
             data = new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read();
             break;
@@ -409,24 +412,27 @@ static ApplicationCleanup Cleanup(HostRequest request) => new(() => CleanupConte
     registrationsFolder: ApplicationCleanupRegistrations.DefaultFolder);
 static CleanupBatch Batch(HostRequest request) => new((source, appId) => Cleanup(request with { QueueJournalPath = source, AppId = appId }));
 
-static CleanupAuthority Authority(HostRequest request)
+static CleanupAuthority Authority(HostRequest request, out byte[]? snapshot)
 {
 #if GOVERNOR_TEST_HOOKS
     string[] fixture = ["-AllowFixtureExecution"];
 #else
     string[] fixture = [];
 #endif
-    string[] arguments = ["-QueueJournalPath", Require(request.QueueJournalPath, "removal queue journal"), "-AppId", Require(request.AppId, "app ID")];
-    var result = RunScript(request.RepoRoot, "Get-CleanupAuthority.ps1", arguments, fixture);
+    var source = Require(request.QueueJournalPath, "removal queue journal");
+    snapshot = OperationFiles.ReadOnlyHost ? OperationFiles.ReadBytes<JsonElement>(source) : null;
+    string[] arguments = ["-QueueJournalPath", source, "-AppId", Require(request.AppId, "app ID")];
+    if (snapshot is not null) fixture = [.. fixture, "-QueueFromInput"];
+    var result = RunScript(request.RepoRoot, "Get-CleanupAuthority.ps1", arguments, fixture, snapshot);
     return result.Deserialize<CleanupAuthority>(OperationFiles.Json) ?? throw new InvalidDataException("Cleanup authority was not returned.");
 }
 
 static CleanupContext CleanupContextFor(HostRequest request)
 {
-    var authority = Authority(request);
+    var authority = Authority(request, out var snapshot);
     authority.Verify(Require(request.AppId, "app ID"), authority.ProviderIdentityHash);
     var source = Path.GetFullPath(Require(request.QueueJournalPath, "queue journal"));
-    var queue = OperationFiles.Read<JsonElement>(source);
+    var queue = snapshot is null ? OperationFiles.Read<JsonElement>(source) : OperationFiles.Deserialize<JsonElement>(snapshot);
     var entries = queue.GetProperty("plan").GetProperty("entries").EnumerateArray().ToArray();
     var selected = entries.Where(entry => entry.GetProperty("appId").GetString() == request.AppId).ToArray();
     if (selected.Length != 1 || !selected[0].TryGetProperty("appSnapshot", out var app)) throw new InvalidDataException("The completed queue has no unique saved application metadata.");
@@ -477,26 +483,35 @@ static CleanupApplication Application(JsonElement app)
     };
 }
 
-static JsonElement RunScript(string repoRoot, string script, string[] arguments, params string[] switches)
+static JsonElement RunScript(string repoRoot, string script, string[] arguments, string[] switches, byte[]? input = null)
 {
     var parameters = new List<(string, object)>();
     if (arguments.Length % 2 != 0) throw new InvalidDataException("Provider parameters must be name/value pairs.");
     for (var index = 0; index < arguments.Length; index += 2) parameters.Add((arguments[index], arguments[index + 1]));
     foreach (var name in switches) parameters.Add((name, true));
     var start = RuntimeEnvironment.PowerShell(Path.Combine(repoRoot, "backend", "scripts", script), parameters);
+    start.RedirectStandardInput = input is not null;
     using var process = Process.Start(start) ?? throw new InvalidOperationException("The Windows provider did not start.");
     var output = process.StandardOutput.ReadToEndAsync();
     var errors = process.StandardError.ReadToEndAsync();
+    var written = input is null ? Task.CompletedTask : SendInput(process.StandardInput, input);
     if (!process.WaitForExit(60000)) { process.Kill(entireProcessTree: true); process.WaitForExit(); throw new TimeoutException("The Windows inventory provider did not finish."); }
     var text = output.GetAwaiter().GetResult();
     var stderr = errors.GetAwaiter().GetResult();
     if (process.ExitCode != 0) throw new InvalidOperationException(script + " failed with exit " + process.ExitCode + ": " + stderr);
+    written.GetAwaiter().GetResult();
     using var document = JsonDocument.Parse(text);
     return document.RootElement.Clone();
+
+    static async Task SendInput(StreamWriter writer, byte[] bytes)
+    {
+        using (writer) await writer.BaseStream.WriteAsync(bytes);
+    }
 }
 
 sealed record HostRequest
 {
+    public bool OwnedRead { get; init; }
     public required int SchemaVersion { get; init; }
     public required string RepoRoot { get; init; }
     public string? FixturePath { get; init; }

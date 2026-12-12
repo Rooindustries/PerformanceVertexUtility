@@ -60,6 +60,7 @@ function Log([string]$m) { [IO.File]::AppendAllText($script:LogPath, (Get-Date).
 function Check([bool]$ok, [string]$name, [string]$detail) { if (-not $ok) { $script:Failures++ }; Log ($(if ($ok) { 'PASS ' } else { 'FAIL ' }) + $name + ' :: ' + $detail) }
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 $probeFile = $null
 $sessionLauncherFile = $null
@@ -78,14 +79,11 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
     throw "Timed out waiting for $what"
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
-function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-}
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"
 }
 function Select-Tab([string]$id) { Invoke-Element (WaitFor { ById $id } 20 $id); Start-Sleep 1 }
 function Find-PickItem($combo, [string]$like) {
@@ -300,7 +298,7 @@ if ($Part -in 'both', 'governor') {
         Log ('picked ProcessPicker probe ' + $probeName + ' pid=' + $probeId)
         Log (Process-Status '^Controls for' 60 'probe controls')
         Pick 'cpuPriority' 'Below normal'
-        Invoke-Element (WaitFor { $b = ById 'ProcessPreview'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'review button')
+        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Seconds 30
         Process-Status '^Review the requested controls' 60 'process review' | Out-Null
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($ruleName); Start-Sleep 1
@@ -308,7 +306,7 @@ if ($Part -in 'both', 'governor') {
         $requestPath = Join-Path (Data-Root) 'process-rules\worker-request.json'
         Plant-Name
         Test-Inheritance
-        Invoke-Element (WaitFor { $b = ById 'ProcessSaveRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'save rule button')
+        Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Seconds 30
         $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the governor rule was saved through the app' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         Shot 'rule-saved'
@@ -351,7 +349,7 @@ if ($Part -in 'both', 'governor') {
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         Pick 'ProcessRulesList' ($ruleName + '*')
-        Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule button')
+        Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
         $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
         Check ($deleted -match '^Rule deleted') 'the governor rule was deleted through the app' ($deleted + ' :: ' + (ById 'ProcessDetail').Current.Name)
         if ($deleted -match '^Rule deleted') { $script:RuleSaved = $false }
@@ -369,7 +367,7 @@ if ($Part -in 'both', 'governor') {
                 Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
                 try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
                 Pick 'ProcessRulesList' ($ruleName + '*')
-                Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule button')
+                Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
                 if ((Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete') -match '^Rule deleted') { $script:RuleSaved = $false; Log 'cleanup: deleted the governor test rule through the app' }
             } catch { Log ('cleanup: could not delete the governor test rule: ' + $_.Exception.Message) }
         }

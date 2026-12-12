@@ -4,6 +4,7 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
+. (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -71,6 +72,7 @@ function Close-App{
 function Open-App([string]$Nav){
     Close-App
     $env:ROO_INDUSTRIES_INITIAL_NAV=$Nav
+    $script:ClickPage=$Nav
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
     [void]$script:app.Handle
 }
@@ -96,7 +98,10 @@ function Wait-Until{
     $private:deadline=[DateTime]::UtcNow.AddSeconds(240)
     $private:last=$null
     while([DateTime]::UtcNow -lt $deadline){
-        try{if(& $Done){return};$last=$null}catch{$last=$_}
+        try{if(& $Done){return};$last=$null}catch{
+            if($_.Exception.Data['UiControlFailure']){throw}
+            $last=$_
+        }
         Start-Sleep -Milliseconds 250
     }
     $private:failed=if($last){' The last check failed: '+$last.Exception.Message}else{''}
@@ -227,12 +232,10 @@ function Test-Arm{
     catch{$failures.Add($Name);Write-Output ('FAIL '+$Name+': '+$_.Exception.Message)}
 }
 function Get-LogLines([string]$Like){@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName}|Where-Object {$_ -like $Like})}
-function Invoke-Element([string]$Id){
+function Invoke-ById([string]$Id){
     $element=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $Id))
-    if(-not $element -or -not $element.Current.IsEnabled){return $false}
-    $pattern=$null
-    if($element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)){$pattern.Select()}
-    else{$element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    if(-not $element){return $false}
+    Invoke-Element $element -SelectFirst -Seconds 240
     $true
 }
 function Invoke-Host([string]$Action,$Fields){
@@ -262,14 +265,14 @@ function Test-RuleClick([string]$Button){
         $script:status=''
         $script:detail=''
         $waited=Wait-Result {
-            if($script:step -eq 0 -and (Invoke-Element 'ProcessesTab')){$script:step=1}
+            if($script:step -eq 0 -and (Invoke-ById 'ProcessesTab')){$script:step=1}
             if($script:step -eq 1){
                 $rules=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules'))
                 if(-not $rules){return $false}
                 $rules.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
                 $script:step=2
             }
-            if($script:step -eq 2 -and (Invoke-Element $Button)){$script:step=3}
+            if($script:step -eq 2 -and (Invoke-ById $Button)){$script:step=3}
             $script:status=Get-Name 'ProcessStatus'
             $script:detail=Get-Name 'ProcessDetail'
             $script:step -eq 3 -and $script:status -cin 'Couldn''t update the rule.','Rule updated.','Rule deleted.'
@@ -293,7 +296,8 @@ function Select-Page([string]$Name){
     $nav=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'Nav'))
     $item=if($nav){$nav.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty $Name),(Has $A::ControlTypeProperty $CT::ListItem)))}
     if(-not $item){return $false}
-    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Invoke-Element $item -Page $Name -SelectFirst
+    $script:ClickPage=$Name
     $true
 }
 function Get-Tree([string]$Folder){
@@ -531,7 +535,7 @@ try {
             $script:status=''
             $before=Get-Name 'WindowsTweaksStatus'
             $waited=Wait-Result {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksPreview'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:clicked -and $script:status -cne $before -and ($script:status -clike '*attention' -or $script:status -clike '*review' -or $script:status -ceq 'Selected values already match' -or $script:status -ceq "Couldn't prepare these changes.")
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
@@ -605,7 +609,7 @@ try {
             $files={@(Get-Tree $freshData|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
             Set-LanguageMode 'FullLanguage'
             Open-App 'profiles'
-            Wait-Until {Invoke-Element 'BackgroundTab'} {'The Background apps tab did not open.'}
+            Wait-Until {Invoke-ById 'BackgroundTab'} {'The Background apps tab did not open.'}
             $script:apply=$null
             Wait-Until {
                 $script:apply=$null
@@ -652,12 +656,12 @@ try {
             Set-LanguageMode 'FullLanguage'
             Open-App 'profiles'
             $script:status=''
-            Wait-Until {Invoke-Element 'ProcessesTab'} {'The Processes tab did not open.'}
-            Wait-Until {Invoke-Element 'ProcessRefresh'} {'The process list did not load.'}
+            Wait-Until {Invoke-ById 'ProcessesTab'} {'The Processes tab did not open.'}
+            Wait-Until {Invoke-ById 'ProcessRefresh'} {'The process list did not load.'}
             Select-ComboChoice (Get-Window) 'ProcessPicker' ('*'+$name+'*')|Out-Null
             Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Controls for*'} {'Status: '+$script:status}
             Select-ComboChoice (Get-Window) 'cpuPriority' 'Below normal'|Out-Null
-            Wait-Until {Invoke-Element 'ProcessPreview'} {'Status: '+(Get-Name 'ProcessStatus')}
+            Wait-Until {Invoke-ById 'ProcessPreview'} {'Status: '+(Get-Name 'ProcessStatus')}
             Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review the requested controls.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
             (Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules')).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             Wait-Until {$box=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessRuleName'));if($box){$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Constrained rule')};[bool]$box} {'The rule name box is missing.'}
@@ -665,7 +669,7 @@ try {
             Wait-Until $ready {'Status: '+(Get-Name 'ProcessStatus')}
             Switch-Constrained 'Games' $ready
             $before=Get-Contents @($policy)
-            Wait-Until {Invoke-Element 'ProcessSaveRule'} {'Status: '+(Get-Name 'ProcessStatus')}
+            Wait-Until {Invoke-ById 'ProcessSaveRule'} {'Status: '+(Get-Name 'ProcessStatus')}
             $waited=Wait-Result {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Saved rules*' -or $script:status -clike 'Rule saved*'} {'Status: '+$script:status}
             $detail=Get-Name 'ProcessDetail'
             Close-App
@@ -724,7 +728,7 @@ try {
             $script:status=''
             $script:shown=@()
             $waited=Wait-Result {
-                if(-not $script:clicked -and (Invoke-Element 'RemovedFilesRestore')){$script:clicked=$true}
+                if(-not $script:clicked -and (Invoke-ById 'RemovedFilesRestore')){$script:clicked=$true}
                 $script:status=Get-Name 'RemovedFilesStatus'
                 $script:shown=Get-Texts
                 $script:clicked -and $script:status -clike 'Couldn''t restore*'
@@ -756,14 +760,14 @@ try {
                     $tools=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksProfileTools'))
                     if($tools){$tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand();$script:step=1}
                 }
-                if($script:step -eq 1 -and (Invoke-Element 'WindowsRestorePoints')){$script:step=2}
+                if($script:step -eq 1 -and (Invoke-ById 'WindowsRestorePoints')){$script:step=2}
                 if($script:step -eq 2){
                     $create=$window.FindFirst($TS::Descendants,(Has $A::NameProperty ('Create restore point'+[char]0x2026)))
                     if(-not $create){return $false}
                     $create.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                     $script:step=3
                 }
-                if($script:step -eq 3 -and (Invoke-Element 'PrimaryButton')){$script:step=4}
+                if($script:step -eq 3 -and (Invoke-ById 'PrimaryButton')){$script:step=4}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:detail=Get-Name 'WindowsTweaksDetail'
                 $script:step -eq 4 -and $script:status -cnotlike 'Creating*' -and $script:status -clike '*restore point*'
@@ -788,11 +792,11 @@ try {
             $script:seen=0
             $script:message=''
             $waited=Wait-Result {
-                if($script:step -eq 0 -and (Invoke-Element 'OpenFirmware')){$script:step=1}
+                if($script:step -eq 0 -and (Invoke-ById 'OpenFirmware')){$script:step=1}
                 $script:message=Get-Name 'FirmwareMessage'
                 if($script:step -eq 1 -and $script:message -ceq $sentence){
                     $script:seen=(Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count
-                    if(Invoke-Element 'LoadFirmwareSettings'){$script:step=2}
+                    if(Invoke-ById 'LoadFirmwareSettings'){$script:step=2}
                 }
                 $loadable=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'LoadFirmwareSettings'))
                 $script:step -eq 2 -and ((Test-Path -LiteralPath $packages) -or ($loadable -and $loadable.Current.IsEnabled -and (Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count -gt $script:seen))
@@ -801,7 +805,7 @@ try {
             if($waited){throw $waited}
             if((Get-Name 'FirmwareMessage') -cne $sentence){throw ('BIOS message: '+(Get-Name 'FirmwareMessage'))}
         } finally {
-            try{if($script:app -and -not $script:app.HasExited){Invoke-Element 'CancelFirmwareSetup'|Out-Null}}finally{
+            try{if($script:app -and -not $script:app.HasExited){Invoke-ById 'CancelFirmwareSetup'|Out-Null}}finally{
                 try{Close-App}finally{Remove-Made $firmware $start}
             }
         }
@@ -814,7 +818,7 @@ try {
             Select-Setting
             $script:clicked=$false
             Wait-Until {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksPreview'}
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $script:clicked -and $approval -and $approval.Current.IsEnabled
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
@@ -830,7 +834,7 @@ try {
             $script:status=''
             $earlier=Get-Name 'WindowsTweaksStatus'
             $waited=Wait-Result {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
@@ -864,7 +868,7 @@ try {
             Select-Setting 'explorer.file-extensions' 'File extensions' @('Show','Hide')
             $script:clicked=$false
             Wait-Until {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksPreview'}
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $script:clicked -and $approval -and $approval.Current.IsEnabled
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
@@ -883,7 +887,7 @@ try {
             $script:status=''
             $earlier=Get-Name 'WindowsTweaksStatus'
             $waited=Wait-Result {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
@@ -910,7 +914,7 @@ try {
             Select-Setting
             $script:clicked=$false
             Wait-Until {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksPreview'}
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $script:clicked -and $approval -and $approval.Current.IsEnabled
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
@@ -930,7 +934,7 @@ try {
             $script:status=''
             $earlier=Get-Name 'WindowsTweaksStatus'
             $waited=Wait-Result {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
@@ -1041,7 +1045,7 @@ try {
             Select-Setting 'explorer.file-extensions' 'File extensions' @('Show','Hide')
             $script:clicked=$false
             Wait-Until {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksPreview'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksPreview'}
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $script:clicked -and $approval -and $approval.Current.IsEnabled
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
@@ -1054,7 +1058,7 @@ try {
             $script:status=''
             $earlier=Get-Name 'WindowsTweaksStatus'
             $waited=Wait-Result {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'WindowsTweaksApply'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
                 $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
@@ -1105,7 +1109,7 @@ try {
             $script:step=0
             Wait-Until {
                 $window=Get-Window
-                if($script:step -eq 0 -and (Invoke-Element 'LeftoversTab')){$script:step=1}
+                if($script:step -eq 0 -and (Invoke-ById 'LeftoversTab')){$script:step=1}
                 if($script:step -eq 1){
                     $search=$window.FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupSearchBox'))
                     if($search -and $search.Current.IsEnabled){$search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($name);$script:step=2}
@@ -1122,7 +1126,7 @@ try {
             $script:clicked=$false
             $script:shown=@()
             $waited=Wait-Result {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'AppsCleanupRestoreFromBackupButton'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
                 $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Restore complete*'}).Count
             } {'Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
@@ -1138,7 +1142,7 @@ try {
             Set-LanguageMode 'FullLanguage'
             $script:clicked=$false
             Wait-Until {
-                if(-not $script:clicked){$script:clicked=Invoke-Element 'AppsCleanupRestoreFromBackupButton'}
+                if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
                 $script:clicked -and $script:shown -ccontains 'Restore complete: 1 item put back.'
             } {'The refused restore did not finish in Full Language. Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}

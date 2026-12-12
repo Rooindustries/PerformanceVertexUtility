@@ -32,11 +32,6 @@ public static class TimerStartupControl
         return (root, name);
     }
     private static string ReceiptPath(string root) => Path.Combine(root, "startup.json");
-    private static void DeleteReceipt(string root)
-    {
-        foreach (var temporary in OperationFiles.Temporaries(ReceiptPath(root)).ToArray()) File.Delete(temporary);
-        File.Delete(ReceiptPath(root));
-    }
     private static TimerStartupReceipt? Receipt(string root, string name)
     {
         TimerStartupReceipt receipt;
@@ -332,7 +327,7 @@ public static class TimerStartupControl
                 if (existing is { Phase: not "removing" }) OperationFiles.Write(receiptPath, existing with { Phase = "removing", DefinitionHash = "" });
                 Delete();
                 if (owned) File.Delete(scriptPath);
-                DeleteReceipt(target.Root);
+                OperationFiles.Retire(receiptPath);
                 return;
             }
             if (found is not null && proof!.Phase == "created" && string.Equals(proof.Script, planned.Script, StringComparison.OrdinalIgnoreCase))
@@ -380,25 +375,41 @@ public static class TimerStartupControl
         if (!PolicyRootSecurity.Elevated()) throw new UnauthorizedAccessException(OperationsFolder.NotAdministrator);
         return Refresh(new("timer-startup", "system", "enabled"));
     }
+    public static string? InstalledRefreshStatus()
+    {
+        if (!PolicyRootSecurity.Elevated()) throw new UnauthorizedAccessException(OperationsFolder.NotAdministrator);
+        var address = new ControlAddress("timer-startup", "system", "enabled");
+        var target = Target(address);
+        if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(OperationsFolder.DefaultRoot))) return null;
+        try
+        {
+            using var lease = OperationsFolder.Lease(OperationsFolder.DefaultRoot);
+            OperationsFolder.RequireControlFolder(target.Root);
+            using var guard = OperationFiles.Lock(Path.Combine(target.Root, "startup"));
+            return RefreshStatus(address, target, out _);
+        }
+        catch (UnauthorizedAccessException) { return null; }
+    }
     internal static string Refresh(ControlAddress address)
     {
         var target = Target(address);
         if (!File.Exists(ReceiptPath(target.Root))) return "timer startup is not set up";
         using var guard = Lock(address, target.Root);
+        if (RefreshStatus(address, target, out var planned) is { } status) return status;
+        Change(target, planned);
+        return (planned is null ? "removed: " : "refreshed: ") + "timer startup " + target.Name;
+    }
+    private static string? RefreshStatus(ControlAddress address, (string Root, string Name) target, out TimerStartupReceipt? planned)
+    {
+        planned = null;
         var before = Read(address);
         var receipt = Receipt(target.Root, target.Name);
         if (receipt is null) return "timer startup is not set up";
-        if (receipt.Phase == "removing")
-        {
-            Change(target, null);
-            return "removed: timer startup " + target.Name;
-        }
+        if (receipt.Phase == "removing") return null;
         if (receipt.Phase != "creating" && !before.Value.GetBoolean()) return "timer startup is off";
         if ((before.NeedsRepair ?? NeedsRepair(ShippedScript(RuntimeEnvironment.InstallFolder()), [])) is { } repair) return "timer startup needs repair: " + repair;
-        var planned = Planned(target.Name, target.Root);
-        if (Current(receipt, planned)) return "timer startup is current";
-        Change(target, planned);
-        return "refreshed: timer startup " + target.Name;
+        planned = Planned(target.Name, target.Root);
+        return Current(receipt, planned) ? "timer startup is current" : null;
     }
     public static void RequireOwned(string root)
     {

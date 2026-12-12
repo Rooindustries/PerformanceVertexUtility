@@ -4,6 +4,7 @@
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 $ProgressPreference = 'SilentlyContinue'
@@ -43,18 +44,15 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
-function Invoke-Element($e) {
-    try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return } catch {}
-    try { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); return } catch {}
-    $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-}
 function Set-Toggle($e, [bool]$on) {
     $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     if (([string]$pattern.Current.ToggleState -eq 'On') -ne $on) { $pattern.Toggle(); Start-Sleep -Milliseconds 400 }
 }
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"
 }
 function Tweaks-Idle { WaitFor { $r = ById 'WindowsTweaksRefresh'; $s = ById 'WindowsTweaksStatus'; if ($r -and $r.Current.IsEnabled -and $s -and $s.Current.Name -notmatch '^Loading') { $s.Current.Name } } 600 'Windows tweaks idle' }
 function Review-Texts { @((ById 'WindowsTweaksReview').FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
@@ -163,7 +161,7 @@ function Apply-Reviewed([string]$what, [switch]$NoWait) {
     if ($what -eq 'apply') {
         if ((Get-OwnedRegistryField $script:RegistryBefore.key $script:RegistryBefore.name) -cne $script:RegistryBefore.before) { throw 'EnableTransparency changed before apply; retained' }
     } else { Assert-OwnedRegistryFieldCurrent $script:RegistryBefore | Out-Null }
-    Invoke-Element $apply
+    Invoke-Element $apply -Seconds 0
     if ($NoWait) { return }
     Start-Sleep 2
     Tweaks-Idle | Out-Null
@@ -274,6 +272,10 @@ try {
     $probeFile = Copy-OwnedProbe (Join-Path $env:SystemRoot 'System32\PING.EXE') $probePath
     Nav 'Games'; Start-Sleep 2; Select-Tab 'ProcessesTab'; Start-Sleep 3
     Check (Wait-Listed 'ProcessPicker' $false 5) 'Processes list does not show the probe before it starts' ''
+    $preview = WaitFor { ById 'ProcessPreview' } 20 'process review button'
+    $failure = ''
+    try { Invoke-Element $preview -Seconds 1 } catch { $failure = $_.Exception.Message }
+    Check ($failure -match 'ProcessPreview.*Games.*IsEnabled=False.*patterns=.*InvokePattern.*Timed out' -and $failure -notmatch 'Unsupported Pattern') 'clicking Review before choosing a process reports the disabled button' $failure
     Select-Tab 'GamesTab'
     New-CacheGameSession
     Check (Wait-Listed 'GameSessionLauncher' $false 5) 'Games launcher list does not show the probe before it starts' ''
@@ -306,7 +308,7 @@ try {
     Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
     $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
     Assert-OwnedRegistryFieldCurrent $script:RegistryBefore | Out-Null
-    Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
+    Invoke-Element $restore -Seconds 0; Start-Sleep 2; Tweaks-Idle | Out-Null
     Apply-Reviewed 'restore'
     $registryRestored = Transparency
     Check ((Get-OwnedRegistryField $script:RegistryBefore.key $script:RegistryBefore.name) -ceq $script:RegistryBefore.before) 'restore returned the registry value' "before=$transparencyBefore restored=$registryRestored"
@@ -336,12 +338,12 @@ try {
         Pick 'ProcessPicker' '*RooIndustriesLoadTimesProbe*'
         Process-Status '^Controls for' 60 'probe controls' | Out-Null
         Pick 'cpuPriority' 'Below normal'
-        Invoke-Element (WaitFor { $b = ById 'ProcessPreview'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'review button')
+        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Seconds 30
         Process-Status '^Review the requested controls' 60 'process review' | Out-Null
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($ruleName); Start-Sleep 1
         $script:Cleanup = "delete the governor rule '$ruleName' in Games > Processes"; $script:GovernorRule = $true
-        Invoke-Element (WaitFor { $b = ById 'ProcessSaveRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'save rule button')
+        Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Seconds 30
         $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the governor rule was saved' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -352,7 +354,7 @@ try {
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         Pick 'ProcessRulesList' ($ruleName + '*')
-        Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule button')
+        Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
         $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
         Check ($deleted -match '^Rule deleted') 'the governor rule was deleted' ($deleted + ' :: ' + (ById 'ProcessDetail').Current.Name)
         if ($deleted -match '^Rule deleted') { $script:Cleanup = $null; $script:GovernorRule = $false }
@@ -375,7 +377,7 @@ try {
         $options = @($priority.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)))
         @($options | Where-Object { $_.Current.Name -match 'Below normal' })[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
         try { $pattern.Collapse() } catch {}
-        Invoke-Element (WaitFor { $b = ById 'ProcessPreview'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'process review button')
+        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Seconds 30
         $rules = WaitFor { ById 'ProcessSavedRules' } 20 'saved rules'
         try { $rules.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         $save = WaitFor { $b = ById 'ProcessSaveRule'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'save rule button'
@@ -391,7 +393,7 @@ try {
         Log ('Undo page after the rule save (this branch does not list process rules there): ' + $undoTexts.Substring(0, [Math]::Min(300, $undoTexts.Length)))
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
         Select-ComboItem 'ProcessRulesList' '*RooIndustriesLoadTimesProbe*'
-        Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule')
+        Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
         WaitFor { $s = ById 'ProcessStatus'; if ($s -and $s.Current.Name -match 'Rule deleted|Couldn') { $true } } 60 'rule delete' | Out-Null
         $stop = ById 'ProcessStopWorker'; if ($stop -and $stop.Current.IsEnabled) { Invoke-Element $stop; Start-Sleep 5 }
         $left = @(Combo-Items 'ProcessRulesList') -join ' | '
@@ -424,7 +426,7 @@ finally {
             Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
             try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
             Pick 'ProcessRulesList' ($ruleName + '*')
-            Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule button')
+            Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
             $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
             if ($deleted -match '^Rule deleted') { $script:GovernorRule = $false; Log 'cleanup: deleted the governor test rule' }
         } catch { Log ('cleanup: could not delete the governor test rule: ' + $_.Exception.Message) }
@@ -435,7 +437,7 @@ finally {
             Restart-ExitedValidationApp
             Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
             Select-ComboItem 'ProcessRulesList' '*RooIndustriesLoadTimesProbe*'
-            Invoke-Element (WaitFor { $b = ById 'ProcessDeleteRule'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'delete rule')
+            Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
             Start-Sleep 5
             $stop = ById 'ProcessStopWorker'; if ($stop -and $stop.Current.IsEnabled) { Invoke-Element $stop; Start-Sleep 5 }
             if ((@(Combo-Items 'ProcessRulesList') -join ' ') -notmatch 'RooIndustriesLoadTimesProbe') { $script:RuleSaved = $false; Log 'cleanup: deleted the test rule' }
@@ -452,7 +454,7 @@ finally {
                     Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
                     $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
                     Assert-OwnedRegistryFieldCurrent $script:RegistryBefore | Out-Null
-                    Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
+                    Invoke-Element $restore -Seconds 0; Start-Sleep 2; Tweaks-Idle | Out-Null
                     Apply-Reviewed 'cleanup restore'
                 } catch { Log ('cleanup: app restore failed: ' + $_.Exception.Message) }
                 $current = Assert-OwnedRegistryFieldCurrent $script:RegistryBefore

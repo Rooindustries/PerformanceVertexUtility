@@ -543,7 +543,7 @@ internal static class GovernorClaims
                     return null;
                 }
                 if (!OperationFiles.WriteStarted<JsonElement>(path)) return null;
-                try { OperationFiles.Read<JsonElement>(path); }
+                try { return JsonDocument.Parse(OperationFiles.ReadBytes<JsonElement>(path)); }
                 catch (Exception unread) when (unread is IOException or UnauthorizedAccessException
                     or InvalidDataException or JsonException)
                 {
