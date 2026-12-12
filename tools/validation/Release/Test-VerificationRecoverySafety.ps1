@@ -158,6 +158,23 @@ Case 'raw-D-admin-group' {Fixture 'raw-D-admin' -Present -AdminGroup;$b=@(Get-Tr
 
 
 Case 'audit-ACL-refuses-without-loss' {Fixture 'audit-ACL' -Present;$acl=Get-Acl -LiteralPath $path -Audit;$acl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'),'WriteData','Success'));Set-Acl -LiteralPath $path -AclObject $acl;$audit=(Get-Acl -LiteralPath $path -Audit).Sddl;Assert ($audit -match 'S:') 'Audit fixture was not installed';Expect-Refusal {Copy-VerifiedTree $path (Join-Path $case 'copy')} 'audit ACL';Assert ((Get-Acl -LiteralPath $path -Audit).Sddl -ceq $audit) 'Audit ACL changed'}
+Case 'wrapped-fixture-refusal-fails-run' {
+    $OutDir=$frame
+    $Evidence=$frame
+    $Phase='validators'
+    $knownSkips=@{}
+    $reportReceipts=$true
+    $results=[Collections.Generic.List[object]]::new()
+    $message='Cleanup: Delete failed for <root>: step=fixture-root-link Refusing a linked fixture root'
+    Run 'wrapped-cleanup' {'PASS owner';$message}
+    $expected='FAIL wrapped-cleanup :: '+$message
+    $rows=Get-Content -LiteralPath (Join-Path $Evidence 'validators-wrapped-cleanup.txt') -Encoding UTF8
+    Assert ($rows -ccontains $expected) 'The worker refusal did not reach the failed row'
+    Assert ($results.Count -eq 1 -and !$results[0].passed) 'The wrapped refusal did not fail the run'
+    Assert ($results[0].error -ceq $expected) 'The failed run lost the refusal text'
+    $lines=Get-Content -LiteralPath (Join-Path $OutDir 'runner.log')
+    Assert ($lines -ccontains $expected) 'The refusal was absent from the log'
+}
 Case 'reparse-refuses-without-traversal' {
     Fixture 'reparse' -Present
     $external=Join-Path $case 'external'

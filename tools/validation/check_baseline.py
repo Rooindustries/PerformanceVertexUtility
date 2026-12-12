@@ -310,10 +310,23 @@ def fixture_cleanup_negative_controls():
         'braced path': 'Remove-Item -LiteralPath "${x}" -Recurse -Force',
         'subexpression path': 'Remove-Item -LiteralPath $(if ($x) { $x } else { $y }) -Recurse -Force',
         'duplicate recursive statement': allowed,
-        'splatted deletion': 'Remove-Item @options',
+        'here-string path': 'Remove-Item -LiteralPath @"\n${x} | ; }\n"@ -Recurse',
+        'continued deletion': 'Remove-Item -LiteralPath $work `\n-Recurse',
+        'recursive pipeline': 'Get-ChildItem "${x}" | Remove-Item -Recurse',
+        'recursive walk': 'Get-ChildItem "${x}" -Recurse | ForEach-Object { $_.Delete() }',
+        'splatted deletion': 'Remove-Item @params',
     }.items():
         proof = {'file': ps, 'recursive': allowed, 'reason': 'fixture'}
-        cases[label] = ([proof], {ps: allowed + '\n' + extra}, [f'{ps}:2: unsafe recursive'])
+        setup = '$params=@{LiteralPath=$work;Recurse=$true}\n' if '@params' in extra else ''
+        line = 3 if setup else 2
+        cases[label] = ([proof], {ps: allowed + '\n' + setup + extra}, [f'{ps}:{line}: unsafe recursive'])
+    for label, call in {
+        'verbatim path': 'Directory.Delete($@"{root}\\cache", true);',
+        'interpolated path': 'Directory.Delete($"{root}/cache", true);',
+        'named recursive argument': 'info.Delete(recursive: true);',
+        'multiline recursive call': 'Directory.Delete(\n    root,\n    true);',
+    }.items():
+        cases[label] = ([], {cs: call}, [f'{cs}:1: unsafe recursive'])
     results = {}
     for label, (entries, files, expected) in cases.items():
         with tempfile.TemporaryDirectory() as folder:
