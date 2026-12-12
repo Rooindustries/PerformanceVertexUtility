@@ -10,6 +10,57 @@ function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Ad
 function Stop-FixtureRow($Row){
     if((Stop-RooIndustriesProcess $Row.ProcessId $Row.CreationDate 10 $Row.ExecutablePath 10000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
+$fileUsersSource=@'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class RooIndustriesFixtureFileUsers
+{
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("ntdll.dll")] private static extern int NtQueryInformationFile(SafeFileHandle file, long[] status, IntPtr buffer, int length, int kind);
+    [DllImport("ntdll.dll")] private static extern int RtlNtStatusToDosError(int status);
+    public static long[] Of(string path)
+    {
+        using (SafeFileHandle file = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+        {
+            if (file.IsInvalid) throw new Win32Exception();
+            for (int size = 4096; ; size *= 2)
+            {
+                IntPtr buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    int status = NtQueryInformationFile(file, new long[2], buffer, size, 47);
+                    if (status == unchecked((int)0xC0000004) && size < 1 << 20) continue;
+                    if (status != 0) throw new Win32Exception(RtlNtStatusToDosError(status));
+                    long[] ids = new long[Marshal.ReadInt32(buffer)];
+                    for (int i = 0; i < ids.Length; i++) ids[i] = Marshal.ReadIntPtr(buffer, IntPtr.Size * (i + 1)).ToInt64();
+                    return ids;
+                }
+                finally { Marshal.FreeHGlobal(buffer); }
+            }
+        }
+    }
+}
+'@
+function Get-LeftTreeDetail([string]$Tree,$RemoveErrors){
+    $lines=@($RemoveErrors|ForEach-Object {'remove error: '+[string]$_.TargetObject+': '+$_.Exception.Message})
+    $processes=@{}
+    try {foreach($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)){$processes[[long]$row.ProcessId]=$row}} catch {$lines+='process list error: '+$_.Exception.Message}
+    try {if(-not ('RooIndustriesFixtureFileUsers' -as [type])){Add-Type -TypeDefinition $fileUsersSource}} catch {$lines+='open handle query error: '+$_.Exception.Message}
+    $items=@(Get-Item -LiteralPath $Tree -Force -ErrorAction SilentlyContinue -ErrorVariable listErrors)+@(Get-ChildItem -LiteralPath $Tree -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable +listErrors)
+    $lines+=@($listErrors|ForEach-Object {'list error: '+[string]$_.TargetObject+': '+$_.Exception.Message})
+    foreach($item in $items){
+        $line='left: '+$item.FullName
+        try {$acl=Get-Acl -LiteralPath $item.FullName -ErrorAction Stop;$line+=' owner='+$acl.Owner+' acl='+$acl.Sddl} catch {$line+=' acl error='+$_.Exception.Message}
+        $ids=@($processes.Values|Where-Object {[string]$_.ExecutablePath -eq $item.FullName}|ForEach-Object {[long]$_.ProcessId})
+        if('RooIndustriesFixtureFileUsers' -as [type]){try {$ids+=@([RooIndustriesFixtureFileUsers]::Of($item.FullName))} catch {$line+=' handle query error='+$_.Exception.Message}}
+        $holders=@($ids|Select-Object -Unique|ForEach-Object {$holder=$processes[[long]$_];if($holder){[string]$_+' '+$holder.Name+' '+$holder.CommandLine}else{[string]$_}})
+        $line+=' held by='+$(if($holders.Count){$holders -join '; '}else{'none found'})
+        $lines+=$line
+    }
+    $lines -join "`n"
+}
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $watchdogGate=[Threading.Mutex]::new($false,'Global\RooIndustriesGovernorSetupWatchdogFixture');$gateHeld=$false;try{$gateHeld=$watchdogGate.WaitOne(0)}catch [Threading.AbandonedMutexException]{$gateHeld=$true}
 if(-not $gateHeld -or @(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue).Count -gt 0 -or (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)){Check $false 'The setup fallback fixture has an isolated Task Scheduler' 'Existing governor or recovery tasks, or another run using them; refusing to touch them';$results|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'setup-fallbacks.json') -Encoding UTF8;'RESULT failures=1';if($gateHeld){$watchdogGate.ReleaseMutex()};$watchdogGate.Dispose();exit 1}
@@ -585,8 +636,10 @@ finally {
     Start-Sleep -Seconds 1
     foreach($tree in @($work,$policyParent)){
         $marker=Join-Path $tree 'fixture-owner.txt'
-        if((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $id){Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue}
-        Check (-not (Test-Path -LiteralPath $tree)) 'The check removed its marker-owned fixture tree'
+        $removeErrors=@()
+        if((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $id){Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable removeErrors}
+        $left=Test-Path -LiteralPath $tree
+        Check (-not $left) 'The check removed its marker-owned fixture tree' $(if($left){Get-LeftTreeDetail $tree $removeErrors})
     }
     if($gateHeld){$watchdogGate.ReleaseMutex()}
     $watchdogGate.Dispose()
