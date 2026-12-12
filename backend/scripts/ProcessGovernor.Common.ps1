@@ -716,8 +716,14 @@ function Select-RooIndustriesGovernorOwnedRestoreChanges {
         if(-not(Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesPropertyValue $change 'currentValue' $null) (Get-RooIndustriesPropertyValue $owned[0] 'proposedValue' $null))) {
             $change.blocked=$true
             $change.blockedReason='The control changed externally; its current value was preserved.'
-        } elseif(Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits') {
-            continue
+        } else {
+            try {
+                if(Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits'){continue}
+            } catch {
+                $change.blocked=$true
+                $change.blockedReason=$_.Exception.Message
+                $change | Add-Member -NotePropertyName restorePending -NotePropertyValue $true
+            }
         }
         $change
     }

@@ -62,12 +62,9 @@ internal static class GovernorClaims
 
     public static Own? OwnChange(RunningProcess identity, string field, JsonElement current, string dataRoot, string? repoRoot, string journalPath)
     {
-        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath, out var doubts, out var unverified);
+        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath);
         var holders = claims.Where(claim => claim.Journal is { } path && Sets(path, field, current)).Select(claim => claim.Journal!).ToArray();
-        if (holders.Length == 0 && unverified.FirstOrDefault(claim => Sets(claim, field, current) != false) is { } unknown)
-            return new([], "The saved " + unknown.Feature + " change has no start time, so this app's start time could not be verified. Nothing was restored.");
         if (holders.Length > 0 || claims.Any(claim => claim.Journal is null && Sets(claim, field, current) == true)) return new(holders);
-        if (doubts.FirstOrDefault() is { } doubt) return new([], "A saved change file is damaged: " + Shown(doubt.Path, dataRoot) + " (" + doubt.Reason.Trim() + "). Undo left this setting alone.");
         if (claims.FirstOrDefault(claim => claim.Journal is null && Sets(claim, field, current) is null) is { } unsure)
             return new([], "Undo couldn't tell whether a saved " + unsure.Feature + " change set this value, so it was left alone. It resets when that app restarts.");
         return null;
@@ -82,7 +79,7 @@ internal static class GovernorClaims
 
     public static (string[] Journals, ReleasedClaim[] Released) SetBack(RunningProcess identity, string field, JsonElement current, JsonElement desired, DateTime appliedAt, string dataRoot, string? repoRoot, string journalPath)
     {
-        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath, out _, out _);
+        var claims = Overlapping(identity, field, dataRoot, repoRoot, journalPath);
         var journals = claims.Where(claim => claim.Journal is { } path && StartsFrom(path, field, current, desired, appliedAt)).Select(claim => claim.Journal!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var released = claims.Where(claim => claim.Journal is null && claim.Checks is not null && claim.Record is not null && claim.Captured is { } captured && captured > appliedAt)
             .SelectMany(claim => claim.Checks!.Where(check => check.Field == field && check.Original is { } original && Same(field, desired, original) == true &&
@@ -91,14 +88,16 @@ internal static class GovernorClaims
         return (journals, released);
     }
 
-    private static Claim[] Overlapping(RunningProcess identity, string field, string dataRoot, string? repoRoot, string journalPath, out Doubt[] doubts, out Claim[] unverified)
+    private static Claim[] Overlapping(RunningProcess identity, string field, string dataRoot, string? repoRoot, string journalPath)
     {
         var self = Path.GetFullPath(journalPath);
         var journals = Journals(dataRoot, "process-*").Concat(SessionJournals(dataRoot)).Where(path => !string.Equals(Path.GetFullPath(path), self, StringComparison.OrdinalIgnoreCase));
-        var evidence = Collect(new Evidence(dataRoot, ProcessTarget.ControlNames.ToHashSet(StringComparer.Ordinal)), journals, repoRoot);
-        doubts = evidence.Doubts.Where(doubt => doubt.Fields.Contains(field)).ToArray();
+        var evidence = Collect(new Evidence(dataRoot, [field]), journals, repoRoot);
+        if (evidence.Doubts.FirstOrDefault(doubt => doubt.Fields.Contains(field)) is { } doubt)
+            throw new InvalidOperationException("A saved change file is damaged: " + Shown(doubt.Path, dataRoot) + " (" + doubt.Reason.Trim() + "). Undo left this setting alone.");
         var fielded = evidence.Claims.Where(claim => claim.Fields.Contains(field) && claim.ProcessId == identity.ProcessId).ToArray();
-        unverified = fielded.Where(claim => claim.Created is null && string.Equals(FileName(claim), Path.GetFileName(identity.ExecutablePath), StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (fielded.FirstOrDefault(claim => claim.Created is null && string.Equals(FileName(claim), Path.GetFileName(identity.ExecutablePath), StringComparison.OrdinalIgnoreCase)) is { } unknown)
+            throw new InvalidOperationException("The saved " + unknown.Feature + " change has no start time, so this app's start time could not be verified. Nothing was restored.");
         return fielded.Where(claim => SameInstance(claim, identity)).ToArray();
     }
 
@@ -322,21 +321,27 @@ internal static class GovernorClaims
         if (recovery is null) return;
         var path = Text(recovery.RootElement, "path");
         var id = Text(recovery.RootElement, "id");
-        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path)) return;
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(id) || !Path.IsPathFullyQualified(path))
+        {
+            evidence.Doubts.Add(new("Background priorities", pointer, "it does not identify a backup", OriginalFields, GovernorDoubt.NotComplete));
+            return;
+        }
         using var backup = Open(path, "Background priorities", OriginalFields, evidence);
-        if (backup is null) return;
-        var root = backup.RootElement;
-        if (Text(root, "actionId") != "performance.applyProfile" || Text(root, "backupId") != id || Child(root, "dryRun")?.ValueKind != JsonValueKind.False) return;
-        foreach (var snapshot in Items(root, "snapshots")) Snapshot(snapshot, "Background priorities", path, evidence);
+        if (backup is null || Text(backup.RootElement, "actionId") != "performance.applyProfile" || Text(backup.RootElement, "backupId") != id ||
+            Child(backup.RootElement, "dryRun")?.ValueKind != JsonValueKind.False || Child(backup.RootElement, "snapshots") is not { ValueKind: JsonValueKind.Array or JsonValueKind.Object })
+        {
+            evidence.Doubts.Add(new("Background priorities", path, "the saved backup is incomplete or does not match", OriginalFields, GovernorDoubt.NotComplete));
+            return;
+        }
+        foreach (var snapshot in Items(backup.RootElement, "snapshots")) Snapshot(snapshot, "Background priorities", path, evidence);
     }
 
     private static void Sessions(string root, string feature, Evidence evidence)
     {
-        if (!evidence.Wants(OriginalFields) || !Directory.Exists(root)) return;
-        foreach (var directory in Directory.EnumerateDirectories(root))
+        if (!evidence.Wants(OriginalFields)) return;
+        foreach (var directory in Directories(root))
         {
             var sessionPath = Path.Combine(directory, "session.json");
-            if (!File.Exists(sessionPath)) continue;
             if (Linked(directory, sessionPath, feature, evidence)) continue;
             using var session = Open(sessionPath, feature, OriginalFields, evidence);
             if (session is null) continue;
@@ -354,9 +359,14 @@ internal static class GovernorClaims
                 else evidence.Doubts.Add(new(feature, sessionPath, "an active restraint lists no process snapshot", OriginalFields, GovernorDoubt.NoSnapshot));
             }
             var backupPath = Path.Combine(directory, "backup.json");
-            if (!File.Exists(backupPath) || Linked(directory, backupPath, feature, evidence)) continue;
+            if (Linked(directory, backupPath, feature, evidence)) continue;
             using var backup = Open(backupPath, feature, OriginalFields, evidence);
-            if (backup is null) continue;
+            if (backup is null || Child(backup.RootElement, "snapshots") is not { ValueKind: JsonValueKind.Array or JsonValueKind.Object })
+            {
+                if (restorable == JsonValueKind.True || backup is not null)
+                    evidence.Doubts.Add(new(feature, backupPath, "the session backup is incomplete", OriginalFields, GovernorDoubt.NoSnapshot));
+                continue;
+            }
             foreach (var snapshot in Items(backup.RootElement, "snapshots")) Snapshot(snapshot, feature, backupPath, evidence);
         }
     }
@@ -432,33 +442,35 @@ internal static class GovernorClaims
         _ => null,
     };
 
-    private static IEnumerable<string> Journals(string dataRoot, string pattern)
+    private static string[] Directories(string root, string pattern = "*")
     {
-        var operations = Path.Combine(dataRoot, "operations");
-        if (!Directory.Exists(operations)) return [];
-        return Directory.EnumerateDirectories(operations, pattern).Select(directory => Path.Combine(directory, "journal.json")).ToArray();
+        try { return Directory.GetDirectories(root, pattern); }
+        catch (DirectoryNotFoundException) { return []; }
     }
+
+    private static IEnumerable<string> Journals(string dataRoot, string pattern) =>
+        Directories(Path.Combine(dataRoot, "operations"), pattern).Select(directory => Path.Combine(directory, "journal.json"));
 
     private static IEnumerable<string> SessionJournals(string dataRoot)
     {
         var operations = Path.Combine(dataRoot, "operations");
-        if (!Directory.Exists(operations)) return [];
         var paths = new List<string>();
-        foreach (var directory in Directory.EnumerateDirectories(operations, "game-session-*"))
+        foreach (var directory in Directories(operations, "game-session-*"))
         {
             var session = Path.Combine(directory, "session");
             paths.Add(Path.Combine(session, "launcher-journal.json"));
             var games = Path.Combine(session, "games");
-            if (Directory.Exists(games)) paths.AddRange(Directory.EnumerateDirectories(games).SelectMany(Directory.EnumerateDirectories).Select(field => Path.Combine(field, "journal.json")));
+            paths.AddRange(Directories(games).SelectMany(Directory.EnumerateDirectories).Select(field => Path.Combine(field, "journal.json")));
         }
         return paths;
     }
 
     private static bool Linked(string directory, string path, string feature, Evidence evidence)
     {
-        var folder = new DirectoryInfo(directory).Attributes;
-        var file = new FileInfo(path).Attributes;
-        if ((int)folder == -1 || (int)file == -1) return true;
+        var folder = File.GetAttributes(directory);
+        FileAttributes file;
+        try { file = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return false; }
         if (!folder.HasFlag(FileAttributes.ReparsePoint) && !file.HasFlag(FileAttributes.ReparsePoint)) return false;
         evidence.Doubts.Add(new(feature, path, "it is a link to another place", OriginalFields, GovernorDoubt.NotRecord));
         return true;
@@ -485,7 +497,12 @@ internal static class GovernorClaims
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {
-                if (attempt > 0 || !OperationFiles.WriteStarted<JsonElement>(path)) return null;
+                if (attempt > 0)
+                {
+                    evidence.Doubts.Add(new(feature, path, error.Message, fields, Failure: GovernorFailure.Of(error)));
+                    return null;
+                }
+                if (!OperationFiles.WriteStarted<JsonElement>(path)) return null;
                 try { OperationFiles.Read<JsonElement>(path); }
                 catch (Exception unread) when (unread is IOException or UnauthorizedAccessException
                     or InvalidDataException or JsonException)

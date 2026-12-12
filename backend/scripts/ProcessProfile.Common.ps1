@@ -1236,7 +1236,8 @@ function Get-RooIndustriesSnapshotRecord {
 }
 
 function Test-RooIndustriesSnapshotReleased {
-    param($Snapshot, [string]$Control, [string]$Feature)
+    param($Snapshot, [string]$Control, [string]$Feature, $Lookup = $null)
+    if (@(Get-RooIndustriesPropertyArray $Snapshot 'releasedControls') -ccontains $Control) { return $true }
     $record = Get-RooIndustriesSnapshotRecord $Snapshot
     $field = switch ($Control) { 'priorityClass' { 'originalPriorityClass' } 'affinityMask' { 'originalAffinityMask' } 'ioPriority' { 'originalIoPriority' } 'memoryPriority' { 'originalMemoryPriority' } 'gpuPriority' { 'originalGpuPriority' } default { $null } }
     $started = [DateTime]::MinValue
@@ -1246,10 +1247,12 @@ function Test-RooIndustriesSnapshotReleased {
     $created = $started.ToUniversalTime().ToFileTimeUtc()
     $original = Get-RooIndustriesPropertyValue $Snapshot $field $null
     $native = switch ($Control) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $Control } }
-    foreach ($release in @(Read-RooIndustriesProcessOperationReleases)) {
+    if ($null -eq $Lookup) { $Lookup = Read-RooIndustriesProcessOperationReleases }
+    foreach ($release in $Lookup.releases) {
         if ($release.processId -eq $processId -and $release.creationTimeFileTimeUtc -eq $created -and $release.control -ceq $native -and $release.feature -ceq $Feature -and $release.record -ceq $record -and
             (Test-RooIndustriesControlValueEqual $Control $release.original $original)) { return $true }
     }
+    if (-not $Lookup.complete) { throw [IO.InvalidDataException]::new('Undo could not read all saved changes. Try again in a moment.') }
     return $false
 }
 
@@ -1382,9 +1385,16 @@ function Split-RooIndustriesLeftAsSetRestoreChanges {
             $original.Add([pscustomobject]@{ control = $control; originalValue = $savedOriginal; appliedValue = $applied.value; appliedKnown = $applied.known }) | Out-Null
             continue
         }
-        if ($readable -and $applied.known -and $applied.verified -and (Test-RooIndustriesControlValueEqual $control $current $applied.value) -and (Test-RooIndustriesSnapshotReleased $Snapshot $control $Feature)) {
-            $original.Add([pscustomobject]@{ control = $control; originalValue = $current; appliedValue = $applied.value; appliedKnown = $applied.known }) | Out-Null
-            continue
+        if ($readable -and $applied.known -and $applied.verified -and (Test-RooIndustriesControlValueEqual $control $current $applied.value)) {
+            try {
+                if (Test-RooIndustriesSnapshotReleased $Snapshot $control $Feature) {
+                    $original.Add([pscustomobject]@{ control = $control; originalValue = $current; appliedValue = $applied.value; appliedKnown = $applied.known }) | Out-Null
+                    continue
+                }
+            } catch {
+                $change.blocked = $true
+                $change.blockedReason = $_.Exception.Message
+            }
         }
         if ($readable -and $applied.known -and $applied.verified -and -not (Test-RooIndustriesControlValueEqual $control $current $applied.value)) {
             $left.Add([pscustomobject]@{ control = $control; currentValue = $current; appliedValue = $applied.value; originalValue = $savedOriginal; outcome = 'leftAsSet'; reason = $script:RooIndustriesLeftAsSet }) | Out-Null

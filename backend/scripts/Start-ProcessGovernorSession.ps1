@@ -220,6 +220,7 @@ function Invoke-GovernorActiveRestore {
     $restoreFailed = $false
     foreach ($change in $restoreChanges) {
         if([bool](Get-RooIndustriesPropertyValue $change 'blocked' $false)) {
+            if (Get-RooIndustriesPropertyValue $change 'restorePending' $false) { $restoreFailed = $true }
             $Errors.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_RESTORE_CONFLICT' ([string]$change.blockedReason) 'warning' 'performance.governor' ([string](Get-RooIndustriesPropertyValue $snapshot 'processName' '')) $false 'Inspect the external process-control change before restoring it.' $null))|Out-Null
             continue
         }

@@ -143,41 +143,53 @@ function Get-RooIndustriesProcessOperationJournals {
     return @($journals.ToArray())
 }
 
+function Read-RooIndustriesProcessOperationJournal {
+    param([string]$Path, [Diagnostics.Stopwatch]$Clock)
+    $read = Read-RooIndustriesGovernorJson $Path 800 $Clock $true
+    if ($read.state -eq 'missing') { return $null }
+    if ($read.state -ne 'read') { throw (New-RooIndustriesDamagedOperation $Path ('it could not be read: ' + $read.message)) }
+    if (-not $read.objectRoot -or $read.data -isnot [pscustomobject]) { throw (New-RooIndustriesDamagedOperation $Path 'unknown schema or state') }
+    return $read.data
+}
+
 function Read-RooIndustriesProcessOperationReleases {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $releases = New-Object System.Collections.Generic.List[object]
-    try { $journals = @(Get-RooIndustriesProcessOperationJournals) } catch { return @() }
-    foreach ($path in $journals) {
+    $complete = $true
+    foreach ($path in @(Get-RooIndustriesProcessOperationJournals)) {
         try {
-            $read = Read-RooIndustriesGovernorJson $path 800 $clock $true
-            if ($read.state -ne 'read' -or -not $read.objectRoot -or $read.data -isnot [pscustomobject]) { continue }
-            $journal = $read.data
+            $journal = Read-RooIndustriesProcessOperationJournal $path $clock
+            if ($null -eq $journal) { continue }
+            if ($journal.changes -isnot [array] -and ($null -ne $journal.changes -or $journal.status -cin 'restored','needsReconciliation','applied')) { $complete = $false; continue }
+            $changes = @($journal.changes | Where-Object { $_ -is [pscustomobject] -and $null -ne $_.PSObject.Properties['released'] })
+            if ($changes.Count -eq 0) { continue }
             $identity = if ($journal.preview -is [pscustomobject]) { $journal.preview.identity } else { $null }
             $created = 0L
             if ($identity -isnot [pscustomobject] -or ($identity.processId -isnot [int] -and $identity.processId -isnot [long]) -or
-                $identity.creationTimeFileTimeUtc -isnot [string] -or -not [long]::TryParse($identity.creationTimeFileTimeUtc, [ref]$created)) { continue }
-            foreach ($change in @(@($journal.changes) | Where-Object { $_ -is [pscustomobject] -and $_.status -ceq 'restored' -and $_.name -is [string] -and $null -ne $_.PSObject.Properties['released'] })) {
+                $identity.creationTimeFileTimeUtc -isnot [string] -or -not [long]::TryParse($identity.creationTimeFileTimeUtc, [ref]$created)) { $complete = $false; continue }
+            foreach ($change in $changes) {
+                if ($change.status -cin 'restoreIntent','applied','applyIntent','leftAsSet') { continue }
+                if ($change.status -cne 'restored') { $complete = $false; continue }
+                if ($change.name -isnot [string] -or $change.released -isnot [array]) { $complete = $false; continue }
                 $control = switch -CaseSensitive ($change.name) { 'priorityClass' { 'cpuPriority' } 'affinityMask' { 'affinity' } default { $change.name } }
                 foreach ($claim in @($change.released)) {
-                    if ($claim -is [pscustomobject] -and $claim.feature -is [string] -and $claim.record -is [string] -and $claim.record) {
+                    if ($claim -is [pscustomobject] -and $claim.feature -is [string] -and $claim.record -is [string] -and $claim.record -and $null -ne $claim.original) {
                         $releases.Add([pscustomobject]@{ processId = [long]$identity.processId; creationTimeFileTimeUtc = $created; control = $control; feature = $claim.feature; original = $claim.original; record = $claim.record }) | Out-Null
-                    }
+                    } else { $complete = $false }
                 }
             }
-        } catch { continue }
+        } catch { $complete = $false }
     }
-    return @($releases.ToArray())
+    return [pscustomobject]@{ complete = $complete; releases = $releases.ToArray() }
 }
 
 function Read-RooIndustriesProcessOperationOwnership {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $claims = New-Object System.Collections.Generic.List[object]
     foreach ($path in @(Get-RooIndustriesProcessOperationJournals)) {
-        $read = Read-RooIndustriesGovernorJson $path 800 $clock $true
-        if ($read.state -eq 'missing') { continue }
-        if ($read.state -ne 'read') { throw (New-RooIndustriesDamagedOperation $path ('it could not be read: ' + $read.message)) }
-        $journal = $read.data
-        if (-not $read.objectRoot -or $journal -isnot [pscustomobject] -or ($journal.schemaVersion -isnot [int] -and $journal.schemaVersion -isnot [long]) -or $journal.schemaVersion -ne 1 -or
+        $journal = Read-RooIndustriesProcessOperationJournal $path $clock
+        if ($null -eq $journal) { continue }
+        if (($journal.schemaVersion -isnot [int] -and $journal.schemaVersion -isnot [long]) -or $journal.schemaVersion -ne 1 -or
             $journal.status -isnot [string] -or $journal.status -cnotin @('applying','applied','needsReconciliation','restored','expired')) {
             throw (New-RooIndustriesDamagedOperation $path 'unknown schema or state')
         }

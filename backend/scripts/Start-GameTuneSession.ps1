@@ -208,6 +208,7 @@ try {
                 $interrupted = [string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -ne 'running' -or (Test-RooIndustriesGameTuneOwnerEnded $state.ownerProcessId $state.ownerStartTimeUtc)
                 if ($interrupted) { break }
             }
+            $releases = $null
             foreach ($entry in @(if ($gateMissed) { @() } else { Get-RooIndustriesPropertyArray $previewEnvelope 'preview' })) {
                 $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
                 if ($null -ne $review) { $entryControlChanges = @(Select-RooIndustriesGameTuneReviewedChanges $review $entry $entryControlChanges) }
@@ -273,7 +274,12 @@ try {
                     memoryPriority = Get-RooIndustriesPropertyValue $identity.currentControlState 'memoryPriority' $identity.currentMemoryPriority
                     gpuPriority = Get-RooIndustriesPropertyValue $identity.currentControlState 'gpuPriority' $identity.currentGpuPriority
                 }
+                if ($null -eq $releases) {
+                    try { $releases = Read-RooIndustriesProcessOperationReleases }
+                    catch { break }
+                }
                 if (-not $snapshotKeys.Contains($snapshotKey)) {
+                    if (-not $releases.complete) { continue }
                     $snapshot = [pscustomobject]@{
                         processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                         processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
@@ -291,6 +297,7 @@ try {
                         controlChanges = @($entryControlChanges)
                         processStartTimeUtc = $identity.processStartTimeUtc
                         capturedAtUtc = Get-RooIndustriesUtcStamp
+                        releasedControls = @()
                         profileId = $profileId
                         ruleId = [string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')
                         reason = [string](Get-RooIndustriesPropertyValue $entry 'reason' '')
@@ -301,6 +308,17 @@ try {
                     $snapshotsByKey[$snapshotKey] = $snapshot
                 } else {
                     $known = $snapshotsByKey[$snapshotKey]
+                    $priorCount = $known.releasedControls.Count
+                    $entryControlChanges = @($entryControlChanges | Where-Object {
+                        $control = $_.control
+                        if ($known.releasedControls -ccontains $control) { return $false }
+                        try { $released = Test-RooIndustriesSnapshotReleased $known $control 'Game priority' $releases }
+                        catch { return $false }
+                        if ($released) { $known.releasedControls += $control }
+                        return -not $released
+                    })
+                    if ($known.releasedControls.Count -gt $priorCount) { Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath }
+                    if ($entryControlChanges.Count -eq 0) { continue }
                     $kept = @(Get-RooIndustriesPropertyArray $known 'controlChanges' | Where-Object {
                         $wrote = @(Get-RooIndustriesOwnedControlValues $_).Count -gt 0
                         (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote
@@ -320,8 +338,6 @@ try {
                 }
 
                 $known = $snapshotsByKey[$snapshotKey]
-                $entryControlChanges = @($entryControlChanges | Where-Object { -not (Test-RooIndustriesSnapshotReleased $known $_.control 'Game priority') })
-                if ($entryControlChanges.Count -eq 0) { continue }
                 foreach ($change in $entryControlChanges) {
                     $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
                     $owned = @($earlier | ForEach-Object { Get-RooIndustriesOwnedControlValues $_ })

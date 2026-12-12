@@ -346,6 +346,12 @@ public sealed class ProcessControlEngine
                     if (round > 4) throw new InvalidOperationException("This setting kept changing, so Undo left it for now. Try again in a moment.");
                     if (ProcessTarget.Equivalent(change.Name, current, change.Original))
                     {
+                        using var originalGate = owned is null ? null : ProcessPolicyStore.Gate();
+                        if (owned is not null)
+                        {
+                            current = target.Read(change.Name).Require();
+                            if (!ProcessTarget.Equivalent(change.Name, current, change.Original)) continue;
+                        }
                         if (owned is not null && !settled && change.AppliedAtUtc is { } appliedAt)
                         {
                             settled = true;
@@ -353,7 +359,7 @@ public sealed class ProcessControlEngine
                             Keep(released);
                             if (stacked.Length > 0) { current = Release(change.Name, stacked); continue; }
                         }
-                        Succeeded(change, "restored", current);
+                        Complete(current);
                         return true;
                     }
                     if (ProcessTarget.Equivalent(change.Name, current, change.Desired)) confirmed = true;
@@ -397,14 +403,22 @@ public sealed class ProcessControlEngine
                             continue;
                         }
                     }
+                    ReleasedClaim[] releases = owned is not null && change.AppliedAtUtc is { } applied
+                        ? owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released : [];
                     target.Write(change.Name, change.Original);
                     var after = target.Read(change.Name).Require();
                     change.Observed = after;
                     if (!ProcessTarget.Equivalent(change.Name, after, change.Original)) throw new InvalidOperationException(RestoreReadback);
-                    Succeeded(change, "restored", after);
-                    if (owned is not null && change.AppliedAtUtc is { } applied) Keep(owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released);
-                    Save(journalPath, journal);
+                    Keep(releases);
+                    Complete(after);
                     return false;
+                }
+                void Complete(JsonElement observed)
+                {
+                    var pending = change.Status;
+                    Succeeded(change, "restored", observed);
+                    try { Save(journalPath, journal); }
+                    catch { change.Status = pending; throw; }
                 }
                 void Keep(ReleasedClaim[] released)
                 {
