@@ -67,7 +67,16 @@ try {
             foreach($row in $watch.Traced()){
                 if($row.Pid -notin $seen.Pid){Write-Host "Fixture pid=$($row.Pid) image=$($row.Name) command=unavailable (start trace only)"}
             }
-            $child.Finish(5000,$run.name)
+            if(-not $child.TryFinish(5000)){
+                $members=$child.GetProcessIds()
+                Write-Host "Remaining job members for $($run.name): $($members -join ', ')"
+                foreach($id in $members){
+                    $row=Get-CimInstance Win32_Process -Filter "ProcessId=$id"
+                    $command=if($row.Name -in 'net.exe','net1.exe'){'[account operation]'}else{$row.CommandLine}
+                    Write-Host "Remaining pid=$id parent=$($row.ParentProcessId) image=$($row.Name) command=$command"
+                }
+                $child.Stop("$($run.name) exited but its job or output stayed open")
+            }
             $answer=$child.Output -split '\r?\n'
             $code=$child.ExitCode
         } finally {
