@@ -457,6 +457,57 @@ function Get-ClaimsDamagedJournals([string]$Json) {
     }
 }
 
+function Test-ScenarioClaimsReleasedOriginal {
+    . (Join-Path $scriptsRoot 'ProcessProfile.Common.ps1')
+    $path=Copy-Probe 'ClaimsReleased.exe'
+    $probe=Start-Probe $path
+    $item=New-ClaimsSnapshot $probe $path
+    $item.sessionId='released-game'
+    $item.releasedControls=@('priorityClass')
+    $item.originalPriorityClass=@{value='Normal'}
+    $snapshot=$item|ConvertTo-Json -Depth 8|ConvertFrom-Json
+    Assert-ClaimsRefusedWith {Test-RooIndustriesSnapshotReleased $snapshot 'priorityClass' 'Game priority'} @('Game priority','released-game','priorityClass') 'A recorded release cannot confirm a damaged original'
+}
+
+function Test-ScenarioClaimsUndoSecondaryList { Invoke-ClaimsEmptySnapshot -BadList }
+function Test-ScenarioClaimsUndoEmptyCapture { Invoke-ClaimsEmptySnapshot -BadTime }
+function Test-ScenarioClaimsUndoEmptyDamaged { Invoke-ClaimsEmptySnapshot -BadList -BadTime }
+
+function Invoke-ClaimsEmptySnapshot([switch]$BadList,[switch]$BadTime) {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $name='ClaimsEmpty.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=(Join-Path $repo 'backend\state');MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    $backup=[IO.File]::ReadAllText($session.backupManifestPath)
+    $manifest=$backup|ConvertFrom-Json
+    $item=$manifest.snapshots[0]
+    $item.controlChanges=@()
+    if($BadList){Add-Member -InputObject $item -NotePropertyName appliedControls -NotePropertyValue @($null) -Force}
+    if($BadTime){$item.capturedAtUtc='bad'}
+    $request=@{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules}
+    try {
+        Write-ClaimsRecord $session.backupManifestPath $manifest
+        $undo=Core 'process-restore' $request
+        $change=(Get-ClaimsChange $undo 'cpuPriority')[0]
+        Assert ($undo.status -eq 'needsReconciliation' -and $change.error -like '*backup.json*' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'An empty control list cannot hide a damaged Game priority backup from Undo'
+    } finally {Write-ClaimsRecord $session.backupManifestPath $backup}
+    $retry=Core 'process-restore' $request
+    Assert ($retry.status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo succeeds after the backup is repaired'
+}
+
+function Test-ScenarioClaimsRuleNullChange {
+    $repo=New-ClaimsRepo
+    $path=Copy-Probe 'ClaimsNullChange.exe'
+    $probe=Start-Probe $path
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}
+    $journal=[IO.File]::ReadAllText($applied.journal)|ConvertFrom-Json
+    $journal.changes=@($null)
+    Write-ClaimsRecord $applied.journal $journal
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @('journal.json','Apply once','CPU priority') 'Rule save names a damaged Apply once change before filtering by status'
+}
+
 function Test-ScenarioClaimsUndoMalformed {
     Initialize-ClaimsRedirect
     $repo=New-ClaimsRepo
