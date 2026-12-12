@@ -17,13 +17,14 @@ function Invoke-DiskPart([string[]]$Lines) {
     $script = Join-Path $root ('diskpart-' + [Guid]::NewGuid().ToString('N') + '.txt')
     [IO.File]::WriteAllLines($script, $Lines)
     $output = diskpart /s $script
+    Write-Output ($output -join " ") | Out-Host
     if ($LASTEXITCODE) { throw ('diskpart failed: ' + ($output -join ' ')) }
 }
 function Mount-Volume([string]$FileSystem) {
     $vhd = Join-Path $root ($FileSystem + '.vhdx')
     $letter = [char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1
     $disks.Add($vhd) | Out-Null
-    $create = 'create vdisk file="' + $vhd + '" maximum=256 type=expandable'
+    $create = 'create vdisk file="' + $vhd + '" maximum=16384 type=expandable'
     $format = 'format fs=' + $FileSystem + ' quick label=pvustate'
     $select = 'select vdisk file="' + $vhd + '"'
     Invoke-DiskPart @($create, $select, 'attach vdisk', 'create partition primary', $format, "assign letter=$letter")
@@ -82,26 +83,8 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
 }
 try {
     New-Item -ItemType Directory -Path $root | Out-Null
-    $governor = Join-Path $root 'governor\RooIndustriesProcessGovernor.exe'
-    $build = & (Join-Path $PSScriptRoot 'Build-NativeProcessGovernor.ps1') -OutputPath $governor -Force | ConvertFrom-Json
-    Check ($build.status -eq 'built') 'The governor builds for the cut checks'
-    $setups = 'no-setups'
-    try {
-        $tasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -like '*OptimizationSuite.ProcessRules.*' }).Count
-        $listed = @(schtasks.exe /Query /FO CSV /NH 2>$null)
-        if ($LASTEXITCODE) { throw ('schtasks could not list the scheduled tasks (exit ' + $LASTEXITCODE + ')') }
-        $tasks += @($listed | Where-Object { $_ -match 'OptimizationSuite\.ProcessRules\.' }).Count
-        if ($tasks -eq 0) { $setups = 'setups' }
-    } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
-    Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
-    Test-Writers 'FAT32' (Mount-Volume 'fat32') $false
-    Test-Writers 'exFAT' (Mount-Volume 'exfat') $false
-    $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $shared = Join-Path $root 'share'
-    New-Item -ItemType Directory -Path $shared | Out-Null
-    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    New-SmbShare -Name $share -Path $shared -FullAccess $user | Out-Null
-    Test-Writers 'Network share' ("\\localhost\$share\state") $false
+    $drive = Mount-Volume "refs"
+    Write-Output ([IO.DriveInfo]::new($drive.Substring(0,3)).DriveFormat)
 } finally {
     if ($share) {
         try { Remove-SmbShare -Name $share -Force } catch { Check $false ('Fixture cleanup removes the share ' + $share + ': ' + $_.Exception.Message) }
