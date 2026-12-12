@@ -228,6 +228,10 @@ public sealed partial class LiveDataService
                 if (ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return new(null, RooIndustries.Optimizer.OperationFiles.Finishing);
             }
         }
+        catch (RooIndustries.Optimizer.OperationStillFinishingException error)
+        {
+            return new(null, ProcessProfileRecovery.Saved(ProcessRecoveryPath) ? "Restore the last change first" : error.Message);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return new(null, "The last process recovery could not be checked: " + error.Message);
@@ -252,6 +256,10 @@ public sealed partial class LiveDataService
             [("-ConfirmApply", true), ("-Preset", preset), ("-RecoveryJournal", ProcessApplyPath), ("-RecoveryGeneration", generation)]).ConfigureAwait(false);
         (ProcessProfileRecovery? Recovery, string? Error) settled;
         try { settled = SettleProcessApply(TimeSpan.FromSeconds(15)); }
+        catch (RooIndustries.Optimizer.OperationStillFinishingException)
+        {
+            settled = (null, "The apply is still finishing. Restore will be offered once it's done.");
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             settled = (null, "The process apply could not be checked for a restore point: " + error.Message);

@@ -98,8 +98,8 @@ public sealed class ProcessPolicyStore
 
     public bool Paused()
     {
-        if (!OperationFiles.HasInput(SettingsPath)) return false;
-        var settings = OperationFiles.Read<GovernorSettings>(SettingsPath);
+        var settings = OperationFiles.ReadIfPresent<GovernorSettings>(SettingsPath);
+        if (settings is null) return false;
         if (settings.SchemaVersion != 1) throw new InvalidDataException("Unsupported governor settings version.");
         return settings.Paused;
     }
@@ -413,8 +413,8 @@ public sealed class ProcessPolicyStore
 
     public PolicyWorkerStatus Status()
     {
-        if (!OperationFiles.HasInput(StatePath)) return new(null, false, null);
-        var state = OperationFiles.Read<PolicyHostState>(StatePath);
+        var state = OperationFiles.ReadIfPresent<PolicyHostState>(StatePath);
+        if (state is null) return new(null, false, null);
         state.Owner.Verify();
         if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported policy-host state version.");
         if (state.Host is null) return new(state, false, null);
@@ -435,7 +435,8 @@ public sealed class ProcessPolicyStore
     private string? Stale(PolicyHostState state)
     {
         PolicyHeartbeat? beat = null;
-        try { if (OperationFiles.HasInput(HeartbeatPath)) beat = OperationFiles.Read<PolicyHeartbeat>(HeartbeatPath); }
+        try { beat = OperationFiles.ReadIfPresent<PolicyHeartbeat>(HeartbeatPath); }
+        catch (OperationStillFinishingException error) { return error.Message; }
         catch (InvalidDataException error) when (OperationFiles.ReadOnlyHost) { return error.Message; }
         catch (Exception) { }
         if (beat is not null && beat.Host == state.Host && beat.BootId == ProcessPolicyHost.BootId())

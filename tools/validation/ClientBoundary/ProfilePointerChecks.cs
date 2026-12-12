@@ -37,11 +37,19 @@ internal static class ProfilePointerChecks
             });
         }
 
+        static bool StillFinishing<T>(string path)
+        {
+            try { OperationFiles.Read<T>(path); }
+            catch (OperationStillFinishingException error) { return error.Message == OperationFiles.Finishing; }
+            return false;
+        }
+
         await Case("A profile restore point saved only under its temporary name keeps Restore pending and refuses a new Apply", async () =>
         {
             var folder = Fresh();
             Strand(folder.Pointer, new ProcessProfileRecovery(folder.Backup, folder.Generation), 600);
-            var pending = folder.Service.ProcessProfileRestorePending && !folder.Service.ProcessProfileApplyFinishing;
+            var pending = StillFinishing<ProcessProfileRecovery>(folder.Pointer) &&
+                folder.Service.ProcessProfileRestorePending && !folder.Service.ProcessProfileApplyFinishing;
             var refused = await folder.Service.ApplyProcessProfileResultAsync();
             return (pending && refused.Error == "Restore the last change first" && !File.Exists(folder.Apply), pending + " " + refused.Error);
         });
@@ -50,7 +58,8 @@ internal static class ProfilePointerChecks
         {
             var folder = Fresh();
             Strand(folder.Apply, new ProcessProfileApplyJournal(folder.Backup, folder.Generation), 600);
-            var finishing = folder.Service.ProcessProfileRestorePending && folder.Service.ProcessProfileApplyFinishing;
+            var finishing = StillFinishing<ProcessProfileApplyJournal>(folder.Apply) &&
+                folder.Service.ProcessProfileRestorePending && folder.Service.ProcessProfileApplyFinishing;
             var waited = await folder.Service.ApplyProcessProfileResultAsync();
             return (finishing && waited.Error == OperationFiles.Finishing, finishing + " " + waited.Error);
         });

@@ -52,7 +52,7 @@ static partial class GovernorChecks
                 if (status != "conflict") continue;
                 records[^1].ErrorKind = "error";
                 try { OperationFiles.Read<ProcessControlJournal>(journal); }
-                catch (FileNotFoundException error) { records[^1].Error = error.Message; }
+                catch (OperationStillFinishingException error) { records[^1].Error = error.Message; }
             }
             OperationFiles.Write(store.StatePath, Host("stopped", records.ToArray(), owner: owner));
             var snapshot = GovernorProbe.Read(root);

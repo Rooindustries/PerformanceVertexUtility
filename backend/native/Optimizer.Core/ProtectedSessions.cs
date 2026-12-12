@@ -209,8 +209,9 @@ public sealed class ProtectedSessions
     }
     public ProtectedSessionStatus Status(string root)
     {
-        if (!OperationFiles.HasInput(StatePath(root))) return new(null, Starting(root), null);
-        var state = ReadState(root);
+        var state = OperationFiles.ReadIfPresent<ProtectedSessionState>(StatePath(root));
+        if (state is null) return new(null, Starting(root), null);
+        VerifyReviewedState(root, state);
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
         catch (Exception error) { return new(state, null, error.Message); }
     }
@@ -720,12 +721,16 @@ public sealed class ProtectedSessions
     private static ProtectedSessionState ReadState(string root)
     {
         var state = OperationFiles.Read<ProtectedSessionState>(StatePath(root));
+        VerifyReviewedState(root, state);
+        return state;
+    }
+    private static void VerifyReviewedState(string root, ProtectedSessionState state)
+    {
         if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.").WithReason(GovernorReason.IncompleteSessionState);
         ValidatePlan(state.Preview);
         var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash);
         if (state.SchemaVersion != 1 || JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.").WithReason(GovernorReason.SessionSourceChanged);
         ValidateState(root, state);
-        return state;
     }
     // Save runs the same checks before it writes, so the watcher and recovery can always read back the last saved state.
     private static void ValidateState(string root, ProtectedSessionState state)

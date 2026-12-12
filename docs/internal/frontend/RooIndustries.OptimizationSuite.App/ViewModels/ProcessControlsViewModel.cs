@@ -401,7 +401,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (_journal is null) return;
         ProcessControlJournal state;
         try { state = OperationFiles.Read<ProcessControlJournal>(_journal); }
-        catch (System.IO.FileNotFoundException) when (OperationFiles.WriteStarted<ProcessControlJournal>(_journal))
+        catch (OperationStillFinishingException)
         {
             _finishing = RestoreAvailable = true;
             Status = "A previous process change has recovery data.";

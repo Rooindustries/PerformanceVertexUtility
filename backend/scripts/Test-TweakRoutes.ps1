@@ -80,9 +80,13 @@ try {
     $switches=@{edge=@{Type='Gp';Header='Edge';Params=$edge};own=@{Type='Gp';Header='Own';Params=$own}}
     Save $constructor @{switches=$switches}
     $import=@{schemaVersion=1;repoRoot=$root;confirm=$true;fixturePath=$fixture;customSettingsPath=$constructor}
-    $null=($import|ConvertTo-Json)|& $DotNetPath $hostDll 'tweak-custom-import' '-'
     $imported=Join-Path $work 'settings\custom-windows-settings.json'
-    Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $imported)) 'Custom settings import into the fixture folder'
+    [IO.Directory]::CreateDirectory((Split-Path $imported -Parent))|Out-Null
+    $torn=New-RooIndustriesTemporaryPath $imported
+    [IO.File]::WriteAllText($torn,'{')
+    [IO.File]::SetLastWriteTimeUtc($torn,[DateTime]::UtcNow.AddMinutes(-2))
+    $null=($import|ConvertTo-Json)|& $DotNetPath $hostDll 'tweak-custom-import' '-'
+    Assert ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $imported)) 'Custom settings import into the fixture folder after a torn first save'
     $catalog=Read-Json (& $router -CapabilityId $capability -Action preview -FixtureRoot $fixture)
     $expectedCatalog=Get-Content -LiteralPath (Join-Path $root 'backend/catalogs/windows-tweaks.json') -Raw|ConvertFrom-Json
     $edgeKey='CurrentUser|'+$edge.Path+'|'+$edge.Name

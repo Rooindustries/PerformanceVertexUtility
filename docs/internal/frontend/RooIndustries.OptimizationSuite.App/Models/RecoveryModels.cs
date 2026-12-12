@@ -29,7 +29,8 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
     {
         if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
         try { return ValidationError(RooIndustries.Optimizer.OperationFiles.ReadAllText(Path)); }
-        catch (FileNotFoundException) when (RooIndustries.Optimizer.OperationFiles.WriteStarted(Path, Matches))
+        catch (IOException error) when (error is FileNotFoundException or RooIndustries.Optimizer.OperationStillFinishingException &&
+            RooIndustries.Optimizer.OperationFiles.WriteStarted(Path, Matches))
         {
             return File.Exists(Path) ? ValidationError() : null;
         }

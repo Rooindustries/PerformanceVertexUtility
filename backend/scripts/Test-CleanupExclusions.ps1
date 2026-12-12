@@ -45,6 +45,11 @@ try {
     Assert ($stale -and (Get-FileHash $policy).Hash -eq $ownedRevision) 'A stale public writer cannot replace the current list'
     $temporary=New-RooIndustriesTemporaryPath $policy
     [IO.File]::Move($policy,$temporary)
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(1))
+    $finishing=$false
+    try {& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $ownedRevision -DotNetPath $DotNetPath -ConfirmApply|Out-Null}
+    catch {if($_.Exception.Message -notlike '*still finishing*'){throw};$finishing=$true}
+    Assert ($finishing -and -not(Test-Path -LiteralPath $policy) -and (Get-FileHash $temporary).Hash -eq $ownedRevision) 'Save waits for a recent complete exclusion list without replacing it'
     [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
     $request=@{schemaVersion=1;repoRoot=(Split-Path $source -Parent);ownedRead=$true}|ConvertTo-Json -Compress
     $reply=@($request|& $DotNetPath (Join-Path $hostOutput 'Optimizer.Host.dll') 'cleanup-exclusions-status' '-') -join "`n"
