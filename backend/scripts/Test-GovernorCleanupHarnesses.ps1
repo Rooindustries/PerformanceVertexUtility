@@ -1,5 +1,7 @@
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+Add-Type -Path (Join-Path $root 'tools\validation\BackgroundPolling\BackgroundPollingWatch.cs') -ReferencedAssemblies System.Management
 $governor=Join-Path $root 'tools\validation\Governor'
 $runner=Join-Path $root 'tools\validation\Release\Invoke-IntegrationVerification.ps1'
 $tokens=$null;$errors=$null
@@ -49,10 +51,30 @@ try {
         @{name='Test-GovernorFixtureCleanup.ps1';passes=3;arguments=@('-Script',(Join-Path $governor 'Test-GovernorSetupFallbacks.ps1'),'-OutDir',(Join-Path $fixture 'identity'))},
         @{name='Test-InstalledFixtureOwnership.ps1';passes=15;arguments=@('-Source',$source,'-OutDir',(Join-Path $fixture 'installed'),'-ExpectedMachine',$env:COMPUTERNAME)}
     )){
-        $arguments=$run.arguments;$answer=$null
-        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $governor $run.name) @arguments|Tee-Object -Variable answer
+        $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'))
+        $start.Arguments=Join-RooIndustriesWindowsArguments (@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Join-Path $governor $run.name))+$run.arguments)
+        $child=[RooIndustriesJobChild]::Start($start)
+        $watch=$null
+        try {
+            $watch=[BackgroundPollingWatch]::new($child.Id)
+            $child.Process.WaitForExit()
+            Write-Host "Harness pid=$($child.Id) image=$($start.FileName) command=$($start.Arguments.Replace($env:COMPUTERNAME,'[machine]')) alive=$(-not $child.HasExited)"
+            $seen=$watch.Polled()
+            foreach($row in $seen){
+                $command=if($row.Name -in 'net.exe','net1.exe'){'[account operation]'}else{$row.CommandLine}
+                Write-Host "Fixture pid=$($row.Pid) image=$($row.Name) command=$command alive=$($watch.Running($row.Pid))"
+            }
+            foreach($row in $watch.Traced()){
+                if($row.Pid -notin $seen.Pid){Write-Host "Fixture pid=$($row.Pid) image=$($row.Name) command=unavailable (start trace only)"}
+            }
+            $child.Finish(5000,$run.name)
+            $answer=$child.Output -split '\r?\n'
+            $code=$child.ExitCode
+        } finally {
+            try{if($watch){$watch.Dispose()}}finally{$child.Dispose();$child.Release()}
+        }
         $passes=@(@($answer) -match '^PASS ').Count;$fails=@(@($answer) -match '^FAIL ').Count;$skips=@(@($answer) -cmatch '^SKIP').Count
-        if($LASTEXITCODE -ne 0 -or $fails -or $skips -or $passes -ne $run.passes){$failed+=$run.name+': exit '+$LASTEXITCODE+', PASS '+$passes+' of '+$run.passes+', FAIL '+$fails+', SKIP '+$skips}
+        if($code -ne 0 -or $fails -or $skips -or $passes -ne $run.passes){$failed+=$run.name+': exit '+$code+', PASS '+$passes+' of '+$run.passes+', FAIL '+$fails+', SKIP '+$skips}
     }
 } finally {
     if($createdFixture){

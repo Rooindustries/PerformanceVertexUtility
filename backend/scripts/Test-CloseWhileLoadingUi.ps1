@@ -31,14 +31,29 @@ function Check([bool]$Condition,[string]$Name){
 function Wait-Until([scriptblock]$Probe,[string]$What,[int]$Seconds=120){
     $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
     while([DateTime]::UtcNow -lt $deadline){
-        try{$value=& $Probe}catch{$value=$null}
+        try{$value=& $Probe}catch [IO.InvalidDataException]{throw}catch{$value=$null}
         if($value){return $value}
         Start-Sleep -Milliseconds 100
     }
     throw ('Timed out waiting for '+$What)
 }
+function Get-AppWindow{
+    $A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+}
+function Get-RequiredWindow([string]$Target){
+    $window=Get-AppWindow
+    if($window){return $window}
+    $message="Lost the app window looking for $Target (pid=$($app.Id) HasExited=$($app.HasExited) exitCode=$(if($app.HasExited){$app.ExitCode}else{'running'}))"
+    $failures.Add($message)
+    Write-Host "FAIL $message"
+    if(-not ('LoadingWindows' -as [type])){Add-Type -Path (Join-Path $root 'tools\validation\Shared\LoadingWindows.cs')}
+    Write-Host ('Native windows: '+([LoadingWindows]::Describe($app.Id) -join '; '))
+    Write-Host ("app.log tail:`n"+((Get-LogLine '*'|Select-Object -Last 15) -join "`n"))
+    Write-Host ("Crashes:`n"+((Get-Crashes) -join "`n"))
+    throw [IO.InvalidDataException]::new($message)
+}
 function Find-Id([string]$Id){
-    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $window=Get-RequiredWindow $Id
     $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))
 }
 function Get-Helper{
@@ -66,17 +81,20 @@ function Stop-Helpers{
 }
 function Start-App{
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
-    New-OwnedProcess $script:app
+    $owner=New-OwnedProcess $script:app
+    try{Wait-Until {(Get-AppWindow) -or $app.HasExited} 'the app window' 300|Out-Null}
+    catch{$null=Get-RequiredWindow 'startup';throw}
+    $owner
 }
 function Select-Nav([string]$Name){
-    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $window=Get-RequiredWindow $Name
     $item=@($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem})[0]
     if(-not $item){return $false}
     try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
     $true
 }
 function Find-Name([string]$Name){
-    $window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))
+    $window=Get-RequiredWindow $Name
     $window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::Button)))
 }
 function Get-LogLine([string]$Like){@(Get-ChildItem -LiteralPath $data -Recurse -Filter 'app.log' -ErrorAction SilentlyContinue|ForEach-Object {Get-Content -LiteralPath $_.FullName}|Where-Object {$_ -like $Like})}
@@ -142,8 +160,7 @@ try {
     $counted=0
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
         $offset=$offsets[$attempt%$offsets.Count]
-        $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
-        $receipt=New-OwnedProcess $app
+        $receipt=Start-App
         Wait-Settled
         $read=Start-Read
         if(-not $read.WaitForExit(60000)){throw 'The timed Windows tweaks read did not end within 60 s'}
@@ -178,7 +195,7 @@ try {
     foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
     $stuck=@(foreach($name in $pages){
         $null=Select-Nav $name
-        $loaded=try{Wait-Until {$window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id));-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
+        $loaded=try{Wait-Until {$window=Get-RequiredWindow $name;-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
         if(-not $loaded){$name}
     })
     $null=Select-Nav 'Tools'

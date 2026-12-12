@@ -25,6 +25,7 @@ static class FirmwarePageChecks
         async Task Scenario(string name, Func<Task<bool>> body)
         {
             if (!string.IsNullOrEmpty(only) && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) return;
+            Console.WriteLine("BIOS page: " + name);
             seen = null; note = "";
             bool passed;
             try { passed = await body(); }
@@ -42,12 +43,17 @@ static class FirmwarePageChecks
         async Task<FirmwareViewModel> Revisit()
         {
             var page = FirmwareViewModel.ForPage();
+            Console.WriteLine("BIOS page: initialize the page");
             await page.InitializeAsync();
             return seen = page;
         }
         async Task Pick(FirmwareViewModel page, string option, string delay)
         {
-            if (!page.IsEditing) await page.LoadAsync();
+            if (!page.IsEditing)
+            {
+                Console.WriteLine("BIOS page: load settings");
+                await page.LoadAsync();
+            }
             page.Search = ""; page.ChangedOnly = false;
             var choice = page.Settings.Single(row => row.Name == "Fixture option");
             choice.SelectedOption = choice.Options.Single(item => item.Value == option);
@@ -56,6 +62,7 @@ static class FirmwarePageChecks
 
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-firmware-page-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_FIRMWARE_ROOT", root);
+        Console.WriteLine("BIOS page: prepare the firmware workspace");
         var package = Prepare(fixture, root);
         var hold = Path.Combine(package, "fixture-import-hold.txt");
         var refusal = Path.Combine(package, "fixture-import-exit.txt");
@@ -196,6 +203,7 @@ static class FirmwarePageChecks
         }
         finally
         {
+            Console.WriteLine("BIOS page: release pending writes and remove the workspace");
             File.Delete(hold);
             File.Delete(refusal);
             try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30)); } catch (Exception error) { failures.Add("A BIOS write did not finish: " + error.Message); }

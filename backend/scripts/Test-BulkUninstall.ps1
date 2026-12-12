@@ -30,6 +30,31 @@ $dataRoot=Join-Path $root 'data'
 $planScript=Join-Path $PSScriptRoot 'New-BulkUninstallPlan.ps1'
 $runScript=Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1'
 $liveFixtures=New-Object System.Collections.Generic.List[object]
+function Get-FixtureProcess([int]$Id,$Created){
+    $fixture=[Diagnostics.Process]::GetProcessById($Id)
+    try {
+        $null=$fixture.Handle
+        $start=$fixture.StartTime.ToUniversalTime().ToFileTimeUtc()
+        if($Created -is [datetime]){$start-=$start%10}
+        if($start -ne (ConvertTo-RooIndustriesFileTime $Created)){throw "Fixture pid $Id has been reused"}
+        $liveFixtures.Add($fixture)
+        $fixture
+    } catch {$fixture.Dispose();throw}
+}
+function Get-FixtureExitDetail($Process,$Kill){
+    $detail="pid=$($Process.Id) Kill=$Kill HasExited=$($Process.HasExited)"
+    try {
+        $rows=@(Get-CimInstance Win32_Process -Filter "ProcessId=$($Process.Id) OR ParentProcessId=$($Process.Id)")
+        $row=$rows|Where-Object ProcessId -eq $Process.Id
+        $children=@($rows|Where-Object ParentProcessId -eq $Process.Id|ForEach-Object {"$($_.ProcessId) $($_.Name)"})
+        $detail+=" image=$($row.ExecutablePath) parent=$($row.ParentProcessId) children=[$($children -join ', ')]"
+        if($row.ExecutablePath){
+            if(-not ('RooIndustriesFixtureFileUsers' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\FixtureFileUsers.cs')}
+            $detail+=" image holders=[$([RooIndustriesFixtureFileUsers]::Of($row.ExecutablePath) -join ', ')]"
+        }
+    } catch {$detail+=" inspection failed: $($_.Exception.Message)"}
+    $detail
+}
 $msiCode=[guid]::NewGuid().ToString('B').ToUpperInvariant()
 $uninstallRoot='Software\RooIndustriesBulkUninstallFixture-'+[guid]::NewGuid().ToString('N')
 $msiKeyPath=$uninstallRoot+'\'+$msiCode
@@ -173,6 +198,7 @@ public class RooIndustriesBulkFixture {
     $msiPlanPath=Join-Path $msiDirectory 'plan.json'
     $msiFixture=@{Quiet=$true;OutputPath=$msiPlanPath;FixtureUninstallKey=$uninstallRoot;AllowFixtureExecution=$true}
     $msiPlan=Read-Result (& $planScript -AppId @($msiAppId) -InventoryPath $msiInventory @msiFixture)
+    if($msiPlan.status -ne 'preview'){Write-Host ($msiPlan.errors|ConvertTo-Json -Depth 5)}
     $msiexec=Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
     Assert ($msiPlan.status -eq 'preview' -and $msiPlan.data.entries[0].commandLine -ceq ('"'+$msiexec+'" /x '+$msiCode+' /qn /norestart')) 'MSI removal is reviewed as one unquoted msiexec command line built from the ProductCode'
     $msiJournal=Join-Path $msiDirectory 'journal.json'
@@ -286,7 +312,7 @@ public class RooIndustriesBulkFixture {
     $case=New-Case 'timeout' 'wait';$a=$case.args;$a.TimeoutSeconds=1
     $timed=Read-Result (& $runScript @a)
     $invocation=$timed.data.entries[0].invocation
-    $process=[Diagnostics.Process]::GetProcessById([int]$invocation.processId);$liveFixtures.Add($process)|Out-Null
+    $process=Get-FixtureProcess $invocation.processId $invocation.creationTimeFileTimeUtc
     Assert ($timed.status -eq 'needs-reconciliation' -and -not $process.HasExited -and $timed.data.entries[1].attemptCount -eq 0) 'Observation timeout leaves the remover intact and prevents the next entry from starting'
     $check=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($check.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0])) 'A still-running exact process cannot be reconciled as completed'
@@ -296,9 +322,9 @@ public class RooIndustriesBulkFixture {
     $case=New-Case 'shell-host' 'shell';$a=$case.args;$a.TimeoutSeconds=20
     $shellRun=Read-Result (& $runScript @a)
     $shellHost=@(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | Where-Object { $_.ExecutablePath -like (Join-Path $case.directory 'shell host\*') })
-    foreach($member in $shellHost){$liveFixtures.Add([Diagnostics.Process]::GetProcessById([int]$member.ProcessId))|Out-Null}
+    $shellFixtures=@(foreach($member in $shellHost){Get-FixtureProcess $member.ProcessId $member.CreationDate})
     Assert ($shellRun.status -eq 'cleanup-review-required' -and $shellHost.Count -eq 1 -and @($shellRun.data.entries[0].invocation.descendants|Where-Object {$_.name -ieq 'explorer.exe'}).Count -eq 0) 'A remover that restarts Explorer or opens a browser is verified without waiting for that long-lived process, which is left running'
-    foreach($member in $shellHost){Stop-Process -Id $member.ProcessId -Force;Wait-Process -Id $member.ProcessId -Timeout 10 -ErrorAction SilentlyContinue}
+    foreach($member in $shellFixtures){Stop-RooIndustriesValidationProcess $member}
     $case=New-Case 'handoff' 'handoff';$a=$case.args
     $handoff=Read-Result (& $runScript @a)
     Assert ($handoff.status -eq 'cleanup-review-required' -and (Test-Path ($case.markers[0]+'.done')) -and @($handoff.data.entries[0].invocation.descendants|Where-Object {$_.name -ieq 'Au_.exe'}).Count -eq 1) 'A remover that hands off to a temporary copy is verified only after that copy finishes'
@@ -306,7 +332,7 @@ public class RooIndustriesBulkFixture {
     $hung=Read-Result (& $runScript @a)
     $child=@($hung.data.entries[0].invocation.descendants|Where-Object {$_.name -ieq 'Au_.exe'})
     Assert ($hung.status -eq 'needs-reconciliation' -and $hung.data.entries[0].state -eq 'needs-reconciliation' -and -not $hung.data.entries[0].registrationAbsent -and $child.Count -eq 1 -and $hung.data.entries[1].attemptCount -eq 0) 'A handed-off remover that never exits keeps the entry unresolved'
-    $childProcess=[Diagnostics.Process]::GetProcessById([int]$child[0].processId);$liveFixtures.Add($childProcess)|Out-Null
+    $childProcess=Get-FixtureProcess $child[0].processId $child[0].creationTimeFileTimeUtc
     $whileRunning=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($whileRunning.status -eq 'needs-reconciliation' -and $whileRunning.data.entries[0].state -eq 'needs-reconciliation' -and -not(Test-Path $case.markers[0]) -and -not $childProcess.HasExited) 'Check state does not report removal while the handed-off remover is still running, and does not stop it'
     $childProcess.Kill();Assert ($childProcess.WaitForExit(10000)) 'Disposable handed-off remover is explicitly stopped and its exit verified'
@@ -373,16 +399,42 @@ public class RooIndustriesBulkFixture {
     $tree::NeverRanGraceSeconds=0
     $probeFailures=@()
     try {
-        foreach($step in 'check','stop'){
+        foreach($step in 'before','check','stop','check-clock','stop-clock','after'){
             $ping=Join-Path ([Environment]::SystemDirectory) 'PING.EXE'
             $suspended=[RooIndustries.Optimization.ProcessOutput.Launch]::Suspended($ping,'-n 300 127.0.0.1',$null)
             $end=[Diagnostics.Process]::GetProcessById($suspended.Id)
-            $ending=[Action]{$end.Kill();$end.WaitForExit()}.GetNewClosure()
-            if($step -eq 'check'){$tree::BeforeNeverRanCheckForTests=$ending}else{$tree::BeforeNeverRanStopForTests=$ending}
-            try {$state=$tree::Probe($suspended.Id,$suspended.CreationTimeFileTimeUtc)}
-            finally {$tree::BeforeNeverRanCheckForTests=$null;$tree::BeforeNeverRanStopForTests=$null;$suspended.Dispose();$end.Dispose()}
-            $message="A remover that never ran and ends while it is being stopped counts as stopped ($step, state $state)"
-            if($state -eq 0){Write-Host ('PASS '+$message)}else{Write-Host ('FAIL '+$message);$probeFailures+=$step}
+            $trace=[Collections.Generic.List[string]]::new()
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            $record=[Action[string,long]]{param($label,$value) $trace.Add("$($clock.ElapsedTicks) $label=$value")}.GetNewClosure()
+            $ending=[Action]{
+                $record.Invoke('kill',$end.Id)
+                $end.Kill()
+                if(-not $end.WaitForExit(10000)){throw 'The suspended fixture did not stop'}
+                $record.Invoke('exit',$suspended.ExitCode)
+            }.GetNewClosure()
+            try {
+                $tree::NeverRanTraceForTests=$record
+                $tree::ClockBehindForTests=$step.EndsWith('-clock')
+                if($step -like 'check*'){$tree::BeforeNeverRanCheckForTests=$ending}
+                if($step -like 'stop*'){$tree::BeforeNeverRanStopForTests=$ending}
+                if($step -eq 'before'){$ending.Invoke()}
+                $state=$tree::Probe($suspended.Id,$suspended.CreationTimeFileTimeUtc)
+                $record.Invoke('state',$state)
+                $message="A remover that never ran and ends while it is being stopped counts as stopped ($step, state $state)"
+                if($state -eq 0 -and $suspended.HasExited -and ($step -eq 'after' -or ($trace -match ' exit='))){
+                    Write-Host ('PASS '+$message)
+                }else{
+                    Write-Host "FAIL $message pid=$($suspended.Id) created=$($suspended.CreationTimeFileTimeUtc) exited=$($suspended.HasExited) code=$($suspended.ExitCode) ticks/s=$([Diagnostics.Stopwatch]::Frequency) trace=$($trace -join ', ')"
+                    $probeFailures+=$step
+                }
+            } finally {
+                $tree::BeforeNeverRanCheckForTests=$null
+                $tree::BeforeNeverRanStopForTests=$null
+                $tree::NeverRanTraceForTests=$null
+                $tree::ClockBehindForTests=$false
+                $suspended.Dispose()
+                $end.Dispose()
+            }
         }
     } finally {$tree::NeverRanGraceSeconds=60}
     Assert ($probeFailures.Count -eq 0) ('Every never-ran stop order counts a remover that ended as stopped (failed: '+($probeFailures -join ', ')+')')
@@ -415,10 +467,11 @@ function global:Start-Sleep {
     [void](Invoke-ChildQueue $a $killAfterRecord $case.directory)
     $recordedJournal=(Read-RooIndustriesOperationJson $a.JournalPath).data
     $recordedPid=[int](@($recordedJournal.entries)[0].invocation.processId)
-    $recordedAlive=$recordedPid -gt 0 -and $null -ne (Get-Process -Id $recordedPid -ErrorAction SilentlyContinue)
+    $recordedProcess=Get-FixtureProcess $recordedPid $recordedJournal.entries[0].invocation.creationTimeFileTimeUtc
+    $recordedAlive=-not $recordedProcess.HasExited
     $recordedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($recordedAlive -and $recordedDismiss.status -eq 'failed' -and $recordedDismiss.errors[0].message -like "*still running or can't be checked*") "Start over refuses while a queue remover recorded before the host was killed is alive (pid $recordedPid)"
-    if($recordedPid -gt 0){$recordedProcess=Get-Process -Id $recordedPid -ErrorAction SilentlyContinue;if($recordedProcess){$recordedProcess.Kill();[void]$recordedProcess.WaitForExit(10000)}}
+    Stop-RooIndustriesValidationProcess $recordedProcess
     $case=New-Case 'queue-appx-style-claim' 'keep';$a=$case.args
     $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
@@ -737,17 +790,25 @@ function global:Get-FileHash {
 
 } finally {
     try{Remove-FixtureProtection}catch{Write-Host "FAIL Fixture protection marker cleanup failed: $($_.Exception.Message)"}
-    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {$_.Name -ieq 'msiexec.exe' -and $_.CommandLine -like "*$msiCode*"})){Stop-Process -Id $process.ProcessId -Force}
+    $cleanupErrors=@()
     $tracked=@($liveFixtures|ForEach-Object {$_.Id})
-    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)})){
+    foreach($process in @(Get-CimInstance Win32_Process|Where-Object {
+        ($_.Name -ieq 'msiexec.exe' -and $_.CommandLine -like "*$msiCode*") -or
+        ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase))
+    })){
         if([int]$process.ProcessId -in $tracked){continue}
-        try {$liveFixtures.Add([Diagnostics.Process]::GetProcessById([int]$process.ProcessId))|Out-Null} catch {}
+        try {$null=Get-FixtureProcess $process.ProcessId $process.CreationDate}
+        catch [ArgumentException]{continue}
+        catch {$cleanupErrors+=$_.Exception.Message}
     }
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($uninstallRoot,$false)
-    $cleanupErrors=@()
     foreach($process in $liveFixtures){
-        try {if(-not $process.HasExited){$process.Kill()};if(-not $process.WaitForExit(10000)){$cleanupErrors+='Bulk fixture process '+$process.Id+' did not exit'}}
-        catch {$cleanupErrors+='Bulk fixture process cleanup failed: '+$_.Exception.Message}
+        $kill='already exited'
+        try {
+            if(-not $process.HasExited){$kill='threw';$process.Kill();$kill='returned'}
+            if(-not $process.WaitForExit(10000)){$cleanupErrors+='Bulk fixture process did not exit: '+(Get-FixtureExitDetail $process $kill)}
+        }
+        catch {$cleanupErrors+='Bulk fixture process cleanup failed: '+$_.Exception.Message+' '+(Get-FixtureExitDetail $process $kill)}
         finally {$process.Dispose()}
     }
     if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
