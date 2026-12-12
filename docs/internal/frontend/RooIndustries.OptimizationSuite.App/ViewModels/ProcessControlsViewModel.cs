@@ -316,6 +316,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     private Task _readTask = Task.CompletedTask;
     private bool _observing;
     private bool _finishing;
+    private bool _checkingCpu;
     private bool _resultShown;
     private bool _signInAtRisk;
     private bool _syncingCpus;
@@ -332,7 +333,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         (SelectedCpuMode.Kind == "unchanged" || CpuSetsAvailable) && (!SetHardAffinity || AffinityAvailable && ValidAffinity()) &&
         (Controls.Any(row => row.Available && row.Selected.Value is not null) || SelectedCpuMode.Kind != "unchanged" || SetHardAffinity);
     public bool CanApply => !Busy && _review is not null && !RestoreAvailable;
-    public bool CanRestore => !Busy && RestoreAvailable;
+    public bool CanRestore => !Busy && RestoreAvailable && _journal is not null;
     public bool HasReview => _review is not null;
     public string RuleBlocker => string.Join(" ", Controls.Where(row => row.Selected.Value is not null).Select(row => ProcessPolicyStore.UnsavableReason(row.Name, row.Selected.Value!.Value)).Where(reason => reason is not null).Distinct());
     public bool HasRuleBlocker => HasReview && RuleBlocker.Length > 0;
@@ -384,11 +385,19 @@ public partial class ProcessControlsViewModel : ObservableObject
 
     public Task InitializeAsync() => RefreshThrough(() => TryRefreshAsync(true));
 
+    private void ReadLegacyCpu()
+    {
+        _checkingCpu = false;
+        try { HasLegacyCpuRecovery = App.Operations.FindLastJournal("cpu") is not null; }
+        catch (OperationStillFinishingException) { _checkingCpu = true; }
+        catch (Exception error) { Status = "Couldn't read saved CPU controls."; Detail = error.Message; }
+    }
+
     private async Task ReadSavedAsync()
     {
+        ReadLegacyCpu();
         try
         {
-            HasLegacyCpuRecovery = App.Operations.FindLastJournal("cpu") is not null;
             ReadSavedChange();
             await RefreshRulesAsync();
         }
@@ -397,10 +406,18 @@ public partial class ProcessControlsViewModel : ObservableObject
 
     private void ReadSavedChange()
     {
-        _journal = App.Operations.FindLastJournal("process");
-        if (_journal is null) return;
         ProcessControlJournal state;
-        try { state = ProcessControlEngine.ReadJournal(_journal); }
+        try
+        {
+            _journal = App.Operations.FindLastJournal("process");
+            OnPropertyChanged(nameof(CanRestore));
+            if (_journal is null)
+            {
+                _finishing = RestoreAvailable = false;
+                return;
+            }
+            state = ProcessControlEngine.ReadJournal(_journal);
+        }
         catch (System.IO.InvalidDataException error)
         {
             _finishing = false;
@@ -754,6 +771,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         var outcome = _outcomes;
         try
         {
+            if (_checkingCpu) ReadLegacyCpu();
             if (_finishing) ReadSavedChange();
             GovernorSnapshot? governor = null;
             Exception? unreadable = null;

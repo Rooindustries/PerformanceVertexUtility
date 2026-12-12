@@ -119,9 +119,21 @@ public static class OperationFiles
         return bytes;
     }
 
-    public static string ReadAllText(string path)
+    public static string ReadAllText(string path) => ReadText(OpenShared(path));
+
+    public static T ReadText<T>(string path, Func<string, T> parse)
     {
-        using var reader = new StreamReader(OpenShared(path), Encoding.UTF8);
+        bool Complete(byte[] bytes)
+        {
+            _ = parse(ReadText(new MemoryStream(bytes, writable: false)));
+            return true;
+        }
+        return parse(ReadText(OpenShared(path, Complete)));
+    }
+
+    private static string ReadText(Stream stream)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }
 

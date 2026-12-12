@@ -178,9 +178,14 @@ public sealed partial class OptimizerService
     {
         var pointer = Path.Combine(_storage, kind + "-active.txt");
         if (!OperationFiles.HasInput(pointer)) return null;
-        var path = RooIndustries.Optimizer.OperationFiles.ReadAllText(pointer);
-        var prefix = Path.GetFullPath(_storage) + Path.DirectorySeparatorChar;
-        if (!Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Saved operation is outside the recovery folder.");
+        var prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_storage)) + Path.DirectorySeparatorChar;
+        var path = OperationFiles.ReadText(pointer, text =>
+        {
+            if (!Path.IsPathFullyQualified(text) || !text.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+                text.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !Path.GetFullPath(text).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Saved operation is outside the recovery folder.");
+            return text;
+        });
         try
         {
             OperationFiles.Recover(path, TimeSpan.FromSeconds(5), bytes =>

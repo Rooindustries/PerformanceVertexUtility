@@ -60,8 +60,8 @@ public sealed class SettingsStore
     {
         try
         {
-            var values = JsonSerializer.Deserialize<Dictionary<string, string>>(RooIndustries.Optimizer.OperationFiles.ReadAllText(_filePath))
-                ?? throw new JsonException("The settings file is empty.");
+            var values = RooIndustries.Optimizer.OperationFiles.ReadText(_filePath, text =>
+                JsonSerializer.Deserialize<Dictionary<string, string>>(text) ?? throw new JsonException("The settings file is empty."));
             return (values, null);
         }
         catch (JsonException failure)
