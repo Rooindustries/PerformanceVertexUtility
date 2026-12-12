@@ -29,16 +29,26 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
 
 public sealed class OperationStillFinishingException : IOException
 {
-    internal OperationStillFinishingException(string? path = null)
-        : base(path is null ? OperationFiles.Finishing : $"{OperationFiles.Finishing} ({Path.GetFileName(path)})")
-        => this.WithReason(GovernorReason.StillFinishing);
+    internal OperationStillFinishingException(string? path = null, Exception? cause = null)
+        : base(path is null ? OperationFiles.Finishing : $"{OperationFiles.Finishing} ({Path.GetFileName(path)})", cause)
+    {
+        if (cause is not null) HResult = cause.HResult;
+        this.WithReason(GovernorReason.StillFinishing);
+    }
 }
 
 public static class OperationFiles
 {
     public static bool ReadOnlyHost { get; set; }
     private static readonly TimeSpan RecoveryAge = TimeSpan.FromSeconds(5);
-    internal static bool HasInput(string path) => File.Exists(path) || Temporaries(path).Any() || File.Exists(path);
+    internal static bool Published(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new OperationStillFinishingException(path, error); }
+    }
+
+    public static bool HasInput(string path) => Published(path) || Temporaries(path).Any() || Published(path);
     public const string Finishing = "The last apply is still finishing. Try again in a moment.";
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -50,7 +60,7 @@ public static class OperationFiles
 
     public static T Read<T>(string path, string? expectedHash = null) => Read<T>(path, expectedHash, null);
 
-    internal static T? ReadIfPresent<T>(string path, Action<long>? checkLength = null) where T : class
+    public static T? ReadIfPresent<T>(string path, Action<long>? checkLength = null) where T : class
     {
         if (!HasInput(path)) return null;
         try { return Read<T>(path, null, checkLength); }
@@ -139,16 +149,19 @@ public static class OperationFiles
         TestStorage.Data(full);
 #endif
         var directory = Path.GetDirectoryName(full)!;
-        if (!Directory.Exists(directory)) return [];
         var (prefix, name) = (TemporaryPrefix(full), Path.GetFileName(full));
         var shape = new Regex("^(?:" + Regex.Escape(prefix) + "[0-9a-f]{8}|(?i:" + Regex.Escape(name) + @")\.[0-9a-f]{32})\.tmp$");
+        try
+        {
+            var files = Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
+                .Where(file => shape.IsMatch(Path.GetFileName(file)));
 #if GOVERNOR_TEST_HOOKS
-        return Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
-            .Where(file => shape.IsMatch(Path.GetFileName(file))).Select(TestStorage.Data);
-#else
-        return Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
-            .Where(file => shape.IsMatch(Path.GetFileName(file)));
+            files = files.Select(TestStorage.Data);
 #endif
+            return files.ToArray();
+        }
+        catch (DirectoryNotFoundException) { return []; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new OperationStillFinishingException(path, error); }
     }
 
     public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept)
@@ -157,10 +170,13 @@ public static class OperationFiles
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(full);
 #endif
-        return !File.Exists(full) && ReadTemporary(full, age, accept, publish: true) is not null;
+        return HasRecord(full, age, accept, publish: !ReadOnlyHost);
     }
 
-    private static byte[]? ReadTemporary(string path, TimeSpan age, Func<byte[], bool> accept, bool publish, Action<long>? checkLength = null)
+    private static bool HasRecord(string path, TimeSpan age, Func<byte[], bool> accept, bool publish) =>
+        Published(path) || ReadTemporary(path, age, accept, publish) is not null || Published(path);
+
+    private static byte[]? ReadTemporary(string path, TimeSpan? age, Func<byte[], bool> accept, bool publish, Action<long>? checkLength = null)
     {
         try
         {
@@ -172,7 +188,7 @@ public static class OperationFiles
                     if (Marshal.GetLastWin32Error() is 2 or 3) continue;
                     throw new OperationStillFinishingException(path);
                 }
-                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < age) throw new OperationStillFinishingException();
+                if (age is { } minimum && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < minimum) throw new OperationStillFinishingException();
                 using var stream = new FileStream(file, FileAccess.Read, 1);
                 checkLength?.Invoke(stream.Length);
                 var bytes = new byte[checked((int)stream.Length)];
@@ -185,22 +201,17 @@ public static class OperationFiles
             return null;
         }
         catch (OperationStillFinishingException) { throw; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new OperationStillFinishingException(path); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OverflowException) { throw new OperationStillFinishingException(path, error); }
     }
 
-    public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
-
-    public static bool WriteStarted(string path, Func<byte[], bool> accept) => File.Exists(path) || Temporaries(path).Any(candidate =>
+    public static bool WriteStarted<T>(string path)
     {
-        try
-        {
-            using var file = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var bytes = new byte[checked((int)file.Length)];
-            file.ReadExactly(bytes);
-            return accept(bytes);
-        }
-        catch { return false; }
-    }) || File.Exists(path);
+        try { return HasRecord(path, RecoveryAge, bytes => Accepts<T>(bytes, null), publish: false); }
+        catch (OperationStillFinishingException) { return true; }
+    }
+
+    public static bool HasMatchingTemporary(string path, Func<byte[], bool> accept) =>
+        !Published(path) && ReadTemporary(path, null, accept, publish: false) is not null && !Published(path);
 
     private static bool Accepts<T>(byte[] bytes, string? expectedHash)
     {
@@ -324,7 +335,8 @@ public static class OperationFiles
         if (path.IndexOf(':', 2) >= 0) return "it names an alternate data stream";
         var full = Path.GetFullPath(path);
         if (!string.Equals(full.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return "it is not written as a plain full path";
-        if (!File.Exists(full) && !Directory.Exists(full)) return "it does not exist";
+        try { if (!Published(full)) return "it does not exist"; }
+        catch (OperationStillFinishingException error) { return error.Message; }
         try { if (new DriveInfo(full[..1]).DriveType is not (DriveType.Fixed or DriveType.Removable)) return "it is not on a local drive"; }
         catch (Exception error) when (error is ArgumentException or IOException) { return "its drive could not be checked"; }
         return null;
@@ -357,25 +369,33 @@ public static class OperationFiles
         for (var attempt = 0; ; attempt++)
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-            catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (accept is not null)
+            catch (FileNotFoundException)
             {
                 if (attempt >= 41) throw new OperationStillFinishingException();
-                if (ReadOnlyHost)
+                if (attempt < 2 || Published(path) || attempt < 40 && WriteInProgress(path)) { Thread.Sleep(5); continue; }
+                if (accept is null)
                 {
-                    if (ReadTemporary(path, RecoveryAge, accept, publish: false, checkLength) is { } bytes)
-                        return new MemoryStream(bytes, writable: false);
+                    if (Temporaries(path).Any()) throw new OperationStillFinishingException();
                 }
-                else if (Recover(path, RecoveryAge, accept)) continue;
-                if (!File.Exists(path)) throw;
+                else if (ReadTemporary(path, RecoveryAge, accept, publish: !ReadOnlyHost, checkLength) is { } bytes)
+                {
+                    if (ReadOnlyHost) return new MemoryStream(bytes, writable: false);
+                    continue;
+                }
+                if (!Published(path)) throw;
             }
-            catch (FileNotFoundException) when (Temporaries(path).Any()) { throw new OperationStillFinishingException(); }
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
+            catch (Exception error) when (error is IOException and not DirectoryNotFoundException or UnauthorizedAccessException)
+            { throw new OperationStillFinishingException(path, error); }
         }
     }
 
     private static bool WriteInProgress(string path)
-        => Temporaries(path).Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < RecoveryAge);
+    {
+        var files = Temporaries(path);
+        try { return files.Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < RecoveryAge); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new OperationStillFinishingException(path, error); }
+    }
 
     private static void CheckProperties(JsonElement element)
     {

@@ -62,7 +62,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         Validate(preview);
         ValidateStorage(preview, previewPath, journalPath);
         if (string.Equals(Path.GetFullPath(previewPath), Path.GetFullPath(journalPath), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Batch review and journal paths must be separate.");
-        var journal = File.Exists(journalPath) ? ReadJournal(journalPath) : new CleanupBatchJournal
+        var journal = OperationFiles.WriteStarted<CleanupBatchJournal>(journalPath) ? ReadJournal(journalPath) : new CleanupBatchJournal
         {
             SchemaVersion = 1, PreviewPath = Path.GetFullPath(previewPath), ReviewHash = reviewHash, Preview = preview,
             RestoreStarted = false, Status = "prepared", UpdatedAtUtc = DateTime.UtcNow,
@@ -189,8 +189,8 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
 
     private static CleanupBatchCancellation? Cancellation(string path, string batchId)
     {
-        if (!File.Exists(path + ".cancel")) return null;
-        var cancellation = OperationFiles.Read<CleanupBatchCancellation>(path + ".cancel");
+        var cancellation = OperationFiles.ReadIfPresent<CleanupBatchCancellation>(path + ".cancel");
+        if (cancellation is null) return null;
         cancellation.Owner.Verify();
         if (cancellation.BatchId != batchId || !Guid.TryParseExact(cancellation.CancellationId, "N", out _)) throw new InvalidDataException("The cancellation belongs to another cleanup batch.");
         return cancellation;

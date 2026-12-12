@@ -172,8 +172,8 @@ public sealed class ProcessPolicyStore
     {
         if (!Directory.Exists(Root)) return [];
         var owned = new SortedSet<string>(OwnedControls(identity.ExecutablePath), StringComparer.Ordinal);
-        if (File.Exists(StatePath))
-            foreach (var instance in OperationFiles.Read<PolicyHostState>(StatePath).Instances.Where(instance => instance.Status is "applying" or "active" or "conflict" &&
+        if (OperationFiles.ReadIfPresent<PolicyHostState>(StatePath) is { } state)
+            foreach (var instance in state.Instances.Where(instance => instance.Status is "applying" or "active" or "conflict" &&
                 instance.Process.ProcessId == identity.ProcessId && instance.Process.CreationTimeFileTimeUtc == identity.CreationTimeFileTimeUtc))
                 owned.UnionWith(instance.Field is { } field ? new[] { field } : OperationFiles.Read<ProcessControlPreview>(OperationPath(instance.PreviewPath, "preview.json")).Desired.Keys.ToArray());
         return owned.ToArray();
@@ -302,7 +302,7 @@ public sealed class ProcessPolicyStore
         foreach (var directory in Directory.EnumerateDirectories(operations, "game-session-*"))
         {
             var session = Path.Combine(directory, "session");
-            if (!File.Exists(Path.Combine(session, "session.json"))) continue;
+            if (!OperationFiles.HasInput(Path.Combine(session, "session.json"))) continue;
             ProtectedSessionPreview preview;
             try
             {
@@ -314,7 +314,8 @@ public sealed class ProcessPolicyStore
             {
                 ProtectedSessionPreview? reviewed = null;
                 try { reviewed = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(session, "reviewed-preview.json")); }
-                catch (Exception) { }
+                catch (Exception failure) when (failure is not OperationStillFinishingException) { }
+                if (reviewed is null && error is OperationStillFinishingException) throw;
                 if (reviewed is null || Shared(rule, fields, reviewed) is not { Length: > 0 } held)
                 {
                     GovernorLog.Write(Root, new GovernorSkippedSession(rule.RuleId, GovernorFailure.Of(error)));
@@ -434,11 +435,9 @@ public sealed class ProcessPolicyStore
 
     private string? Stale(PolicyHostState state)
     {
-        PolicyHeartbeat? beat = null;
+        PolicyHeartbeat? beat;
         try { beat = OperationFiles.ReadIfPresent<PolicyHeartbeat>(HeartbeatPath); }
-        catch (OperationStillFinishingException error) { return error.Message; }
-        catch (InvalidDataException error) when (OperationFiles.ReadOnlyHost) { return error.Message; }
-        catch (Exception) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { return error.Message; }
         if (beat is not null && beat.Host == state.Host && beat.BootId == ProcessPolicyHost.BootId())
         {
             var now = ProcessPolicyHost.Monotonic();
@@ -647,7 +646,7 @@ public sealed partial class ProcessPolicyHost
 
     private PolicyHostState Load()
     {
-        var state = File.Exists(_store.StatePath) ? OperationFiles.Read<PolicyHostState>(_store.StatePath) : new()
+        var state = OperationFiles.ReadIfPresent<PolicyHostState>(_store.StatePath) ?? new()
         {
             SchemaVersion = 1, Owner = OperationOwner.Current(), Host = null, Status = "stopped", Instances = [], Errors = [], UpdatedAtUtc = DateTime.UtcNow,
         };
@@ -1349,7 +1348,7 @@ public sealed partial class ProcessPolicyHost
             if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
             ProcessControlJournal? saved = null;
             Exception? unread = null;
-            try { saved = File.Exists(instance.JournalPath) ? OperationFiles.Read<ProcessControlJournal>(instance.JournalPath) : null; }
+            try { saved = OperationFiles.ReadIfPresent<ProcessControlJournal>(instance.JournalPath); }
             catch (Exception error) { unread = error; }
             if (saved is { Status: "restored" or "expired" })
             {

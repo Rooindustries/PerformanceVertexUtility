@@ -9,14 +9,13 @@ public sealed class SettingsStore
 {
     private readonly string _filePath;
     private Dictionary<string, string> _values;
-    private bool _loaded;
 
     public SettingsStore()
     {
         var root = RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot;
         Directory.CreateDirectory(root);
         _filePath = Path.Combine(root, "settings.json");
-        _loaded = TryLoad(_filePath, out _values, out _, allowMissing: true);
+        TryLoad(_filePath, out _values, out _);
     }
 
     public string? Get(string key) => _values.TryGetValue(key, out var value) ? value : null;
@@ -25,12 +24,8 @@ public sealed class SettingsStore
     {
         try
         {
-            if (TryLoad(_filePath, out var latest, out var loadError, allowMissing: !_loaded))
-            {
-                _values = latest;
-                _loaded = true;
-            }
-            else if (!_loaded) return loadError;
+            if (TryLoad(_filePath, out var latest, out var loadError)) _values = latest;
+            else if (loadError is not null) return loadError;
             var updated = new Dictionary<string, string>(_values) { [key] = value };
             RooIndustries.Optimizer.OperationFiles.Write(_filePath, updated);
             _values = updated;
@@ -42,7 +37,7 @@ public sealed class SettingsStore
         }
     }
 
-    private static bool TryLoad(string path, out Dictionary<string, string> values, out string? error, bool allowMissing = false)
+    private static bool TryLoad(string path, out Dictionary<string, string> values, out string? error)
     {
         values = new();
         error = null;
@@ -59,11 +54,11 @@ public sealed class SettingsStore
                 var archive = path + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
                 File.Move(path, archive);
                 AppLog.Write("settings", "The settings file contained invalid JSON. Kept it at " + archive + ": " + failure.Message);
-                return allowMissing;
+                return false;
             }
             catch (Exception archiveError) { error = archiveError.Message; return false; }
         }
-        catch (FileNotFoundException failure) { error = failure.Message; return allowMissing; }
+        catch (FileNotFoundException) { return false; }
         catch (Exception failure)
         {
             error = failure.Message;

@@ -167,7 +167,7 @@ public sealed partial class OptimizerService
     public Task<RemovalCleanupReview?> ReadLastFileCleanupAsync()
     {
         var path = Path.Combine(_storage, "files-active.json");
-        return File.Exists(path) ? ReadJournalAsync<RemovalCleanupReview>(path) : Task.FromResult<RemovalCleanupReview?>(null);
+        return OperationFiles.WriteStarted<JsonElement>(path) ? ReadJournalAsync<RemovalCleanupReview>(path) : Task.FromResult<RemovalCleanupReview?>(null);
     }
 
     private static (string, object)[] CleanupArguments(string action, RemovalCleanupReview review)
@@ -177,7 +177,7 @@ public sealed partial class OptimizerService
     public string? FindLastJournal(string kind)
     {
         var pointer = Path.Combine(_storage, kind + "-active.txt");
-        if (!File.Exists(pointer)) return null;
+        if (!OperationFiles.HasInput(pointer)) return null;
         var path = RooIndustries.Optimizer.OperationFiles.ReadAllText(pointer);
         var prefix = Path.GetFullPath(_storage) + Path.DirectorySeparatorChar;
         if (!Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Saved operation is outside the recovery folder.");

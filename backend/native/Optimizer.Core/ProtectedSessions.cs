@@ -234,7 +234,7 @@ public sealed class ProtectedSessions
         if (duration < TimeSpan.Zero) throw new InvalidDataException("Session duration cannot be negative.");
         root = Path.GetFullPath(root); previewPath = Path.GetFullPath(previewPath);
         using var lease = OperationFiles.Lock(Path.Combine(root, "worker"));
-        if (File.Exists(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
+        if (OperationFiles.WriteStarted<ProtectedSessionState>(StatePath(root))) throw new InvalidOperationException("Use a new session directory; recover the previous session before rearming.");
         if (File.Exists(CancelPath(root))) throw new InvalidOperationException("This start was cancelled before it changed anything.");
         if (File.Exists(FailurePath(root))) throw new InvalidOperationException("This start already stopped before it changed anything.");
         var plan = OperationFiles.Read<ProtectedSessionPreview>(previewPath, reviewHash); ValidatePlan(plan);
@@ -340,13 +340,13 @@ public sealed class ProtectedSessions
 
     public bool CancelStart(string root)
     {
-        if (File.Exists(StatePath(root))) return false;
+        if (OperationFiles.WriteStarted<ProtectedSessionState>(StatePath(root))) return false;
         FileStream lease;
         try { lease = OperationFiles.Lock(Path.Combine(Path.GetFullPath(root), "worker")); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
         using (lease)
         {
-            if (File.Exists(StatePath(root))) return false;
+            if (OperationFiles.WriteStarted<ProtectedSessionState>(StatePath(root))) return false;
             OperationFiles.Write(CancelPath(root), new { atUtc = DateTime.UtcNow });
             return true;
         }

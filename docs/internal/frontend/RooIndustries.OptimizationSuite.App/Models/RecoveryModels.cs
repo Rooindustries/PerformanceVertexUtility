@@ -29,10 +29,10 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
     {
         if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
         try { return ValidationError(RooIndustries.Optimizer.OperationFiles.ReadAllText(Path)); }
-        catch (IOException error) when (error is FileNotFoundException or RooIndustries.Optimizer.OperationStillFinishingException &&
-            RooIndustries.Optimizer.OperationFiles.WriteStarted(Path, Matches))
+        catch (RooIndustries.Optimizer.OperationStillFinishingException)
         {
-            return File.Exists(Path) ? ValidationError() : null;
+            if (RooIndustries.Optimizer.OperationFiles.HasMatchingTemporary(Path, Matches)) return null;
+            throw;
         }
         catch (FileNotFoundException) { return "The process backup is missing."; }
         catch (DirectoryNotFoundException) { return "The process backup is missing."; }

@@ -496,6 +496,7 @@ public partial class GameSessionViewModel : ObservableObject
             if (rows.SequenceEqual(Profiles)) return;
             Profiles.Clear(); foreach (var row in rows) Profiles.Add(row);
         }
+        catch (OperationStillFinishingException error) { Status = "Couldn't check saved launch settings."; Detail = error.Message; }
         catch (Exception error) { AppLog.Write("profiles", "Saved launch settings couldn't be listed: " + error.Message); }
     }
 

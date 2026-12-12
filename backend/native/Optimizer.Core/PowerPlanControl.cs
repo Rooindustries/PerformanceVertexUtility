@@ -25,8 +25,9 @@ public static class PowerPlanControl
     }
     private static PowerPlanReceipt? Receipt(string path, Guid id)
     {
-        if (!File.Exists(path)) return null;
-        var receipt = OperationFiles.Read<PowerPlanReceipt>(path); receipt.Owner.Verify();
+        var receipt = OperationFiles.ReadIfPresent<PowerPlanReceipt>(path);
+        if (receipt is null) return null;
+        receipt.Owner.Verify();
         if (receipt.Plan != id || receipt.Phase is not ("creating" or "created") || receipt.Fingerprint.Length != 64) throw new InvalidDataException("Power plan ownership evidence is incomplete.");
         return receipt;
     }

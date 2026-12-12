@@ -200,10 +200,9 @@ public sealed class UpdateService
             if (!PolicyRootSecurity.Elevated()) return;
             var root = Storage();
             var pendingPath = Path.Combine(root, "pending-install.json");
-            PendingUpdate? pending = null;
-            if (File.Exists(pendingPath))
+            var pending = OperationFiles.ReadIfPresent<PendingUpdate>(pendingPath);
+            if (pending is not null)
             {
-                pending = OperationFiles.Read<PendingUpdate>(pendingPath);
                 if (!SemanticVersion.TryParse(pending.FromVersion, out _) || !SemanticVersion.TryParse(pending.ToVersion, out _) ||
                     !string.Equals(pending.LogPath, InstallLog(pending.ToVersion), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The pending update record is inconsistent. Check the update folder before trying again.");
