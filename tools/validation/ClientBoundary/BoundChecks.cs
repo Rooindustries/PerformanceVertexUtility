@@ -237,7 +237,7 @@ static class BoundChecks
                 var (retryError, retried, done) = await Call(Invoke);
                 var retryState = Durable();
                 var pointerAfter = action != "process-restore" || service.FindLastJournal("process") is null;
-                var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log")).Skip(baseline).ToArray();
+                var calls = FixtureCallLog.Read(Path.Combine(state, "host-calls.log")).Skip(baseline).ToArray();
                 var matching = calls.Length == 2 && calls.All(line => line.EndsWith(" " + action, StringComparison.Ordinal)) && calls[0].Split(' ')[0] != calls[1].Split(' ')[0];
                 Console.WriteLine($"{action}: retryDone={done}, retryError={retryError?.GetType().Name ?? "none"}, retryState={retryState}, recoveryPointerAfter={pointerAfter}, newHelper={matching}, changing={DataGeneration.Changing}, result={retried.ValueKind}");
                 return TimedOut(error) && value.ValueKind == JsonValueKind.Undefined && gone && preserved && pointer && backup && released && done && retryError is null && retryState && pointerAfter && matching && !DataGeneration.Changing;
@@ -427,7 +427,7 @@ static class BoundChecks
                     if (!finished) return false;
                     File.Delete(hang);
                     var (second, rules, retried) = await Call(() => service.ReadRulesAsync());
-                    var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log"));
+                    var calls = FixtureCallLog.Read(Path.Combine(state, "host-calls.log"));
                     return TimedOut(first) && gone && retried && second is null && rules is { Length: 0 } && calls.Length == 2 && !DataGeneration.Changing;
                 }
                 finally { KillTree(Path.Combine(state, "host-pids.txt")); }
@@ -467,7 +467,7 @@ static class BoundChecks
                 if (!finished) { KillTree(Path.Combine(state, "worker-pids.txt")); return false; }
                 File.Delete(hang);
                 var (second, registration, done) = await Call(() => service.PolicyWorkerAsync("Pause"));
-                var calls = File.ReadAllLines(Path.Combine(state, "worker-calls.log"));
+                var calls = FixtureCallLog.Read(Path.Combine(state, "worker-calls.log"));
                 return TimedOut(first) && done && second is null && registration?.Registered == true && calls.Length == 2 && calls[0].Split(' ')[0] != calls[1].Split(' ')[0] && !DataGeneration.Changing;
             });
             await Scenario("A governor worker call made while another one is hung is not blocked by it, and the hung one still times out", async () =>
@@ -516,7 +516,7 @@ static class BoundChecks
                 if (!finished) { KillTree(Path.Combine(state, "host-pids.txt")); return false; }
                 File.Delete(hang);
                 var (second, restored, done) = await Call(() => service.RetryGovernorRestoreAsync());
-                var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log"));
+                var calls = FixtureCallLog.Read(Path.Combine(state, "host-calls.log"));
                 return TimedOut(first) && done && second is null && restored?.Status == "stopped" && calls.Length == 2 && calls[0].Split(' ')[0] != calls[1].Split(' ')[0] && !DataGeneration.Changing;
             });
             await Scenario("Windows settings review that never answers is stopped with the timed-out message, its helper tree is gone, and a second review works", async () =>
@@ -559,7 +559,7 @@ static class BoundChecks
                 var state = NewState("apply-kept-edit");
                 var review = Review(state, Plan("bounds") with { Selections = [], Kept = ["setting"] });
                 var (error, _, finished) = await Call(() => Service(state).ApplyWindowsTweaksAsync(review));
-                var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log"));
+                var calls = FixtureCallLog.Read(Path.Combine(state, "host-calls.log"));
                 return finished && error is null && calls.Length == 1 && calls[0].EndsWith(" tweak-apply", StringComparison.Ordinal);
             });
             await Scenario("A Windows settings Apply whose check for PowerShell fails keeps its saved choices, runs no apply and names the failed check", async () =>
@@ -570,7 +570,7 @@ static class BoundChecks
                 File.WriteAllText(Path.Combine(state, "preview-fail"), "");
                 var saved = false;
                 var (error, _, finished) = await Call(() => Service(state).ApplyWindowsTweaksAsync(review, beforeChange: () => { saved = true; return Task.CompletedTask; }));
-                var calls = File.ReadAllLines(Path.Combine(state, "host-calls.log"));
+                var calls = FixtureCallLog.Read(Path.Combine(state, "host-calls.log"));
                 return finished && saved && error?.Message == "Couldn't check whether these Windows changes need PowerShell, so none were made. " + FakeHost.PreviewFailure
                     && calls is [var only] && only.EndsWith(" tweak-preview", StringComparison.Ordinal) && !DataGeneration.Changing;
             });

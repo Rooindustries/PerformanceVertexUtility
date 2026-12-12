@@ -10,6 +10,7 @@
     <DefineConstants>$(DefineConstants);ROO_INDUSTRIES_TEST_HOOKS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/FixtureCallLog.cs" Link="FixtureCallLog.cs" />
     <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
     <Compile Include="../Shared/PowerShellText.cs" Link="PowerShellText.cs" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
