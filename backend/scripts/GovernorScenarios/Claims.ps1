@@ -830,6 +830,7 @@ function Test-ScenarioClaimsLimitsRestoreWithDamagedRecord {
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Note 'limitsStop' @{restorable=$stopped.restorable;skipped=@($stopped.skippedItems|ForEach-Object {$_.reason})}
     Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and $stopped.restorable) 'Background limits waits when a damaged record cannot identify its owner'
+    Assert ($stopped.skippedItems[0].reason -like '*journal.json*' -and (Get-Content -LiteralPath (Join-Path $directory 'session.json') -Raw | ConvertFrom-Json).restorable) 'The saved session keeps the damaged journal pending and names it'
     Remove-Item -LiteralPath $damaged -Recurse -Force
     $stopped=Invoke-ClaimsFeature 'Stop-ProcessGovernorSession.ps1' @{BackupPath=$backupPath;StateRoot=$state;ConfirmApply=$true}
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal') 'Background limits can restore its own change after the damaged record is removed'

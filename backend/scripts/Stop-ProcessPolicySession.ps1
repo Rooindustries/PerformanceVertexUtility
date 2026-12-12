@@ -309,13 +309,15 @@ try {
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
         $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
-        $session.sessionStatus = $sessionStatus
-        $session.status = $sessionStatus
-        $session.restorable = ($failed.Count -gt 0)
-        $session.activeApplications = @(Get-RooIndustriesPropertyArray $session 'activeApplications' | Where-Object { $failed.Contains("$([int](Get-RooIndustriesPropertyValue $_ 'processId' 0))|$([string](Get-RooIndustriesPropertyValue $_ 'startTimeUtc' ''))") })
-        $session.restoredItems = @($restored.ToArray())
-        $session.skippedItems = @($skipped.ToArray())
-        $session.completedAtUtc = Get-RooIndustriesUtcStamp
+        $session | Add-Member -Force -NotePropertyMembers @{
+            sessionStatus = $sessionStatus
+            status = $sessionStatus
+            restorable = ($failed.Count -gt 0)
+            activeApplications = @(Get-RooIndustriesPropertyArray $session 'activeApplications' | Where-Object { $failed.Contains("$([int](Get-RooIndustriesPropertyValue $_ 'processId' 0))|$([string](Get-RooIndustriesPropertyValue $_ 'startTimeUtc' ''))") })
+            restoredItems = @($restored.ToArray())
+            skippedItems = @($skipped.ToArray())
+            completedAtUtc = Get-RooIndustriesUtcStamp
+        }
         Write-RooIndustriesProcessPolicyJsonFile $session $resolvedSessionPath
         Add-RooIndustriesProcessPolicyLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }

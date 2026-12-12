@@ -483,13 +483,15 @@ try {
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
         $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
-        $session.sessionStatus = $sessionStatus
-        $session.status = $sessionStatus
-        $session.restorable = ($status -in @('partial', 'failed'))
-        $session.restoredItems = @($restored.ToArray())
-        $session.skippedItems = $skippedOut
-        $session | Add-Member -NotePropertyName leftAsSetItems -NotePropertyValue @($leftAsSetItems.ToArray()) -Force
-        $session.completedAtUtc = Get-RooIndustriesUtcStamp
+        $session | Add-Member -Force -NotePropertyMembers @{
+            sessionStatus = $sessionStatus
+            status = $sessionStatus
+            restorable = ($status -in @('partial', 'failed'))
+            restoredItems = @($restored.ToArray())
+            skippedItems = $skippedOut
+            leftAsSetItems = @($leftAsSetItems.ToArray())
+            completedAtUtc = Get-RooIndustriesUtcStamp
+        }
         Write-RooIndustriesGameTuneJsonFile $session $resolvedSessionPath
         Add-RooIndustriesGameTuneLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
