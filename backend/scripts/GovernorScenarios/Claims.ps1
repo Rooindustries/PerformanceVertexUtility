@@ -613,10 +613,11 @@ public static class ClaimsPressureProbe {
         Note 'pendingLimits' @{priority=$priority;calmActive=@($calm.activeRestraints).Count;busyActive=@($later.activeRestraints).Count;sameSnapshot=$same;writes=@($later.changedItems).Count}
         Assert ($null -ne $idle -and $null -ne $pressure -and ($probe.TotalProcessorTime-$cpu).TotalMilliseconds -gt 100) 'Two calm samples and cooldown elapsed before pressure returned'
         Assert ($calm.restorable -and $later.restorable -and $same -and $priority -eq 'Normal' -and @($later.changedItems).Count -eq 1 -and $snapshot.releasedControls -notcontains 'priorityClass') 'The pending restraint and its original snapshot survived without reapplying or confirming the release'
+        Assert ($calm.activeRestraints[0].lowCpuSampleCount -ge 2 -and $later.activeRestraints[0].lowCpuSampleCount -eq 0) 'The same restraint saw both calm samples and renewed pressure'
         $undo=Core 'process-restore' $request
         $busy.Reset()|Out-Null
         $retired=Wait-Until {-not (& $readState).restorable} 30
-        Assert ($undo.status -eq 'restored' -and $null -ne $retired -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'After retry a calm poll retired the restraint and preserved Normal'
+        Assert ($undo.status -eq 'restored' -and $null -ne $retired -and (Read-Field $probe 'cpuPriority') -eq 'Normal' -and @((& $readState).errors).Count -eq 0) 'After retry a calm poll retired the restraint and preserved Normal without an external conflict'
     } finally {$busy.Dispose()}
 }
 

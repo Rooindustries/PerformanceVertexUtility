@@ -208,7 +208,7 @@ try {
                 $interrupted = [string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -ne 'running' -or (Test-RooIndustriesGameTuneOwnerEnded $state.ownerProcessId $state.ownerStartTimeUtc)
                 if ($interrupted) { break }
             }
-            $releases = $null
+            $releasePoll = @{}
             $releaseProblem = $null
             foreach ($entry in @(if ($gateMissed) { @() } else { Get-RooIndustriesPropertyArray $previewEnvelope 'preview' })) {
                 $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
@@ -275,12 +275,11 @@ try {
                     memoryPriority = Get-RooIndustriesPropertyValue $identity.currentControlState 'memoryPriority' $identity.currentMemoryPriority
                     gpuPriority = Get-RooIndustriesPropertyValue $identity.currentControlState 'gpuPriority' $identity.currentGpuPriority
                 }
-                if ($null -eq $releases) {
-                    try {
-                        $releases = Read-RooIndustriesProcessOperationReleases
-                        $releaseProblem = $releases.failure
-                    } catch { $releaseProblem = $_.Exception.Message; break }
-                }
+                $plan = Get-RooIndustriesPollControlPlan $releasePoll $identity.process $entryControlChanges
+                $entryControlChanges = $plan.changes
+                $releases = $releasePoll.lookup
+                if ($releases.failure) { $releaseProblem = $releases.failure }
+                if ($entryControlChanges.Count -eq 0) { continue }
                 if (-not $snapshotKeys.Contains($snapshotKey)) {
                     if ($releases.failure) { continue }
                     $snapshot = [pscustomobject]@{
@@ -318,7 +317,6 @@ try {
                         $control = $_.control
                         try { $released = Test-RooIndustriesSnapshotReleased $known $control 'Game priority' $releases }
                         catch { $releaseProblem = $_.Exception.Message; return $false }
-                        if ($null -eq $released) { return $false }
                         if ($released -and $known.releasedControls -cnotcontains $control) { $known.releasedControls += $control }
                         return -not $released
                     })

@@ -332,6 +332,26 @@ function Read-RooIndustriesProcessOperationReleases {
     return [pscustomobject]@{ failure = $failures -join ' '; releases = $releases.ToArray() }
 }
 
+function Get-RooIndustriesPollControlPlan {
+    param([hashtable]$Poll, [Diagnostics.Process]$Process, [object[]]$Changes, $Snapshot = $null)
+    if ($null -eq $Poll.lookup) {
+        try { $Poll.lookup = Read-RooIndustriesProcessOperationReleases }
+        catch { $Poll.lookup = [pscustomobject]@{ failure = $_.Exception.Message; releases = @() } }
+    }
+    $pending = @(
+        foreach ($release in $Poll.lookup.releases) {
+            if ($release.pending -and $release.processId -eq $Process.Id -and
+                $release.creationTimeFileTimeUtc -eq $Process.StartTime.ToUniversalTime().ToFileTimeUtc()) {
+                $release.control
+            }
+        }
+    )
+    return [pscustomobject]@{
+        changes = @($Changes | Where-Object { $pending -cnotcontains (Get-RooIndustriesClaimField $_.control) })
+        restorePending = $null -ne $Snapshot -and @($Snapshot.controlChanges | Where-Object { $pending -ccontains (Get-RooIndustriesClaimField $_.control) }).Count -gt 0
+    }
+}
+
 function Read-RooIndustriesProcessOperationOwnership {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $claims = New-Object System.Collections.Generic.List[object]

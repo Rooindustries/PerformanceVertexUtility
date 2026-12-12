@@ -223,6 +223,7 @@ try {
         try {
             $stopRecord = Get-PolicySessionStopRecord $sessionStatePath $sessionId
             if ($null -ne $stopRecord) { break }
+            $releasePoll = @{}
             foreach ($entry in @(Get-RooIndustriesPropertyArray $previewState 'preview')) {
                 $entryKey = Get-RooIndustriesProcessPolicyEntryKey $entry
                 $seenKeys.Add($entryKey) | Out-Null
@@ -272,6 +273,9 @@ try {
                     continue
                 }
 
+                $plan = Get-RooIndustriesPollControlPlan $releasePoll $identity.process $entryChanges
+                $entryChanges = $plan.changes
+                if ($releasePoll.lookup.failure -or $entryChanges.Count -eq 0) { continue }
                 $processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                 $processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
                 $originalState = $identity.currentControlState
@@ -379,6 +383,9 @@ try {
                     $pollSkipped.Add($skip) | Out-Null
                     $auditRows.Add((New-RooIndustriesProcessPolicyAuditRow -Action 'sessionApply' -RuleId ([string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')) -SessionId $sessionId -Target $entry -Control 'processControls' -BeforeValue $null -AfterValue $null -Reason ($failedControls -join '; ') -ProtectionCategory ([string](Get-RooIndustriesPropertyValue (Get-RooIndustriesPropertyValue $entry 'currentState' $null) 'category' 'unknown')) -RestorePath $backupPath -RestoreAvailable $true -Outcome 'failed' -DryRun $false -Source 'processPolicySession')) | Out-Null
                 }
+            }
+            if ($releasePoll.lookup.failure) {
+                $warnings.Add((New-RooIndustriesIssue 'PROCESS_POLICY_RELEASE_UNREADABLE' $releasePoll.lookup.failure 'warning' 'performance.policy' $sessionId $false 'The next poll tries again.')) | Out-Null
             }
         } finally {
             Exit-RooIndustriesGovernorGate $gate

@@ -1353,10 +1353,9 @@ function Test-RooIndustriesSnapshotReleased {
     $original = $Snapshot.('original' + $Control)
     if (-not $polling) { $Lookup = Read-RooIndustriesProcessOperationReleases }
     foreach ($release in $Lookup.releases) {
-        if ($release.pending -and -not $polling) { continue }
+        if ($release.pending) { continue }
         if ($release.processId -eq $processId -and $release.creationTimeFileTimeUtc -eq $created -and $release.control -ceq $native -and $release.feature -ceq $Feature -and $release.record -ceq $record -and
             (Test-RooIndustriesControlValueEqual $Control $release.original $original)) {
-            if ($release.pending) { return $null }
             return $true
         }
     }

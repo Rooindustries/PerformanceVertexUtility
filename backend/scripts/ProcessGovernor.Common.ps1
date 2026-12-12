@@ -707,24 +707,26 @@ function Get-RooIndustriesProcessGovernorPreview {
 }
 
 function Select-RooIndustriesGovernorOwnedRestoreChanges {
-    param($Snapshot,[object[]]$Changes)
+    param($Snapshot,[object[]]$Changes,$Lookup=$null)
     Assert-RooIndustriesClaimSnapshot $Snapshot 'Background limits'
     $recorded=if($null -ne $Snapshot.PSObject.Properties['appliedControls']){@(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls')}else{@(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges' | Where-Object { (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' })}
     foreach($change in $Changes) {
         $control=[string](Get-RooIndustriesPropertyValue $change 'control' '')
         $owned=@($recorded|Where-Object {[string](Get-RooIndustriesPropertyValue $_ 'control' '') -eq $control -and -not [bool](Get-RooIndustriesPropertyValue $_ 'blocked' $false)})
         if($owned.Count -ne 1){continue}
-        if(-not(Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesPropertyValue $change 'currentValue' $null) (Get-RooIndustriesPropertyValue $owned[0] 'proposedValue' $null))) {
-            $change.blocked=$true
-            $change.blockedReason='The control changed externally; its current value was preserved.'
-        } else {
+        $matchesProposed=Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesPropertyValue $change 'currentValue' $null) (Get-RooIndustriesPropertyValue $owned[0] 'proposedValue' $null)
+        if($null -ne $Lookup -or $matchesProposed) {
             try {
-                if(Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits'){continue}
+                if(Test-RooIndustriesSnapshotReleased $Snapshot $control 'Background limits' $Lookup){continue}
             } catch {
                 $change.blocked=$true
                 $change.blockedReason=$_.Exception.Message
                 $change | Add-Member -NotePropertyName restorePending -NotePropertyValue $true
             }
+        }
+        if(-not $matchesProposed -and -not $change.blocked) {
+            $change.blocked=$true
+            $change.blockedReason='The control changed externally; its current value was preserved.'
         }
         $change
     }
