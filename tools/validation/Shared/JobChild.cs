@@ -256,6 +256,25 @@ public sealed class RooIndustriesJobChild : IDisposable
         return true;
     }
 
+    public void InterruptConsoles(string helper)
+    {
+        if (!Running) return;
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(helper));
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        using (var sender = Start(start))
+        {
+            sender.Release();
+            IntPtr query;
+            if (!DuplicateHandle(new IntPtr(-1), job, sender.Process.Handle, out query, 4, false, 0))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The console helper could not query the suite job.");
+            sender.Input.WriteLine(query.ToInt64());
+            sender.Input.Close();
+            if (!sender.TryFinish(10000)) throw new TimeoutException("The console helper did not finish in 10 seconds.");
+            if (sender.ExitCode != 0) throw new IOException("The console helper failed: " + sender.Error);
+        }
+    }
+
     public void Release()
     {
         lock (unreported) unreported.Remove(this);
@@ -612,6 +631,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits value, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool QueryInformationJobObject(IntPtr job, int kind, out Accounting value, uint size, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr source, IntPtr targetProcess, out IntPtr target, uint access, bool inherit, uint options);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateJobObject(IntPtr job, uint code);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateNamedPipeW(string name, uint openMode, uint pipeMode, uint instances, uint outSize, uint inSize, uint timeout, IntPtr attributes);

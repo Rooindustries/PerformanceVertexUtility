@@ -8,6 +8,7 @@
     "Test-AppSweepUi.ps1": 134,
     "Test-AppxScopes.ps1": 4,
     "Test-BackendContracts.ps1": 28,
+    "Test-BaselineTimeout.ps1": 45,
     "Test-BrandCompatibility.ps1": 2,
     "Test-BulkUninstall.ps1": 74,
     "Test-CapabilityRegistry.ps1": 94,

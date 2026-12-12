@@ -30,6 +30,11 @@ function Get-ValidationTempPaths {
     }
     return @($paths | Sort-Object -Unique)
 }
+function Wait-BaselineGrace($Job, [int]$Seconds, $Notes) {
+    try { $Job.InterruptConsoles((Join-Path $repoRoot 'tools\validation\Shared\InterruptConsoles.ps1')) }
+    catch { $Notes.Add('Could not interrupt every suite console: ' + $_.Exception.Message) }
+    return $Job.TryFinish($Seconds * 1000)
+}
 $baselineProcess = [Diagnostics.Process]::GetCurrentProcess()
 $baselineProcess.PriorityClass = [Diagnostics.ProcessPriorityClass]::Normal
 Set-RooIndustriesProcessIoPriority $baselineProcess 'Normal'
@@ -120,7 +125,16 @@ foreach ($test in $testScripts) {
     }
     $exitCode = $null
     $leftoverProcesses = @()
+    $graceful = $false
     if ($timedOut) {
+        $graceSeconds = if ($test.Name -eq 'Test-ProcessPolicyWorker.ps1') { 210 } else { 30 }
+        try { $graceful = Wait-BaselineGrace $job $graceSeconds $testNotes }
+        catch {
+            $outputReaderFailure = $true
+            $testNotes.Add('The suite could not finish cleanly: ' + $_.Exception.Message)
+        }
+    }
+    if ($timedOut -and -not $graceful) {
         $tree = New-Object System.Collections.Generic.List[object]
         $snapshot = @()
         try {
@@ -170,7 +184,7 @@ foreach ($test in $testScripts) {
                 }
             })
         } catch { $testNotes.Add('Process tree cleanup could not be verified: ' + $_.Exception.Message) }
-    } else { $exitCode = $job.ExitCode }
+    } elseif (-not $timedOut) { $exitCode = $job.ExitCode }
     try { $job.Dispose() }
     catch {
         $outputReaderFailure = $true
@@ -207,7 +221,10 @@ foreach ($test in $testScripts) {
     }
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0
-    if ($timedOut) { Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s)" }
+    if ($timedOut) {
+        $ending = if ($graceful) { 'stopped within the grace period' } else { 'forced termination required' }
+        Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s) $ending"
+    }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
     if ($missedDeadline) {
         Write-Host "DEADLINE $($test.Name) missed a child deadline:"
