@@ -748,9 +748,12 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             var resultSummary = ExtractString(root, "result", "summary");
             if (!string.IsNullOrWhiteSpace(resultSummary)) return resultSummary! + SummarizeControls(root);
 
-            var issue = ExtractIssue(root, "errors") ?? ExtractIssue(root, "warnings");
-            if (!string.IsNullOrWhiteSpace(issue)) return issue;
             var status = ExtractString(root, "status");
+            if (status is "failed" or "partial")
+            {
+                var issue = ExtractIssue(root, "errors") ?? ExtractIssue(root, "warnings");
+                if (issue is not null) return issue;
+            }
             var previewCount = root.TryGetProperty("preview", out var preview) && preview.ValueKind == JsonValueKind.Array ? preview.GetArrayLength() : 0;
             if (previewCount > 0) return (status ?? "Ready") + ": " + previewCount.ToString(CultureInfo.InvariantCulture) + " process control item" + (previewCount == 1 ? "" : "s") + " reviewed." + SummarizeControls(root);
         }
@@ -914,7 +917,6 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             var resultSummary = ExtractString(root, "result", "summary");
             if (!string.IsNullOrWhiteSpace(resultSummary)) return resultSummary! + SummarizeControls(root);
 
-            var issue = ExtractIssue(root, "errors") ?? ExtractIssue(root, "warnings");
             var status = ExtractString(root, "status") ?? ExtractString(root, "sessionStatus") ?? "ready";
             if (status == "notFound")
             {
@@ -944,7 +946,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
                     polls.ToString(CultureInfo.InvariantCulture) + " checks." + SummarizeControls(root);
             }
 
-            if (!string.IsNullOrWhiteSpace(issue)) return issue!;
+            return ExtractIssue(root, "errors") ?? ExtractIssue(root, "warnings") ?? fallback;
         }
         catch
         {
@@ -995,13 +997,17 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
 
     private static string? ExtractIssue(JsonElement root, string property)
     {
-        if (!root.TryGetProperty(property, out var issues) || issues.ValueKind != JsonValueKind.Array || issues.GetArrayLength() == 0)
-        {
-            return null;
-        }
+        if (!root.TryGetProperty(property, out var issues) || issues.ValueKind != JsonValueKind.Array) return null;
 
-        var first = issues[0];
-        return ExtractString(first, "message") ?? ExtractString(first, "nextAction") ?? first.ToString();
+        string? nextAction = null;
+        foreach (var issue in issues.EnumerateArray())
+        {
+            var message = issue.ValueKind == JsonValueKind.String ? issue.GetString() : ExtractString(issue, "message");
+            if (!string.IsNullOrWhiteSpace(message)) return message;
+            var action = ExtractString(issue, "nextAction");
+            if (!string.IsNullOrWhiteSpace(action)) nextAction ??= action;
+        }
+        return nextAction;
     }
 
     private void SetMatchTuneRestore(SessionRestoreEvidence? evidence)
