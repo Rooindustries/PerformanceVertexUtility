@@ -318,6 +318,7 @@ try {
                         $control = $_.control
                         try { $released = Test-RooIndustriesSnapshotReleased $known $control 'Game priority' $releases }
                         catch { $releaseProblem = $_.Exception.Message; return $false }
+                        if ($null -eq $released) { return $false }
                         if ($released -and $known.releasedControls -cnotcontains $control) { $known.releasedControls += $control }
                         return -not $released
                     })

@@ -1335,7 +1335,8 @@ function Assert-RooIndustriesClaimBackup {
 
 function Test-RooIndustriesSnapshotReleased {
     param($Snapshot, [string]$Control, [string]$Feature, $Lookup = $null)
-    Assert-RooIndustriesClaimSnapshot $Snapshot $Feature -Polling:($null -ne $Lookup)
+    $polling = $null -ne $Lookup
+    Assert-RooIndustriesClaimSnapshot $Snapshot $Feature -Polling:$polling
     if (-not $Feature) { return $false }
     $native = Get-RooIndustriesClaimField $Control
     $processId = $Snapshot.processId
@@ -1344,16 +1345,20 @@ function Test-RooIndustriesSnapshotReleased {
     if ($stamp -is [DateTime]) { $stamp = $stamp.ToUniversalTime().ToString('o') }
     $record = "$($Snapshot.sessionId)|$stamp"
     if ($Snapshot.releasedControls -ccontains $Control) { return $true }
-    if ($null -ne $Lookup -and $Snapshot.controlChanges.control -cnotcontains $Control) {
+    if ($polling -and $Snapshot.controlChanges.control -cnotcontains $Control) {
         if ($Lookup.failure) { throw [IO.InvalidDataException]::new($Lookup.failure) }
         return $false
     }
     $created = $started.ToFileTimeUtc()
     $original = $Snapshot.('original' + $Control)
-    if ($null -eq $Lookup) { $Lookup = Read-RooIndustriesProcessOperationReleases }
+    if (-not $polling) { $Lookup = Read-RooIndustriesProcessOperationReleases }
     foreach ($release in $Lookup.releases) {
+        if ($release.pending -and -not $polling) { continue }
         if ($release.processId -eq $processId -and $release.creationTimeFileTimeUtc -eq $created -and $release.control -ceq $native -and $release.feature -ceq $Feature -and $release.record -ceq $record -and
-            (Test-RooIndustriesControlValueEqual $Control $release.original $original)) { return $true }
+            (Test-RooIndustriesControlValueEqual $Control $release.original $original)) {
+            if ($release.pending) { return $null }
+            return $true
+        }
     }
     if ($Lookup.failure) { throw [IO.InvalidDataException]::new($Lookup.failure) }
     return $false

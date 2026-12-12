@@ -216,9 +216,10 @@ function Read-RooIndustriesProcessOperationJournal {
         if ($journal.status -cnotin 'restored','expired' -and ($change.status -cin 'applyIntent','applied','restoreIntent' -or ($change.status -ceq 'pending' -and $journal.status -ceq 'applying'))) {
             [void]$attempted.Add($control)
         }
-        if ($change.status -ceq 'restored') {
+        $pending = $change.status -ceq 'restoreIntent' -and $attempted.Contains($control)
+        if ($change.status -ceq 'restored' -or $pending) {
             foreach ($claim in $change.released) {
-                $releases.Add([pscustomobject]@{ processId = $processId; creationTimeFileTimeUtc = $creation; control = $control; feature = $claim.feature; original = $claim.original; record = $claim.record }) | Out-Null
+                $releases.Add([pscustomobject]@{ processId = $processId; creationTimeFileTimeUtc = $creation; control = $control; feature = $claim.feature; original = $claim.original; record = $claim.record; pending = $pending }) | Out-Null
             }
         }
     }

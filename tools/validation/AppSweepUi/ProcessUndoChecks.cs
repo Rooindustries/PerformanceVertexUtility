@@ -298,11 +298,18 @@ static class ProcessUndoChecks
             var legacy = Start("roo-industries-legacy-snapshot");
             legacy.PriorityClass = ProcessPriorityClass.Normal;
             var backup = Path.Combine(root, "process-profile-backup.json");
-            OperationFiles.Write(backup, new
+            var earlier = legacy.StartTime.ToUniversalTime().AddSeconds(-1).ToString("O");
+            void WriteProfile(string? processStartTimeUtc) => OperationFiles.Write(backup, new
             {
                 actionId = "performance.applyProfile", backupId = "legacy", profileId = "legacy", dryRun = false,
-                snapshots = new[] { new { processId = legacy.Id, processName = "roo-industries-legacy-snapshot", executablePath = PathOf(legacy), originalPriorityClass = "Normal", appliedPriorityClass = "BelowNormal", startTimeUtc = legacy.StartTime.ToUniversalTime().ToString("O") } },
+                snapshots = new[] { new
+                {
+                    processId = legacy.Id, processName = "roo-industries-legacy-snapshot", executablePath = PathOf(legacy),
+                    originalPriorityClass = "Normal", appliedPriorityClass = "BelowNormal", capturedAtUtc = earlier,
+                    processStartTimeUtc, startTimeUtc = legacy.StartTime.ToUniversalTime().ToString("O"),
+                } },
             });
+            WriteProfile(earlier);
             var pointer = Path.Combine(root, "settings", "process-profile-recovery.json");
             OperationFiles.Write(pointer, new { path = backup, id = "legacy" });
             var snapshotBytes = File.ReadAllBytes(backup);
@@ -321,23 +328,28 @@ static class ProcessUndoChecks
             catch (Exception error) { refused = error.Message; }
             var saved = store.ReadRules().Select(pair => pair.Rule).SingleOrDefault(item => item.RuleId == rule.RuleId);
             Row(refused is null && saved is { Enabled: true } && saved.ExecutablePath == rule.ExecutablePath,
-                "A saved Background priorities change with no start time does not block a rule save for that app | got: " + (refused ?? saved?.ExecutablePath));
+                "A Background priorities change for an earlier process with the same ID does not block a rule save | got: " + (refused ?? saved?.ExecutablePath));
             Row(Kept(),
                 "That rule save leaves the saved Background priorities change and its recovery pointer byte for byte");
             var reopened = new ProcessControlsViewModel();
             await reopened.InitializeAsync();
             Row(page.CanRestore && reopened.CanRestore, "After that rule save the page still offers Undo for the direct change | got: " + reopened.Status + " | " + reopened.Detail);
+            store.SetPaused(false);
+            Row(!store.Paused() && Kept(), "Starting the governor keeps the earlier process backup and pointer intact");
+            WriteProfile(null);
+            snapshotBytes = File.ReadAllBytes(backup);
+            refused = null;
+            try { store.Save(rule); }
+            catch (InvalidOperationException error) { refused = error.Message; }
+            Row(refused?.Contains("has no start time", StringComparison.Ordinal) == true && refused.Contains(backup, StringComparison.Ordinal) && Kept(),
+                "A missing start time blocks the rule save and identifies the unchanged backup | got: " + refused);
             await page.RestoreCommand.ExecuteAsync(null);
             legacy.Refresh();
             Row(legacy.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && page.Detail.Contains("has no start time", StringComparison.Ordinal),
                 "Undo refuses a value a saved Background priorities change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
 
-            string? startRefused = null;
-            try { store.SetPaused(false); }
-            catch (Exception error) { startRefused = error.Message; }
-            var started = startRefused is null && !store.Paused();
-            var kept = Kept();
             Host().Tick();
+            var kept = Kept();
             var scripts = AppContext.BaseDirectory;
             while (!File.Exists(Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(scripts))!;
             App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
@@ -348,9 +360,9 @@ static class ProcessUndoChecks
             await profiles.RestoreProfileCommand.ExecuteAsync(null);
             legacy.Refresh();
             var still = Kept();
-            Row(started && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
-                "Governor start, a governor pass and a Restore while the governor runs leave that saved Background priorities change and its recovery pointer byte for byte, and that Restore refuses, names the start time and keeps Undo"
-                + " | got: " + (startRefused ?? "started " + started) + " | kept after start " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
+            Row(!store.Paused() && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
+                "A governor pass and Restore preserve the damaged backup and pointer, name the missing start time and keep Undo"
+                + " | kept after pass " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
         }
         finally
         {
