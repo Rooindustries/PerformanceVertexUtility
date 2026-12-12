@@ -86,8 +86,7 @@ public static class FakeHost {
     }
 } finally {
     $cleanupErrors=New-Object 'System.Collections.Generic.List[string]'
-    $taskCleanupFailed=$false
-    foreach($name in @($watchdog)+@($cases|ForEach-Object {$_.task})){
+    function Remove-FixtureTask([string]$name){
         try {
             $task=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
             if($task){
@@ -95,39 +94,41 @@ public static class FakeHost {
                 Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction Stop
             }
         } catch {
-            $taskCleanupFailed=$true
             $cleanupErrors.Add("Task $name cleanup failed: $($_.Exception.Message)")
         }
         if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){
-            $taskCleanupFailed=$true
             $cleanupErrors.Add("Task $name remains registered.")
         }
     }
-    if($taskCleanupFailed){
+    Remove-FixtureTask $watchdog
+    foreach($case in $cases){Remove-FixtureTask $case.task}
+    if($cleanupErrors.Count){
         $cleanupErrors.Add("Fixture deletes skipped because a task may still use $app.")
-    } else { foreach($case in $cases){
-        $policy=Join-Path $case.root 'process-rules'
-        if(Test-Path -LiteralPath $policy){
-            if((Get-Item -LiteralPath $policy -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){
-                cmd.exe /c rmdir ('"'+$policy+'"')|Out-Null
-                if($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $policy)){
-                    $cleanupErrors.Add("Junction delete failed for $policy (exit $LASTEXITCODE).")
+    } else {
+        foreach($case in $cases){
+            $policy=Join-Path $case.root 'process-rules'
+            if(Test-Path -LiteralPath $policy){
+                if((Get-Item -LiteralPath $policy -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){
+                    cmd.exe /c rmdir ('"'+$policy+'"')|Out-Null
+                    if($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $policy)){
+                        $cleanupErrors.Add("Junction delete failed for $policy (exit $LASTEXITCODE).")
+                    }
+                }
+            }
+            foreach($path in @($case.root,($case.root+'-target'))){
+                if(Test-Path -LiteralPath $path){
+                    try {Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop}
+                    catch {$cleanupErrors.Add("Fixture delete failed for $path`: $($_.Exception.Message)")}
+                    if(Test-Path -LiteralPath $path){$cleanupErrors.Add("Fixture remained after delete: $path")}
                 }
             }
         }
-        foreach($path in @($case.root,($case.root+'-target'))){
-            if(Test-Path -LiteralPath $path){
-                try {Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop}
-                catch {$cleanupErrors.Add("Fixture delete failed for $path`: $($_.Exception.Message)")}
-                if(Test-Path -LiteralPath $path){$cleanupErrors.Add("Fixture remained after delete: $path")}
-            }
+        if(Test-Path -LiteralPath $app){
+            try {Remove-Item -LiteralPath $app -Recurse -Force -ErrorAction Stop}
+            catch {$cleanupErrors.Add("Fixture delete failed for $app`: $($_.Exception.Message)")}
+            if(Test-Path -LiteralPath $app){$cleanupErrors.Add("Fixture remained after delete: $app")}
         }
     }
-    if(Test-Path -LiteralPath $app){
-        try {Remove-Item -LiteralPath $app -Recurse -Force -ErrorAction Stop}
-        catch {$cleanupErrors.Add("Fixture delete failed for $app`: $($_.Exception.Message)")}
-        if(Test-Path -LiteralPath $app){$cleanupErrors.Add("Fixture remained after delete: $app")}
-    }}
     foreach($errorText in $cleanupErrors){Write-Output ('FAIL cleanup: '+$errorText);$script:Failed++}
 }
 Check (-not(Test-Path -LiteralPath $app) -and @(Get-ScheduledTask -TaskName ('*'+$id+'*') -ErrorAction SilentlyContinue).Count -eq 0 -and $null -eq (Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue)) 'The scenario removes its tasks, setup recovery task, helper and folders'

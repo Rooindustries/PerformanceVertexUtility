@@ -297,7 +297,6 @@ $frontendBefore = @(Get-FrontendProcessIds)
 $backendBefore = @(Get-BackendScriptHostProcesses)
 $stateBefore = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-resident-backend-runtime-$([guid]::NewGuid().ToString('N'))"
-$cleanupDone = $false
 $governorStarted = $false
 $governor = $null
 $probe = $null
@@ -1229,16 +1228,28 @@ try {
         Add-Failure "backend/state is not empty or changed during resident validation: before=$stateBefore after=$stateAfter"
     }
 
-    Remove-GovernorMarker
-    $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
 } catch {
     Add-Failure "Resident backend runtime validation failed: $($_.Exception.Message)"
 } finally {
+    $processStopFailed = $false
     if ($governorStarted) {
         $final = Remove-Governor
-        if (-not $final.clean) { Add-Failure "Final cleanup could not show the task and governor gone: $($final.problems -join '; ')" }
+        if (-not $final.clean) {
+            $processStopFailed = $true
+            Add-Failure "Final governor cleanup failed: $($final.problems -join '; ')"
+        }
     }
-    $processStopFailed = $false
+    if ($policyRoot) {
+        try {
+            foreach ($problem in Stop-RooIndustriesFixtureGovernor $policyRoot $hostDirectory $DotNetPath) {
+                $processStopFailed = $true
+                Add-Failure $problem
+            }
+        } catch {
+            $processStopFailed = $true
+            Add-Failure "Governor cleanup failed: $($_.Exception.Message)"
+        }
+    }
     if ($probe) {
         try { Stop-RooIndustriesValidationProcess $probe }
         catch {
@@ -1254,21 +1265,19 @@ try {
         }
     }
     foreach ($item in $suspended) { $item.Dispose() }
-    if (-not $cleanupDone) {
-        try { Remove-GovernorMarker } catch { Add-Failure "Governor marker cleanup failed: $($_.Exception.Message)" }
-        $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
-        $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
-        if ($processStopFailed) {
-            Add-Failure "Temporary fixture cleanup left $fullTempRoot because a fixture process did not stop."
-        } elseif ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and
-            (Test-Path -LiteralPath $fullTempRoot)) {
-            try { Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction Stop }
-            catch { Add-Failure "Temporary fixture delete failed for $fullTempRoot`: $($_.Exception.Message)" }
-        }
-        $cleanupDone = -not (Test-Path -LiteralPath $fullTempRoot)
-        if ($cleanupDone) { Add-Pass 'Resident validation temp output was cleaned up' }
-        else { Add-Failure "Resident validation temp output remained: $fullTempRoot" }
+    try { Remove-GovernorMarker } catch { Add-Failure "Governor marker cleanup failed: $($_.Exception.Message)" }
+    $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
+    $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+    if ($processStopFailed) {
+        Add-Failure "Temporary fixture cleanup left $fullTempRoot because a fixture process did not stop."
+    } elseif ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and
+        (Test-Path -LiteralPath $fullTempRoot)) {
+        try { Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction Stop }
+        catch { Add-Failure "Temporary fixture delete failed for $fullTempRoot`: $($_.Exception.Message)" }
     }
+    $cleanupDone = -not (Test-Path -LiteralPath $fullTempRoot)
+    if ($cleanupDone) { Add-Pass 'Resident validation temp output was cleaned up' }
+    else { Add-Failure "Resident validation temp output remained: $fullTempRoot" }
 }
 
 Write-Host ''

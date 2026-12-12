@@ -204,6 +204,33 @@ function Stop-RooIndustriesTestProcess($Process) {
 
 function Stop-RooIndustriesLimited($Launch) { Stop-RooIndustriesTestProcess $Launch.target }
 
+function Stop-RooIndustriesFixtureGovernor($PolicyRoot, $HostDirectory, $DotNetPath) {
+    $request = Join-Path $PolicyRoot 'worker-request.json'
+    $launcher = Join-Path $PSScriptRoot 'Start-RooIndustriesHelper.cmd'
+    $hostBase = Join-Path $HostDirectory 'Optimizer.Host'
+    $system = [Environment]::SystemDirectory
+    $shells = @((Join-Path $system 'conhost.exe'), (Join-Path $system 'cmd.exe'))
+    $suffix = '?policy-run?'+$request+'"'
+    $call = '&call "'+$launcher+'" " ?'
+    $argsText = '" "policy-run" "'+$request+'"'
+    $ignoreCase = [StringComparison]::OrdinalIgnoreCase
+    $rows = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $line = [string]$_.CommandLine
+        ($_.ExecutablePath -in $shells -and (
+            $line.EndsWith($call+$hostBase+'.exe'+$suffix, $ignoreCase) -or
+            $line.EndsWith($call+$DotNetPath+'?'+$hostBase+'.dll'+$suffix, $ignoreCase)
+        )) -or
+        ($_.ExecutablePath -eq ($hostBase+'.exe') -and $line.EndsWith($hostBase+'.exe'+$argsText, $ignoreCase)) -or
+        ($_.ExecutablePath -eq $DotNetPath -and $line.EndsWith($hostBase+'.dll'+$argsText, $ignoreCase))
+    }
+    foreach ($row in $rows) {
+        try {
+            $result = Stop-RooIndustriesProcess $row.ProcessId $row.CreationDate 10 $row.ExecutablePath 10000
+            if ($result -notin 'Stopped','Gone') { throw "stop returned $result" }
+        } catch { "Governor fixture PID $($row.ProcessId) stop failed: $($_.Exception.Message)" }
+    }
+}
+
 function Close-RooIndustriesLimited($Launches, [double]$Seconds) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     foreach ($launch in $Launches) {

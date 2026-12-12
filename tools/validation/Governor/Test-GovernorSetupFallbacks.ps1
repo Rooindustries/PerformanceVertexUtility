@@ -24,21 +24,25 @@ function Stop-SetupProcess($Process) {
     if(-not $Process.HasExited){throw "PID $($Process.Id) is still running."}
 }
 function Get-FixtureProcessTree {
-    $rows=@(Get-CimInstance Win32_Process -ErrorAction Stop)
-    $owned=@($rows|Where-Object {
-        $_.CreationDate -ge $started -and [string]$_.CommandLine -like ('*'+$work+'*')
-    }|ForEach-Object {$_.ProcessId})
+    $processes=@(Get-CimInstance Win32_Process -ErrorAction Stop)
+    $owned=@($processes|Where-Object {
+        $_.CreationDate -ge $started -and (
+            $_.ExecutablePath -eq $helperPing -or
+            [string]$_.CommandLine -like ('*"' + $launcher + '"*') -or
+            [string]$_.ExecutablePath -eq $hostExe
+        )
+    }|ForEach-Object ProcessId)
     do {
         $children=@(foreach($parentId in $owned){
-            $parentRow=$rows|Where-Object ProcessId -eq $parentId
-            $rows|Where-Object {
+            $parentRow=$processes|Where-Object ProcessId -eq $parentId
+            $processes|Where-Object {
                 $_.ParentProcessId -eq $parentId -and $_.CreationDate -ge $parentRow.CreationDate -and
                     $_.ProcessId -notin $owned
             }|ForEach-Object ProcessId
         })
         $owned+=@($children)
     }while($children.Count)
-    @($rows|Where-Object {$_.ProcessId -in $owned}|Sort-Object CreationDate -Descending)
+    @($processes|Where-Object {$_.ProcessId -in $owned}|Sort-Object CreationDate -Descending)
 }
 function Track-FixtureProcesses {
     foreach($process in Get-FixtureProcessTree){
@@ -101,7 +105,10 @@ Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibili
 Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $work
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination (Join-Path $appRoot 'backend\scripts')
 Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination (Join-Path $appRoot 'backend\scripts')
-[IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Start-RooIndustriesHelper.cmd'),"@echo off`r`nping -n 900 127.0.0.1 >nul`r`n")
+$launcher=Join-Path $appRoot 'backend\scripts\Start-RooIndustriesHelper.cmd'
+$helperPing=Join-Path (Split-Path $launcher) 'PING.EXE'
+Copy-Item -LiteralPath $ping -Destination $helperPing
+[IO.File]::WriteAllText($launcher,"@echo off`r`n`"%~dp0PING.EXE`" -n 900 127.0.0.1 >nul`r`n")
 . (Join-Path $appRoot 'backend\scripts\BrandCompatibility.Common.ps1')
 function Set-Worker([string]$Status){
     $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+'[pscustomobject]@{schemaVersion=1;status='''+$Status+''';data=[pscustomobject]@{registered=$true;enabled=$true;paused=$false;worker=[pscustomobject]@{hostRunning=$true}};errors=@([pscustomobject]@{message=''forced '+$Status+'''})}|ConvertTo-Json -Depth 5'
@@ -136,13 +143,21 @@ function Register-UntrustedGovernor {
     Register-Governor $untrustedName ('Roo Industries process rules | '+$me+' | '+$root) (New-GovernorAction $root)
 }
 function Set-Fixture([bool]$Disabled,[bool]$Rules,[bool]$Paused){
-    Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath (Join-Path $work 'state.json'),(Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Force -ErrorAction SilentlyContinue
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if(Get-ScheduledTask -TaskName $watchdog -ErrorAction SilentlyContinue){
+        Unregister-ScheduledTask -TaskName $watchdog -Confirm:$false
+    }
+    if([string](Get-ScheduledTask -TaskName $taskName).State -eq 'Running'){
+        Stop-ScheduledTask -TaskName $taskName
+    }
+    [IO.File]::Delete((Join-Path $work 'state.json'))
+    [IO.File]::Delete((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'))
     $rulesFolder=Join-Path $policyRoot 'rules'
-    if($Rules){New-Item -ItemType Directory -Force -Path $rulesFolder|Out-Null;[IO.File]::WriteAllText((Join-Path $rulesFolder 'rule.json'),'{}')}else{Remove-Item -LiteralPath $rulesFolder -Recurse -Force -ErrorAction SilentlyContinue}
+    if($Rules){
+        New-Item -ItemType Directory -Force -Path $rulesFolder|Out-Null
+        [IO.File]::WriteAllText((Join-Path $rulesFolder 'rule.json'),'{}')
+    }elseif(Test-Path -LiteralPath $rulesFolder){Remove-Item -LiteralPath $rulesFolder -Recurse -Force}
     $pause=Join-Path $policyRoot 'governor.json'
-    if($Paused){[IO.File]::WriteAllText($pause,'{"schemaVersion":1,"paused":true}')}else{Remove-Item -LiteralPath $pause -Force -ErrorAction SilentlyContinue}
+    if($Paused){[IO.File]::WriteAllText($pause,'{"schemaVersion":1,"paused":true}')}else{[IO.File]::Delete($pause)}
     if($Disabled){Disable-ScheduledTask -TaskName $taskName|Out-Null}else{Enable-ScheduledTask -TaskName $taskName|Out-Null}
 }
 function Get-DecoyProblems($Decoys,$Before,[string]$Log){
@@ -588,7 +603,7 @@ public static class RooIndustriesSetupResponseHelper {
     }
     if($Scenario -in @('All','Identity')){
     Register-FakeGovernor
-    Remove-Item -LiteralPath $hostExe -Force -ErrorAction SilentlyContinue
+    [IO.File]::Delete($hostExe)
     $direct=New-ScheduledTaskAction -Execute (Join-Path ([Environment]::GetFolderPath('System')) 'conhost.exe') -Argument ('--headless "'+$hostExe+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') -WorkingDirectory $hostDirectory
     $earlier=@(
         @{label='the earlier conhost Host launch';name=(New-TaskName);description=$goodDescription;action=$direct},
@@ -625,7 +640,11 @@ public static class RooIndustriesSetupResponseHelper {
         foreach($task in $earlier){Register-Governor $task.name $task.description $(if($task.action){$task.action}else{$direct})}
 
     }
-    foreach($name in $decoyNames){Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue}
+    foreach($name in $decoyNames){
+        if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false
+        }
+    }
     }
 } catch {Check $false 'The setup fallback check ran to the end' ($_|Out-String)}
 finally {
@@ -665,53 +684,42 @@ finally {
             $(if($stopError){$stopError}else{'process exited'})
         $process.Dispose()
     }
-    $stopped=@{}
-    for($attempt=0;$attempt -lt 10;$attempt++){
-        try {$processes=Get-FixtureProcessTree}
-        catch {
-            Check $false 'The check listed its helper processes before fixture cleanup' $_.Exception.Message
+    try {Track-FixtureProcesses}
+    catch {
+        Check $false 'The check listed its helper processes before fixture cleanup' $_.Exception.Message
+        $processCleanupFailed=$true
+    }
+    foreach($leftover in @($script:HelperProcesses.Values|Sort-Object CreationDate -Descending)){
+        $stopError=$null
+        try {
+            Stop-FixtureRow $leftover
+            $still=Get-CimInstance Win32_Process -Filter ('ProcessId='+$leftover.ProcessId) -ErrorAction Stop |
+                Where-Object {$_.CreationDate -eq $leftover.CreationDate}
+            if($still){throw "PID $($leftover.ProcessId) is still running after the stop request."}
+        } catch {
+            $stopError=$_.Exception.Message
             $processCleanupFailed=$true
-            break
         }
-        if(-not $processes.Count){break}
-        foreach($leftover in $processes){
-            $key=[string]$leftover.ProcessId+'|'+[string]($leftover.CreationDate.ToFileTimeUtc())
-            $script:HelperProcesses[$key]=$leftover
-            if(-not $stopped.ContainsKey($key)){$stopped[$key]=[Collections.Generic.List[string]]::new()}
-            try {Stop-FixtureRow $leftover} catch {$stopped[$key].Add($_.Exception.Message)}
-            try {
-                $still=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$leftover.ProcessId) -ErrorAction Stop|
-                    Where-Object {$_.CreationDate -eq $leftover.CreationDate})
-        if($still.Count){$stopped[$key].Add('PID '+$leftover.ProcessId+' is still running.')}
-            } catch {$stopped[$key].Add('Could not verify PID '+$leftover.ProcessId+': '+$_.Exception.Message)}
-        }
-        Start-Sleep -Milliseconds 200
+        $label='The check ended the process it started ('+$leftover.Name+' '+$leftover.ProcessId+')'
+        Check ($null -eq $stopError) $label $stopError
     }
-    foreach($process in $script:HelperProcesses.Values){
-        $key=[string]$process.ProcessId+'|'+[string]($process.CreationDate.ToFileTimeUtc())
-        if(-not $stopped.ContainsKey($key)){$stopped[$key]=[Collections.Generic.List[string]]::new()}
-        try {Stop-FixtureRow $process} catch {$stopped[$key].Add($_.Exception.Message)}
-    }
-    foreach($entry in $stopped.GetEnumerator()){
-        $failed=$entry.Value.Count -gt 0
-        if($failed){$processCleanupFailed=$true}
-        $row=$entry.Key -split '\|'
-        Check (-not $failed) ('The check ended its helper process (PID '+$row[0]+')') `
-            $(if($failed){$entry.Value -join '; '}else{'process exited'})
-    }
-    Start-Sleep -Seconds 1
     foreach($tree in @($work,$policyParent)){
         $marker=Join-Path $tree 'fixture-owner.txt'
         $removeErrors=@()
         if($taskCleanupFailed -or $processCleanupFailed){
             $removeDetail='not removed because a fixture task or process did not stop'
-        } elseif((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw).Trim() -eq $id){
+        }elseif(-not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw).Trim() -ne $id){
+            $removeDetail='ownership marker missing or different: '+$marker
+        }else{
             try {Remove-Item -LiteralPath $tree -Recurse -Force -ErrorAction Stop}
-            catch {$removeErrors+= $_}
+            catch {$removeErrors+=$_}
+            $removeDetail='removed'
         }
         $left=Test-Path -LiteralPath $tree
-        $removeDetail=if($removeErrors.Count){'remove error: '+$removeErrors[0].Exception.Message}
-            elseif($left){Get-LeftTreeDetail $tree $removeErrors}else{'removed'}
+        if($left -or $removeErrors.Count){
+            $removeDetail=$tree+': '+$(if($removeDetail -ne 'removed'){$removeDetail+' '})+
+                (Get-LeftTreeDetail $tree $removeErrors)
+        }
         Check (-not $left -and -not $removeErrors.Count) 'The check removed its marker-owned fixture tree' `
             $removeDetail
     }

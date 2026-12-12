@@ -202,7 +202,10 @@ function Stop-OwnedValidationApp($Process,$Receipt) {
 }
 function Restart-ExitedValidationApp {
     if($script:App -and -not $script:App.HasExited){return}
-    try{Stop-RooIndustriesApp}catch{$script:Failures++;Log ('FATAL '+($_|Out-String))}
+    try{Stop-RooIndustriesApp}catch{
+        $script:Failures++
+        Log ('FATAL step=stop exited app before restart :: '+($_|Out-String))
+    }
     Start-RooIndustriesApp
 }
 if(-not ('RooIndustriesValidationOwnership.ProcessImage' -as [type])) {

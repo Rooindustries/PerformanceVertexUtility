@@ -146,7 +146,11 @@ function Invoke-PolicyScript([string]$Name, [string[]]$Arguments) {
     try {
         $out = $proc.StandardOutput.ReadToEndAsync()
         $err = $proc.StandardError.ReadToEndAsync()
-        if (-not $proc.WaitForExit(120000)) { try { $proc.Kill() } catch { }; throw "$Name timed out." }
+        if (-not $proc.WaitForExit(120000)) {
+            $proc.Kill()
+            if (-not $proc.WaitForExit(5000)) { throw "$Name PID $($proc.Id) did not exit after Kill." }
+            throw "$Name timed out."
+        }
         $proc.WaitForExit()
         try { return $out.Result | ConvertFrom-Json } catch { throw "$Name returned no JSON (exit $($proc.ExitCode)): $($err.Result)" }
     } finally {
@@ -372,20 +376,24 @@ try {
     $snapshotScript = Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1'
     $itemsLine = @(Select-String -LiteralPath $snapshotScript -Pattern '^\s*\$items = New-Object System\.Collections\.Generic\.List\[object\]')[0].LineNumber
     $global:RooIndustriesPolicyCimReuse = @{ probe = $cimProbe; exe = (Join-Path $liveRoot 'RooIndustriesPolicyUndoCim.exe'); done = $false; reused = $null; pid = $cimProbe.Id }
+    $global:RooIndustriesPolicyCimReuse.probes = $probes
     $cimBreak = Set-PSBreakpoint -Script $snapshotScript -Line $itemsLine -Action {
         $reuse = $global:RooIndustriesPolicyCimReuse
         if ($reuse.done) { return }
         $reuse.done = $true
         $reuse.probe.Kill()
-        $reuse.probe.WaitForExit(5000) | Out-Null
+        if (-not $reuse.probe.WaitForExit(5000)) { throw "CIM probe $($reuse.pid) did not exit." }
+        [void]$reuse.probes.Remove($reuse.probe)
         $reuse.probe.Dispose()
         $reuse.reused = [RooIndustriesPolicyUndoReuse]::Spawn($reuse.exe, '-t 127.0.0.3', $reuse.pid, 3000)
     }
     try {
         $cimStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = (New-PolicyProfile 'Cim' @('Cim') @{ priorityClass = 'BelowNormal' } @('*127.0.0.2*')); PollIntervalSeconds = 1; MaxDurationSeconds = 1; StateRoot = (Join-Path $liveRoot 'state-Cim'); IncludeCommandLine = $true; ConfirmApply = $true }
-    } finally { Remove-PSBreakpoint -Breakpoint $cimBreak }
-    $cimReused = $global:RooIndustriesPolicyCimReuse.reused
-    if ($cimReused) { $probes.Add($cimReused) | Out-Null }
+    } finally {
+        Remove-PSBreakpoint -Breakpoint $cimBreak
+        $cimReused = $global:RooIndustriesPolicyCimReuse.reused
+        if ($cimReused) { $probes.Add($cimReused) }
+    }
     Check ($null -ne $cimReused -and (Get-ProbePriority $cimReused) -eq 'Normal' -and $null -ne $cimStart) 'A process that takes over a matched PID after the command line query is not changed by a rule that matched the old command line' @{ reused = ($null -ne $cimReused); priority = $(if ($cimReused) { Get-ProbePriority $cimReused }); status = $cimStart.status }
 
     Set-RooIndustriesProcessGpuPriority $laterProbe 'BelowNormal'

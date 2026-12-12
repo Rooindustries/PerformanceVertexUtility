@@ -132,12 +132,12 @@ function Read-Controls([Diagnostics.Process]$Process){
 function Same($Left,$Right){return (($Left|ConvertTo-Json -Compress) -eq ($Right|ConvertTo-Json -Compress))}
 function Get-WorkerIdentity{$status=Core 'policy-status';if($status.hostRunning -eq $true){return $status.state.host};return $null}
 function Invoke-Limited([string]$Script){
-    Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue
+    [IO.File]::Delete($limitedOutput)
     $launch=Start-Limited $Script
     try {
         if($null -eq (Wait-Until {Test-Closed $limitedOutput} 60)){throw ('The non-elevated probe did not report: '+(Get-RooIndustriesLimitedSaid $launch))}
         return (Get-Content -LiteralPath $limitedOutput -Raw -Encoding UTF8|ConvertFrom-Json)
-    } finally {Remove-Item -LiteralPath $limitedOutput -Force -ErrorAction SilentlyContinue}
+    } finally {[IO.File]::Delete($limitedOutput)}
 }
 
 try {
@@ -308,7 +308,6 @@ $child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EX
     $killedAt=[DateTime]::UtcNow
     $workerProcess=Get-Process -Id $workerIdentity.processId
     Assert ($workerProcess.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() -eq $workerIdentity.creationTimeFileTimeUtc) 'The crash test targets the exact governor instance'
-    Stop-Process -Id $workerIdentity.processId -Force
     Stop-Fixture $workerProcess
     $dead=Core 'policy-status'
     Assert ($dead.hostRunning -eq $false -and $dead.state.status -eq 'running') 'A killed governor is reported as not running even though its last record says running'
@@ -471,6 +470,7 @@ public static class RooIndustriesGovernorDenied {
     Core 'policy-pause' @{paused=$false}|Out-Null
     $env:ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS='4000'
     $manual=Start-Process -FilePath $DotNetPath -ArgumentList ('"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') -WindowStyle Hidden -PassThru
+    $probes.Add($manual)
     Remove-Item Env:\ROO_INDUSTRIES_TEST_RESTORE_PAUSE_MS
     $crashActive={@((Core 'policy-status').state.instances|Where-Object {$_.process.processId -eq $first.Id -and $_.status -eq 'active'})[0]}
     $null=$manual.Handle
@@ -644,23 +644,46 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     try {foreach($problem in @(Close-RooIndustriesLimited $limitedLaunches 150)){$cleanupProblems.Add($problem)}}
     catch {$cleanupProblems.Add('the non-elevated test processes could not be closed: '+$_.Exception.Message)}
     $fixtures=@($watchOutput,$watchReady,$decoy,$limitedOutput|Where-Object {$_})
-    if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
-    if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}
-    foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}
+    foreach($file in $fixtures){
+        try {[IO.File]::Delete($file)}
+        catch {$cleanupProblems.Add("Delete failed for $file`: $($_.Exception.Message)")}
+    }
     if($moved -and (Test-Path -LiteralPath $moved)){if(Test-Path -LiteralPath $policyRoot){Remove-Item -LiteralPath $policyRoot -Recurse -Force};[IO.Directory]::Move($moved,$policyRoot)}
     if(Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll')){
-        try {Worker 'Remove'|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}
-        if(Test-Path -LiteralPath $legacyRoot){try {Worker 'Remove' $legacyRoot|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
+        foreach($folder in $policyRoot,$legacyRoot){
+            if($folder -eq $legacyRoot -and -not (Test-Path -LiteralPath $folder)){continue}
+            try {Worker "Remove" $folder|Out-Null}
+            catch {$cleanupProblems.Add("Governor removal failed for $folder`: $($_.Exception.Message)")}
+        }
     }
-    if($taskName -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)){try {Unregister-ScheduledTask -TaskName $taskName -Confirm:$false} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
-    if($sessionActive){try {& (Join-Path $PSScriptRoot 'Invoke-ProtectedGameSession.ps1') -Action Stop -SessionRoot $sessionRoot -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
+    if($taskName -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)){
+        try {Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+        catch {$cleanupProblems.Add("Task removal failed for $taskName`: $($_.Exception.Message)")}
+    }
+    foreach($folder in $policyRoot,$legacyRoot){
+        try {
+            foreach($problem in Stop-RooIndustriesFixtureGovernor $folder $hostDirectory $DotNetPath){
+                $cleanupProblems.Add($problem)
+            }
+        } catch {$cleanupProblems.Add("Governor cleanup failed for $folder`: $($_.Exception.Message)")}
+    }
+    if($sessionActive){
+        try {
+            & (Join-Path $PSScriptRoot "Invoke-ProtectedGameSession.ps1") -Action Stop -SessionRoot $sessionRoot `
+                -HostDirectory $hostDirectory -DotNetPath $DotNetPath -ConfirmApply|Out-Null
+        } catch {$cleanupProblems.Add("Session stop failed: "+$_.Exception.Message)}
+    }
     foreach($probe in $probes){
-        try {Stop-Fixture $probe} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
+        try {Stop-Fixture $probe} catch {$cleanupProblems.Add($_.Exception.Message)}
         $probe.Dispose()
     }
     $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
     if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
+    if(-not $cleanupProblems.Count -and (Test-Path -LiteralPath $root)){
+        try {Remove-Item -LiteralPath $root -Recurse -Force}
+        catch {$cleanupProblems.Add("Delete failed for $root`: $($_.Exception.Message)")}
+    }
+    foreach($problem in $cleanupProblems){Write-Output ("Cleanup: "+$problem)}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))}
 }

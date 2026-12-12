@@ -111,6 +111,7 @@ function Settle([Diagnostics.Stopwatch]$sw, [double]$quietSeconds, [double]$time
 }
 function Add-Row([string]$tour, [string]$page, [string]$visit, $usable, $complete, [string]$note = '', $state = $null, [bool]$navigationIncludesTabSwitch = $false) {
     $row = [pscustomobject]@{ label = $Label; tour = $tour; page = $page; visit = $visit; usable_ms = $usable; complete_ms = $complete; state_ms = $state; note = $note; utc = (Get-Date).ToUniversalTime().ToString('o'); navigation_includes_tab_switch = $navigationIncludesTabSwitch }
+    $script:CurrentStep = "record $tour $page $visit"
     $script:Rows.Add($row); Log ("ROW $tour $page $visit usable=$usable complete=$complete $note")
     $script:Rows | Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $OutDir 'loadtimes.csv')
 }
@@ -182,14 +183,19 @@ function Visit([hashtable]$page, [string]$tour, [string]$visit) {
     } else { $r = Measure-Until $sw $page.Usable $complete $page.Timeout 60 $page.State }
     Add-Row $tour $page.Name $visit $r[0] $r[1] $(if ($null -eq $r[1]) { 'timeout' } else { '' }) $r[2] ([bool]($page.Nav -and $page.Tab))
     Shot ("$tour-$visit-" + ($page.Name -replace '\W', ''))
-    if ($page.After) { $tab = ById $page.After; if ($tab) { Activate $tab } }
+    if ($page.After) { $tab = ById $page.After; if ($tab) { Activate $tab $page.Name } }
     Start-Sleep -Milliseconds 1500
 }
 function Set-SimpleMode([bool]$simple) {
     Nav 'Settings' | Out-Null
     $toggle = WaitFor { ById 'SimpleModeToggle' } 20 'simple mode toggle'
     $state = [string]$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-    if (($state -eq 'On') -ne $simple) { $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep 2 }
+    if (($state -eq 'On') -ne $simple) {
+        Use-Control $toggle {
+            $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        } "Settings"
+        Start-Sleep 2
+    }
     return $state -eq 'On'
 }
 
