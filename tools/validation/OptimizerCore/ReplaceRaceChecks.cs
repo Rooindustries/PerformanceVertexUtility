@@ -24,7 +24,10 @@ static class ReplaceRaceChecks
                 while (DateTime.UtcNow < stop)
                 {
                     try { read(path); reads++; }
-                    catch (IOException) { readFailures++; }
+                    catch (IOException error)
+                    {
+                        if (++readFailures == 1) Console.WriteLine($"First {name} failure: {error.GetType().Name} (0x{error.HResult:X8}) {error.StackTrace}");
+                    }
                 }
             });
             var writer = Task.Run(() =>

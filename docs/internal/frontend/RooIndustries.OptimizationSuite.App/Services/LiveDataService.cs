@@ -228,7 +228,7 @@ public sealed partial class LiveDataService
                 if (ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return new(null, RooIndustries.Optimizer.OperationFiles.Finishing);
             }
         }
-        catch (RooIndustries.Optimizer.OperationStillFinishingException error)
+        catch (RooIndustries.Optimizer.OperationStillFinishingException error) when (error.InnerException is not UnauthorizedAccessException)
         {
             return new(null, ProcessProfileRecovery.Saved(ProcessRecoveryPath) ? "Restore the last change first" : error.Message);
         }
@@ -257,7 +257,7 @@ public sealed partial class LiveDataService
             ct,
             [("-ConfirmApply", true), ("-Preset", preset), ("-RecoveryJournal", ProcessApplyPath), ("-RecoveryGeneration", generation)]).ConfigureAwait(false);
         (ProcessProfileRecovery? Recovery, string? Error) settled;
-        try { settled = SettleProcessApply(TimeSpan.FromSeconds(15)); }
+        try { settled = SettleProcessApply(TimeSpan.FromSeconds(15), generation); }
         catch (RooIndustries.Optimizer.OperationStillFinishingException)
         {
             settled = (null, "The apply is still finishing. Restore will be offered once it's done.");
@@ -1011,7 +1011,7 @@ public sealed partial class LiveDataService
             VolatileProcessRecovery.TryRemove(_recoveryKey, out _);
     }
 
-    private (ProcessProfileRecovery? Recovery, string? Error) SettleProcessApply(TimeSpan wait)
+    private (ProcessProfileRecovery? Recovery, string? Error) SettleProcessApply(TimeSpan wait, string? applyingGeneration = null)
     {
         if (!ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return (null, null);
         using var journalLock = TryProcessApplyLock(wait);
@@ -1041,21 +1041,24 @@ public sealed partial class LiveDataService
         try { recovery = ProcessProfileRecovery.FromBackup(journal.Path, journal.Generation); }
         catch (JsonException error) { return SetProcessApplyAside("The process backup contains invalid JSON: " + error.Message); }
         if (recovery.ValidationError() is { } invalid) return SetProcessApplyAside(invalid);
+        (ProcessProfileRecovery, string) Unsaved(Exception error)
+        {
+            VolatileProcessRecovery[_recoveryKey] = recovery;
+            return (recovery, "The process backup exists, but its recovery reference could not be saved: " + error.Message);
+        }
         if (ProcessProfileRecovery.Saved(ProcessRecoveryPath))
         {
             ProcessProfileRecovery? saved = null;
             try { saved = RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileRecovery>(ProcessRecoveryPath); }
+            catch (RooIndustries.Optimizer.OperationStillFinishingException error) when (SameGeneration(applyingGeneration, journal.Generation)) { return Unsaved(error); }
             catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { }
             if (PathsEqual(saved?.Path, journal.Path)) File.Delete(ProcessApplyPath);
             return (null, null);
         }
         if (!TryWriteGeneration(ProcessGenerationPath, journal.Generation, "process profile", out var generationError)) return (null, generationError);
-        VolatileProcessRecovery[_recoveryKey] = recovery;
         try { RooIndustries.Optimizer.OperationFiles.Write(ProcessRecoveryPath, recovery); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return (recovery, "The process backup exists, but its recovery reference could not be saved: " + error.Message);
-        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Unsaved(error); }
+        VolatileProcessRecovery[_recoveryKey] = recovery;
         File.Delete(ProcessApplyPath);
         return (recovery, null);
     }
