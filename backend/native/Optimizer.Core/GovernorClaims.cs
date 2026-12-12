@@ -327,13 +327,15 @@ internal static class GovernorClaims
             return;
         }
         using var backup = Open(path, "Background priorities", OriginalFields, evidence);
-        if (backup is null || Text(backup.RootElement, "actionId") != "performance.applyProfile" || Text(backup.RootElement, "backupId") != id ||
-            Child(backup.RootElement, "dryRun")?.ValueKind != JsonValueKind.False || Child(backup.RootElement, "snapshots") is not { ValueKind: JsonValueKind.Array or JsonValueKind.Object })
+        if (backup is null) return;
+        var root = backup.RootElement;
+        if (Text(root, "actionId") != "performance.applyProfile" || Text(root, "backupId") != id ||
+            Child(root, "dryRun")?.ValueKind != JsonValueKind.False || Child(root, "snapshots") is not { ValueKind: JsonValueKind.Array or JsonValueKind.Object })
         {
             evidence.Doubts.Add(new("Background priorities", path, "the saved backup is incomplete or does not match", OriginalFields, GovernorDoubt.NotComplete));
             return;
         }
-        foreach (var snapshot in Items(backup.RootElement, "snapshots")) Snapshot(snapshot, "Background priorities", path, evidence);
+        foreach (var snapshot in Items(root, "snapshots")) Snapshot(snapshot, "Background priorities", path, evidence);
     }
 
     private static void Sessions(string root, string feature, Evidence evidence)
@@ -361,10 +363,10 @@ internal static class GovernorClaims
             var backupPath = Path.Combine(directory, "backup.json");
             if (Linked(directory, backupPath, feature, evidence)) continue;
             using var backup = Open(backupPath, feature, OriginalFields, evidence);
-            if (backup is null || Child(backup.RootElement, "snapshots") is not { ValueKind: JsonValueKind.Array or JsonValueKind.Object })
+            if (backup is null) continue;
+            if (Child(backup.RootElement, "snapshots") is not { ValueKind: JsonValueKind.Array or JsonValueKind.Object })
             {
-                if (restorable == JsonValueKind.True || backup is not null)
-                    evidence.Doubts.Add(new(feature, backupPath, "the session backup is incomplete", OriginalFields, GovernorDoubt.NoSnapshot));
+                evidence.Doubts.Add(new(feature, backupPath, "the session backup is incomplete", OriginalFields, GovernorDoubt.NoSnapshot));
                 continue;
             }
             foreach (var snapshot in Items(backup.RootElement, "snapshots")) Snapshot(snapshot, feature, backupPath, evidence);
