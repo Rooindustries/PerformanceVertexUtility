@@ -90,8 +90,16 @@ static class ProcessUndoChecks
             probe.PriorityClass = ProcessPriorityClass.Idle;
             var young = App.Operations.Review!(new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") });
             engine.Apply(young.PreviewPath, young.Hash, young.JournalPath);
-            var stranded = Strand(young.JournalPath, 600);
             App.Operations.ProcessPointer = young.JournalPath;
+            var intact = File.ReadAllBytes(young.JournalPath);
+            File.WriteAllText(young.JournalPath, """{"changes":[null]}""");
+            var damaged = new ProcessControlsViewModel();
+            await damaged.InitializeAsync();
+            Soft(!damaged.CanEdit && !damaged.CanPreview && !damaged.CanApply && damaged.CanRestore &&
+                damaged.Status.Contains("attention") && damaged.Detail.Contains("journal.json") && App.Operations.ProcessPointer == young.JournalPath,
+                "Opening Processes with a damaged saved change blocks direct changes and identifies the recovery record | got: " + damaged.Status + " " + damaged.Detail);
+            File.WriteAllBytes(young.JournalPath, intact);
+            var stranded = Strand(young.JournalPath, 600);
             var opened = new ProcessControlsViewModel();
             await opened.InitializeAsync();
             Soft(opened.CanRestore && !opened.CanEdit && opened.Detail == OperationFiles.Finishing,

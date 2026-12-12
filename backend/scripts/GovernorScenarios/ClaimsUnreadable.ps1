@@ -105,10 +105,12 @@ function Test-ScenarioClaimsDamagedBackupFile {
     Assert ((Core 'policy-summary').paused -eq $true) 'The refused resume left the governor paused'
     Assert-ClaimsMemoryHeld $path $repo $files.backup 'Game priority'
     Remove-Item -LiteralPath $files.backup
+    Assert-ClaimsRefusedWith {Core 'policy-pause' @{paused=$false;repoRoot=$repo}} $parts 'A restorable session still needs its missing backup before the governor resumes'
+    Write-ClaimsRecord $files.session (New-ClaimsSession 'game-tune-claims-damaged' 'running' $false)
     Core 'policy-pause' @{paused=$false;repoRoot=$repo}|Out-Null
-    Assert ((Core 'policy-summary').paused -eq $false) 'After the damaged file is deleted the governor resumes'
+    Assert ((Core 'policy-summary').paused -eq $false) 'A running session without any changes needs no backup'
     Save-ClaimsRule $rule $script:policyRoot $repo|Out-Null
-    Assert $true 'After the damaged file is deleted the CPU priority rule saves'
+    Assert $true 'Before the first change the CPU priority rule saves'
 }
 
 function Test-ScenarioClaimsNoRecordedOriginal {
@@ -411,12 +413,22 @@ function Test-ScenarioClaimsGatePolicySession {
         safety=[ordered]@{confirmedApplyChanges=@('priorityClass');continuousEnforcement=$true;runtimeService=$false;requiresExplicitApplyRoots=$true}}
     Write-ClaimsRecord $profilePath $profile
     $holder=Start-ClaimsGateHolder 12000
-    $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-ProcessPolicySession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 2 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=$profilePath;stateRoot=$state}
+    $session=Start-ClaimsChild @'
+$bp=Set-PSBreakpoint -Command Assert-RooIndustriesClaimSnapshot -Action {
+    if ($null -ne $snapshot) { $snapshot.originalAffinityMask=0L; $snapshot.proposedAffinityMask=0L }
+}
+try {
+    $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 2 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n"
+    [IO.File]::WriteAllText($resultPath,$output)
+} finally { Remove-PSBreakpoint $bp }
+'@ @{profilePath=$profilePath;stateRoot=$state}
     $during=Watch-ClaimsDuringHold $holder $probe 'cpuPriority'
     $result=Wait-ClaimsChild $session
     Note 'policySessionGate' @{during=$during;status=$result.status;restorable=$result.restorable;changed=@($result.changedItems).Count;warnings=@($result.warnings|ForEach-Object {$_.code});error=$result.error}
     Assert ((@($during) -join ',') -eq 'Normal') 'A persistent policy session did not change the probe while a rule change held the governor gate'
     Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and $result.restorable -eq $true) 'The persistent policy session changed the probe after the gate was released and left a restorable session'
+    $saved=([IO.File]::ReadAllText($result.backupManifestPath)|ConvertFrom-Json).snapshots[0]
+    Assert ($saved.originalAffinityMask -eq 0 -and $saved.proposedAffinityMask -eq 0 -and $saved.appliedControls.control -notcontains 'affinityMask') 'A priority-only policy accepts zero affinity as unowned metadata'
     $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $result.sessionPath -ConfirmApply)
     Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Stopping the persistent policy session put the probe back'
     Wait-ClaimsChild $holder.child|Out-Null

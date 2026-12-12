@@ -557,7 +557,9 @@ function Test-ScenarioClaimsUndoMalformedPoll { Invoke-ClaimsUndoPoll -Malformed
 
 function Test-ScenarioClaimsUndoReadback { Invoke-ClaimsUndoPoll -FailReadback }
 
-function Invoke-ClaimsUndoPoll([switch]$FailReadback,[switch]$Malformed) {
+function Test-ScenarioClaimsUndoPendingPoll { Invoke-ClaimsUndoPoll -FailReadback -PollBeforeRetry }
+
+function Invoke-ClaimsUndoPoll([switch]$FailReadback,[switch]$Malformed,[switch]$PollBeforeRetry) {
     Initialize-ClaimsRedirect
     $repo=New-ClaimsRepo
     $state=Join-Path $repo 'backend\state'
@@ -579,6 +581,15 @@ function Invoke-ClaimsUndoPoll([switch]$FailReadback,[switch]$Malformed) {
         Show-ClaimsJournal 'readbackFailure' $failed
         $change=(Get-ClaimsChange $failed 'cpuPriority')[0]
         Assert ($failed.status -eq 'needsReconciliation' -and $change.status -eq 'restoreIntent' -and $change.error -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'The write succeeded but failed readback kept Undo pending'
+        if ($PollBeforeRetry) {
+            $before=& $polls
+            $later=Wait-Until {(& $polls) -gt $before} 30
+            $backup=[IO.File]::ReadAllText((Join-Path (Split-Path $sessionFile -Parent) 'backup.json'))|ConvertFrom-Json
+            $priority=Read-Field $probe 'cpuPriority'
+            Note 'pendingPoll' @{priority=$priority;released=$backup.snapshots[0].releasedControls;staged=$change.released}
+            Assert ($null -ne $later -and $priority -eq 'Normal' -and $backup.snapshots[0].releasedControls -notcontains 'priorityClass' -and @($change.released).Count -eq 1) 'A poll between failed readback and retry neither overwrites the restored priority nor confirms the staged release'
+            $before=& $polls
+        }
     }
     $undo=Core 'process-restore' $request
     Assert ($undo.status -eq 'restored' -and (& $polls) -eq $before) 'Undo finished before the next poll'
