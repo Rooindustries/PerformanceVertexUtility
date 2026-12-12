@@ -1,3 +1,7 @@
+param(
+    [ValidateSet('Breakaway','LateBreakaway','Intermediate','ReusedPid','Survivor')][string]$IsolatedOrder,
+    [guid]$RunId
+)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
@@ -9,6 +13,7 @@ $loop = $statements | Where-Object { $_ -is [Management.Automation.Language.ForE
 $record = $statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$summary' }
 foreach ($definition in $functions) { . ([scriptblock]::Create($definition.Extent.Text)) }
 $realSnapshot = (Get-Command Add-BaselineDescendants).ScriptBlock
+$realProcesses = (Get-Command Get-BaselineProcesses).ScriptBlock
 $realGrace = (Get-Command Wait-BaselineGrace).ScriptBlock
 $realStop = (Get-Command Stop-BaselineSurvivors).ScriptBlock
 $runSuite = [scriptblock]::Create($loop.Extent.Text)
@@ -16,12 +21,13 @@ $summarize = [scriptblock]::Create($record.Extent.Text)
 $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
 $TestTimeoutSeconds = 1
 $suiteTimeoutSeconds = @{}
-$root = Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-timeout-' + [guid]::NewGuid().ToString('N'))
+if (-not $IsolatedOrder) { $RunId = [guid]::NewGuid() }
+$root = Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-timeout-' + $RunId.ToString('N'))
 $fixture = @'
 param([switch]$Nested, [switch]$Intermediate)
 $ErrorActionPreference = 'Stop'
 $order = Split-Path $PSScriptRoot -Leaf
-$detached = $order -in 'Breakaway','LateBreakaway','Intermediate','Survivor'
+$detached = $order -in 'Breakaway','LateBreakaway','Intermediate','Survivor' -or ($order -eq 'ReusedPid' -and $Nested)
 $name = 'Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-' + $order
 $ready = [Threading.EventWaitHandle]::OpenExisting($name + '-ready')
 $release = [Threading.EventWaitHandle]::OpenExisting($name + '-release')
@@ -34,7 +40,7 @@ try {
         Write-Output 'before timeout: output'
         [Console]::Error.WriteLine('before timeout: error')
     }
-    if ($order -in 'Ignore','DuringKill') {
+    if ($order -in 'Ignore','DuringKill','LateBreakaway' -and -not $Nested) {
         Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -118,7 +124,7 @@ public static class DetachedWorker {
 }
 '@
 
-function Invoke-Order([string]$Order) {
+function Invoke-Suite([string]$Order) {
     $ResultsRoot = [IO.Directory]::CreateDirectory((Join-Path $root $Order)).FullName
     $path = Join-Path $ResultsRoot 'suite.ps1'
     [IO.File]::WriteAllText($path, $fixture)
@@ -127,16 +133,30 @@ function Invoke-Order([string]$Order) {
     $results = New-Object System.Collections.Generic.List[object]
     $invocation = [guid]::NewGuid().ToString('N')
     $outputReaderFailure = $false
-    $name = 'Local\' + (Split-Path $root -Leaf) + '-' + $Order
-    $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-ready')
-    $release = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-release')
-    $received = [Threading.EventWaitHandle]::new($false, 'ManualReset', $name + '-received')
     $steps = [Collections.Generic.List[string]]::new()
-    $detached = $Order -in 'Breakaway','LateBreakaway','Intermediate','Survivor'
     $worker = @{}
+    if ($Order -eq 'ReusedPid') {
+        function Get-BaselineProcesses($Deadline, $Notes, $Operation, $Properties) {
+            foreach ($row in (& $realProcesses $Deadline $Notes $Operation $Properties)) {
+                if ($worker.process -and $row.ProcessId -eq $worker.process.Id -and $Properties -contains 'ParentProcessId') {
+                    $steps.Add('reuse')
+                    [pscustomobject]@{ ProcessId=$row.ProcessId; ParentProcessId=$process.Id; CreationDate=$row.CreationDate }
+                } else { $row }
+            }
+        }
+    }
     function Add-BaselineDescendants($Tree, $Notes, $Deadline) {
         if (-not $steps.Contains('grace') -and $Order -ne 'LateBreakaway' -and -not $ready.WaitOne(30000)) {
             throw 'The fixture did not start.'
+        }
+        if ($Order -eq 'ReusedPid' -and $steps.Contains('grace') -and -not $worker.process) {
+            if (-not $process.HasExited) { throw 'The original owner must exit before PID reuse.' }
+            $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
+            $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $path + '" -Nested'
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $worker.process = [Diagnostics.Process]::Start($start)
+            if (-not $ready.WaitOne(5000)) { throw 'The unrelated child did not start.' }
         }
         & $realSnapshot $Tree $Notes $Deadline
     }
@@ -146,7 +166,7 @@ function Invoke-Order([string]$Order) {
             [void]$release.Set()
             if (-not $ready.WaitOne(30000)) { throw 'The late child did not start.' }
         }
-        if ($Order -eq 'Intermediate') { [void]$ready.Reset() }
+        if ($Order -in 'Intermediate','ReusedPid') { [void]$ready.Reset() }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
@@ -162,12 +182,14 @@ function Invoke-Order([string]$Order) {
         }
         if ($detached) {
             if (-not $ready.WaitOne(5000)) { throw 'The detached child did not start.' }
-            $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
-            $worker.process = Get-RooIndustriesLimitedTarget $identity
-            if (-not $worker.process) { throw 'The detached child exited before the sweep.' }
-            if ($graceClock.ElapsedMilliseconds -lt 3000 -or -not $process.HasExited -or $worker.process.HasExited) {
-                throw 'The detached child must outlive its owner and the grace period.'
+            if (-not $worker.process) {
+                $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
+                $worker.process = Get-RooIndustriesLimitedTarget $identity
             }
+            if (-not $worker.process) { throw 'The detached child exited before the sweep.' }
+            if ($process.HasExited -eq ($Order -eq 'LateBreakaway')) { throw 'The owner exited in the wrong order.' }
+            if ($worker.process.HasExited) { throw 'The child must be alive before the sweep.' }
+            if (-not $reportOnly -and $graceClock.ElapsedMilliseconds -lt 3000) { throw 'The sweep started before grace expired.' }
             if ($Order -eq 'Survivor') {
                 $Deadline.milliseconds = 0
                 return 0
@@ -183,13 +205,13 @@ function Invoke-Order([string]$Order) {
             throw
         }
         . $summarize
-        $forced = $Order -in 'Ignore','DuringKill'
+        $forced = $Order -in 'Ignore','DuringKill','LateBreakaway'
         if (-not $steps.Contains('grace') -or $graceful -eq $forced -or $forced -ne $received.WaitOne(0)) {
             throw "$Order took the wrong stop path: $steps $testNotes"
         }
         if ($Order -eq 'Ignore' -and $stopCount -lt 1) { throw 'The ignored interrupt did not lead to a forced stop.' }
         $leftovers = $summary.tests[0].leftoverProcesses
-        if ($detached -and $Order -ne 'Survivor' -and (-not $worker.process.HasExited -or $stopCount -lt 1 -or $leftovers.Count)) {
+        if ($detached -and -not $reportOnly -and (-not $worker.process.HasExited -or $stopCount -lt 1 -or $leftovers.Count)) {
             throw "The detached child survived the sweep: $testNotes"
         }
         if ($Order -eq 'DuringKill' -and -not $steps.Contains('exit')) { throw 'The suite did not exit during the kill.' }
@@ -199,9 +221,10 @@ function Invoke-Order([string]$Order) {
         if ($Order -eq 'Ignore' -and $err -notcontains 'Skipped process tree snapshot because its deadline expired.') {
             throw 'The expired grace period did not skip the process query.'
         }
-        if ($Order -eq 'Survivor') {
+        if ($Order -eq 'ReusedPid' -and -not $steps.Contains('reuse')) { throw 'The reused PID was not observed.' }
+        if ($reportOnly) {
             $survivor = $leftovers | Where-Object { $_.processId -eq $worker.process.Id }
-            if ($worker.process.HasExited -or -not $survivor.creationDate -or $survivor.path -ne $worker.process.MainModule.FileName -or
+            if ($worker.process.HasExited -or $stopCount -ne 0 -or -not $survivor.creationDate -or $survivor.path -ne $worker.process.MainModule.FileName -or
                 $err -notcontains "Surviving PID $($worker.process.Id) - $($survivor.path)") {
                 throw "The survivor report must include the detached child's identity and path: $testNotes"
             }
@@ -214,24 +237,54 @@ function Invoke-Order([string]$Order) {
         if ($Order -eq 'Intermediate') { $roles += 'intermediate' }
         foreach ($role in $roles) {
             $folder = Join-Path $ResultsRoot $role
-            $expected = $Order -ne 'Ignore' -and -not ($detached -and $role -eq 'nested')
+            $expected = $Order -notin 'Ignore','LateBreakaway' -and -not ($detached -and $role -eq 'nested')
             if ([IO.File]::Exists($folder + '.done') -ne $expected -or [IO.Directory]::Exists($folder) -eq $expected) { throw "$Order failed cleanup for $role." }
         }
-        Write-Host "PASS $Order"
     } finally {
-        [void]$release.Set()
-        if ($worker.process) {
-            try { if (-not $worker.process.WaitForExit(5000)) { Stop-RooIndustriesTestProcess $worker.process } }
-            finally { $worker.process.Dispose() }
-        }
-        $received.Dispose()
-        $release.Dispose()
-        $ready.Dispose()
+        if ($worker.process) { $worker.process.Dispose() }
     }
 }
 
+function Open-OrderEvent([string]$Name) {
+    if ($IsolatedOrder) { return [Threading.EventWaitHandle]::OpenExisting($Name) }
+    return [Threading.EventWaitHandle]::new($false, 'ManualReset', $Name)
+}
+
+function Invoke-Order([string]$Order) {
+    $reportOnly = $Order -in 'Intermediate','ReusedPid','Survivor'
+    $detached = $reportOnly -or $Order -in 'Breakaway','LateBreakaway'
+    $name = 'Local\' + (Split-Path $root -Leaf) + '-' + $Order
+    $ready = Open-OrderEvent ($name + '-ready')
+    $release = Open-OrderEvent ($name + '-release')
+    $received = Open-OrderEvent ($name + '-received')
+    $scope = $null
+    try {
+        if ($detached -and -not $IsolatedOrder) {
+            $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
+            $start.Arguments = Join-RooIndustriesWindowsArguments @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$PSCommandPath,'-IsolatedOrder',$Order,'-RunId',$RunId.ToString())
+            $scope = [RooIndustriesJobChild]::Start($start)
+            if (-not $scope.WaitForExit(60000)) { throw "$Order did not exit within 60 seconds." }
+            if ($scope.ExitCode -ne 0) { throw "$Order failed with exit code $($scope.ExitCode)." }
+        } else { Invoke-Suite $Order }
+    } finally {
+        try {
+            if ($scope) {
+                [void]$release.Set()
+                try { [void]$scope.TryFinish(5000) }
+                finally { $scope.Dispose(); $scope.Release() }
+            }
+        } finally {
+            $received.Dispose()
+            $release.Dispose()
+            $ready.Dispose()
+        }
+    }
+    if (-not $IsolatedOrder) { Write-Host "PASS $Order" }
+}
+
+if ($IsolatedOrder) { Invoke-Order $IsolatedOrder; return }
 try {
-    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Breakaway','LateBreakaway','Intermediate','Survivor') { Invoke-Order $case }
+    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Breakaway','LateBreakaway','Intermediate','ReusedPid','Survivor') { Invoke-Order $case }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
