@@ -168,7 +168,10 @@ function Invoke-Order([string]$Order) {
             if ($graceClock.ElapsedMilliseconds -lt 3000 -or -not $process.HasExited -or $worker.process.HasExited) {
                 throw 'The detached child must outlive its owner and the grace period.'
             }
-            if ($Order -eq 'Survivor') { return 0 }
+            if ($Order -eq 'Survivor') {
+                $Deadline.milliseconds = 0
+                return 0
+            }
         }
         & $realStop $Tree $Notes $Deadline
     }

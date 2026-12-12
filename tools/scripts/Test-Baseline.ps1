@@ -251,7 +251,7 @@ foreach ($test in $testScripts) {
         $outputReaderFailure = $true
         $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
     }
-    if ($timedOut) { $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes $sweepDeadline) }
+    if ($timedOut) { $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes (New-BaselineDeadline 30)) }
     $watch.Stop()
     $fired = $true
     try { $fired = $signal.WaitOne(0) }
