@@ -43,7 +43,7 @@ static class PublicationAccessChecks
         try { SecondAccountSquat(check, folder, type, user); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
-            check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message);
+            check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message + Environment.NewLine + error.StackTrace);
         }
         CustomRoot(check, folder);
         RecordRows(check, folder, user);
@@ -293,7 +293,7 @@ static class PublicationAccessChecks
                 "A second local account is denied the private save namespace (error " + ready.NamespaceError + ")");
             AdminOwnedRoot(check, folder, ownerSid, name, password);
             SelectedFileRead(check, folder, sid!);
-            OtherAccountRoot(check, sid!);
+            OtherAccountRoot(check, sid!, name, password);
             SecondIdentityOrders(check, folder, ownerSid, name, password);
 
             var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
@@ -514,16 +514,39 @@ static class PublicationAccessChecks
         finally { Directory.Delete(selected, true); }
     }
 
-    private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other)
+    private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other, string name, SecureString password)
     {
         var controls = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
             "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
-            var root = CreatePerUserRoot(controls, other);
-            var file = Path.Combine(root, "game.cfg");
-            File.WriteAllText(file, "");
-            Publication.Record(root, other);
+            var parent = new DirectoryInfo(controls);
+            var parentAcl = parent.GetAccessControl();
+            var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            parentAcl.AddAccessRule(new(other, FileSystemRights.Modify, inherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            parent.SetAccessControl(parentAcl);
+            string root;
+            string file;
+            using (var token = Logon(name, password))
+            {
+                var fixture = WindowsIdentity.RunImpersonated(token, () =>
+                {
+                    var path = CreatePerUserRoot(controls, other);
+                    var owner = new DirectoryInfo(path).GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
+                        ?? throw new InvalidOperationException("The disposable account fixture has no owner.");
+                    return (Path: path, Owner: owner);
+                });
+                root = fixture.Path;
+                check(fixture.Owner == other, "The per-user rules fixture is owned by its disposable account");
+                if (fixture.Owner != other) throw new InvalidOperationException("The disposable account does not own its rules fixture.");
+                file = Path.Combine(root, "game.cfg");
+                WindowsIdentity.RunImpersonated(token, () =>
+                {
+                    File.WriteAllText(file, "");
+                    Publication.Record(root, other);
+                });
+            }
             const string reason = "is recorded for another Windows account";
             string snapshot;
             try { FileAccessControl.Read(new("file-acl", "fixture:" + file, "permissions")); snapshot = "read"; }
