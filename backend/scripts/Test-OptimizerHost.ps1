@@ -12,7 +12,7 @@ $operations=Join-Path $root 'operations'
 $registrationRoot='Software\RooIndustriesHostUninstallFixture-'+$caseId
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
 $unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-unmarked-'+$caseId)
-$apps=@();$reviews=@();$reviewPaths=@()
+$apps=@();$reviews=@();$reviewPaths=@();$policyMarkerName=$null
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
@@ -149,11 +149,24 @@ if($Scenario -eq 'RequestFiles'){
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $echoRoot 'backend\scripts\Invoke-WindowsTweakRequest.ps1') -Action Preview -RequestPath $echoFile -DotNetPath (Join-Path $echoRoot 'echo.cmd')|Out-Null
         $echoed=if(Test-Path -LiteralPath (Join-Path $echoRoot 'stdin.txt')){([IO.File]::ReadAllText((Join-Path $echoRoot 'stdin.txt'))).Trim()}else{''}
         Assert ($echoed -ceq $echoBody) 'The tweak request script hands the Host the request text on standard input, not its bytes as numbers'
+        $missingPolicyRoot=Join-Path $caseRoot 'unrecorded-policy'
+        [IO.Directory]::CreateDirectory($missingPolicyRoot)|Out-Null
+        $missingPolicyFile=Join-Path $missingPolicyRoot 'worker-request.json'
+        [IO.File]::WriteAllText($missingPolicyFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$missingPolicyRoot}|ConvertTo-Json -Compress))
+        $missingPolicy=Invoke-HostRaw $dll 'policy-run' $missingPolicyFile ''
+        Assert ($missingPolicy.exit -eq 2 -and $missingPolicy.message -clike '*has no protection record*') 'A request under a rules folder without a record exits 2 with the named refusal' $missingPolicy
         $policyRoot=Join-Path $caseRoot 'policy'
+        [IO.Directory]::CreateDirectory($policyRoot)|Out-Null
+        $policyMarkerName=Get-RooIndustriesDataRootMarkerName $policyRoot
+        $policySid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+        Import-RooIndustriesTemporaryFile
+        [RooIndustries.Storage.Publication]::Record($policyRoot,$policySid)
+        $policyMarkers=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
+        try {$policyMarkers.SetValue($policyMarkerName,$policySid.Value,[Microsoft.Win32.RegistryValueKind]::String);$policyMarkers.SetValue($policyMarkerName+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)} finally {$policyMarkers.Dispose()}
         $policyFile=Join-Path $caseRoot 'worker-request.json'
         [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
         $policy=Invoke-HostRaw $dll 'policy-run' $policyFile ''
-        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper still reads the scheduled governor request but only from its protected rules folder' $policy
+        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper refuses a scheduled governor request outside its owned, recorded rules folder' $policy
         $outside=Join-Path $caseRoot 'release-host'
         Copy-Item -LiteralPath $releaseHost -Destination $outside -Recurse
         $damaged=Invoke-HostRaw (Join-Path $outside 'Optimizer.Host.dll') 'policy-run' $policyFile ''
@@ -592,6 +605,7 @@ public class RooIndustriesHostRemover {
         {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($dataRoot,$false)},
         {$hive.DeleteSubKeyTree($registrationRoot,$false)},
         {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},
+        {if($policyMarkerName){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true);if($key){try{$key.DeleteValue($policyMarkerName,$false);$key.DeleteValue($policyMarkerName+'|protected-at',$false)}finally{$key.Dispose()}}}},
         {$script:removed=@($maps|Where-Object {Test-Path -LiteralPath $_});foreach($map in $removed){Remove-Item -LiteralPath $map}},
         {if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}}
     )

@@ -192,14 +192,14 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     if ($Label -in 'NTFS','ReFS') {
         $arguments = @('-p:GovernorTestHooks=true', '--', '--publication', $Directory, $Label)
         & $DotNetPath run --project $project --configuration Release @arguments
-        if ($LASTEXITCODE) { $script:failures++ }
+        if ($LASTEXITCODE) { $script:failures++; Write-Output ('FAIL ' + $Label + ' publication run exited ' + $LASTEXITCODE) }
     }
     $arguments = @('--state-volume', (Join-Path $Directory 'cs'), $Label, $permissions)
     & $DotNetPath run --project $project --configuration Release -- @arguments
-    if ($LASTEXITCODE) { $script:failures++ }
+    if ($LASTEXITCODE) { $script:failures++; Write-Output ('FAIL ' + $Label + ' state-volume run exited ' + $LASTEXITCODE) }
     $arguments = @('--cut-writers', (Join-Path (Split-Path $Directory -Parent) 'cut'), $Label, $PSScriptRoot, $governor, $setups)
     & $DotNetPath run --project $project --configuration Release -- @arguments
-    if ($LASTEXITCODE) { $script:failures++ }
+    if ($LASTEXITCODE) { $script:failures++; Write-Output ('FAIL ' + $Label + ' cut-writer run exited ' + $LASTEXITCODE) }
     $left = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp').Count
     Check ($left -eq 0) "${Label}: no temporary file is left behind"
 }
@@ -249,7 +249,7 @@ try {
     [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
     try {
         & $DotNetPath run --project $project --configuration Release -- --publication-access $root $governor
-        if ($LASTEXITCODE) { $script:failures++ }
+        if ($LASTEXITCODE) { $script:failures++; Write-Output ('FAIL publication-access run exited ' + $LASTEXITCODE) }
     } finally {
         [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', $continueChecks, 'Process')
     }
