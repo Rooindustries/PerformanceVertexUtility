@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -282,6 +284,7 @@ def fixture_cleanup_negative_controls():
     ps = 'backend/scripts/Test-Example.ps1'
     parent = 'hive.DeleteSubKey("Software\\\\RooIndustriesExampleTests", false);'
     entry = {'file': cs, 'target': '"Software\\\\RooIndustriesExampleTests"', 'reason': 'fixture'}
+    entry['contexts'] = ['script#' + hashlib.sha256(parent.encode()).hexdigest()]
     cases = {
         'fixed registry parent': ([], {cs: parent}, [f'{cs}:1:']),
         'unique registry key': ([], {cs: 'var name = "Software\\\\X\\\\" + Guid.NewGuid().ToString("N");\nhive.DeleteSubKeyTree(name, false);'}, []),
@@ -306,6 +309,7 @@ def fixture_cleanup_negative_controls():
         'stale listed proof': ([entry], {cs: 'owned?.Dispose();'}, [f'{location}: stale']),
     }
     allowed = 'Remove-Item -LiteralPath $work -Recurse -Force'
+    proof = {'file': ps, 'recursive': allowed, 'reason': 'fixture', 'contexts': ['script']}
     for label, extra in {
         'braced path': 'Remove-Item -LiteralPath "${x}" -Recurse -Force',
         'subexpression path': 'Remove-Item -LiteralPath $(if ($x) { $x } else { $y }) -Recurse -Force',
@@ -316,11 +320,53 @@ def fixture_cleanup_negative_controls():
         'recursive walk': 'Get-ChildItem "${x}" -Recurse | ForEach-Object { $_.Delete() }',
         'splatted deletion': 'Remove-Item @params',
     }.items():
-        proof = {'file': ps, 'recursive': allowed, 'reason': 'fixture'}
         setup = '$params=@{LiteralPath=$work;Recurse=$true}\n' if '@params' in extra else ''
         line = 3 if setup else 2
         cases[label] = ([proof], {ps: allowed + '\n' + setup + extra}, [f'{ps}:{line}: unsafe recursive'])
+    walk = 'Get-ChildItem -LiteralPath $root -Recurse -Force'
+    delete = 'Remove-Item -LiteralPath $root -Recurse'
+    encoded = base64.b64encode(delete.encode('utf-16le')).decode()
+    for label, extra in {
+        **{f'alias {name}': f'{name} $root -Recurse' for name in ('rm', 'del', 'ri', 'rd', 'rmdir', 'erase')},
+        'hashtable': 'Remove-Item @{LiteralPath=$root;Recurse=$true}',
+        'nested walk': f'@({walk}) | ForEach-Object {{ if ($_) {{ $_.Delete() }} }}',
+        'explicit recurse': 'Remove-Item $root -Recurse:$true',
+        'grouped pipeline': f'({walk}) | Remove-Item -Force',
+        'array pipeline': f'@({walk}) | ForEach-Object {{ $_.Delete() }}',
+        'variable command': '$cmd="Remove-Item"\n& $cmd $root -Recurse',
+        'invoked block': '$cmd={Remove-Item $root}\n$cmd.Invoke()',
+        'expression': f"iex '{delete}'",
+        'shell command': f"pwsh -Command '{delete}'",
+        'encoded command': f'powershell -EncodedCommand {encoded}',
+        'invalid encoding': 'pwsh -EncodedCommand !!!',
+        'native process': "Start-Process rd -ArgumentList '/s',$root",
+        'process splat': "$opts=@{FilePath='rd';ArgumentList='/s'}\nStart-Process @opts",
+        'command interpreter': 'cmd /c rd /s $root',
+        'native directory': 'rmdir /s $root',
+        'mirror': 'robocopy source target /MIR',
+        'purge': 'cmd /c robocopy source target /PURGE',
+        'unknown recursion': '[IO.Directory]::Delete($root,$recursive)',
+    }.items():
+        line = extra.count('\n') + 1
+        cases[label] = ([], {ps: extra}, [f'{ps}:{line}: unsafe recursive'])
+    cases['parse error'] = ([], {ps: 'if ($root) {'}, [f'{ps}:1: parse error'])
+    moved = 'function Clear-OtherFixture($work) { ' + allowed + ' }'
+    appx = 'backend/scripts/Test-AppxScopes.ps1'
+    original = dict(proof, file=appx, contexts=['script/finally'])
+    cases['moved exception'] = ([original], {appx: moved}, [f'{appx}:1: unsafe recursive', f'{location}: stale'])
+    cases['line movement'] = ([original], {appx: 'try {} finally {\n\n' + allowed + '\n}'}, [])
+    cases['literal false'] = ([], {cs: 'Directory.Delete(root, recursive: ((false)));'}, [])
+    cases['ordinary dynamic call'] = ([], {ps: "$cmd='Get-Item'\n& $cmd $root"}, [])
     for label, call in {
+        'commented recursive argument': 'System.IO.Directory.Delete(root, /* recursive */ true);',
+        'grouped recursive argument': 'System.IO.Directory.Delete(root, recursive: (true));',
+        'variable recursive argument': 'Directory.Delete(root, recursive);',
+        'directory info': 'new DirectoryInfo(root).Delete(true);',
+        'filesystem info': 'foreach (FileSystemInfo item in folder.EnumerateFileSystemInfos()) item.Delete();',
+        'native command variable': 'var cmd = new ProcessStartInfo("cmd", "/c del root"); Process.Start(cmd);',
+        'native encoded delete': f'Process.Start("pwsh", "-EncodedCommand {encoded}");',
+        'native delete': 'Process.Start("cmd", "/c rd /s root");',
+        'native mirror': 'Process.Start("robocopy", "source target /MIR");',
         'verbatim path': 'Directory.Delete($@"{root}\\cache", true);',
         'interpolated path': 'Directory.Delete($"{root}/cache", true);',
         'named recursive argument': 'info.Delete(recursive: true);',

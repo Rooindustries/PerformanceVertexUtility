@@ -1,111 +1,312 @@
 using namespace System.Management.Automation.Language
+using namespace Microsoft.CodeAnalysis.CSharp
+using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $remove = '^(Remove-Item|ri|rm|del|erase|rd|rmdir)$'
-$enumerate = '^(Get-ChildItem|gci|dir|ls)$'
-
-function Get-CommandLeaf($Command) {
-    $name = $Command.GetCommandName()
-    if (!$name) { $name = $Command.CommandElements[0].Extent.Text.TrimEnd("')`"") }
-    ($name -split '[\\/]')[-1]
-}
-
-function Test-Deletion($Node) {
-    ($Node -is [CommandAst] -and (Get-CommandLeaf $Node) -match $remove) -or
-        ($Node -is [InvokeMemberExpressionAst] -and $Node.Member.Value -eq 'Delete')
-}
-
-function Get-Removal($Text, $Offset) {
-    $tree = [Parser]::ParseInput($Text, [ref]$null, [ref]$null)
-    $nodes = $tree.FindAll({
-        param($node)
-        ($node -is [InvokeMemberExpressionAst] -and $node.Member.Value -eq 'Delete') -or
-            $node -is [CommandAst] -or ($node -is [StringConstantExpressionAst] -and
-            $node.StringConstantType -like '*HereString') -or ($node -is [ExpandableStringExpressionAst] -and
-            $node.StringConstantType -like '*HereString')
-    }, $true)
-    $embedded = 'Delete|Remove-Item|\b(ri|rm|del|erase|rd|rmdir|icacls|Get-ChildItem|gci|dir|ls)\b'
-    $covered = @{}
-    foreach ($node in $nodes) {
-        $line = $Offset + $node.Extent.StartLineNumber
-        if ($node -is [InvokeMemberExpressionAst]) {
-            if (!$node.Arguments.Count -or ($node.Static -and $node.Arguments.Count -lt 2)) { continue }
-            $recursive = $node.Arguments[-1].Find({
-                param($arg)
-                ($arg -is [VariableExpressionAst] -and $arg.VariablePath.UserPath -eq 'true') -or
-                    ($arg -is [ConstantExpressionAst] -and $arg.Value -is [int] -and $arg.Value -eq 1 -and
-                        $arg.Parent -isnot [IndexExpressionAst])
-            }, $true)
-            if ($recursive) {
-                @{file=$file;line=$line;statement=$node.Extent.Text} | ConvertTo-Json -Compress
-            }
-            continue
-        }
-        if ($node -isnot [CommandAst]) {
-            if ($node.Value -match $embedded) {
-                Get-Removal $node.Value $line
-            }
-            continue
-        }
-        if ($covered[$node.Extent.StartOffset]) { continue }
-        $name = Get-CommandLeaf $node
-        if ($name -match '^cmd(\.exe)?$' -and $node.Extent.Text -match '\s/[ck]\s+["'']?(?:rd|rmdir)\s') {
-            if ($node.Extent.Text -match '/s\b|@\w+') {
-                @{file=$file;line=$line;statement=$node.Extent.Text} | ConvertTo-Json -Compress
-            }
-            continue
-        }
-        if ($name -notmatch $remove -and $name -notmatch $enumerate -and $name -notmatch 'icacls(\.exe)?$') {
-            continue
-        }
-        $argsText = foreach ($arg in $node.CommandElements | Select-Object -Skip 1) {
-            if ($arg -is [CommandParameterAst]) { '-' + $arg.ParameterName }
-            elseif ($arg -is [StringConstantExpressionAst]) { $arg.Value }
-            else { $arg.Extent.Text }
-        }
-        $argsText = @($argsText)
-        $splat = $node.CommandElements.Splatted -contains $true
-        $recursive = $splat -or ($argsText -match '^-(r|re|rec|recu|recur|recurs|recurse)(:|$)')
-        $statement = $node.Extent.Text
-        if ($name -match $remove) {
-            if (!$recursive -and !($name -match '^(rd|rmdir)$' -and $argsText -contains '/s')) { continue }
-            if ($statement -match "^Remove-Item\s+-LiteralPath\s+\('(?:HKCU|HKLM|Registry):") { continue }
-        } elseif ($name -match $enumerate) {
-            if (!$recursive) { continue }
-            $pipeline = $node.Parent
-            $deletion = $pipeline.Find({
-                param($n)
-                $n.Extent.StartOffset -ge $node.Extent.EndOffset -and (Test-Deletion $n)
-            }, $true)
-            if ($deletion) {
-                $statement = $pipeline.Extent.Text
-                $covered[$deletion.Extent.StartOffset] = $true
-            } else {
-                $owner = $pipeline.Parent
-                while ($owner -and $owner -isnot [ForEachStatementAst] -and $owner -isnot [AssignmentStatementAst]) {
-                    $owner = $owner.Parent
-                }
-                if ($owner -is [AssignmentStatementAst]) {
-                    $variable = $owner.Left.Extent.Text
-                    $owner = $tree.Find({
-                        param($n)
-                        $n -is [ForEachStatementAst] -and $n.Condition.Extent.Text -eq $variable -and
-                            $n.Extent.StartOffset -gt $node.Extent.EndOffset -and
-                            $n.Body.Find({param($item) Test-Deletion $item}, $true)
-                    }, $true)
-                }
-                if (!$owner -or !$owner.Body.Find({param($n) Test-Deletion $n}, $true)) { continue }
-                $statement += ' ' + $owner.Body.Extent.Text
-            }
-        } else {
-            if ((!$splat -and $argsText -notcontains '/T') -or $argsText -contains '/L') { continue }
-            $statement = $statement -replace 'S-1-[\d-]+', '<group>'
-        }
-        @{file=$file;line=$line;statement=$statement} | ConvertTo-Json -Compress
+$deleteToken = '(?<![\w$(-])(Remove-Item|ri|rm|del|erase|rd|rmdir)(?:\.exe)?(?![\w-])|(?:\.|::)\s*Delete\s*\('
+$recurse = '^-(r|re|rec|recu|recur|recurs|recurse)(:|$)'
+$reference = [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location)
+$imports = [CSharpSyntaxTree]::ParseText('global using System.IO; global using System.Collections.Generic;')
+$stack = [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([Collections.Generic.Stack[int]].Assembly.Location)
+$compilation = [CSharpCompilation]::Create('Cleanup').AddReferences($reference,$stack).AddSyntaxTrees($imports)
+$declarations = @{}
+$folders = "$PSScriptRoot/../../backend/native/Optimizer.Core", "$PSScriptRoot/OptimizerCore"
+foreach ($source in (Get-ChildItem -LiteralPath $folders -Filter '*.cs' -File).FullName) {
+    $code = [IO.File]::ReadAllText($source)
+    if ($code -match '\bvoid\s+Delete\(') {
+        $declarations[$source] = [CSharpSyntaxTree]::ParseText($code)
+        $compilation = $compilation.AddSyntaxTrees($declarations[$source])
     }
 }
 
-foreach ($file in ([Console]::In.ReadToEnd() | ConvertFrom-Json)) {
-    Get-Removal ([IO.File]::ReadAllText($file)) 0
+function Write-Site($Line, $Owner, $Statement, $Operation, $Target) {
+    @{file=$file; line=$Line; owner=$Owner; statement=$Statement; operation=$Operation; target=$Target} |
+        ConvertTo-Json -Compress
+}
+
+function Test-DeleteToken($Text) {
+    $Text = $Text -replace "Remove-Item\s+(?:-LiteralPath\s+)?\(?['`"]?(?:Env|Function):", ''
+    $Text -match $deleteToken -or ($Text -match '\brobocopy\b' -and $Text -match '/(MIR|PURGE)\b')
+}
+
+function Get-CSharpRemoval($Text, $Offset, $Context, $Targets) {
+    $Text = $Text -replace '(?m)^[ \t]*#(?:if|else|elif|endif)\b[^\n]*', { ' ' * $_.Length }
+    $tree = [CSharpSyntaxTree]::ParseText($Text)
+    $root = $tree.GetRoot()
+    $local = $compilation
+    $existing = $declarations[[IO.Path]::GetFullPath($file)]
+    if ($existing) { $local = $local.RemoveSyntaxTrees($existing) }
+    $model = $local.AddSyntaxTrees($tree).GetSemanticModel($tree)
+    $walks = @{}
+    $pattern = '\b(?:Delete|Start|\w*(?:(?:Delete|Remove)\w*Recurs|Recurs\w*(?:Delete|Remove))\w*)\b'
+    foreach ($site in @($Targets) + [regex]::Matches($Text, $pattern, 'IgnoreCase')) {
+        if (!$site) { continue }
+        $token = $root.FindToken($site.index, $false)
+        $ancestors = @($token.Parent.AncestorsAndSelf())
+        $owner = $Context
+        foreach ($parent in $ancestors) {
+            if ($parent -is [TypeDeclarationSyntax] -or $parent -is [MethodDeclarationSyntax] -or
+                $parent -is [LocalFunctionStatementSyntax] -or $parent -is [ConstructorDeclarationSyntax]) {
+                $owner = "$($parent.Identifier.ValueText)/$owner"
+            }
+        }
+        $statement = $ancestors.Where({ $_ -is [StatementSyntax] }, 'First')[0]
+        $line = $Offset + $token.GetLocation().GetLineSpan().StartLinePosition.Line + 1
+        if ($site.target) {
+            Write-Site $line $owner "$statement" '' $site.target
+            continue
+        }
+        if ($token.ValueText -ne $site.Value) { continue }
+        $call = $ancestors.Where({ $_ -is [InvocationExpressionSyntax] }, 'First')[0]
+        if (!$call -or $call.Expression.GetLastToken().SpanStart -ne $token.SpanStart) { continue }
+        $receiver = $call.Expression.Expression
+        $values = $call.ArgumentList.Arguments
+        if ($site.Value -eq 'Start') {
+            if ("$receiver" -notmatch '\bProcess$') { continue }
+            $launch = "$call"
+            foreach ($arg in $values) {
+                if ($arg.Expression -isnot [IdentifierNameSyntax]) { continue }
+                $symbol = $model.GetSymbolInfo($arg.Expression).Symbol
+                foreach ($reference in $symbol.DeclaringSyntaxReferences) {
+                    $launch += ' ' + $reference.GetSyntax([Threading.CancellationToken]::None)
+                }
+            }
+            if ($launch -match '-EncodedCommand\s+([^"\s]+)') {
+                try {
+                    $launch += ' ' + [Text.UnicodeEncoding]::new($false,$false,$true).GetString(
+                        [Convert]::FromBase64String($Matches[1]))
+                } catch {
+                    Write-Site $line $owner "$statement" "$call"
+                    continue
+                }
+            }
+            if (!(Test-DeleteToken $launch) -and $launch -notmatch '\brobocopy\b') { continue }
+        } elseif ($site.Value -eq 'Delete') {
+            $declaring = $model.GetSymbolInfo($call).Symbol.ContainingType.Name
+            if ($declaring -and $declaring -notin 'Directory','DirectoryInfo','FileSystemInfo') { continue }
+            if (!$receiver -and $call.Expression -is [IdentifierNameSyntax] -and !$declaring -and
+                $model.GetSymbolInfo($call).CandidateSymbols.ContainingType.Name -notcontains 'Directory') { continue }
+            if (!$receiver -and $call.Expression -is [MemberBindingExpressionSyntax]) {
+                $receiver = $call.Parent.Expression
+            }
+            $type = if ($receiver) { $model.GetTypeInfo($receiver).Type.Name }
+            if (!$type -and $receiver) { $type = $model.GetSymbolInfo($receiver).Symbol.Name }
+            if ($type -eq 'FileSystemInfo' -or $declaring -eq 'FileSystemInfo') {
+                $loop = $ancestors.Where({ $_ -is [ForEachStatementSyntax] }, 'First')[0]
+                if ($loop) {
+                    if ($walks[$loop.SpanStart]) { continue }
+                    $walks[$loop.SpanStart] = $true
+                    $statement = $loop
+                }
+            } else {
+                $named = $values.Where({ $_.NameColon.Name.Identifier.ValueText -eq 'recursive' }, 'First')
+                if (!$named.Count -and (!$values.Count -or $type -eq 'File' -or
+                    ($declaring -eq 'Directory' -and $values.Count -eq 1) -or
+                    ("$receiver" -match '(^|\.)(File|Directory)$' -and $values.Count -eq 1))) { continue }
+                $value = if ($named.Count) { $named[0].Expression } else { $values[$values.Count - 1].Expression }
+                while ($value -is [ParenthesizedExpressionSyntax]) { $value = $value.Expression }
+                if ($value.Kind() -eq 'FalseLiteralExpression') { continue }
+            }
+        }
+        Write-Site $line $owner "$statement" "$call"
+    }
+}
+
+function Get-Scope($Node) {
+    while ($Node -and $Node -isnot [ScriptBlockAst]) { $Node = $Node.Parent }
+    $Node.Extent.StartOffset
+}
+
+function Get-Statement($Node) {
+    $statement = $Node
+    $boundary = $false
+    for ($p = $Node.Parent; $p; $p = $p.Parent) {
+        if ($p -is [FunctionDefinitionAst]) { break }
+        if (!$boundary -and $p -is [StatementAst]) { $statement = $p }
+        if ($p -is [NamedBlockAst]) {
+            $block = $p.Parent.Parent
+            if ($block -isnot [ScriptBlockExpressionAst] -or $block.Parent -isnot [CommandAst] -or
+                $block.Parent.Parent.PipelineElements.Count -lt 2) { break }
+            $boundary = $false
+        } elseif ($p -is [StatementBlockAst] -and $p.Parent -isnot [ArrayExpressionAst] -and
+            $p.Parent -isnot [SubExpressionAst]) { $boundary = $true }
+    }
+    $statement
+}
+
+function Get-Owner($Node) {
+    $owner = $Context
+    $blocks = @()
+    for ($p = $Node.Parent; $p; $p = $p.Parent) {
+        if ($p -is [FunctionDefinitionAst]) { $owner += "/$($p.Name)" }
+        if ($p -is [ScriptBlockExpressionAst]) {
+            $container = Get-Statement $p
+            $blocks += '/block:' + $container.Extent.Text.Substring(0,
+                $p.Extent.StartOffset - $container.Extent.StartOffset).Trim()
+        }
+        if ($p -is [StatementBlockAst] -and $p.Parent -is [IfStatementAst]) {
+            foreach ($clause in $p.Parent.Clauses) {
+                if ($clause.Item2 -eq $p) { $blocks += '/block:if ' + $clause.Item1.Extent.Text }
+            }
+            if ($p.Parent.ElseClause -eq $p) { $blocks += '/block:else ' + $p.Parent.Clauses[0].Item1.Extent.Text }
+        }
+        if ($p -is [ForEachStatementAst]) { $blocks += '/block:foreach ' + $p.Condition.Extent.Text }
+        if ($p -is [StatementBlockAst] -and $p.Parent -is [TryStatementAst] -and
+            $p.Parent.Finally -eq $p) { $owner += '/finally' }
+    }
+    $owner + ($blocks -join '')
+}
+
+function Get-Removal($Text, $Offset, $Context, $Targets) {
+    $errors = $null
+    $tree = [Parser]::ParseInput($Text, [ref]$null, [ref]$errors)
+    if ($errors) {
+        foreach ($problem in $errors) {
+            @{file=$file; line=$Offset + $problem.Extent.StartLineNumber; error=$problem.Message} |
+                ConvertTo-Json -Compress
+        }
+        return
+    }
+    foreach ($site in $Targets) {
+        $node = $tree.FindAll({
+            param($n)
+            ($n -is [CommandAst] -or $n -is [InvokeMemberExpressionAst] -or $n -is [StringConstantExpressionAst]) -and
+                $n.Extent.StartOffset -le $site.index -and $n.Extent.EndOffset -gt $site.index
+        }, $true)[-1]
+        Write-Site $site.line (Get-Owner $node) (Get-Statement $node).Extent.Text '' $site.target
+    }
+    $bindings = @{}
+    $literals = @{}
+    foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {
+        if ($a.Left -is [VariableExpressionAst]) {
+            $key = "$(Get-Scope $a)/$($a.Left.VariablePath.UserPath)"
+            $bindings[$key] += @($a.Right.Extent.Text)
+            if ($a.Right -is [PipelineAst] -and $a.Right.PipelineElements.Count -eq 1) {
+                $value = $a.Right.PipelineElements[0].Expression
+                if ($value.StringConstantType -match 'Quoted$') { $literals[$key] += @($value.Value) }
+            }
+        }
+    }
+    $nodes = $tree.FindAll({
+        param($n)
+        $n -is [CommandAst] -or ($n -is [InvokeMemberExpressionAst] -and $n.Member.Value -in 'Delete','Invoke') -or
+            (($n -is [StringConstantExpressionAst] -or $n -is [ExpandableStringExpressionAst]) -and
+                $n.StringConstantType -like '*HereString')
+    }, $true)
+    foreach ($node in $nodes) {
+        $line = $Offset + $node.Extent.StartLineNumber
+        if ($node -is [CommandAst]) {
+            $name = ($node.GetCommandName() -split '[\\/]')[-1]
+            if ($node.CommandElements[0] -is [ScriptBlockExpressionAst]) { continue }
+            if (!$name -and $node.CommandElements[0].Extent.Text -match 'icacls(\.exe)?') { $name = 'icacls' }
+            $shell = '^(cmd|pwsh|powershell|Start-Process|saps|start|iex|Invoke-Expression)(\.exe)?$'
+            $dynamic = !$name -or $name -match $shell
+            if (!$dynamic -and $name -notmatch $remove -and $name -notmatch '^(icacls|robocopy)(\.exe)?$') { continue }
+        } elseif ($node -is [InvokeMemberExpressionAst]) {
+            $dynamic = $node.Member.Value -eq 'Invoke'
+            $name = ''
+        } else {
+            if ($node.Value -match '^\s*(using System|namespace |public (static )?class )' -or
+                $node.Value -match '^\s*(?:System\.IO\.)?Directory\.Delete') {
+                Get-CSharpRemoval $node.Value $line "$(Get-Owner $node)/embedded" @()
+            } elseif ((Test-DeleteToken $node.Value) -or $node.Value -match '-EncodedCommand') {
+                Get-Removal $node.Value $line "$(Get-Owner $node)/embedded" @()
+            }
+            continue
+        }
+        $statement = Get-Statement $node
+        $operation = $node.Extent.Text -replace 'S-1-[\d-]+', '<group>'
+        $owner = Get-Owner $node
+        $evidence = foreach ($var in $node.FindAll({param($n) $n -is [VariableExpressionAst]}, $true)) {
+            $bindings["$(Get-Scope $var)/$($var.VariablePath.UserPath)"]
+        }
+        if ($dynamic) {
+            $textToCheck = $statement.Extent.Text + ' ' + ($evidence -join ' ')
+            $payload = $null
+            if ($name -in 'iex','Invoke-Expression') {
+                $payload = $node.CommandElements[-1]
+            } elseif ($node -is [CommandAst]) {
+                $elements = $node.CommandElements
+                for ($i = 1; $i -lt $elements.Count; $i++) {
+                    if ($elements[$i].Extent.Text -match '^-(Command|c)$') { $payload = $elements[$i+1] }
+                }
+            }
+            $nested = @()
+            if ($payload -is [VariableExpressionAst]) {
+                $key = "$(Get-Scope $payload)/$($payload.VariablePath.UserPath)"
+                foreach ($literal in $literals[$key]) {
+                    $nested += @(Get-Removal $literal ($line - 1) "$owner/command" @())
+                }
+            } elseif ($payload.StringConstantType -match 'Quoted$') {
+                $nested = @(Get-Removal $payload.Value ($line - 1) "$owner/command" @())
+            }
+            if ($nested.Count) { $nested; continue }
+            $encoded = '(?i)(?:^|[\s"''])--?EncodedCommand\b["'']?[\s,]*["'']?([^\s,"'')]+)?'
+            if ($operation -match $encoded -or ($evidence -join ' ') -match $encoded) {
+                $argument = ([string]$Matches[1]).Trim('+')
+                if ($argument -match '^\$(\w+)$') {
+                    $argument = ($bindings["$(Get-Scope $node)/$($Matches[1])"] -join ' ').Trim("'`"")
+                }
+                $textToCheck += ' ' + $argument
+                if ($argument -match '^\(?\[Convert\]::ToBase64String\(' -and
+                    $textToCheck -match '\[Text\.Encoding\]::Unicode\.GetBytes\(') {
+                    if ($textToCheck -match 'Unicode\.GetBytes\(\$(\w+)') {
+                        $textToCheck += ' ' + ($bindings["$(Get-Scope $node)/$($Matches[1])"] -join ' ')
+                    }
+                    if (Test-DeleteToken $textToCheck) { Write-Site $line $owner $statement.Extent.Text $operation }
+                    continue
+                }
+                try {
+                    $decoded = [Text.UnicodeEncoding]::new($false,$false,$true).GetString(
+                        [Convert]::FromBase64String($argument))
+                } catch {
+                    Write-Site $line $owner $statement.Extent.Text $operation
+                    continue
+                }
+                $nested = @(Get-Removal $decoded ($line - 1) "$owner/encoded" @())
+                if ($nested.Count) { $nested }
+                elseif (!$decoded -or (Test-DeleteToken $decoded)) {
+                    Write-Site $line $owner $statement.Extent.Text $operation
+                }
+                continue
+            }
+            if (!(Test-DeleteToken $textToCheck)) { continue }
+        } elseif ($name -match '^icacls(\.exe)?$') {
+            if ($operation -match '/L\b' -or $operation -notmatch '/T\b|@\w+') { continue }
+        } elseif ($name -match '^robocopy(\.exe)?$') {
+            if (!(Test-DeleteToken ($operation + ' ' + ($evidence -join ' ')))) { continue }
+        } else {
+            if ($operation -match "^Remove-Item\s+-LiteralPath\s+\('(?:HKCU|HKLM|Registry):") { continue }
+            $walk = for ($p = $node.Parent; $p; $p = $p.Parent) {
+                if ($p -is [ForEachStatementAst]) {
+                    $p.Condition.Extent.Text
+                    $bindings["$(Get-Scope $p)/$($p.Condition.Extent.Text.TrimStart('$'))"]
+                }
+            }
+            $evidence = @($evidence) + @($walk)
+            $unsafe = $statement.Find({
+                param($n)
+                ($n -is [CommandParameterAst] -and ('-' + $n.ParameterName) -match $recurse) -or
+                    ($n -is [StringConstantExpressionAst] -and $n.Value -match $recurse) -or
+                    ($n -is [VariableExpressionAst] -and ($n.Splatted -or $n.VariablePath.UserPath -eq 'true')) -or
+                    ($n -is [HashtableAst]) -or
+                    ($n -is [CommandAst] -and !$n.GetCommandName())
+            }, $true)
+            if (!$unsafe -and $operation -notmatch '/s\b' -and
+                !(($evidence -join ' ') -match '\b(Get-ChildItem|gci|ls|dir)\b.*\s-r') -and
+                !($node.Arguments.Count -gt [int]$node.Static -and $node.Arguments[-1].Extent.Text -ne '$false')) {
+                continue
+            }
+        }
+        Write-Site $line $owner $statement.Extent.Text $operation
+    }
+}
+
+foreach ($request in ([Console]::In.ReadToEnd() | ConvertFrom-Json)) {
+    $file = $request.file
+    $source = [IO.File]::ReadAllText($file).Replace("`r`n", "`n")
+    if ($file -like '*.cs') { Get-CSharpRemoval $source 0 'script' $request.targets }
+    else { Get-Removal $source 0 'script' $request.targets }
 }

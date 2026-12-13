@@ -280,7 +280,9 @@ public class RooIndustriesHandoffFixture {
         }
         if(args[1]=="self-delete"){
             File.AppendAllText(args[0]+".launches","launched"+Environment.NewLine);
-            ProcessStartInfo remove=new ProcessStartInfo("cmd.exe","/c ping -n 3 127.0.0.1 >nul & del /f /q \""+System.Reflection.Assembly.GetEntryAssembly().Location+"\"");
+            string script=Path.Combine(Path.GetDirectoryName(args[0]),"remove-self.ps1");
+            string options="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+script+"\" ";
+            ProcessStartInfo remove=new ProcessStartInfo(args[2],options+Process.GetCurrentProcess().Id);
             remove.UseShellExecute=false;remove.CreateNoWindow=true;
             Process.Start(remove).Dispose();
             return 0;
@@ -493,8 +495,33 @@ function global:Start-Sleep {
     $case=New-Case 'self-deleting-remover'; $a=$case.args
     $ownExe=Join-Path $case.root 'Roo Industries Self Deleting Remover.exe'; Copy-Item -LiteralPath $handoffExe -Destination $ownExe
     $case.remover=Join-Path $case.root 'remover state'
-    Set-Remover $case $ownExe @($case.remover, 'self-delete')
+    $cleanup=Join-Path $case.root 'remove-self.ps1'
+    $tree=Join-Path $repoRoot 'tools\validation\Shared\FixtureTree.ps1'
+    Copy-Item -LiteralPath $tree -Destination $case.root
+    $removeSelf=@'
+param([int]$Owner)
+$ErrorActionPreference='Stop'
+try {
+    . (Join-Path $PSScriptRoot 'FixtureTree.ps1')
+    try { $process=[Diagnostics.Process]::GetProcessById($Owner) }
+    catch [ArgumentException] { $process=$null }
+    if ($process) {
+        try { if (!$process.WaitForExit(30000)) { throw 'step=fixture-owner Remover still running' } }
+        finally { $process.Dispose() }
+    }
+    Remove-RooIndustriesFixtureTree (Join-Path $PSScriptRoot 'Roo Industries Self Deleting Remover.exe')
+} catch {
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'remove-error.txt'),$_.Exception.Message)
+    exit 1
+}
+'@
+    $removeSelf | Set-Content -LiteralPath $cleanup -Encoding UTF8
+    $shell=Join-Path $PSHOME 'powershell.exe'
+    Set-Remover $case $ownExe @($case.remover, 'self-delete', $shell)
     $firstRun=Read-Result (& $applyScript @a)
+    $removeError=Join-Path $case.root 'remove-error.txt'
+    if (Test-Path -LiteralPath $removeError) { throw [IO.File]::ReadAllText($removeError) }
+    Assert (-not (Test-Path -LiteralPath $ownExe)) 'The remover deleted itself before replay'
     $replayRun=Read-Result (& $applyScript @a)
     Assert ($firstRun.status -eq 'cleanup-review-required' -and -not (Test-Path -LiteralPath $ownExe) -and $replayRun.status -eq 'cleanup-review-required' -and $replayRun.executionReused -and @(Get-Content -LiteralPath ($case.remover+'.launches')).Count -eq 1) "Replaying a finished run whose remover deleted itself returns the recorded result ($($firstRun.status), $($replayRun.status))"
     $case=New-Case 'linked-remover'; $a=$case.args

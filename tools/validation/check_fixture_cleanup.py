@@ -1,5 +1,6 @@
 """Validation cleanup may remove only what the fixture created: a delete of a fixed name needs a recorded proof of creation."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -167,7 +168,7 @@ def findings(relative, text, constants):
 
     def add(position, target):
         if not re.match(r'^[\'"]?(?:Env|Variable|Function|Alias):', target, re.I) and source.fixed(target):
-            found.append((relative, text.count('\n', 0, position) + 1, ' '.join(target.split())))
+            found.append((position, ' '.join(target.split())))
 
     if ps:
         wrappers = {}
@@ -205,39 +206,40 @@ def findings(relative, text, constants):
 
 
 TREE_SCOPE = re.compile(r'^(?:tools/validation|backend/scripts)/.+\.(?:ps1|psm1|psd1|cs)$', re.I)
-DELETE_CALL = re.compile(r'(?:\.\s*|::\s*)Delete\s*\(', re.I)
-TREE_HELPER = re.compile(r'\b\w*(?:(?:Delete|Remove)\w*Recurs|Recurs\w*(?:Delete|Remove))\w*\s*\(', re.I)
 
 
-def powershell_removals(root, sources):
-    files = [name for name in sources if TREE_SCOPE.match(name) and not name.lower().endswith('.cs')]
-    found = {}
-    if files:
-        script = Path(__file__).resolve().with_name('Get-FixtureCleanup.ps1')
-        result = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', str(script)], cwd=root,
-                                input=json.dumps(files), capture_output=True, encoding='utf-8', check=True)
-        for line in result.stdout.splitlines():
-            item = json.loads(line)
-            found.setdefault(item['file'], []).append((item['line'], item['statement']))
-    return found
+def cleanup_sites(root, sources, constants):
+    files = []
+    for name, source in sorted(sources.items()):
+        targets = []
+        if SCOPE.match(name):
+            for position, target in findings(name, source, constants):
+                targets.append({'index': len(source[:position].encode('utf-16le')) // 2,
+                                'line': source.count('\n', 0, position) + 1, 'target': target})
+        if TREE_SCOPE.match(name) or targets:
+            files.append({'file': name, 'targets': targets})
+    if not files:
+        return
+    script = Path(__file__).resolve().with_name('Get-FixtureCleanup.ps1')
+    result = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', str(script)], cwd=root,
+                            input=json.dumps(files), stdout=subprocess.PIPE, encoding='utf-8', check=True)
+    for line in result.stdout.splitlines():
+        site = json.loads(line)
+        if site.get('target') or TREE_SCOPE.match(site['file']):
+            yield site
 
 
-def tree_removals(relative, text):
-    ps = not relative.lower().endswith('.cs')
-    for match in DELETE_CALL.finditer(text):
-        args, end = scan(text, match.end(), '', ps)
-        values = items(args, ps)
-        if not values:
-            continue
-        named = any(re.fullmatch(r'recursive\s*:\s*true', value, re.I) for value in values)
-        if named or values[-1].lower() == 'true':
-            start = match.start()
-            prefix = re.search(r'[\w.$\[\]]+$', text[:start])
-            if prefix:
-                start = prefix.start()
-            yield start, text[start:end + 1]
-    for match in TREE_HELPER.finditer(text):
-        yield match.start(), match.group()
+def site_key(site):
+    statement = ' '.join(site['statement'].split())
+    operation = ' '.join(site['operation'].split())
+    owner = ' '.join(site['owner'].split())
+    if '/block:' in owner:
+        owner, block = owner.split('/block:', 1)
+        statement = block + ' ' + statement
+    elif statement == operation or statement == operation + ';':
+        return owner
+    digest = hashlib.sha256(statement.encode()).hexdigest()
+    return f'{owner}#{digest}'
 
 
 def check(root):
@@ -270,28 +272,27 @@ def check(root):
                 entry['recursive'] = ' '.join(entry['recursive'])
             entries.append(entry)
     used = set()
-    commands = powershell_removals(root, sources)
-    for relative in sorted(sources):
-        source = sources[relative]
-        if TREE_SCOPE.match(relative):
-            calls = [(source.count('\n', 0, pos) + 1, cmd) for pos, cmd in tree_removals(relative, source)]
-            for line, command in calls + commands.get(relative, []):
-                statement = ' '.join(command.split())
-                match = next((i for i, entry in enumerate(entries) if i not in used
-                              and entry.get('file') == relative and entry.get('recursive') == statement), None)
-                if match is None:
-                    failures.append(f'{relative}:{line}: unsafe recursive cleanup: {statement}')
-                else:
-                    used.add(match)
-        if not SCOPE.match(relative):
+    for site in cleanup_sites(root, sources, constants):
+        path, line = site['file'], site['line']
+        if 'error' in site:
+            failures.append(f"{path}:{line}: parse error: {site['error']}")
             continue
-        for path, line, target in findings(relative, source, constants):
-            matches = [i for i, e in enumerate(entries) if e.get('file') == path and ' '.join(str(e.get('target', '')).split()) == target]
-            used.update(matches)
-            if not matches:
-                failures.append(f'{path}:{line}: cleanup removes the fixed name {target}; prove the fixture created it or list the proof in {ALLOWLIST}')
+        key = 'target' if site['target'] else 'recursive'
+        operation = site['target'] or ' '.join(site['operation'].split())
+        context = site_key(site)
+        match = next(((i, j) for i, entry in enumerate(entries)
+                      if entry['file'] == path and entry.get(key) == operation
+                      for j, owner in enumerate(entry.get('contexts', []))
+                      if owner == context and (i, j) not in used), None)
+        if match is not None:
+            used.add(match)
+        elif site['target']:
+            failures.append(f'{path}:{line}: cleanup removes the fixed name {operation}; '
+                            f'prove the fixture created it or list the proof in {ALLOWLIST}')
+        else:
+            failures.append(f'{path}:{line}: unsafe recursive cleanup: {operation}')
     for i, entry in enumerate(entries):
-        if i not in used:
+        if not entry.get('contexts') or any((i, j) not in used for j in range(len(entry['contexts']))):
             target = entry.get("target", entry.get("recursive"))
             failures.append(f'{ALLOWLIST}: stale entry {entry.get("file")} {target!r}')
     return failures

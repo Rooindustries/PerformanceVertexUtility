@@ -52,6 +52,7 @@ $requiredChecks=@{
     'validators'=@(
         'recovery-safety exit 0','epoch-bystander-survives-recovery','recovery-migration-registration',
         'recovery-probe-ownership','recovery-probe-stop','reparse-refuses-without-traversal',
+        'wrapped-fixture-refusal-fails-run',
         'optimizer-core exit 0',
         'build-host exit 0',
         'tweaks exit 0',
