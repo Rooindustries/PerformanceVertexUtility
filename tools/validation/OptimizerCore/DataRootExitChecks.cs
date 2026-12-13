@@ -182,6 +182,9 @@ static partial class DataFolderChecks
             check(PolicyRootSecurity.Marked(marker) == recorded && PolicyRootSecurity.Moving(marker) == moving &&
                 stamp.HasValue == (phase is "protected-at" or "marked" or "tidied"),
                 "The expected protection writes are visible at " + label);
+            var attached = phase is "migrated" or "protected-at" or "marked" or "tidied";
+            check((FileLease.IdentityOf(root) != source) == attached && paths.Select(File.ReadAllText)
+                .SequenceEqual(values), "The expected folder still holds both settings at " + label);
             if (!recorded) Arrive("during", false, false);
             else
             {
@@ -208,6 +211,8 @@ static partial class DataFolderChecks
                 child.Finish(40000, "The move at " + label);
                 check(child.ExitCode == 0, "The move finishes at " + label);
             }
+            check(paths.Select(File.ReadAllText).SequenceEqual(values),
+                "Neither setting changed before the waiting saves were released at " + label);
             release.Set();
             if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not finish at " + label);
             Publication.Step = null;
