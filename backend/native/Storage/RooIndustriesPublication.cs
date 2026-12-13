@@ -40,7 +40,7 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
         if (mode == "target-present") File.Move(backup, target);
         else Directory.CreateDirectory(target);
         throw new IOException("The replacement failed after displacing its target.",
-            unchecked((int)0x80070498));
+            unchecked((int)(mode == "target-present" ? 0x80070498 : 0x80070499)));
     }
     static partial void BeforeFileMove(string target)
     {
