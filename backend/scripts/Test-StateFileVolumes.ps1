@@ -249,7 +249,7 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     }
     $cutDirectory = Join-Path (Split-Path $Directory -Parent) 'cut'
     $arguments = @('-p:GovernorTestHooks=true', '--', '--cut-writers', $cutDirectory, $Label, $PSScriptRoot, $governor, $setups)
-    $cutOutput = @(& $DotNetPath run --project $project --configuration Release @arguments 2>&1)
+    $cutOutput = @(& $DotNetPath run --project $project --configuration Release @arguments)
     $cutOutput | ForEach-Object { Write-Output $_ }
     if ($LASTEXITCODE) {
         $script:failures++
@@ -296,7 +296,7 @@ function Test-SetupRecord([string]$Label, [string]$Directory, [string]$ExpectedB
     $shell = Join-Path $PSHOME 'powershell.exe'
     $setup = Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
     $null = @(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $setup `
-        -Action Suspend -AppRoot $appRoot -StatePath $state 2>&1)
+        -Action Suspend -AppRoot $appRoot -StatePath $state)
     $exit = $LASTEXITCODE
     $saved = $false
     if ($exit -eq 0 -and (Test-Path -LiteralPath $state -PathType Leaf)) {

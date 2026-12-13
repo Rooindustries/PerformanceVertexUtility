@@ -621,7 +621,7 @@ static class WriterCutChecks
         Process child, int writer, ManualResetEventSlim done, int at, string mode)
     {
         var ntdll = NativeLibrary.Load("ntdll.dll");
-        var calls = mode == "" ? Calls : mode == "plant" ? Calls.Append("NtCreateFile")
+        var calls = mode is "" or "plant" ? Calls.Append("NtCreateFile")
             : Calls.Concat(["NtCreateFile", "NtOpenFile"]).Concat(mode == "before" ? ["NtCreateUserProcess"] : []);
         var (refused, skip) = (false, false);
         var traps = calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
