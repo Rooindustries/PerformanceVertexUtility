@@ -232,8 +232,21 @@ try {
     $saved = (Read-RooIndustriesOperationJson $driveFile).data.number -eq 2
     $marker = [RooIndustries.Storage.Publication]::Marker($drive)
     Check ($saved -and $marker -ceq $drive.ToUpperInvariant()) 'A drive-root save keeps its absolute folder marker'
-    Test-Writers 'FAT32' (Mount-Volume 'fat32') $false
-    Test-Writers 'exFAT' (Mount-Volume 'exfat') $false
+    foreach ($format in @(@('FAT32', 'fat32'), @('exFAT', 'exfat'))) {
+        $volume = Mount-Volume $format[1]
+        Test-Writers $format[0] $volume $false
+        $folder = Join-Path $volume 'classify'
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $users = 'S-1-5-32-545'
+        try {
+            $kind = [RooIndustries.Storage.Publication]::Classify($folder).Value
+            if ($kind -eq $users) {
+                [RooIndustries.Storage.Publication]::Record($folder, [Security.Principal.SecurityIdentifier]::new($users))
+                $kind += ', recorded ' + [RooIndustries.Storage.Publication]::Recorded([RooIndustries.Storage.Publication]::Marker($folder)).Value
+            }
+        } catch { $kind = $_.Exception.GetType().Name + ': ' + $_.Exception.Message }
+        Check ($kind -eq "$users, recorded $users") ("$($format[0]): a folder on a volume with no permissions is recorded as shared by Users, never as one account's lock: " + $kind)
+    }
     $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $shared = Join-Path $root 'share'
     New-Item -ItemType Directory -Path $shared | Out-Null
