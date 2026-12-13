@@ -713,5 +713,13 @@ function Assert-RooIndustriesCleanupExclusions {
     $saved=$null
     try {$saved=Read-RooIndustriesSharedText $policy|ConvertFrom-Json} catch {$saved=$null}
     if($null -ne $saved -and $saved.schemaVersion -eq 1 -and $null -ne $saved.owner -and [string]$saved.owner.userSid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -and [string]$saved.owner.machine -ieq $env:COMPUTERNAME -and $null -ne $saved.exclusions -and $null -ne $saved.exclusions.paths -and $null -ne $saved.exclusions.registry -and @($saved.exclusions.paths).Count -eq 0 -and @($saved.exclusions.registry).Count -eq 0){return}
-    & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets|Out-Null
+    try {
+        & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets|Out-Null
+    } catch {
+        $targetList = [string]::Join(', ', @($Targets))
+        throw [System.InvalidOperationException]::new(
+            ('Cleanup exclusions failed for targets: ' + $targetList + '. ' + [string]$_.Exception.Message),
+            $_.Exception
+        )
+    }
 }

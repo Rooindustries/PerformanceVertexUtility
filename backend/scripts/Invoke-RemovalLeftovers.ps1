@@ -59,8 +59,20 @@ try {
             $manifestScript=Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1'
             $manifestArgs=@{ScanPath=$scanPath;ItemId=$ItemId;OutputPath=$manifestPath}
             $manifestArgs+=@{FixtureDataRoot=$dataRoot;AllowFixtureExecution=$AllowFixtureExecution}
-            $manifest=(& $manifestScript @manifestArgs)|ConvertFrom-Json
-            if(@($manifest.errors).Count -gt 0){throw 'The selected cleanup manifest could not be built.'}
+            try { $manifestOutput = @(& $manifestScript @manifestArgs) -join "`n" }
+            catch {
+                throw ('The cleanup manifest script failed before returning JSON: ' + $_.Exception.Message)
+            }
+            if ([string]::IsNullOrWhiteSpace($manifestOutput)) {
+                throw 'The cleanup manifest script returned no JSON.'
+            }
+            try { $manifest = $manifestOutput | ConvertFrom-Json -ErrorAction Stop }
+            catch { throw ('The cleanup manifest result was not valid JSON: ' + $_.Exception.Message) }
+            if ($null -eq $manifest) { throw 'The cleanup manifest result contained no manifest.' }
+            if (@($manifest.errors).Count -gt 0) {
+                $manifestErrors = @($manifest.errors | ForEach-Object { $_.message })
+                throw ('The selected cleanup manifest could not be built. ' + ($manifestErrors -join ' '))
+            }
             $official=@{schemaVersion=1;status='preview';commands=@(@{appId=$AppId;displayName=$entry.displayName;executable=$null;blocked=$false;protected=$false;reviewRequired=[bool]$entry.reviewRequired});errors=@()}
             Write-RooIndustriesOperationJson $official $officialPath
             $result.data=[pscustomobject]@{queueId=$queue.plan.queueId;appId=$AppId;displayName=$entry.displayName;items=@($manifest.items);
