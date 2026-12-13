@@ -19,7 +19,15 @@ static class PublicationAccessChecks
 
     public static void Run(Action<bool, string> check, string folder, string governor, MoveCheck? moves = null)
     {
-        var type = Assembly.LoadFrom(governor).GetType("RooIndustries.Storage.Publication", true)!;
+        var assembly = Assembly.LoadFrom(governor);
+        var type = assembly.GetType("RooIndustries.Storage.Publication", true)!;
+        var writer = assembly.GetType("RooIndustriesProcessGovernor", true)!
+            .GetMethod("WriteJsonFile", BindingFlags.NonPublic | BindingFlags.Static)!;
+        if (folder.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            RefusedSaveRetry(check, folder);
+            return;
+        }
         using var user = StandardUser();
         using (var runner = WindowsIdentity.GetCurrent()) Publication.Record(folder, runner.User!);
         Publication.Gate Secure() => Publication.Open(PolicyRootSecurity.MarkerName(folder));
@@ -42,7 +50,7 @@ static class PublicationAccessChecks
             check(Contends(open, Secure), $"The folder copy opens the mutex created by the {name}");
         }
 
-        try { SecondAccountSquat(check, folder, type, user, moves); }
+        try { SecondAccountSquat(check, folder, type, user, moves, writer); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
             check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
@@ -51,6 +59,9 @@ static class PublicationAccessChecks
         CustomRoot(check, folder);
         RecordRows(check, folder, user);
         StartupLogRows(check, folder);
+#if GOVERNOR_TEST_HOOKS
+        DisplacedStorageTargetRows(check, folder);
+#endif
         var path = Path.Combine(folder, "timeout.json");
         File.WriteAllText(path, "old");
         using var held = Secure();
@@ -305,7 +316,7 @@ static class PublicationAccessChecks
     }
 
     private static void SecondAccountSquat(Action<bool, string> check, string folder, Type governor,
-        SafeAccessTokenHandle ownerToken, MoveCheck? moves)
+        SafeAccessTokenHandle ownerToken, MoveCheck? moves, MethodInfo writer)
     {
         var name = "RooIndustries" + Guid.NewGuid().ToString("N")[..7];
         using var password = RandomPassword();
@@ -373,31 +384,27 @@ static class PublicationAccessChecks
             SelectedFileRead(check, folder, sid!);
             OtherAccountRoot(check, sid!, name, password);
             SecondIdentityOrders(check, folder, ownerSid, name, password);
-            OtherAccountSaves(check, controlPath, ownerSid, name, password);
+            OtherAccountSaves(check, controlPath, ownerSid, name, password, writer);
             if (moves is not null)
             {
                 using var other = Logon(name, password);
                 moves(check, ownerSid, other);
             }
 
-            var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
-            var writes = new (string Name, Action<string, byte[]> Save)[]
+            var writes = new (string Name, Action<string, byte[]> Save, Func<string, byte[], bool> Saved)[]
             {
-                ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes)),
+                ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes),
+                    (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes)),
                 ("governor", (path, bytes) =>
                 {
-                    var temporary = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
-                    using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
-                        FileShare.Read, 1, FileOptions.DeleteOnClose);
-                    stream.Write(bytes);
-                    stream.Flush(true);
-                    link.Invoke(null, [stream, path]);
-                }),
+                    writer.Invoke(null, [Encoding.UTF8.GetString(bytes), path]);
+                }, (path, bytes) => JsonSerializer.Deserialize<string>(File.ReadAllText(path)) ==
+                    Encoding.UTF8.GetString(bytes)),
                 ("app", (path, bytes) => WindowsIdentity.RunImpersonated(ownerToken, () =>
                 {
                     OperationFiles.WriteBytes(path, bytes);
                     return true;
-                }))
+                }), (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes))
             };
             var path = Path.Combine(root, "state.json");
             File.WriteAllText(path, "old");
@@ -409,7 +416,7 @@ static class PublicationAccessChecks
                 try
                 {
                     write.Save(path, bytes);
-                    if (!File.ReadAllBytes(path).SequenceEqual(bytes)) blocked.Add(write.Name + " (old bytes kept)");
+                    if (!write.Saved(path, bytes)) blocked.Add(write.Name + " (old bytes kept)");
                     else if (clock.Elapsed > TimeSpan.FromSeconds(5)) blocked.Add(write.Name + " (over 5 s)");
                 }
                 catch (Exception error)
@@ -460,6 +467,197 @@ static class PublicationAccessChecks
                 : "The disposable account cleanup left: " + string.Join(", ", cleanupFailures.Distinct()));
         }
     }
+
+    private static void RefusedSaveRetry(Action<bool, string> check, string folder)
+    {
+        var retryFolder = Path.Combine(folder, "refused-save-retry");
+        Directory.CreateDirectory(retryFolder);
+        using (var identity = WindowsIdentity.GetCurrent()) Publication.Record(retryFolder, identity.User!);
+        var path = Path.Combine(retryFolder, "state.json");
+        var temporaryPrefix = Path.GetFileName(path).ToUpperInvariant();
+        using (var hash = SHA256.Create())
+            temporaryPrefix = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(temporaryPrefix)))
+                .Replace("-", "").Substring(0, 16) + ".";
+        var first = Encoding.UTF8.GetBytes("{\"attempt\":1}");
+        var retry = Encoding.UTF8.GetBytes("{\"attempt\":2}");
+        void Save(byte[] bytes)
+        {
+            var temporaryName = temporaryPrefix + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+            var temporary = Path.Combine(retryFolder, temporaryName);
+            var file = RooIndustriesTemporaryFile.Create(temporary, path) ??
+                throw new IOException("A temporary save name was already taken.");
+            try
+            {
+                file.Stream.Write(bytes, 0, bytes.Length);
+                file.Publish();
+            }
+            finally { file.Dispose(); }
+        }
+        Exception? refusal;
+        bool noTemporaryAfterRefusal;
+        var clock = Stopwatch.StartNew();
+        using (var held = Publication.Open(PolicyRootSecurity.MarkerName(retryFolder)))
+        {
+            held.WaitOne();
+            try
+            {
+                refusal = Task.Run<Exception?>(() =>
+                {
+                    try { Save(first); return null; }
+                    catch (Exception error) { return error; }
+                }).WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+                noTemporaryAfterRefusal = Directory.GetFiles(retryFolder, "*.tmp").Length == 0;
+            }
+            finally { held.ReleaseMutex(); }
+        }
+        var refused = refusal is IOException refusalError &&
+            refusalError.Message.Contains("moving its data folder", StringComparison.OrdinalIgnoreCase) &&
+            clock.ElapsedMilliseconds >= 5000 && !File.Exists(path);
+        Exception? retryError = null;
+        try { Save(retry); }
+        catch (Exception error) { retryError = error; }
+        var saved = retryError is null && File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(retry) &&
+            Directory.GetFiles(retryFolder, "*.tmp").Length == 0;
+        check(refused && noTemporaryAfterRefusal && saved,
+            "A refused save leaves no journal and a same-path retry publishes");
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    private static void DisplacedStorageTargetRows(Action<bool, string> check, string folder)
+    {
+        check(StorageRefusedFirstSave(folder),
+            "A refused first save leaves no temporary copy and a same-path retry publishes");
+        check(StorageTargetMissing(folder),
+            "A displaced target keeps one copy for Storage, then a later save publishes cleanly");
+        check(StorageTargetPresent(folder),
+            "A displaced target that remains keeps its old bytes and Storage removes its temporary copy");
+    }
+
+    private static bool StorageTargetMissing(string folder)
+    {
+        var fixture = Path.Combine(folder, "storage-displaced-missing-" + Guid.NewGuid().ToString("N"));
+        var created = false;
+        try
+        {
+            Directory.CreateDirectory(fixture);
+            created = true;
+            var path = Path.Combine(fixture, "state.json");
+            var old = Encoding.UTF8.GetBytes("old-storage-state");
+            var next = Encoding.UTF8.GetBytes("new-storage-state");
+            File.WriteAllBytes(path, old);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", path);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", "target-missing");
+            Exception? failure = null;
+            try { SaveStorage(path, next); }
+            catch (IOException error) { failure = error; }
+            var temporary = Directory.GetFiles(fixture, "*.tmp");
+            var displaced = failure is IOException && temporary.Length == 1 && Directory.Exists(path)
+                && !File.Exists(path) && File.Exists(path + ".displaced")
+                && File.ReadAllBytes(path + ".displaced").SequenceEqual(old)
+                && File.ReadAllBytes(temporary[0]).SequenceEqual(next);
+            if (!displaced) return false;
+            var kept = temporary[0];
+            Directory.Delete(path);
+            SaveStorage(path, next);
+            var remaining = Directory.GetFiles(fixture, "*.tmp");
+            var clean = File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(next)
+                && File.ReadAllBytes(path + ".displaced").SequenceEqual(old)
+                && remaining.Length == 1 && String.Equals(remaining[0], kept, StringComparison.OrdinalIgnoreCase);
+            if (File.Exists(kept)) File.Delete(kept);
+            return clean;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+            if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+        }
+    }
+
+    private static bool StorageRefusedFirstSave(string folder)
+    {
+        var fixture = Path.Combine(folder, "storage-first-save-" + Guid.NewGuid().ToString("N"));
+        var created = false;
+        try
+        {
+            Directory.CreateDirectory(fixture);
+            created = true;
+            var path = Path.Combine(fixture, "state.json");
+            var next = Encoding.UTF8.GetBytes("new-storage-state");
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", path);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", "first-save");
+            Exception? failure = null;
+            try { SaveStorage(path, next); }
+            catch (IOException error) { failure = error; }
+            var refused = failure is IOException && (failure.HResult & 0xffff) == 5
+                && !File.Exists(path) && !File.Exists(path + ".displaced")
+                && Directory.GetFiles(fixture, "*.tmp").Length == 0;
+            if (!refused) return false;
+            SaveStorage(path, next);
+            return File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(next)
+                && Directory.GetFiles(fixture, "*.tmp").Length == 0;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+            if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+        }
+    }
+
+    private static bool StorageTargetPresent(string folder)
+    {
+        var fixture = Path.Combine(folder, "storage-displaced-present-" + Guid.NewGuid().ToString("N"));
+        var created = false;
+        try
+        {
+            Directory.CreateDirectory(fixture);
+            created = true;
+            var path = Path.Combine(fixture, "state.json");
+            var old = Encoding.UTF8.GetBytes("old-storage-state");
+            var next = Encoding.UTF8.GetBytes("new-storage-state");
+            File.WriteAllBytes(path, old);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", path);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", "target-present");
+            Exception? failure = null;
+            try { SaveStorage(path, next); }
+            catch (IOException error) { failure = error; }
+            return failure is IOException && File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(old)
+                && !File.Exists(path + ".displaced") && Directory.GetFiles(fixture, "*.tmp").Length == 0;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+            if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+        }
+    }
+
+    private static void SaveStorage(string path, byte[] bytes)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(path)!, Guid.NewGuid().ToString("N") + ".tmp");
+        var file = RooIndustriesTemporaryFile.Create(temporary, path) ??
+            throw new IOException("A temporary storage save name was already taken.");
+        try
+        {
+            file.Stream.Write(bytes, 0, bytes.Length);
+            file.Publish();
+        }
+        finally { file.Dispose(); }
+    }
+#endif
 
     public static void SquatChild(string marker, string ownerSidValue, string readyPath)
     {
@@ -572,7 +770,7 @@ static class PublicationAccessChecks
     }
 
     private static void OtherAccountSaves(Action<bool, string> check, string parent, SecurityIdentifier owner,
-        string name, SecureString password)
+        string name, SecureString password, MethodInfo writer)
     {
         using var token = Logon(name, password);
         var root = Directory.CreateDirectory(Path.Combine(parent, "move")).FullName;

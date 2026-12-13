@@ -223,7 +223,7 @@ public static class DataFolder
         using var mutex = RooIndustries.Storage.Publication.Open(marker);
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
-        if (!held) throw new IOException("The data folder move is still in progress: " + root);
+        if (!held) return;
         try { if (Load(marker) is { } record) ResumeFrom(marker, record); }
         finally { mutex.ReleaseMutex(); }
     }

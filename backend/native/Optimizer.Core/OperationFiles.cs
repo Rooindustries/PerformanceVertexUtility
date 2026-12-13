@@ -38,10 +38,39 @@ public sealed class OperationStillFinishingException : IOException
     }
 }
 
-public static class OperationFiles
+public static partial class OperationFiles
 {
     public static bool ReadOnlyHost { get; set; }
     private static readonly TimeSpan RecoveryAge = TimeSpan.FromSeconds(5);
+    static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
+#if GOVERNOR_TEST_HOOKS
+    static partial void BeforeFileReplace(string temporary, string target)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        if (!String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        string backup = target + ".displaced";
+        File.Replace(temporary, target, backup);
+        File.Move(target, temporary);
+        string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        if (mode == "target-present") File.Move(backup, target);
+        else Directory.CreateDirectory(target);
+        throw new IOException("The replacement failed after displacing its target.",
+            unchecked((int)(mode == "target-present" ? 0x80070498 : 0x80070499)));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
+    }
+#endif
     internal static bool Published(string path)
     {
         try { _ = File.GetAttributes(path); return true; }
@@ -349,7 +378,7 @@ public static class OperationFiles
         public readonly FileStream Stream;
         private readonly string name, target;
         private string? identity;
-        private bool held = true, finished, published, deleteOnClose;
+        private bool held = true, replacementStarted, published, deleteOnClose;
 
         private readonly bool link;
 
@@ -395,7 +424,6 @@ public static class OperationFiles
 
         public void Publish(bool replace)
         {
-            finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
             if (link)
@@ -424,11 +452,21 @@ public static class OperationFiles
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
             try
             {
-                if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
-                else File.Move(name, target);
+                if (File.Exists(target))
+                {
+                    replacementStarted = true;
+                    BeforeFileReplace(name, target);
+                    File.Replace(name, target, null, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    BeforeFileMove(target);
+                    File.Move(name, target);
+                }
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
+                BeforeFileMove(target);
                 File.Move(name, target);
             }
             published = true;
@@ -438,7 +476,7 @@ public static class OperationFiles
         {
             try
             {
-                if (deleteOnClose || published || finished && !File.Exists(target) && !link) return;
+                if (deleteOnClose || published || replacementStarted && !File.Exists(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }

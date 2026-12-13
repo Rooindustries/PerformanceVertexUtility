@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Storage;
-public sealed class RooIndustriesTemporaryFile : IDisposable {
+public sealed partial class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
     const int DispositionInfoEx = 21;
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -23,7 +23,36 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     readonly string target;
     bool link, deleteOnClose;
     string identity;
-    bool held = true, finished, published;
+    bool held = true, replacementStarted, published;
+    static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
+#if GOVERNOR_TEST_HOOKS
+    static partial void BeforeFileReplace(string temporary, string target)
+    {
+        string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        if (!String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        string backup = target + ".displaced";
+        File.Replace(temporary, target, backup);
+        File.Move(target, temporary);
+        string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        if (mode == "target-present") File.Move(backup, target);
+        else Directory.CreateDirectory(target);
+        throw new IOException("The replacement failed after displacing its target.",
+            unchecked((int)(mode == "target-present" ? 0x80070498 : 0x80070499)));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
+    }
+#endif
     RooIndustriesTemporaryFile(string name, string path, FileStream stream)
     { Name = name; target = path; Stream = stream; }
     public static RooIndustriesTemporaryFile Create(string name, string path) {
@@ -35,6 +64,10 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             catch (IOException) { if (File.Exists(name)) return null; throw; }
         }
         bool links = Publication.SupportsLinks(path);
+#if GOVERNOR_TEST_HOOKS
+        if (String.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"),
+            path, StringComparison.OrdinalIgnoreCase)) links = false;
+#endif
         SafeFileHandle file = CreateFileW(name, 0x40010000, FileShare.Read, IntPtr.Zero,
             FileMode.CreateNew, links ? Publication.DeleteOnClose : 0, IntPtr.Zero);
         if (!file.IsInvalid)
@@ -45,7 +78,6 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     public void Publish() {
         Stream.Flush(true);
-        finished = true;
         using (Windows && !link ? new Publication(target, Stream.SafeFileHandle, false) : null)
             Replace();
     }
@@ -81,23 +113,36 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         if (!Ours())
             throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
         try {
-            if (File.Exists(target)) File.Replace(Name, target, null);
-            else File.Move(Name, target);
+            if (File.Exists(target)) {
+                replacementStarted = true;
+                BeforeFileReplace(Name, target);
+                File.Replace(Name, target, null);
+            }
+            else {
+                BeforeFileMove(target);
+                File.Move(Name, target);
+            }
         } catch (IOException error) {
             int code = error.HResult & 0xffff;
             if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
+            BeforeFileMove(target);
             File.Move(Name, target);
         }
         published = true;
     }
     public void Dispose() {
         try {
-            if (deleteOnClose || published || finished && !File.Exists(target) && !link) return;
+            if (deleteOnClose || published || replacementStarted && !File.Exists(target)) return;
             if (held && Windows) SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1);
             else if (Ours()) File.Delete(Name);
         } finally { Stream.Dispose(); }
     }
     bool Renamed(int kind, byte flags) {
+#if GOVERNOR_TEST_HOOKS
+        if (String.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"),
+            target, StringComparison.OrdinalIgnoreCase))
+            return SetFileInformationByHandle(Stream.SafeFileHandle, kind, new byte[0], 0);
+#endif
         byte[] name = Encoding.Unicode.GetBytes(target);
         int offset = IntPtr.Size == 8 ? 20 : 12;
         byte[] rename = new byte[offset + name.Length + 8];
@@ -354,10 +399,19 @@ namespace RooIndustries.Storage
                     if (data == null) { shown = next; resolved = final; continue; }
                     if (strict) throw Linked(next, "is at or inside the folder it protects");
                     SecurityIdentifier owner;
-                    using (var ownerEntry = ReOpenFile(entry, 0x20000,
-                        FileShare.ReadWrite | FileShare.Delete, 0x02200000))
+                    using (var ownerEntry = CreateFile(next, 0x20080,
+                        FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x02200000, IntPtr.Zero))
                     {
                         if (ownerEntry.IsInvalid) throw Win32(Marshal.GetLastWin32Error());
+                        var entryInfo = new byte[52];
+                        var ownerInfo = new byte[52];
+                        if (!GetFileInformationByHandle(entry, entryInfo) ||
+                            !GetFileInformationByHandle(ownerEntry, ownerInfo))
+                            throw Win32(Marshal.GetLastWin32Error());
+                        if (BitConverter.ToUInt32(entryInfo, 28) != BitConverter.ToUInt32(ownerInfo, 28) ||
+                            BitConverter.ToUInt32(entryInfo, 44) != BitConverter.ToUInt32(ownerInfo, 44) ||
+                            BitConverter.ToUInt32(entryInfo, 48) != BitConverter.ToUInt32(ownerInfo, 48))
+                            throw Redirected(path);
                         owner = Owner(ownerEntry);
                     }
                     if (owner == null || !Writer(owner, TrustedInstaller))
@@ -997,8 +1051,6 @@ namespace RooIndustries.Storage
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern SafeFileHandle CreateFile(string name, uint access, FileShare share,
             IntPtr security, FileMode mode, int flags, IntPtr template);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        static extern SafeFileHandle ReOpenFile(SafeFileHandle file, uint access, FileShare share, int flags);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] info);
         [DllImport("kernel32.dll", SetLastError = true)]
