@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -702,6 +703,33 @@ static class GovernorRestoreChecks
             catch (Exception error)
             {
                 check(false, Own + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+            }
+            finally { stop.DeleteValue(owner.UserSid, false); }
+            const string Standard = "A standard token can neither set nor delete a machine stop value";
+            try
+            {
+                var request = Request(owner, self);
+                stop.SetValue(owner.UserSid, request);
+                using var user = PublicationAccessChecks.StandardUser();
+                string Attempt(Action<RegistryKey> change) => WindowsIdentity.RunImpersonated(user, () =>
+                {
+                    try
+                    {
+                        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                        using var key = machine.OpenSubKey(PolicyRootSecurity.StopKey, true);
+                        change(key!);
+                        return "changed";
+                    }
+                    catch (Exception error) { return error.GetType().Name; }
+                });
+                var set = Attempt(key => key.SetValue("S-1-5-21-1-2-3-1001", request));
+                var deleted = Attempt(key => key.DeleteValue(owner.UserSid));
+                var kept = stop.GetValue(owner.UserSid) as string == request && !stop.GetValueNames().Contains("S-1-5-21-1-2-3-1001");
+                check(set != "changed" && deleted != "changed" && kept, Standard + ": " + set + "; " + deleted);
+            }
+            catch (Exception error)
+            {
+                check(false, Standard + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
             }
             finally { stop.DeleteValue(owner.UserSid, false); }
         }

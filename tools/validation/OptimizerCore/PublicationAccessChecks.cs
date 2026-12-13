@@ -843,7 +843,7 @@ static class PublicationAccessChecks
         catch { failures.Add(label); }
     }
 
-    private static SafeAccessTokenHandle StandardUser()
+    internal static SafeAccessTokenHandle StandardUser()
     {
         using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.AllAccess);
         using var admins = new Group(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
