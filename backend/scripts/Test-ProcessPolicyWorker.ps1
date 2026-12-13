@@ -244,14 +244,15 @@ try {
             if($case.problem -eq 'Missing'){$markers.DeleteValue($markerName)}else{$markers.SetValue($markerName,'S-1-5-32-544',[Microsoft.Win32.RegistryValueKind]::String)}
             $identity=Get-WorkerIdentity
             if($identity){$process=Get-Process -Id $identity.processId;Stop-Process -Id $identity.processId -Force;Stop-Fixture $process}
+            $fresh=Start-Probe;$freshBefore=Read-Controls $fresh
             $runs=@(1,2|ForEach-Object {
                 $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')) -join "`n"
                 [pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
             })
             $lines=@(Get-Content -LiteralPath (Join-Path $policyRoot 'logs\governor.log') -Encoding UTF8|Where-Object {$_ -like ('*lock record was refused: {"problem":"'+$case.problem+'"*')})
             $status=Core 'policy-status'
-            Note ('refusedStart'+$case.problem) ([ordered]@{exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.message});logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
-            Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 2 -and (Same (Read-Controls $first) $wanted) -and $lines.Count -eq 1 -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, puts nothing back, logs it once and its status shows it')
+            Note ('refusedStart'+$case.problem) ([ordered]@{freshUntouched=(Same (Read-Controls $fresh) $freshBefore);exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.message});logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
+            Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 2 -and (Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $fresh) $freshBefore) -and -not (Same $freshBefore $wanted) -and $lines.Count -eq 1 -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, applies and puts back nothing, logs it once and its status shows it')
             $markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
         }
     } finally {$markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String);$markers.Dispose()}
