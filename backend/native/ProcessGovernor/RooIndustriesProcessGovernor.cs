@@ -9,7 +9,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using RooIndustries.Storage;
 
-public sealed class RooIndustriesProcessGovernor
+public sealed partial class RooIndustriesProcessGovernor
 {
     private const string ProductName = "Roo Industries Optimization Suite";
     private const string ActionId = "performance.nativeGovernor.startSession";
@@ -22,6 +22,7 @@ public sealed class RooIndustriesProcessGovernor
     private const byte ReplaceExisting = 1;
     private const byte ReplacePosix = 3;
     private static readonly int[] RenameExUnsupported = { 1, 50, 87 };
+    static partial void BeforeFileReplace(string temporary, string target);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -2088,20 +2089,34 @@ public sealed class RooIndustriesProcessGovernor
             if (!file.IsInvalid) stream = new FileStream(file, FileAccess.Write, 1);
             else if (Marshal.GetLastWin32Error() != 80 || attempt == 15) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         }
-        bool published = false;
+        bool published = false, replacementStarted = false;
         try
         {
             Action rename = delegate
             {
                 using (new Publication(path, stream.SafeFileHandle, false))
                 {
+                    replacementStarted = true;
                     published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
                     if (published) return;
                     identity = FileIdentity(stream.SafeFileHandle);
                     stream.Dispose();
                     if (FileIdentity(temporary) != identity)
                         throw new IOException("Another program replaced " + temporary + ".");
-                    if (File.Exists(path)) File.Replace(temporary, path, null);
+                    if (File.Exists(path))
+                    {
+                        try
+                        {
+                            BeforeFileReplace(temporary, path);
+                            File.Replace(temporary, path, null);
+                        }
+                        catch (IOException error)
+                        {
+                            int code = error.HResult & 0xffff;
+                            if ((code != 1176 && code != 1177) || File.Exists(path)) throw;
+                            File.Move(temporary, path);
+                        }
+                    }
                     else File.Move(temporary, path);
                     published = true;
                 }
@@ -2132,10 +2147,29 @@ public sealed class RooIndustriesProcessGovernor
         {
             if (!link && !published && identity == null)
                 SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1);
-            else if (!link && !published && FileIdentity(temporary) == identity) File.Delete(temporary);
+            else if (!link && !published && FileIdentity(temporary) == identity
+                && !(replacementStarted && !File.Exists(path))) File.Delete(temporary);
             stream.Dispose();
         }
     }
+
+#if GOVERNOR_TEST_HOOKS
+    static partial void BeforeFileReplace(string temporary, string target)
+    {
+        string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        if (!String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        string backup = target + ".displaced";
+        File.Replace(temporary, target, backup);
+        File.Move(target, temporary);
+        string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        if (mode == "target-present") File.Move(backup, target);
+        else Directory.CreateDirectory(target);
+        throw new IOException("The replacement failed after displacing its target.",
+            unchecked((int)0x80070499));
+    }
+#endif
 
     private static string TemporaryName(string path)
     {
