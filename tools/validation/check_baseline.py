@@ -357,6 +357,36 @@ def fixture_cleanup_negative_controls():
     }.items():
         line = extra.count('\n') + 1
         cases[label] = ([], {ps: extra}, [f'{ps}:{line}: unsafe recursive'])
+    for label, write, read in (
+        ('local write', '$local:children', '$children'),
+        ('local read', '$children', '$local:children'),
+        ('typed local', '[array]$local:children', '$children'),
+        ('private braced', '${PrIvAtE:Children}', '$children'),
+        ('global distinct', '$global:children', '$children'),
+    ):
+        body = f'function Clear-Fixture($root) {{\n{write} = {walk}\n{read} | Remove-Item -Force\n}}'
+        expected = [] if label == 'global distinct' else [f'{ps}:3: unsafe recursive']
+        cases[label] = ([], {ps: body}, expected)
+    command = ('function Clear-Fixture($root) {\n[string]$local:cmd = "Remove-Item"\n'
+               '& $cmd -LiteralPath $root -Recurse -Force\n}')
+    cases['local command'] = ([], {ps: command}, [f'{ps}:3: unsafe recursive'])
+    block = '$c={param($p) [IO.File]::Delete($p)}'
+    cases['block command'] = ([], {ps: block + '\n& $c $root'}, [])
+    mixed = block + '\n$c="Remove-Item"\n& $c -LiteralPath $root -Recurse'
+    cases['mixed command'] = ([], {ps: mixed}, [f'{ps}:3: unsafe recursive'])
+    recursive = '$c={param($p)\nRemove-Item -LiteralPath $p -Recurse -Force\n}\n& $c $root'
+    cases['recursive block body'] = ([], {ps: recursive}, [f'{ps}:2: unsafe recursive'])
+    script = f'$children = {walk}\nfunction Clear-Fixture {{ $script:children | Remove-Item -Force }}'
+    cases['script read'] = ([], {ps: script}, [f'{ps}:2: unsafe recursive'])
+    control = 'tools/validation/RedirectedFolders/Clear-DirectPoisonControl.ps1'
+    root = Path(__file__).resolve().parents[2]
+    entries = [e for e in json.loads((root / location).read_text(encoding='utf-8-sig')) if e['file'] == control]
+    lines = (root / control).read_text(encoding='utf-8-sig').splitlines()
+    for scope in ('local', 'script'):
+        second = lines[6].replace('$files', f'${scope}:files').replace('$root', '$Scratch')
+        changed = '\n'.join([*lines[:7], second, *lines[7:]])
+        cases[f'{scope} second walk'] = (entries, {control: changed},
+                                         [f'{control}:12: unsafe recursive', f'{location}: stale'])
     cases['parse error'] = ([], {ps: 'if ($root) {'}, [f'{ps}:1: parse error'])
     cases['C# parse error'] = ([], {cs: 'class Broken { void Cleanup() {'}, [f'{cs}:1: parse error'] * 2)
     source = f'$files = @({walk})'

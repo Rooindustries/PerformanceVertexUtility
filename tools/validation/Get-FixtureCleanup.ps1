@@ -124,9 +124,12 @@ function Get-CSharpRemoval($Text, $Offset, $Context, $Targets) {
     }
 }
 
-function Get-Scope($Node) {
+function Get-VariableKey($Node, $Name = $Node.VariablePath.UserPath) {
+    if ($Node.Parent -is [UsingExpressionAst]) { $Name = "using:$Name" }
+    if ($Name -match '^script:') { $Node = $tree }
+    $Name = $Name -replace '^(local|private|script):', ''
     while ($Node -and $Node -isnot [ScriptBlockAst]) { $Node = $Node.Parent }
-    $Node.Extent.StartOffset
+    "$($Node.Extent.StartOffset)/$Name"
 }
 
 function Get-Statement($Node) {
@@ -172,7 +175,8 @@ function Get-Owner($Node) {
 function Get-Binding($Node) {
     if (!$Node) { return }
     foreach ($var in $Node.FindAll({param($n) $n -is [VariableExpressionAst]}, $true)) {
-        $bindings["$(Get-Scope $var)/$($var.VariablePath.UserPath)"]
+        $key = Get-VariableKey $var
+        if ($bindings.ContainsKey($key)) { $bindings[$key] }
     }
 }
 
@@ -201,16 +205,21 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
     }
     $bindings = @{}
     $literals = @{}
+    $scriptBlocks = @{}
     foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {
         $left = $a.Left
         while ($left -is [AttributedExpressionAst]) { $left = $left.Child }
         if ($left -isnot [VariableExpressionAst]) { continue }
-        $key = "$(Get-Scope $a)/$($left.VariablePath.UserPath)"
+        $key = Get-VariableKey $left
         $bindings[$key] += @($a)
-        if ($a.Right -is [PipelineAst] -and $a.Right.PipelineElements.Count -eq 1) {
-            $value = $a.Right.PipelineElements[0].Expression
-            if ($value.StringConstantType -match 'Quoted$') { $literals[$key] += @($value.Value) }
+        $right = $a.Right
+        if ($right -is [PipelineAst] -and $right.PipelineElements.Count -eq 1) {
+            $right = $right.PipelineElements[0]
         }
+        if ($right -isnot [CommandExpressionAst]) { continue }
+        $value = $right.Expression
+        if ($value -is [ScriptBlockExpressionAst]) { $scriptBlocks[$a] = $true }
+        if ($value.StringConstantType -match 'Quoted$') { $literals[$key] += @($value.Value) }
     }
     foreach ($site in $Targets) {
         $node = $tree.FindAll({
@@ -233,6 +242,10 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         if ($node -is [CommandAst]) {
             $name = ($node.GetCommandName() -split '[\\/]')[-1]
             if ($node.CommandElements[0] -is [ScriptBlockExpressionAst]) { continue }
+            if ($node.CommandElements[0] -is [VariableExpressionAst]) {
+                $commands = $bindings[(Get-VariableKey $node.CommandElements[0])]
+                if ($commands -and !$commands.Where({ !$scriptBlocks[$_] }, 'First')) { continue }
+            }
             if (!$name -and $node.CommandElements[0].Extent.Text -match 'icacls(\.exe)?') { $name = 'icacls' }
             $shell = '^(cmd|pwsh|powershell|Start-Process|saps|start|iex|Invoke-Expression)(\.exe)?$'
             $dynamic = !$name -or $name -match $shell
@@ -253,6 +266,9 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         $operation = $node.Extent.Text -replace 'S-1-[\d-]+', '<group>'
         $owner = Get-Owner $node
         $assigned = @(Get-Binding $statement)
+        if ($dynamic -and $node -is [CommandAst]) {
+            $assigned = $assigned.Where({ !$scriptBlocks[$_] })
+        }
         $sources = @(Get-EnumerationSource $node $assigned)
         $evidence = $assigned.Right.Extent.Text
         if ($dynamic) {
@@ -268,7 +284,7 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             }
             $nested = @()
             if ($payload -is [VariableExpressionAst]) {
-                $key = "$(Get-Scope $payload)/$($payload.VariablePath.UserPath)"
+                $key = Get-VariableKey $payload
                 foreach ($literal in $literals[$key]) {
                     $nested += @(Get-Removal $literal ($line - 1) "$owner/command" @())
                 }
@@ -279,15 +295,16 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             $encoded = '(?i)(?:^|[\s"''])--?EncodedCommand\b["'']?[\s,]*["'']?([^\s,"'')]+)?'
             if ($operation -match $encoded -or ($evidence -join ' ') -match $encoded) {
                 $argument = ([string]$Matches[1]).Trim('+')
-                if ($argument -match '^\$(\w+)$') {
-                    $values = $bindings["$(Get-Scope $node)/$($Matches[1])"]
+                $variable = '\$(?:\{(?<name>[^}]+)\}|(?<name>[\w:]+))'
+                if ($argument -match ('^' + $variable + '$')) {
+                    $values = $bindings[(Get-VariableKey $node $Matches.name)]
                     $argument = ($values.Right.Extent.Text -join ' ').Trim("'`"")
                 }
                 $textToCheck += ' ' + $argument
                 if ($argument -match '^\(?\[Convert\]::ToBase64String\(' -and
                     $textToCheck -match '\[Text\.Encoding\]::Unicode\.GetBytes\(') {
-                    if ($textToCheck -match 'Unicode\.GetBytes\(\$(\w+)') {
-                        $values = $bindings["$(Get-Scope $node)/$($Matches[1])"]
+                    if ($textToCheck -match ('Unicode\.GetBytes\(' + $variable)) {
+                        $values = $bindings[(Get-VariableKey $node $Matches.name)]
                         $textToCheck += ' ' + ($values.Right.Extent.Text -join ' ')
                     }
                     if (Test-DeleteToken $textToCheck) {
@@ -320,7 +337,7 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
                 param($n)
                 ($n -is [CommandParameterAst] -and ('-' + $n.ParameterName) -match $recurse) -or
                     ($n -is [StringConstantExpressionAst] -and $n.Value -match $recurse) -or
-                    ($n -is [VariableExpressionAst] -and ($n.Splatted -or $n.VariablePath.UserPath -eq 'true')) -or
+                    ($n -is [VariableExpressionAst] -and ($n.Splatted -or (Get-VariableKey $n) -match '^\d+/true$')) -or
                     ($n -is [HashtableAst]) -or
                     ($n -is [CommandAst] -and !$n.GetCommandName())
             }, $true)
