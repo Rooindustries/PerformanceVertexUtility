@@ -52,6 +52,13 @@ function Save-SetupFile([string]$Path,[string]$Text){
     try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
 }
 
+function Set-AdministratorsRecord([string]$Folder){
+    if(-not $script:SetupCommonLoaded){return}
+    if(-not (Test-Path -LiteralPath $Folder)){$null=New-Item -ItemType Directory -Path $Folder -Force}
+    Import-RooIndustriesTemporaryFile
+    [RooIndustries.Storage.Publication]::Record($Folder,[Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid,$null))
+}
+
 function Test-SetupTemporary($Item,$Created,$Text){
     $now=Get-Item -LiteralPath $Item -Force -ErrorAction SilentlyContinue
     if(-not $now -or $now.PSIsContainer -or $now.CreationTimeUtc -ne $Created){return $false}
@@ -387,6 +394,7 @@ $script:RooIndustriesInstallRoot=$appRootPath
 if($full){
     $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
     if(Test-Path -LiteralPath $common -PathType Leaf){. $common;$script:SetupCommonLoaded=$true;$localAppData=Get-RooIndustriesLocalAppData}else{$script:SchedulerOnly=$true;$localAppData=Get-UserLocalFolder $me;if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}}
+    if($script:SetupCommonLoaded -and $StatePath){Set-AdministratorsRecord (Split-Path $StatePath -Parent)}
 }else{
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
@@ -609,7 +617,16 @@ function Stop-Governor($Task){
         $state=if(Test-Path -LiteralPath $statePath){Read-SetupJson $statePath}else{$null}
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
         $request=[ordered]@{owner=[ordered]@{machine=[string]$state.owner.machine;userSid=[string]$state.owner.userSid};host=$state.host}
-        Save-SetupFile (Join-Path $Task.policyRoot 'stop.request') ($request|ConvertTo-Json -Depth 5)
+        $stopFolder=Join-Path $appRootPath 'setup\governor-stop'
+        Set-AdministratorsRecord (Split-Path $stopFolder -Parent)
+        if(-not (Test-Path -LiteralPath $stopFolder)){$null=New-Item -ItemType Directory -Path $stopFolder -Force}
+        if($script:SetupCommonLoaded){
+            $acl=New-Object Security.AccessControl.DirectorySecurity
+            $acl.SetSecurityDescriptorSddlForm('D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
+            Set-Acl -LiteralPath $stopFolder -AclObject $acl
+        }
+        $stopFile=Join-Path $stopFolder ([string]$Task.userSid+'.json')
+        Save-SetupFile $stopFile ($request|ConvertTo-Json -Depth 5)
         $clock=[Diagnostics.Stopwatch]::StartNew()
         while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
         if(Test-Alive $state.host $Task.userSid){
@@ -618,6 +635,7 @@ function Stop-Governor($Task){
             elseif($attempt.result -ne 'Gone' -and (Test-Alive $state.host $Task.userSid)){if($attempt.failure){throw $attempt.failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
         }
         else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
+        Remove-Item -LiteralPath $stopFile -Force
         return [pscustomobject]@{wasRunning=$true;state=$state}
     }
     if(-not (Test-Path -LiteralPath $hostExe)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return $null}
@@ -635,8 +653,6 @@ function Stop-Governor($Task){
 
 function Register-OtherGovernor($Record){
     $request=Join-Path $Record.policyRoot 'worker-request.json'
-    Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
-    Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')

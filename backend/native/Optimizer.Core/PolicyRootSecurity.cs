@@ -153,7 +153,7 @@ public static class PolicyRootSecurity
         var local = Canonical(user == identity.User ? RuntimeEnvironment.LocalAppData : RuntimeEnvironment.UserFolder(user.Value, ProfilePath(user), false));
         if (!Canonical(root).StartsWith(local + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The " + kind.Label + " must be inside the Windows user's local app data.");
-        using var mutex = Publication.Open(marker);
+        using var mutex = Publication.Open(marker, user);
         WaitForCopy(mutex, kind);
         try
         {

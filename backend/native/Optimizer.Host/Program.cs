@@ -33,7 +33,7 @@ try
         string?[] paths = [fromInput ? null : args[1], request.RepoRoot, request.FixturePath, request.CustomSettingsPath, request.ControlsPath, request.OutputPath,
             request.PreviewPath, request.JournalPath, request.QueueJournalPath, request.SelectedFilePath, request.GamePath, .. request.FileTargets ?? []];
         foreach (var path in paths) if (path is not null) TestStorage.Unlinked(path);
-        TestStorage.AllowAppFile(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
+        TestStorage.AllowAppFile(Path.Combine(RuntimeEnvironment.AppRoot(request.RepoRoot), "backend", "profiles", "protected-processes.json"));
     }
     if (request.FixturePath is not null) CustomTweaks.UseCustomSettingsFixture(request.FixturePath);
 #endif
@@ -45,7 +45,7 @@ try
             lock (Console.Out) { Console.Out.WriteLine("ROO_INDUSTRIES_PARTIAL " + JsonSerializer.Serialize(new { schemaVersion = 1, status = "partial", data = progress }, progressOptions)); Console.Out.Flush(); }
         };
     }
-    var catalog = OperationFiles.Read<JsonElement>(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
+    var catalog = OperationFiles.Read<JsonElement>(Path.Combine(RuntimeEnvironment.AppRoot(request.RepoRoot), "backend", "profiles", "protected-processes.json"));
     var names = catalog.GetProperty("protectedProcesses").EnumerateArray().SelectMany(item => item.GetProperty("names").EnumerateArray())
         .Select(name => new Regex("^" + Regex.Escape(name.GetString()!).Replace("\\*", ".*").Replace("\\?", ".") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))).ToArray();
     bool Excluded(RunningProcess process) => names.Any(pattern => pattern.IsMatch(Path.GetFileName(process.ExecutablePath)));
@@ -69,7 +69,7 @@ try
             RequireConfirmation(request);
             data = new { messages = TimerStartupControl.RemoveInstalled() }; break;
         case "tweak-catalog":
-            var tweakCatalog = ReadTweakCatalog(request.RepoRoot);
+            var tweakCatalog = ReadTweakCatalog(RuntimeEnvironment.AppRoot(request.RepoRoot));
             data = new { catalog = tweakCatalog, hash = tweakCatalog.Digest };
             break;
         case "restore-point-list": data = RestorePoints.List(); break;
@@ -84,11 +84,11 @@ try
             break;
         case "tweak-custom-import":
             RequireConfirmation(request);
-            var imported = CustomTweaks.Import(ReadTweakCatalog(request.RepoRoot, custom: false), Require(request.CustomSettingsPath, "constructor file"));
+            var imported = CustomTweaks.Import(ReadTweakCatalog(RuntimeEnvironment.AppRoot(request.RepoRoot), custom: false), Require(request.CustomSettingsPath, "constructor file"));
             data = new { catalog = imported, hash = imported.Digest }; break;
         case "tweak-ownership-preview":
             var ownershipPath = Require(request.SelectedFilePath, "selected file or folder");
-            var ownershipCatalog = CustomTweaks.AddOwnership(ReadTweakCatalog(request.RepoRoot, custom: false), ownershipPath);
+            var ownershipCatalog = CustomTweaks.AddOwnership(ReadTweakCatalog(RuntimeEnvironment.AppRoot(request.RepoRoot), custom: false), ownershipPath);
             var ownershipTarget = "selected:" + FileLease.NormalizePath(ownershipPath);
             var ownershipSetting = ownershipCatalog.Settings.Single(setting => setting.Options.Any(option => (option.Controls ?? []).Any(control => control.Address.Kind == "file-ownership" && control.Address.Target == ownershipTarget)));
             var ownershipRead = FileAccessControl.Read(new("file-ownership", ownershipTarget, "permissions"));
@@ -155,7 +155,7 @@ try
             {
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
                 data = new ProtectedSessions(Excluded).Run(Require(request.PreviewPath, "preview path"), Require(request.ReviewHash, "review hash"),
-                    Require(request.SessionRoot, "session directory"), (root, operationId) => StartProtectedWatch(request.RepoRoot, root, operationId), cancellation.Token,
+                    Require(request.SessionRoot, "session directory"), (root, operationId) => StartProtectedWatch(RuntimeEnvironment.AppRoot(request.RepoRoot), root, operationId), cancellation.Token,
                     request.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null);
             }
             break;
@@ -205,7 +205,7 @@ try
             var recorded = ProcessControlEngine.ReadJournal(Require(request.JournalPath, "journal path"));
             var restorePolicy = new ProcessPolicyStore(request.PolicyRoot ?? ProcessPolicyStore.DefaultRoot);
             restorePolicy.RequireUnownedRestore(recorded.Preview.Identity, recorded.Changes.Select(change => change.Name));
-            data = engine.RestoreApplyOnce(Require(request.JournalPath, "journal path"), Path.GetDirectoryName(restorePolicy.Root)!, request.RepoRoot);
+            data = engine.RestoreApplyOnce(Require(request.JournalPath, "journal path"), Path.GetDirectoryName(restorePolicy.Root)!, RuntimeEnvironment.AppRoot(request.RepoRoot));
             break;
         case "rules-list":
             data = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).ReadRules().Select(pair => pair.Rule).ToArray();
@@ -214,7 +214,7 @@ try
             RequireConfirmation(request);
             var store = new ProcessPolicyStore(Require(request.PolicyRoot, "policy root"));
             var rule = request.Rule ?? throw new InvalidDataException("A rule is required.");
-            store.Save(rule, Require(request.RepoRoot, "repository root"));
+            store.Save(rule, RuntimeEnvironment.AppRoot(Require(request.RepoRoot, "repository root")));
             data = store.ReadRules().Single(pair => pair.Rule.RuleId == rule.RuleId).Rule;
             break;
         case "rule-delete":
@@ -231,8 +231,14 @@ try
                 var resident = request.DurationSeconds is null;
                 if (resident && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(args[1])), policyRoot, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The governor request must be stored in its protected rules folder.");
-                if (resident) ProcessPolicyAdoption.Adopt(policyRoot);
-                data = new ProcessPolicyHost(new(policyRoot), Excluded).Run(cancellation.Token,
+                if (resident)
+                {
+                    if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(policyRoot)))
+                        throw new InvalidDataException("The rules folder has no protection record. Open the app as an administrator to protect it again.");
+                    if (PolicyRootSecurity.Elevated()) PolicyRootSecurity.Secure(policyRoot);
+                    ProcessPolicyAdoption.Adopt(policyRoot);
+                }
+                data = new ProcessPolicyHost(new(policyRoot), Excluded, RuntimeEnvironment.AppRoot(request.RepoRoot)).Run(cancellation.Token,
                     request.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
                     () => { if (resident && !OperationFiles.ReadAllBytes(args[1]).AsSpan().SequenceEqual(requestBytes)) throw new InvalidDataException("The governor request changed before its rules folder was locked."); });
             }
@@ -283,7 +289,7 @@ try
             break;
         case "policy-pause":
             RequireConfirmation(request);
-            new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).SetPaused(request.Paused ?? throw new InvalidDataException("Choose whether the governor is paused."), Require(request.RepoRoot, "repository root"));
+            new ProcessPolicyStore(Require(request.PolicyRoot, "policy root")).SetPaused(request.Paused ?? throw new InvalidDataException("Choose whether the governor is paused."), RuntimeEnvironment.AppRoot(Require(request.RepoRoot, "repository root")));
             data = new { paused = request.Paused };
             break;
         case "cleanup-authority": data = Authority(request, out _); break;
@@ -371,7 +377,7 @@ static TweakCatalog ReadTweakCatalog(string root, bool custom = true)
     catalog.Validate();
     return custom ? CustomTweaks.Merge(catalog) : catalog;
 }
-static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(request.RepoRoot),
+static TweakEngine Tweaks(HostRequest request) => new(ReadTweakCatalog(RuntimeEnvironment.AppRoot(request.RepoRoot)),
     request.FixturePath is null ? new RegistryTweakStore() : new FileTweakStore(request.FixturePath));
 static Func<ITweakStore>? RestoreStore(HostRequest request) =>
 #if GOVERNOR_TEST_HOOKS
@@ -423,7 +429,7 @@ static CleanupAuthority Authority(HostRequest request, out byte[]? snapshot)
     snapshot = OperationFiles.ReadOnlyHost ? OperationFiles.ReadBytes<JsonElement>(source) : null;
     string[] arguments = ["-QueueJournalPath", source, "-AppId", Require(request.AppId, "app ID")];
     if (snapshot is not null) fixture = [.. fixture, "-QueueFromInput"];
-    var result = RunScript(request.RepoRoot, "Get-CleanupAuthority.ps1", arguments, fixture, snapshot);
+    var result = RunScript(RuntimeEnvironment.AppRoot(request.RepoRoot), "Get-CleanupAuthority.ps1", arguments, fixture, snapshot);
     return result.Deserialize<CleanupAuthority>(OperationFiles.Json) ?? throw new InvalidDataException("Cleanup authority was not returned.");
 }
 
@@ -457,7 +463,7 @@ static CleanupContext CleanupContextFor(HostRequest request)
     var empty = "{\"complete\":true,\"apps\":[],\"registrations\":[],\"firstVersionRegistrations\":[],\"locationErrors\":[]}";
     var inventory = fixtureFolderOnly
         ? JsonDocument.Parse(empty).RootElement
-        : RunScript(request.RepoRoot, "Get-InstalledAppInventory.ps1", inventoryArguments, inventorySwitches);
+        : RunScript(RuntimeEnvironment.AppRoot(request.RepoRoot), "Get-InstalledAppInventory.ps1", inventoryArguments, inventorySwitches);
     var complete = inventory.TryGetProperty("complete", out var known) && known.ValueKind == JsonValueKind.True;
     var peers = inventory.GetProperty("apps").EnumerateArray().Select(Application).Concat(snapshots).Distinct().ToArray();
     (string, string)[] Listed(string name) => inventory.GetProperty(name).EnumerateArray()

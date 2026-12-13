@@ -189,14 +189,24 @@ public static class RuntimeEnvironment
         return path;
     }
 
-    internal static string InstallFolder()
+    private static string? LayoutRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         var optimizer = directory.Name.Equals("session", StringComparison.OrdinalIgnoreCase) ? directory.Parent : directory;
         if (optimizer?.Name.Equals("optimizer", StringComparison.OrdinalIgnoreCase) == true && optimizer.Parent?.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) == true && optimizer.Parent.Parent?.Name.Equals("backend", StringComparison.OrdinalIgnoreCase) == true)
             return optimizer.Parent.Parent.Parent!.FullName;
+        return null;
+    }
+
+    internal static string InstallFolder()
+    {
+        if (LayoutRoot() is { } root) return root;
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
         return directory.Name.Equals("app", StringComparison.OrdinalIgnoreCase) ? directory.Parent!.FullName : directory.FullName;
     }
+
+    public static string AppRoot(string requested) =>
+        LayoutRoot() ?? (Release ? throw new InvalidDataException("The app's install is damaged. Install the app again.") : requested);
 
     public static string OwnershipReviewExecutable()
     {

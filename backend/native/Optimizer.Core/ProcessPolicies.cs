@@ -592,9 +592,11 @@ public sealed partial class ProcessPolicyHost
     private static string Key(RunningProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
     private static string Key(SnapshotProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
 
-    public ProcessPolicyHost(ProcessPolicyStore store, Func<RunningProcess, bool> excluded)
+    private readonly string? _machineStop;
+    public ProcessPolicyHost(ProcessPolicyStore store, Func<RunningProcess, bool> excluded, string? appRoot = null)
     {
         _store = store;
+        _machineStop = appRoot is null ? null : MachineStopPath(appRoot, OperationOwner.Current().UserSid);
         _excluded = excluded;
         _engine = new(identity => identity.ProcessId == Environment.ProcessId || excluded(identity));
         try { _state = Load(); }
@@ -761,10 +763,14 @@ public sealed partial class ProcessPolicyHost
         catch (Exception error) { _state.Errors = ["Governor settings could not be read: " + error.Message]; return true; }
     }
 
-    private bool StopRequested()
+    public static string MachineStopPath(string appRoot, string userSid) => Path.Combine(appRoot, "setup", "governor-stop", userSid + ".json");
+
+    private bool StopRequested() => Requested(_store.StopPath) || _machineStop is not null && Requested(_machineStop);
+
+    private bool Requested(string path)
     {
-        if (!File.Exists(_store.StopPath)) return false;
-        var request = OperationFiles.Read<PolicyStopRequest>(_store.StopPath);
+        if (!File.Exists(path)) return false;
+        var request = OperationFiles.Read<PolicyStopRequest>(path);
         request.Owner.Verify();
         return request.Host == _state.Host;
     }

@@ -28,6 +28,20 @@ function Ensure-Dir {
     if (-not (Test-Path -LiteralPath $Path)) {
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
     }
+    $root = [IO.Path]::GetFullPath($DataRoot).TrimEnd('\')
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if ($full -ieq $root -or $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $root }
+}
+
+function Register-DataRoot {
+    param([string]$Root)
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    Import-RooIndustriesTemporaryFile
+    if ($null -ne [RooIndustries.Storage.Publication]::Recorded([RooIndustries.Storage.Publication]::Marker($Root))) { return }
+    $boundary = if ($Root -ieq 'C:\ProgramData\LeanClientOptimizer') {
+        [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+    } else { [RooIndustries.Storage.Publication]::Classify($Root) }
+    [RooIndustries.Storage.Publication]::Record($Root, $boundary)
 }
 
 function Write-JsonFile {

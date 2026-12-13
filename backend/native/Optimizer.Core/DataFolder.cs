@@ -1,6 +1,7 @@
 #nullable enable
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -211,7 +212,8 @@ public static class DataFolder
     {
         var marker = PolicyRootSecurity.MarkerName(root);
         if (Load(marker) is null) return;
-        using var mutex = RooIndustries.Storage.Publication.Open(marker);
+        using var identity = WindowsIdentity.GetCurrent();
+        using var mutex = RooIndustries.Storage.Publication.Open(marker, identity.User!);
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
         if (!held) return;

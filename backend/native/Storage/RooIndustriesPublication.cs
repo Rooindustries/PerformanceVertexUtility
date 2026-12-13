@@ -184,7 +184,12 @@ namespace RooIndustries.Storage
 
         internal const string MarkerKey = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
 
-        static SecurityIdentifier RecordedOwner(string marker)
+        public const string RecordFile = "lock-boundary.sid";
+        const FileSystemRights WriteRights = FileSystemRights.Write | FileSystemRights.DeleteSubdirectoriesAndFiles |
+            FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership |
+            (FileSystemRights)0x50000000;
+
+        public static SecurityIdentifier Recorded(string marker)
         {
 #if GOVERNOR_TEST_HOOKS
             string path = RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey;
@@ -195,67 +200,135 @@ namespace RooIndustries.Storage
                 Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
             using (var key = machine.OpenSubKey(path))
             {
-                if (key == null) return null;
                 for (string name = marker; !String.IsNullOrEmpty(name); name = Path.GetDirectoryName(name))
                 {
-                    var value = key.GetValue(name);
-                    if (value == null) continue;
-                    var owner = new SecurityIdentifier((string)value);
-                    if (owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
-                        owner.IsWellKnown(WellKnownSidType.LocalSystemSid))
-                        throw new InvalidDataException("The protected folder marker must identify a Windows user.");
-                    return owner;
+                    var value = key == null ? null : key.GetValue(name);
+                    if (value != null)
+                    {
+                        var owner = new SecurityIdentifier((string)value);
+                        if (owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
+                            owner.IsWellKnown(WellKnownSidType.LocalSystemSid))
+                            throw new InvalidDataException("The protected folder marker must identify a Windows user.");
+                        return owner;
+                    }
+                    var recorded = FromFile(Path.Combine(name, RecordFile));
+                    if (recorded != null) return recorded;
                 }
                 return null;
             }
         }
 
-        static SecurityIdentifier Boundary(string marker, SecurityIdentifier user)
+        static SecurityIdentifier FromFile(string file)
         {
-            var recorded = RecordedOwner(marker);
-            var fallback = recorded ?? user;
-            const FileSystemRights write = FileSystemRights.Write | FileSystemRights.DeleteSubdirectoriesAndFiles |
-                FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership |
-                (FileSystemRights)0x50000000;
-            var folder = new DirectoryInfo(marker);
-            while (folder != null)
+            string text;
+            RawSecurityDescriptor descriptor;
+            try
             {
-                try
+                using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var reader = new StreamReader(stream, Encoding.ASCII))
                 {
-                    var acl = folder.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
-                    var owner = recorded ?? (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
-                    if (owner == null) return fallback;
-                    var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-                    var descriptor = new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0);
-                    if (descriptor.DiscretionaryAcl == null) return users;
-                    var denied = new System.Collections.Generic.Dictionary<SecurityIdentifier, FileSystemRights>();
-                    FileSystemRights everyoneDenied = 0;
-                    foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-                    {
-                        if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
-                        var sid = (SecurityIdentifier)rule.IdentityReference;
-                        if (sid == owner || sid.IsWellKnown(WellKnownSidType.LocalSystemSid) ||
-                            sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)) continue;
-                        FileSystemRights blocked;
-                        denied.TryGetValue(sid, out blocked);
-                        if (rule.AccessControlType == AccessControlType.Deny)
-                        {
-                            denied[sid] = blocked | rule.FileSystemRights;
-                            if (sid.IsWellKnown(WellKnownSidType.WorldSid)) everyoneDenied |= rule.FileSystemRights;
-                        }
-                        else if ((rule.FileSystemRights & write & ~blocked & ~everyoneDenied) != 0) return users;
-                    }
-                    if (owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
-                        owner.IsWellKnown(WellKnownSidType.LocalSystemSid)) return fallback;
-                    return owner;
+                    descriptor = new RawSecurityDescriptor(stream.GetAccessControl().GetSecurityDescriptorBinaryForm(), 0);
+                    text = reader.ReadToEnd().Trim();
                 }
-                catch (DirectoryNotFoundException) { folder = folder.Parent; }
-                catch (FileNotFoundException) { folder = folder.Parent; }
-                catch (UnauthorizedAccessException) { return fallback; }
-                catch (System.Security.SecurityException) { return fallback; }
-                catch (IOException) { return fallback; }
             }
-            return fallback;
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            SecurityIdentifier sid;
+            try { sid = new SecurityIdentifier(text); }
+            catch (ArgumentException) { throw new InvalidDataException("The lock record " + file + " is damaged."); }
+            if (sid.IsWellKnown(WellKnownSidType.BuiltinUsersSid)) return sid;
+            bool trusted = !sid.IsWellKnown(WellKnownSidType.LocalSystemSid) && descriptor.Owner != null &&
+                Writer(descriptor.Owner, sid) && descriptor.DiscretionaryAcl != null;
+            if (trusted)
+                foreach (GenericAce ace in descriptor.DiscretionaryAcl)
+                {
+                    var known = ace as QualifiedAce;
+                    if (known == null) trusted = false;
+                    else if (known.AceQualifier != AceQualifier.AccessDenied &&
+                        (known.AccessMask & (int)WriteRights) != 0 && !Writer(known.SecurityIdentifier, sid)) trusted = false;
+                }
+            if (!trusted)
+                throw new InvalidDataException("The lock record " + file +
+                    " can be changed by an account it does not name, so it is not trusted. Nothing was saved.");
+            return sid;
+        }
+
+        static bool Writer(SecurityIdentifier sid, SecurityIdentifier recorded)
+        {
+            return sid == recorded || sid.IsWellKnown(WellKnownSidType.LocalSystemSid) ||
+                sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid);
+        }
+
+        public static void Record(string folder, SecurityIdentifier boundary)
+        {
+            string path = Path.Combine(folder, RecordFile);
+            if (File.Exists(path)) return;
+            string rights = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)";
+            if (!boundary.IsWellKnown(WellKnownSidType.BuiltinUsersSid) &&
+                !boundary.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
+                rights += "(A;;FA;;;" + boundary.Value + ")";
+            var attributes = new SecurityAttributes();
+            attributes.Length = Marshal.SizeOf(attributes);
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptor(rights, 1, out attributes.Descriptor, IntPtr.Zero))
+                Fail();
+            IntPtr pointer = Marshal.AllocHGlobal(attributes.Length);
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Marshal.StructureToPtr(attributes, pointer, false);
+                using (var handle = CreateFile(temporary, 0x40000000, FileShare.None, pointer, FileMode.CreateNew, 0x80, IntPtr.Zero))
+                {
+                    if (handle.IsInvalid) Fail();
+                    using (var stream = new FileStream(handle, FileAccess.Write))
+                    {
+                        var bytes = Encoding.ASCII.GetBytes(boundary.Value);
+                        stream.Write(bytes, 0, bytes.Length);
+                        stream.Flush(true);
+                    }
+                }
+                try { File.Move(temporary, path); }
+                catch (IOException) { if (!File.Exists(path)) throw; }
+            }
+            finally
+            {
+                if (File.Exists(temporary)) File.Delete(temporary);
+                Marshal.FreeHGlobal(pointer);
+                LocalFree(attributes.Descriptor);
+            }
+        }
+
+        public static SecurityIdentifier Classify(string folder)
+        {
+            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            var descriptor = new RawSecurityDescriptor(new DirectoryInfo(folder).GetAccessControl(
+                AccessControlSections.Owner | AccessControlSections.Access).GetSecurityDescriptorBinaryForm(), 0);
+            if (descriptor.DiscretionaryAcl == null) return users;
+            var writers = new System.Collections.Generic.HashSet<SecurityIdentifier>();
+            if (descriptor.Owner != null) writers.Add(descriptor.Owner);
+            var denied = new System.Collections.Generic.Dictionary<SecurityIdentifier, int>();
+            int everyoneDenied = 0;
+            foreach (GenericAce ace in descriptor.DiscretionaryAcl)
+            {
+                var known = ace as QualifiedAce;
+                if (known == null) return users;
+                if ((ace.AceFlags & AceFlags.InheritOnly) != 0) continue;
+                var sid = known.SecurityIdentifier;
+                int blocked;
+                denied.TryGetValue(sid, out blocked);
+                if (known.AceQualifier == AceQualifier.AccessDenied)
+                {
+                    denied[sid] = blocked | known.AccessMask;
+                    if (sid.IsWellKnown(WellKnownSidType.WorldSid)) everyoneDenied |= known.AccessMask;
+                }
+                else if ((known.AccessMask & (int)WriteRights & ~blocked & ~everyoneDenied) != 0) writers.Add(sid);
+            }
+            writers.RemoveWhere(sid => sid.IsWellKnown(WellKnownSidType.LocalSystemSid));
+            bool admins = writers.Remove(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            if (writers.Count == 0 && admins) return new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            if (writers.Count == 1)
+                foreach (var sid in writers)
+                    if (sid.AccountDomainSid != null) return sid;
+            return users;
         }
 
         public sealed class Gate : IDisposable
@@ -292,8 +365,14 @@ namespace RooIndustries.Storage
 
         public static Gate Open(string marker)
         {
-            SecurityIdentifier sid;
-            using (var identity = WindowsIdentity.GetCurrent()) sid = Boundary(marker, identity.User);
+            var sid = Recorded(marker);
+            if (sid == null)
+                throw new InvalidDataException("The folder " + marker + " has no lock record. Open the app as an administrator to repair it.");
+            return Open(marker, sid);
+        }
+
+        public static Gate Open(string marker, SecurityIdentifier sid)
+        {
             string alias;
             using (var sha = SHA256.Create())
                 alias = "RooIndustriesPublication-" + BitConverter.ToString(
@@ -354,7 +433,10 @@ namespace RooIndustries.Storage
 
         public Publication(string path)
         {
-            mutex = Open(Marker(Path.GetDirectoryName(Path.GetFullPath(path))));
+            string marker = Marker(Path.GetDirectoryName(Path.GetFullPath(path)));
+            var sid = Recorded(marker);
+            if (sid == null) return;
+            mutex = Open(marker, sid);
             try
             {
                 if (!mutex.WaitOne(5000))
@@ -388,6 +470,7 @@ namespace RooIndustries.Storage
 
         public void Dispose()
         {
+            if (mutex == null) return;
             try { mutex.ReleaseMutex(); }
             finally { mutex.Dispose(); }
         }
