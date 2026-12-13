@@ -45,10 +45,6 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     public void Publish() {
         Stream.Flush(true);
         finished = true;
-        using (Windows && !link ? new Publication(target, Stream.SafeFileHandle, false) : null)
-            Replace();
-    }
-    void Replace() {
         if (Windows) {
             FileInfo current = new FileInfo(target);
             byte[] basic = new byte[40];
