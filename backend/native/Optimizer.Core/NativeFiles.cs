@@ -16,8 +16,8 @@ internal readonly record struct HandleInfo(FileAttributes Attributes, long Lengt
 internal static class NativeFiles
 {
     private const uint ReadData = 0x1, ReadAttributes = 0x80, WriteAttributes = 0x100, Delete = 0x10000, ReadControl = 0x20000, Synchronize = 0x100000, GenericRead = 0x80000000, GenericWrite = 0x40000000;
-    private const uint ShareAll = 0x7, OpenExisting = 3, OpenAlways = 4;
-    private const int AlreadyExists = 183;
+    private const uint ShareAll = 0x7, CreateNew = 1, OpenExisting = 3;
+    private const int FileExists = 80;
     private const int DeletePending = unchecked((int)0xC0000056);
     private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, NoRecallAnonymous = 0x00100000;
     public const FileAttributes Placeholder = (FileAttributes)(0x1000 | 0x40000 | 0x400000);
@@ -72,10 +72,16 @@ internal static class NativeFiles
 #endif
     public static FileStream OpenOrCreate(string path, FileAccess access, FileShare share, out bool created)
     {
-        var rights = Delete | (access.HasFlag(FileAccess.Read) ? GenericRead : 0) | (access.HasFlag(FileAccess.Write) ? GenericWrite : 0);
-        var handle = CreateFile(Extended(path), rights, (uint)share, IntPtr.Zero, OpenAlways, 0, IntPtr.Zero);
+        var rights = (access.HasFlag(FileAccess.Read) ? GenericRead : 0) | (access.HasFlag(FileAccess.Write) ? GenericWrite : 0);
+        var handle = CreateFile(Extended(path), rights | Delete, (uint)share, IntPtr.Zero, CreateNew, 0, IntPtr.Zero);
         var error = Marshal.GetLastWin32Error();
-        created = error != AlreadyExists;
+        created = !handle.IsInvalid;
+        if (!created && error == FileExists)
+        {
+            handle.Dispose();
+            handle = CreateFile(Extended(path), rights, (uint)share, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            error = Marshal.GetLastWin32Error();
+        }
         if (!handle.IsInvalid) return new FileStream(handle, access, 0);
         handle.Dispose();
         throw Fail(error, path);
