@@ -50,9 +50,10 @@ function Write-JsonFile {
     param([object]$Value, [string]$Path)
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     $Path = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot))
     $separator = [IO.Path]::DirectorySeparatorChar
-    $prefix = $DataRoot.TrimEnd($separator) + $separator
-    if ($Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $DataRoot }
+    $prefix = $root.TrimEnd($separator) + $separator
+    if ($Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $root }
     $bytes = [Text.Encoding]::UTF8.GetBytes([string][char]0xFEFF + ($Value | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
     $file = New-RooIndustriesTemporaryFile $Path
     try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish() } finally { $file.Dispose() }
