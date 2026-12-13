@@ -177,12 +177,15 @@ public static class PolicyRootSecurity
             var resume = kind.Quiesce?.Invoke(root);
             try
             {
+                Pause("no-record");
                 if (!moving) BeginMove(root, marker, user);
                 Pause("moving");
                 Migrate(root, parent, name, user, kind);
+                Pause("migrated");
                 Mark(marker, user);
                 Pause("marked");
                 Tidy(root, parent, name, kind);
+                Pause("tidied");
             }
             catch (Exception error)
             {
@@ -337,6 +340,7 @@ public static class PolicyRootSecurity
         public void Reset() { Kept.Clear(); Copied.Clear(); Retire.Clear(); DroppedFolders.Clear(); }
     }
 
+    [Conditional("GOVERNOR_TEST_HOOKS")]
     private static void Pause(string at)
     {
 #if GOVERNOR_TEST_HOOKS
@@ -344,7 +348,13 @@ public static class PolicyRootSecurity
             !int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"), out var pause) || pause <= 0) return;
         if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY") is { Length: > 0 } ready && EventWaitHandle.TryOpenExisting(ready, out var reached))
             using (reached) reached.Set();
-        Thread.Sleep(Math.Min(pause, 30000));
+        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE") is { Length: > 0 } signal)
+        {
+            using var resume = EventWaitHandle.OpenExisting(signal);
+            if (!resume.WaitOne(Math.Min(pause, 30000)))
+                throw new TimeoutException("The move was not released at " + at);
+        }
+        else Thread.Sleep(Math.Min(pause, 30000));
 #endif
     }
 
@@ -979,7 +989,10 @@ public static class PolicyRootSecurity
         if (saved is not null && MarkerOwner(saved, marker) != user.Value)
             throw new UnauthorizedAccessException("The protection record changed during the move: " + marker);
         if (key.GetValue(marker + ProtectedAtSuffix) is null)
+        {
             key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
+            Pause("protected-at");
+        }
         if (saved is not string)
         {
             key.SetValue(marker, user.Value, RegistryValueKind.String);

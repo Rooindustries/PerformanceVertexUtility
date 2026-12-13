@@ -257,7 +257,8 @@ try {
     $continueChecks = [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
     [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
     try {
-        & $DotNetPath run --project $project --configuration Release -- --publication-access $root $governor
+        $arguments = @('-p:GovernorTestHooks=true', '--', '--publication-access', $root, $governor)
+        & $DotNetPath run --project $project --configuration Release @arguments
         if ($LASTEXITCODE) {
             $script:failures++
             Write-Output ('FAIL publication-access run exited ' + $LASTEXITCODE)

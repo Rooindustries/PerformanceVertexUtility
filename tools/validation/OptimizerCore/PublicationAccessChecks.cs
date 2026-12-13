@@ -15,7 +15,9 @@ using RooIndustries.Storage;
 
 static class PublicationAccessChecks
 {
-    public static void Run(Action<bool, string> check, string folder, string governor)
+    internal delegate void MoveCheck(Action<bool, string> check, SecurityIdentifier owner, SafeAccessTokenHandle other);
+
+    public static void Run(Action<bool, string> check, string folder, string governor, MoveCheck? moves = null)
     {
         var type = Assembly.LoadFrom(governor).GetType("RooIndustries.Storage.Publication", true)!;
         using var user = StandardUser();
@@ -40,7 +42,7 @@ static class PublicationAccessChecks
             check(Contends(open, Secure), $"The folder copy opens the mutex created by the {name}");
         }
 
-        try { SecondAccountSquat(check, folder, type, user); }
+        try { SecondAccountSquat(check, folder, type, user, moves); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
             check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
@@ -302,8 +304,8 @@ static class PublicationAccessChecks
         return Blocks(held, other);
     }
 
-    private static void SecondAccountSquat(
-        Action<bool, string> check, string folder, Type governor, SafeAccessTokenHandle ownerToken)
+    private static void SecondAccountSquat(Action<bool, string> check, string folder, Type governor,
+        SafeAccessTokenHandle ownerToken, MoveCheck? moves)
     {
         var name = "RooIndustries" + Guid.NewGuid().ToString("N")[..7];
         using var password = RandomPassword();
@@ -376,6 +378,11 @@ static class PublicationAccessChecks
             OtherAccountRoot(check, sid!, name, password);
             SecondIdentityOrders(check, folder, ownerSid, name, password);
             OtherAccountSaves(check, controlPath, ownerSid, name, password);
+            if (moves is not null)
+            {
+                using var other = Logon(name, password);
+                moves(check, ownerSid, other);
+            }
 
             var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
             var writes = new (string Name, Action<string, byte[]> Save)[]

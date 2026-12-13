@@ -19,7 +19,11 @@ void Check(bool condition, string message)
 }
 if (args is ["--publication-access", var location, var worker])
 {
+#if GOVERNOR_TEST_HOOKS
+    PublicationAccessChecks.Run(Check, location, worker, DataFolderChecks.EveryOrderPublication);
+#else
     PublicationAccessChecks.Run(Check, location, worker);
+#endif
     return;
 }
 if (args is ["--publication-squat-child", var marker, var ownerSid, var readyPath])
