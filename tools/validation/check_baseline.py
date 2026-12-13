@@ -301,10 +301,12 @@ def fixture_cleanup_binding_violations(source):
 
 def fixture_cleanup_tail_violations(source):
     function, branch, depth = '', '', 0
+    tail_depth, tail_return_depth = 0, None
     for number, line in enumerate(source.splitlines(), 1):
         match = re.match(r'function\s+([\w-]+)', line, re.I)
         if match:
             function = match[1].lower()
+            tail_depth, tail_return_depth = 0, None
         stripped = line.strip()
         if function == 'get-removal' and stripped == "if ($name -in 'Start-Process','saps','start') {":
             branch = 'resolved'
@@ -315,6 +317,18 @@ def fixture_cleanup_tail_violations(source):
             if depth == 0:
                 branch = 'after'
         if function == 'get-commandtail':
+            change = line.count('{') - line.count('}')
+            if (tail_return_depth is not None and re.search(r'^\s*}\s*(?:else|elseif)\b', line, re.I) and
+                    not re.search(r'EncodedCommand', line, re.I)):
+                tail_return_depth = None
+            if tail_return_depth is None and re.search(
+                    r'\b(?:if|elseif)\b.*\$Text.*EncodedCommand.*\{\s*$', line, re.I):
+                tail_return_depth = tail_depth + change
+            if tail_return_depth is not None and re.search(r'\breturn\b', line, re.I):
+                yield number
+            tail_depth += change
+            if tail_return_depth is not None and tail_depth < tail_return_depth:
+                tail_return_depth = None
             continue
         encoded = re.search(r'\bGet-EncodedFlag\s+\$|\bGet-CommandTail\b.*\s-Encoded\b', line, re.I)
         resolved = (branch == 'resolved' and not re.search(r'\bGet-EncodedFlag\b', line, re.I) and
@@ -592,6 +606,25 @@ def fixture_cleanup_negative_controls():
             [], {ps: source, ps.replace('Example', 'Safe'): encoded_arguments('Get-Item', inline)},
             [f'{ps}:{len(source.splitlines())}: unsafe recursive cleanup'])
 
+    for label, source in {
+        'direct-command': (
+            "Start-Process pwsh -ArgumentList '-Command',"
+            "'Get-Item -LiteralPath fixture-EncodedCommand -Force'"),
+        'c-splat': ("$opts = @{ArgumentList = @('-c','Get-Item -LiteralPath fixture-EncodedCommand -Force')}\n"
+                    'Start-Process pwsh @opts'),
+        'array-copy': ("$parts = @('-Command','Get-Command -Name ConvertTo-EncodedCommand "
+                       "-ErrorAction SilentlyContinue')\n$copy = $parts\n"
+                       'Start-Process pwsh -ArgumentList $copy'),
+    }.items():
+        path = f'backend/scripts/Test-CommandFlagBoundary-{label}.ps1'
+        cases[f'command flag boundary / {label}'] = ([], {path: source}, [])
+
+    quoted = (f"""$a = '-EncodedCommand "{safe_encoded}"'\n"""
+              f"""Start-Process pwsh -ArgumentList $a,'-EncodedArguments','{serialized(delete)}'""")
+    path = 'backend/scripts/Test-ResolvedFlag-quoted-value-serialized-tail.ps1'
+    cases['resolved encoded flag / quoted value with serialized tail'] = (
+        [], {path: quoted}, [f'{path}:2: unsafe recursive cleanup'])
+
     flag = f"$a = '-EncodedCommand {safe_encoded}'\n"
     plain_delete = base64.b64encode('Remove-Item fixture -Recurse'.encode('utf-16le')).decode()
     for label, source in {
@@ -780,6 +813,13 @@ def fixture_cleanup_negative_controls():
         not any(fixture_cleanup_tail_violations(scanner)) and
         all(any(fixture_cleanup_tail_violations(scanner.replace(marker, marker + '\n    ' + read, 1)))
             for read in reads))
+    dropped_tail = "} elseif (!$Flag -and !$items.Count) {"
+    failed_read = (r"} elseif (!$Flag -and !$items.Count -and $Text -match "
+                   r"'(?:^|\s)--?EncodedCommand\b') {")
+    mutation = scanner.replace(dropped_tail, failed_read, 1)
+    results['command tail self-check / decode failure returns without tail'] = (
+        dropped_tail in scanner and not any(fixture_cleanup_tail_violations(scanner)) and
+        any(fixture_cleanup_tail_violations(mutation)))
     branch = "            if ($name -in 'Start-Process','saps','start') {"
     for label, (anchor, feed) in {
         'flags after the launch branch': ('            $nested = @()', '            $flags = @(Get-EncodedFlag $node)'),

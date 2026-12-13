@@ -83,7 +83,7 @@ function Get-CSharpRemoval($Text, $Offset, $Context, $Targets) {
                     $launch += ' ' + $reference.GetSyntax([Threading.CancellationToken]::None)
                 }
             }
-            $tail = Get-CommandTail -Text $launch -Encoded
+            $tail = Get-CommandTail -Text ($launch.Replace('"', ' ').Replace("'", ' ')) -Encoded
             if ($tail) {
                 $decoded = Get-EncodedBody $tail.Value
                 if (!$decoded) {
@@ -345,13 +345,13 @@ function Get-CommandTail($Flag, $Text, [switch]$Encoded, $Pieces) {
         else { $evidence += ' ' + $piece.Evidence }
     }
     if (!$Encoded) {
-        if ($Text -match '(?s)(?:^|\s)-(Command|c)\s+(.+)$') {
+        if ($Text -match '(?s)(?:^|\s)--?(Command|c)\b\s+(.+)$') {
             [pscustomobject]@{ Value = $Matches[2] }
         }
         return
     }
     $value = $null
-    if ($Text -match '(?s)^(.*?)--?EncodedCommand\s+([^\s"]+)(.*)$') {
+    if ($Text -match '(?s)^(.*?)(?:^|\s)--?EncodedCommand\b\s+([^\s"]+)(.*)$') {
         $value = $Matches[2]
         $evidence = $Matches[1] + ' ' + $Matches[3]
         if ($Flag -is [ExpandableStringExpressionAst]) {
@@ -359,9 +359,10 @@ function Get-CommandTail($Flag, $Text, [switch]$Encoded, $Pieces) {
             if ($argument.Count) { $value = $argument[0] }
             $evidence += ' ' + ((Resolve-Value $Flag).Evidence -join ' ')
         }
-    } elseif (!$Flag -and !$items.Count) {
-        return
-    } elseif ($Text -match '--?EncodedCommand\s*$') {
+    } elseif ($Text -match '(?s)(?:^|\s)--?EncodedCommand\b\s+(.+)$') {
+        $value = $Matches[1]
+        $evidence += ' ' + $Matches[1]
+    } elseif ($Text -match '(?:^|\s)--?EncodedCommand\b\s*$') {
         $part = $Flag
         while ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus' -and
             $part.Parent.Right -eq $part) {
@@ -370,6 +371,12 @@ function Get-CommandTail($Flag, $Text, [switch]$Encoded, $Pieces) {
         if ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus') {
             $value = $part.Parent.Right
         }
+        if (!$value -and !$items.Count) {
+            $value = $Text
+            $evidence += ' ' + $Text
+        }
+    } elseif (!$Flag -and !$items.Count) {
+        return
     }
     if (!$value -and $items.Count) {
         $value = $items[0]
@@ -379,7 +386,7 @@ function Get-CommandTail($Flag, $Text, [switch]$Encoded, $Pieces) {
         if ($item -is [Ast]) { $item = @(Resolve-Value $item -AsText $true) }
         $evidence += ' ' + ($item.Evidence -join ' ')
     }
-    foreach ($match in [regex]::Matches($evidence, '(?i)-EncodedArguments[''"]?\s+[''"]?([a-z0-9+/=]+)')) {
+    foreach ($match in [regex]::Matches($evidence, '(?i)(?:^|\s)--?EncodedArguments\b[''"]?\s+[''"]?([a-z0-9+/=]+)')) {
         $evidence += ' ' + (Get-EncodedBody $match.Groups[1].Value)
     }
     if (!$value) { $value = $Flag }
@@ -519,7 +526,7 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             if ($node.Value -match '^\s*(using System|namespace |public (static )?class )' -or
                 $node.Value -match '^\s*(?:System\.IO\.)?Directory\.Delete') {
                 Get-CSharpRemoval $node.Value $line "$(Get-Owner $node)/embedded" @()
-            } elseif ((Test-DeleteToken $node.Value) -or $node.Value -match '-EncodedCommand') {
+            } elseif ((Test-DeleteToken $node.Value) -or $node.Value -match '(?:^|\s)--?EncodedCommand\b') {
                 Get-Removal $node.Value $line "$(Get-Owner $node)/embedded" @()
             }
             continue
