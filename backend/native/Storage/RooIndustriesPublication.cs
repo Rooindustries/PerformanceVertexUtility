@@ -402,14 +402,14 @@ namespace RooIndustries.Storage
             }
         }
 
-        static string Acquire(SecurityIdentifier sid, string boundary, string alias)
+        static string Acquire(SecurityIdentifier sid, string alias, string key)
         {
             lock (Leases)
             {
                 KeyValuePair<SafeHandle, int> lease;
-                SafeHandle space = Leases.TryGetValue(alias, out lease) ? lease.Key : OpenNamespace(sid, boundary, alias);
-                Leases[alias] = new KeyValuePair<SafeHandle, int>(space, lease.Value + 1);
-                return alias;
+                SafeHandle space = Leases.TryGetValue(key, out lease) ? lease.Key : OpenNamespace(sid, alias);
+                Leases[key] = new KeyValuePair<SafeHandle, int>(space, lease.Value + 1);
+                return key;
             }
         }
 
@@ -449,24 +449,19 @@ namespace RooIndustries.Storage
             return Open(marker, sid);
         }
 
-        static string Alias(string key)
-        {
-            using (var sha = SHA256.Create())
-                return "RooIndustriesPublication-" + BitConverter.ToString(
-                    sha.ComputeHash(Encoding.UTF8.GetBytes(key)), 0, 16).Replace("-", "");
-        }
-
         public static Gate Open(string marker, SecurityIdentifier sid)
         {
-            string boundary = Alias(marker + "|" + sid.Value), alias;
-            using (var caller = WindowsIdentity.GetCurrent())
-                alias = Alias(marker + "|" + sid.Value + "|" + caller.User.Value);
+            string alias, key;
+            using (var sha = SHA256.Create())
+                alias = "RooIndustriesPublication-" + BitConverter.ToString(
+                    sha.ComputeHash(Encoding.UTF8.GetBytes(marker + "|" + sid.Value)), 0, 16).Replace("-", "");
+            using (var caller = WindowsIdentity.GetCurrent()) key = alias + "|" + caller.User.Value;
             var attributes = Permissions(sid, SynchronizeAndModify);
             string space = null;
             Mutex result = null;
             try
             {
-                try { space = Acquire(sid, boundary, alias); }
+                try { space = Acquire(sid, alias, key); }
                 catch (System.ComponentModel.Win32Exception error)
                 {
                     using (var identity = WindowsIdentity.GetCurrent())
@@ -491,12 +486,12 @@ namespace RooIndustries.Storage
             finally { LocalFree(attributes.Descriptor); }
         }
 
-        static NamespaceHandle OpenNamespace(SecurityIdentifier sid, string name, string alias)
+        static NamespaceHandle OpenNamespace(SecurityIdentifier sid, string alias)
         {
             const uint traverse = 2, createObject = 4;
             var bytes = new byte[sid.BinaryLength];
             sid.GetBinaryForm(bytes, 0);
-            IntPtr boundary = CreateBoundaryDescriptor(name, 0);
+            IntPtr boundary = CreateBoundaryDescriptor(alias, 0);
             if (boundary == IntPtr.Zero) Fail();
             try
             {
