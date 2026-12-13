@@ -213,7 +213,7 @@ public static class DataFolder
         var marker = PolicyRootSecurity.MarkerName(root);
         if (Load(marker) is null) return;
         using var identity = WindowsIdentity.GetCurrent();
-        using var mutex = RooIndustries.Storage.Publication.Open(marker, identity.User!);
+        using var mutex = RooIndustries.Storage.Publication.Open(marker, RooIndustries.Storage.Publication.Recorded(marker) ?? identity.User!);
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
         if (!held) return;
