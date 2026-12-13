@@ -236,6 +236,28 @@ try {
     $held.Kill()
     Assert (@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count -eq 0) 'Enforcement happened with the desktop app closed'
 
+    $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
+    $markerName=Get-RooIndustriesDataRootMarkerName $policyRoot
+    $savedMarker=$markers.GetValue($markerName)
+    try {
+        foreach($case in @(@{problem='Missing';reason='has no protection record'},@{problem='NotUser';reason='must identify a Windows user'})){
+            if($case.problem -eq 'Missing'){$markers.DeleteValue($markerName)}else{$markers.SetValue($markerName,'S-1-5-32-544',[Microsoft.Win32.RegistryValueKind]::String)}
+            $identity=Get-WorkerIdentity
+            if($identity){$process=Get-Process -Id $identity.processId;Stop-Process -Id $identity.processId -Force;Stop-Fixture $process}
+            $runs=@(1,2|ForEach-Object {
+                $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')) -join "`n"
+                [pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
+            })
+            $lines=@(Get-Content -LiteralPath (Join-Path $policyRoot 'logs\governor.log') -Encoding UTF8|Where-Object {$_ -like ('*lock record was refused: {"problem":"'+$case.problem+'"*')})
+            $status=Core 'policy-status'
+            Note ('refusedStart'+$case.problem) ([ordered]@{exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.message});logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
+            Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 2 -and (Same (Read-Controls $first) $wanted) -and $lines.Count -eq 1 -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, puts nothing back, logs it once and its status shows it')
+            $markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
+        }
+    } finally {$markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String);$markers.Dispose()}
+    $restarted=Worker 'Sync'
+    Assert ($restarted.worker.hostRunning -eq $true -and $null -ne (Wait-Until {Same (Read-Controls $first) $wanted} 10)) 'With its lock record back the governor runs again and keeps the rules applied'
+
     $workerIdentity=Get-WorkerIdentity
     $workerProcess=Get-Process -Id $workerIdentity.processId
     Start-Sleep -Seconds 5
