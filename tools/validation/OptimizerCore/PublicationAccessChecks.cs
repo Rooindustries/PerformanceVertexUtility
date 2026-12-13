@@ -349,17 +349,13 @@ static class PublicationAccessChecks
             }
             var controlPath = CreateControlFolder(ownerSid, sid!);
             control = controlPath;
-            var fixture = WindowsIdentity.RunImpersonated(ownerToken, () =>
-            {
-                var path = CreatePerUserRoot(controlPath, ownerSid);
-                var actualOwner = new DirectoryInfo(path).GetAccessControl()
-                    .GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
-                    ?? throw new InvalidOperationException("The per-user save root has no owner.");
-                return (Path: path, Owner: actualOwner);
-            });
-            root = fixture.Path;
-            check(fixture.Owner == ownerSid, "The per-user save root is owned by its fixture owner");
-            if (fixture.Owner != ownerSid)
+            var fixture = CreatePerUserRoot(controlPath, ownerSid);
+            var fixtureOwner = new DirectoryInfo(fixture).GetAccessControl()
+                .GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
+                ?? throw new InvalidOperationException("The per-user save root has no owner.");
+            root = fixture;
+            check(fixtureOwner == ownerSid, "The per-user save root is owned by its fixture owner");
+            if (fixtureOwner != ownerSid)
                 throw new InvalidOperationException("The per-user save root is not owned by its fixture owner.");
             Publication.Record(root, ownerSid);
             var runtime = CreateRuntimeCopy(controlPath, ownerSid, sid!);
@@ -418,7 +414,7 @@ static class PublicationAccessChecks
                 }
                 catch (Exception error)
                 {
-                    blocked.Add(write.Name + " (" + (error.InnerException ?? error).GetType().Name + ")");
+                    blocked.Add(write.Name + " (" + error.ToString() + ")");
                 }
             }
             check(child.Alive, "The second local account held the legacy save name until the last save finished");

@@ -248,14 +248,47 @@ static partial class DataFolderChecks
             var saved = saveError is null && finalValue == value;
             var saveDetails = saveError is null || namedRefusal ? "" :
                 " Save exception: " + saveError.GetType().Name + ": " + saveError.Message;
-            check(saved || namedRefusal && finalValue is null,
-                Failure("the final folder has the save or D43 refused without changing it." + saveDetails));
-            var oldOnly = !saved && H.Aside(root, "legacy").Any(folder =>
+            if (otherAccount)
             {
-                var oldPath = Path.Combine(folder, relativePath);
-                return File.Exists(oldPath) && OperationFiles.ReadAllText(oldPath) == value;
-            });
-            check(!oldOnly, Failure("no post-MOVING value remains only in the old tree."));
+                check(saveError is null || namedRefusal,
+                    Failure("the other-account save completed or returned the named D43 refusal." + saveDetails));
+                var expected = System.Text.Encoding.UTF8.GetBytes(value);
+                var legacyCopies = H.Aside(root, "legacy").Count(folder =>
+                {
+                    var oldPath = Path.Combine(folder, relativePath);
+                    return File.Exists(oldPath) && File.ReadAllBytes(oldPath).SequenceEqual(expected);
+                });
+                if (saveError is null)
+                {
+                    check(finalValue is null,
+                        Failure("the other-account save is absent from the protected folder." + saveDetails));
+                    check(legacyCopies == 1,
+                        Failure("the other-account save appears in exactly one legacy folder." + saveDetails));
+                    var logPath = Path.Combine(root, "logs", "data-folder-migration.log");
+                    var loggedPath = relativePath.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+                    var logged = File.Exists(logPath) && File.ReadAllLines(logPath).Contains(
+                        "Not carried over: " + loggedPath, StringComparer.Ordinal);
+                    check(logged, Failure("the move log names the uncarried other-account file." + saveDetails));
+                }
+                else if (namedRefusal)
+                {
+                    check(finalValue is null,
+                        Failure("the D43 refusal leaves no file in the protected folder." + saveDetails));
+                    check(legacyCopies == 0,
+                        Failure("the D43 refusal leaves no matching legacy copy." + saveDetails));
+                }
+            }
+            else
+            {
+                check(saved || namedRefusal && finalValue is null,
+                    Failure("the final folder has the save or D43 refused without changing it." + saveDetails));
+                var oldOnly = !saved && H.Aside(root, "legacy").Any(folder =>
+                {
+                    var oldPath = Path.Combine(folder, relativePath);
+                    return File.Exists(oldPath) && OperationFiles.ReadAllText(oldPath) == value;
+                });
+                check(!oldOnly, Failure("no post-MOVING value remains only in the old tree."));
+            }
         }
         catch (Exception error) { check(false, Failure("the race setup failed: " + error.Message)); }
         finally
