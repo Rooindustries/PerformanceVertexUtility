@@ -138,7 +138,15 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $summary=$Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))
     $unknownSkips=@($skips|Where-Object {$knownSkips[$Name] -cnotcontains $_})
     if($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -and -not$unknownSkips.Count){foreach($skip in $skips){Skip $summary $skip}}
-    else{Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) $summary (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')}
+    else{
+        $detail=@($output|Where-Object {$_ -match 'FAIL|error|Exception'}|Select-Object -First 3)
+        $detail+=@($unknownSkips|ForEach-Object {'unrecognized skip: '+$_})
+        if(-not$detail.Count){
+            $detail=@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3)
+        }
+        $valid=$ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0
+        Check $valid $summary ($detail -join ' / ')
+    }
 }
 function Uninstall-App {
     $uninstaller=Get-ChildItem -LiteralPath $app -Filter 'unins*.exe' -ErrorAction SilentlyContinue|Select-Object -First 1
