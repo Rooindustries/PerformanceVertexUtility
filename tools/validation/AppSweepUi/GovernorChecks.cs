@@ -160,7 +160,6 @@ static partial class GovernorChecks
             await RuleValues(check);
             await EditSameName(check);
             await RealSnapshot(check);
-            await StrandedRecords(check);
             RealPathRules(check);
             await Scheduled(check);
             await Details(check);
@@ -920,22 +919,6 @@ static partial class GovernorChecks
                     && firstView.Contains("State: off") && firstView.Contains("Detail: ") && !Directory.Exists(root),
                 "First open shows the governor off without a protection warning or creating the rules folder");
             OperationFiles.Write(Path.Combine(store.RulesDirectory, ruleId + ".json"), rule);
-            var marker = PolicyRootSecurity.MarkerName(root);
-            using (var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(PolicyRootSecurity.MarkerKey))
-            {
-                if (key.GetValue(marker) is not null) throw new IOException("The fixture marker already exists.");
-                key.SetValue(marker, owner.UserSid);
-                try
-                {
-                    var configured = GovernorProbe.Read(root);
-                    var configuredView = await View(configured);
-                    check(configured.Rules.Length == 1 && configured.Worker is { HostRunning: false, Refused: null }
-                            && configuredView.Any(line =>
-                                line.StartsWith("Rule Real rule: ", StringComparison.Ordinal)),
-                        "The first recorded rule appears without a missing-record warning");
-                }
-                finally { key.DeleteValue(marker); }
-            }
             const string missing = "Detail: The rules folder has no protection record. "
                 + "Open the app as an administrator to protect it again.";
             check((await View(GovernorProbe.Read(root))).Contains(missing),

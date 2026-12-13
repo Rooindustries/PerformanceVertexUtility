@@ -53,6 +53,32 @@ if (args is ["--image-holder", var imagePath, var imageMilliseconds])
 }
 if (args is ["--killed-writer-child", var killedPath]) { KilledWriterChecks.Child(killedPath); return; }
 #if GOVERNOR_TEST_HOOKS
+if (args is ["--governor-records", var uiExecutable])
+{
+    var fixtureKey = @"Software\RooIndustriesGovernorFixture-" + Guid.NewGuid().ToString("N");
+    using var owned = OwnedRegistryKey.Create(Microsoft.Win32.Registry.LocalMachine, fixtureKey);
+    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", fixtureKey);
+    var recordsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "roo-industries-governor-records-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        PolicyRootSecurity.Secure(recordsRoot);
+        var launch = new ProcessStartInfo(uiExecutable)
+        {
+            UseShellExecute = false, ArgumentList = { "governor-records", recordsRoot }
+        };
+        using var ui = Process.Start(launch) ?? throw new IOException("Governor records check did not start.");
+        if (!ui.WaitForExit(60000))
+        {
+            ui.Kill(true);
+            if (!ui.WaitForExit(5000)) throw new TimeoutException("Governor records check did not exit.");
+            throw new TimeoutException("Governor records check timed out.");
+        }
+        Check(ui.ExitCode == 0, "The protected governor records render correctly");
+    }
+    finally { if (Directory.Exists(recordsRoot)) Directory.Delete(recordsRoot, true); }
+    return;
+}
 if (args is ["--publication-child", var folder, var role]) { PublicationChecks.Child(folder, role); return; }
 if (args is ["--publication", var volume, var publicationLabel])
 {
