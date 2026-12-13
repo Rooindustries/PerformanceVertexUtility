@@ -33,7 +33,7 @@ public static class EarlierVersion
     public const string Refusal = Line + " The app cannot check that nobody changed it, so it needs your confirmation first.";
 }
 
-public static class PolicyRootSecurity
+public static partial class PolicyRootSecurity
 {
     public const string NotAdministrator = "Saved rules need administrator rights. Open the app as an administrator and try again.";
     public static string MarkerKey =>
@@ -340,10 +340,10 @@ public static class PolicyRootSecurity
         public void Reset() { Kept.Clear(); Copied.Clear(); Retire.Clear(); DroppedFolders.Clear(); }
     }
 
-    [Conditional("GOVERNOR_TEST_HOOKS")]
-    private static void Pause(string at)
-    {
+    private static partial void Pause(string at);
 #if GOVERNOR_TEST_HOOKS
+    private static partial void Pause(string at)
+    {
         if (!string.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT") ?? "detached", at, StringComparison.OrdinalIgnoreCase) ||
             !int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"), out var pause) || pause <= 0) return;
         if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY") is { Length: > 0 } ready && EventWaitHandle.TryOpenExisting(ready, out var reached))
@@ -355,15 +355,16 @@ public static class PolicyRootSecurity
                 throw new TimeoutException("The move was not released at " + at);
         }
         else Thread.Sleep(Math.Min(pause, 30000));
-#endif
     }
+#endif
 
-    private static void StrayPause()
-    {
+    private static partial void StrayPause();
 #if GOVERNOR_TEST_HOOKS
+    private static partial void StrayPause()
+    {
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_STRAY_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 5000));
-#endif
     }
+#endif
 
     private static void Migrate(string root, string parent, string name, SecurityIdentifier user, ProtectedFolder kind)
     {
