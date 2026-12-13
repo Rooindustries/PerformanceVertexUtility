@@ -411,11 +411,13 @@ static class PublicationAccessChecks
             var before = Listing();
             var acl = new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All);
             string blocked;
+            var unwritten = false;
             try { DownloadBlocker.Write(DownloadBlocker.Read(address), ControlValues.From(true)); blocked = "written"; }
-            catch (Exception error) { blocked = error.Message; }
-            check(blocked.Contains(reason) && blocked.Contains(other.Value) && !Directory.Exists(downloads) && Listing().SequenceEqual(before)
+            catch (Exception error) { blocked = error.Message; unwritten = error.Data[ControlExecution.Unwritten] is true; }
+            check(blocked.Contains(reason) && blocked.Contains(other.Value) && unwritten && !Directory.Exists(downloads) && Listing().SequenceEqual(before)
                 && new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All) == acl,
-                "A download blocker inside another account's recorded folder is refused, names that account and changes nothing: " + blocked);
+                "A download blocker inside another account's recorded folder is refused as nothing written, names that account and changes nothing: "
+                + blocked + (unwritten ? "" : " (not marked nothing written)"));
         }
         finally { Directory.Delete(controls, true); }
     }
