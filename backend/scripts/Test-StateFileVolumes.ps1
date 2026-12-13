@@ -9,6 +9,7 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-state-volumes-' + 
 $failures = 0
 $disks = New-Object System.Collections.Generic.List[string]
 $share = $null
+$mapped = $null
 function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { Write-Output "PASS $Message" } else { $script:failures++; Write-Output "FAIL $Message" }
 }
@@ -133,7 +134,7 @@ function Invoke-DiskPart([string[]]$Lines) {
     $output = diskpart /s $script
     if ($LASTEXITCODE) { throw ('diskpart failed: ' + ($output -join ' ')) }
 }
-function Mount-Volume([string]$FileSystem) {
+function Mount-Volume([string]$FileSystem, [string]$Folder) {
     $vhd = Join-Path $root ($FileSystem + '.vhdx')
     $letter = [char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1
     $disks.Add($vhd) | Out-Null
@@ -141,7 +142,9 @@ function Mount-Volume([string]$FileSystem) {
     $create = 'create vdisk file="' + $vhd + '" maximum=' + $size + ' type=expandable'
     $format = 'format fs=' + $FileSystem + ' quick label=pvustate'
     $select = 'select vdisk file="' + $vhd + '"'
-    Invoke-DiskPart @($create, $select, 'attach vdisk', 'create partition primary', $format, "assign letter=$letter")
+    $assign = @("assign letter=$letter")
+    if ($Folder) { $assign += 'assign mount=' + $Folder }
+    Invoke-DiskPart (@($create, $select, 'attach vdisk', 'create partition primary', $format) + $assign)
     return [string]$letter + ':\state'
 }
 function Test-FolderPermissions([string]$Parent) {
@@ -223,7 +226,13 @@ try {
     New-Item -ItemType Junction -Path $folderLink -Target $recordData | Out-Null
     try {
         Import-RooIndustriesTemporaryFile
-        function Set-LinkOwner([string]$Link, [string]$Sid) { $out = @(& icacls.exe $Link /setowner ('*' + $Sid) /L 2>&1); if ($LASTEXITCODE -ne 0) { throw ('The fixture link ' + $Link + ' could not be given to ' + $Sid + ': ' + ($out -join ' ')) } }
+        Add-Type -TypeDefinition 'using System;using System.ComponentModel;using System.Runtime.InteropServices;using System.Security.Principal;using Microsoft.Win32.SafeHandles;public static class RooIndustriesLinkOwner{[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern SafeFileHandle CreateFileW(string name,uint access,int share,IntPtr security,int mode,int flags,IntPtr template);[DllImport("advapi32.dll")]static extern int GetSecurityInfo(SafeHandle handle,int type,int information,out IntPtr owner,IntPtr group,IntPtr dacl,IntPtr sacl,out IntPtr security);[DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr block);public static string Of(string link){using(var handle=CreateFileW(link,0x20000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)){if(handle.IsInvalid)throw new Win32Exception();IntPtr owner,security;int error=GetSecurityInfo(handle,1,1,out owner,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out security);if(error!=0)throw new Win32Exception(error);try{return new SecurityIdentifier(owner).Value;}finally{LocalFree(security);}}}}'
+        function Set-LinkOwner([string]$Link, [string]$Sid) {
+            $out = @(& icacls.exe $Link /setowner ('*' + $Sid) /L 2>&1)
+            if ($LASTEXITCODE -ne 0) { throw ('The fixture link ' + $Link + ' could not be given to ' + $Sid + ': ' + ($out -join ' ')) }
+            $owner = [RooIndustriesLinkOwner]::Of($Link)
+            if ($owner -ne $Sid) { throw ('The fixture link ' + $Link + ' itself is owned by ' + $owner + ', not ' + $Sid) }
+        }
         function Save-Record([string]$Folder) { try { [RooIndustries.Storage.Publication]::Record($Folder, [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')); 'recorded' } catch { $_.Exception.GetBaseException().Message } }
         function Get-Left { @(Get-ChildItem -LiteralPath $recordData -Force | ForEach-Object { $_.Name }) -join ',' }
         Set-LinkOwner $recordLink ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
@@ -254,6 +263,38 @@ try {
     $saved = (Read-RooIndustriesOperationJson $driveFile).data.number -eq 2
     $marker = [RooIndustries.Storage.Publication]::Marker($drive)
     Check ($saved -and $marker -ceq $drive.ToUpperInvariant()) 'A drive-root save keeps its absolute folder marker'
+    $driveRecord = Join-Path $drive 'record'
+    New-Item -ItemType Directory -Path $driveRecord | Out-Null
+    $driveSaved = Save-Record $driveRecord
+    $driveLeft = @(Get-ChildItem -LiteralPath $driveRecord -Force | ForEach-Object { $_.Name }) -join ','
+    Check ($driveSaved -eq 'recorded' -and $driveLeft -eq 'lock-boundary.sid') ('A lock record saved by its drive-letter path lands there: ' + $driveSaved + ' ' + $driveLeft)
+    $mountFolder = Join-Path $root 'mounted'
+    New-Item -ItemType Directory -Path $mountFolder | Out-Null
+    $mountedData = Join-Path ([IO.Path]::GetPathRoot((Mount-Volume 'ntfs' $mountFolder))) 'data'
+    try {
+        New-Item -ItemType Directory -Path $mountedData | Out-Null
+        function Get-MountedLeft { @(Get-ChildItem -LiteralPath $mountedData -Force | ForEach-Object { $_.Name }) -join ',' }
+        Set-LinkOwner $mountFolder ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        $userMount = Save-Record (Join-Path $mountFolder 'data'); $userMountLeft = Get-MountedLeft
+        Set-LinkOwner $mountFolder 'S-1-5-32-544'
+        $adminMount = Save-Record (Join-Path $mountFolder 'data'); $adminMountLeft = Get-MountedLeft
+    } finally {
+        $out = @(& mountvol.exe ($mountFolder + '\') /D 2>&1)
+        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the mount point ' + $mountFolder + ': ' + ($out -join ' ')) }
+    }
+    Check ($userMount -like ('*The link ' + $mountFolder + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userMountLeft -eq '') ('A lock record saved through a folder-mounted volume this user owns is refused naming the mount folder and leaves nothing on the volume: ' + $userMount + ' ' + $userMountLeft)
+    Check ($adminMount -eq 'recorded' -and $adminMountLeft -eq 'lock-boundary.sid') ('A lock record saved through a folder-mounted volume Administrators own lands on that volume: ' + $adminMount + ' ' + $adminMountLeft)
+    $substData = Join-Path $root 'subst-target\data'
+    New-Item -ItemType Directory -Path $substData | Out-Null
+    $substDrive = [string]([char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1) + ':'
+    $out = @(& subst.exe $substDrive (Split-Path $substData -Parent) 2>&1)
+    if ($LASTEXITCODE) { throw ('subst could not create ' + $substDrive + ': ' + ($out -join ' ')) }
+    try { $substed = Save-Record ($substDrive + '\data'); $substLeft = @(Get-ChildItem -LiteralPath $substData -Force).Count }
+    finally {
+        $out = @(& subst.exe $substDrive /D 2>&1)
+        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the substituted drive ' + $substDrive + ': ' + ($out -join ' ')) }
+    }
+    Check ($substed -like ('*The drive ' + $substDrive + '\ is substituted or mapped and has no owner*') -and $substLeft -eq 0) ('A lock record saved on a substituted drive is refused naming the drive and leaves nothing in its folder: ' + $substed)
     foreach ($format in @(@('FAT32', 'fat32'), @('exFAT', 'exfat'))) {
         $volume = Mount-Volume $format[1]
         Test-Writers $format[0] $volume $false
@@ -275,7 +316,21 @@ try {
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     New-SmbShare -Name $share -Path $shared -FullAccess $user | Out-Null
     Test-Writers 'Network share' ("\\localhost\$share\state") $false
+    $mappedData = Join-Path $shared 'mapped-data'
+    New-Item -ItemType Directory -Path $mappedData | Out-Null
+    $mapDrive = [string]([char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1) + ':'
+    $out = @(& net.exe use $mapDrive ("\\localhost\$share") 2>&1)
+    if ($LASTEXITCODE -eq 0) {
+        $mapped = $mapDrive
+        $mappedSaved = Save-Record ($mapDrive + '\mapped-data')
+        $mappedLeft = @(Get-ChildItem -LiteralPath $mappedData -Force).Count
+        Check ($mappedSaved -like ('*The drive ' + $mapDrive + '\ is substituted or mapped and has no owner*') -and $mappedLeft -eq 0) ('A lock record saved on a drive mapped to a network share is refused naming the drive and leaves nothing on the share: ' + $mappedSaved)
+    } else { Write-Output ('SKIP mapped drive: net use could not map the fixture share (' + ($out -join ' ') + '); the redirector prefix test in Publication.Device covers it') }
 } finally {
+    if ($mapped) {
+        $out = @(& net.exe use $mapped /delete /y 2>&1)
+        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the mapped drive ' + $mapped + ': ' + ($out -join ' ')) }
+    }
     if ($share) {
         try { Remove-SmbShare -Name $share -Force } catch { Check $false ('Fixture cleanup removes the share ' + $share + ': ' + $_.Exception.Message) }
     }

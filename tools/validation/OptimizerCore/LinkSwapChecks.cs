@@ -1,5 +1,8 @@
 #if GOVERNOR_TEST_HOOKS
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
 using RooIndustries.Storage;
 using H = DataRootHarness;
@@ -17,6 +20,31 @@ static class LinkSwapChecks
             Swap(check, at, user, "state save", rules => OperationFiles.Write(Path.Combine(rules, "host.json"), new Dictionary<string, int> { ["value"] = 1 }, within: rules));
             Swap(check, at, user, "governor log", rules => GovernorLog.Write(rules, new GovernorAdoption(0, false)));
         }
+        Unmapped(check);
+    }
+
+    static void Unmapped(Action<bool, string> check)
+    {
+        var root = Path.Combine(H.Local, H.Name("resolve-failure"));
+        var rules = Path.Combine(root, "rules");
+        Directory.CreateDirectory(rules);
+        Publication.Failing = 1920;
+        try
+        {
+            string logged, saved;
+            try { GovernorLog.Write(rules, new GovernorAdoption(0, false)); logged = "returned"; }
+            catch (Exception error) { logged = error.GetType().Name; }
+            try { OperationFiles.Write(Path.Combine(rules, "host.json"), new Dictionary<string, int> { ["value"] = 1 }, within: rules); saved = "written"; }
+            catch (Exception error) { saved = error.GetType().Name + " " + error.HResult.ToString("X8"); }
+            var left = Directory.GetFileSystemEntries(rules, "*", SearchOption.AllDirectories);
+            check(logged == "returned" && saved == "IOException 80070780" && left.Length == 0,
+                $"An unmapped Windows error while resolving the rules folder leaves the governor's log call running and fails the state save as an IO error carrying the code, writing nothing: log {logged}; save {saved}; left {string.Join(",", left.Select(Path.GetFileName))}");
+        }
+        finally
+        {
+            Publication.Failing = 0;
+            Directory.Delete(root, true);
+        }
     }
 
     static void Link(string link, string target, string owner)
@@ -24,7 +52,22 @@ static class LinkSwapChecks
         H.Junction(link, target);
         var (exit, output) = H.Run("icacls.exe", "\"" + link + "\" /setowner *" + owner + " /L");
         if (exit != 0) throw new InvalidOperationException("icacls could not set the owner of " + link + ": " + output);
+        using var handle = CreateFileW(link, 0x20000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (handle.IsInvalid) throw new Win32Exception();
+        var error = GetSecurityInfo(handle, 1, 1, out var sid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var security);
+        if (error != 0) throw new Win32Exception(error);
+        string read;
+        try { read = new SecurityIdentifier(sid).Value; }
+        finally { LocalFree(security); }
+        if (read != owner) throw new InvalidOperationException("The link " + link + " itself is owned by " + read + ", not " + owner);
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, int share, IntPtr security, int mode, int flags, IntPtr template);
+    [DllImport("advapi32.dll")]
+    static extern int GetSecurityInfo(SafeHandle handle, int type, int information, out IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl, out IntPtr security);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr block);
 
     static void Swap(Action<bool, string> check, string at, string user, string label, Action<string> write)
     {
