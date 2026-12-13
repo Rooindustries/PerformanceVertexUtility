@@ -126,6 +126,11 @@ public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRec
     internal override bool Valid => Failure is { Valid: true };
 }
 
+public sealed record GovernorStopIgnored(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
+
 public sealed record GovernorSessionConflict(string RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
 {
     internal override bool Valid => ProcessPolicyStore.IsRuleId(RuleId) && Controls is { Length: > 0 } && Controls.All(ProcessTarget.ControlNames.Contains)
@@ -161,6 +166,7 @@ public static class GovernorLog
         [typeof(GovernorRulesUnusable)] = "The running governor could not use saved rules",
         [typeof(GovernorReloadFailed)] = "The governor stopped because its saved state could not be reloaded",
         [typeof(GovernorSessionConflict)] = "Refused a rule change because a game session controls the same settings",
+        [typeof(GovernorStopIgnored)] = "Ignored a stop request that does not name this governor",
     };
 
     public static T WithReason<T>(this T error, GovernorReason reason) where T : Exception

@@ -593,6 +593,7 @@ public sealed partial class ProcessPolicyHost
     private static string Key(SnapshotProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
 
     private readonly string _stopName = OperationOwner.Current().UserSid;
+    private readonly HashSet<GovernorFailure> _stopsIgnored = [];
     public ProcessPolicyHost(ProcessPolicyStore store, Func<RunningProcess, bool> excluded)
     {
         _store = store;
@@ -762,20 +763,31 @@ public sealed partial class ProcessPolicyHost
         catch (Exception error) { _state.Errors = ["Governor settings could not be read: " + error.Message]; return true; }
     }
 
-    private bool StopRequested() => File.Exists(_store.StopPath) && Names(OperationFiles.Read<PolicyStopRequest>(_store.StopPath)) || MachineStopRequested();
+    private bool StopRequested() => Names(() => File.Exists(_store.StopPath) ? OperationFiles.Read<PolicyStopRequest>(_store.StopPath) : null) || Names(MachineStopRequest);
 
-    private bool MachineStopRequested()
+    private PolicyStopRequest? MachineStopRequest()
     {
         using var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
         using var key = machine.OpenSubKey(PolicyRootSecurity.StopKey);
-        return key?.GetValue(_stopName) is { } value && Names(JsonSerializer.Deserialize<PolicyStopRequest>((string)value, OperationFiles.Json)
-            ?? throw new InvalidDataException("The governor stop request is empty."));
+        return key?.GetValue(_stopName) is { } value ? JsonSerializer.Deserialize<PolicyStopRequest>((string)value, OperationFiles.Json)
+            ?? throw new InvalidDataException("The governor stop request is empty.") : null;
     }
 
-    private bool Names(PolicyStopRequest request)
+    private bool Names(Func<PolicyStopRequest?> read)
     {
-        request.Owner.Verify();
-        return request.Host == _state.Host;
+        try
+        {
+            if (read() is not { } request) return false;
+            request.Owner.Verify();
+            request.Host.Verify(_state.Host!);
+            return true;
+        }
+        catch (Exception error)
+        {
+            var failure = GovernorFailure.Of(error);
+            if (_stopsIgnored.Add(failure)) GovernorLog.Write(_store.Root, new GovernorStopIgnored(failure));
+            return false;
+        }
     }
 
     private void LogRules(GovernorFailure? folder, (string Rule, GovernorFailure Failure)[] failed)

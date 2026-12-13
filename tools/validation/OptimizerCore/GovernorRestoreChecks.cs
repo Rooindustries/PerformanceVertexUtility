@@ -87,6 +87,7 @@ static class GovernorRestoreChecks
             foreach (var recheck in new[] { false, true })
                 Checking(check, store, recheck);
             Siblings(check, store);
+            Stopping(check, parent);
             foreach (var live in new[] { false, true })
                 foreach (var missing in new[] { false, true })
                     Unreadable(check, store, missing, live);
@@ -612,6 +613,102 @@ static class GovernorRestoreChecks
             ProcessSnapshot.Taken = null;
             ProcessPolicyStore.ReusedPid = null;
             Clean(store, probe, rule);
+        }
+    }
+
+    private static void Stopping(Action<bool, string> check, string parent)
+    {
+        const string Ignored = "Ignored a stop request that does not name this governor";
+        var fixture = @"Software\RooIndustriesStopFixture-" + Guid.NewGuid().ToString("N");
+        var store = new ProcessPolicyStore(Path.Combine(parent, "stop-rules"));
+        var log = Path.Combine(store.Root, "logs", "governor.log");
+        var owner = OperationOwner.Current();
+        RunningProcess self;
+        using (var target = new ProcessTarget(Environment.ProcessId)) self = target.Identity();
+        string Request(OperationOwner who, RunningProcess host) => JsonSerializer.Serialize(new PolicyStopRequest(who, host), OperationFiles.Json);
+        (string Name, object Value, RegistryValueKind Kind)[] foreign =
+        [
+            ("left by an interrupted setup for an earlier governor", Request(owner, new RunningProcess(4, "1", @"C:\Windows\System32\earlier.exe")), RegistryValueKind.String),
+            ("from another Windows account", Request(owner with { UserSid = "S-1-5-21-1-2-3-1001" }, self), RegistryValueKind.String),
+            ("that is not a stop request", "not a stop request", RegistryValueKind.String),
+            ("that is a number", 1, RegistryValueKind.DWord),
+        ];
+        var rule = Rule();
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        bool Applied()
+        {
+            probe.Refresh();
+            return probe.PriorityClass == ProcessPriorityClass.BelowNormal;
+        }
+        int Lines() => File.Exists(log) ? File.ReadLines(log).Count(line => line.Contains(Ignored)) : 0;
+        PolicyHostState Running(Action<Task<PolicyHostState>> during)
+        {
+            using var cancel = new CancellationTokenSource();
+            var run = Task.Run(() => Host(store).Run(cancel.Token, TimeSpan.FromMinutes(2)));
+            try
+            {
+                for (var waited = 0; !Applied() && !run.IsCompleted && waited < 60000; waited += 100) Thread.Sleep(100);
+                if (!Applied()) throw new InvalidOperationException("the rule was not applied");
+                during(run);
+            }
+            finally { cancel.Cancel(); }
+            return run.Wait(60000) ? run.Result : throw new TimeoutException("the governor did not end");
+        }
+        using var owned = OwnedRegistryKey.Create(Registry.LocalMachine, fixture);
+        try
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", fixture);
+            probeJob.ReadLine(60000, "The ready probe");
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            using var stop = Registry.LocalMachine.CreateSubKey(PolicyRootSecurity.StopKey);
+            foreach (var (name, value, kind) in foreign)
+            {
+                var message = "A machine stop value " + name + " is ignored: the governor keeps running and its change, and logs it once";
+                try
+                {
+                    var before = Lines();
+                    var kept = false;
+                    Running(run =>
+                    {
+                        stop.SetValue(owner.UserSid, value, kind);
+                        Thread.Sleep(3000);
+                        kept = !run.IsCompleted && Applied();
+                    });
+                    var logged = Lines() - before;
+                    check(kept && logged == 1, message + (kept && logged == 1 ? "" : " (kept running " + kept + ", logged " + logged + ")"));
+                }
+                catch (Exception error)
+                {
+                    check(false, message + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+                }
+                finally { stop.DeleteValue(owner.UserSid, false); }
+            }
+            const string Own = "A machine stop value naming this governor stops it and restores its change";
+            try
+            {
+                var before = Lines();
+                var ended = false;
+                var state = Running(run =>
+                {
+                    stop.SetValue(owner.UserSid, Request(owner, self));
+                    ended = run.Wait(30000);
+                });
+                probe.Refresh();
+                var restored = probe.PriorityClass == ProcessPriorityClass.Normal && state.Status == "stopped" && Lines() == before;
+                check(ended && restored, Own + (ended && restored ? "" : " (ended " + ended + ", " + probe.PriorityClass + ", " + state.Status + ")"));
+            }
+            catch (Exception error)
+            {
+                check(false, Own + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+            }
+            finally { stop.DeleteValue(owner.UserSid, false); }
+        }
+        finally
+        {
+            Clean(store, probe, rule);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", null);
         }
     }
 #endif
