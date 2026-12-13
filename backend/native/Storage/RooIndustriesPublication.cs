@@ -354,10 +354,19 @@ namespace RooIndustries.Storage
                     if (data == null) { shown = next; resolved = final; continue; }
                     if (strict) throw Linked(next, "is at or inside the folder it protects");
                     SecurityIdentifier owner;
-                    using (var ownerEntry = ReOpenFile(entry, 0x20000,
-                        FileShare.ReadWrite | FileShare.Delete, 0x02200000))
+                    using (var ownerEntry = CreateFile(next, 0x20080,
+                        FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x02200000, IntPtr.Zero))
                     {
                         if (ownerEntry.IsInvalid) throw Win32(Marshal.GetLastWin32Error());
+                        var entryInfo = new byte[52];
+                        var ownerInfo = new byte[52];
+                        if (!GetFileInformationByHandle(entry, entryInfo) ||
+                            !GetFileInformationByHandle(ownerEntry, ownerInfo))
+                            throw Win32(Marshal.GetLastWin32Error());
+                        if (BitConverter.ToUInt32(entryInfo, 28) != BitConverter.ToUInt32(ownerInfo, 28) ||
+                            BitConverter.ToUInt32(entryInfo, 44) != BitConverter.ToUInt32(ownerInfo, 44) ||
+                            BitConverter.ToUInt32(entryInfo, 48) != BitConverter.ToUInt32(ownerInfo, 48))
+                            throw Redirected(path);
                         owner = Owner(ownerEntry);
                     }
                     if (owner == null || !Writer(owner, TrustedInstaller))
@@ -997,8 +1006,6 @@ namespace RooIndustries.Storage
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern SafeFileHandle CreateFile(string name, uint access, FileShare share,
             IntPtr security, FileMode mode, int flags, IntPtr template);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        static extern SafeFileHandle ReOpenFile(SafeFileHandle file, uint access, FileShare share, int flags);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] info);
         [DllImport("kernel32.dll", SetLastError = true)]
