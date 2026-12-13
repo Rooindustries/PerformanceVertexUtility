@@ -179,6 +179,33 @@ try{
   Check(Shell("schtasks.exe",null,"/Query","/TN",refusedTask).Exit!=0,"A refused session worker still removes its start task");
   Check((Oracle.Affinity(launcher),Oracle.Io(launcher),Oracle.Memory(launcher))==refusedBefore,"A refused session worker applies nothing to the launcher");
  }finally{Shell("schtasks.exe",null,"/Delete","/TN",refusedTask,"/F");}
+ var scheduledRoot=Directory.CreateDirectory(Path.Combine(root,"scheduled-refusal")).FullName;
+ var scheduledTask=ProtectedSessions.StartTaskName(scheduledRoot);
+ var scheduledMarker=PolicyRootSecurity.MarkerName(scheduledRoot);
+ using(var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,true)!){
+  if(markers.GetValue(scheduledMarker)!=null)throw new IOException("The fixture marker already exists.");
+  var script=Path.Combine(repo,"backend","scripts","Invoke-ProtectedGameSession.ps1");
+  var hash=OperationFiles.HashFile(refusedPreview);
+  markers.SetValue(scheduledMarker,"S-1-5-32-544",RegistryValueKind.String);
+  try{
+   string Quote(string value)=>"'"+value.Replace("'","''")+"'";
+   var command="try { & "+Quote(script)+" -Action Start -ConfirmApply -SessionRoot "+Quote(scheduledRoot)
+    +" -PreviewPath "+Quote(refusedPreview)+" -ReviewHash "+Quote(hash)+" -DotNetPath "+Quote(dotnet)
+    +" } catch { [Console]::WriteLine($_.Exception.Message); exit 1 }";
+   var encoded=Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(command));
+   var started=Shell(@"WindowsPowerShell\v1.0\powershell.exe",null,"-NoProfile","-NonInteractive",
+    "-ExecutionPolicy","Bypass","-EncodedCommand",encoded);
+   const string reason="Session startup failed: The protected folder marker must identify a Windows user.";
+   Check(started.Exit==1&&started.Output.Trim()==reason,
+    "Scheduled startup reports the refused record after cleanup, exit "+started.Exit+" "+started.Output);
+   Check(!Directory.EnumerateFileSystemEntries(scheduledRoot).Any()
+    &&Shell("schtasks.exe",null,"/Query","/TN",scheduledTask).Exit!=0,
+    "A refused scheduled start leaves no task, request, error file or state");
+  }finally{
+   try{markers.DeleteValue(scheduledMarker,false);}
+   finally{Shell("schtasks.exe",null,"/Delete","/TN",scheduledTask,"/F");}
+  }
+ }
  var crashPreview=Review("crash");var crashRoot=Path.Combine(root,"session2");worker=Run(crashPreview,crashRoot);Until(()=>File.Exists(Path.Combine(crashRoot,"session.json"))&&State(crashRoot).Status=="armed","Crash-test session did not arm");
  using(var game=Launch(3)){
   Until(()=>State(crashRoot).Status=="active","Crash-test controls were not applied");CaughtWithin(crashRoot,game,"A new session catches its game within 50 ms");

@@ -718,6 +718,16 @@ namespace RooIndustries.Storage
             finally { LocalFree(attributes.Descriptor); }
         }
 
+        public static void CheckRecordedOwner(string folder)
+        {
+            string marker = Marker(folder);
+            var sid = Recorded(marker);
+            if (sid != null && !Holds(sid))
+                throw Refused(LockRecordProblem.OtherAccount, "The folder " + marker +
+                    " is recorded for another Windows account (" + sid.Value +
+                    "), so this account cannot take its save lock.");
+        }
+
         static bool Holds(SecurityIdentifier sid)
         {
             using (var identity = WindowsIdentity.GetCurrent())
