@@ -143,7 +143,7 @@ function Mount-Volume([string]$FileSystem, [string]$Folder) {
     $format = 'format fs=' + $FileSystem + ' quick label=pvustate'
     $select = 'select vdisk file="' + $vhd + '"'
     $assign = @("assign letter=$letter")
-    if ($Folder) { $assign += 'assign mount=' + $Folder }
+    if ($Folder) { $assign += 'assign mount="' + $Folder + '"' }
     Invoke-DiskPart (@($create, $select, 'attach vdisk', 'create partition primary', $format) + $assign)
     return [string]$letter + ':\state'
 }
