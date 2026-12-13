@@ -276,6 +276,26 @@ def product_name_negative_controls():
     return results
 
 
+def fixture_cleanup_binding_violations(source):
+    function = ''
+    for number, line in enumerate(source.splitlines(), 1):
+        match = re.match(r'function\s+([\w-]+)', line, re.I)
+        if match:
+            function = match[1].lower()
+        if function == 'resolve-value':
+            continue
+        if function == 'get-removal' and line.strip() in (
+            '$bindings = @{}',
+            '$bindings[$key] += @([pscustomobject]@{Node=$a; CanBeBlock=$canBeBlock})',
+            'foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {',
+        ):
+            continue
+        if function == 'get-encodedargument':
+            line = line.replace('$part.Parent.Right', '')
+        if re.search(r'\$\{?bindings\b|\bAssignmentStatementAst\b|\.\s*Right\b', line, re.I):
+            yield number
+
+
 def fixture_cleanup_negative_controls():
     cleanup = runpy.run_path(str(Path(__file__).with_name('check_fixture_cleanup.py')))
     check = cleanup['check']
@@ -406,6 +426,81 @@ def fixture_cleanup_negative_controls():
         changed = '\n'.join([*lines[:7], second, *lines[7:]])
         cases[f'{scope} second walk'] = (entries, {control: changed},
                                          [f'{control}:12: unsafe recursive', f'{location}: stale'])
+
+    def variants(name, bad, good, cast, target='$copy'):
+        return {
+            'direct': f'{target} = {bad}',
+            'cast': f'{target} = [{cast}]({bad})',
+            'copy': f'{name} = {bad}\n{target} = {name}',
+            'copy+cast': f'{name} = {bad}\n{target} = [{cast}]{name}',
+            '2-hop': f'{name} = {bad}\n$middle = $local:{name[1:]}\n{target} = ($middle)',
+            'array copy': f'{name} = {bad}\n{target} = @({name})',
+            'reassigned': f'{target} = {bad}\n{target} = {good}',
+        }
+
+    safe_payload = "'Get-Item -LiteralPath C:\\fixture'"
+    safe_encoded = base64.b64encode('Get-Item'.encode('utf-16le')).decode()
+    encoder = '[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes([string]$payload))'
+    byte_source = f'[Text.Encoding]::Unicode.GetBytes({payload})'
+    launch = 'Start-Process pwsh -ArgumentList $copy'
+    array = "@('-NoProfile','-EncodedCommand',$encoded)"
+    prefix = f'$payload = {payload}\n$encoded = {encoder}\n'
+    safe_walk = 'Get-ChildItem -LiteralPath $root -File -Force'
+    rows = (
+        ('enumeration', '$files', walk, safe_walk, 'object[]', '', 'foreach ($f in $copy) { [IO.File]::Delete($f) }'),
+        ('pipeline', '$files', walk, safe_walk, 'object', '', '$copy | Remove-Item -Force'),
+        ('command', '$cmd', "'Remove-Item'", "'Get-Item'", 'string', '', '& $copy -LiteralPath $root -Recurse'),
+        ('payload', '$body', payload, safe_payload, 'string', '', 'pwsh -Command $copy'),
+        ('short', '$body', payload, safe_payload, 'string', '', 'pwsh -c $copy'),
+        ('expression', '$body', payload, safe_payload, 'string', '', 'iex $copy'),
+        ('encoded', '$encoded', f"'{encoded}'", f"'{safe_encoded}'", 'string', '', 'pwsh -EncodedCommand $copy'),
+        ('bytes', '$body', payload, safe_payload, 'string', '',
+         '$encoded = ' + encoder.replace('$payload', '$copy') + '\npwsh -EncodedCommand $encoded'),
+        ('base64', '$bytes', byte_source, byte_source.replace(payload, safe_payload), 'byte[]', '',
+         '$encoded = [Convert]::ToBase64String($copy)\npwsh -EncodedCommand $encoded'),
+        ('arguments', '$arguments', array, "@('-NoProfile')", 'string[]', prefix, launch),
+        ('splat', '$arguments', array, "@('-NoProfile')", 'string[]', prefix, 'pwsh @copy'),
+        ('string', '$arguments', f"'-EncodedCommand {encoded}'", f"'-EncodedCommand {safe_encoded}'",
+         'string', '', launch),
+    )
+    matrix = {}
+    findings = []
+    for entry_name, name, bad, good, cast, setup, call in rows:
+        for form, binding in variants(name, bad, good, cast).items():
+            source = f'{setup}{binding}\n{call}'
+            safe = source.replace(payload, safe_payload) if setup else source.replace(bad, good)
+            path = f'backend/scripts/Test-{entry_name}-{form}'
+            matrix[path + '.ps1'] = source
+            matrix[path + '-safe.ps1'] = safe
+            findings.append(f'{path}.ps1:{len(source.splitlines())}: unsafe recursive')
+    cases['binding matrix'] = ([], matrix, findings)
+
+    task = "Unregister-ScheduledTask -TaskName 'Fixture'"
+    original_walk = f'$copy = {walk}'
+    loop = 'foreach ($file in $copy) { ' + task + ' }'
+    key = context(task, 'script/block:foreach $copy', [original_walk])
+    fixed = dict(entry, file=ps, target="'Fixture'", contexts=[key])
+    for form, binding in variants('$other', walk.replace('$root', '$Scratch'), '$unknown', 'object[]').items():
+        changed = '\n'.join([original_walk, binding, loop])
+        safe = '\n'.join([original_walk, binding.replace('$copy', '$unused'), loop])
+        label = f'matrix fixed / {form}'
+        cases[label] = ([fixed], {ps: changed}, [f'{ps}:{len(changed.splitlines())}: cleanup removes',
+                                                f'{location}: stale'])
+        cases[label + ' safe'] = ([fixed], {ps: safe}, [])
+
+    other = lines[6].split('=', 1)[1].replace('$root', '$Scratch')
+    for form, binding in variants('$other', other, '$unknown', 'object[]', '$local:files').items():
+        added = binding.replace('$other = ', '$other=')
+        changed = '\n'.join([*lines[:10], added, *lines[10:]])
+        safe = changed.replace('$local:files = ', '$unused = ')
+        label = f'matrix proof / {form}'
+        cases[label] = (entries, {control: changed},
+                        [f'{control}:{11 + len(added.splitlines())}: unsafe recursive', f'{location}: stale'])
+        cases[label + ' safe'] = (entries, {control: safe}, [])
+    for label, value in (('parameter', '$Scratch'), ('dynamic', '(Get-Input)'), ('cycle', '$files')):
+        changed = '\n'.join([*lines[:10], f'$files = {value}', *lines[10:]])
+        cases[f'unresolved proof {label}'] = (entries, {control: changed},
+                                              [f'{control}:12: unsafe recursive', f'{location}: stale'])
     cases['parse error'] = ([], {ps: 'if ($root) {'}, [f'{ps}:1: parse error'])
     cases['C# parse error'] = ([], {cs: 'class Broken { void Cleanup() {'}, [f'{cs}:1: parse error'] * 2)
     source = f'$files = @({walk})'
@@ -448,6 +543,11 @@ def fixture_cleanup_negative_controls():
                 (temporary / relative).write_text(source, encoding='utf-8')
             failures = check(temporary)
             results[label] = len(failures) == len(expected) and all(any(f.startswith(e) for f in failures) for e in expected)
+    scanner = (root / 'tools/validation/Get-FixtureCleanup.ps1').read_text(encoding='utf-8')
+    marker = 'function Get-Binding($Node) {'
+    mutation = scanner.replace(marker, marker + '\n    $bindings[(Get-VariableKey $Node)]', 1)
+    results['binding resolver self-check'] = (
+        not any(fixture_cleanup_binding_violations(scanner)) and any(fixture_cleanup_binding_violations(mutation)))
     return results
 
 
