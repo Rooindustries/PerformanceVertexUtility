@@ -218,14 +218,37 @@ static class WriterCutChecks
                 using var writer = Process.Start(start) ?? throw new InvalidOperationException("No governor writer.");
                 try
                 {
-                    if (writer.StandardOutput.ReadLine()?.StartsWith("ready ") != true)
+                    string Read(string phase)
+                    {
+                        var reading = writer.StandardOutput.ReadLineAsync();
+                        if (!reading.Wait(30000))
+                        {
+                            writer.Kill();
+                            throw new TimeoutException("Governor writer timed out waiting for " + phase);
+                        }
+                        return reading.Result ?? throw new IOException("Governor writer exited before " + phase);
+                    }
+                    var ready = Read("ready");
+                    if (!ready.StartsWith("ready ", StringComparison.Ordinal))
                         throw new InvalidOperationException("Governor writer did not report ready.");
                     string? outcome;
-                    using (ReplaceRaceChecks.Image(path, duration))
+                    var threadId = int.Parse(ready[6..]);
+                    using (var image = ReplaceRaceChecks.Image(path, duration, hold: true))
                     {
                         clock.Restart();
                         writer.StandardInput.WriteLine();
-                        outcome = writer.StandardOutput.ReadLine();
+                        if (!SpinWait.SpinUntil(() =>
+                        {
+                            if (writer.HasExited || !Directory.EnumerateFiles(folder, "*.tmp").Any()) return false;
+                            writer.Refresh();
+                            using var thread = writer.Threads.Cast<ProcessThread>()
+                                .FirstOrDefault(t => t.Id == threadId);
+                            return thread is { ThreadState: System.Diagnostics.ThreadState.Wait,
+                                WaitReason: ThreadWaitReason.ExecutionDelay };
+                        }, 10000))
+                            throw new TimeoutException("Governor writer never reached the mapped-file retry.");
+                        image.Release();
+                        outcome = Read("the mapped-file result");
                         clock.Stop();
                         writer.StandardInput.Close();
                     }
@@ -241,7 +264,11 @@ static class WriterCutChecks
                 finally
                 {
                     writer.StandardInput.Close();
-                    if (!writer.WaitForExit(10000)) { writer.Kill(); writer.WaitForExit(); }
+                    if (!writer.WaitForExit(10000))
+                    {
+                        writer.Kill();
+                        if (!writer.WaitForExit(5000)) throw new TimeoutException("Governor writer did not exit.");
+                    }
                 }
             });
     }

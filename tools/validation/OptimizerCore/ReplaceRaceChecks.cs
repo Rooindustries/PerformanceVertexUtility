@@ -114,14 +114,21 @@ static class ReplaceRaceChecks
 
     internal sealed class Holder(Process process) : IDisposable
     {
+        public void Release() => process.StandardInput.WriteLine();
+
         public void Dispose()
         {
-            if (!process.WaitForExit(10000)) { process.Kill(); process.WaitForExit(); }
+            process.StandardInput.Close();
+            if (!process.WaitForExit(10000))
+            {
+                process.Kill();
+                if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit.");
+            }
             process.Dispose();
         }
     }
 
-    internal static Holder Image(string path, int milliseconds)
+    internal static Holder Image(string path, int milliseconds, bool hold = false)
     {
         File.Copy(Environment.ProcessPath!, path, true);
         var start = new ProcessStartInfo(Environment.ProcessPath!)
@@ -130,17 +137,19 @@ static class ReplaceRaceChecks
             ArgumentList = { "--image-holder", path, milliseconds.ToString() }
         };
         var process = Process.Start(start)!;
-        var line = process.StandardOutput.ReadLine();
+        var reading = process.StandardOutput.ReadLineAsync();
+        var line = reading.Wait(15000) ? reading.Result : "timed out waiting for the image holder";
         var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
         if (fault is not null)
         {
             process.Kill();
-            process.WaitForExit();
+            if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit.");
             process.Dispose();
             throw new InvalidOperationException("Image mapping failed: " + fault);
         }
-        process.StandardInput.WriteLine();
-        return new Holder(process);
+        var holder = new Holder(process);
+        if (!hold) holder.Release();
+        return holder;
     }
 
     public static void HoldImage(string path, int milliseconds)
