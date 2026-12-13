@@ -55,18 +55,20 @@ function Get-CleanupManifestForPlan {
         throw 'Either -CleanupManifestPath, -ScanPath, or -AppId is required for the execution plan.'
     }
 
-    $args = @{}
+    $manifestArgs = @{}
     if (-not [string]::IsNullOrWhiteSpace($ScanPath)) {
-        $args['ScanPath'] = $ScanPath
+        $manifestArgs['ScanPath'] = $ScanPath
     } else {
-        $args['AppId'] = $AppId
-        if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) { $args['InventoryPath'] = $InventoryPath }
+        $manifestArgs['AppId'] = $AppId
+        if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) { $manifestArgs['InventoryPath'] = $InventoryPath }
     }
     if (-not [string]::IsNullOrWhiteSpace($FixtureDataRoot)) {
-        $args['FixtureDataRoot'] = $FixtureDataRoot
-        if ($AllowFixtureExecution) { $args['AllowFixtureExecution'] = $true }
+        $manifestArgs['FixtureDataRoot'] = $FixtureDataRoot
+        if ($AllowFixtureExecution) { $manifestArgs['AllowFixtureExecution'] = $true }
     }
-    return ConvertFrom-RooIndustriesJsonOutput (& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') @args)
+    return ConvertFrom-RooIndustriesJsonOutput (
+        & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') @manifestArgs
+    )
 }
 
 function New-RooIndustriesExecutionGate {
@@ -110,7 +112,13 @@ function Test-ControlledUninstallRunnerImplemented {
 try {
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
-    $cleanupManifest = Get-CleanupManifestForPlan $CleanupManifestPath $ScanPath $AppId $InventoryPath $FixtureDataRoot $AllowFixtureExecution
+    $cleanupManifest = Get-CleanupManifestForPlan `
+        -CleanupManifestPath $CleanupManifestPath `
+        -ScanPath $ScanPath `
+        -AppId $AppId `
+        -InventoryPath $InventoryPath `
+        -FixtureDataRoot $FixtureDataRoot `
+        -AllowFixtureExecution:$AllowFixtureExecution
 
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
     $command = if ($commands.Count -gt 0) { $commands[0] } else { $null }

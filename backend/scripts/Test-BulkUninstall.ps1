@@ -688,8 +688,22 @@ function global:Get-FileHash {
     foreach($refusal in $refusals){
         $message=Get-Refusal $refusal[2]
         $unchanged=-not(Test-Path -LiteralPath $unswitched) -and -not(Test-Path -LiteralPath ($a.JournalPath+'.cancel'))
-        $refused=$message -ceq $refusal[1] -and $unchanged
-        Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
+        if ($refusal[0] -ceq 'New-CleanupDeletionManifest.ps1 -FixtureDataRoot') {
+            $diagnostic = [regex]::Match(
+                [string]$message,
+                '^Exception type: [^;]+; Exception message: (?<exceptionMessage>[^;\r\n]*); ' +
+                'Step: [^;\r\n]+; Source: [^;\r\n]+:\d+(?:; Item: [^\r\n]+)?\z'
+            )
+            $refused = $diagnostic.Success -and
+                $diagnostic.Groups['exceptionMessage'].Value -ceq $storage -and $unchanged
+            Assert $refused (
+                'Without its fixture switch, ' + $refusal[0] +
+                ' is refused with D35 form and exception message: ' + $storage
+            )
+        } else {
+            $refused=$message -ceq $refusal[1] -and $unchanged
+            Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
+        }
     }
     foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
         $blocked=Read-Result (& (Join-Path $PSScriptRoot $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)

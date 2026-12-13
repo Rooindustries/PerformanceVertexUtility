@@ -438,7 +438,11 @@ try {
     if ($fixturePlan.status -eq 'blocked' -and $fixtureExclusionErrors.Count -eq 1) {
         Add-Pass 'Uninstall cleanup execution plan reports the exact fixture-only exclusion and step'
     } else {
-        Add-Failure 'Uninstall cleanup execution plan did not report the exact fixture-only exclusion and step'
+        Add-Failure (
+            'Uninstall cleanup execution plan did not report the exact fixture-only exclusion and step: ' +
+            ($fixturePlan | ConvertTo-Json -Depth 8 -Compress) +
+            ' expected: ' + $fixtureExclusionReason
+        )
     }
 
     $refusalArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'), '-AppId', $fixtureAppId, '-InventoryPath', $sampleInventory, '-FixtureDataRoot', $fixtureData)
