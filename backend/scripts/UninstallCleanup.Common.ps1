@@ -706,6 +706,7 @@ function Assert-RooIndustriesBulkFixtureRoot {
 function Assert-RooIndustriesCleanupExclusions {
     param([string[]]$Targets,[string]$DataRoot='')
     if(@($Targets).Count -eq 0){return}
+    $fixtureDataRoot = $DataRoot
     if(-not $DataRoot){$DataRoot=Get-RooIndustriesLocalDataRoot -Protected}
     $policy=Join-Path $DataRoot 'cleanup-exclusions.json'
     try {Get-Item -LiteralPath $policy -Force -ErrorAction Stop|Out-Null}
@@ -713,12 +714,10 @@ function Assert-RooIndustriesCleanupExclusions {
     $saved=$null
     try {$saved=Read-RooIndustriesSharedText $policy|ConvertFrom-Json} catch {$saved=$null}
     if($null -ne $saved -and $saved.schemaVersion -eq 1 -and $null -ne $saved.owner -and [string]$saved.owner.userSid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -and [string]$saved.owner.machine -ieq $env:COMPUTERNAME -and $null -ne $saved.exclusions -and $null -ne $saved.exclusions.paths -and $null -ne $saved.exclusions.registry -and @($saved.exclusions.paths).Count -eq 0 -and @($saved.exclusions.registry).Count -eq 0){return}
-    try {
-        & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets|Out-Null
-    } catch {
-        throw [System.InvalidOperationException]::new(
-            [string]$_.Exception.Message,
-            $_.Exception
-        )
+    $checkArguments = @{
+        Action = 'Check'
+        FileTarget = $Targets
+        FixtureDataRoot = $fixtureDataRoot
     }
+    & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') @checkArguments|Out-Null
 }

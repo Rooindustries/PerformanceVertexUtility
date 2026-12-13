@@ -323,13 +323,56 @@ try {
         Add-Failure 'Cleanup deletion manifest is missing rollback/export metadata'
     }
 
-    $fixtureAppId = [string]((Get-Content -LiteralPath $sampleInventory -Raw | ConvertFrom-Json).apps[0].appId)
-    $fixturePlanOutput = & (Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1') -AppId $fixtureAppId -InventoryPath $sampleInventory -FixtureDataRoot $fixtureData -AllowFixtureExecution
+    $fixtureInventoryDocument = Get-Content -LiteralPath $sampleInventory -Raw | ConvertFrom-Json
+    $fixtureAppId = [string]$fixtureInventoryDocument.apps[0].appId
+    $fixtureTarget = Join-Path $fixtureData 'planner-exclusion-target'
+    [IO.Directory]::CreateDirectory($fixtureTarget) | Out-Null
+    $fixtureInventoryDocument.apps[0].installLocation = $fixtureTarget
+    $fixtureInventoryPath = Join-Path $fixtureData 'installed-app-inventory.json'
+    $fixtureInventoryJson = $fixtureInventoryDocument | ConvertTo-Json -Depth 32
+    [IO.File]::WriteAllText(
+        $fixtureInventoryPath,
+        $fixtureInventoryJson,
+        [Text.UTF8Encoding]::new($false)
+    )
+
+    $fixtureExclusions = @{
+        schemaVersion = 1
+        owner = @{
+            machine = $env:COMPUTERNAME
+            userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        }
+        exclusions = @{
+            paths = @($fixtureTarget)
+            registry = @()
+        }
+    }
+    $fixturePolicyPath = Join-Path $fixtureData 'cleanup-exclusions.json'
+    $fixturePolicyJson = $fixtureExclusions | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText(
+        $fixturePolicyPath,
+        $fixturePolicyJson,
+        [Text.UTF8Encoding]::new($false)
+    )
+
+    $fixturePlanScript = Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'
+    $fixturePlanArguments = @{
+        AppId = $fixtureAppId
+        InventoryPath = $fixtureInventoryPath
+        FixtureDataRoot = $fixtureData
+        AllowFixtureExecution = $true
+    }
+    $fixturePlanOutput = & $fixturePlanScript @fixturePlanArguments
     $fixturePlan = ($fixturePlanOutput -join [Environment]::NewLine) | ConvertFrom-Json
-    if ($fixturePlan.status -ne 'failed' -and @($fixturePlan.errors).Count -eq 0) {
-        Add-Pass 'Uninstall cleanup execution plan builds its AppId manifest from fixture storage'
+    $fixtureExclusionErrors = @(
+        $fixturePlan.errors | Where-Object {
+            ([string]$_.message).Contains($fixtureTarget)
+        }
+    )
+    if ($fixtureExclusionErrors.Count -gt 0) {
+        Add-Pass 'Uninstall cleanup execution plan reports the fixture-only exclusion'
     } else {
-        Add-Failure 'Uninstall cleanup execution plan did not build its AppId manifest from fixture storage'
+        Add-Failure 'Uninstall cleanup execution plan did not report the fixture-only exclusion'
     }
 
     $refusalArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'), '-AppId', $fixtureAppId, '-InventoryPath', $sampleInventory, '-FixtureDataRoot', $fixtureData)
