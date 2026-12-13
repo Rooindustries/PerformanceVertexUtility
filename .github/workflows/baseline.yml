@@ -163,7 +163,7 @@ jobs:
         shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - name: Backend regression suite
-        shell: pwsh
+        shell: powershell
         env:
           SHARD_NAME: ${{ inputs.shard }}
           TEST_NAME: ${{ inputs.test_name }}
