@@ -385,7 +385,9 @@ public static class GovernorLog
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
+            if (Linked(policyRoot) || Linked(Path.GetDirectoryName(path)!)) return;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (Linked(path) || Linked(path + ".1")) return;
             for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
             {
                 try
@@ -413,6 +415,13 @@ public static class GovernorLog
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private static bool Linked(string path)
+    {
+        if (!Path.Exists(path)) return false;
+        using var handle = NativeFiles.OpenEntry(path, forDelete: false);
+        return NativeFiles.Info(handle).IsLink;
     }
 
     private static string? LastEntry(FileStream log)
