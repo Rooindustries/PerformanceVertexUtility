@@ -124,14 +124,23 @@ static class DataRootHarness
 
     public static void Forget(params string[] paths)
     {
-        using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-        using var suspended = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove", true);
-        foreach (var path in paths)
+        bool removeMarkers;
+        bool removeSuspended;
+        using (var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true))
+        using (var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey, true))
         {
-            var name = PolicyRootSecurity.MarkerName(path);
-            markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
-            suspended?.DeleteValue(name, false);
+            foreach (var path in paths)
+            {
+                var name = PolicyRootSecurity.MarkerName(path);
+                markers?.DeleteValue(name, false);
+                markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
+                suspended?.DeleteValue(name, false);
+            }
+            removeMarkers = markers is not null && markers.ValueCount == 0 && markers.SubKeyCount == 0;
+            removeSuspended = suspended is not null && suspended.ValueCount == 0 && suspended.SubKeyCount == 0;
         }
+        if (removeMarkers) Registry.LocalMachine.DeleteSubKey(PolicyRootSecurity.MarkerKey, false);
+        if (removeSuspended) Registry.LocalMachine.DeleteSubKey(DataFolder.SuspendKey, false);
     }
 
     public static string Long(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + Path.GetFullPath(path);
