@@ -13,6 +13,108 @@ function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { Write-Output "PASS $Message" } else { $script:failures++; Write-Output "FAIL $Message" }
 }
 function Security([string]$Path) { [IO.File]::GetAccessControl($Path).GetSecurityDescriptorSddlForm('Owner,Access') }
+function Test-SharedPublication {
+    $directory = Join-Path $env:ProgramData ('publication-' + [Guid]::NewGuid().ToString('N'))
+    $users = [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+    $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($owner,'FullControl',$inherit,'None','Allow'))
+    $readers = [Security.AccessControl.FileSystemAccessRule]::new($users,'ReadAndExecute',$inherit,'None','Allow')
+    $acl.AddAccessRule($readers)
+    $accounts = @()
+    $writers = @()
+    $gate = $null
+    $cleanup = @()
+    $fixture = [IO.Directory]::CreateDirectory($directory, $acl)
+    try {
+        Copy-Item (Join-Path $PSScriptRoot 'OperationState.Common.ps1') $directory
+        Copy-Item (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') $directory
+        Copy-Item (Join-Path $repo 'backend\native\Storage\RooIndustriesPublication.cs') $directory
+        $data = Join-Path $directory 'baselines'
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users,'Modify',$inherit,'None','Allow'))
+        [void][IO.Directory]::CreateDirectory($data, $acl)
+        $scratch = Join-Path $directory 'scratch'
+        [void][IO.Directory]::CreateDirectory($scratch, $acl)
+        $worker = Join-Path $directory 'save.ps1'
+        @'
+param([string]$Slot)
+$ErrorActionPreference = 'Stop'
+$env:TMP = $env:TEMP = Join-Path $PSScriptRoot 'scratch'
+trap {
+    $reason = Join-Path $env:TMP ($Slot + '.error')
+    [IO.File]::WriteAllText($reason, $_.Exception.GetBaseException().GetType().FullName)
+    exit 1
+}
+. (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 2 }
+$path = Join-Path $PSScriptRoot ('baselines\' + $Slot + '.json')
+Write-RooIndustriesOperationJson @{ writer = $Slot } $path
+'@ | Set-Content -LiteralPath $worker -Encoding UTF8
+        Import-RooIndustriesTemporaryFile
+        $gate = [RooIndustries.Storage.Publication]::Open([RooIndustries.Storage.Publication]::Marker($data))
+        foreach ($slot in 'first','second') {
+            $name = 'RooIndustries' + [Guid]::NewGuid().ToString('N').Substring(0, 7)
+            $random = [byte[]]::new(32)
+            $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+            try { $rng.GetBytes($random) } finally { $rng.Dispose() }
+            $password = ConvertTo-SecureString ('Pv!2' + [Convert]::ToBase64String($random)) -AsPlainText -Force
+            [Array]::Clear($random, 0, $random.Length)
+            try {
+                $account = New-LocalUser -Name $name -Password $password
+                $accounts += $account
+                if (-not (Get-LocalGroupMember -SID $users | Where-Object { $_.SID -eq $account.SID })) {
+                    Add-LocalGroupMember -SID $users -Member $account
+                }
+                $login = [Management.Automation.PSCredential]::new(('.\' + $name), $password)
+                $arguments = '-NoProfile -NonInteractive -File "' + $worker + '" ' + $slot
+                $writers += Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments `
+                    -WorkingDirectory $directory -Credential $login -PassThru
+            } finally { $password.Dispose() }
+        }
+        Write-RooIndustriesOperationJson @{ writer = 'runner' } (Join-Path $data 'runner.json')
+        $reasons = @()
+        foreach ($process in $writers) {
+            if (-not $process.WaitForExit(60000)) { $reasons += 'a writer did not finish' }
+        }
+        foreach ($slot in 'first','second','runner') {
+            $path = Join-Path $data ($slot + '.json')
+            $reason = Join-Path $scratch ($slot + '.error')
+            if ([IO.File]::Exists($reason)) { $reasons += $slot + ' ' + [IO.File]::ReadAllText($reason) }
+            if (-not [IO.File]::Exists($path) -or (Read-RooIndustriesOperationJson $path).data.writer -cne $slot) {
+                $reasons += $slot + ' not saved'
+            }
+        }
+        $detail = if ($reasons.Count) { ': ' + ($reasons -join ', ') } else { '' }
+        $label = 'Two standard accounts and the runner save into one shared baseline folder'
+        Check ($reasons.Count -eq 0) ($label + $detail)
+    } catch {
+        Check $false ('The shared baseline save check stopped with ' + $_.Exception.GetBaseException().GetType().Name)
+    } finally {
+        if ($gate) { $gate.Dispose() }
+        foreach ($process in $writers) {
+            try {
+                if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+            } catch { $cleanup += 'writer' } finally { $process.Dispose() }
+        }
+        foreach ($account in $accounts) {
+            try {
+                $filter = "SID='" + $account.SID.Value + "'"
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                while (@(Get-CimInstance Win32_UserProfile -Filter $filter | Where-Object Loaded).Count -and
+                    $clock.Elapsed.TotalSeconds -lt 90) { Start-Sleep -Milliseconds 500 }
+                Get-CimInstance Win32_UserProfile -Filter $filter | Remove-CimInstance
+            } catch { $cleanup += 'profile' }
+            try { Remove-LocalUser -SID $account.SID } catch { $cleanup += 'account' }
+        }
+        try { $fixture.Delete($true) } catch { $cleanup += 'folder' }
+        Check ($cleanup.Count -eq 0) ('The shared baseline accounts and fixture are removed' +
+            $(if ($cleanup.Count) { ': ' + ($cleanup -join ', ') } else { '' }))
+    }
+}
 function Invoke-DiskPart([string[]]$Lines) {
     $script = Join-Path $root ('diskpart-' + [Guid]::NewGuid().ToString('N') + '.txt')
     [IO.File]::WriteAllLines($script, $Lines)
@@ -99,10 +201,25 @@ try {
         $tasks += @($listed | Where-Object { $_ -match 'OptimizationSuite\.ProcessRules\.' }).Count
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
-    & $DotNetPath run --project $project --configuration Release -- --publication-access $root $governor
-    if ($LASTEXITCODE) { $script:failures++ }
+    Test-SharedPublication
+    $continueChecks = [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
+    [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
+    try {
+        & $DotNetPath run --project $project --configuration Release -- --publication-access $root $governor
+        if ($LASTEXITCODE) { $script:failures++ }
+    } finally {
+        [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', $continueChecks, 'Process')
+    }
     Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
-    Test-Writers 'ReFS' (Mount-Volume 'refs') $true
+    $refs = Mount-Volume 'refs'
+    Test-Writers 'ReFS' $refs $true
+    $drive = [IO.Path]::GetPathRoot($refs)
+    $driveFile = Join-Path $drive 'root-state.json'
+    Write-RooIndustriesOperationJson @{ number = 1 } $driveFile
+    Write-RooIndustriesOperationJson @{ number = 2 } $driveFile
+    $saved = (Read-RooIndustriesOperationJson $driveFile).data.number -eq 2
+    $marker = [RooIndustries.Storage.Publication]::Marker($drive)
+    Check ($saved -and $marker -ceq $drive.ToUpperInvariant()) 'A drive-root save keeps its absolute folder marker'
     Test-Writers 'FAT32' (Mount-Volume 'fat32') $false
     Test-Writers 'exFAT' (Mount-Volume 'exfat') $false
     $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)

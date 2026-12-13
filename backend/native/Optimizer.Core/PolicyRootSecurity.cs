@@ -40,7 +40,7 @@ public static class PolicyRootSecurity
 #if GOVERNOR_TEST_HOOKS
         TestStorage.RegistryRoot ??
 #endif
-        @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
+        Publication.MarkerKey;
     private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier OwnerRights = new("S-1-3-4");
@@ -194,9 +194,7 @@ public static class PolicyRootSecurity
         finally { mutex.ReleaseMutex(); }
     }
 
-    public static string MutexName(string marker) => Publication.MutexName(marker);
-
-    private static void WaitForCopy(Mutex mutex, ProtectedFolder kind)
+    private static void WaitForCopy(Publication.Gate mutex, ProtectedFolder kind)
     {
         var waited = Stopwatch.StartNew();
         while (waited.Elapsed < TimeSpan.FromMinutes(30))

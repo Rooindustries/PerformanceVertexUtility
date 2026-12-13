@@ -22,6 +22,11 @@ if (args is ["--publication-access", var location, var worker])
     PublicationAccessChecks.Run(Check, location, worker);
     return;
 }
+if (args is ["--publication-squat-child", var marker, var ownerSid, var readyPath])
+{
+    PublicationAccessChecks.SquatChild(marker, ownerSid, readyPath);
+    return;
+}
 if (args is ["--state-volume", var volumeDirectory, var volumeLabel, var volumePermissions]) { VolumeWriteChecks.Run(Check, volumeDirectory, volumeLabel, volumePermissions == "keeps-permissions"); return; }
 if (args is ["--firmware-provider", var firmwareFixture]) { FirmwareProviderChecks.Run(Check, firmwareFixture); return; }
 if (args is ["--firmware-setup", var setupFixture]) { await ScewinSetupChecks.Run(Check, setupFixture); return; }

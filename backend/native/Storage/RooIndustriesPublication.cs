@@ -119,6 +119,7 @@ namespace RooIndustries.Storage
     using System;
     using System.IO;
     using System.Runtime.InteropServices;
+    using System.Security.AccessControl;
     using System.Security.Cryptography;
     using System.Security.Principal;
     using System.Text;
@@ -130,7 +131,7 @@ namespace RooIndustries.Storage
         public const int DeleteOnClose = 0x04000000;
         const uint HardLinks = 0x00400000;
         const uint SynchronizeAndModify = 0x100001;
-        readonly Mutex mutex;
+        readonly Gate mutex;
 #if GOVERNOR_TEST_HOOKS
         internal static Action<string> Step;
 #endif
@@ -154,9 +155,16 @@ namespace RooIndustries.Storage
             return (flags & HardLinks) != 0;
         }
 
+        static string TrimFolder(string path)
+        {
+            string root = Path.GetPathRoot(path);
+            string trimmed = path.TrimEnd(Path.DirectorySeparatorChar);
+            return trimmed.Length < root.Length ? root : trimmed;
+        }
+
         public static string Canonical(string path)
         {
-            string existing = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+            string existing = TrimFolder(Path.GetFullPath(path));
             string rest = "";
             while (!Directory.Exists(existing))
             {
@@ -169,37 +177,179 @@ namespace RooIndustries.Storage
             uint length = GetLongPathName(existing, buffer, (uint)buffer.Capacity);
             string full = length == 0 || length >= buffer.Capacity ? existing : buffer.ToString();
             string combined = rest.Length == 0 ? full : Path.Combine(full, rest);
-            return Path.GetFullPath(combined).TrimEnd(Path.DirectorySeparatorChar);
+            return TrimFolder(Path.GetFullPath(combined));
         }
 
         public static string Marker(string folder) { return Canonical(folder).ToUpperInvariant(); }
 
-        public static string MutexName(string marker)
+        internal const string MarkerKey = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
+
+        static SecurityIdentifier RecordedOwner(string marker)
         {
-            using (var sha = SHA256.Create())
-                return "Global" + Path.DirectorySeparatorChar + "RooIndustriesGovernorSecure-" +
-                    BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(marker)), 0, 16).Replace("-", "");
+#if GOVERNOR_TEST_HOOKS
+            string path = RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey;
+#else
+            string path = MarkerKey;
+#endif
+            using (var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(
+                Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
+            using (var key = machine.OpenSubKey(path))
+            {
+                if (key == null) return null;
+                for (string name = marker; !String.IsNullOrEmpty(name); name = Path.GetDirectoryName(name))
+                {
+                    var value = key.GetValue(name);
+                    if (value == null) continue;
+                    var owner = new SecurityIdentifier((string)value);
+                    if (owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
+                        owner.IsWellKnown(WellKnownSidType.LocalSystemSid))
+                        throw new InvalidDataException("The protected folder marker must identify a Windows user.");
+                    return owner;
+                }
+                return null;
+            }
         }
 
-        public static Mutex Open(string marker)
+        static SecurityIdentifier Boundary(string marker, SecurityIdentifier user)
         {
-            string user;
-            using (var identity = WindowsIdentity.GetCurrent()) user = identity.User.Value;
-            string rights = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + user + ")S:(ML;;NW;;;ME)";
+            var recorded = RecordedOwner(marker);
+            var fallback = recorded ?? user;
+            const FileSystemRights write = FileSystemRights.Write | FileSystemRights.DeleteSubdirectoriesAndFiles |
+                FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership |
+                (FileSystemRights)0x50000000;
+            var folder = new DirectoryInfo(marker);
+            while (folder != null)
+            {
+                try
+                {
+                    var acl = folder.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Access);
+                    var owner = recorded ?? (SecurityIdentifier)acl.GetOwner(typeof(SecurityIdentifier));
+                    if (owner == null) return fallback;
+                    var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                    var descriptor = new RawSecurityDescriptor(acl.GetSecurityDescriptorBinaryForm(), 0);
+                    if (descriptor.DiscretionaryAcl == null) return users;
+                    var denied = new System.Collections.Generic.Dictionary<SecurityIdentifier, FileSystemRights>();
+                    FileSystemRights everyoneDenied = 0;
+                    foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+                    {
+                        if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
+                        var sid = (SecurityIdentifier)rule.IdentityReference;
+                        if (sid == owner || sid.IsWellKnown(WellKnownSidType.LocalSystemSid) ||
+                            sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)) continue;
+                        FileSystemRights blocked;
+                        denied.TryGetValue(sid, out blocked);
+                        if (rule.AccessControlType == AccessControlType.Deny)
+                        {
+                            denied[sid] = blocked | rule.FileSystemRights;
+                            if (sid.IsWellKnown(WellKnownSidType.WorldSid)) everyoneDenied |= rule.FileSystemRights;
+                        }
+                        else if ((rule.FileSystemRights & write & ~blocked & ~everyoneDenied) != 0) return users;
+                    }
+                    if (owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
+                        owner.IsWellKnown(WellKnownSidType.LocalSystemSid)) return fallback;
+                    return owner;
+                }
+                catch (DirectoryNotFoundException) { folder = folder.Parent; }
+                catch (FileNotFoundException) { folder = folder.Parent; }
+                catch (UnauthorizedAccessException) { return fallback; }
+                catch (System.Security.SecurityException) { return fallback; }
+                catch (IOException) { return fallback; }
+            }
+            return fallback;
+        }
+
+        public sealed class Gate : IDisposable
+        {
+            readonly Mutex mutex;
+            readonly SafeHandle space;
+
+            internal Gate(Mutex mutex, SafeHandle space) { this.mutex = mutex; this.space = space; }
+            public bool WaitOne(int milliseconds = Timeout.Infinite) { return mutex.WaitOne(milliseconds); }
+            public void ReleaseMutex() { mutex.ReleaseMutex(); }
+            public void Dispose()
+            {
+                try { mutex.Dispose(); }
+                finally { space.Dispose(); }
+            }
+        }
+
+        sealed class NamespaceHandle : SafeHandleZeroOrMinusOneIsInvalid
+        {
+            public NamespaceHandle() : base(true) { }
+            protected override bool ReleaseHandle() { return ClosePrivateNamespace(handle, 0); }
+        }
+
+        static SecurityAttributes Permissions(SecurityIdentifier sid, uint access)
+        {
+            string rights = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x" + access.ToString("X") + ";;;" +
+                sid.Value + ")S:(ML;;NW;;;ME)";
             var attributes = new SecurityAttributes();
             attributes.Length = Marshal.SizeOf(attributes);
             if (!ConvertStringSecurityDescriptorToSecurityDescriptor(rights, 1, out attributes.Descriptor, IntPtr.Zero))
                 Fail();
+            return attributes;
+        }
+
+        public static Gate Open(string marker)
+        {
+            SecurityIdentifier sid;
+            using (var identity = WindowsIdentity.GetCurrent()) sid = Boundary(marker, identity.User);
+            string alias;
+            using (var sha = SHA256.Create())
+                alias = "RooIndustriesPublication-" + BitConverter.ToString(
+                    sha.ComputeHash(Encoding.UTF8.GetBytes(marker + "|" + sid.Value)), 0, 16).Replace("-", "");
+            var attributes = Permissions(sid, SynchronizeAndModify);
+            NamespaceHandle space = null;
+            Mutex result = null;
             try
             {
-                var handle = CreateMutexEx(ref attributes, MutexName(marker), 0, SynchronizeAndModify);
+                space = OpenNamespace(sid, alias);
+                result = new Mutex();
+                var handle = CreateMutexEx(ref attributes, alias + @"\Save", 0, SynchronizeAndModify);
                 if (handle.IsInvalid) Fail();
-                var result = new Mutex();
                 result.SafeWaitHandle.Dispose();
                 result.SafeWaitHandle = handle;
-                return result;
+                return new Gate(result, space);
+            }
+            catch
+            {
+                if (result != null) result.Dispose();
+                if (space != null) space.Dispose();
+                throw;
             }
             finally { LocalFree(attributes.Descriptor); }
+        }
+
+        static NamespaceHandle OpenNamespace(SecurityIdentifier sid, string alias)
+        {
+            const uint traverse = 2, createObject = 4;
+            var bytes = new byte[sid.BinaryLength];
+            sid.GetBinaryForm(bytes, 0);
+            IntPtr boundary = CreateBoundaryDescriptor(alias, 0);
+            if (boundary == IntPtr.Zero) Fail();
+            try
+            {
+                if (!AddSIDToBoundaryDescriptor(ref boundary, bytes)) Fail();
+                var attributes = Permissions(sid, traverse | createObject);
+                try
+                {
+                    while (true)
+                    {
+                        var space = CreatePrivateNamespace(ref attributes, boundary, alias);
+                        int error = Marshal.GetLastWin32Error();
+                        if (!space.IsInvalid) return space;
+                        space.Dispose();
+                        if (error != 183) throw new System.ComponentModel.Win32Exception(error);
+                        space = OpenPrivateNamespace(boundary, alias);
+                        error = Marshal.GetLastWin32Error();
+                        if (!space.IsInvalid) return space;
+                        space.Dispose();
+                        if (error != 2 && error != 3) throw new System.ComponentModel.Win32Exception(error);
+                    }
+                }
+                finally { LocalFree(attributes.Descriptor); }
+            }
+            finally { DeleteBoundaryDescriptor(boundary); }
         }
 
         public Publication(string path)
@@ -298,6 +448,20 @@ namespace RooIndustries.Storage
             string text, int revision, out IntPtr descriptor, IntPtr size);
         [DllImport("kernel32.dll")]
         static extern IntPtr LocalFree(IntPtr block);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr CreateBoundaryDescriptor(string name, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool AddSIDToBoundaryDescriptor(ref IntPtr boundary, byte[] sid);
+        [DllImport("kernel32.dll")]
+        static extern void DeleteBoundaryDescriptor(IntPtr boundary);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern NamespaceHandle CreatePrivateNamespace(ref SecurityAttributes attributes,
+            IntPtr boundary, string alias);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern NamespaceHandle OpenPrivateNamespace(IntPtr boundary, string alias);
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.U1)]
+        static extern bool ClosePrivateNamespace(IntPtr space, uint flags);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern SafeWaitHandle CreateMutexEx(ref SecurityAttributes attributes,
             string name, int flags, uint access);

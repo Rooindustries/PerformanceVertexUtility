@@ -2,7 +2,13 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
 using RooIndustries.Storage;
@@ -13,25 +19,31 @@ static class PublicationAccessChecks
     {
         var type = Assembly.LoadFrom(governor).GetType("RooIndustries.Storage.Publication", true)!;
         using var user = StandardUser();
-        Mutex Secure() => Publication.Open(PolicyRootSecurity.MarkerName(folder));
-        Mutex Governor()
+        Publication.Gate Secure() => Publication.Open(PolicyRootSecurity.MarkerName(folder));
+        dynamic Governor()
         {
             var key = type.GetMethod("Marker")!.Invoke(null, [folder]);
-            return (Mutex)type.GetMethod("Open")!.Invoke(null, [key])!;
+            return type.GetMethod("Open")!.Invoke(null, [key])!;
         }
-        Mutex App() => WindowsIdentity.RunImpersonated(user, () =>
+        Publication.Gate App() => WindowsIdentity.RunImpersonated(user, () =>
         {
             if (PolicyRootSecurity.Elevated()) throw new IOException("The app still has administrator rights.");
             return Publication.Open(Publication.Marker(folder));
         });
 
-        foreach (var (name, open) in new (string, Func<Mutex>)[]
+        foreach (var (name, open) in new (string, Func<dynamic>)[]
             { ("backend", Secure), ("governor", Governor), ("app", App) })
         {
             check(Contends(Secure, open), $"The {name} opens the mutex created by the folder copy");
             check(Contends(open, Secure), $"The folder copy opens the mutex created by the {name}");
         }
 
+        try { SecondAccountSquat(check, folder, type, user); }
+        catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
+        {
+            check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message);
+        }
+        CustomRoot(check, folder);
         var path = Path.Combine(folder, "timeout.json");
         File.WriteAllText(path, "old");
         using var held = Secure();
@@ -50,7 +62,47 @@ static class PublicationAccessChecks
         finally { held.ReleaseMutex(); }
     }
 
-    private static bool Contends(Func<Mutex> first, Func<Mutex> second)
+    private static void CustomRoot(Action<bool, string> check, string folder)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var owner = identity.User!;
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(owner);
+        acl.AddAccessRule(new(owner, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit |
+            InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+        var root = new DirectoryInfo(Path.Combine(folder, "custom"));
+        root.Create(acl);
+        var path = Path.Combine(root.FullName, "state.json");
+        OperationFiles.WriteBytes(path, "private"u8.ToArray());
+        var marker = Publication.Marker(root.FullName);
+        IDisposable Open() => Publication.Open(marker);
+        var privatePair = Contends(Open, Open);
+        var shared = root.GetAccessControl();
+        shared.AddAccessRule(new(users, FileSystemRights.CreateFiles, AccessControlType.Allow));
+        bool separate;
+        try
+        {
+            separate = !Contends(Open, () =>
+            {
+                root.SetAccessControl(shared);
+                return Open();
+            });
+        }
+        finally
+        {
+            var restore = root.GetAccessControl();
+            restore.SetAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+            root.SetAccessControl(restore);
+        }
+        OperationFiles.WriteBytes(path, "restored"u8.ToArray());
+        check(privatePair && separate && Contends(Open, Open) && File.ReadAllText(path) == "restored",
+            "An owner-only custom folder uses a different save boundary from a shared folder");
+    }
+
+    private static bool Contends(Func<dynamic> first, Func<dynamic> second)
     {
         using var held = first();
         held.WaitOne();
@@ -65,6 +117,568 @@ static class PublicationAccessChecks
             }, TaskCreationOptions.LongRunning).GetAwaiter().GetResult();
         }
         finally { held.ReleaseMutex(); }
+    }
+
+    private static void SecondAccountSquat(
+        Action<bool, string> check, string folder, Type governor, SafeAccessTokenHandle ownerToken)
+    {
+        var name = "RooIndustries" + Guid.NewGuid().ToString("N")[..7];
+        using var password = RandomPassword();
+        SecurityIdentifier? sid = null;
+        string? root = null;
+        string? control = null;
+        SquatProcess? child = null;
+        var accountCreated = false;
+        var cleanupFailures = new List<string>();
+        try
+        {
+            using var owner = WindowsIdentity.GetCurrent();
+            var ownerSid = owner.User ?? throw new InvalidOperationException("The fixture owner has no user SID.");
+            CreateAccount(name, password);
+            accountCreated = true;
+            using (var token = Logon(name, password))
+                sid = WindowsIdentity.RunImpersonated(token, () =>
+                {
+                    using var identity = WindowsIdentity.GetCurrent();
+                    return identity.User ?? throw new InvalidOperationException(
+                        "The disposable account has no user SID.");
+                });
+            AddToUsers(sid);
+            using (var token = Logon(name, password))
+            {
+                var facts = WindowsIdentity.RunImpersonated(token, () =>
+                {
+                    using var identity = WindowsIdentity.GetCurrent();
+                    var principal = new WindowsPrincipal(identity);
+                    var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                    var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                    return (identity.User, IsUser: identity.Groups?.Contains(users) == true,
+                        IsAdmin: principal.IsInRole(admins));
+                });
+                var standard = facts.IsUser && !facts.IsAdmin && facts.User == sid && facts.User != ownerSid;
+                check(standard, "The squatter is a separate standard local account");
+                if (!standard) throw new InvalidOperationException("The disposable account is not a standard user.");
+            }
+            root = CreatePerUserRoot(folder, ownerSid);
+            control = CreateControlFolder(ownerSid, sid!);
+            var runtime = CreateRuntimeCopy(control, ownerSid, sid!);
+            var marker = Publication.Marker(root);
+            var readyPath = Path.Combine(control, "ready.json");
+            child = StartSquatter(name, password, marker, ownerSid.Value, readyPath, runtime);
+            child.WaitFor(readyPath);
+            var ready = JsonSerializer.Deserialize<SquatReady>(File.ReadAllText(readyPath)) ??
+                throw new InvalidOperationException("The disposable account returned no mutex squat result.");
+            check(ready.Standard && ready.DifferentUser, "The squatter process has a distinct standard token");
+            check(ready.GlobalHeld, "A second local account holds the legacy global save name");
+            check(!ready.PrivateHeld, "A second local account cannot create or open the private save namespace");
+
+            var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
+            var writes = new (string Name, Action<string, byte[]> Save)[]
+            {
+                ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes)),
+                ("governor", (path, bytes) =>
+                {
+                    var temporary = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
+                    using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
+                        FileShare.Read, 1, FileOptions.DeleteOnClose);
+                    stream.Write(bytes);
+                    stream.Flush(true);
+                    link.Invoke(null, [stream, path]);
+                }),
+                ("app", (path, bytes) => WindowsIdentity.RunImpersonated(ownerToken, () =>
+                {
+                    OperationFiles.WriteBytes(path, bytes);
+                    return true;
+                }))
+            };
+            var path = Path.Combine(root, "state.json");
+            File.WriteAllText(path, "old");
+            var blocked = new List<string>();
+            foreach (var write in writes)
+            {
+                var bytes = Encoding.UTF8.GetBytes(write.Name + "-new");
+                var clock = Stopwatch.StartNew();
+                try
+                {
+                    write.Save(path, bytes);
+                    if (!File.ReadAllBytes(path).SequenceEqual(bytes)) blocked.Add(write.Name + " (old bytes kept)");
+                    else if (clock.Elapsed > TimeSpan.FromSeconds(5)) blocked.Add(write.Name + " (over 5 s)");
+                }
+                catch (Exception error)
+                {
+                    blocked.Add(write.Name + " (" + (error.InnerException ?? error).GetType().Name + ")");
+                }
+            }
+            check(blocked.Count == 0, blocked.Count == 0
+                ? "A second local account cannot block the backend, governor or app save"
+                : "A second local account blocked these saves: " + string.Join(", ", blocked));
+        }
+        finally
+        {
+            try { child?.Dispose(); } catch { cleanupFailures.Add("process"); }
+            if (sid != null)
+            {
+                try
+                {
+                    var profile = ProfilePath(sid);
+                    if (profile != null)
+                    {
+                        var unloading = Stopwatch.StartNew();
+                        while (ProfileLoaded(sid) && unloading.Elapsed < TimeSpan.FromSeconds(90)) Thread.Sleep(500);
+                        if (!DeleteProfile(sid.Value, profile, null))
+                            cleanupFailures.Add("profile (error " + Marshal.GetLastWin32Error() + ")");
+                    }
+                    if (ProfilePath(sid) != null || profile != null && Directory.Exists(profile))
+                        cleanupFailures.Add("profile");
+                }
+                catch { cleanupFailures.Add("profile"); }
+            }
+            if (accountCreated)
+            {
+                try
+                {
+                    var status = NetUserDel(null, name);
+                    if (status != 0 && status != 2221 || UserExists(name)) cleanupFailures.Add("account");
+                }
+                catch { cleanupFailures.Add("account"); }
+            }
+            if (root != null) RemoveFixture(root, cleanupFailures, "fixture");
+            if (control != null) RemoveFixture(control, cleanupFailures, "control");
+            check(cleanupFailures.Count == 0, cleanupFailures.Count == 0
+                ? "The disposable local account and its profile are deleted"
+                : "The disposable account cleanup left: " + string.Join(", ", cleanupFailures.Distinct()));
+        }
+    }
+
+    public static void SquatChild(string marker, string ownerSidValue, string readyPath)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var squatterSid = identity.User ?? throw new InvalidOperationException("The squatter has no user SID.");
+        var ownerSid = new SecurityIdentifier(ownerSidValue);
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var principal = new WindowsPrincipal(identity);
+        var standard = identity.Groups?.Contains(users) == true && !principal.IsInRole(admins);
+        var differentUser = squatterSid != ownerSid;
+        using var global = HoldMutex(OldMutexName(marker), squatterSid);
+        using var privateNamespace = HoldPrivateNamespace(marker, ownerSid, squatterSid, out var privateMutex);
+        using (privateMutex)
+        {
+            var result = new SquatReady(standard, differentUser, global != null, privateMutex != null);
+            var temporary = readyPath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(result));
+            File.Move(temporary, readyPath);
+            Thread.Sleep(TimeSpan.FromMinutes(1));
+        }
+    }
+
+    private static string CreatePerUserRoot(string parent, SecurityIdentifier owner)
+    {
+        var path = Path.Combine(parent, "squat-" + Guid.NewGuid().ToString("N"));
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(owner);
+        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        foreach (var sid in new[]
+        {
+            owner,
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null)
+        })
+            acl.AddAccessRule(new(sid, FileSystemRights.FullControl, inherit,
+                PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(path).Create(acl);
+        return path;
+    }
+
+    private static string CreateControlFolder(SecurityIdentifier owner, SecurityIdentifier squatter)
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "RooIndustriesPublicationSquat-" + Guid.NewGuid().ToString("N"));
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(owner);
+        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        acl.AddAccessRule(new(owner, FileSystemRights.FullControl, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(squatter, FileSystemRights.Modify, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(path).Create(acl);
+        return path;
+    }
+
+    private static string CreateRuntimeCopy(
+        string control, SecurityIdentifier owner, SecurityIdentifier squatter)
+    {
+        var source = AppContext.BaseDirectory;
+        var path = Path.Combine(control, "app");
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(owner);
+        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        acl.AddAccessRule(new(owner, FileSystemRights.FullControl, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(squatter, FileSystemRights.ReadAndExecute, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(path).Create(acl);
+        foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+            Directory.CreateDirectory(Path.Combine(path, Path.GetRelativePath(source, directory)));
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(path, Path.GetRelativePath(source, file));
+            File.Copy(file, target);
+        }
+        return path;
+    }
+
+    private static void CreateAccount(string name, SecureString password)
+    {
+        var namePointer = Marshal.StringToHGlobalUni(name);
+        var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
+        try
+        {
+            var user = new UserInfo1
+            {
+                Name = namePointer,
+                Password = passwordPointer,
+                Privilege = 1,
+                Flags = 0x201
+            };
+            var status = NetUserAdd(null, 1, ref user, out _);
+            if (status != 0) throw new Win32Exception(status);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(namePointer);
+            Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
+        }
+    }
+
+    private static SafeAccessTokenHandle Logon(string name, SecureString password)
+    {
+        var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
+        try
+        {
+            if (LogonUser(name, Environment.MachineName, passwordPointer, 2, 0, out var token)) return token;
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+        finally { Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer); }
+    }
+
+    private static SecureString RandomPassword()
+    {
+        const string alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%";
+        var random = RandomNumberGenerator.GetBytes(32);
+        var password = new SecureString();
+        password.AppendChar('A');
+        password.AppendChar('a');
+        password.AppendChar('2');
+        password.AppendChar('!');
+        foreach (var value in random) password.AppendChar(alphabet[value % alphabet.Length]);
+        CryptographicOperations.ZeroMemory(random);
+        password.MakeReadOnly();
+        return password;
+    }
+
+    private static void AddToUsers(SecurityIdentifier sid)
+    {
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var translated = ((NTAccount)users.Translate(typeof(NTAccount))).Value;
+        var group = translated[(translated.LastIndexOf('\\') + 1)..];
+        var bytes = new byte[sid.BinaryLength];
+        sid.GetBinaryForm(bytes, 0);
+        var pointer = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, pointer, bytes.Length);
+        try
+        {
+            var member = new LocalGroupMembersInfo0 { Sid = pointer };
+            var status = NetLocalGroupAddMembers(null, group, 0, ref member, 1);
+            if (status != 0 && status != 1378) throw new Win32Exception(status);
+        }
+        finally { Marshal.FreeHGlobal(pointer); }
+    }
+
+    private static SquatProcess StartSquatter(
+        string name, SecureString password, string marker, string ownerSid, string readyPath, string runtime)
+    {
+        var host = Environment.ProcessPath ??
+            throw new InvalidOperationException("The validation executable is unknown.");
+        var dotnetHost = Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
+        var executable = dotnetHost ? host : Path.Combine(runtime, Path.GetFileName(host));
+        var arguments = new List<string>();
+        if (dotnetHost)
+            arguments.Add(Path.Combine(runtime, Path.GetFileName(Assembly.GetEntryAssembly()!.Location)));
+        arguments.Add("--publication-squat-child");
+        arguments.Add(marker);
+        arguments.Add(ownerSid);
+        arguments.Add(readyPath);
+        var command = new StringBuilder(string.Join(" ", new[] { executable }.Concat(arguments).Select(Quote)));
+        if (command.Length >= 1024)
+            throw new InvalidOperationException("The credentialed validation command exceeds its process limit.");
+        var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
+        try
+        {
+            var startup = new StartupInfo { Size = (uint)Marshal.SizeOf<StartupInfo>() };
+            if (!CreateProcessWithLogon(name, Environment.MachineName, passwordPointer, 1, executable,
+                command, 0x08000400, IntPtr.Zero, runtime, ref startup,
+                out var process)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            CloseHandle(process.Thread);
+            return new SquatProcess(new SafeProcessHandle(process.Process, true));
+        }
+        finally { Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer); }
+    }
+
+    private static string Quote(string value)
+    {
+        var result = new StringBuilder("\"");
+        var slashes = 0;
+        foreach (var character in value)
+        {
+            if (character == '\\') { slashes++; continue; }
+            if (character == '"')
+            {
+                result.Append('\\', slashes * 2 + 1).Append('"');
+                slashes = 0;
+                continue;
+            }
+            result.Append('\\', slashes).Append(character);
+            slashes = 0;
+        }
+        result.Append('\\', slashes * 2).Append('"');
+        return result.ToString();
+    }
+
+    private static SafeWaitHandle? HoldMutex(string name, SecurityIdentifier sid)
+    {
+        var descriptor = Descriptor("D:(A;;GA;;;" + sid.Value + ")");
+        try
+        {
+            var attributes = new NativeSecurityAttributes
+            {
+                Length = Marshal.SizeOf<NativeSecurityAttributes>(),
+                Descriptor = descriptor
+            };
+            var mutex = CreateMutexEx(ref attributes, name, 0, 0x100001);
+            if (mutex.IsInvalid) { mutex.Dispose(); return null; }
+            var wait = WaitForSingleObject(mutex.DangerousGetHandle(), 0);
+            if (wait != 0 && wait != 0x80) { mutex.Dispose(); return null; }
+            return mutex;
+        }
+        finally { LocalFree(descriptor); }
+    }
+
+    private static SquatNamespaceHandle? HoldPrivateNamespace(
+        string marker, SecurityIdentifier owner, SecurityIdentifier squatter, out SafeWaitHandle? mutex)
+    {
+        mutex = null;
+        var alias = PrivateAlias(marker, owner);
+        var sidBytes = new byte[owner.BinaryLength];
+        owner.GetBinaryForm(sidBytes, 0);
+        var boundary = CreateBoundaryDescriptor(alias, 0);
+        if (boundary == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            if (!AddSIDToBoundaryDescriptor(ref boundary, sidBytes))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var descriptor = Descriptor("D:(A;;GA;;;" + squatter.Value + ")");
+            SquatNamespaceHandle space;
+            int error;
+            try
+            {
+                var attributes = new NativeSecurityAttributes
+                {
+                    Length = Marshal.SizeOf<NativeSecurityAttributes>(),
+                    Descriptor = descriptor
+                };
+                space = CreatePrivateNamespace(ref attributes, boundary, alias);
+                error = Marshal.GetLastWin32Error();
+            }
+            finally { LocalFree(descriptor); }
+            if (space.IsInvalid)
+            {
+                space.Dispose();
+                if (error != 183) return null;
+                space = OpenPrivateNamespace(boundary, alias);
+                if (space.IsInvalid) return DisposeAndReturn(space);
+            }
+            try
+            {
+                mutex = HoldMutex(alias + @"\Save", squatter);
+                return mutex == null ? DisposeAndReturn(space) : space;
+            }
+            catch
+            {
+                space.Dispose();
+                throw;
+            }
+        }
+        finally { DeleteBoundaryDescriptor(boundary); }
+    }
+
+    private static SquatNamespaceHandle? DisposeAndReturn(SquatNamespaceHandle space)
+    {
+        space.Dispose();
+        return null;
+    }
+
+    private static string OldMutexName(string marker)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(marker));
+        return @"Global\RooIndustriesGovernorSecure-" + BitConverter.ToString(hash, 0, 16).Replace("-", "");
+    }
+
+    private static string PrivateAlias(string marker, SecurityIdentifier sid)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(marker + "|" + sid.Value));
+        return "RooIndustriesPublication-" + BitConverter.ToString(hash, 0, 16).Replace("-", "");
+    }
+
+    private static IntPtr Descriptor(string sddl)
+    {
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out var descriptor, IntPtr.Zero))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return descriptor;
+    }
+
+    private static string? ProfilePath(SecurityIdentifier sid)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(
+            @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + sid.Value);
+        var profile = key?.GetValue("ProfileImagePath") as string;
+        return string.IsNullOrWhiteSpace(profile) ? null : Environment.ExpandEnvironmentVariables(profile);
+    }
+
+    private static bool ProfileLoaded(SecurityIdentifier sid)
+    {
+        using var hive = Registry.Users.OpenSubKey(sid.Value);
+        return hive != null;
+    }
+
+    private static bool UserExists(string name)
+    {
+        var status = NetUserGetInfo(null, name, 0, out var buffer);
+        if (status == 2221) return false;
+        if (status != 0) throw new Win32Exception(status);
+        NetApiBufferFree(buffer);
+        return true;
+    }
+
+    private sealed record SquatReady(bool Standard, bool DifferentUser, bool GlobalHeld, bool PrivateHeld);
+
+    private sealed class SquatProcess(SafeProcessHandle handle) : IDisposable
+    {
+        public void WaitFor(string readyPath)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!File.Exists(readyPath))
+            {
+                if (WaitForSingleObject(handle.DangerousGetHandle(), 250) == 0)
+                {
+                    GetExitCodeProcess(handle.DangerousGetHandle(), out var code);
+                    throw new InvalidOperationException(
+                        "The disposable account's process exited with 0x" + code.ToString("X") + " before the squat.");
+                }
+                if (clock.Elapsed > TimeSpan.FromSeconds(60))
+                    throw new InvalidOperationException("The disposable account did not establish the mutex squat.");
+            }
+        }
+
+        public void Stop()
+        {
+            var value = handle.DangerousGetHandle();
+            if (WaitForSingleObject(value, 0) == 0x102)
+            {
+                TerminateProcess(value, 1);
+                if (WaitForSingleObject(value, 10000) != 0)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+        }
+
+        public void Dispose()
+        {
+            try { Stop(); }
+            finally { handle.Dispose(); }
+        }
+    }
+
+    private sealed class SquatNamespaceHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public SquatNamespaceHandle() : base(true) { }
+        protected override bool ReleaseHandle() => ClosePrivateNamespace(handle, 0);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UserInfo1
+    {
+        internal IntPtr Name;
+        internal IntPtr Password;
+        internal uint PasswordAge;
+        internal uint Privilege;
+        internal IntPtr HomeDirectory;
+        internal IntPtr Comment;
+        internal uint Flags;
+        internal IntPtr ScriptPath;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LocalGroupMembersInfo0 { internal IntPtr Sid; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeSecurityAttributes
+    {
+        internal int Length;
+        internal IntPtr Descriptor;
+        internal int Inherit;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        internal uint Size;
+        internal IntPtr Reserved;
+        internal IntPtr Desktop;
+        internal IntPtr Title;
+        internal uint X;
+        internal uint Y;
+        internal uint XSize;
+        internal uint YSize;
+        internal uint XCountChars;
+        internal uint YCountChars;
+        internal uint FillAttribute;
+        internal uint Flags;
+        internal ushort ShowWindow;
+        internal ushort Reserved2Length;
+        internal IntPtr Reserved2;
+        internal IntPtr StdInput;
+        internal IntPtr StdOutput;
+        internal IntPtr StdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        internal IntPtr Process;
+        internal IntPtr Thread;
+        internal uint ProcessId;
+        internal uint ThreadId;
+    }
+
+    private static void RemoveFixture(string path, List<string> failures, string label)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+            if (Directory.Exists(path)) failures.Add(label);
+        }
+        catch { failures.Add(label); }
     }
 
     private static SafeAccessTokenHandle StandardUser()
@@ -109,4 +723,76 @@ static class PublicationAccessChecks
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int kind,
         ref GroupInfo value, int size);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserAdd(string? server, int level, ref UserInfo1 user, out uint parameterError);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserDel(string? server, string user);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserGetInfo(string? server, string user, int level, out IntPtr buffer);
+
+    [DllImport("netapi32.dll")]
+    private static extern int NetApiBufferFree(IntPtr buffer);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetLocalGroupAddMembers(string? server, string group, int level,
+        ref LocalGroupMembersInfo0 members, uint count);
+
+    [DllImport("advapi32.dll", EntryPoint = "LogonUserW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool LogonUser(string user, string domain, IntPtr password,
+        int logonType, int provider, out SafeAccessTokenHandle token);
+
+    [DllImport("advapi32.dll", EntryPoint = "CreateProcessWithLogonW", CharSet = CharSet.Unicode,
+        SetLastError = true)]
+    private static extern bool CreateProcessWithLogon(string user, string domain, IntPtr password,
+        uint logonFlags, string application, StringBuilder command, uint creationFlags, IntPtr environment,
+        string? currentDirectory, ref StartupInfo startup, out ProcessInformation process);
+
+    [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl,
+        uint revision, out IntPtr descriptor, IntPtr size);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeWaitHandle CreateMutexEx(ref NativeSecurityAttributes attributes,
+        string name, uint flags, uint access);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateBoundaryDescriptor(string name, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AddSIDToBoundaryDescriptor(ref IntPtr boundary, byte[] sid);
+
+    [DllImport("kernel32.dll")]
+    private static extern void DeleteBoundaryDescriptor(IntPtr boundary);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SquatNamespaceHandle CreatePrivateNamespace(
+        ref NativeSecurityAttributes attributes, IntPtr boundary, string alias);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SquatNamespaceHandle OpenPrivateNamespace(IntPtr boundary, string alias);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ClosePrivateNamespace(IntPtr space, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
 }

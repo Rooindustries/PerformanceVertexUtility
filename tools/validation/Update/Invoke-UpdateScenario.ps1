@@ -50,7 +50,9 @@ $A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope];$CT
 $utf8=[Text.UTF8Encoding]::new($false)
 $directory=New-HarnessEvidenceDirectory $OutRoot $(if($EvidenceName){$EvidenceName}else{$Scenario})
 $script:feedLogCursor=Get-ShippedLogCursor (Join-Path $data 'logs\app.log')
-$script:window=$null;$script:app=$null;$script:owned=$null;$settingsAttributes=$null;$settingsOriginal=$null;$script:cacheLock=$null;$settingsPath=Join-Path $data 'settings.json'
+$script:window=$null;$script:app=$null;$script:owned=$null;$script:cacheLock=$null
+$settingsPath=Join-Path $data 'settings.json'
+$settingsAttributes=$null;$settingsOriginal=$null;$restoreSettings=$false
 $script:setupReceipts=[Collections.Generic.List[object]]::new()
 Start-ProcessTrace|Out-Null
 Start-Sleep -Milliseconds 500
@@ -369,20 +371,30 @@ try{
    if($Scenario -eq 'manual-timeout'){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($ManualRetry){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($Scenario -eq 'settings-readonly'){
+    $settingsFile=Get-HarnessLongPath $settingsPath
+    try{
+     $settingsOriginal=[IO.File]::ReadAllBytes($settingsFile)
+     $settingsAttributes=[IO.File]::GetAttributes($settingsFile)
+    }catch [IO.FileNotFoundException]{
+     if($null -ne $settingsOriginal){throw}
+    }
+    $restoreSettings=$true
     $effects=(ById 'EffectsToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     $expectedEffects=if([string]$effects.Current.ToggleState -eq 'On'){'0'}else{'1'}
     $effects.Toggle()
     WaitFor {
      (Read-AppSettings).reducedEffects -ceq $expectedEffects
     } 15 "settings.json saved with reducedEffects=$expectedEffects"|Out-Null
-    $settingsOriginal=[IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))
-    $settingsAttributes=[IO.File]::GetAttributes((Get-HarnessLongPath $settingsPath))
+    $primed=[Convert]::ToBase64String([IO.File]::ReadAllBytes($settingsFile))
+    $attributes=[IO.File]::GetAttributes($settingsFile)
     Test-AppearanceSaveDuringMove
-    [IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),($settingsAttributes -bor [IO.FileAttributes]::ReadOnly))
+    [IO.File]::SetAttributes($settingsFile,($attributes -bor [IO.FileAttributes]::ReadOnly))
     $toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);$previous=[string]$toggle.Current.ToggleState;$toggle.Toggle()
     WaitStatus "Couldn't save this setting: *" 15|Out-Null
     WaitFor {[string](ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq $previous} 15 'toggle previous value'|Out-Null
-    if($script:app.HasExited -or [Convert]::ToBase64String([IO.File]::ReadAllBytes((Get-HarnessLongPath $settingsPath))) -cne [Convert]::ToBase64String($settingsOriginal)){throw 'Read-only setting crashed the app or changed its bytes'}
+    if($script:app.HasExited -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($settingsFile)) -cne $primed){
+     throw 'Read-only setting crashed the app or changed its bytes'
+    }
     Save 'readonly.json' @{previousToggle=$previous;currentToggle=[string](ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState;pid=$script:app.Id;alive=(-not$script:app.HasExited);bytesUnchanged=$true};Shot 'readonly-error'
     Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 40 'Home after settings error'|Out-Null;Settings
    }
@@ -501,10 +513,23 @@ try{
 }catch{$caught=$_;$script:scenarioStatus='fail';try{Save 'failure.json' @{error=$caught.Exception.ToString();texts=if($script:window){try{@(Texts)}catch{@()}}else{@()};processStarts=$(try{@(ProcessStarts)}catch{'not read: '+$_.Exception.Message})}}catch{$cleanupErrors.Add($_.Exception.Message)};throw $caught}
 finally{
  if($script:cacheLock){try{$script:cacheLock.Dispose()}catch{$cleanupErrors.Add($_.Exception.Message)};$script:cacheLock=$null}
- if($settingsAttributes -ne $null){try{[IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),($settingsAttributes -band (-bnot [IO.FileAttributes]::ReadOnly)));[IO.File]::WriteAllBytes((Get-HarnessLongPath $settingsPath),$settingsOriginal);[IO.File]::SetAttributes((Get-HarnessLongPath $settingsPath),$settingsAttributes)}catch{$cleanupErrors.Add($_.Exception.Message)}}
  try{Register-HarnessCache $NextVersion|Out-Null}catch{$cleanupErrors.Add($_.Exception.Message)}
  try{Save 'process-starts.json' @(ProcessStarts)}catch{$cleanupErrors.Add($_.Exception.Message)}
  try{StopApp}catch{$cleanupErrors.Add($_.Exception.Message)}
+ if($restoreSettings){
+  try{
+   if([IO.File]::Exists($settingsFile)){
+    $attributes=[IO.File]::GetAttributes($settingsFile) -band (-bnot [IO.FileAttributes]::ReadOnly)
+    [IO.File]::SetAttributes($settingsFile,$attributes)
+   }
+   if($null -eq $settingsAttributes){
+    [IO.File]::Delete($settingsFile)
+   }else{
+    try{[IO.File]::WriteAllBytes($settingsFile,$settingsOriginal)}
+    finally{[IO.File]::SetAttributes($settingsFile,$settingsAttributes)}
+   }
+  }catch{$cleanupErrors.Add($_.Exception.Message)}
+ }
  if($script:defender){try{$defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender;foreach($reason in $defender.failures){$cleanupErrors.Add($reason)}}catch{$cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}}
  if($cleanupErrors.Count){$script:scenarioStatus='fail'}
  try{$status=Complete-HarnessInvocation $script:scenarioStatus -Cleanup}catch{$cleanupErrors.Add($_.Exception.Message);$status='fail'}

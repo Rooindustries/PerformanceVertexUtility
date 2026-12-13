@@ -16,9 +16,12 @@ static class PublicationChecks
         var source = Path.Combine(root, "source");
         if (role == "copy")
         {
+            var reported = false;
             PolicyRootSecurity.Progress += value =>
             {
-                if (value.Phase == "waiting") Console.WriteLine("waiting");
+                if (reported || value.Phase != "waiting") return;
+                reported = true;
+                Console.WriteLine("waiting");
             };
             PolicyRootSecurity.CopyForTest(source, Path.Combine(root, "copy"), Step);
         }
