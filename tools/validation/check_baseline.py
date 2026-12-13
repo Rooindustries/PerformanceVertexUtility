@@ -290,9 +290,10 @@ def fixture_cleanup_binding_violations(source):
             'foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {',
         ):
             continue
-        if function == 'get-encodedargument':
+        if function == 'get-encodedargument' and 245 <= number <= 250:
             line = line.replace('$part.Parent.Right', '')
-        if re.search(r'\$\{?bindings\b|\bAssignmentStatementAst\b|\.\s*Right\b', line, re.I):
+        if (re.search(r'\bGet-Variable\b.*\bbindings\b', line, re.I) or
+                re.search(r'\$\{?bindings\b|\bAssignmentStatementAst\b|\.\s*Right\b', line, re.I)):
             yield number
 
 
@@ -475,6 +476,52 @@ def fixture_cleanup_negative_controls():
             findings.append(f'{path}.ps1:{len(source.splitlines())}: unsafe recursive')
     cases['binding matrix'] = ([], matrix, findings)
 
+    mixed = {}
+    mixed_findings = []
+    bad_command = 'Remove-Item -LiteralPath C:\\fixture -Recurse -Force'
+    good_command = 'Get-Item -LiteralPath C:\\fixture'
+
+    def mixed_source(shape, order, command):
+        if shape == 'string':
+            encoded = f"$copy = '-EncodedCommand {safe_encoded}'"
+            plain = f"$copy = '-Command \"{command}\"'"
+            call = 'Start-Process pwsh -ArgumentList $copy'
+        elif shape == 'array':
+            encoded = f"$copy = @('-EncodedCommand','{safe_encoded}')"
+            plain = f"$copy = @('-Command','{command}')"
+            call = 'Start-Process pwsh -ArgumentList $copy'
+        else:
+            encoded = f"$copy = @{{ArgumentList=@('-EncodedCommand','{safe_encoded}')}}"
+            plain = f"$copy = @{{ArgumentList=@('-Command','{command}')}}"
+            call = 'Start-Process pwsh @copy'
+        assignments = [encoded, plain] if order == 'encoded-first' else [plain, encoded]
+        return '\n'.join([*assignments, call])
+
+    for shape in ('string', 'array', 'splat'):
+        for order in ('encoded-first', 'plain-first'):
+            for state, command in (('unsafe', bad_command), ('safe', good_command)):
+                path = f'backend/scripts/Test-Mixed-{shape}-{order}-{state}'
+                source = mixed_source(shape, order, command)
+                mixed[path + '.ps1'] = source
+                if state == 'unsafe':
+                    mixed_findings.append(f'{path}.ps1:{len(source.splitlines())}: unsafe recursive')
+
+    encoded_line = f"$copy = '-EncodedCommand {safe_encoded}'"
+    for state, command in (('unsafe', bad_command), ('safe', good_command)):
+        plain = f"$copy = '-Command \"{command}\"'"
+        sources = {
+            'if': f'{encoded_line}\nif ($cleanup) {{ {plain} }}\n'
+                  'Start-Process pwsh -ArgumentList $copy',
+            'cast': f'{encoded_line}\n$other = {plain.split("= ", 1)[1]}\n'
+                    '$copy = [string]$other\nStart-Process pwsh -ArgumentList $copy',
+        }
+        for variant, source in sources.items():
+            path = f'backend/scripts/Test-Mixed-string-{variant}-{state}'
+            mixed[path + '.ps1'] = source
+            if state == 'unsafe':
+                mixed_findings.append(f'{path}.ps1:{len(source.splitlines())}: unsafe recursive')
+    cases['mixed encoded and plain alternatives'] = ([], mixed, mixed_findings)
+
     task = "Unregister-ScheduledTask -TaskName 'Fixture'"
     original_walk = f'$copy = {walk}'
     loop = 'foreach ($file in $copy) { ' + task + ' }'
@@ -548,6 +595,22 @@ def fixture_cleanup_negative_controls():
     mutation = scanner.replace(marker, marker + '\n    $bindings[(Get-VariableKey $Node)]', 1)
     results['binding resolver self-check'] = (
         not any(fixture_cleanup_binding_violations(scanner)) and any(fixture_cleanup_binding_violations(mutation)))
+    marker = 'function Get-Removal($Text, $Offset, $Context, $Targets) {'
+    mutations = {
+        'addition read outside allowance': '$part.Parent.Right',
+        'Get-Variable bindings': (
+            'foreach ($group in (Get-Variable bindings -ValueOnly).Values) {\n'
+            '    foreach ($part in $group.Node.Left) { $part.Parent.Right }\n'
+            '}'),
+        'Get-Variable -Name bindings': (
+            '$index = Get-Variable -Name bindings -ValueOnly\n'
+            '$index[(Get-VariableKey $Node)]'),
+    }
+    for label, snippet in mutations.items():
+        mutation = scanner.replace(marker, marker + '\n' + snippet, 1)
+        results[f'binding table read self-check / {label}'] = (
+            not any(fixture_cleanup_binding_violations(scanner)) and
+            any(fixture_cleanup_binding_violations(mutation)))
     return results
 
 

@@ -397,6 +397,7 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             }
             if ($arguments.Count) {
                 $unsafe = $false
+                $plainUnsafe = Test-DeleteToken $textToCheck
                 foreach ($argument in $arguments) {
                     foreach ($resolved in (Resolve-Value $argument)) {
                         $value = $resolved.Value
@@ -413,7 +414,9 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
                     }
                 }
                 if ($nested.Count) { $nested }
-                elseif ($unsafe) { Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources }
+                elseif ($unsafe -or $plainUnsafe) {
+                    Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
+                }
                 continue
             }
             if (!(Test-DeleteToken $textToCheck)) { continue }
