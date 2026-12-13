@@ -184,7 +184,8 @@ function Get-Binding($Node) {
     }
 }
 
-function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true) {
+function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
+    $AsText = $false, $ArrayIndex = $null, $Splat = $false) {
     while ($Node) {
         if ($Node -is [AttributedExpressionAst]) {
             if ($Node -is [ConvertExpressionAst] -and
@@ -193,33 +194,112 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true)
             }
             $Node = $Node.Child
         } elseif ($Node -is [ParenExpressionAst]) { $Node = $Node.Pipeline }
-        elseif ($Node -is [PipelineAst] -and $Node.PipelineElements.Count -eq 1) {
+        elseif ($Node -is [SubExpressionAst] -and $Node.SubExpression.Statements.Count -eq 1) {
+            $Node = $Node.SubExpression.Statements[0]
+        } elseif ($Node -is [PipelineAst] -and $Node.PipelineElements.Count -eq 1) {
             $Node = $Node.PipelineElements[0]
         } elseif ($Node -is [CommandExpressionAst]) { $Node = $Node.Expression }
         else { break }
     }
     if (!$Node) { return }
+    if ($Node -is [IndexExpressionAst]) {
+        $index = 0
+        if ($Node.Index -is [ConstantExpressionAst] -and
+            [int]::TryParse([string]$Node.Index.Value, [ref]$index)) {
+            Resolve-Value $Node.Target $Seen $Source $CanBeBlock $AsText $index
+            return
+        }
+    }
     if ($Node -is [VariableExpressionAst]) {
         $key = Get-VariableKey $Node
         if ($key -notin $Seen -and $bindings.ContainsKey($key)) {
             foreach ($assignment in $bindings[$key]) {
                 $block = $CanBeBlock -and $assignment.CanBeBlock
-                Resolve-Value $assignment.Node.Right ($Seen + $key) $assignment.Node $block
+                Resolve-Value $assignment.Node.Right ($Seen + $key) $assignment.Node $block $AsText $ArrayIndex $Splat
             }
             return
         }
     }
-    if ($Node -is [ArrayExpressionAst] -or $Node -is [ArrayLiteralAst]) {
-        $items = $Node.Elements; if ($Node -is [ArrayExpressionAst]) { $items = $Node.SubExpression.Statements }
-        foreach ($item in $items) { Resolve-Value $item $Seen $Source $CanBeBlock }; if ($items.Count) { return }
+    if ($Splat) {
+        foreach ($pair in $Node.KeyValuePairs) {
+            if ($pair.Item1.Value -eq 'ArgumentList') { Resolve-Value $pair.Item2 $Seen $Source $CanBeBlock }
+        }
+        return
     }
-    if ($Node -is [HashtableAst]) {
+    if ($Node -is [ArrayExpressionAst] -and $Node.SubExpression.Statements.Count -eq 1) {
+        $statement = $Node.SubExpression.Statements[0]
+        if ($statement -is [PipelineAst] -and $statement.PipelineElements.Count -eq 1 -and
+            $statement.PipelineElements[0].Expression -is [ArrayLiteralAst]) {
+            $Node = $statement.PipelineElements[0].Expression
+        }
+    }
+    $array = $Node -is [ArrayExpressionAst] -or $Node -is [ArrayLiteralAst]
+    if ($array) {
+        $items = $Node.Elements
+        if ($Node -is [ArrayExpressionAst]) { $items = $Node.SubExpression.Statements }
+        if ($null -ne $ArrayIndex -and $ArrayIndex -ge -$items.Count -and $ArrayIndex -lt $items.Count) {
+            Resolve-Value $items[$ArrayIndex] $Seen $Source $CanBeBlock $AsText
+            return
+        }
+        if (!$AsText -and $null -eq $ArrayIndex -and $items.Count) {
+            foreach ($item in $items) { Resolve-Value $item $Seen $Source $CanBeBlock }
+            return
+        }
+    }
+    if ($Node -is [HashtableAst] -and !$AsText -and $null -eq $ArrayIndex) {
         foreach ($pair in $Node.KeyValuePairs) { Resolve-Value $pair.Item2 $Seen $Source $CanBeBlock }
         if ($Node.KeyValuePairs.Count) { return }
     }
-    [pscustomobject]@{
-        Value = $Node; Source = $Source; Key = $Seen[0]
-        Block = $CanBeBlock -and $Node -is [ScriptBlockExpressionAst]
+    $evidence = $Node.Extent.Text
+    if ($Node -is [BinaryExpressionAst] -or $Node -is [UnaryExpressionAst]) {
+        foreach ($variable in $Node.FindAll({ param($n) $n -is [VariableExpressionAst] }, $false)) {
+            $operands = @(Resolve-Value $variable $Seen $Source $CanBeBlock)
+            $evidence += ' ' + ($operands.Evidence -join ' ')
+        }
+    }
+    $values = @($Node)
+    if ($null -eq $ArrayIndex -and ($array -and $AsText -or $Node -is [ExpandableStringExpressionAst])) {
+        $parts = @('')
+        if (!$array) {
+            $items = $Node.NestedExpressions
+            $template = $Node.Extent.Text
+            $marker = [guid]::NewGuid().ToString('N')
+            for ($i = $items.Count - 1; $i -ge 0; $i--) {
+                $extent = $items[$i].Extent
+                $start = $extent.StartOffset - $Node.Extent.StartOffset
+                $template = $template.Remove($start, $extent.EndOffset - $extent.StartOffset).Insert($start, $marker)
+            }
+            $tokens = $null
+            $null = [Parser]::ParseInput($template, [ref]$tokens, [ref]$null)
+            $parts = $tokens[0].Value -split $marker
+        }
+        $texts = @($parts[0])
+        for ($i = 0; $i -lt $items.Count; $i++) {
+            $options = @(Resolve-Value $items[$i] $Seen $Source $CanBeBlock $true)
+            $evidence += ' ' + ($options.Evidence -join ' ')
+            if (!$options.Count -or $texts.Count * $options.Count -gt 64 -or
+                $options.Where({ $_.Value -isnot [ConstantExpressionAst] }, 'First').Count) {
+                $texts = @()
+                continue
+            }
+            $suffix = $parts[$i + 1]
+            if ($array -and $i + 1 -lt $items.Count) { $suffix = ' ' }
+            $texts = @(foreach ($prefix in $texts) {
+                foreach ($option in $options) { $prefix + [string]$option.Value.Value + $suffix }
+            })
+        }
+        if ($texts.Count) {
+            $values = foreach ($text in $texts) {
+                [StringConstantExpressionAst]::new($Node.Extent, $text, [StringConstantType]::DoubleQuoted)
+            }
+        }
+    }
+    foreach ($value in $values) {
+        if ($value -ne $Node) { $evidence = $value.Value }
+        [pscustomobject]@{
+            Value = $value; Source = $Source; Key = $Seen[0]; Evidence = $evidence
+            Block = $CanBeBlock -and $value -is [ScriptBlockExpressionAst]
+        }
     }
 }
 
@@ -261,6 +341,26 @@ function Get-EncodedArgument($Node) {
     }
 }
 
+function Get-ProcessArgument($Elements) {
+    $hasPath = $Elements.ParameterName -contains 'FilePath'
+    for ($i = 1; $i -lt $Elements.Count; $i++) {
+        $element = $Elements[$i]
+        if ($element.Splatted) {
+            Resolve-Value $element -Splat $true
+        } elseif ($element -is [CommandParameterAst]) {
+            if ($element.ParameterName -in 'Wait','PassThru','NoNewWindow','LoadUserProfile','UseNewEnvironment',
+                'WhatIf','Confirm','Verbose','Debug') { continue }
+            $argument = $element.Argument
+            if (!$argument) { $argument = $Elements[++$i] }
+            if ($element.ParameterName -in 'ArgumentList','Args') { Resolve-Value $argument }
+        } elseif (!$hasPath) {
+            $hasPath = $true
+        } else {
+            Resolve-Value $element
+        }
+    }
+}
+
 function Get-EncodedBody($Value) {
     if ($Value -is [StringConstantExpressionAst]) {
         try {
@@ -277,7 +377,7 @@ function Get-EncodedBody($Value) {
         foreach ($argument in (Resolve-Value $bytes.Arguments[0])) {
             $body = $argument.Value
             if ($body -is [StringConstantExpressionAst]) { $body.Value }
-            else { $body }
+            else { $argument }
         }
     }
 }
@@ -371,22 +471,45 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             $assigned = $assigned.Where({ !$_.Block })
         }
         $sources = @(Get-EnumerationSource $node $assigned)
-        $evidence = $assigned.Value.Extent.Text
+        $evidence = $assigned.Evidence
         if ($dynamic) {
             $textToCheck = $statement.Extent.Text + ' ' + ($evidence -join ' ')
-            $payload = $null
+            $payloadNodes = @()
+            $unresolved = $false
             if ($name -in 'iex','Invoke-Expression') {
-                $payload = $node.CommandElements[-1]
+                $payloadNodes += $node.CommandElements[-1]
+            } elseif ($name -in 'Start-Process','saps','start') {
+                foreach ($argument in (Get-ProcessArgument $node.CommandElements)) {
+                    $flag = $argument.Value
+                    if ($flag -isnot [StringConstantExpressionAst]) {
+                        $unresolved = $true
+                        $textToCheck += ' ' + $argument.Evidence
+                    } elseif ($flag.Value -match '(?s)(?:^|\s)-(Command|c)\s+(.+)$') {
+                        $body = $Matches[2].Trim()
+                        if ($body -match '^"(.+)"$') { $body = $Matches[1] }
+                        $payloadNodes += [StringConstantExpressionAst]::new(
+                            $flag.Extent, $body, [StringConstantType]::DoubleQuoted)
+                    } elseif ($flag.Value -match '^-(Command|c)$' -and $flag.Parent -is [ArrayLiteralAst]) {
+                        $items = $flag.Parent.Elements
+                        $payloadNodes += $items[$items.IndexOf($flag) + 1]
+                    }
+                }
             } elseif ($node -is [CommandAst]) {
                 $elements = $node.CommandElements
                 for ($i = 1; $i -lt $elements.Count; $i++) {
-                    if ($elements[$i].Extent.Text -match '^-(Command|c)$') { $payload = $elements[$i+1] }
+                    if ($elements[$i].Extent.Text -match '^-(Command|c)$') { $payloadNodes += $elements[$i+1] }
                 }
             }
             $nested = @()
-            foreach ($resolved in (Resolve-Value $payload)) {
-                $value = $resolved.Value
-                if ($value.StringConstantType -match 'Quoted$') {
+            foreach ($payloadNode in $payloadNodes) {
+                foreach ($resolved in (Resolve-Value $payloadNode)) {
+                    $value = $resolved.Value
+                    if ($value -isnot [StringConstantExpressionAst] -or
+                        $value.StringConstantType -eq [StringConstantType]::BareWord) {
+                        $unresolved = $true
+                        $textToCheck += ' ' + $resolved.Evidence
+                        continue
+                    }
                     $nested += @(Get-Removal $value.Value ($line - 1) "$owner/command" @())
                 }
             }
@@ -395,31 +518,26 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             foreach ($assignment in $assigned) {
                 $arguments += @(Get-EncodedArgument $assignment.Value)
             }
-            if ($arguments.Count) {
-                $unsafe = $false
-                $plainUnsafe = Test-DeleteToken $textToCheck
-                foreach ($argument in $arguments) {
-                    foreach ($resolved in (Resolve-Value $argument)) {
-                        $value = $resolved.Value
-                        foreach ($decoded in (Get-EncodedBody $value)) {
-                            if ($decoded -is [Ast]) {
-                                $textToCheck += ' ' + $value.Extent.Text + ' ' + $decoded.Extent.Text
-                                if (Test-DeleteToken $textToCheck) { $unsafe = $true }
-                                continue
-                            }
-                            if (!$decoded) { $unsafe = $true; continue }
+            $unsafe = $false
+            foreach ($argument in $arguments) {
+                foreach ($resolved in (Resolve-Value $argument)) {
+                    foreach ($decoded in (Get-EncodedBody $resolved.Value)) {
+                        if ($decoded -is [pscustomobject]) {
+                            $unresolved = $true
+                            $textToCheck += ' ' + $decoded.Evidence
+                        } elseif (!$decoded) {
+                            $unsafe = $true
+                        } else {
                             $nested += @(Get-Removal $decoded ($line - 1) "$owner/encoded" @())
-                            if (Test-DeleteToken $decoded) { $unsafe = $true }
                         }
                     }
                 }
-                if ($nested.Count) { $nested }
-                elseif ($unsafe -or $plainUnsafe) {
-                    Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
-                }
-                continue
             }
-            if (!(Test-DeleteToken $textToCheck)) { continue }
+            if ($nested.Count) { $nested; continue }
+            if (!$unsafe) {
+                if (!$unresolved -and ($arguments.Count -or $payloadNodes.Count)) { continue }
+                if (!(Test-DeleteToken $textToCheck)) { continue }
+            }
         } elseif ($name -match '^icacls(\.exe)?$') {
             if ($operation -match '/L\b' -or $operation -notmatch '/T\b|@\w+') { continue }
         } elseif ($name -match '^robocopy(\.exe)?$') {
@@ -434,6 +552,8 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
                     ($n -is [HashtableAst]) -or
                     ($n -is [CommandAst] -and !$n.GetCommandName())
             }, $true)
+            if ($Context -match '/(command|encoded)$' -and $name -match $remove -and
+                (Test-DeleteToken $operation)) { $unsafe = $true }
             if (!$unsafe -and !$sources.Count -and $operation -notmatch '/s\b' -and
                 !($node.Arguments.Count -gt [int]$node.Static -and $node.Arguments[-1].Extent.Text -ne '$false')) {
                 continue

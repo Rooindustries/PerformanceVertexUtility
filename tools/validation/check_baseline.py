@@ -290,7 +290,7 @@ def fixture_cleanup_binding_violations(source):
             'foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {',
         ):
             continue
-        if function == 'get-encodedargument' and 245 <= number <= 250:
+        if function == 'get-encodedargument' and 326 <= number <= 330:
             line = line.replace('$part.Parent.Right', '')
         if (re.search(r'\bGet-Variable\b.*\bbindings\b', line, re.I) or
                 re.search(r'\$\{?bindings\b|\bAssignmentStatementAst\b|\.\s*Right\b', line, re.I)):
@@ -475,6 +475,38 @@ def fixture_cleanup_negative_controls():
             matrix[path + '-safe.ps1'] = safe
             findings.append(f'{path}.ps1:{len(source.splitlines())}: unsafe recursive')
     cases['binding matrix'] = ([], matrix, findings)
+
+    body = f'$payload = {payload}\n$command="Write-Output ok; $payload"\n'
+    indexed = ("$quoted = @('Remove-Item','C:\\fixture')\n"
+               '$command="Write-Output ok;& $($quoted[0]) -LiteralPath $($quoted[1]) -Recurse -Force"\n')
+    encoded_body = '$encoded = ' + encoder.replace('[string]$payload', '$command') + '\n'
+    interpolated = {
+        'direct': body + 'pwsh -Command "Write-Output ok; $command"',
+        'assigned': body + 'pwsh -Command $command',
+        'index': indexed + "& (Join-Path $PSHOME 'powershell.exe') -NoProfile -Command $command",
+        'encoded': body + encoded_body + 'pwsh -EncodedCommand $encoded',
+        'splat': body + "$opts = @{ArgumentList = @('-Command', $command)}\nStart-Process pwsh @opts",
+        'reassigned': body + "$payload = 'Get-Date'\npwsh -Command $command",
+        'string': body + '$args = "-Command $command"\nStart-Process pwsh -ArgumentList $args',
+        'expression': body + 'Invoke-Expression $command',
+        'unknown': body.replace('ok;', '$unknown;') + 'pwsh -c $command',
+        'limit': "$n = " + '\n$n = '.join(map(str, range(9))) + '\n' +
+                 body.replace('ok;', '$n $n;') + 'pwsh -Command $command',
+    }
+    for label, source in interpolated.items():
+        path = f'backend/scripts/Test-Interpolated-{label}'
+        safe = source.replace('Remove-Item', 'Get-ChildItem')
+        cases[f'interpolated body / {label}'] = (
+            [], {path + '.ps1': source, path + '-safe.ps1': safe},
+            [f'{path}.ps1:{len(source.splitlines())}: unsafe recursive'])
+
+    operator = (r"$cmd = $x -replace 'a','Remove-Item C:\t -Recurse -Force'" + '\n'
+                "Start-Process pwsh -ArgumentList '-Command',$cmd")
+    cases['process argument operator'] = ([], {ps: operator}, [f'{ps}:2: unsafe recursive'])
+    governor = ("""$command=($wait -replace '^-NoProfile -NonInteractive -Command "','') -replace '"$',''""" + '\n'
+                "Start-Process -FilePath $powershell -ArgumentList @('-NoProfile','-NonInteractive',"
+                "'-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))")
+    cases['process argument governor'] = ([], {ps: governor}, [])
 
     mixed = {}
     mixed_findings = []
