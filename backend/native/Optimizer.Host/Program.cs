@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using RooIndustries.Optimizer;
+using RooIndustries.Storage;
 
 try
 {
@@ -224,23 +225,28 @@ try
             break;
         case "policy-run":
             RequireConfirmation(request);
-            using (var cancellation = new CancellationTokenSource())
+            var policyRoot = Path.GetFullPath(Require(request.PolicyRoot, "policy root"));
+            try
             {
+                using var cancellation = new CancellationTokenSource();
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
-                var policyRoot = Path.GetFullPath(Require(request.PolicyRoot, "policy root"));
                 var resident = request.DurationSeconds is null;
                 if (resident && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(args[1])), policyRoot, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The governor request must be stored in its protected rules folder.");
                 if (resident)
                 {
-                    if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(policyRoot)))
-                        throw new InvalidDataException("The rules folder has no protection record. Open the app as an administrator to protect it again.");
+                    PolicyRootSecurity.RequireRecord(policyRoot);
                     if (PolicyRootSecurity.Elevated()) PolicyRootSecurity.Secure(policyRoot);
                     ProcessPolicyAdoption.Adopt(policyRoot);
                 }
                 data = new ProcessPolicyHost(new(policyRoot), Excluded).Run(cancellation.Token,
                     request.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
                     () => { if (resident && !OperationFiles.ReadAllBytes(args[1]).AsSpan().SequenceEqual(requestBytes)) throw new InvalidDataException("The governor request changed before its rules folder was locked."); });
+            }
+            catch (InvalidDataException error) when (Publication.Refusal(error) is { } problem)
+            {
+                GovernorLog.Write(policyRoot, new GovernorLockRefused(problem, GovernorFailure.Of(error)), unlessLast: true);
+                throw;
             }
             break;
         case "policy-stop":
@@ -368,7 +374,7 @@ try
 catch (Exception error)
 {
     if (args.FirstOrDefault() != "protected-session-watch") Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, status = "failed", error = new { type = error.GetType().Name, message = error.Message } }, OperationFiles.Json));
-    Environment.ExitCode = 1;
+    Environment.ExitCode = args.FirstOrDefault() == "policy-run" && Publication.Refusal(error) is not null ? 2 : 1;
 }
 
 static TweakCatalog ReadTweakCatalog(string root, bool custom = true)

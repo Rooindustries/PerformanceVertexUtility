@@ -58,7 +58,7 @@ public sealed record PolicyIssue(string RuleId, int? ProcessId, string? Executab
 
 public sealed record PolicyDiagnostics(int Instances, int Watched, int Retries, int Gates, int RuleChecks, int Hashes, long ProcessOpens, long HashAttempts, long OwnerLookups);
 public sealed record PolicyHeartbeat(RunningProcess Host, long Tick, long ProgressTick, string? BootId, DateTime AtUtc, PolicyDiagnostics? Diagnostics);
-public sealed record PolicyWorkerStatus(PolicyHostState? State, bool? HostRunning, string? Error);
+public sealed record PolicyWorkerStatus(PolicyHostState? State, bool? HostRunning, string? Error, string? Refused = null);
 public sealed record PolicyStopRequest(OperationOwner Owner, RunningProcess Host);
 public sealed record GovernorSettings([property: JsonRequired] int SchemaVersion, [property: JsonRequired] bool Paused);
 public sealed record PolicySummary(bool Secured, string? SecurityProblem, bool Paused, int Rules, int EnabledRules, string? RulesError, string[]? UnreadableRules = null);
@@ -414,6 +414,15 @@ public sealed class ProcessPolicyStore
 
     public PolicyWorkerStatus Status()
     {
+        var status = Worker();
+        if (status.HostRunning != false) return status;
+        try { PolicyRootSecurity.RequireRecord(Root); }
+        catch (InvalidDataException error) when (RooIndustries.Storage.Publication.Refusal(error) is not null) { return status with { Refused = error.Message }; }
+        return status;
+    }
+
+    private PolicyWorkerStatus Worker()
+    {
         var state = OperationFiles.ReadIfPresent<PolicyHostState>(StatePath);
         if (state is null) return new(null, false, null);
         state.Owner.Verify();
@@ -600,7 +609,7 @@ public sealed partial class ProcessPolicyHost
         _excluded = excluded;
         _engine = new(identity => identity.ProcessId == Environment.ProcessId || excluded(identity));
         try { _state = Load(); }
-        catch (Exception error)
+        catch (Exception error) when (RooIndustries.Storage.Publication.Refusal(error) is null)
         {
             GovernorLog.Write(store.Root, new GovernorStartFailed(GovernorFailure.Of(error)));
             throw;
@@ -687,7 +696,7 @@ public sealed partial class ProcessPolicyHost
         }
 #endif
         try { _state = Load(); }
-        catch (Exception error)
+        catch (Exception error) when (RooIndustries.Storage.Publication.Refusal(error) is null)
         {
             GovernorLog.Write(_store.Root, new GovernorReloadFailed(GovernorFailure.Of(error)));
             throw;
@@ -700,11 +709,11 @@ public sealed partial class ProcessPolicyHost
         var failures = 0;
         var host = _state.Host;
         var bootId = BootId();
+        try { Save(); } catch (IOException) { }
         using var heartbeat = duration is null ? new Heartbeat(() => WriteHeartbeat(
             new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow, _diagnostics))) : null;
         try
         {
-            try { Save(); } catch (IOException) { }
             while (!cancellationToken.IsCancellationRequested && (duration is null || clock.Elapsed < duration))
             {
                 Progress();

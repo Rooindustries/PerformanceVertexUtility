@@ -899,6 +899,17 @@ public static class PolicyRootSecurity
 
     public static string MarkerName(string root) => Publication.Marker(root);
 
+    public static void RequireRecord(string root)
+    {
+        var marker = MarkerName(root);
+        var recorded = Marked(marker) ? Publication.Recorded(marker) : null;
+        if (recorded is null)
+            throw Publication.Refused(LockRecordProblem.Missing, "The rules folder has no protection record. Open the app as an administrator to protect it again.");
+        using var identity = WindowsIdentity.GetCurrent();
+        if (recorded != identity.User)
+            throw Publication.Refused(LockRecordProblem.OtherAccount, "The rules folder is recorded for another Windows account (" + recorded.Value + "), so this account cannot run its rules.");
+    }
+
     public static bool Marked(string marker)
     {
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);

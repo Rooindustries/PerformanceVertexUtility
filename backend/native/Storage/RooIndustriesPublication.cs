@@ -141,7 +141,7 @@ namespace RooIndustries.Storage
 
         const string RefusalKey = "RooIndustries.Storage.LockRecordProblem";
 
-        static InvalidDataException Refused(LockRecordProblem problem, string message, Exception inner = null)
+        public static InvalidDataException Refused(LockRecordProblem problem, string message, Exception inner = null)
         {
             var error = new InvalidDataException(message, inner);
             error.Data[RefusalKey] = problem.ToString();
