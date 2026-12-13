@@ -168,6 +168,11 @@ if($Scenario -eq 'RequestFiles'){
         if($null -ne $policyMarkers.GetValue($marker)){throw 'The disposable policy marker already exists.'}
         $policyMarkers.SetValue($marker,$policySid.Value,[Microsoft.Win32.RegistryValueKind]::String)
         $policyMarkerName=$marker
+        $absentFile=Join-Path $policyRoot 'worker-request.json'
+        $absent=Invoke-HostRaw $dll 'policy-run' $absentFile ''
+        $reason='The governor request file is missing. Open the app as an administrator to restore it.'
+        Assert ($absent.exit -eq 2 -and $absent.message -ceq $reason -and !(Test-Path -LiteralPath $absentFile)) `
+            'A missing governor request is refused by name without creating a replacement' $absent
         $policyFile=Join-Path $caseRoot 'worker-request.json'
         [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
         $policy=Invoke-HostRaw $dll 'policy-run' $policyFile ''

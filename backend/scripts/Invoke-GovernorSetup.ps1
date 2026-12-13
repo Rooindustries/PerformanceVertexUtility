@@ -321,7 +321,10 @@ function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
     if($full -and $script:SetupCommonLoaded){
         $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-        return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq $Sid
+        if($null -eq $key){return $false}
+        $name=Get-RooIndustriesDataRootMarkerName $Root
+        $value=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames')
+        return $value -is [string] -and $value -ceq $Sid -and $key.GetValueKind($name) -eq 'String'
     }
     $marker=Get-RawRegistryValue 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
     return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
@@ -341,7 +344,7 @@ function Get-GovernorTasks {
             else {
                 $paused=$false;try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
                 $hasRules=@(Get-ChildItem -LiteralPath (Join-Path $root 'rules') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
-                $enabled=$enabled -or (-not $paused -and $hasRules)
+                if($sid -eq $me -or $script:SchedulerOnly){$enabled=$enabled -or (-not $paused -and $hasRules)}
             }
             @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem)}
         } catch {Write-Log ('Ignoring a task that could not be read: '+$task.taskName+' ('+$_.Exception.Message+')')}
@@ -660,7 +663,25 @@ function Register-OtherGovernor($Record){
     $logon=New-ScheduledTaskTrigger -AtLogOn -User $Record.userSid
     $logon.Repetition=$clock.Repetition
     Register-ScheduledTask -TaskName $Record.taskName -TaskPath $Record.taskPath -Description $Record.description -Action $execute -Principal $principal -Settings $settings -Trigger @($logon,$clock) -Force|Out-Null
-    Write-Log ('Registered the governor of Windows user '+$Record.userSid+' again: enabled='+$settings.Enabled+' paused='+$paused)
+    Write-Log ('Registered the governor of Windows user '+$Record.userSid+
+        ' again: enabled='+$settings.Enabled+' paused='+$paused)
+    $problems=@()
+    if(-not (Test-Path -LiteralPath $request -PathType Leaf -ErrorAction SilentlyContinue)){
+        $problems+='worker-request.json is missing or inaccessible'
+    }
+    try {
+        if(-not (Test-GovernorRootMarker $Record.policyRoot $Record.userSid)){
+            $problems+='the protection record is missing, damaged or belongs to another account'
+        }
+    } catch {
+        $problems+='the protection record could not be checked: '+$_.Exception.Message
+    }
+    if($problems.Count){
+        Write-Log ('Governor resume incomplete for Windows user '+$Record.userSid+': '+($problems -join ' and ')+
+            '. Sign in to that account and open the app as an administrator to repair its rules.')
+        return $false
+    }
+    return $true
 }
 
 switch($Action){
@@ -701,6 +722,7 @@ switch($Action){
             }
         }
         $failures=0
+        $repairs=0
         try {
             $dataRoot=Get-RooIndustriesLocalDataRoot
             foreach($root in @(Join-Path $dataRoot 'process-rules')){
@@ -728,7 +750,7 @@ switch($Action){
                         Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
                     }
                 } elseif($record.taskName -and (Test-Path -LiteralPath $hostExe) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")){
-                    Register-OtherGovernor $record
+                    if(-not (Register-OtherGovernor $record)){$repairs++}
                 } elseif($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){
                     Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
                     Write-Log ('Re-enabled the governor task of another Windows user '+$record.userSid)
@@ -740,9 +762,11 @@ switch($Action){
             }
         }
         Update-TimerStartup 'timer-refresh-installed'
-        Write-Log ('Resumed '+$records.Count+' governor tasks with '+$failures+' failures')
+        $total=$failures+$repairs
+        Write-Log ('Resumed '+$records.Count+' governor tasks with '+$total+' failures')
         if($failures -gt 0){Write-Log 'Setup recovery stays registered to turn the governor tasks back on';exit 2}
         Remove-Watchdog
+        if($repairs -gt 0){exit 2}
     }
     'Remove' {
         Remove-Watchdog

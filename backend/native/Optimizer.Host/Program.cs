@@ -19,7 +19,14 @@ try
     if (!fromInput && RuntimeEnvironment.Release && action is not ("policy-run" or "protected-session-run" or "protected-session-watch"))
         throw new InvalidDataException("Requests must be passed on standard input.");
     using var requestLease = !fromInput && action is "protected-session-run" or "protected-session-watch" ? OperationsFolder.LeaseContaining(args[1]) : null;
-    var requestBytes = fromInput ? ReadInput() : OperationFiles.ReadAllBytes(args[1]);
+    byte[] requestBytes;
+    try { requestBytes = fromInput ? ReadInput() : OperationFiles.ReadAllBytes(args[1]); }
+    catch (IOException error) when (action == "policy-run" && !fromInput &&
+        error is FileNotFoundException or DirectoryNotFoundException)
+    {
+        throw Publication.Refused(LockRecordProblem.Missing,
+            "The governor request file is missing. Open the app as an administrator to restore it.", error);
+    }
     var request = OperationFiles.Deserialize<HostRequest>(requestBytes);
     if (!fromInput && (action is "rule-save" or "rule-delete" or "policy-pause" or "policy-secure" or "policy-adopt" or "policy-stop" or "operations-secure" or "data-secure" || action == "policy-run" && request.DurationSeconds is not null))
         throw new InvalidDataException("Governor and recovery-folder requests must be passed on standard input.");
