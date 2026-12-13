@@ -620,21 +620,29 @@ public static class RooIndustriesGovernorDenied {
     $up=Wait-Until {$identity=Get-WorkerIdentity;$null -ne $identity -and $identity.processId -eq $resilient.Id -and (Same (Read-Controls $first) $wanted) -and @($governorFiles|Where-Object {Test-Path -LiteralPath $_}).Count -eq 3} 15
     Assert ($null -ne $up) 'A governor started with the resolve failure hook applies the rule and writes its log, state and heartbeat'
     [IO.File]::WriteAllText($failureSignal,'')
+    $before=& $governorHashes;$listedBefore=@(Get-ChildItem -LiteralPath $policyRoot -Recurse -Force -Name)
     $armedProbe=Start-Probe
     $tickPause=Join-Path $policyRoot 'tick-pause.request'
     foreach($pass in 1..3){
         [IO.File]::WriteAllText($tickPause,'1')
         if($null -eq (Wait-Until {$resilient.HasExited -or -not (Test-Path -LiteralPath $tickPause)} 30)){throw ('Check pass '+$pass+' did not start while every resolve failed')}
-        if($pass -eq 1){$before=& $governorHashes;$held=[Diagnostics.Stopwatch]::StartNew()}
+        if($pass -eq 1){$held=[Diagnostics.Stopwatch]::StartNew()}
     }
     $rest=6500-$held.ElapsedMilliseconds
     if($rest -gt 0){Start-Sleep -Milliseconds $rest}
+    [IO.File]::WriteAllText($tickPause,'3000')
+    if($null -eq (Wait-Until {$resilient.HasExited -or -not (Test-Path -LiteralPath $tickPause)} 30)){throw 'The governor did not reach a check pass to hold while every resolve failed'}
     $alive=-not $resilient.HasExited
-    $armedApplied=Same (Read-Controls $armedProbe) $wanted
-    $after=& $governorHashes
+    $armedControls=Read-Controls $armedProbe
+    $after=& $governorHashes;$listedAfter=@(Get-ChildItem -LiteralPath $policyRoot -Recurse -Force -Name)
+    $added=@($listedAfter|Where-Object {$listedBefore -notcontains $_});$gone=@($listedBefore|Where-Object {$listedAfter -notcontains $_})
+    $previews=@($added|Where-Object {$_ -match '^operations\\[^\\]+$'})
+    $stray=@($added|Where-Object {$_ -notmatch '^operations\\[^\\]+(\\preview\.json)?$'})
     Remove-Item -LiteralPath $failureSignal
-    Note 'resolveFailureHeld' ([ordered]@{seconds=[Math]::Round($held.Elapsed.TotalSeconds,1);alive=$alive;applied=$armedApplied;unchanged=($after -eq $before)})
-    Assert ($alive -and $armedApplied -and $after -eq $before) 'A running governor applies a rule to a process started while every resolve fails with Windows error 1920, keeps running through two full check passes and two heartbeats, and writes no log, state or heartbeat'
+    Note 'resolveFailureHeld' ([ordered]@{seconds=[Math]::Round($held.Elapsed.TotalSeconds,1);alive=$alive;controls=$armedControls;unchanged=($after -eq $before);previews=$previews.Count;stray=$stray;gone=$gone})
+    Assert ($alive -and (Same $armedControls $original) -and $after -eq $before -and $stray.Count -eq 0 -and $gone.Count -eq 0) 'A running governor keeps running through two full check passes and two heartbeats while every resolve fails with Windows error 1920, leaves a process started then at its original controls, and writes no log, state, heartbeat, journal or temporary file'
+    $recovered=Wait-Until {(Same (Read-Controls $armedProbe) $wanted) -and @($previews|Where-Object {Test-Path -LiteralPath (Join-Path $policyRoot $_)}).Count -eq 0} 60
+    Assert ($null -ne $recovered) 'Once the resolve failure ends, the governor saves its state, applies the rule to that same process and removes the previews it could not record'
     Stop-Fixture $armedProbe
     Core 'policy-stop'|Out-Null
     $stopped=$resilient.WaitForExit(30000)
