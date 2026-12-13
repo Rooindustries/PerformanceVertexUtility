@@ -253,7 +253,7 @@ namespace RooIndustries.Storage
                 using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
                 using (var reader = new StreamReader(stream, Encoding.ASCII))
                 {
-                    descriptor = new RawSecurityDescriptor(stream.GetAccessControl().GetSecurityDescriptorBinaryForm(), 0);
+                    descriptor = Security(stream.SafeFileHandle);
                     text = reader.ReadToEnd().Trim();
                 }
             }
@@ -285,6 +285,20 @@ namespace RooIndustries.Storage
                 throw Refused(LockRecordProblem.Untrusted, "The lock record " + file +
                     " can be changed by an account it does not name, so it is not trusted. Nothing was saved.");
             return sid;
+        }
+
+        static RawSecurityDescriptor Security(SafeHandle file)
+        {
+            IntPtr owner, group, dacl, sacl, security;
+            int error = GetSecurityInfo(file, 1, 5, out owner, out group, out dacl, out sacl, out security);
+            if (error != 0) Marshal.ThrowExceptionForHR(unchecked((int)0x80070000) | error);
+            try
+            {
+                var bytes = new byte[GetSecurityDescriptorLength(security)];
+                Marshal.Copy(security, bytes, 0, bytes.Length);
+                return new RawSecurityDescriptor(bytes, 0);
+            }
+            finally { LocalFree(security); }
         }
 
         static bool Writer(SecurityIdentifier sid, SecurityIdentifier recorded)
@@ -334,8 +348,13 @@ namespace RooIndustries.Storage
         public static SecurityIdentifier Classify(string folder)
         {
             var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-            var descriptor = new RawSecurityDescriptor(new DirectoryInfo(folder).GetAccessControl(
-                AccessControlSections.Owner | AccessControlSections.Access).GetSecurityDescriptorBinaryForm(), 0);
+            RawSecurityDescriptor descriptor;
+            using (var handle = CreateFile(folder, 0x20000, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
+                FileMode.Open, 0x02000000, IntPtr.Zero))
+            {
+                if (handle.IsInvalid) Fail();
+                descriptor = Security(handle);
+            }
             if (descriptor.DiscretionaryAcl == null) return users;
             var writers = new System.Collections.Generic.HashSet<SecurityIdentifier>();
             if (descriptor.Owner != null) writers.Add(descriptor.Owner);
@@ -402,14 +421,14 @@ namespace RooIndustries.Storage
             }
         }
 
-        static string Acquire(SecurityIdentifier sid, string alias, string key)
+        static string Acquire(SecurityIdentifier sid, string alias)
         {
             lock (Leases)
             {
                 KeyValuePair<SafeHandle, int> lease;
-                SafeHandle space = Leases.TryGetValue(key, out lease) ? lease.Key : OpenNamespace(sid, alias);
-                Leases[key] = new KeyValuePair<SafeHandle, int>(space, lease.Value + 1);
-                return key;
+                SafeHandle space = Leases.TryGetValue(alias, out lease) ? lease.Key : OpenNamespace(sid, alias);
+                Leases[alias] = new KeyValuePair<SafeHandle, int>(space, lease.Value + 1);
+                return alias;
             }
         }
 
@@ -451,28 +470,29 @@ namespace RooIndustries.Storage
 
         public static Gate Open(string marker, SecurityIdentifier sid)
         {
-            string alias, key;
+            string alias;
             using (var sha = SHA256.Create())
                 alias = "RooIndustriesPublication-" + BitConverter.ToString(
                     sha.ComputeHash(Encoding.UTF8.GetBytes(marker + "|" + sid.Value)), 0, 16).Replace("-", "");
-            using (var caller = WindowsIdentity.GetCurrent()) key = alias + "|" + caller.User.Value;
             var attributes = Permissions(sid, SynchronizeAndModify);
             string space = null;
             Mutex result = null;
             try
             {
-                try { space = Acquire(sid, alias, key); }
+                try { space = Acquire(sid, alias); }
                 catch (System.ComponentModel.Win32Exception error)
                 {
-                    using (var identity = WindowsIdentity.GetCurrent())
-                        if (identity.User == sid || identity.Groups.Contains(sid)) throw;
-                    throw Refused(LockRecordProblem.OtherAccount, "The folder " + marker +
-                        " is recorded for another Windows account (" + sid.Value + "), so this account cannot take its save lock: " +
-                        error.Message, error);
+                    if (Holds(sid)) throw;
+                    throw OtherAccount(marker, sid, error);
                 }
                 result = new Mutex();
                 var handle = CreateMutexEx(ref attributes, alias + @"\Save", 0, SynchronizeAndModify);
-                if (handle.IsInvalid) Fail();
+                if (handle.IsInvalid)
+                {
+                    var error = new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                    if (!Holds(sid)) throw OtherAccount(marker, sid, error);
+                    Marshal.ThrowExceptionForHR(unchecked((int)0x80070000) | error.NativeErrorCode);
+                }
                 result.SafeWaitHandle.Dispose();
                 result.SafeWaitHandle = handle;
                 return new Gate(result, space);
@@ -484,6 +504,19 @@ namespace RooIndustries.Storage
                 throw;
             }
             finally { LocalFree(attributes.Descriptor); }
+        }
+
+        static bool Holds(SecurityIdentifier sid)
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+                return identity.User == sid || identity.Groups.Contains(sid);
+        }
+
+        static InvalidDataException OtherAccount(string marker, SecurityIdentifier sid, Exception error)
+        {
+            return Refused(LockRecordProblem.OtherAccount, "The folder " + marker +
+                " is recorded for another Windows account (" + sid.Value + "), so this account cannot take its save lock: " +
+                error.Message, error);
         }
 
         static NamespaceHandle OpenNamespace(SecurityIdentifier sid, string alias)
@@ -618,6 +651,11 @@ namespace RooIndustries.Storage
             string text, int revision, out IntPtr descriptor, IntPtr size);
         [DllImport("kernel32.dll")]
         static extern IntPtr LocalFree(IntPtr block);
+        [DllImport("advapi32.dll")]
+        static extern int GetSecurityInfo(SafeHandle handle, int type, int information, out IntPtr owner,
+            out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr security);
+        [DllImport("advapi32.dll")]
+        static extern int GetSecurityDescriptorLength(IntPtr security);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr CreateBoundaryDescriptor(string name, uint flags);
         [DllImport("kernel32.dll", SetLastError = true)]

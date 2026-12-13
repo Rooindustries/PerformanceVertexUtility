@@ -294,6 +294,7 @@ static class PublicationAccessChecks
             AdminOwnedRoot(check, folder, ownerSid, name, password);
             SelectedFileRead(check, folder, sid!);
             OtherAccountRoot(check, sid!);
+            SecondIdentityOrders(check, folder, ownerSid, name, password);
 
             var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
             var writes = new (string Name, Action<string, byte[]> Save)[]
@@ -418,6 +419,72 @@ static class PublicationAccessChecks
         }
         check(Publication.Recorded(marker) == ownerSid && other != "opened",
             "Two accounts on an owner-only folder owned by Administrators share its one recorded lock: " + other);
+    }
+
+    private static void SecondIdentityOrders(Action<bool, string> check, string folder, SecurityIdentifier ownerSid,
+        string name, SecureString password)
+    {
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var leases = (System.Collections.IDictionary)typeof(Publication)
+            .GetField("Leases", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        HashSet<string> Keys() { lock (leases) return leases.Keys.Cast<string>().ToHashSet(); }
+        int Count(string key) { lock (leases) return ((KeyValuePair<SafeHandle, int>)leases[key]!).Value; }
+        using var token = Logon(name, password);
+        Func<string, dynamic> Runner(SecurityIdentifier sid) => marker => Publication.Open(marker, sid);
+        Func<string, dynamic> Other(SecurityIdentifier sid) =>
+            marker => WindowsIdentity.RunImpersonated(token, () => Publication.Open(marker, sid));
+
+        var shared = Publication.Marker(Directory.CreateDirectory(Path.Combine(folder, "second-identity-users")).FullName);
+        var failed = new List<string>();
+        foreach (var (order, openA, openB) in new[]
+            { ("runner first", Runner(users), Other(users)), ("other account first", Other(users), Runner(users)) })
+            foreach (var firstClosed in new[] { true, false })
+            {
+                var pair = order + (firstClosed ? ", first closed" : ", second closed");
+                try { if (!Orders(openA, shared, openB, shared, firstClosed)) failed.Add(pair); }
+                catch (Exception error) { failed.Add(pair + ": " + (error.InnerException ?? error).Message); }
+            }
+        var before = Keys();
+        string[] added;
+        var count = 0;
+        using (Publication.Open(shared, users))
+        using (WindowsIdentity.RunImpersonated(token, () => Publication.Open(shared, users)))
+        {
+            added = Keys().Except(before).ToArray();
+            if (added.Length == 1) count = Count(added[0]);
+        }
+        check(failed.Count == 0 && added.Length == 1 && count == 2 && Keys().SetEquals(before),
+            "A second account in one process opens the Users save lock through the folder's one namespace and contends on it in every order: "
+            + string.Join("; ", failed) + " (" + added.Length + " new namespaces, " + count + " leases)");
+
+        var own = Publication.Marker(Directory.CreateDirectory(Path.Combine(folder, "second-identity-owner")).FullName);
+        string Refuse()
+        {
+            try
+            {
+                WindowsIdentity.RunImpersonated(token, () => Publication.Open(own, ownerSid)).Dispose();
+                return "opened";
+            }
+            catch (InvalidDataException error) when (Publication.Refusal(error) == LockRecordProblem.OtherAccount)
+            {
+                return error.InnerException is Win32Exception { NativeErrorCode: 5 } ? "denied" : error.Message;
+            }
+            catch (Exception error) { return error.GetType().Name + ": " + error.Message; }
+        }
+        before = Keys();
+        var otherFirst = Refuse();
+        var unleased = Keys().SetEquals(before);
+        string runnerFirst;
+        bool held;
+        using (var mine = Publication.Open(own, ownerSid))
+        {
+            runnerFirst = Refuse();
+            using var again = Publication.Open(own, ownerSid);
+            held = Keys().Except(before).Count() == 1 && Blocks(mine, again);
+        }
+        check(otherFirst != "opened" && unleased && runnerFirst == "denied" && held && Keys().SetEquals(before),
+            "A second account in one process is refused at the save lock open of a folder recorded for this account in every order: "
+            + "other account first " + otherFirst + ", runner first " + runnerFirst);
     }
 
     private static void SelectedFileRead(Action<bool, string> check, string folder, SecurityIdentifier other)
