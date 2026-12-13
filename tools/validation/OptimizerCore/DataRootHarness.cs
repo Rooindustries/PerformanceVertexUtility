@@ -7,6 +7,9 @@ using RooIndustries.Optimizer;
 
 static class DataRootHarness
 {
+    private const string MarkerCleanupKey = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
+    private const string SuspendCleanupKey = @"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove";
+
     public static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
     public static string Name(string label) => "RooIndustriesDataFix-" + label + "-" + Guid.NewGuid().ToString("N")[..12];
@@ -122,25 +125,37 @@ static class DataRootHarness
         return text;
     }
 
+    public static (bool MarkerKeyExistedAtStart, bool SuspendKeyExistedAtStart) CaptureRunKeyState()
+    {
+        using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
+        using var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey);
+        return (markers is not null, suspended is not null);
+    }
+
+    public static void CleanupRunKeys(bool markerKeyExistedAtStart, bool suspendKeyExistedAtStart)
+    {
+        if (!markerKeyExistedAtStart && IsEmpty(PolicyRootSecurity.MarkerKey))
+            Registry.LocalMachine.DeleteSubKey(MarkerCleanupKey, false);
+        if (!suspendKeyExistedAtStart && IsEmpty(DataFolder.SuspendKey))
+            Registry.LocalMachine.DeleteSubKey(SuspendCleanupKey, false);
+    }
+
+    private static bool IsEmpty(string keyName)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(keyName, true);
+        return key is not null && key.ValueCount == 0 && key.SubKeyCount == 0;
+    }
+
     public static void Forget(params string[] paths)
     {
-        bool removeMarkers;
-        bool removeSuspended;
-        using (var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true))
-        using (var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey, true))
+        using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
+        using var suspended = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove", true);
+        foreach (var path in paths)
         {
-            foreach (var path in paths)
-            {
-                var name = PolicyRootSecurity.MarkerName(path);
-                markers?.DeleteValue(name, false);
-                markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
-                suspended?.DeleteValue(name, false);
-            }
-            removeMarkers = markers is not null && markers.ValueCount == 0 && markers.SubKeyCount == 0;
-            removeSuspended = suspended is not null && suspended.ValueCount == 0 && suspended.SubKeyCount == 0;
+            var name = PolicyRootSecurity.MarkerName(path);
+            markers?.DeleteValue(name, false); markers?.DeleteValue(name + PolicyRootSecurity.ProtectedAtSuffix, false);
+            suspended?.DeleteValue(name, false);
         }
-        if (removeMarkers) Registry.LocalMachine.DeleteSubKey(PolicyRootSecurity.MarkerKey, false);
-        if (removeSuspended) Registry.LocalMachine.DeleteSubKey(DataFolder.SuspendKey, false);
     }
 
     public static string Long(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : @"\\?\" + Path.GetFullPath(path);

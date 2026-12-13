@@ -3,8 +3,10 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
+(bool MarkerKeyExistedAtStart, bool SuspendKeyExistedAtStart)? runKeyState = null;
 try
 {
+if (args.Length == 0 || args is ["--data-folder", ..]) runKeyState = DataRootHarness.CaptureRunKeyState();
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
 if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
 if (args is ["--probe"] or ["--probe-ready"]) { if (args[0] == "--probe-ready") Console.WriteLine("ready"); Thread.Sleep(TimeSpan.FromMinutes(3)); return; }
@@ -284,6 +286,10 @@ catch (Exception error)
 {
     Console.Error.WriteLine(error);
     Environment.ExitCode = 1;
+}
+finally
+{
+    if (runKeyState is { } state) DataRootHarness.CleanupRunKeys(state.MarkerKeyExistedAtStart, state.SuspendKeyExistedAtStart);
 }
 
 static class Oracle
