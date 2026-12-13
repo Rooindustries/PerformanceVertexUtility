@@ -420,6 +420,13 @@ static class ChildEnvironmentChecks
         try
         {
             File.Copy(Path.Combine(ChildEnv.RepoRoot(), "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
+            var installed = Path.Combine(fixture, "backend", "bin", "optimizer");
+            foreach (var file in Directory.EnumerateFiles(hostDirectory, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(installed, Path.GetRelativePath(hostDirectory, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target);
+            }
             var owner = OperationOwner.Current();
             var answer = JsonSerializer.Serialize(new CleanupAuthority { AppId = appId, ProviderIdentityHash = "fixture-hash", Owner = owner, ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true }, OperationFiles.Json);
             var script = Path.Combine(fixture, "backend", "scripts", "Get-CleanupAuthority.ps1");
@@ -433,7 +440,7 @@ static class ChildEnvironmentChecks
                 var started = DateTime.UtcNow.AddSeconds(-1);
                 var start = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 ForRelease(start);
-                foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) start.ArgumentList.Add(argument);
+                foreach (var argument in new[] { Path.Combine(installed, "Optimizer.Host.dll"), "cleanup-authority", "-" }) start.ArgumentList.Add(argument);
                 using var host = RooIndustriesJobChild.Start(start);
                 host.Input.Write(File.ReadAllText(request));
                 host.Input.Close();
@@ -449,7 +456,7 @@ static class ChildEnvironmentChecks
                     File.Delete(values);
                     var unsafeStart = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     ForRelease(unsafeStart);
-                    foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) unsafeStart.ArgumentList.Add(argument);
+                    foreach (var argument in new[] { Path.Combine(installed, "Optimizer.Host.dll"), "cleanup-authority", "-" }) unsafeStart.ArgumentList.Add(argument);
                     using var refused = RooIndustriesJobChild.Start(unsafeStart);
                     refused.Input.Write(JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = fixture, queueJournalPath = queue, appId = unsafeId }));
                     refused.Input.Close();
