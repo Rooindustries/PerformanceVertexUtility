@@ -914,7 +914,32 @@ static partial class GovernorChecks
             gone.WaitForExit();
             var ruleId = Guid.NewGuid().ToString("N");
             var rule = Rule(ruleId, "Real rule", @"C:\Windows\System32\cmd.exe", true, owner) with { RuleId = ruleId, Revision = Guid.NewGuid().ToString("N") };
+            var fresh = GovernorProbe.Read(root);
+            var firstView = await View(fresh);
+            check(fresh.Worker is { State: null, HostRunning: false, Error: null, Refused: null }
+                    && firstView.Contains("State: off") && firstView.Contains("Detail: ") && !Directory.Exists(root),
+                "First open shows the governor off without a protection warning or creating the rules folder");
             OperationFiles.Write(Path.Combine(store.RulesDirectory, ruleId + ".json"), rule);
+            var marker = PolicyRootSecurity.MarkerName(root);
+            using (var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(PolicyRootSecurity.MarkerKey))
+            {
+                if (key.GetValue(marker) is not null) throw new IOException("The fixture marker already exists.");
+                key.SetValue(marker, owner.UserSid);
+                try
+                {
+                    var configured = GovernorProbe.Read(root);
+                    var configuredView = await View(configured);
+                    check(configured.Rules.Length == 1 && configured.Worker is { HostRunning: false, Refused: null }
+                            && configuredView.Any(line =>
+                                line.StartsWith("Rule Real rule: ", StringComparison.Ordinal)),
+                        "The first recorded rule appears without a missing-record warning");
+                }
+                finally { key.DeleteValue(marker); }
+            }
+            const string missing = "Detail: The rules folder has no protection record. "
+                + "Open the app as an administrator to protect it again.";
+            check((await View(GovernorProbe.Read(root))).Contains(missing),
+                "Removing the record before the first worker start shows the exact refusal");
             PolicyInstance Real(RunningProcess process, string field, string status) => new()
             {
                 RuleId = ruleId, RuleHash = "hash", Process = process, PreviewPath = Path.Combine(root, "operations", process.ProcessId + field, "preview.json"), ReviewHash = "review",
@@ -932,8 +957,6 @@ static partial class GovernorChecks
                     && snapshot.Exited!.SetEquals([GovernorProbe.Key(ended)]) && snapshot.Unapplied!.SetEquals([applying.JournalPath]) && snapshot.ScheduledTask is null,
                 "Real snapshot: reads rules, state and journals, marks only the exited process, flags the applying record without a journal, and skips the task while paused");
             var (view, _) = await Show(snapshot);
-            const string missing = "Detail: The rules folder has no protection record. "
-                + "Open the app as an administrator to protect it again.";
             Expect(check, view, "Real snapshot paused with one live active setting shows Pausing for exactly 1 app",
                 "State: pausing", missing,
                 "Rule Real rule: Now: Not applied right now because the governor is paused. | cmd.exe (" + alive.Id + ") · CPU priority still set by this rule");
@@ -965,7 +988,7 @@ static partial class GovernorChecks
         finally
         {
             try { if (!alive.HasExited) alive.Kill(entireProcessTree: true); } catch (Exception) { }
-            Directory.Delete(root, true);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
 

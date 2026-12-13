@@ -340,6 +340,8 @@ public static class OperationFiles
     private const int FileExists = 80;
     private static readonly int[] RenameExUnsupported = [1, 50, 87];
 
+    internal static bool PathRejected(Exception error) => error.Data.Contains(nameof(PathRejected));
+
     private sealed class TemporaryFile : IDisposable
     {
         public readonly FileStream Stream;
@@ -356,7 +358,13 @@ public static class OperationFiles
             for (var attempt = 0; ; attempt++)
             {
                 name = TemporaryPath(path);
-                var expected = within is null ? null : Publication.Resolve(name, within);
+                string? expected;
+                try { expected = within is null ? null : Publication.Resolve(name, within); }
+                catch (UnauthorizedAccessException error)
+                {
+                    error.Data[nameof(PathRejected)] = true;
+                    throw;
+                }
                 var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero,
                     FileMode.CreateNew, link ? (uint)Publication.DeleteOnClose : 0, IntPtr.Zero);
                 if (!file.IsInvalid)
@@ -364,7 +372,12 @@ public static class OperationFiles
                     Stream = new FileStream(file, FileAccess.Write, 1);
                     try
                     {
-                        if (expected is not null && !Publication.OpenedAt(file, expected)) throw Publication.Redirected(path);
+                        if (expected is not null && !Publication.OpenedAt(file, expected))
+                        {
+                            var error = Publication.Redirected(path);
+                            error.Data[nameof(PathRejected)] = true;
+                            throw error;
+                        }
                     }
                     catch
                     {

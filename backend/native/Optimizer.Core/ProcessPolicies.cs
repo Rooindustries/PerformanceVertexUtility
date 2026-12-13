@@ -416,7 +416,11 @@ public sealed class ProcessPolicyStore
     {
         var status = Worker();
         if (status.HostRunning != false) return status;
-        try { PolicyRootSecurity.RequireRecord(Root); }
+        try
+        {
+            if (status.State is null && !OperationFiles.Published(Root)) return status;
+            PolicyRootSecurity.RequireRecord(Root);
+        }
         catch (Exception error) { return RooIndustries.Storage.Publication.Refusal(error) is null ? status with { HostRunning = null, Error = error.Message } : status with { Refused = error.Message }; }
         return status;
     }
@@ -701,20 +705,27 @@ public sealed partial class ProcessPolicyHost
             GovernorLog.Write(_store.Root, new GovernorReloadFailed(GovernorFailure.Of(error)));
             throw;
         }
-        using (var self = new ProcessTarget(Environment.ProcessId)) _state.Host = self.Identity();
-        _state.Status = "running";
-        var clock = Stopwatch.StartNew();
-        var swept = TimeSpan.MinValue;
+        Exception? primary = null;
         var moved = false;
-        var failures = 0;
-        var host = _state.Host;
-        var bootId = BootId();
-        try { Save(); }
-        catch (IOException error) { GovernorLog.Write(_store.Root, new GovernorFirstSaveFailed(GovernorFailure.Of(error)), unlessLast: true); }
-        using var heartbeat = duration is null ? new Heartbeat(() => WriteHeartbeat(
-            new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow, _diagnostics))) : null;
         try
         {
+            using (var self = new ProcessTarget(Environment.ProcessId)) _state.Host = self.Identity();
+            _state.Status = "running";
+            var clock = Stopwatch.StartNew();
+            var swept = TimeSpan.MinValue;
+            var failures = 0;
+            var host = _state.Host;
+            var bootId = BootId();
+            try { Save(); }
+            catch (IOException error)
+            {
+                var failed = new GovernorFirstSaveFailed(GovernorFailure.Of(error));
+                GovernorLog.Write(_store.Root, failed, unlessLast: true);
+                Save();
+            }
+            using var heartbeat = duration is null ? new Heartbeat(() => WriteHeartbeat(
+                new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow,
+                    _diagnostics))) : null;
             while (!cancellationToken.IsCancellationRequested && (duration is null || clock.Elapsed < duration))
             {
                 Progress();
@@ -739,12 +750,25 @@ public sealed partial class ProcessPolicyHost
                 cancellationToken.WaitHandle.WaitOne(wait);
             }
         }
+        catch (Exception error)
+        {
+            primary = error;
+            throw;
+        }
         finally
         {
-            if (!moved && !rootLease.Moved)
+            if (!moved && !rootLease.Moved && (primary is null ||
+                RooIndustries.Storage.Publication.Refusal(primary) is null && !OperationFiles.PathRejected(primary)))
             {
-                Stop();
-                OperationFiles.Retire(_store.StopPath);
+                try
+                {
+                    Stop();
+                    OperationFiles.Retire(_store.StopPath);
+                }
+                catch (Exception cleanup) when (primary is not null)
+                {
+                    primary.Data["GovernorStopFailure"] = cleanup;
+                }
             }
         }
         return _state;

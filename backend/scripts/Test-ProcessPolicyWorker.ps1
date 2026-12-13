@@ -629,6 +629,35 @@ public static class RooIndustriesGovernorDenied {
     $resilienceRule.enabled=$true
     $resilienceRuleId=$resilienceRule.ruleId
     Core 'rule-save' @{rule=$resilienceRule}|Out-Null
+    $workerDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+    $requestFile=Join-Path $policyRoot 'worker-request.json'
+    $stateFile=Join-Path $policyRoot 'host.json'
+    $workerArguments='"'+$workerDll+'" policy-run "'+$requestFile+'"'
+    foreach($mode in 'timed','resident'){
+        $running=Start-Process $DotNetPath -ArgumentList $workerArguments -WindowStyle Hidden -PassThru
+        $probes.Add($running)
+        $null=$running.Handle
+        $active=Wait-Until {
+            (Get-WorkerIdentity).processId -eq $running.Id -and
+                (Same (Read-Controls $first) $wanted) -and $null -ne (& $crashActive)
+        } 15
+        Assert ($null -ne $active) "An active rule is recorded before the $mode startup failure"
+        Stop-Fixture $running
+        $attributes=[IO.File]::GetAttributes($stateFile)
+        try {
+            [IO.File]::SetAttributes($stateFile,($attributes -bor [IO.FileAttributes]::ReadOnly))
+            if($mode -eq 'timed'){
+                $body=@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policyRoot;confirm=$true;durationSeconds=0}
+                $reply=@(($body|ConvertTo-Json -Compress)|& $DotNetPath $workerDll policy-run '-') -join "`n"
+            } else {
+                $reply=@(& $DotNetPath $workerDll policy-run $requestFile) -join "`n"
+            }
+            $code=$LASTEXITCODE
+            $errorType=($reply|ConvertFrom-Json).error.type
+            Assert ($code -eq 1 -and $errorType -eq 'UnauthorizedAccessException' -and
+                (Same (Read-Controls $first) $original)) "Restore on $mode replacement failure, exit $code $errorType"
+        } finally {[IO.File]::SetAttributes($stateFile,$attributes)}
+    }
     $failureSignal=Join-Path $root 'resolve-failure.signal'
     $heartbeatAck=Join-Path $root 'heartbeat-ack.log'
     function Get-FailedHeartbeats{if(Test-Path -LiteralPath $heartbeatAck){@(Get-Content -LiteralPath $heartbeatAck|Where-Object {$_ -eq 'failed'}).Count}else{0}}
