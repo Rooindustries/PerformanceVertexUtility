@@ -214,6 +214,16 @@ try {
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Test-SharedPublication
+    $recordTarget = Join-Path $root 'record-target'
+    $recordLink = Join-Path $root ('record-link-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path (Join-Path $recordTarget 'data') | Out-Null
+    New-Item -ItemType Junction -Path $recordLink -Target $recordTarget | Out-Null
+    try {
+        Import-RooIndustriesTemporaryFile
+        $recorded = try { [RooIndustries.Storage.Publication]::Record((Join-Path $recordLink 'data'), [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')); 'recorded' } catch { $_.Exception.GetBaseException().Message }
+        $left = @(Get-ChildItem -LiteralPath (Join-Path $recordTarget 'data') -Force | ForEach-Object { $_.Name })
+        Check ($recorded -like '*resolves through a link*' -and $left.Count -eq 0) ('A lock record saved through a linked folder is refused and leaves no record or temporary file there: ' + $recorded + ' ' + ($left -join ','))
+    } finally { [IO.Directory]::Delete($recordLink, $false) }
     $continueChecks = [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
     [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
     try {

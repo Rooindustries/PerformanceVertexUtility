@@ -299,6 +299,33 @@ try {
             Note 'refusedStartOutsideLocalAppData' ([ordered]@{exit=$outsideRun.exit;message=$outsideRun.result.error.message;items=$outsideItems})
             Assert ($outsideRun.exit -eq 2 -and $outsideRun.result.error.message -like '*has no protection record*' -and ($outsideItems -join '|') -eq ('\process-rules|\process-rules\worker-request.json')) 'A refused governor on a rules folder outside this account''s local app data exits with code 2 and writes no log there'
         } finally {if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force}}
+        $linked=Join-Path $root ('linked-'+[Guid]::NewGuid().ToString('N'))
+        $linkedRoot=Join-Path $linked (Split-Path $policyRoot -Leaf)
+        $linkedMarker=Get-RooIndustriesDataRootMarkerName $linkedRoot
+        $linkedRun=@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$linkedRoot;confirm=$true;durationSeconds=1}|ConvertTo-Json -Compress
+        try {
+            [void](New-Item -ItemType Junction -Path $linked -Target $policyParent)
+            Move-Item -LiteralPath $logs -Destination $keptLogs
+            try {
+                Move-Item -LiteralPath $elsewhere -Destination $logs
+                $treeBefore=Get-TreeState $true
+                $text=@($linkedRun|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
+                $linkedRefused=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json;treeUnchanged=((Get-TreeState $true) -eq $treeBefore)}
+            } finally {
+                if(Test-Path -LiteralPath $logs){Move-Item -LiteralPath $logs -Destination $elsewhere}
+                Move-Item -LiteralPath $keptLogs -Destination $logs
+            }
+            Note 'refusedStartLinkedParent' ([ordered]@{exit=$linkedRefused.exit;message=$linkedRefused.result.error.message;treeUnchanged=$linkedRefused.treeUnchanged})
+            Assert ($linkedRefused.exit -eq 2 -and $linkedRefused.result.error.message -like '*has no protection record*' -and $linkedRefused.treeUnchanged) 'A refused governor reached through a linked folder above its rules folder exits with code 2 and neither writes nor rotates its full log'
+            $markers.SetValue($linkedMarker,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
+            $treeBefore=Get-TreeState $true
+            $text=@($linkedRun|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
+            $linkedSave=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json;treeUnchanged=((Get-TreeState $true) -eq $treeBefore)}
+            Note 'linkedParentSave' ([ordered]@{exit=$linkedSave.exit;message=$linkedSave.result.error.message;treeUnchanged=$linkedSave.treeUnchanged})
+            Assert ($linkedSave.exit -eq 1 -and $linkedSave.result.error.message -like '*resolves through a link*' -and $linkedSave.treeUnchanged) 'A recorded governor reached through a linked folder above its rules folder refuses its first save naming the link and leaves the rules folder byte for byte'
+        } finally {
+            try {$markers.DeleteValue($linkedMarker,$false)} finally {if(Test-Path -LiteralPath $linked){[IO.Directory]::Delete($linked,$false)}}
+        }
     } finally {
         try {
             try {$markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)} finally {$markers.Dispose()}
