@@ -709,7 +709,8 @@ public sealed partial class ProcessPolicyHost
         var failures = 0;
         var host = _state.Host;
         var bootId = BootId();
-        try { Save(); } catch (IOException) { }
+        try { Save(); }
+        catch (IOException error) { GovernorLog.Write(_store.Root, new GovernorFirstSaveFailed(GovernorFailure.Of(error)), unlessLast: true); }
         using var heartbeat = duration is null ? new Heartbeat(() => WriteHeartbeat(
             new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow, _diagnostics))) : null;
         try

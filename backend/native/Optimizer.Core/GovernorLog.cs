@@ -132,6 +132,11 @@ public sealed record GovernorStopIgnored(GovernorFailure Failure) : GovernorReco
     internal override bool Valid => Failure is { Valid: true };
 }
 
+public sealed record GovernorFirstSaveFailed(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
+
 public sealed record GovernorLockRefused(LockRecordProblem Problem, GovernorFailure Failure) : GovernorRecord
 {
     internal override bool Valid => Enum.IsDefined(Problem) && Failure is { Valid: true };
@@ -173,6 +178,7 @@ public static class GovernorLog
         [typeof(GovernorReloadFailed)] = "The governor stopped because its saved state could not be reloaded",
         [typeof(GovernorSessionConflict)] = "Refused a rule change because a game session controls the same settings",
         [typeof(GovernorStopIgnored)] = "Ignored a stop request that does not name this governor",
+        [typeof(GovernorFirstSaveFailed)] = "The governor could not save its starting state and keeps running; later saves retry",
         [typeof(GovernorLockRefused)] = "The governor did not start because its rules folder's lock record was refused",
     };
 
