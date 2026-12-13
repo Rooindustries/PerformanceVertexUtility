@@ -23,6 +23,7 @@ public sealed partial class RooIndustriesProcessGovernor
     private const byte ReplacePosix = 3;
     private static readonly int[] RenameExUnsupported = { 1, 50, 87 };
     static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -2096,7 +2097,6 @@ public sealed partial class RooIndustriesProcessGovernor
             {
                 using (new Publication(path, stream.SafeFileHandle, false))
                 {
-                    replacementStarted = true;
                     published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
                     if (published) return;
                     identity = FileIdentity(stream.SafeFileHandle);
@@ -2105,6 +2105,7 @@ public sealed partial class RooIndustriesProcessGovernor
                         throw new IOException("Another program replaced " + temporary + ".");
                     if (File.Exists(path))
                     {
+                        replacementStarted = true;
                         try
                         {
                             BeforeFileReplace(temporary, path);
@@ -2114,10 +2115,15 @@ public sealed partial class RooIndustriesProcessGovernor
                         {
                             int code = error.HResult & 0xffff;
                             if ((code != 1176 && code != 1177) || File.Exists(path)) throw;
+                            BeforeFileMove(path);
                             File.Move(temporary, path);
                         }
                     }
-                    else File.Move(temporary, path);
+                    else
+                    {
+                        BeforeFileMove(path);
+                        File.Move(temporary, path);
+                    }
                     published = true;
                 }
             };
@@ -2167,7 +2173,17 @@ public sealed partial class RooIndustriesProcessGovernor
         if (mode == "target-present") File.Move(backup, target);
         else Directory.CreateDirectory(target);
         throw new IOException("The replacement failed after displacing its target.",
-            unchecked((int)0x80070499));
+            unchecked((int)0x80070498));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
     }
 #endif
 

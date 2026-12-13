@@ -43,6 +43,7 @@ public static partial class OperationFiles
     public static bool ReadOnlyHost { get; set; }
     private static readonly TimeSpan RecoveryAge = TimeSpan.FromSeconds(5);
     static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
 #if GOVERNOR_TEST_HOOKS
     static partial void BeforeFileReplace(string temporary, string target)
     {
@@ -57,7 +58,17 @@ public static partial class OperationFiles
         if (mode == "target-present") File.Move(backup, target);
         else Directory.CreateDirectory(target);
         throw new IOException("The replacement failed after displacing its target.",
-            unchecked((int)0x80070499));
+            unchecked((int)0x80070498));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
     }
 #endif
     internal static bool Published(string path)
@@ -426,7 +437,6 @@ public static partial class OperationFiles
 
         private void PublishByRename(bool replace)
         {
-            replacementStarted = true;
             if (link)
             {
                 if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx, [8, 0, 0, 0], 4)) Fail();
@@ -444,13 +454,19 @@ public static partial class OperationFiles
             {
                 if (File.Exists(target))
                 {
+                    replacementStarted = true;
                     BeforeFileReplace(name, target);
                     File.Replace(name, target, null, ignoreMetadataErrors: true);
                 }
-                else File.Move(name, target);
+                else
+                {
+                    BeforeFileMove(target);
+                    File.Move(name, target);
+                }
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
+                BeforeFileMove(target);
                 File.Move(name, target);
             }
             published = true;

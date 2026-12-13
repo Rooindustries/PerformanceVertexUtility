@@ -25,6 +25,7 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
     string identity;
     bool held = true, replacementStarted, published;
     static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
 #if GOVERNOR_TEST_HOOKS
     static partial void BeforeFileReplace(string temporary, string target)
     {
@@ -39,7 +40,17 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
         if (mode == "target-present") File.Move(backup, target);
         else Directory.CreateDirectory(target);
         throw new IOException("The replacement failed after displacing its target.",
-            unchecked((int)0x80070499));
+            unchecked((int)0x80070498));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
     }
 #endif
     RooIndustriesTemporaryFile(string name, string path, FileStream stream)
@@ -85,7 +96,6 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
         ReplaceByRename();
     }
     void ReplaceByRename() {
-        replacementStarted = true;
         if (Windows) {
             if (link) {
                 if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx,
@@ -104,13 +114,18 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
             throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
         try {
             if (File.Exists(target)) {
+                replacementStarted = true;
                 BeforeFileReplace(Name, target);
                 File.Replace(Name, target, null);
             }
-            else File.Move(Name, target);
+            else {
+                BeforeFileMove(target);
+                File.Move(Name, target);
+            }
         } catch (IOException error) {
             int code = error.HResult & 0xffff;
             if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
+            BeforeFileMove(target);
             File.Move(Name, target);
         }
         published = true;
