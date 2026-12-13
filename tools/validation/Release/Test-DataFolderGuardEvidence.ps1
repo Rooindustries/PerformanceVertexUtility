@@ -5,10 +5,19 @@ if(Test-Path -LiteralPath $Evidence){throw 'Retain prior evidence and use a new 
 [IO.Directory]::CreateDirectory($Evidence)|Out-Null
 $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($Runner,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw ($errors|Out-String)}
-$names=@('Log','Check','Get-DataFolderState','Run')
-$functions=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $names},$false))
+$names=@('Log','Check','Get-DataFolderState','Resolve-SkipRules','Run')
+$functions=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $n.Name -in $names},$false))
 if($functions.Count -ne $names.Count){throw 'Exact runner guard functions are missing'}
 foreach($function in $functions){. ([scriptblock]::Create($function.Extent.Text))}
+$skipNames=@('$knownSkips','$captureSkipSuffix','$captureEnvironmentPattern')
+$assignments=@($ast.EndBlock.Statements|Where-Object {
+    $_ -is [Management.Automation.Language.AssignmentStatementAst] -and
+        $_.Left.Extent.Text -cin $skipNames
+})
+if($assignments.Count -ne $skipNames.Count -or
+    @($assignments.Left.Extent.Text|Select-Object -Unique).Count -ne $skipNames.Count){throw 'Missing skip rules'}
+foreach($assignment in $assignments){. ([scriptblock]::Create($assignment.Extent.Text))}
 $fixture=Join-Path $Evidence ('private-'+[Guid]::NewGuid().ToString('N'));[IO.Directory]::CreateDirectory($fixture)|Out-Null
 $local=$fixture;$markerKey='HKEY_CURRENT_USER\Software\RooIndustriesGuardEvidence-'+[Guid]::NewGuid().ToString('N');$Phase='guard-fixture';$log=Join-Path $Evidence 'guard-fixture.log';$script:Failures=0
 $root=Join-Path $fixture 'RooIndustriesOptimizationSuite';[IO.Directory]::CreateDirectory($root)|Out-Null

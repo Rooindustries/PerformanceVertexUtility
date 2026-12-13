@@ -66,7 +66,26 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} expected={expected} skip shown={shown}')
         if not passed:
             failures.append(name)
-    loader = "$ast=[Management.Automation.Language.Parser]::ParseFile($env:RUNNER,[ref]$null,[ref]$null);foreach($n in 'Log','Check','Skip','Run'){. ([scriptblock]::Create(@($ast.FindAll({param($x)$x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -ceq $n},$true))[0].Extent.Text))};. ([scriptblock]::Create(@($ast.FindAll({param($x)$x -is [Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -ceq '$knownSkips'},$true))[0].Extent.Text));$Phase='validators';$Evidence=$env:EVIDENCE;$log=Join-Path $Evidence 'validators.log';$script:Failures=0;"
+    loader = "\n".join((
+        "$ast=[Management.Automation.Language.Parser]::ParseFile($env:RUNNER,[ref]$null,[ref]$null)",
+        "$names=@('Log','Check','Skip','Resolve-SkipRules','Run')",
+        "$functions=@($ast.FindAll({",
+        "    param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and",
+        "        $x.Name -in $names",
+        "},$true))",
+        "$functionNames=@($functions|ForEach-Object {$_.Name}|Select-Object -Unique)",
+        "if($functions.Count -ne $names.Count -or $functionNames.Count -ne $names.Count){throw 'Missing functions'}",
+        "foreach($function in $functions){. ([scriptblock]::Create($function.Extent.Text))}",
+        "$skipNames=@('$knownSkips','$captureSkipSuffix','$captureEnvironmentPattern')",
+        "$assignments=@($ast.EndBlock.Statements|Where-Object {",
+        "    $_ -is [Management.Automation.Language.AssignmentStatementAst] -and",
+        "        $_.Left.Extent.Text -cin $skipNames",
+        "})",
+        "if($assignments.Count -ne $skipNames.Count -or",
+        "    @($assignments.Left.Extent.Text|Select-Object -Unique).Count -ne $skipNames.Count){throw 'Skip rules'}",
+        "foreach($assignment in $assignments){. ([scriptblock]::Create($assignment.Extent.Text))}",
+        "$Phase='validators';$Evidence=$env:EVIDENCE;$log=Join-Path $Evidence 'validators.log';$script:Failures=0;",
+    ))
     for name, (suite, body, expected) in suite_cases.items():
         evidence = Path(scratch) / name
         evidence.mkdir()
