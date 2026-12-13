@@ -239,23 +239,34 @@ try {
     $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
     $markerName=Get-RooIndustriesDataRootMarkerName $policyRoot
     $savedMarker=$markers.GetValue($markerName)
+    $otherAccount=$null
     try {
-        foreach($case in @(@{problem='Missing';reason='has no protection record'},@{problem='NotUser';reason='must identify a Windows user'})){
-            if($case.problem -eq 'Missing'){$markers.DeleteValue($markerName)}else{$markers.SetValue($markerName,'S-1-5-32-544',[Microsoft.Win32.RegistryValueKind]::String)}
+        $random=[byte[]]::new(32);$rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+        try {$rng.GetBytes($random)} finally {$rng.Dispose()}
+        $otherAccount=New-LocalUser -Name ('RooIndustries'+[Guid]::NewGuid().ToString('N').Substring(0,7)) -Password (ConvertTo-SecureString ('Pv!2'+[Convert]::ToBase64String($random)) -AsPlainText -Force)
+        [Array]::Clear($random,0,$random.Length)
+        function Get-TreeState([bool]$WithLogs){@(Get-ChildItem -LiteralPath $policyRoot -Recurse -Force|Where-Object {$WithLogs -or -not $_.FullName.StartsWith((Join-Path $policyRoot 'logs'),[StringComparison]::OrdinalIgnoreCase)}|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$(if($_.PSIsContainer){'dir'}else{(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
+        foreach($case in @(@{problem='Missing';reason='has no protection record';logged=1},@{problem='NotUser';reason='must identify a Windows user';logged=1},@{problem='OtherAccount';reason='recorded for another Windows account';logged=0})){
+            switch($case.problem){'Missing'{$markers.DeleteValue($markerName)}'NotUser'{$markers.SetValue($markerName,'S-1-5-32-544',[Microsoft.Win32.RegistryValueKind]::String)}'OtherAccount'{$markers.SetValue($markerName,$otherAccount.SID.Value,[Microsoft.Win32.RegistryValueKind]::String)}}
             $identity=Get-WorkerIdentity
             if($identity){$process=Get-Process -Id $identity.processId;Stop-Process -Id $identity.processId -Force;Stop-Fixture $process}
             $fresh=Start-Probe;$freshBefore=Read-Controls $fresh
+            $treeBefore=Get-TreeState ($case.logged -eq 0)
             $runs=@(1,2|ForEach-Object {
                 $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')) -join "`n"
                 [pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
             })
-            $lines=@(Get-Content -LiteralPath (Join-Path $policyRoot 'logs\governor.log') -Encoding UTF8|Where-Object {$_ -like ('*lock record was refused: {"problem":"'+$case.problem+'"*')})
+            $timedText=@((@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policyRoot;confirm=$true;durationSeconds=1}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
+            $runs+=[pscustomobject]@{exit=$LASTEXITCODE;result=$timedText|ConvertFrom-Json}
+            $treeSame=(Get-TreeState ($case.logged -eq 0)) -eq $treeBefore
+            $log=Join-Path $policyRoot 'logs\governor.log'
+            $lines=@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Encoding UTF8|Where-Object {$_ -like ('*lock record was refused: {"problem":"'+$case.problem+'"*')}})
             $status=Core 'policy-status'
-            Note ('refusedStart'+$case.problem) ([ordered]@{freshUntouched=(Same (Read-Controls $fresh) $freshBefore);exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.message});logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
-            Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 2 -and (Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $fresh) $freshBefore) -and -not (Same $freshBefore $wanted) -and $lines.Count -eq 1 -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, applies and puts back nothing, logs it once and its status shows it')
+            Note ('refusedStart'+$case.problem) ([ordered]@{freshUntouched=(Same (Read-Controls $fresh) $freshBefore);exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.message});treeUnchanged=$treeSame;logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
+            Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 3 -and $treeSame -and (Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $fresh) $freshBefore) -and -not (Same $freshBefore $wanted) -and $lines.Count -eq $case.logged -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice and once for a set time on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, changes no state and applies or puts back nothing, logs it '+$case.logged+' time(s) and its status shows it')
             $markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
         }
-    } finally {$markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String);$markers.Dispose()}
+    } finally {$markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String);$markers.Dispose();if($otherAccount){Remove-LocalUser -SID $otherAccount.SID}}
     $restarted=Worker 'Sync'
     Assert ($restarted.worker.hostRunning -eq $true -and $null -ne (Wait-Until {Same (Read-Controls $first) $wanted} 10)) 'With its lock record back the governor runs again and keeps the rules applied'
 
