@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using RooIndustries.Optimizer;
+using RooIndustries.Storage;
 
 static class WriterCutChecks
 {
@@ -34,6 +35,8 @@ static class WriterCutChecks
 
     public static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor, bool setups)
     {
+        Directory.CreateDirectory(directory);
+        Publication.Record(directory, Publication.Classify(directory));
         var local = Path.Combine(Path.GetTempPath(), "roo-industries-cut-setup-" + Guid.NewGuid().ToString("N"));
         try { Run(check, directory, label, scripts, governor, setups, local); }
         finally { if (Directory.Exists(local)) Directory.Delete(local, true); }

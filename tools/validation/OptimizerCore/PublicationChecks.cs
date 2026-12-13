@@ -68,6 +68,7 @@ static class PublicationChecks
 
     public static void Run(Action<bool, string> check, string folder, string label)
     {
+        Publication.Record(folder, Publication.Classify(folder));
         var failures = 0;
         foreach (var first in new[] { "save", "copy" })
         {
