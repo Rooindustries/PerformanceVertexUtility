@@ -704,6 +704,7 @@ public sealed partial class LiveDataService
                 ("-RollbackManifestPath", Path.Combine(runRoot, "rollback-manifest.json")),
             };
             if (_operationsRoot is not null) args.Add(("-DataRoot", Path.GetDirectoryName(Path.GetFullPath(_operationsRoot))!));
+            else args.AddRange(OptimizerService.CleanupFixtureArguments(acceptsMarkerKey: false, rootArgumentName: "-DataRoot", includeAllowFixtureExecution: false));
 
             if (!string.IsNullOrWhiteSpace(officialExecutable))
             {

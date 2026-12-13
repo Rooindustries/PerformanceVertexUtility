@@ -107,7 +107,10 @@ public sealed partial class OptimizerService
     private async Task<ProtectedSessionStatus> GameSessionActionAsync(string action, string sessionRoot, (string Name, object Value)[]? arguments = null)
     {
         ValidateGameSessionRoot(sessionRoot);
-        arguments = [("-Action", action), ("-SessionRoot", sessionRoot), .. arguments ?? []];
+        arguments = [
+            ("-Action", action), ("-SessionRoot", sessionRoot), .. arguments ?? [],
+            .. CleanupFixtureArguments(acceptsMarkerKey: false, rootArgumentName: "-OperationsRoot", rootSubdirectory: "operations", includeAllowFixtureExecution: false)
+        ];
         if (action is "Stop" or "Recover" && await EarlierVersionConsent.RequireAsync(Path.Combine(sessionRoot, "session.json"))) arguments = [.. arguments, ("-AcceptEarlierVersion", true)];
         var result = await RunAsync<GameSessionOperation>("Invoke-ProtectedGameSession.ps1", [.. arguments, ("-ConfirmApply", true)], waitForRemoval: true);
         var operation = RequireData(result);

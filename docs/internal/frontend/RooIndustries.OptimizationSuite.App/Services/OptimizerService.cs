@@ -91,7 +91,8 @@ public sealed partial class OptimizerService
         {
             schemaVersion = 1, inputPath = review.PreviewPath, reviewSha256 = review.Hash,
             journalPath = review.JournalPath, manualReviewApproved = dependenciesReviewed,
-        }, Path.GetDirectoryName(review.JournalPath)!, confirm: true, waitForRemoval: true);
+        }, Path.GetDirectoryName(review.JournalPath)!, confirm: true, waitForRemoval: true,
+            additionalArguments: CleanupFixtureArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot"));
         while (!operation.IsCompleted)
         {
             if (File.Exists(review.JournalPath))
@@ -109,19 +110,25 @@ public sealed partial class OptimizerService
     public async Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(string journal)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Cancel"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
+        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
+            [("-Action", "Cancel"), ("-JournalPath", journal), ("-ConfirmApply", true),
+                .. CleanupFixtureArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot")]);
     }
 
     public async Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(string journal)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Reconcile"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
+        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
+            [("-Action", "Reconcile"), ("-JournalPath", journal), ("-ConfirmApply", true),
+                .. CleanupFixtureArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot")]);
     }
 
     public async Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(string journal)
     {
         await EarlierVersionConsent.RequireAsync(journal);
-        var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Dismiss"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
+        var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
+            [("-Action", "Dismiss"), ("-JournalPath", journal), ("-ConfirmApply", true),
+                .. CleanupFixtureArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot")]);
         if (string.Equals(FindLastJournal("removal"), journal, StringComparison.OrdinalIgnoreCase)) Forget("removal");
         return result;
     }
@@ -178,16 +185,22 @@ public sealed partial class OptimizerService
         return OperationFiles.WriteStarted<JsonElement>(path) ? ReadJournalAsync<RemovalCleanupReview>(path) : Task.FromResult<RemovalCleanupReview?>(null);
     }
 
-    internal static (string Name, object Value)[] CleanupFixtureArguments(bool acceptsMarkerKey)
+    internal static (string Name, object Value)[] CleanupFixtureArguments(
+        bool acceptsMarkerKey,
+        string rootArgumentName = "-FixtureDataRoot",
+        string? rootSubdirectory = null,
+        bool includeAllowFixtureExecution = true)
     {
         var (dataRoot, markerKey) = BrandCompatibility.TestStorageRoots(acceptsMarkerKey);
         if (dataRoot is null) return [];
+        var root = rootSubdirectory is null ? dataRoot : Path.Combine(dataRoot, rootSubdirectory);
         if (markerKey is not null)
-            return [
-                ("-FixtureDataRoot", dataRoot), ("-AllowFixtureExecution", true),
-                ("-FixtureMarkerKey", markerKey)
-            ];
-        return [("-FixtureDataRoot", dataRoot), ("-AllowFixtureExecution", true)];
+            return includeAllowFixtureExecution
+                ? [(rootArgumentName, root), ("-AllowFixtureExecution", true), ("-FixtureMarkerKey", markerKey)]
+                : [(rootArgumentName, root), ("-FixtureMarkerKey", markerKey)];
+        return includeAllowFixtureExecution
+            ? [(rootArgumentName, root), ("-AllowFixtureExecution", true)]
+            : [(rootArgumentName, root)];
     }
 
     private static (string, object)[] CleanupArguments(string action, RemovalCleanupReview review)
@@ -275,14 +288,16 @@ public sealed partial class OptimizerService
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(path)));
     private static T RequireData<T>(OptimizerResult<T> result) => result.Data ?? throw new InvalidDataException("The backend returned no operation details.");
 
-    private async Task<OptimizerResult<T>> RequestAsync<T>(string feature, string action, object request, string directory, bool confirm = false, bool waitForRemoval = false)
+    private async Task<OptimizerResult<T>> RequestAsync<T>(string feature, string action, object request, string directory, bool confirm = false, bool waitForRemoval = false, (string Name, object Value)[]? additionalArguments = null)
     {
         var path = Path.Combine(directory, "request-" + Guid.NewGuid().ToString("N") + ".json");
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(request), new UTF8Encoding(false));
         try
         {
             (string, object)[] arguments = [("-Feature", feature), ("-Action", action), ("-RequestPath", path)];
-            return await RunAsync<T>("Invoke-OptimizerRequest.ps1", confirm ? [.. arguments, ("-ConfirmApply", true)] : arguments, waitForRemoval: waitForRemoval);
+            if (confirm) arguments = [.. arguments, ("-ConfirmApply", true)];
+            if (additionalArguments is { Length: > 0 }) arguments = [.. arguments, .. additionalArguments];
+            return await RunAsync<T>("Invoke-OptimizerRequest.ps1", arguments, waitForRemoval: waitForRemoval);
         }
         finally { File.Delete(path); }
     }
