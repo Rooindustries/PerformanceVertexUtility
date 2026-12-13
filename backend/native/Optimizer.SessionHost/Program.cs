@@ -49,8 +49,11 @@ try
 catch (Exception error)
 {
     var refused = Publication.Refusal(error) is not null;
-    if (root is not null && !refused) OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() });
-    else Console.Error.WriteLine(error.Message);
+    var written = false;
+    if (root is not null && !refused)
+        try { OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }); written = true; }
+        catch (Exception failure) when (Publication.Refusal(failure) is not null) { refused = true; Console.Error.WriteLine(failure.Message); }
+    if (!written) Console.Error.WriteLine(error.Message);
     var startRoot = root ?? (args is ["run", var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
     if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
     Environment.ExitCode = refused ? 2 : 1;
