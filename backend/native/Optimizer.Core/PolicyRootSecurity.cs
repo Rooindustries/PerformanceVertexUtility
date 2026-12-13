@@ -147,8 +147,7 @@ public static class PolicyRootSecurity
         using (var markers = Registry.LocalMachine.OpenSubKey(MarkerKey))
             if (markers?.GetValue(marker) is { } saved && !string.Equals(saved as string, user.Value, StringComparison.Ordinal))
                 throw new UnauthorizedAccessException("The protected folder marker belongs to another Windows user.");
-        var local = Canonical(RuntimeEnvironment.LocalAppData);
-        if (!Canonical(root).StartsWith(local + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!InUserLocalAppData(root))
             throw new UnauthorizedAccessException("The " + kind.Label + " must be inside the Windows user's local app data.");
         using var mutex = Publication.Open(marker, user);
         WaitForCopy(mutex, kind);
@@ -898,6 +897,8 @@ public static class PolicyRootSecurity
     private static string Canonical(string path) => Publication.Canonical(path);
 
     public static string MarkerName(string root) => Publication.Marker(root);
+
+    public static bool InUserLocalAppData(string root) => Canonical(root).StartsWith(Canonical(RuntimeEnvironment.LocalAppData) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     public static void RequireRecord(string root)
     {

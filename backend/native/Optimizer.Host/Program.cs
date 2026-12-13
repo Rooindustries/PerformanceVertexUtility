@@ -230,12 +230,12 @@ try
             {
                 using var cancellation = new CancellationTokenSource();
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
+                PolicyRootSecurity.RequireRecord(policyRoot);
                 var resident = request.DurationSeconds is null;
                 if (resident && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(args[1])), policyRoot, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The governor request must be stored in its protected rules folder.");
                 if (resident)
                 {
-                    PolicyRootSecurity.RequireRecord(policyRoot);
                     if (PolicyRootSecurity.Elevated()) PolicyRootSecurity.Secure(policyRoot);
                     ProcessPolicyAdoption.Adopt(policyRoot);
                 }
@@ -245,7 +245,8 @@ try
             }
             catch (InvalidDataException error) when (Publication.Refusal(error) is { } problem)
             {
-                GovernorLog.Write(policyRoot, new GovernorLockRefused(problem, GovernorFailure.Of(error)), unlessLast: true);
+                if (problem != LockRecordProblem.OtherAccount && PolicyRootSecurity.InUserLocalAppData(policyRoot))
+                    GovernorLog.Write(policyRoot, new GovernorLockRefused(problem, GovernorFailure.Of(error)), unlessLast: true);
                 throw;
             }
             break;
