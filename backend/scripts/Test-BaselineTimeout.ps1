@@ -16,17 +16,24 @@ foreach ($dotSource in $dotSources) { . ([scriptblock]::Create($dotSource.Extent
 $functions = $statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -like '*-Baseline*' }
 $loop = $statements | Where-Object { $_ -is [Management.Automation.Language.ForEachStatementAst] -and $_.Extent.Text.Contains('[RooIndustriesJobChild]::Start') }
 $record = $statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$summary' }
-foreach ($definition in $functions) { . ([scriptblock]::Create($definition.Extent.Text)) }
-$realSnapshot = (Get-Command Add-BaselineDescendants).ScriptBlock
-$realProcesses = (Get-Command Get-BaselineProcesses).ScriptBlock
-$realDeadline = (Get-Command New-BaselineDeadline).ScriptBlock
-$realGrace = (Get-Command Wait-BaselineGrace).ScriptBlock
-$realStop = (Get-Command Stop-BaselineSurvivors).ScriptBlock
-$runSuite = [scriptblock]::Create($loop.Extent.Text)
-$summarize = [scriptblock]::Create($record.Extent.Text)
-$hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
-$TestTimeoutSeconds = 1
-$suiteTimeoutSeconds = @{}
+$setup = (@($dotSources) + @($functions) | ForEach-Object { $_.Extent.Text }) -join "`n"
+$finish = @'
+[pscustomobject]@{
+    summary = $summary
+    testNotes = $testNotes
+    graceful = $graceful
+    stopCount = $stopCount
+    watch = $watch
+    worker = $worker
+    harnessVisible = [bool](Get-Variable fixture -ErrorAction SilentlyContinue)
+    guardCreated = $null -ne $guardRun
+}
+} catch {
+    if ($job) { $job.Dispose() }
+    throw
+}
+'@
+$runSuite = @('try {', $loop.Extent.Text, $record.Extent.Text, $finish) -join "`n"
 if (-not $IsolatedOrder) { $RunId = [guid]::NewGuid() }
 $root = Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-timeout-' + $RunId.ToString('N'))
 $fixture = @'
@@ -138,17 +145,26 @@ public static class DetachedWorker {
 }
 '@
 
-function Invoke-Suite([string]$Order) {
-    $ResultsRoot = [IO.Directory]::CreateDirectory((Join-Path $root $Order)).FullName
-    $path = Join-Path $ResultsRoot 'suite.ps1'
-    [IO.File]::WriteAllText($path, $fixture)
-    Assert-RooIndustriesValidationScript $path
+$runOrder = {
+    param($repoRoot, $ResultsRoot, $path, $Order, $ready, $release, $reportOnly, $detached, $setup, $runSuite)
+    $ErrorActionPreference = 'Stop'
+    Export-ModuleMember -Function @()
+    . ([scriptblock]::Create($setup))
+    $realSnapshot = (Get-Command Add-BaselineDescendants).ScriptBlock
+    $realProcesses = (Get-Command Get-BaselineProcesses).ScriptBlock
+    $realDeadline = (Get-Command New-BaselineDeadline).ScriptBlock
+    $realGrace = (Get-Command Wait-BaselineGrace).ScriptBlock
+    $realStop = (Get-Command Stop-BaselineSurvivors).ScriptBlock
+    $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
+    $TestTimeoutSeconds = 1
+    $suiteTimeoutSeconds = @{}
     $testScripts = @(Get-Item -LiteralPath $path)
+    $ScenarioShardCount = 1
+    $ScenarioShardIndex = 0
     $results = New-Object System.Collections.Generic.List[object]
     $invocation = [guid]::NewGuid().ToString('N')
     $outputReaderFailure = $false
-    $steps = [Collections.Generic.List[string]]::new()
-    $worker = @{}
+    $worker = @{ steps = [Collections.Generic.List[string]]::new() }
     function Open-OrderWorker {
         if (-not $worker.process) {
             $identity = Read-RooIndustriesLimitedMarker (Join-Path $ResultsRoot 'nested.marker')
@@ -168,7 +184,7 @@ function Invoke-Suite([string]$Order) {
         function Get-BaselineProcesses($Deadline, $Notes, $Operation, $Properties) {
             if ($fakeRows) { return $fakeRows }
             $rows = & $realProcesses $Deadline $Notes $Operation $Properties
-            if ($Order -eq 'ReusedPid' -and -not $steps.Contains('grace')) {
+            if ($Order -eq 'ReusedPid' -and -not $worker.steps.Contains('grace')) {
                 if ($rows.ProcessId -notcontains $process.Id) { throw 'The query missed the original owner.' }
                 [void]$ready.Reset()
                 [void]$release.Set()
@@ -185,17 +201,17 @@ function Invoke-Suite([string]$Order) {
             }
             foreach ($row in $rows) {
                 if ($Order -eq 'ReusedPid' -and $worker.process -and $row.ProcessId -eq $worker.process.Id -and $Operation -eq 'process tree snapshot') {
-                    $steps.Add('reuse')
+                    $worker.steps.Add('reuse')
                     [pscustomobject]@{ ProcessId=$row.ProcessId; ParentProcessId=$process.Id; CreationDate=$row.CreationDate; ExecutablePath=$row.ExecutablePath }
                 } else { $row }
             }
         }
     }
     function Add-BaselineDescendants($Tree, $Notes, $Deadline, $Job) {
-        if (-not $steps.Contains('grace') -and $Order -ne 'LateBreakaway' -and -not $ready.WaitOne(30000)) {
+        if (-not $worker.steps.Contains('grace') -and $Order -ne 'LateBreakaway' -and -not $ready.WaitOne(30000)) {
             throw 'The fixture did not start.'
         }
-        if ($Order -eq 'ReusedChild' -and -not $steps.Contains('grace')) {
+        if ($Order -eq 'ReusedChild' -and -not $worker.steps.Contains('grace')) {
             Open-OrderWorker
             $owner = $Tree[$process.Id].created
             $fakeRows = @(
@@ -212,7 +228,7 @@ function Invoke-Suite([string]$Order) {
             return
         }
         & $realSnapshot $Tree $Notes $Deadline $Job
-        if ($Order -eq 'ReusedPid' -and -not $steps.Contains('grace')) {
+        if ($Order -eq 'ReusedPid' -and -not $worker.steps.Contains('grace')) {
             if (-not $worker.created -or $Tree[$process.Id].lastSeen -eq [datetime]::MinValue) {
                 throw "The child must start inside the original owner's query: $Notes"
             }
@@ -236,7 +252,7 @@ function Invoke-Suite([string]$Order) {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
         }
-        $steps.Add('grace')
+        $worker.steps.Add('grace')
         try {
             if ($Order -eq 'Ignore') {
                 $encoding = [Console]::InputEncoding
@@ -251,7 +267,7 @@ function Invoke-Suite([string]$Order) {
     function Stop-BaselineSurvivors($Tree, $Notes, $Deadline) {
         if ($Order -eq 'DuringKill') {
             [void]$release.Set()
-            if ($job.WaitForExit(5000)) { $steps.Add('exit') }
+            if ($job.WaitForExit(5000)) { $worker.steps.Add('exit') }
         }
         if ($Order -eq 'AfterSweep') {
             [void]$ready.Reset()
@@ -277,12 +293,35 @@ function Invoke-Suite([string]$Order) {
         & $realStop $Tree $Notes $Deadline
     }
     try {
-        try { . $runSuite }
-        catch {
-            if ($job) { $job.Dispose() }
-            throw
+        & ([scriptblock]::Create($runSuite))
+    } catch {
+        if ($worker.process) { $worker.process.Dispose() }
+        throw
+    }
+}
+
+function Invoke-Suite([string]$Order, $ready, $release, $received, $reportOnly, $detached) {
+    $ResultsRoot = [IO.Directory]::CreateDirectory((Join-Path $root $Order)).FullName
+    $path = Join-Path $ResultsRoot 'suite.ps1'
+    [IO.File]::WriteAllText($path, $fixture)
+    Assert-RooIndustriesValidationScript $path
+    $parameters = $repoRoot, $ResultsRoot, $path, $Order, $ready, $release, $reportOnly, $detached, $setup, $runSuite
+    $run = New-Module -ScriptBlock $runOrder -ArgumentList $parameters -ReturnResult
+    $worker = $run.worker
+    try {
+        if ($Order -eq 'BeforeSignal') {
+            if ($run.harnessVisible -or -not $run.guardCreated -or
+                (Get-Variable guardRun -ErrorAction SilentlyContinue)) {
+                throw 'The baseline loop and timeout harness shared variables.'
+            }
+            Write-Host 'PASS BaselineTimeout loop scope isolation'
         }
-        . $summarize
+        $summary = $run.summary
+        $testNotes = $run.testNotes
+        $graceful = $run.graceful
+        $stopCount = $run.stopCount
+        $watch = $run.watch
+        $steps = $worker.steps
         $forced = $Order -in 'Ignore','DuringKill','LateBreakaway','ReusedChild','AfterSweep','Orphan'
         if (-not $steps.Contains('grace') -or $graceful -eq $forced -or $forced -ne $received.WaitOne(0)) {
             throw "$Order took the wrong stop path: $steps $testNotes"
@@ -345,7 +384,7 @@ function Invoke-Order([string]$Order) {
             $scope = [RooIndustriesJobChild]::Start($start)
             if (-not $scope.WaitForExit(60000)) { throw "$Order did not exit within 60 seconds." }
             if ($scope.ExitCode -ne 0) { throw "$Order failed with exit code $($scope.ExitCode)." }
-        } else { Invoke-Suite $Order }
+        } else { Invoke-Suite $Order $ready $release $received $reportOnly $detached }
     } finally {
         try {
             if ($scope) {
