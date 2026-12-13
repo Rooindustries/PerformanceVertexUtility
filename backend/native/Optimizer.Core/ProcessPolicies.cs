@@ -417,7 +417,7 @@ public sealed class ProcessPolicyStore
         var status = Worker();
         if (status.HostRunning != false) return status;
         try { PolicyRootSecurity.RequireRecord(Root); }
-        catch (InvalidDataException error) when (RooIndustries.Storage.Publication.Refusal(error) is not null) { return status with { Refused = error.Message }; }
+        catch (Exception error) { return RooIndustries.Storage.Publication.Refusal(error) is null ? status with { HostRunning = null, Error = error.Message } : status with { Refused = error.Message }; }
         return status;
     }
 
