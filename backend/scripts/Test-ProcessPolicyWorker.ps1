@@ -266,7 +266,44 @@ try {
             Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 3 -and $treeSame -and (Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $fresh) $freshBefore) -and -not (Same $freshBefore $wanted) -and $lines.Count -eq $case.logged -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice and once for a set time on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, changes no state and applies or puts back nothing, logs it '+$case.logged+' time(s) and its status shows it')
             $markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
         }
-    } finally {$markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String);$markers.Dispose();if($otherAccount){Remove-LocalUser -SID $otherAccount.SID}}
+        $markers.DeleteValue($markerName)
+        $identity=Get-WorkerIdentity
+        if($identity){$process=Get-Process -Id $identity.processId;Stop-Process -Id $identity.processId -Force;Stop-Fixture $process}
+        $logs=Join-Path $policyRoot 'logs';$keptLogs=Join-Path $policyRoot 'logs.kept';$elsewhere=Join-Path $root 'elsewhere logs'
+        [void](New-Item -ItemType Directory -Path $elsewhere)
+        $full=[byte[]]::new(300KB);[Array]::Fill($full,[byte]65);[IO.File]::WriteAllBytes((Join-Path $elsewhere 'governor.log'),$full)
+        [IO.File]::WriteAllText((Join-Path $elsewhere 'governor.log.1'),'previous archive')
+        $elsewhereBefore=@(Get-ChildItem -LiteralPath $elsewhere -Force|Sort-Object Name|ForEach-Object {$_.Name+'|'+(Get-FileHash -LiteralPath $_.FullName).Hash}) -join "`n"
+        Move-Item -LiteralPath $logs -Destination $keptLogs
+        try {
+            [void](New-Item -ItemType Junction -Path $logs -Target $elsewhere)
+            $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')) -join "`n"
+            $redirected=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
+        } finally {
+            if(Test-Path -LiteralPath $logs){[IO.Directory]::Delete($logs,$false)}
+            Move-Item -LiteralPath $keptLogs -Destination $logs
+        }
+        $elsewhereAfter=@(Get-ChildItem -LiteralPath $elsewhere -Force|Sort-Object Name|ForEach-Object {$_.Name+'|'+(Get-FileHash -LiteralPath $_.FullName).Hash}) -join "`n"
+        Note 'refusedStartRedirectedLogs' ([ordered]@{exit=$redirected.exit;message=$redirected.result.error.message;elsewhereUnchanged=($elsewhereAfter -eq $elsewhereBefore)})
+        Assert ($redirected.exit -eq 2 -and $redirected.result.error.message -like '*has no protection record*' -and $elsewhereAfter -eq $elsewhereBefore) 'A refused governor whose logs folder is a link to another folder exits with code 2 and leaves both log generations there byte for byte'
+        $outside=Join-Path $env:ProgramData ('roo-industries-outside-'+[Guid]::NewGuid().ToString('N'))
+        try {
+            $outsideRules=Join-Path $outside 'process-rules'
+            [void](New-Item -ItemType Directory -Path $outsideRules)
+            $outsideRequest=Get-Content -LiteralPath (Join-Path $policyRoot 'worker-request.json') -Raw|ConvertFrom-Json
+            $outsideRequest.policyRoot=$outsideRules
+            [IO.File]::WriteAllText((Join-Path $outsideRules 'worker-request.json'),($outsideRequest|ConvertTo-Json -Depth 32 -Compress))
+            $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $outsideRules 'worker-request.json')) -join "`n"
+            $outsideRun=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
+            $outsideItems=@(Get-ChildItem -LiteralPath $outside -Recurse -Force|ForEach-Object {$_.FullName.Substring($outside.Length)})
+            Note 'refusedStartOutsideLocalAppData' ([ordered]@{exit=$outsideRun.exit;message=$outsideRun.result.error.message;items=$outsideItems})
+            Assert ($outsideRun.exit -eq 2 -and $outsideRun.result.error.message -like '*has no protection record*' -and ($outsideItems -join '|') -eq ('\process-rules|\process-rules\worker-request.json')) 'A refused governor on a rules folder outside this account''s local app data exits with code 2 and writes no log there'
+        } finally {if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force}}
+    } finally {
+        try {
+            try {$markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)} finally {$markers.Dispose()}
+        } finally {if($otherAccount){Remove-LocalUser -SID $otherAccount.SID}}
+    }
     $restarted=Worker 'Sync'
     Assert ($restarted.worker.hostRunning -eq $true -and $null -ne (Wait-Until {Same (Read-Controls $first) $wanted} 10)) 'With its lock record back the governor runs again and keeps the rules applied'
 
