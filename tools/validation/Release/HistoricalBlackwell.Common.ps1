@@ -5,7 +5,12 @@ function Initialize-HistoricalBlackwell([string]$Frame,[string]$Runner,[string]$
     if($backup -cnotmatch '^C:\\ProgramData\\RooRecoveryBlackwell-[a-f0-9]{32}$'){throw 'Unexpected historical frame'}
     $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($Runner,[ref]$tokens,[ref]$errors)
     if($errors.Count){throw 'Recovery runner snapshot does not parse'}
-    $names=@('Initialize-RecoveryNative','Assert-PlainRecoveryPath','Assert-RecoveryEvidenceParent','New-SealedDirectory','Assert-SealedRecovery','Save-RecoveryJson','Get-RecoveryRows','Recovery-Lines','Assert-RecoveryEqual','Get-TreeFingerprint','Copy-VerifiedTree','Restore-RecoveryDescriptors','Invoke-Native','Log')
+    $names=@(
+        'Initialize-RecoveryNative','Assert-PlainRecoveryPath','Assert-RecoveryEvidenceParent',
+        'New-SealedDirectory','Assert-SealedRecovery','Save-RecoveryJson','Get-RecoveryRows',
+        'Recovery-Lines','Protect-RecoveryText','Assert-RecoveryEqual','Get-TreeFingerprint',
+        'Copy-VerifiedTree','Restore-RecoveryDescriptors','Invoke-Native','Log'
+    )
     foreach($name in $names){$nodes=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true));if($nodes.Count -ne 1){throw ('Native recovery helper missing/duplicated: '+$name)};. ([scriptblock]::Create($nodes[0].Extent.Text));Set-Item -Path ('Function:script:'+ $name) -Value (Get-Item ('Function:'+ $name)).ScriptBlock}
     Assert-PlainRecoveryPath $backup;Assert-SealedRecovery $backup
     $env:PATH=[Environment]::GetFolderPath('System')+';'+[Environment]::GetFolderPath('Windows')+';'+$PSHOME
