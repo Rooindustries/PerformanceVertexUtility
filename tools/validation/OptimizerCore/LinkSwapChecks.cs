@@ -43,7 +43,6 @@ static class LinkSwapChecks
             string outcome;
             try { write(Path.Combine(link, "rules")); outcome = "written"; }
             catch (Exception error) { outcome = error.Message; }
-            finally { Publication.Resolved = null; }
             if (at == "after") Retarget();
             var landed = Directory.GetFiles(Path.Combine(real, "rules"), "*", SearchOption.AllDirectories);
             var leaked = Directory.GetFiles(Path.Combine(other, "rules"), "*", SearchOption.AllDirectories);
