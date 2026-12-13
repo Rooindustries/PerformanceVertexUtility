@@ -148,7 +148,7 @@ public static class GovernorDisplay
     {
         var (summary, worker) = (snapshot.Summary, snapshot.Worker);
         var retry = CanRetry(snapshot, state) ? RetryHint : "";
-        return AppLog.Refusal(worker.Error) ?? AppLog.Refusal(summary.RulesError) ?? state switch
+        return AppLog.Refusal(worker.Error) ?? AppLog.Refusal(summary.RulesError) ?? worker.Refused ?? state switch
         {
             "running" => (summary.EnabledRules == 1 ? "1 rule is on." : summary.EnabledRules + " rules are on.")
                 + (worker.State?.Errors.FirstOrDefault(error => summary.UnreadableRules?.Contains(error) != true) is { Length: > 0 } problem ? " " + problem.TrimEnd('.') + "." : "")
@@ -165,7 +165,7 @@ public static class GovernorDisplay
                 : Changed(snapshot) == 0 ? LeftAsSet(snapshot).Length > 0 ? ProcessControlEngine.LeftAsSet : ""
                 : worker.HostRunning == true ? "Putting the old settings back for " + Count(Changed(snapshot)) + "."
                 : StillHave(Changed(snapshot)) + " rule settings that were not put back." + retry,
-            "stopped" => ((worker.Refused ?? worker.State?.Errors.FirstOrDefault()) is { Length: > 0 } last ? last + " " : "")
+            "stopped" => (worker.State?.Errors.FirstOrDefault() is { Length: > 0 } last ? last + " " : "")
                 + (snapshot.ScheduledTask is null ? StoppedUnknown : snapshot.ScheduledTask.LastStartFailed && snapshot.ScheduledTask is { Registered: true, Enabled: true, RestartsEveryMinute: true } ? StoppedFailed(snapshot.ScheduledTask.LastResult)
                     : snapshot.ScheduledTask.Restarts ? StoppedRestarts : StoppedStays),
             _ => worker.HostRunning is null && summary.Paused

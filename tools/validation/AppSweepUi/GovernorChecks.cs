@@ -377,6 +377,9 @@ static partial class GovernorChecks
         view = await View(Snapshot(false, [rule], new(Host("running", []), true, null), securityProblem: "the folder inherits permissions"));
         Expect(check, view, "An unsecured rules folder says so", "State: notResponding",
             "Detail: The rules folder is not protected: the folder inherits permissions. Press Start governor to repair it.");
+        const string refusal = "The rules folder has no protection record. Open the app as an administrator to protect it again.";
+        view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null, Refused: refusal), securityProblem: "missing"));
+        Expect(check, view, "A governor refused for its rules folder's lock record shows the reason on an unprotected folder", "State: notResponding", "Detail: " + refusal);
         view = await View(Snapshot(false, [rule], new(Host("configurationError", [], errors: ["Saved rules could not be read: fixture"]), true, null)));
         Expect(check, view, "A worker in configurationError explains it keeps checking instead of claiming it is not answering", "State: notResponding",
             "Detail: Saved rules could not be read: fixture. The governor keeps checking and uses your rules again once they can be read.");
