@@ -45,6 +45,7 @@ static class PublicationAccessChecks
             check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message);
         }
         CustomRoot(check, folder);
+        RecordRows(check, folder, user);
         var path = Path.Combine(folder, "timeout.json");
         File.WriteAllText(path, "old");
         using var held = Secure();
@@ -104,6 +105,60 @@ static class PublicationAccessChecks
         check(privateRecord && privatePair && File.ReadAllText(path) == "restored",
             "An owner-only custom folder records its owner as its save boundary");
         check(kept, "A custom folder opened to Users after its record keeps the recorded save lock");
+    }
+
+    private static void RecordRows(Action<bool, string> check, string folder, SafeAccessTokenHandle user)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var planted = Directory.CreateDirectory(Path.Combine(folder, "planted", "data")).FullName;
+        var record = new FileInfo(Path.Combine(folder, "planted", "lock-boundary.sid"));
+        File.WriteAllText(record.FullName, identity.User!.Value);
+        var writable = record.GetAccessControl();
+        writable.AddAccessRule(new(users, FileSystemRights.Modify, AccessControlType.Allow));
+        record.SetAccessControl(writable);
+        var plantedResult = Refusal(() => Publication.Open(Publication.Marker(planted)));
+        check(plantedResult.Contains("not trusted"), "A per-user lock record that other accounts can change refuses the save lock: " + plantedResult);
+
+        var bare = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(folder)!,
+            "roo-industries-unrecorded-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var missing = Refusal(() => Publication.Open(Publication.Marker(bare)));
+            check(missing.Contains("has no lock record"), "A data folder with no lock record refuses the save lock: " + missing);
+            var output = Path.Combine(bare, "output.json");
+            OperationFiles.WriteBytes(output, "first"u8.ToArray());
+            OperationFiles.WriteBytes(output, "second"u8.ToArray());
+            check(File.ReadAllText(output) == "second" && Publication.Recorded(Publication.Marker(bare)) == null
+                && !File.Exists(Path.Combine(bare, "lock-boundary.sid")),
+                "A save outside any data folder replaces its file with no lock and writes no record");
+        }
+        finally { Directory.Delete(bare, true); }
+
+        var setup = Directory.CreateDirectory(Path.Combine(folder, "setup")).FullName;
+        Publication.Record(setup, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+        var setupMarker = Publication.Marker(setup);
+        Publication.Gate Setup() => Publication.Open(setupMarker);
+        var created = WindowsIdentity.RunImpersonated(user, () => Refusal(Setup));
+        bool again;
+        using (var first = Setup()) { first.WaitOne(); first.ReleaseMutex(); }
+        using (var second = Setup()) { again = second.WaitOne(0); if (again) second.ReleaseMutex(); }
+        var heldOut = "opened";
+        using (var held = Setup())
+        {
+            held.WaitOne();
+            try { heldOut = WindowsIdentity.RunImpersonated(user, () => Refusal(Setup)); }
+            finally { held.ReleaseMutex(); }
+        }
+        check(again && Contends(Setup, Setup), "Elevated setup runs take the Administrators save lock back to back and contend on it");
+        check(created != "opened" && heldOut != "opened",
+            "A standard token can neither create nor open the Administrators save lock: " + created + "; " + heldOut);
+    }
+
+    private static string Refusal(Func<IDisposable> open)
+    {
+        try { open().Dispose(); return "opened"; }
+        catch (Exception error) { return (error.InnerException ?? error).Message; }
     }
 
     private static bool Contends(Func<dynamic> first, Func<dynamic> second)
@@ -177,6 +232,8 @@ static class PublicationAccessChecks
             check(ready.GlobalHeld, "A second local account holds the legacy global save name");
             check(!ready.PrivateHeld && ready.NamespaceError == 5,
                 "A second local account is denied the private save namespace (error " + ready.NamespaceError + ")");
+            AdminOwnedRoot(check, folder, ownerSid, name, password);
+            SelectedFileRead(check, folder, sid!);
 
             var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
             var writes = new (string Name, Action<string, byte[]> Save)[]
@@ -280,6 +337,54 @@ static class PublicationAccessChecks
             var clock = Stopwatch.StartNew();
             while (!File.Exists(readyPath + ".release") && clock.Elapsed < TimeSpan.FromMinutes(10)) Thread.Sleep(100);
         }
+    }
+
+    private static void AdminOwnedRoot(Action<bool, string> check, string folder, SecurityIdentifier ownerSid,
+        string name, SecureString password)
+    {
+        var root = new DirectoryInfo(CreatePerUserRoot(folder, ownerSid));
+        var acl = root.GetAccessControl();
+        acl.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+        root.SetAccessControl(acl);
+        var marker = Publication.Marker(root.FullName);
+        Publication.Record(root.FullName, Publication.Classify(root.FullName));
+        string other;
+        using (var held = Publication.Open(marker))
+        using (var token = Logon(name, password))
+        {
+            held.WaitOne();
+            try { other = WindowsIdentity.RunImpersonated(token, () => Refusal(() => Publication.Open(marker))); }
+            finally { held.ReleaseMutex(); }
+        }
+        check(Publication.Recorded(marker) == ownerSid && other != "opened",
+            "Two accounts on an owner-only folder owned by Administrators share its one recorded lock: " + other);
+    }
+
+    private static void SelectedFileRead(Action<bool, string> check, string folder, SecurityIdentifier other)
+    {
+        var selected = Path.Combine(Path.GetDirectoryName(folder)!, "roo-industries-selected-" + Guid.NewGuid().ToString("N"));
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+        foreach (var sid in new[] { other, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+            acl.AddAccessRule(new(sid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit |
+                InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(selected).Create(acl);
+        try
+        {
+            var file = Path.Combine(selected, "game.cfg");
+            File.WriteAllText(file, "");
+            string read;
+            try
+            {
+                using var lease = FileLease.OpenPolicy(file);
+                read = lease.ReadPolicy().Security.Length > 0 ? "read" : "empty";
+            }
+            catch (Exception error) { read = error.Message; }
+            check(read == "read" && Publication.Recorded(Publication.Marker(selected)) == null,
+                "A permission snapshot of a file in another account's folder opens no save lock: " + read);
+        }
+        finally { Directory.Delete(selected, true); }
     }
 
     private static string CreatePerUserRoot(string parent, SecurityIdentifier owner)
