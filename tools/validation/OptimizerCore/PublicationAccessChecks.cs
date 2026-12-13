@@ -482,7 +482,7 @@ static class PublicationAccessChecks
             using var again = Publication.Open(own, ownerSid);
             held = Keys().Except(before).Count() == 1 && Blocks(mine, again);
         }
-        check(otherFirst != "opened" && unleased && runnerFirst == "denied" && held && Keys().SetEquals(before),
+        check(otherFirst == "denied" && unleased && runnerFirst == "denied" && held && Keys().SetEquals(before),
             "A second account in one process is refused at the save lock open of a folder recorded for this account in every order: "
             + "other account first " + otherFirst + ", runner first " + runnerFirst);
     }
