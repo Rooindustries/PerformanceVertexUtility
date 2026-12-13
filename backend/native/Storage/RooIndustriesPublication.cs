@@ -410,6 +410,13 @@ namespace RooIndustries.Storage
 
         public static SecurityIdentifier Recorded(string marker)
         {
+            string root;
+            return FindRecord(marker, out root);
+        }
+
+        static SecurityIdentifier FindRecord(string marker, out string root)
+        {
+            root = null;
 #if GOVERNOR_TEST_HOOKS
             string path = RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey;
 #else
@@ -421,6 +428,7 @@ namespace RooIndustries.Storage
             {
                 for (string name = marker; !String.IsNullOrEmpty(name); name = Path.GetDirectoryName(name))
                 {
+                    root = name;
                     var value = key == null ? null : key.GetValue(name);
                     if (value != null)
                     {
@@ -673,11 +681,12 @@ namespace RooIndustries.Storage
 
         public static Gate Open(string marker)
         {
-            var sid = Recorded(marker);
+            string root;
+            var sid = FindRecord(marker, out root);
             if (sid == null)
                 throw Refused(LockRecordProblem.Missing,
                     "The folder " + marker + " has no lock record. Open the app as an administrator to repair it.");
-            return Open(marker, sid);
+            return Open(root, sid);
         }
 
         public static Gate Open(string marker, SecurityIdentifier sid)
@@ -776,9 +785,10 @@ namespace RooIndustries.Storage
         public Publication(string path)
         {
             string marker = Marker(Path.GetDirectoryName(Path.GetFullPath(path)));
-            var sid = Recorded(marker);
+            string root;
+            var sid = FindRecord(marker, out root);
             if (sid == null) return;
-            mutex = Open(marker, sid);
+            mutex = Open(root, sid);
             try
             {
                 if (!mutex.WaitOne(5000))
