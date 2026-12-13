@@ -234,6 +234,7 @@ static class PublicationAccessChecks
                 "A second local account is denied the private save namespace (error " + ready.NamespaceError + ")");
             AdminOwnedRoot(check, folder, ownerSid, name, password);
             SelectedFileRead(check, folder, sid!);
+            OtherAccountRoot(check, sid!);
 
             var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
             var writes = new (string Name, Action<string, byte[]> Save)[]
@@ -385,6 +386,38 @@ static class PublicationAccessChecks
                 "A permission snapshot of a file in another account's folder opens no save lock: " + read);
         }
         finally { Directory.Delete(selected, true); }
+    }
+
+    private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other)
+    {
+        var controls = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+            "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var root = CreatePerUserRoot(controls, other);
+            var file = Path.Combine(root, "game.cfg");
+            File.WriteAllText(file, "");
+            Publication.Record(root, other);
+            const string reason = "is recorded for another Windows account";
+            string snapshot;
+            try { FileAccessControl.Read(new("file-acl", "fixture:" + file, "permissions")); snapshot = "read"; }
+            catch (Exception error) { snapshot = error.Message; }
+            check(snapshot.Contains(reason) && snapshot.Contains(other.Value),
+                "A permission snapshot inside another account's recorded folder is refused and names that account: " + snapshot);
+
+            var downloads = Path.Combine(root, "downloads");
+            var address = new ControlAddress("download-blocker", "fixture:" + downloads, "blocked");
+            string[] Listing() => Directory.GetFileSystemEntries(root).Order().ToArray();
+            var before = Listing();
+            var acl = new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All);
+            string blocked;
+            try { DownloadBlocker.Write(DownloadBlocker.Read(address), ControlValues.From(true)); blocked = "written"; }
+            catch (Exception error) { blocked = error.Message; }
+            check(blocked.Contains(reason) && blocked.Contains(other.Value) && !Directory.Exists(downloads) && Listing().SequenceEqual(before)
+                && new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All) == acl,
+                "A download blocker inside another account's recorded folder is refused, names that account and changes nothing: " + blocked);
+        }
+        finally { Directory.Delete(controls, true); }
     }
 
     private static string CreatePerUserRoot(string parent, SecurityIdentifier owner)

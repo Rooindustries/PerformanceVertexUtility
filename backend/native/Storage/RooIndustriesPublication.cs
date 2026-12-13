@@ -382,7 +382,14 @@ namespace RooIndustries.Storage
             Mutex result = null;
             try
             {
-                space = OpenNamespace(sid, alias);
+                try { space = OpenNamespace(sid, alias); }
+                catch (System.ComponentModel.Win32Exception error)
+                {
+                    using (var identity = WindowsIdentity.GetCurrent())
+                        if (identity.User == sid || identity.Groups.Contains(sid)) throw;
+                    throw new System.ComponentModel.Win32Exception(error.NativeErrorCode, "The folder " + marker +
+                        " is recorded for another Windows account (" + sid.Value + "), so this account cannot take its save lock: " + error.Message);
+                }
                 result = new Mutex();
                 var handle = CreateMutexEx(ref attributes, alias + @"\Save", 0, SynchronizeAndModify);
                 if (handle.IsInvalid) Fail();
