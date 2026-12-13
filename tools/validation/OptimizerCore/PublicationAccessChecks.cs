@@ -644,10 +644,16 @@ static class PublicationAccessChecks
     private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other,
         string name, SecureString password)
     {
-        using var identity = WindowsIdentity.GetCurrent();
-        var controls = CreateControlFolder(identity.User!, other);
+        var controls = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+            "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
+            var parent = new DirectoryInfo(controls);
+            var parentAcl = parent.GetAccessControl();
+            var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            parentAcl.AddAccessRule(new(other, FileSystemRights.Modify, inherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            parent.SetAccessControl(parentAcl);
             string root;
             string file;
             using (var token = Logon(name, password))
