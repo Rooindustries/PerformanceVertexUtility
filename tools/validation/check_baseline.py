@@ -300,13 +300,29 @@ def fixture_cleanup_binding_violations(source):
 
 
 def fixture_cleanup_tail_violations(source):
-    function = ''
+    function, branch, depth = '', '', 0
     for number, line in enumerate(source.splitlines(), 1):
         match = re.match(r'function\s+([\w-]+)', line, re.I)
         if match:
             function = match[1].lower()
+        stripped = line.strip()
+        if function == 'get-removal' and stripped == "if ($name -in 'Start-Process','saps','start') {":
+            branch = 'resolved'
+        elif branch == 'resolved' and depth == 1 and stripped == '} else {':
+            branch = 'syntax'
+        if branch in ('resolved', 'syntax'):
+            depth += line.count('{') - line.count('}')
+            if depth == 0:
+                branch = 'after'
         if function == 'get-commandtail':
             continue
+        encoded = re.search(r'\bGet-EncodedFlag\s+\$|\bGet-CommandTail\b.*\s-Encoded\b', line, re.I)
+        resolved = (branch == 'resolved' and not re.search(r'\bGet-EncodedFlag\b', line, re.I) and
+                    re.search(r'\bGet-CommandTail\s+-(?:Text\s+\$argument\.Value\.Value|Pieces\s+\$list)\s+-Encoded\b',
+                              line, re.I))
+        if encoded and not (resolved or function == 'get-csharpremoval' or
+                            function == 'get-removal' and branch == 'syntax'):
+            yield number
         if (re.search(r'\$(items|elements|args|arguments)\s*\[\s*(\$\w+\s*\+\s*1|\+\+\$\w+|\$next|-1)\s*\]', line, re.I)
                 or re.search(r'\$flag\.Argument\b|\.CommandElements\s*\[(?!0\])', line, re.I)
                 or re.search(r'(?:EncodedCommand|EncodedArguments|Command\|c).*?\\s[+*]', line, re.I)):
@@ -557,11 +573,14 @@ def fixture_cleanup_negative_controls():
         [], {cs: native, cs.replace('Checks.cs', 'Safe.cs'): native.replace('Remove-Item', 'Get-Item')},
         [f'{cs}:1: unsafe recursive cleanup'])
 
-    def encoded_arguments(value, inline):
+    def serialized(value):
         xml = ('<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
                '<Obj RefId="0"><TN RefId="0"><T>System.Collections.ArrayList</T><T>System.Object</T></TN>'
                f'<LST><S>{value}</S></LST></Obj></Objs>')
-        data = base64.b64encode(xml.encode('utf-16le')).decode()
+        return base64.b64encode(xml.encode('utf-16le')).decode()
+
+    def encoded_arguments(value, inline):
+        data = serialized(value)
         if inline:
             return (f"$data = '{data}'\n"
                     f'Start-Process pwsh -ArgumentList "-EncodedCommand {safe_encoded} -EncodedArguments $data"')
@@ -573,7 +592,27 @@ def fixture_cleanup_negative_controls():
             [], {ps: source, ps.replace('Example', 'Safe'): encoded_arguments('Get-Item', inline)},
             [f'{ps}:{len(source.splitlines())}: unsafe recursive cleanup'])
 
-    quoted = """'-Command','"Remove-Item -LiteralPath C:\\fixture -Recurse -Force"'"""
+    flag = f"$a = '-EncodedCommand {safe_encoded}'\n"
+    plain_delete = base64.b64encode('Remove-Item fixture -Recurse'.encode('utf-16le')).decode()
+    for label, source in {
+        'assigned': f'$p = {payload}\n{flag}Start-Process pwsh -ArgumentList $a,$p',
+        'args': f'$p = {payload}\n{flag}Start-Process pwsh -Args $a,$p',
+        'string': f'$p = {payload}\n{flag}Start-Process pwsh -ArgumentList "$a $p"',
+        'array copy': f'$p = {payload}\n{flag}$b = @($a,$p)\n$c = $b\nsaps pwsh $c',
+        'splat': f'$p = {payload}\n{flag}$b = @{{ArgumentList = @($a,$p)}}\nstart pwsh @b',
+        'serialized': f"{flag}Start-Process pwsh -ArgumentList $a,'-EncodedArguments','{serialized(delete)}'",
+        'unknown element': f"$a = '-EncodedCommand {plain_delete}'\nStart-Process pwsh -ArgumentList $a,$unknown",
+        'interpolated value': (f'$p = {payload}\n$e = ' + encoder.replace('[string]$payload', '$p') + '\n'
+                               'Start-Process pwsh -ArgumentList "-NoProfile -EncodedCommand $e $unknown"'),
+    }.items():
+        path = f'backend/scripts/Test-ResolvedFlag-{label.replace(" ", "-")}'
+        safe = source.replace('Remove-Item', 'Get-ChildItem').replace(serialized(delete), serialized('Get-Item'))
+        safe = safe.replace(plain_delete, safe_encoded)
+        cases[f'resolved encoded flag / {label}'] = (
+            [], {path + '.ps1': source, path + '-safe.ps1': safe},
+            [f'{path}.ps1:{len(source.splitlines())}: unsafe recursive cleanup'])
+
+    quoted ="""'-Command','"Remove-Item -LiteralPath C:\\fixture -Recurse -Force"'"""
     split = r"'-Command','& {', 'Remove-Item -LiteralPath C:\fixture -Recurse -Force', '}'"
     for label, source in {
         'quoted': f'Start-Process pwsh -ArgumentList {quoted}',
@@ -741,6 +780,21 @@ def fixture_cleanup_negative_controls():
         not any(fixture_cleanup_tail_violations(scanner)) and
         all(any(fixture_cleanup_tail_violations(scanner.replace(marker, marker + '\n    ' + read, 1)))
             for read in reads))
+    branch = "            if ($name -in 'Start-Process','saps','start') {"
+    for label, (anchor, feed) in {
+        'flags after the launch branch': ('            $nested = @()', '            $flags = @(Get-EncodedFlag $node)'),
+        'assigned flags with a resolved list': (
+            branch, '                foreach ($assignment in $assigned) { $flags += @(Get-EncodedFlag $assignment.Value) }'),
+        'flag reader with a resolved list': (
+            branch, '                foreach ($flag in $flags) { $tails += @(Get-CommandTail -Flag $flag -Encoded) }'),
+        'statement text with a resolved list': (
+            branch, '                $tails += @(Get-CommandTail -Text $statement.Extent.Text -Encoded)'),
+        'flag reader while resolving arguments': (
+            'function Get-ProcessArgument($Elements) {', '    $null = Get-CommandTail -Flag $Elements[1] -Encoded'),
+    }.items():
+        results[f'command tail self-check / {label}'] = (
+            anchor in scanner and not any(fixture_cleanup_tail_violations(scanner)) and
+            any(fixture_cleanup_tail_violations(scanner.replace(anchor, anchor + '\n' + feed, 1))))
     mutations = {
         'addition read outside allowance': '$part.Parent.Right',
         'Get-Variable bindings': (

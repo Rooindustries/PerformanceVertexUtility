@@ -258,6 +258,7 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
         }
     }
     $values = @($Node)
+    $lists = $null
     if ($null -eq $ArrayIndex -and ($array -and $AsText -or $Node -is [ExpandableStringExpressionAst])) {
         $parts = @('')
         if (!$array) {
@@ -273,10 +274,22 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
             $null = [Parser]::ParseInput($template, [ref]$tokens, [ref]$null)
             $parts = $tokens[0].Value -split $marker
         }
+        $literal = {
+            param($text)
+            if ($text) {
+                [pscustomobject]@{ Evidence = $text
+                    Value = [StringConstantExpressionAst]::new($Node.Extent, $text, [StringConstantType]::DoubleQuoted) }
+            }
+        }
         $texts = @($parts[0])
+        $lists = @(,@(& $literal $parts[0]))
         for ($i = 0; $i -lt $items.Count; $i++) {
             $options = @(Resolve-Value $items[$i] $Seen $Source $CanBeBlock $true)
             $evidence += ' ' + ($options.Evidence -join ' ')
+            $after = @(& $literal $parts[$i + 1])
+            $choices = @(foreach ($option in $options) { if ($option.Pieces) { $option.Pieces } else { ,@($option) } })
+            if ($lists.Count * $choices.Count -gt 64) { $lists = @() }
+            $lists = @(foreach ($list in $lists) { foreach ($choice in $choices) { ,($list + $choice + $after) } })
             if (!$options.Count -or $texts.Count * $options.Count -gt 64 -or
                 $options.Where({ $_.Value -isnot [ConstantExpressionAst] }, 'First').Count) {
                 $texts = @()
@@ -289,6 +302,7 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
             })
         }
         if ($texts.Count) {
+            $lists = $null
             $values = foreach ($text in $texts) {
                 [StringConstantExpressionAst]::new($Node.Extent, $text, [StringConstantType]::DoubleQuoted)
             }
@@ -297,14 +311,15 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
     foreach ($value in $values) {
         if ($value -ne $Node) { $evidence = $value.Value }
         [pscustomobject]@{
-            Value = $value; Source = $Source; Key = $Seen[0]; Evidence = $evidence
+            Value = $value; Source = $Source; Key = $Seen[0]; Evidence = $evidence; Pieces = $lists
             Block = $CanBeBlock -and $value -is [ScriptBlockExpressionAst]
         }
     }
 }
 
-function Get-CommandTail($Flag, $Text, [switch]$Encoded) {
+function Get-CommandTail($Flag, $Text, [switch]$Encoded, $Pieces) {
     $items = @()
+    $evidence = ''
     if ($Flag) {
         $elements = $Flag.Parent.CommandElements
         if ($Flag.Parent -is [ArrayLiteralAst]) { $elements = $Flag.Parent.Elements }
@@ -323,6 +338,12 @@ function Get-CommandTail($Flag, $Text, [switch]$Encoded) {
         }
         $Text = $Flag.Value
     }
+    foreach ($piece in $Pieces) {
+        if ($null -ne $Text) { $items += $piece }
+        elseif ($piece.Value -is [StringConstantExpressionAst] -and
+            $piece.Value.Value -match '(?:^|\s)--?EncodedCommand\b') { $Text = $piece.Value.Value }
+        else { $evidence += ' ' + $piece.Evidence }
+    }
     if (!$Encoded) {
         if ($Text -match '(?s)(?:^|\s)-(Command|c)\s+(.+)$') {
             [pscustomobject]@{ Value = $Matches[2] }
@@ -330,16 +351,15 @@ function Get-CommandTail($Flag, $Text, [switch]$Encoded) {
         return
     }
     $value = $null
-    $evidence = ''
-    if ($Text -match '(?s)--?EncodedCommand\s+([^\s"]+)(.*)$') {
-        $value = $Matches[1]
-        $evidence = $Matches[2]
+    if ($Text -match '(?s)^(.*?)--?EncodedCommand\s+([^\s"]+)(.*)$') {
+        $value = $Matches[2]
+        $evidence = $Matches[1] + ' ' + $Matches[3]
         if ($Flag -is [ExpandableStringExpressionAst]) {
             $argument = $Flag.NestedExpressions.Where({ $_.Extent.Text -eq $value }, 'First')
             if ($argument.Count) { $value = $argument[0] }
             $evidence += ' ' + ((Resolve-Value $Flag).Evidence -join ' ')
         }
-    } elseif (!$Flag) {
+    } elseif (!$Flag -and !$items.Count) {
         return
     } elseif ($Text -match '--?EncodedCommand\s*$') {
         $part = $Flag
@@ -356,13 +376,14 @@ function Get-CommandTail($Flag, $Text, [switch]$Encoded) {
         $items = @($items | Select-Object -Skip 1)
     }
     foreach ($item in $items) {
-        $options = @(Resolve-Value $item -AsText $true)
-        $evidence += ' ' + ($options.Evidence -join ' ')
+        if ($item -is [Ast]) { $item = @(Resolve-Value $item -AsText $true) }
+        $evidence += ' ' + ($item.Evidence -join ' ')
     }
     foreach ($match in [regex]::Matches($evidence, '(?i)-EncodedArguments[''"]?\s+[''"]?([a-z0-9+/=]+)')) {
         $evidence += ' ' + (Get-EncodedBody $match.Groups[1].Value)
     }
     if (!$value) { $value = $Flag }
+    if ($value -isnot [Ast] -and $value -isnot [string]) { $value = $value.Value }
     if ($value -is [Ast]) {
         foreach ($option in (Resolve-Value $value)) {
             [pscustomobject]@{ Value = $option.Value; Evidence = $evidence }
@@ -515,27 +536,32 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         if ($dynamic) {
             $textToCheck = $statement.Extent.Text + ' ' + ($evidence -join ' ')
             $payloads = @()
-            $unresolved = $false
+            $tails = @()
             if ($name -in 'Start-Process','saps','start') {
                 foreach ($argument in (Get-ProcessArgument $node.CommandElements)) {
                     if ($argument.Value -is [StringConstantExpressionAst]) {
                         $payloads += @(Get-CommandTail -Text $argument.Value.Value)
+                        $tails += @(Get-CommandTail -Text $argument.Value.Value -Encoded)
                     } else {
-                        $unresolved = $true
                         $textToCheck += ' ' + $argument.Evidence
+                        foreach ($list in $argument.Pieces) { $tails += @(Get-CommandTail -Pieces $list -Encoded) }
                     }
                 }
-            } elseif ($node -is [CommandAst]) {
-                $flag = $node.CommandElements.Where({ $_.Extent.Text -match '^-(Command|c)$' }, 'First')
-                if ($name -in 'iex','Invoke-Expression' -and !$flag.Count) { $flag = @($node.CommandElements[0]) }
-                if ($flag.Count) { $payloads = @(Get-CommandTail -Flag $flag[0]) }
+            } else {
+                if ($node -is [CommandAst]) {
+                    $flag = $node.CommandElements.Where({ $_.Extent.Text -match '^-(Command|c)$' }, 'First')
+                    if ($name -in 'iex','Invoke-Expression' -and !$flag.Count) { $flag = @($node.CommandElements[0]) }
+                    if ($flag.Count) { $payloads = @(Get-CommandTail -Flag $flag[0]) }
+                }
+                $flags = @(Get-EncodedFlag $node)
+                foreach ($assignment in $assigned) { $flags += @(Get-EncodedFlag $assignment.Value) }
+                foreach ($flag in $flags) { $tails += @(Get-CommandTail -Flag $flag -Encoded) }
             }
             $nested = @()
             foreach ($payload in $payloads) {
                 $body = $payload.Value
                 if ($body -is [StringConstantExpressionAst]) { $body = $body.Value }
                 if ($body -isnot [string]) {
-                    $unresolved = $true
                     $textToCheck += ' ' + $payload.Evidence
                     continue
                 }
@@ -545,28 +571,20 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             }
             if ($nested.Count) { $nested; continue }
             $unsafe = $false
-            $flags = @(Get-EncodedFlag $node)
-            foreach ($assignment in $assigned) { $flags += @(Get-EncodedFlag $assignment.Value) }
-            foreach ($flag in $flags) {
-                foreach ($tail in (Get-CommandTail -Flag $flag -Encoded)) {
-                    if (Test-DeleteToken $tail.Evidence) { $unsafe = $true }
-                    foreach ($decoded in (Get-EncodedBody $tail.Value)) {
-                        if ($decoded -is [pscustomobject]) {
-                            $unresolved = $true
-                            $textToCheck += ' ' + $decoded.Evidence
-                        } elseif (!$decoded) {
-                            $unsafe = $true
-                        } else {
-                            $nested += @(Get-Removal $decoded ($line - 1) "$owner/encoded" @())
-                        }
+            foreach ($tail in $tails) {
+                if (Test-DeleteToken $tail.Evidence) { $unsafe = $true }
+                foreach ($decoded in (Get-EncodedBody $tail.Value)) {
+                    if ($decoded -is [pscustomobject]) {
+                        $textToCheck += ' ' + $decoded.Evidence
+                    } elseif (!$decoded) {
+                        $unsafe = $true
+                    } else {
+                        $nested += @(Get-Removal $decoded ($line - 1) "$owner/encoded" @())
                     }
                 }
             }
             if ($nested.Count) { $nested; continue }
-            if (!$unsafe) {
-                if (!$unresolved -and ($flags.Count -or $payloads.Count)) { continue }
-                if (!(Test-DeleteToken $textToCheck)) { continue }
-            }
+            if (!$unsafe -and !(Test-DeleteToken $textToCheck)) { continue }
         } elseif ($name -match '^icacls(\.exe)?$') {
             if ($operation -match '/L\b' -or $operation -notmatch '/T\b|@\w+') { continue }
         } elseif ($name -match '^robocopy(\.exe)?$') {
