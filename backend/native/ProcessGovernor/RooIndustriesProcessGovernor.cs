@@ -16,6 +16,7 @@ public sealed class RooIndustriesProcessGovernor
     private const int ProcessIoPriorityInformationClass = 33;
     private const int WriteAndDelete = 0x40010000;
     private const int DispositionInfo = 4;
+    private const int DispositionInfoEx = 21;
     private const int RenameInfo = 3;
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
@@ -2090,6 +2091,21 @@ public sealed class RooIndustriesProcessGovernor
         bool published = false;
         try
         {
+            Action rename = delegate
+            {
+                using (new Publication(path, stream.SafeFileHandle, false))
+                {
+                    published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
+                    if (published) return;
+                    identity = FileIdentity(stream.SafeFileHandle);
+                    stream.Dispose();
+                    if (FileIdentity(temporary) != identity)
+                        throw new IOException("Another program replaced " + temporary + ".");
+                    if (File.Exists(path)) File.Replace(temporary, path, null);
+                    else File.Move(temporary, path);
+                    published = true;
+                }
+            };
             stream.Write(bytes, 0, bytes.Length);
             stream.Flush(true);
             FileInfo current = new FileInfo(path);
@@ -2099,22 +2115,18 @@ public sealed class RooIndustriesProcessGovernor
                 Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
             if (link)
             {
-                Publication.Link(stream, path);
+                Publication.Link(stream, path, delegate
+                {
+                    if (!SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfoEx,
+                        new byte[] { 8, 0, 0, 0 }, 4))
+                        Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+                    link = false;
+                    rename();
+                });
                 published = true;
                 return;
             }
-            using (new Publication(path, stream.SafeFileHandle, false))
-            {
-                published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
-                if (published) return;
-                identity = FileIdentity(stream.SafeFileHandle);
-                stream.Dispose();
-                if (FileIdentity(temporary) != identity)
-                    throw new IOException("Another program replaced " + temporary + ".");
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
-                published = true;
-            }
+            rename();
         }
         finally
         {
