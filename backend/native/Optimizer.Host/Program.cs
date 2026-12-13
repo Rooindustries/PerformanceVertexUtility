@@ -238,7 +238,7 @@ try
                     if (PolicyRootSecurity.Elevated()) PolicyRootSecurity.Secure(policyRoot);
                     ProcessPolicyAdoption.Adopt(policyRoot);
                 }
-                data = new ProcessPolicyHost(new(policyRoot), Excluded, RuntimeEnvironment.AppRoot(request.RepoRoot)).Run(cancellation.Token,
+                data = new ProcessPolicyHost(new(policyRoot), Excluded).Run(cancellation.Token,
                     request.DurationSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
                     () => { if (resident && !OperationFiles.ReadAllBytes(args[1]).AsSpan().SequenceEqual(requestBytes)) throw new InvalidDataException("The governor request changed before its rules folder was locked."); });
             }

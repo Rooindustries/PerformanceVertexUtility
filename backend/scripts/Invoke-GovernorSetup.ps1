@@ -617,25 +617,21 @@ function Stop-Governor($Task){
         $state=if(Test-Path -LiteralPath $statePath){Read-SetupJson $statePath}else{$null}
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
         $request=[ordered]@{owner=[ordered]@{machine=[string]$state.owner.machine;userSid=[string]$state.owner.userSid};host=$state.host}
-        $stopFolder=Join-Path $appRootPath 'setup\governor-stop'
-        Set-AdministratorsRecord (Split-Path $stopFolder -Parent)
-        if(-not (Test-Path -LiteralPath $stopFolder)){$null=New-Item -ItemType Directory -Path $stopFolder -Force}
-        if($script:SetupCommonLoaded){
-            $acl=New-Object Security.AccessControl.DirectorySecurity
-            $acl.SetSecurityDescriptorSddlForm('D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
-            Set-Acl -LiteralPath $stopFolder -AclObject $acl
+        $stopKey='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorStop'
+        try {
+            if(-not (Test-Path -LiteralPath $stopKey)){$null=New-Item -Path $stopKey -Force}
+            $null=New-ItemProperty -LiteralPath $stopKey -Name ([string]$Task.userSid) -Value ($request|ConvertTo-Json -Depth 5 -Compress) -PropertyType String -Force
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
+            if(Test-Alive $state.host $Task.userSid){
+                $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=[int]$state.host.processId;created=$state.host.creationTimeFileTimeUtc;precision=1;image=[string]$state.host.executablePath}) 10000)[0]
+                if($attempt.result -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
+                elseif($attempt.result -ne 'Gone' -and (Test-Alive $state.host $Task.userSid)){if($attempt.failure){throw $attempt.failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
+            }
+            else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
+        } finally {
+            Remove-ItemProperty -LiteralPath $stopKey -Name ([string]$Task.userSid) -ErrorAction SilentlyContinue
         }
-        $stopFile=Join-Path $stopFolder ([string]$Task.userSid+'.json')
-        Save-SetupFile $stopFile ($request|ConvertTo-Json -Depth 5)
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
-        if(Test-Alive $state.host $Task.userSid){
-            $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=[int]$state.host.processId;created=$state.host.creationTimeFileTimeUtc;precision=1;image=[string]$state.host.executablePath}) 10000)[0]
-            if($attempt.result -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
-            elseif($attempt.result -ne 'Gone' -and (Test-Alive $state.host $Task.userSid)){if($attempt.failure){throw $attempt.failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
-        }
-        else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
-        Remove-Item -LiteralPath $stopFile -Force
         return [pscustomobject]@{wasRunning=$true;state=$state}
     }
     if(-not (Test-Path -LiteralPath $hostExe)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return $null}

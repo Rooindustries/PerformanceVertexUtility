@@ -41,6 +41,11 @@ public static class PolicyRootSecurity
         TestStorage.RegistryRoot ??
 #endif
         Publication.MarkerKey;
+    public static string StopKey =>
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.RegistryRoot is { } fixture ? fixture + @"\GovernorStop" :
+#endif
+        @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorStop";
     private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier OwnerRights = new("S-1-3-4");

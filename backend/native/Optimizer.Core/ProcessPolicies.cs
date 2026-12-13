@@ -592,11 +592,10 @@ public sealed partial class ProcessPolicyHost
     private static string Key(RunningProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
     private static string Key(SnapshotProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
 
-    private readonly string? _machineStop;
-    public ProcessPolicyHost(ProcessPolicyStore store, Func<RunningProcess, bool> excluded, string? appRoot = null)
+    private readonly string _stopName = OperationOwner.Current().UserSid;
+    public ProcessPolicyHost(ProcessPolicyStore store, Func<RunningProcess, bool> excluded)
     {
         _store = store;
-        _machineStop = appRoot is null ? null : MachineStopPath(appRoot, OperationOwner.Current().UserSid);
         _excluded = excluded;
         _engine = new(identity => identity.ProcessId == Environment.ProcessId || excluded(identity));
         try { _state = Load(); }
@@ -763,14 +762,18 @@ public sealed partial class ProcessPolicyHost
         catch (Exception error) { _state.Errors = ["Governor settings could not be read: " + error.Message]; return true; }
     }
 
-    public static string MachineStopPath(string appRoot, string userSid) => Path.Combine(appRoot, "setup", "governor-stop", userSid + ".json");
+    private bool StopRequested() => File.Exists(_store.StopPath) && Names(OperationFiles.Read<PolicyStopRequest>(_store.StopPath)) || MachineStopRequested();
 
-    private bool StopRequested() => Requested(_store.StopPath) || _machineStop is not null && Requested(_machineStop);
-
-    private bool Requested(string path)
+    private bool MachineStopRequested()
     {
-        if (!File.Exists(path)) return false;
-        var request = OperationFiles.Read<PolicyStopRequest>(path);
+        using var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+        using var key = machine.OpenSubKey(PolicyRootSecurity.StopKey);
+        return key?.GetValue(_stopName) is { } value && Names(JsonSerializer.Deserialize<PolicyStopRequest>((string)value, OperationFiles.Json)
+            ?? throw new InvalidDataException("The governor stop request is empty."));
+    }
+
+    private bool Names(PolicyStopRequest request)
+    {
         request.Owner.Verify();
         return request.Host == _state.Host;
     }
