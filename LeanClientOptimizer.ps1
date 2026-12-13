@@ -28,9 +28,6 @@ function Ensure-Dir {
     if (-not (Test-Path -LiteralPath $Path)) {
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
     }
-    $root = [IO.Path]::GetFullPath($DataRoot).TrimEnd('\')
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    if ($full -ieq $root -or $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $root }
 }
 
 function Register-DataRoot {
@@ -47,6 +44,8 @@ function Register-DataRoot {
 function Write-JsonFile {
     param([object]$Value, [string]$Path)
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $root = [IO.Path]::GetFullPath($DataRoot).TrimEnd('\')
+    if ([IO.Path]::GetFullPath($Path).StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $root }
     $bytes = [Text.Encoding]::UTF8.GetBytes([string][char]0xFEFF + ($Value | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
     $file = New-RooIndustriesTemporaryFile $Path
     try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish() } finally { $file.Dispose() }
