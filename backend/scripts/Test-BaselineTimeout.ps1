@@ -3,11 +3,16 @@ param(
     [guid]$RunId
 )
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'ProcessProfile.Common.ps1')
-. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $runner = Get-Command (Join-Path $repoRoot 'tools\scripts\Test-Baseline.ps1')
 $statements = $runner.ScriptBlock.Ast.EndBlock.Statements
+$dotSources = $statements | Where-Object {
+    $_ -is [Management.Automation.Language.PipelineAst] -and
+    $_.PipelineElements.Count -eq 1 -and
+    $_.PipelineElements[0] -is [Management.Automation.Language.CommandAst] -and
+    $_.PipelineElements[0].InvocationOperator -eq [Management.Automation.Language.TokenKind]::Dot
+}
+foreach ($dotSource in $dotSources) { . ([scriptblock]::Create($dotSource.Extent.Text)) }
 $functions = $statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -like '*-Baseline*' }
 $loop = $statements | Where-Object { $_ -is [Management.Automation.Language.ForEachStatementAst] -and $_.Extent.Text.Contains('[RooIndustriesJobChild]::Start') }
 $record = $statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$summary' }

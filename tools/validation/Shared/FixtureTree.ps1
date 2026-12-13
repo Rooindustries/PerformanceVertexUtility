@@ -84,3 +84,22 @@ function Remove-RooIndustriesFixtureTree([string]$Path, [switch]$ResetDeny, [swi
         foreach ($directory in $directories) { [IO.Directory]::Delete($directory) }
     } catch { throw "step=fixture-$step $($_.Exception.Message)" }
 }
+
+function Remove-RooIndustriesFixtureLink([string]$Path) {
+    $ErrorActionPreference = 'Stop'
+    try {
+        if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Missing fixture path' }
+        $full = [IO.Path]::GetFullPath($Path)
+        $parent = [IO.Path]::GetDirectoryName($full)
+        if (-not $parent) { throw 'A fixture link cannot be a volume root' }
+        [void](Get-RooIndustriesFixturePath $parent)
+        $attributes = [IO.File]::GetAttributes($full)
+        if (-not ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Refusing a non-link fixture entry'
+        }
+        (Get-Item -LiteralPath $full -Force).Delete()
+    } catch {
+        if ($_.Exception.Message.StartsWith('step=')) { throw }
+        throw "step=fixture-unlink $($_.Exception.Message)"
+    }
+}

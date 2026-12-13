@@ -535,6 +535,7 @@ try {
     $a.ExecutorMode='Preview'
     $linked=Read-Result (& $applyScript @a)
     Assert ((Test-Path -LiteralPath $linkDir) -and $linked.status -eq 'preview' -and @($linked.gates | Where-Object { $_.gateId -eq 'reviewed-executable-unchanged' -and $_.blocking }).Count -eq 1 -and -not (Test-Path -LiteralPath ($case.remover+'.launches'))) 'A remover reached through a junction fails its review gate'
+    Remove-RooIndustriesFixtureLink $linkDir
     $case=New-Case 'swapped-inside-lease'; $a=$case.args
     $ownExe=Join-Path $case.root 'Roo Industries Swapped Remover.exe'; Copy-Item -LiteralPath $handoffExe -Destination $ownExe
     $case.remover=Join-Path $case.root 'remover state'
@@ -590,6 +591,7 @@ function global:Get-FileHash {
     $linkedOutput=Invoke-ChildApply $a $linkPrelude $case.root
     $linkedJunction=(Get-Item -LiteralPath $binDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint
     Assert ($linkedJunction -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path -LiteralPath $claimPath) -and (($linkedOutput -join ' ') -like '*reached through a link*')) 'A remover path that becomes a link after the review gate is refused inside the launch lease'
+    Remove-RooIndustriesFixtureLink $binDir
     $waitShell=[powershell]::Create()
     [void]$waitShell.AddScript(". '" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $PSScriptRoot 'BulkUninstall.Common.ps1')) + "'`n" + '$tree=[pscustomobject]@{Count=1}; $tree | Add-Member ScriptMethod Refresh { $this.Count++ }; $tree | Add-Member ScriptMethod Live { ,@() }; Wait-RooIndustriesRemoverTree ([pscustomobject]@{Id=0;HasExited=$true}) $tree 2 $null; $tree.Count')
     $waitWatch=[Diagnostics.Stopwatch]::StartNew()
