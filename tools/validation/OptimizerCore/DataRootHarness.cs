@@ -7,10 +7,40 @@ using RooIndustries.Optimizer;
 
 static class DataRootHarness
 {
-    private const string MarkerCleanupKey = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
-    private const string SuspendCleanupKey = @"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove";
-
     public static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+    public static IDisposable CreateRegistryFixture()
+    {
+#if GOVERNOR_TEST_HOOKS
+        return new RegistryFixtureScope(
+            @"Software\RooIndustriesOptimizerCoreFixture-" + Guid.NewGuid().ToString("N"));
+#else
+        throw new InvalidOperationException("Data-root checks require GovernorTestHooks=true.");
+#endif
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    private sealed class RegistryFixtureScope : IDisposable
+    {
+        private const string Variable = "ROO_INDUSTRIES_TEST_REGISTRY_ROOT";
+        private readonly OwnedRegistryKey key;
+        private readonly string? previous;
+
+        public RegistryFixtureScope(string root)
+        {
+            previous = Environment.GetEnvironmentVariable(Variable);
+            key = OwnedRegistryKey.Create(Registry.LocalMachine, root);
+            try { Environment.SetEnvironmentVariable(Variable, root); }
+            catch { key.Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            try { Environment.SetEnvironmentVariable(Variable, previous); }
+            finally { key.Dispose(); }
+        }
+    }
+#endif
 
     public static string Name(string label) => "RooIndustriesDataFix-" + label + "-" + Guid.NewGuid().ToString("N")[..12];
 
@@ -125,39 +155,10 @@ static class DataRootHarness
         return text;
     }
 
-    public static (bool MarkerKeyExistedAtStart, bool SuspendKeyExistedAtStart) CaptureRunKeyState()
-    {
-        using var markers = string.Equals(PolicyRootSecurity.MarkerKey, MarkerCleanupKey, StringComparison.OrdinalIgnoreCase)
-            ? Registry.LocalMachine.OpenSubKey(MarkerCleanupKey)
-            : null;
-        using var suspended = string.Equals(DataFolder.SuspendKey, SuspendCleanupKey, StringComparison.OrdinalIgnoreCase)
-            ? Registry.LocalMachine.OpenSubKey(SuspendCleanupKey)
-            : null;
-        return (markers is not null, suspended is not null);
-    }
-
-    public static void CleanupRunKeys(bool markerKeyExistedAtStart, bool suspendKeyExistedAtStart)
-    {
-        if (!markerKeyExistedAtStart
-            && string.Equals(PolicyRootSecurity.MarkerKey, MarkerCleanupKey, StringComparison.OrdinalIgnoreCase)
-            && IsEmpty(MarkerCleanupKey))
-            Registry.LocalMachine.DeleteSubKey(MarkerCleanupKey, false);
-        if (!suspendKeyExistedAtStart
-            && string.Equals(DataFolder.SuspendKey, SuspendCleanupKey, StringComparison.OrdinalIgnoreCase)
-            && IsEmpty(SuspendCleanupKey))
-            Registry.LocalMachine.DeleteSubKey(SuspendCleanupKey, false);
-    }
-
-    private static bool IsEmpty(string keyName)
-    {
-        using var key = Registry.LocalMachine.OpenSubKey(keyName);
-        return key is not null && key.ValueCount == 0 && key.SubKeyCount == 0;
-    }
-
     public static void Forget(params string[] paths)
     {
         using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-        using var suspended = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove", true);
+        using var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey, true);
         foreach (var path in paths)
         {
             var name = PolicyRootSecurity.MarkerName(path);

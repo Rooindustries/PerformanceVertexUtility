@@ -3,10 +3,8 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
-(bool MarkerKeyExistedAtStart, bool SuspendKeyExistedAtStart)? runKeyState = null;
 try
 {
-if (args.Length == 0 || args is ["--data-folder", ..]) runKeyState = DataRootHarness.CaptureRunKeyState();
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
 if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(timerRoot); return; }
 if (args is ["--probe"] or ["--probe-ready"]) { if (args[0] == "--probe-ready") Console.WriteLine("ready"); Thread.Sleep(TimeSpan.FromMinutes(3)); return; }
@@ -51,7 +49,12 @@ if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRace
 #endif
 if (args is ["--branding"]) { BrandCompatibilityChecks.Run(Check); return; }
 if (args is ["--marked-root-start", var markedParent, var markedHive, .. var markedOptions]) { DataFolderChecks.MarkedRootChild(markedParent, markedHive, markedOptions.Contains("acknowledge")); return; }
-if (args is ["--data-folder", .. var scenarios]) { DataFolderChecks.Run(Check, scenarios); return; }
+if (args is ["--data-folder", .. var scenarios])
+{
+    using var registryFixture = DataRootHarness.CreateRegistryFixture();
+    DataFolderChecks.Run(Check, scenarios);
+    return;
+}
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }
 if (args is ["--files"]) { FileChecks.Run(Check); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
 if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.Run(Check); RegistryRefusalChecks.Run(Check); return; }
@@ -74,7 +77,7 @@ if (args.Length != 0 && !processOnly) throw new ArgumentException("Unknown valid
 if (!processOnly)
 {
 BrandCompatibilityChecks.Run(Check);
-DataFolderChecks.Run(Check, []);
+using (DataRootHarness.CreateRegistryFixture()) DataFolderChecks.Run(Check, []);
 using (var self = Process.GetCurrentProcess())
 {
     for (var index = 0; index < 64; index++) OperationOwner.Current();
@@ -287,11 +290,6 @@ catch (Exception error)
     Console.Error.WriteLine(error);
     Environment.ExitCode = 1;
 }
-finally
-{
-    if (runKeyState is { } state) DataRootHarness.CleanupRunKeys(state.MarkerKeyExistedAtStart, state.SuspendKeyExistedAtStart);
-}
-
 static class Oracle
 {
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessHandleCount(IntPtr process, out uint count);
