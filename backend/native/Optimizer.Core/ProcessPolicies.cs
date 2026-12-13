@@ -760,11 +760,7 @@ public sealed partial class ProcessPolicyHost
 #endif
         var expected = RooIndustries.Storage.Publication.Resolve(_store.HeartbeatPath, _store.Root);
         using var file = NativeFiles.OpenOrCreate(_store.HeartbeatPath, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, out var created);
-        if (!RooIndustries.Storage.Publication.OpenedAt(file.SafeFileHandle, expected))
-        {
-            if (created) NativeFiles.DeleteHandle(file.SafeFileHandle);
-            throw RooIndustries.Storage.Publication.Redirected(_store.HeartbeatPath);
-        }
+        if (!NativeFiles.OpenedAt(file, created, expected)) throw RooIndustries.Storage.Publication.Redirected(_store.HeartbeatPath);
         var length = (int)Math.Max(json.Length, Math.Min(file.Length, 4096));
         var bytes = new byte[length];
         Array.Fill(bytes, (byte)' ');

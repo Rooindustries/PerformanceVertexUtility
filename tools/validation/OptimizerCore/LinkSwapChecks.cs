@@ -21,6 +21,38 @@ static class LinkSwapChecks
             Swap(check, at, user, "governor log", rules => GovernorLog.Write(rules, new GovernorAdoption(0, false)));
         }
         Unmapped(check);
+        Unnamed(check);
+    }
+
+    static void Unnamed(Action<bool, string> check)
+    {
+        var root = Path.Combine(H.Local, H.Name("naming-failure"));
+        var rules = Path.Combine(root, "rules");
+        var state = Path.Combine(rules, "host.json");
+        var log = Path.Combine(rules, "logs", "governor.log");
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        File.WriteAllText(state, "{\"value\":0}");
+        Publication.Naming = 1920;
+        try
+        {
+            string logged, saved;
+            try { GovernorLog.Write(rules, new GovernorAdoption(0, false)); logged = "returned"; }
+            catch (Exception error) { logged = error.GetType().Name; }
+            try { OperationFiles.Write(state, new Dictionary<string, int> { ["value"] = 1 }, within: rules); saved = "written"; }
+            catch (Exception error) { saved = error.GetType().Name + " " + error.HResult.ToString("X8"); }
+            var left = Directory.GetFiles(rules, "*", SearchOption.AllDirectories);
+            File.WriteAllText(log, "kept\n");
+            try { GovernorLog.Write(rules, new GovernorAdoption(0, false)); }
+            catch (Exception error) { logged += " then " + error.GetType().Name; }
+            var kept = File.ReadAllText(state) + "|" + File.ReadAllText(log);
+            check(logged == "returned" && saved == "IOException 80070780" && left.Length == 1 && kept == "{\"value\":0}|kept\n",
+                $"A Windows error naming a just-opened file leaves the governor's log call running, fails the state save as an IO error carrying the code, leaves no new file, empty or not, and keeps the existing state and log as they were: log {logged}; save {saved}; left {string.Join(",", left.Select(Path.GetFileName))}; kept {kept}");
+        }
+        finally
+        {
+            Publication.Naming = 0;
+            Directory.Delete(root, true);
+        }
     }
 
     static void Unmapped(Action<bool, string> check)

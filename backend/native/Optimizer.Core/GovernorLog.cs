@@ -392,11 +392,7 @@ public static class GovernorLog
                 try
                 {
                     using var log = NativeFiles.OpenOrCreate(path, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, out var created);
-                    if (!Publication.OpenedAt(log.SafeFileHandle, expected))
-                    {
-                        if (created) NativeFiles.DeleteHandle(log.SafeFileHandle);
-                        return;
-                    }
+                    if (!NativeFiles.OpenedAt(log, created, expected)) return;
                     if (log.Length > Limit && Rotated(path, expected)) continue;
                     if (unlessLast && LastEntry(log) == Entry(record)) return;
                     var lead = "";

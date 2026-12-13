@@ -87,6 +87,14 @@ internal static class NativeFiles
         throw Fail(error, path);
     }
 
+    public static bool OpenedAt(FileStream file, bool created, string expected)
+    {
+        var at = false;
+        try { at = RooIndustries.Storage.Publication.OpenedAt(file.SafeFileHandle, expected); }
+        finally { if (!at && created) DeleteHandle(file.SafeFileHandle); }
+        return at;
+    }
+
     public static SafeFileHandle OpenDirectory(string path, bool forDelete = false)
         => Open(path, ReadAttributes | ReadControl | Synchronize | 0x1 | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint);
 

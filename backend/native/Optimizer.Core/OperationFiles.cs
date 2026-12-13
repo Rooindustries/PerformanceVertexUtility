@@ -362,10 +362,14 @@ public static class OperationFiles
                 if (!file.IsInvalid)
                 {
                     Stream = new FileStream(file, FileAccess.Write, 1);
-                    if (expected is not null && !Publication.OpenedAt(file, expected))
+                    try
+                    {
+                        if (expected is not null && !Publication.OpenedAt(file, expected)) throw Publication.Redirected(path);
+                    }
+                    catch
                     {
                         Dispose();
-                        throw Publication.Redirected(path);
+                        throw;
                     }
                     return;
                 }

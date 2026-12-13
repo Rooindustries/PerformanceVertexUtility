@@ -228,6 +228,9 @@ namespace RooIndustries.Storage
 
         public static bool OpenedAt(SafeHandle opened, string expected)
         {
+#if GOVERNOR_TEST_HOOKS
+            if (Naming != 0) throw Win32(Naming);
+#endif
             return String.Equals(NtPath(opened), expected, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -248,6 +251,7 @@ namespace RooIndustries.Storage
 #if GOVERNOR_TEST_HOOKS
         internal static Action<string> Resolved;
         internal static int Failing;
+        internal static int Naming;
 #endif
 
         static string[] Parts(string path)
