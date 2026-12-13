@@ -127,6 +127,8 @@ namespace RooIndustries.Storage
     using System.Threading;
     using Microsoft.Win32.SafeHandles;
 
+    public enum LockRecordProblem { Missing, Damaged, Untrusted, NotUser, OtherAccount }
+
     public sealed class Publication : IDisposable
     {
         public const int DeleteOnClose = 0x04000000;
@@ -136,6 +138,22 @@ namespace RooIndustries.Storage
 #if GOVERNOR_TEST_HOOKS
         internal static Action<string> Step;
 #endif
+
+        const string RefusalKey = "RooIndustries.Storage.LockRecordProblem";
+
+        static InvalidDataException Refused(LockRecordProblem problem, string message, Exception inner = null)
+        {
+            var error = new InvalidDataException(message, inner);
+            error.Data[RefusalKey] = problem.ToString();
+            return error;
+        }
+
+        public static LockRecordProblem? Refusal(Exception error)
+        {
+            LockRecordProblem problem;
+            return error is InvalidDataException && Enum.TryParse(error.Data[RefusalKey] as string, out problem)
+                ? problem : (LockRecordProblem?)null;
+        }
 
         public static bool SupportsLinks(string path)
         {
@@ -206,10 +224,17 @@ namespace RooIndustries.Storage
                     var value = key == null ? null : key.GetValue(name);
                     if (value != null)
                     {
-                        var owner = new SecurityIdentifier((string)value);
+                        SecurityIdentifier owner;
+                        try { owner = new SecurityIdentifier(value as string); }
+                        catch (ArgumentException error)
+                        {
+                            throw Refused(LockRecordProblem.Damaged,
+                                "The protected folder marker for " + name + " is damaged.", error);
+                        }
                         if (owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
                             owner.IsWellKnown(WellKnownSidType.LocalSystemSid))
-                            throw new InvalidDataException("The protected folder marker must identify a Windows user.");
+                            throw Refused(LockRecordProblem.NotUser,
+                                "The protected folder marker must identify a Windows user.");
                         return owner;
                     }
                     var recorded = FromFile(Path.Combine(name, RecordFile));
@@ -234,9 +259,17 @@ namespace RooIndustries.Storage
             }
             catch (FileNotFoundException) { return null; }
             catch (DirectoryNotFoundException) { return null; }
+            catch (UnauthorizedAccessException error)
+            {
+                throw Refused(LockRecordProblem.Untrusted,
+                    "The lock record " + file + " cannot be read, so it is not trusted. Nothing was saved.", error);
+            }
             SecurityIdentifier sid;
             try { sid = new SecurityIdentifier(text); }
-            catch (ArgumentException) { throw new InvalidDataException("The lock record " + file + " is damaged."); }
+            catch (ArgumentException error)
+            {
+                throw Refused(LockRecordProblem.Damaged, "The lock record " + file + " is damaged.", error);
+            }
             if (sid.IsWellKnown(WellKnownSidType.BuiltinUsersSid)) return sid;
             bool trusted = !sid.IsWellKnown(WellKnownSidType.LocalSystemSid) && descriptor.Owner != null &&
                 Writer(descriptor.Owner, sid) && descriptor.DiscretionaryAcl != null;
@@ -249,7 +282,7 @@ namespace RooIndustries.Storage
                         (known.AccessMask & (int)WriteRights) != 0 && !Writer(known.SecurityIdentifier, sid)) trusted = false;
                 }
             if (!trusted)
-                throw new InvalidDataException("The lock record " + file +
+                throw Refused(LockRecordProblem.Untrusted, "The lock record " + file +
                     " can be changed by an account it does not name, so it is not trusted. Nothing was saved.");
             return sid;
         }
@@ -369,12 +402,12 @@ namespace RooIndustries.Storage
             }
         }
 
-        static string Acquire(SecurityIdentifier sid, string alias)
+        static string Acquire(SecurityIdentifier sid, string boundary, string alias)
         {
             lock (Leases)
             {
                 KeyValuePair<SafeHandle, int> lease;
-                SafeHandle space = Leases.TryGetValue(alias, out lease) ? lease.Key : OpenNamespace(sid, alias);
+                SafeHandle space = Leases.TryGetValue(alias, out lease) ? lease.Key : OpenNamespace(sid, boundary, alias);
                 Leases[alias] = new KeyValuePair<SafeHandle, int>(space, lease.Value + 1);
                 return alias;
             }
@@ -411,28 +444,36 @@ namespace RooIndustries.Storage
         {
             var sid = Recorded(marker);
             if (sid == null)
-                throw new InvalidDataException("The folder " + marker + " has no lock record. Open the app as an administrator to repair it.");
+                throw Refused(LockRecordProblem.Missing,
+                    "The folder " + marker + " has no lock record. Open the app as an administrator to repair it.");
             return Open(marker, sid);
+        }
+
+        static string Alias(string key)
+        {
+            using (var sha = SHA256.Create())
+                return "RooIndustriesPublication-" + BitConverter.ToString(
+                    sha.ComputeHash(Encoding.UTF8.GetBytes(key)), 0, 16).Replace("-", "");
         }
 
         public static Gate Open(string marker, SecurityIdentifier sid)
         {
-            string alias;
-            using (var sha = SHA256.Create())
-                alias = "RooIndustriesPublication-" + BitConverter.ToString(
-                    sha.ComputeHash(Encoding.UTF8.GetBytes(marker + "|" + sid.Value)), 0, 16).Replace("-", "");
+            string boundary = Alias(marker + "|" + sid.Value), alias;
+            using (var caller = WindowsIdentity.GetCurrent())
+                alias = Alias(marker + "|" + sid.Value + "|" + caller.User.Value);
             var attributes = Permissions(sid, SynchronizeAndModify);
             string space = null;
             Mutex result = null;
             try
             {
-                try { space = Acquire(sid, alias); }
+                try { space = Acquire(sid, boundary, alias); }
                 catch (System.ComponentModel.Win32Exception error)
                 {
                     using (var identity = WindowsIdentity.GetCurrent())
                         if (identity.User == sid || identity.Groups.Contains(sid)) throw;
-                    throw new System.ComponentModel.Win32Exception(error.NativeErrorCode, "The folder " + marker +
-                        " is recorded for another Windows account (" + sid.Value + "), so this account cannot take its save lock: " + error.Message);
+                    throw Refused(LockRecordProblem.OtherAccount, "The folder " + marker +
+                        " is recorded for another Windows account (" + sid.Value + "), so this account cannot take its save lock: " +
+                        error.Message, error);
                 }
                 result = new Mutex();
                 var handle = CreateMutexEx(ref attributes, alias + @"\Save", 0, SynchronizeAndModify);
@@ -450,12 +491,12 @@ namespace RooIndustries.Storage
             finally { LocalFree(attributes.Descriptor); }
         }
 
-        static NamespaceHandle OpenNamespace(SecurityIdentifier sid, string alias)
+        static NamespaceHandle OpenNamespace(SecurityIdentifier sid, string name, string alias)
         {
             const uint traverse = 2, createObject = 4;
             var bytes = new byte[sid.BinaryLength];
             sid.GetBinaryForm(bytes, 0);
-            IntPtr boundary = CreateBoundaryDescriptor(alias, 0);
+            IntPtr boundary = CreateBoundaryDescriptor(name, 0);
             if (boundary == IntPtr.Zero) Fail();
             try
             {
