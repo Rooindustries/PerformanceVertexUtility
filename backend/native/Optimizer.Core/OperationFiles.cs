@@ -161,6 +161,7 @@ public static class OperationFiles
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
+        using var publication = OperatingSystem.IsWindows() ? new Publication(path) : null;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         void Publish()
         {
@@ -333,6 +334,7 @@ public static class OperationFiles
     private const uint OpenLink = 0x200000;
     private const int RenameInfo = 3;
     private const int DispositionInfo = 4;
+    private const int DispositionInfoEx = 21;
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
     private const byte Posix = 2;
@@ -347,7 +349,7 @@ public static class OperationFiles
         public readonly FileStream Stream;
         private readonly string name, target;
         private string? identity;
-        private bool held = true, finished, published;
+        private bool held = true, finished, published, deleteOnClose;
 
         private readonly bool link;
 
@@ -355,6 +357,7 @@ public static class OperationFiles
         {
             target = path;
             this.link = link;
+            deleteOnClose = link;
             for (var attempt = 0; ; attempt++)
             {
                 name = TemporaryPath(path);
@@ -397,9 +400,19 @@ public static class OperationFiles
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
             if (link)
             {
-                Publication.Link(Stream, target);
+                Publication.Link(Stream, target, () => PublishByRename(replace));
                 published = true;
                 return;
+            }
+            PublishByRename(replace);
+        }
+
+        private void PublishByRename(bool replace)
+        {
+            if (link)
+            {
+                if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx, [8, 0, 0, 0], 4)) Fail();
+                deleteOnClose = false;
             }
             if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
             if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
@@ -425,7 +438,7 @@ public static class OperationFiles
         {
             try
             {
-                if (link || published || finished && !File.Exists(target)) return;
+                if (deleteOnClose || published || finished && !File.Exists(target) && !link) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }

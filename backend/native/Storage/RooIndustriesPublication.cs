@@ -6,6 +6,7 @@ using Microsoft.Win32.SafeHandles;
 using RooIndustries.Storage;
 public sealed class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
+    const int DispositionInfoEx = 21;
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFileW(
         string name, int access, FileShare share, IntPtr security, FileMode mode, int flags, IntPtr template);
@@ -20,7 +21,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     public readonly string Name;
     public readonly FileStream Stream;
     readonly string target;
-    bool link;
+    bool link, deleteOnClose;
     string identity;
     bool held = true, finished, published;
     RooIndustriesTemporaryFile(string name, string path, FileStream stream)
@@ -38,22 +39,36 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
             FileMode.CreateNew, links ? Publication.DeleteOnClose : 0, IntPtr.Zero);
         if (!file.IsInvalid)
             return new RooIndustriesTemporaryFile(name, path, new FileStream(file, FileAccess.Write, 1))
-                { link = links };
+                { link = links, deleteOnClose = links };
         if (Marshal.GetLastWin32Error() != 80) Fail();
         return null;
     }
     public void Publish() {
         Stream.Flush(true);
         finished = true;
+        using (Windows && !link ? new Publication(target, Stream.SafeFileHandle, false) : null)
+            Replace();
+    }
+    void Replace() {
         if (Windows) {
             FileInfo current = new FileInfo(target);
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
             if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
             if (link) {
-                Publication.Link(Stream, target);
+                Publication.Link(Stream, target, ReplaceByRename);
                 published = true;
                 return;
+            }
+        }
+        ReplaceByRename();
+    }
+    void ReplaceByRename() {
+        if (Windows) {
+            if (link) {
+                if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx,
+                    new byte[] { 8, 0, 0, 0 }, 4)) Fail();
+                deleteOnClose = false;
             }
             if (Renamed(22, 3)) { published = true; return; }
             int refused = Marshal.GetLastWin32Error();
@@ -77,7 +92,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     public void Dispose() {
         try {
-            if (link || published || finished && !File.Exists(target)) return;
+            if (deleteOnClose || published || finished && !File.Exists(target) && !link) return;
             if (held && Windows) SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1);
             else if (Ours()) File.Delete(Name);
         } finally { Stream.Dispose(); }
@@ -889,7 +904,7 @@ namespace RooIndustries.Storage
             finally { mutex.Dispose(); }
         }
 
-        public static void Link(FileStream stream, string path)
+        public static void Link(FileStream stream, string path, Action rename)
         {
             byte[] name = Encoding.Unicode.GetBytes(Path.GetFileName(path));
             int offset = IntPtr.Size == 8 ? 20 : 12;
@@ -917,6 +932,12 @@ namespace RooIndustries.Storage
 #if GOVERNOR_TEST_HOOKS
                         if (Step != null) Step("closed");
 #endif
+                        return;
+                    }
+                    int linkError = RtlNtStatusToDosError(status);
+                    if (linkError == 1 || linkError == 50)
+                    {
+                        rename();
                         return;
                     }
                 }
