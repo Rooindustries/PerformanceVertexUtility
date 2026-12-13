@@ -214,7 +214,27 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' state-volume run exited ' + $LASTEXITCODE)
     }
-    $arguments = @('--cut-writers', (Join-Path (Split-Path $Directory -Parent) 'cut'), $Label, $PSScriptRoot, $governor, $setups)
+    if ($Label -eq 'Network share') {
+        $previousPublicationContinue = [Environment]::GetEnvironmentVariable(
+            'ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
+        [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
+        try {
+            $arguments = @(
+                '-p:GovernorTestHooks=true', '--', '--publication-access',
+                (Join-Path $Directory 'publication'), $governor
+            )
+            & $DotNetPath run --project $project --configuration Release @arguments
+            if ($LASTEXITCODE) {
+                $script:failures++
+                Write-Output ('FAIL ' + $Label + ' refused-save retry run exited ' + $LASTEXITCODE)
+            }
+        } finally {
+            [Environment]::SetEnvironmentVariable(
+                'ROO_INDUSTRIES_SCENARIO_CONTINUE', $previousPublicationContinue, 'Process')
+        }
+    }
+    $cutDirectory = Join-Path (Split-Path $Directory -Parent) 'cut'
+    $arguments = @('--cut-writers', $cutDirectory, $Label, $PSScriptRoot, $governor, $setups)
     & $DotNetPath run --project $project --configuration Release -- @arguments
     if ($LASTEXITCODE) {
         $script:failures++
@@ -222,6 +242,8 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     }
     $left = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp').Count
     Check ($left -eq 0) "${Label}: no temporary file is left behind"
+    $cutLeft = @(Get-ChildItem -LiteralPath $cutDirectory -Recurse -Filter '*.tmp').Count
+    Check ($cutLeft -eq 0) "${Label}: no temporary file is left in the cut fixtures' directory"
 }
 try {
     New-Item -ItemType Directory -Path $root | Out-Null

@@ -340,9 +340,9 @@ public static partial class PolicyRootSecurity
         public void Reset() { Kept.Clear(); Copied.Clear(); Retire.Clear(); DroppedFolders.Clear(); }
     }
 
-    private static partial void Pause(string at);
+    static partial void Pause(string at);
 #if GOVERNOR_TEST_HOOKS
-    private static partial void Pause(string at)
+    static partial void Pause(string at)
     {
         if (!string.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT") ?? "detached", at, StringComparison.OrdinalIgnoreCase) ||
             !int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"), out var pause) || pause <= 0) return;
@@ -358,9 +358,9 @@ public static partial class PolicyRootSecurity
     }
 #endif
 
-    private static partial void StrayPause();
+    static partial void StrayPause();
 #if GOVERNOR_TEST_HOOKS
-    private static partial void StrayPause()
+    static partial void StrayPause()
     {
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_STRAY_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 5000));
     }

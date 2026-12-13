@@ -153,7 +153,8 @@ static class WriterCutChecks
                 var held = kept && (order switch
                 {
                     "before" or "without the rename" => outcome is "old" or "new",
-                    _ when order.StartsWith("link") => outcome == "old",
+                    "link refused with 87" => outcome == "old",
+                    _ when order.StartsWith("link") => outcome == "new",
                     _ => outcome == "new",
                 });
                 races.Add((name, order, exercised && held));
@@ -190,9 +191,30 @@ static class WriterCutChecks
                 "after" => $"{label}: a {name} writer leaves a file another program creates at its temporary name after the publish untouched",
                 "before" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name before the publish",
                 "without the rename" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name when the volume refuses the rename by handle",
-                _ when links => $"{label}: a {name} writer keeps the old generation with the {order}",
+                "link refused with 87" => $"{label}: a {name} writer keeps old bytes after {order}",
+                _ when order.StartsWith("link") => $"{label}: a {name} writer publishes new bytes after {order}",
                 _ => $"{label}: a {name} writer still publishes with the ordinary rename when the {order}",
             });
+        if (links)
+        {
+            var successFolder = Directory.CreateDirectory(
+                Path.Combine(directory, "disposition-info-ex-success")).FullName;
+            var successPath = Path.Combine(successFolder, "state.json");
+            var successTrace = Cut(writers[0].Start(successPath), 0, "link refused with 1");
+            var successOutcome = Saved("C#", successPath);
+            var successTemps = Directory.GetFiles(successFolder, "*.tmp").Length;
+            check(successTrace.Cut == "link refused" && successOutcome == "new" && successTemps == 0,
+                $"{label}: FileDispositionInfoEx success publishes new bytes and leaves no temporary file");
+
+            var refusalFolder = Directory.CreateDirectory(
+                Path.Combine(directory, "disposition-info-ex-refusal")).FullName;
+            var refusalPath = Path.Combine(refusalFolder, "state.json");
+            var refusalTrace = Cut(writers[0].Start(refusalPath), 0, "disposition refused");
+            var refusalOutcome = Saved("C#", refusalPath);
+            var refusalTemps = Directory.GetFiles(refusalFolder, "*.tmp").Length;
+            check(refusalTrace.Cut == "FileDispositionInfoEx refused" && refusalOutcome == "old" && refusalTemps == 0,
+                $"{label}: FileDispositionInfoEx refusal names the failure, keeps old bytes, and leaves no temp");
+        }
         foreach (var (name, saved) in bare)
             check(saved, $"{label}: {name} saves its record when given a bare file name");
         if (marked is not null)
@@ -476,21 +498,28 @@ static class WriterCutChecks
                                     returnOriginal = original[0];
                                     Poke(child.Handle, returning, 0xCC);
                                 }
-                                var refusal = mode.StartsWith("extended") && labels[^1] == "rename" && raced == "never raced" && InfoClass(child.Handle, stack) == 65;
-                                var linkFailure = mode.StartsWith("link") && labels[^1] == "link";
-                                if (linkFailure || refusal || mode == "without the rename"
+                                var infoClass = InfoClass(child.Handle, stack);
+                                var refusal = mode.StartsWith("extended") && labels[^1] == "rename" &&
+                                    raced == "never raced" && infoClass == 65;
+                                var linkFailure = (mode.StartsWith("link") || mode == "disposition refused") &&
+                                    labels[^1] == "link";
+                                var dispositionFailure = mode == "disposition refused" && infoClass == 64;
+                                if (linkFailure || refusal || dispositionFailure || mode == "without the rename"
                                     && labels[^1] == "rename" && planted is null)
                                 {
                                     var back = new byte[8];
                                     if (!ReadProcessMemory(child.Handle, (IntPtr)stack, back, 8, out _)) throw new Win32Exception();
                                     Marshal.WriteInt64(context, 0xF8, BitConverter.ToInt64(back));
                                     Marshal.WriteInt64(context, 0x98, stack + 8);
-                                    var rejection = mode.EndsWith(" 50") ? 0xC00000BB : mode.EndsWith(" 1")
-                                        ? 0xC0000010 : 0xC000000D;
+                                    var rejection = dispositionFailure ? 0xC000000D
+                                        : linkFailure ? (mode.EndsWith(" 50") ? 0xC00000BB : 0xC0000010)
+                                        : mode.EndsWith(" 50") ? 0xC00000BB
+                                        : mode.EndsWith(" 1") ? 0xC0000010 : 0xC000000D;
                                     Marshal.WriteInt64(context, 0x78, rejection);
                                     if (!SetThreadContext(handle, context)) throw new Win32Exception();
-                                    refused = !refusal && !linkFailure;
-                                    raced = linkFailure ? "link refused"
+                                    refused = !refusal && !linkFailure && !dispositionFailure;
+                                    raced = dispositionFailure ? "FileDispositionInfoEx refused"
+                                        : linkFailure ? "link refused"
                                         : refusal ? "extended rename refused" : "rename refused";
                                     skip = true;
                                 }

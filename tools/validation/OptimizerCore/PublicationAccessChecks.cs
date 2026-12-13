@@ -19,7 +19,15 @@ static class PublicationAccessChecks
 
     public static void Run(Action<bool, string> check, string folder, string governor, MoveCheck? moves = null)
     {
-        var type = Assembly.LoadFrom(governor).GetType("RooIndustries.Storage.Publication", true)!;
+        var assembly = Assembly.LoadFrom(governor);
+        var type = assembly.GetType("RooIndustries.Storage.Publication", true)!;
+        var writer = assembly.GetType("RooIndustriesProcessGovernor", true)!
+            .GetMethod("WriteJsonFile", BindingFlags.NonPublic | BindingFlags.Static)!;
+        if (folder.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            RefusedSaveRetry(check, folder);
+            return;
+        }
         using var user = StandardUser();
         using (var runner = WindowsIdentity.GetCurrent()) Publication.Record(folder, runner.User!);
         Publication.Gate Secure() => Publication.Open(PolicyRootSecurity.MarkerName(folder));
@@ -42,7 +50,7 @@ static class PublicationAccessChecks
             check(Contends(open, Secure), $"The folder copy opens the mutex created by the {name}");
         }
 
-        try { SecondAccountSquat(check, folder, type, user, moves); }
+        try { SecondAccountSquat(check, folder, type, user, moves, writer); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
             check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
@@ -305,7 +313,7 @@ static class PublicationAccessChecks
     }
 
     private static void SecondAccountSquat(Action<bool, string> check, string folder, Type governor,
-        SafeAccessTokenHandle ownerToken, MoveCheck? moves)
+        SafeAccessTokenHandle ownerToken, MoveCheck? moves, MethodInfo writer)
     {
         var name = "RooIndustries" + Guid.NewGuid().ToString("N")[..7];
         using var password = RandomPassword();
@@ -373,31 +381,27 @@ static class PublicationAccessChecks
             SelectedFileRead(check, folder, sid!);
             OtherAccountRoot(check, sid!, name, password);
             SecondIdentityOrders(check, folder, ownerSid, name, password);
-            OtherAccountSaves(check, controlPath, ownerSid, name, password);
+            OtherAccountSaves(check, controlPath, ownerSid, name, password, writer);
             if (moves is not null)
             {
                 using var other = Logon(name, password);
                 moves(check, ownerSid, other);
             }
 
-            var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
-            var writes = new (string Name, Action<string, byte[]> Save)[]
+            var writes = new (string Name, Action<string, byte[]> Save, Func<string, byte[], bool> Saved)[]
             {
-                ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes)),
+                ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes),
+                    (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes)),
                 ("governor", (path, bytes) =>
                 {
-                    var temporary = Path.Combine(root, Guid.NewGuid().ToString("N") + ".tmp");
-                    using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
-                        FileShare.Read, 1, FileOptions.DeleteOnClose);
-                    stream.Write(bytes);
-                    stream.Flush(true);
-                    link.Invoke(null, [stream, path]);
-                }),
+                    writer.Invoke(null, [Encoding.UTF8.GetString(bytes), path]);
+                }, (path, bytes) => JsonSerializer.Deserialize<string>(File.ReadAllText(path)) ==
+                    Encoding.UTF8.GetString(bytes)),
                 ("app", (path, bytes) => WindowsIdentity.RunImpersonated(ownerToken, () =>
                 {
                     OperationFiles.WriteBytes(path, bytes);
                     return true;
-                }))
+                }), (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes))
             };
             var path = Path.Combine(root, "state.json");
             File.WriteAllText(path, "old");
@@ -409,7 +413,7 @@ static class PublicationAccessChecks
                 try
                 {
                     write.Save(path, bytes);
-                    if (!File.ReadAllBytes(path).SequenceEqual(bytes)) blocked.Add(write.Name + " (old bytes kept)");
+                    if (!write.Saved(path, bytes)) blocked.Add(write.Name + " (old bytes kept)");
                     else if (clock.Elapsed > TimeSpan.FromSeconds(5)) blocked.Add(write.Name + " (over 5 s)");
                 }
                 catch (Exception error)
@@ -459,6 +463,60 @@ static class PublicationAccessChecks
                 ? "The disposable local account and its profile are deleted"
                 : "The disposable account cleanup left: " + string.Join(", ", cleanupFailures.Distinct()));
         }
+    }
+
+    private static void RefusedSaveRetry(Action<bool, string> check, string folder)
+    {
+        var retryFolder = Path.Combine(folder, "refused-save-retry");
+        Directory.CreateDirectory(retryFolder);
+        using (var identity = WindowsIdentity.GetCurrent()) Publication.Record(retryFolder, identity.User!);
+        var path = Path.Combine(retryFolder, "state.json");
+        var temporaryPrefix = Path.GetFileName(path).ToUpperInvariant();
+        using (var hash = SHA256.Create())
+            temporaryPrefix = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(temporaryPrefix)))
+                .Replace("-", "").Substring(0, 16) + ".";
+        var first = Encoding.UTF8.GetBytes("{\"attempt\":1}");
+        var retry = Encoding.UTF8.GetBytes("{\"attempt\":2}");
+        void Save(byte[] bytes)
+        {
+            var temporaryName = temporaryPrefix + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+            var temporary = Path.Combine(retryFolder, temporaryName);
+            var file = RooIndustriesTemporaryFile.Create(temporary, path) ??
+                throw new IOException("A temporary save name was already taken.");
+            try
+            {
+                file.Stream.Write(bytes, 0, bytes.Length);
+                file.Publish();
+            }
+            finally { file.Dispose(); }
+        }
+        Exception? refusal;
+        bool noTemporaryAfterRefusal;
+        var clock = Stopwatch.StartNew();
+        using (var held = Publication.Open(PolicyRootSecurity.MarkerName(retryFolder)))
+        {
+            held.WaitOne();
+            try
+            {
+                refusal = Task.Run<Exception?>(() =>
+                {
+                    try { Save(first); return null; }
+                    catch (Exception error) { return error; }
+                }).WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+                noTemporaryAfterRefusal = Directory.GetFiles(retryFolder, "*.tmp").Length == 0;
+            }
+            finally { held.ReleaseMutex(); }
+        }
+        var refused = refusal is IOException refusalError &&
+            refusalError.Message.Contains("moving its data folder", StringComparison.OrdinalIgnoreCase) &&
+            clock.ElapsedMilliseconds >= 5000 && !File.Exists(path);
+        Exception? retryError = null;
+        try { Save(retry); }
+        catch (Exception error) { retryError = error; }
+        var saved = retryError is null && File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(retry) &&
+            Directory.GetFiles(retryFolder, "*.tmp").Length == 0;
+        check(refused && noTemporaryAfterRefusal && saved,
+            "A refused save leaves no journal and a same-path retry publishes");
     }
 
     public static void SquatChild(string marker, string ownerSidValue, string readyPath)
@@ -572,7 +630,7 @@ static class PublicationAccessChecks
     }
 
     private static void OtherAccountSaves(Action<bool, string> check, string parent, SecurityIdentifier owner,
-        string name, SecureString password)
+        string name, SecureString password, MethodInfo writer)
     {
         using var token = Logon(name, password);
         var root = Directory.CreateDirectory(Path.Combine(parent, "move")).FullName;
