@@ -68,7 +68,11 @@ void Skip(string text)=>Console.WriteLine("SKIP "+text+" (this Windows build has
 void CaughtWithin(string target,Process game,string text){if(captureAvailable)Check(Captured(target,game)<=50,text);else Skip(text);}
 void Restored(string target){Until(()=>File.Exists(Path.Combine(target,"recovery-result.json")),"Recovery watcher did not finish");var state=State(target);Check(state.Status=="stopped"&&state.RegistryStatus=="restored"&&state.JobStatus=="cleared","Recovery reports cleared job and restored launch state");using var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe");Check(key is null,"Approved fixture IFEO image key is absent after restoration");Check(Oracle.Affinity(launcher!)==originalMask&&Oracle.Io(launcher!)==1&&Oracle.Memory(launcher!)==2,"Independent launcher oracle returns original controls");}
 try{
- fixture.Secure();launcherCopy.Create();
+ fixture.Secure();
+ using(var owner=System.Security.Principal.WindowsIdentity.GetCurrent())
+  Check(RooIndustries.Storage.Publication.Recorded(PolicyRootSecurity.MarkerName(fixture.Root))==owner.User,
+   "Securing the fixture folder through the app's own path records this account as its lock owner");
+ launcherCopy.Create();
  var stopFailures=new List<string>();
  foreach(var stopStep in new[]{-1,0,1}){
   var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");
