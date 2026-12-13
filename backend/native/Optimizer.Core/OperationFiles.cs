@@ -150,12 +150,12 @@ public static class OperationFiles
         return element.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
-    public static void Write<T>(string path, T value, bool unlinked = false) =>
-        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null), unlinked);
+    public static void Write<T>(string path, T value, string? within = null) =>
+        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null), within);
 
-    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null, false);
+    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null, null);
 
-    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept, bool unlinked)
+    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept, string? within)
     {
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
@@ -164,7 +164,7 @@ public static class OperationFiles
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         void Publish()
         {
-            using var file = new TemporaryFile(path, replace && Publication.SupportsLinks(path), unlinked);
+            using var file = new TemporaryFile(path, replace && Publication.SupportsLinks(path), within);
             file.Stream.Write(bytes);
             file.Stream.Flush(flushToDisk: true);
 #if GOVERNOR_TEST_HOOKS
@@ -349,19 +349,20 @@ public static class OperationFiles
 
         private readonly bool link;
 
-        public TemporaryFile(string path, bool link, bool unlinked)
+        public TemporaryFile(string path, bool link, string? within)
         {
             target = path;
             this.link = link;
             for (var attempt = 0; ; attempt++)
             {
                 name = TemporaryPath(path);
+                var expected = within is null ? null : Publication.Resolve(name, within);
                 var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero,
                     FileMode.CreateNew, link ? (uint)Publication.DeleteOnClose : 0, IntPtr.Zero);
                 if (!file.IsInvalid)
                 {
                     Stream = new FileStream(file, FileAccess.Write, 1);
-                    if (unlinked && !Publication.OpenedAt(file, name))
+                    if (expected is not null && !Publication.OpenedAt(file, expected))
                     {
                         Dispose();
                         throw Publication.Redirected(path);

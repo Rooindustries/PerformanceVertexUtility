@@ -385,16 +385,19 @@ public static class GovernorLog
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
-            if (!Resolves(policyRoot)) return;
+            var expected = Publication.Resolve(path, policyRoot);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            if (!Resolves(Path.GetDirectoryName(path)!)) return;
             for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
             {
                 try
                 {
-                    using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
-                    if (!Publication.OpenedAt(log.SafeFileHandle, path)) return;
-                    if (log.Length > Limit && Rotated(path)) continue;
+                    using var log = NativeFiles.OpenOrCreate(path, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, out var created);
+                    if (!Publication.OpenedAt(log.SafeFileHandle, expected))
+                    {
+                        if (created) NativeFiles.DeleteHandle(log.SafeFileHandle);
+                        return;
+                    }
+                    if (log.Length > Limit && Rotated(path, expected)) continue;
                     if (unlessLast && LastEntry(log) == Entry(record)) return;
                     var lead = "";
                     if (log.Length > 0)
@@ -418,12 +421,6 @@ public static class GovernorLog
         catch (UnauthorizedAccessException) { }
     }
 
-    private static bool Resolves(string folder)
-    {
-        using var handle = NativeFiles.OpenTarget(folder);
-        return Publication.OpenedAt(handle, folder);
-    }
-
     private static string? LastEntry(FileStream log)
     {
         var bytes = new byte[(int)Math.Min(log.Length, 4096)];
@@ -435,7 +432,7 @@ public static class GovernorLog
         return text.Length - start > 29 ? text[(start + 29)..] : null;
     }
 
-    private static bool Rotated(string path)
+    private static bool Rotated(string path, string expected)
     {
 #if GOVERNOR_TEST_HOOKS
         var pause = Path.Combine(Path.GetDirectoryName(path)!, "rotate-pause.request");
@@ -448,7 +445,7 @@ public static class GovernorLog
         try
         {
             using var log = NativeFiles.OpenFile(path, forDelete: true);
-            return Publication.OpenedAt(log, path) && OperationFiles.Rename(log, path + ".1");
+            return Publication.OpenedAt(log, expected) && OperationFiles.Rename(log, path + ".1");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }

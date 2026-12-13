@@ -51,7 +51,7 @@ catch (Exception error)
     var refused = Publication.Refusal(error) is not null;
     var written = false;
     if (root is not null && !refused)
-        try { OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }, unlinked: true); written = true; }
+        try { OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }, within: root); written = true; }
         catch (Exception failure) when (Publication.Refusal(failure) is not null || failure is UnauthorizedAccessException) { refused = Publication.Refusal(failure) is not null; Console.Error.WriteLine(failure.Message); }
     if (!written) Console.Error.WriteLine(error.Message);
     var startRoot = root ?? (args is ["run", var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);

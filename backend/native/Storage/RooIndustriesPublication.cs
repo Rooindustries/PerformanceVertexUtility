@@ -213,19 +213,124 @@ namespace RooIndustries.Storage
             return length == 0 || length >= buffer.Capacity ? null : buffer.ToString();
         }
 
-        public static bool OpenedAt(SafeHandle opened, string path)
+        static string Plain(string final)
         {
-            string final = FinalPath(opened);
-            if (final == null) return false;
-            if (final.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) final = @"\\" + final.Substring(8);
-            else if (final.StartsWith(@"\\?\", StringComparison.Ordinal)) final = final.Substring(4);
-            return String.Equals(TrimFolder(final), Canonical(path), StringComparison.OrdinalIgnoreCase);
+            if (final == null) return null;
+            if (final.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + final.Substring(8);
+            if (final.StartsWith(@"\\?\", StringComparison.Ordinal)) return final.Substring(4);
+            return final;
+        }
+
+        public static bool OpenedAt(SafeHandle opened, string expected)
+        {
+            string final = Plain(FinalPath(opened));
+            return final != null && String.Equals(TrimFolder(final), expected, StringComparison.OrdinalIgnoreCase);
         }
 
         public static UnauthorizedAccessException Redirected(string path)
         {
             return new UnauthorizedAccessException("The file " + path +
                 " resolves through a link to another place, so it is not trusted. Nothing was saved.");
+        }
+
+        static UnauthorizedAccessException Linked(string link, string why)
+        {
+            return new UnauthorizedAccessException("The link " + link + " " + why +
+                ", so the files reached through it are not trusted. Nothing was saved.");
+        }
+
+        static readonly SecurityIdentifier TrustedInstaller =
+            new SecurityIdentifier("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+#if GOVERNOR_TEST_HOOKS
+        internal static Action<string> Resolved;
+#endif
+
+        static string[] Parts(string path)
+        {
+            return path.Substring(Path.GetPathRoot(path).Length)
+                .Split(new[] { Path.DirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        static string Drive(string root)
+        {
+            using (var handle = CreateFile(root, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
+                FileMode.Open, 0x02000000, IntPtr.Zero))
+            {
+                if (handle.IsInvalid) Fail();
+                string final = Plain(FinalPath(handle));
+                if (final == null || !String.Equals(TrimFolder(final), TrimFolder(root), StringComparison.OrdinalIgnoreCase))
+                    throw new UnauthorizedAccessException("The drive " + root +
+                        " is substituted or mapped and has no owner, so the files on it are not trusted. Nothing was saved.");
+            }
+            return root;
+        }
+
+        public static string Resolve(string path, string within)
+        {
+            string full = TrimFolder(Path.GetFullPath(path));
+            var pending = new List<string>(Parts(full));
+            int below = pending.Count - Parts(TrimFolder(Path.GetFullPath(within))).Length + 1;
+            string resolved = Drive(Path.GetPathRoot(full));
+            for (int hops = 0; pending.Count > 0; )
+            {
+                bool strict = pending.Count <= below;
+                string next = Path.Combine(resolved, pending[0]);
+                pending.RemoveAt(0);
+                using (var entry = CreateFile(next, 0x20080, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
+                    FileMode.Open, 0x02200000, IntPtr.Zero))
+                {
+                    if (entry.IsInvalid)
+                    {
+                        int error = Marshal.GetLastWin32Error();
+                        if (error != 2 && error != 3) Fail();
+                        resolved = next;
+                        foreach (string part in pending) resolved = Path.Combine(resolved, part);
+                        break;
+                    }
+                    byte[] data = Reparse(entry);
+                    if (data == null) { resolved = next; continue; }
+                    if (strict) throw Linked(next, "is at or inside the folder it protects");
+                    var owner = Security(entry).Owner;
+                    if (owner == null || !Writer(owner, TrustedInstaller))
+                        throw Linked(next, "is owned by an account other than SYSTEM, Administrators or TrustedInstaller");
+                    string target = Target(data, resolved);
+                    if (target == null || ++hops > 63) throw Linked(next, "cannot be followed");
+                    pending.InsertRange(0, Parts(target));
+                    resolved = Drive(Path.GetPathRoot(target));
+                }
+            }
+            string expected = Canonical(resolved);
+#if GOVERNOR_TEST_HOOKS
+            if (Resolved != null) Resolved(path);
+#endif
+            return expected;
+        }
+
+        static byte[] Reparse(SafeFileHandle entry)
+        {
+            var info = new byte[52];
+            if (!GetFileInformationByHandle(entry, info)) Fail();
+            if ((BitConverter.ToUInt32(info, 0) & 0x400) == 0) return null;
+            var data = new byte[16384];
+            uint returned;
+            if (!DeviceIoControl(entry, 0x900A8, IntPtr.Zero, 0, data, (uint)data.Length, out returned, IntPtr.Zero)) Fail();
+            return (BitConverter.ToUInt32(data, 0) & 0x20000000) == 0 ? null : data;
+        }
+
+        static string Target(byte[] data, string folder)
+        {
+            uint tag = BitConverter.ToUInt32(data, 0);
+            int start = tag == 0xA0000003 ? 16 : tag == 0xA000000C ? 20 : 0;
+            if (start == 0) return null;
+            string target = Encoding.Unicode.GetString(data, start + BitConverter.ToUInt16(data, 8), BitConverter.ToUInt16(data, 10));
+            if (tag == 0xA000000C && (BitConverter.ToUInt32(data, 16) & 1) != 0)
+                return TrimFolder(Path.GetFullPath(target.StartsWith(@"\", StringComparison.Ordinal)
+                    ? Path.Combine(Path.GetPathRoot(folder), target.TrimStart('\\'))
+                    : Path.Combine(folder, target)));
+            if (target.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase)) return TrimFolder(@"\\" + target.Substring(8));
+            if (target.StartsWith(@"\??\", StringComparison.Ordinal) && target.Length > 6 && target[5] == ':' && target[6] == '\\')
+                return TrimFolder(target.Substring(4));
+            return null;
         }
 
         internal const string MarkerKey = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
@@ -351,10 +456,11 @@ namespace RooIndustries.Storage
             try
             {
                 Marshal.StructureToPtr(attributes, pointer, false);
+                string expected = Resolve(temporary, folder);
                 using (var handle = CreateFile(temporary, 0x40000000, FileShare.None, pointer, FileMode.CreateNew, 0x80, IntPtr.Zero))
                 {
                     if (handle.IsInvalid) Fail();
-                    if (!OpenedAt(handle, temporary)) throw Redirected(path);
+                    if (!OpenedAt(handle, expected)) throw Redirected(path);
                     using (var stream = new FileStream(handle, FileAccess.Write))
                     {
                         var bytes = Encoding.ASCII.GetBytes(boundary.Value);
@@ -706,6 +812,9 @@ namespace RooIndustries.Storage
             IntPtr security, FileMode mode, int flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] info);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(SafeFileHandle device, uint control, IntPtr input, uint inputLength,
+            byte[] output, uint outputLength, out uint returned, IntPtr overlapped);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern uint GetLongPathName(string path, StringBuilder full, uint length);
         [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
