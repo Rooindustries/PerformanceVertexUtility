@@ -2103,14 +2103,18 @@ public sealed class RooIndustriesProcessGovernor
                 published = true;
                 return;
             }
-            published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
-            if (published) return;
-            identity = FileIdentity(stream.SafeFileHandle);
-            stream.Dispose();
-            if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
-            if (File.Exists(path)) File.Replace(temporary, path, null);
-            else File.Move(temporary, path);
-            published = true;
+            using (new Publication(path, stream.SafeFileHandle, false))
+            {
+                published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
+                if (published) return;
+                identity = FileIdentity(stream.SafeFileHandle);
+                stream.Dispose();
+                if (FileIdentity(temporary) != identity)
+                    throw new IOException("Another program replaced " + temporary + ".");
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+                published = true;
+            }
         }
         finally
         {

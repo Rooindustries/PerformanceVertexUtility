@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
 using H = DataRootHarness;
+using RooIndustries.Storage;
 
 static partial class DataFolderChecks
 {
@@ -78,6 +79,44 @@ static partial class DataFolderChecks
         }
     }
 
+#if GOVERNOR_TEST_HOOKS
+    private static void CheckPendingSaves(Action<bool, string> check, string root, Process child, string at)
+    {
+        using var waiting = new CountdownEvent(2);
+        using var resume = new ManualResetEventSlim(at != "copied");
+        Publication.Step = phase =>
+        {
+            if (phase != "waiting") return;
+            waiting.Signal();
+            if (!resume.Wait(60000)) throw new TimeoutException("Recovery did not release the waiting save.");
+        };
+        try
+        {
+            Task<bool> Save(string path) => Task.Run(() =>
+            {
+                try { OperationFiles.WriteBytes(path, "unexpected"u8.ToArray()); return false; }
+                catch (InvalidDataException error) when (Publication.Refusal(error) == LockRecordProblem.Moving)
+                {
+                    return error.Message.Contains(root, StringComparison.OrdinalIgnoreCase);
+                }
+            });
+            var saves = new[] { Save(Path.Combine(root, "A.txt")), Save(Path.Combine(root, "sub", "C.txt")) };
+            if (!waiting.Wait(4000)) throw new TimeoutException("The saves did not wait for the move at " + at);
+            child.Kill(true);
+            if (!child.WaitForExit(10000)) throw new TimeoutException("The interrupted move did not exit at " + at);
+            if (at == "copied")
+            {
+                var result = H.Child(["--child-resume-data", root], timeout: 50000);
+                resume.Set();
+                check(result.Exit == 0, "Recovery promotes the moving record before the saves continue");
+            }
+            if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not finish at " + at);
+            check(saves.All(save => save.Result), "Root and child saves name the interrupted move at " + at);
+        }
+        finally { resume.Set(); Publication.Step = null; }
+    }
+#endif
+
     private static void Exits(Action<bool, string> check)
     {
         var id = H.Name("exits");
@@ -101,7 +140,8 @@ static partial class DataFolderChecks
         finally { H.Forget(root, root + ".secure-other", root + ".secure-prank"); H.Delete(root); H.Sweep(id); }
 
         var hooks = typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)]) is not null;
-        foreach (var at in hooks ? new[] { "detached", "sealed", "copied" } : new[] { "detached" })
+        string[] phases = hooks ? ["moving", "copied", "detached", "sealed", "marked"] : ["detached"];
+        foreach (var at in phases)
         {
             var window = H.Name("window");
             var windowRoot = Path.Combine(H.Local, window);
@@ -109,24 +149,43 @@ static partial class DataFolderChecks
             {
                 Legacy(windowRoot, ("A.txt", "A"), ("B.txt", "B"), (@"sub\C.txt", "C"), (@"tools\skipped.bin", "a program from before protection"));
                 File.WriteAllBytes(Path.Combine(windowRoot, "big.bin"), new byte[3 << 20]);
-                var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "20000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = at };
-                using var child = H.Start(["--child-secure-data", windowRoot], env);
-                var clock = Stopwatch.StartNew();
-                string[] legacyFolders = [];
-                while (clock.Elapsed < TimeSpan.FromSeconds(40))
+                var signal = "Local\\RooIndustries.Move." + Guid.NewGuid().ToString("N");
+                using var reached = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+                var env = new Dictionary<string, string>
                 {
-                    legacyFolders = Directory.GetDirectories(H.Local, window + ".legacy-*");
-                    var secure = Directory.GetDirectories(H.Local, window + ".secure-*");
-                    var ready = at switch { "copied" => secure.Length == 1 && Directory.Exists(windowRoot) && File.Exists(Path.Combine(secure[0], "big.bin")), "detached" => legacyFolders.Length == 1 && !Directory.Exists(windowRoot), _ => legacyFolders.Length == 1 && !Directory.Exists(windowRoot) && secure.Length == 1 && File.Exists(Path.Combine(secure[0], ".migrated")) };
-                    if (ready) break;
-                    Thread.Sleep(100);
+                    ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000",
+                    ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = at,
+                    ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal
+                };
+                using var child = H.Start(["--child-secure-data", windowRoot], env);
+                try
+                {
+                    if (!reached.WaitOne(40000)) throw new TimeoutException("Migration did not reach " + at);
+                    var marker = PolicyRootSecurity.MarkerName(windowRoot);
+                    check(PolicyRootSecurity.Moving(marker) == (at != "marked"),
+                        "The record reflects the interruption at " + at);
+                    if (at == "detached")
+                    {
+                        var legacy = Directory.GetDirectories(H.Local, window + ".legacy-*").Single();
+                        File.WriteAllText(Path.Combine(legacy, "A.txt"), "A changed in the window");
+                    }
+                    if (at == "copied")
+                        File.WriteAllText(Path.Combine(windowRoot, "B.txt"), "B changed before the switch");
+#if GOVERNOR_TEST_HOOKS
+                    if (at != "marked") CheckPendingSaves(check, windowRoot, child, at);
+#endif
                 }
-                check(!child.HasExited, "The migration is paused at " + at + " (" + string.Join(", ", legacyFolders.Select(Path.GetFileName)) + ")");
-                if (at == "detached") File.WriteAllText(Path.Combine(legacyFolders[0], "A.txt"), "A changed in the window");
-                if (at == "copied") File.WriteAllText(Path.Combine(windowRoot, "B.txt"), "B changed before the switch");
-                child.Kill(true); child.WaitForExit();
-                var again = H.Child(["--child-secure-data", windowRoot]);
-                check(again.Exit == 0 && PolicyRootSecurity.Problem(windowRoot, DataFolder.Kind) is null, "The next start finishes after a kill at " + at + ": " + again.Output);
+                finally
+                {
+                    if (!child.HasExited) child.Kill(true);
+                    if (!child.WaitForExit(10000)) throw new TimeoutException("Migration did not exit at " + at);
+                }
+                var again = H.Child(["--child-resume-data", windowRoot]);
+                using var account = WindowsIdentity.GetCurrent();
+                check(again.Exit == 0 && PolicyRootSecurity.Problem(windowRoot, DataFolder.Kind) is null &&
+                    !PolicyRootSecurity.Moving(PolicyRootSecurity.MarkerName(windowRoot)) &&
+                    Publication.Recorded(PolicyRootSecurity.MarkerName(windowRoot)) == account.User,
+                    "The next start finishes after a kill at " + at + ": " + again.Output);
                 var expectA = at == "detached" ? "A changed in the window" : "A";
                 var expectB = at == "copied" ? "B changed before the switch" : "B";
                 check(H.Read(Path.Combine(windowRoot, "A.txt")) == expectA && H.Read(Path.Combine(windowRoot, "B.txt")) == expectB && H.Read(Path.Combine(windowRoot, "sub", "C.txt")) == "C" && H.Length(Path.Combine(windowRoot, "big.bin")) == 3 << 20,

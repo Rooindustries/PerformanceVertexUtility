@@ -161,6 +161,7 @@ public static class OperationFiles
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
+        using var publication = OperatingSystem.IsWindows() ? new Publication(path) : null;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         void Publish()
         {

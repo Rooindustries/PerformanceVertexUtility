@@ -263,7 +263,8 @@ try
             }
             catch (InvalidDataException error) when (Publication.Refusal(error) is { } problem)
             {
-                if (problem != LockRecordProblem.OtherAccount && PolicyRootSecurity.InUserLocalAppData(policyRoot))
+                if (problem is not (LockRecordProblem.OtherAccount or LockRecordProblem.Moving)
+                    && PolicyRootSecurity.InUserLocalAppData(policyRoot))
                     GovernorLog.Write(policyRoot, new GovernorLockRefused(problem, GovernorFailure.Of(error)), unlessLast: true);
                 throw;
             }

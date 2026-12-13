@@ -375,6 +375,7 @@ static class PublicationAccessChecks
             SelectedFileRead(check, folder, sid!);
             OtherAccountRoot(check, sid!, name, password);
             SecondIdentityOrders(check, folder, ownerSid, name, password);
+            OtherAccountSaves(check, controlPath, ownerSid, name, password);
 
             var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
             var writes = new (string Name, Action<string, byte[]> Save)[]
@@ -565,6 +566,45 @@ static class PublicationAccessChecks
         check(otherFirst == "denied" && unleased && runnerFirst == "denied" && held && Keys().SetEquals(before),
             "A second account in one process is refused at the save lock open of a folder recorded for this account in every order: "
             + "other account first " + otherFirst + ", runner first " + runnerFirst);
+    }
+
+    private static void OtherAccountSaves(Action<bool, string> check, string parent, SecurityIdentifier owner,
+        string name, SecureString password)
+    {
+        using var token = Logon(name, password);
+        var root = Directory.CreateDirectory(Path.Combine(parent, "move")).FullName;
+        Publication.Record(root, owner);
+        var nested = Directory.CreateDirectory(Path.Combine(root, "operations")).FullName;
+        using var gate = Publication.Open(Publication.Marker(root));
+        foreach (var folder in new[] { root, nested })
+        {
+            var file = Path.Combine(folder, "state.json");
+            File.WriteAllText(file, "old");
+            void Refused(string phase)
+            {
+                try
+                {
+                    WindowsIdentity.RunImpersonated(token, () => OperationFiles.WriteBytes(file, "wrong"u8.ToArray()));
+                    throw new InvalidOperationException("A second identity opened the owner's save lock " + phase);
+                }
+                catch (InvalidDataException error) when (Publication.Refusal(error) == LockRecordProblem.OtherAccount)
+                {
+                    check(error.Message.Contains("another Windows account") && File.ReadAllText(file) == "old",
+                        "Another account's save is refused by name " + phase + " the folder copy");
+                }
+            }
+            Refused("before");
+            if (!gate.WaitOne(5000)) throw new TimeoutException("The owner could not start the folder copy.");
+            try
+            {
+                Refused("during");
+                var copy = Path.Combine(parent, Guid.NewGuid().ToString("N"));
+                File.Copy(file, copy);
+                check(File.ReadAllText(copy) == "old", "The other account did not change the copied generation");
+            }
+            finally { gate.ReleaseMutex(); }
+            Refused("after");
+        }
     }
 
     private static void SelectedFileRead(Action<bool, string> check, string folder, SecurityIdentifier other)

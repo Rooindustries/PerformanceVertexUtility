@@ -45,6 +45,10 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     public void Publish() {
         Stream.Flush(true);
         finished = true;
+        using (Windows && !link ? new Publication(target, Stream.SafeFileHandle, false) : null)
+            Replace();
+    }
+    void Replace() {
         if (Windows) {
             FileInfo current = new FileInfo(target);
             byte[] basic = new byte[40];
@@ -127,7 +131,7 @@ namespace RooIndustries.Storage
     using System.Threading;
     using Microsoft.Win32.SafeHandles;
 
-    public enum LockRecordProblem { Missing, Damaged, Untrusted, NotUser, OtherAccount }
+    public enum LockRecordProblem { Missing, Damaged, Untrusted, NotUser, OtherAccount, Moving }
 
     public sealed class Publication : IDisposable
     {
@@ -421,12 +425,16 @@ namespace RooIndustries.Storage
         public static SecurityIdentifier Recorded(string marker)
         {
             string root;
-            return FindRecord(marker, out root);
+            bool moving;
+            var owner = FindRecord(marker, out root, out moving);
+            if (moving) throw Moved(root);
+            return owner;
         }
 
-        static SecurityIdentifier FindRecord(string marker, out string root)
+        static SecurityIdentifier FindRecord(string marker, out string root, out bool moving, string limit = null)
         {
             root = null;
+            moving = false;
 #if GOVERNOR_TEST_HOOKS
             string path = RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey;
 #else
@@ -443,7 +451,9 @@ namespace RooIndustries.Storage
                     if (value != null)
                     {
                         SecurityIdentifier owner;
-                        try { owner = new SecurityIdentifier(MovingOwner(value, name) ?? value as string); }
+                        var pending = MovingOwner(value, name);
+                        moving = pending != null;
+                        try { owner = new SecurityIdentifier(pending ?? value as string); }
                         catch (ArgumentException error)
                         {
                             throw Refused(LockRecordProblem.Damaged,
@@ -457,6 +467,7 @@ namespace RooIndustries.Storage
                     }
                     var recorded = FromFile(Path.Combine(name, RecordFile));
                     if (recorded != null) return recorded;
+                    if (name == limit) break;
                 }
                 return null;
             }
@@ -692,7 +703,9 @@ namespace RooIndustries.Storage
         public static Gate Open(string marker)
         {
             string root;
-            var sid = FindRecord(marker, out root);
+            bool moving;
+            var sid = FindRecord(marker, out root, out moving);
+            if (moving) throw Moved(root);
             if (sid == null)
                 throw Refused(LockRecordProblem.Missing,
                     "The folder " + marker + " has no lock record. Open the app as an administrator to repair it.");
@@ -792,24 +805,67 @@ namespace RooIndustries.Storage
             finally { DeleteBoundaryDescriptor(boundary); }
         }
 
-        public Publication(string path)
+        static InvalidDataException Moved(string root)
         {
-            string marker = Marker(Path.GetDirectoryName(Path.GetFullPath(path)));
+            return Refused(LockRecordProblem.Moving,
+                "The folder " + root + " moved or is still being moved. Nothing was saved. Open the app again.");
+        }
+
+        public Publication(string path) : this(path, null, false) { }
+
+        internal Publication(string path, SafeHandle temporary, bool copying)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(path));
+            string marker = Marker(folder);
             string root;
-            var sid = FindRecord(marker, out root);
+            bool moving;
+            var sid = FindRecord(marker, out root, out moving);
             if (sid == null) return;
             mutex = Open(root, sid);
+            bool held = false;
             try
             {
-                if (!mutex.WaitOne(5000))
-                    throw new IOException("The app is moving its data folder. Try saving again in a moment.");
+                try
+                {
+                    held = mutex.WaitOne(0);
+                    if (!held)
+                    {
+#if GOVERNOR_TEST_HOOKS
+                        if (Step != null) Step("waiting");
+#endif
+                        held = mutex.WaitOne(5000);
+                    }
+                }
+                catch (AbandonedMutexException)
+                {
+                    held = true;
+                    CheckLinks(path);
+                }
+                if (!held) throw new IOException("The app is moving its data folder. Try saving again in a moment.");
+                string current;
+                bool pending;
+                if (Marker(folder) != marker ||
+                    FindRecord(marker, out current, out pending, root) != sid || current != root ||
+                    !copying && (moving || pending)) throw Moved(root);
+                if (!copying)
+                {
+                    string resolved;
+                    try { resolved = Resolve(path, root); }
+                    catch (UnauthorizedAccessException error)
+                    {
+                        error.Data["PathRejected"] = true;
+                        throw;
+                    }
+                    if (temporary != null && !String.Equals(Up(NtPath(temporary), 0), Up(resolved, 0),
+                        StringComparison.OrdinalIgnoreCase)) throw Moved(root);
+                }
             }
-            catch (AbandonedMutexException)
+            catch
             {
-                try { CheckLinks(path); }
-                catch { Dispose(); throw; }
+                if (held) Dispose();
+                else mutex.Dispose();
+                throw;
             }
-            catch { mutex.Dispose(); throw; }
         }
 
         static void CheckLinks(string path)
@@ -849,7 +905,7 @@ namespace RooIndustries.Storage
             for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
             {
                 int status;
-                using (new Publication(path))
+                using (new Publication(path, stream.SafeFileHandle, false))
                 {
 #if GOVERNOR_TEST_HOOKS
                     if (Step != null) Step("locked");

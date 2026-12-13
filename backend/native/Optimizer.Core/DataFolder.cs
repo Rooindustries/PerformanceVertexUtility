@@ -216,7 +216,11 @@ public static class DataFolder
         var marker = PolicyRootSecurity.MarkerName(root);
         if (PolicyRootSecurity.Moving(marker)) PolicyRootSecurity.Secure(root, Kind);
         if (Load(marker) is null) return;
-        using var mutex = RooIndustries.Storage.Publication.Open(marker, RooIndustries.Storage.Publication.Recorded(marker) ?? throw RooIndustries.Storage.Publication.Refused(RooIndustries.Storage.LockRecordProblem.Missing, "The data folder has a move to finish but no protection record. Open the app as an administrator to protect it again."));
+        if (!PolicyRootSecurity.Marked(marker))
+            throw RooIndustries.Storage.Publication.Refused(RooIndustries.Storage.LockRecordProblem.Missing,
+                "The data folder has a move to finish but no protection record. "
+                + "Open the app as an administrator to protect it again.");
+        using var mutex = RooIndustries.Storage.Publication.Open(marker);
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
         if (!held) throw new IOException("The data folder move is still in progress: " + root);

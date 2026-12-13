@@ -215,6 +215,10 @@ static class DataRootChild
                         return;
                     }
                     Thread.Sleep(TimeSpan.FromMinutes(3)); return;
+                case "--child-resume-data":
+                    DataFolder.ResumeInterrupted(args[1]);
+                    Console.WriteLine("RESUMED " + args[1]);
+                    return;
                 case "--child-secure-data":
                     var migrated = PolicyRootSecurity.Secure(args[1], DataFolder.Kind);
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);
