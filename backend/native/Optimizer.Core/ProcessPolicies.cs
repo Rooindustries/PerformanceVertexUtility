@@ -485,7 +485,7 @@ public sealed class ProcessPolicyStore
         var status = Status();
         if (status.HostRunning is null) throw new InvalidOperationException(status.Error);
         if (status.HostRunning == false) return false;
-        OperationFiles.Write(StopPath, new PolicyStopRequest(OperationOwner.Current(), status.State!.Host!));
+        OperationFiles.Write(StopPath, new PolicyStopRequest(OperationOwner.Current(), status.State!.Host!), unlinked: true);
         return true;
     }
 
@@ -759,6 +759,7 @@ public sealed partial class ProcessPolicyHost
         TestStorage.Data(_store.HeartbeatPath);
 #endif
         using var file = new FileStream(_store.HeartbeatPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 0);
+        if (!RooIndustries.Storage.Publication.OpenedAt(file.SafeFileHandle, _store.HeartbeatPath)) throw RooIndustries.Storage.Publication.Redirected(_store.HeartbeatPath);
         var length = (int)Math.Max(json.Length, Math.Min(file.Length, 4096));
         var bytes = new byte[length];
         Array.Fill(bytes, (byte)' ');
@@ -1447,7 +1448,7 @@ public sealed partial class ProcessPolicyHost
         var bytes = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
         if (_lastSavedState is not null && bytes.AsSpan().SequenceEqual(_lastSavedState)) return;
         _state.UpdatedAtUtc = DateTime.UtcNow;
-        OperationFiles.Write(_store.StatePath, _state);
+        OperationFiles.Write(_store.StatePath, _state, unlinked: true);
         _lastSavedState = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
         foreach (var directory in _pruned) DeleteOperation(directory);
         _pruned.Clear();

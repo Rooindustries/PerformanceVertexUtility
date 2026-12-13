@@ -201,6 +201,33 @@ namespace RooIndustries.Storage
 
         public static string Marker(string folder) { return Canonical(folder).ToUpperInvariant(); }
 
+        public static string FinalPath(SafeHandle handle, uint flags = 0)
+        {
+            var buffer = new StringBuilder(1024);
+            uint length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, flags);
+            if (length >= buffer.Capacity)
+            {
+                buffer = new StringBuilder((int)length + 1);
+                length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, flags);
+            }
+            return length == 0 || length >= buffer.Capacity ? null : buffer.ToString();
+        }
+
+        public static bool OpenedAt(SafeHandle opened, string path)
+        {
+            string final = FinalPath(opened);
+            if (final == null) return false;
+            if (final.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) final = @"\\" + final.Substring(8);
+            else if (final.StartsWith(@"\\?\", StringComparison.Ordinal)) final = final.Substring(4);
+            return String.Equals(TrimFolder(final), Canonical(path), StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static UnauthorizedAccessException Redirected(string path)
+        {
+            return new UnauthorizedAccessException("The file " + path +
+                " resolves through a link to another place, so it is not trusted. Nothing was saved.");
+        }
+
         internal const string MarkerKey = @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
 
         public const string RecordFile = "lock-boundary.sid";
@@ -327,6 +354,7 @@ namespace RooIndustries.Storage
                 using (var handle = CreateFile(temporary, 0x40000000, FileShare.None, pointer, FileMode.CreateNew, 0x80, IntPtr.Zero))
                 {
                     if (handle.IsInvalid) Fail();
+                    if (!OpenedAt(handle, temporary)) throw Redirected(path);
                     using (var stream = new FileStream(handle, FileAccess.Write))
                     {
                         var bytes = Encoding.ASCII.GetBytes(boundary.Value);
@@ -680,6 +708,8 @@ namespace RooIndustries.Storage
         static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] info);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern uint GetLongPathName(string path, StringBuilder full, uint length);
+        [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandle(SafeHandle handle, StringBuilder path, uint length, uint flags);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool GetVolumePathName(string path, StringBuilder root, int length);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]

@@ -385,14 +385,15 @@ public static class GovernorLog
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
-            if (Linked(policyRoot) || Linked(Path.GetDirectoryName(path)!)) return;
+            if (!Resolves(policyRoot)) return;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            if (Linked(path) || Linked(path + ".1")) return;
+            if (!Resolves(Path.GetDirectoryName(path)!)) return;
             for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
             {
                 try
                 {
                     using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+                    if (!Publication.OpenedAt(log.SafeFileHandle, path)) return;
                     if (log.Length > Limit && Rotated(path)) continue;
                     if (unlessLast && LastEntry(log) == Entry(record)) return;
                     var lead = "";
@@ -417,11 +418,10 @@ public static class GovernorLog
         catch (UnauthorizedAccessException) { }
     }
 
-    private static bool Linked(string path)
+    private static bool Resolves(string folder)
     {
-        if (!Path.Exists(path)) return false;
-        using var handle = NativeFiles.OpenEntry(path, forDelete: false);
-        return NativeFiles.Info(handle).IsLink;
+        using var handle = NativeFiles.OpenTarget(folder);
+        return Publication.OpenedAt(handle, folder);
     }
 
     private static string? LastEntry(FileStream log)
@@ -447,8 +447,8 @@ public static class GovernorLog
 #endif
         try
         {
-            File.Move(path, path + ".1", true);
-            return true;
+            using var log = NativeFiles.OpenFile(path, forDelete: true);
+            return Publication.OpenedAt(log, path) && OperationFiles.Rename(log, path + ".1");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }

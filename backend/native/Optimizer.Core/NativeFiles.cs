@@ -121,13 +121,7 @@ internal static class NativeFiles
         return id.IndexOfAnyExcept((byte)0) < 0 || id.IndexOfAnyExcept((byte)0xFF) < 0 ? null : Convert.ToHexString(information);
     }
 
-    public static string? FinalPath(SafeFileHandle handle, uint flags = 0)
-    {
-        var buffer = new StringBuilder(1024);
-        var length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, flags);
-        if (length >= buffer.Capacity) { buffer = new StringBuilder((int)length + 1); length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, flags); }
-        return length == 0 || length >= buffer.Capacity ? null : buffer.ToString();
-    }
+    public static string? FinalPath(SafeFileHandle handle, uint flags = 0) => RooIndustries.Storage.Publication.FinalPath(handle, flags);
 
     public static bool Inside(string? path, string folder)
         => path is not null && path.Length > folder.Length + 1 && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && path[folder.Length] == Path.DirectorySeparatorChar;
@@ -413,8 +407,6 @@ internal static class NativeFiles
     private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out ByHandle information);
-    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint length, uint flags);
     [DllImport("kernel32.dll", EntryPoint = "QueryDosDeviceW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint QueryDosDevice(string name, StringBuilder target, uint length);
     [DllImport("kernel32.dll")]

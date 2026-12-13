@@ -150,12 +150,12 @@ public static class OperationFiles
         return element.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
-    public static void Write<T>(string path, T value) =>
-        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null));
+    public static void Write<T>(string path, T value, bool unlinked = false) =>
+        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null), unlinked);
 
-    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null);
+    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null, false);
 
-    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept)
+    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept, bool unlinked)
     {
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
@@ -164,7 +164,7 @@ public static class OperationFiles
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         void Publish()
         {
-            using var file = new TemporaryFile(path, replace && Publication.SupportsLinks(path));
+            using var file = new TemporaryFile(path, replace && Publication.SupportsLinks(path), unlinked);
             file.Stream.Write(bytes);
             file.Stream.Flush(flushToDisk: true);
 #if GOVERNOR_TEST_HOOKS
@@ -349,7 +349,7 @@ public static class OperationFiles
 
         private readonly bool link;
 
-        public TemporaryFile(string path, bool link)
+        public TemporaryFile(string path, bool link, bool unlinked)
         {
             target = path;
             this.link = link;
@@ -358,7 +358,16 @@ public static class OperationFiles
                 name = TemporaryPath(path);
                 var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero,
                     FileMode.CreateNew, link ? (uint)Publication.DeleteOnClose : 0, IntPtr.Zero);
-                if (!file.IsInvalid) { Stream = new FileStream(file, FileAccess.Write, 1); return; }
+                if (!file.IsInvalid)
+                {
+                    Stream = new FileStream(file, FileAccess.Write, 1);
+                    if (unlinked && !Publication.OpenedAt(file, name))
+                    {
+                        Dispose();
+                        throw Publication.Redirected(path);
+                    }
+                    return;
+                }
                 if (Marshal.GetLastWin32Error() != FileExists || attempt == 15) Fail();
             }
         }
@@ -411,6 +420,8 @@ public static class OperationFiles
             return !file.IsInvalid && Identity(file) == identity;
         }
     }
+
+    internal static bool Rename(SafeFileHandle file, string target) => Rename(file, target, RenameInfo, ReplaceExisting);
 
     private static bool Rename(SafeFileHandle file, string target, int kind, byte flags)
     {
