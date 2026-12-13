@@ -222,7 +222,7 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
     }
     if ($Splat) {
         foreach ($pair in $Node.KeyValuePairs) {
-            if ($pair.Item1.Value -eq 'ArgumentList') { Resolve-Value $pair.Item2 $Seen $Source $CanBeBlock }
+            if ($pair.Item1.Value -eq 'ArgumentList') { Resolve-Value $pair.Item2 $Seen $Source $CanBeBlock $true }
         }
         return
     }
@@ -352,11 +352,11 @@ function Get-ProcessArgument($Elements) {
                 'WhatIf','Confirm','Verbose','Debug') { continue }
             $argument = $element.Argument
             if (!$argument) { $argument = $Elements[++$i] }
-            if ($element.ParameterName -in 'ArgumentList','Args') { Resolve-Value $argument }
+            if ($element.ParameterName -in 'ArgumentList','Args') { Resolve-Value $argument -AsText $true }
         } elseif (!$hasPath) {
             $hasPath = $true
         } else {
-            Resolve-Value $element
+            Resolve-Value $element -AsText $true
         }
     }
 }
@@ -480,18 +480,15 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
                 $payloadNodes += $node.CommandElements[-1]
             } elseif ($name -in 'Start-Process','saps','start') {
                 foreach ($argument in (Get-ProcessArgument $node.CommandElements)) {
-                    $flag = $argument.Value
-                    if ($flag -isnot [StringConstantExpressionAst]) {
+                    $commandLine = $argument.Value
+                    if ($commandLine -isnot [StringConstantExpressionAst]) {
                         $unresolved = $true
                         $textToCheck += ' ' + $argument.Evidence
-                    } elseif ($flag.Value -match '(?s)(?:^|\s)-(Command|c)\s+(.+)$') {
+                    } elseif ($commandLine.Value -match '(?s)(?:^|\s)-(Command|c)\s+(.+)$') {
                         $body = $Matches[2].Trim()
-                        if ($body -match '^"(.+)"$') { $body = $Matches[1] }
+                        if ($body -match '(?s)^"(.*)"$') { $body = $Matches[1] }
                         $payloadNodes += [StringConstantExpressionAst]::new(
-                            $flag.Extent, $body, [StringConstantType]::DoubleQuoted)
-                    } elseif ($flag.Value -match '^-(Command|c)$' -and $flag.Parent -is [ArrayLiteralAst]) {
-                        $items = $flag.Parent.Elements
-                        $payloadNodes += $items[$items.IndexOf($flag) + 1]
+                            $commandLine.Extent, $body, [StringConstantType]::DoubleQuoted)
                     }
                 }
             } elseif ($node -is [CommandAst]) {

@@ -508,6 +508,21 @@ def fixture_cleanup_negative_controls():
                 "'-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))")
     cases['process argument governor'] = ([], {ps: governor}, [])
 
+    quoted = """'-Command','"Remove-Item -LiteralPath C:\\fixture -Recurse -Force"'"""
+    split = r"'-Command','& {', 'Remove-Item -LiteralPath C:\fixture -Recurse -Force', '}'"
+    for label, source in {
+        'quoted': f'Start-Process pwsh -ArgumentList {quoted}',
+        'copy': f'$args1 = @({quoted})\n$copy = $args1\nStart-Process pwsh $copy',
+        'splat': f'$opts = @{{ArgumentList = @({quoted})}}\nStart-Process pwsh @opts',
+        'split': f'Start-Process pwsh -ArgumentList {split}',
+        'unresolved': f"$part = {payload}\nStart-Process pwsh -ArgumentList '-c','& {{',$part,$end",
+    }.items():
+        path = f'backend/scripts/Test-ProcessArguments-{label}'
+        safe = source.replace('Remove-Item', 'Get-ChildItem')
+        cases[f'process arguments / {label}'] = (
+            [], {path + '.ps1': source, path + '-safe.ps1': safe},
+            [f'{path}.ps1:{len(source.splitlines())}: unsafe recursive cleanup'])
+
     mixed = {}
     mixed_findings = []
     bad_command = 'Remove-Item -LiteralPath C:\\fixture -Recurse -Force'
