@@ -716,9 +716,8 @@ function Assert-RooIndustriesCleanupExclusions {
     try {
         & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets|Out-Null
     } catch {
-        $targetList = [string]::Join(', ', @($Targets))
         throw [System.InvalidOperationException]::new(
-            ('Cleanup exclusions failed for targets: ' + $targetList + '. ' + [string]$_.Exception.Message),
+            [string]$_.Exception.Message,
             $_.Exception
         )
     }

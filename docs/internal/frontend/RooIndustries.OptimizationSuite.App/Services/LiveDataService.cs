@@ -653,7 +653,8 @@ public sealed partial class LiveDataService
         => (await GetCleanupManifestResultAsync(appId, ct)).Value;
 
     public Task<LiveDataResult<UninstallCleanupExecutionPlan>> GetUninstallCleanupExecutionPlanResultAsync(string appId, CancellationToken ct = default)
-        => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct, [("-AppId", appId)]);
+        => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct,
+            [("-AppId", appId), .. OptimizerService.CleanupFixtureArguments(acceptsMarkerKey: false)]);
     public async Task<UninstallCleanupExecutionPlan?> GetUninstallCleanupExecutionPlanAsync(string appId, CancellationToken ct = default)
         => (await GetUninstallCleanupExecutionPlanResultAsync(appId, ct)).Value;
 

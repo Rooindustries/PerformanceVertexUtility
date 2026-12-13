@@ -5,6 +5,8 @@ param(
     [string]$InventoryPath = '',
     [string]$ScanPath = '',
     [string]$PolicyPath = '',
+    [string]$FixtureDataRoot = '',
+    [switch]$AllowFixtureExecution,
     [string]$OutputPath = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -41,7 +43,9 @@ function Get-CleanupManifestForPlan {
         [string]$CleanupManifestPath,
         [string]$ScanPath,
         [string]$AppId,
-        [string]$InventoryPath
+        [string]$InventoryPath,
+        [string]$FixtureDataRoot,
+        [switch]$AllowFixtureExecution
     )
 
     if (-not [string]::IsNullOrWhiteSpace($CleanupManifestPath)) {
@@ -57,6 +61,10 @@ function Get-CleanupManifestForPlan {
     } else {
         $args['AppId'] = $AppId
         if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) { $args['InventoryPath'] = $InventoryPath }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($FixtureDataRoot)) {
+        $args['FixtureDataRoot'] = $FixtureDataRoot
+        if ($AllowFixtureExecution) { $args['AllowFixtureExecution'] = $true }
     }
     return ConvertFrom-RooIndustriesJsonOutput (& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') @args)
 }
@@ -102,7 +110,7 @@ function Test-ControlledUninstallRunnerImplemented {
 try {
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
-    $cleanupManifest = Get-CleanupManifestForPlan $CleanupManifestPath $ScanPath $AppId $InventoryPath
+    $cleanupManifest = Get-CleanupManifestForPlan $CleanupManifestPath $ScanPath $AppId $InventoryPath $FixtureDataRoot $AllowFixtureExecution
 
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
     $command = if ($commands.Count -gt 0) { $commands[0] } else { $null }

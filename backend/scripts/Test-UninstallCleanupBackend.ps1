@@ -322,6 +322,39 @@ try {
     } else {
         Add-Failure 'Cleanup deletion manifest is missing rollback/export metadata'
     }
+
+    $fixtureAppId = [string]((Get-Content -LiteralPath $sampleInventory -Raw | ConvertFrom-Json).apps[0].appId)
+    $fixturePlanOutput = & (Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1') -AppId $fixtureAppId -InventoryPath $sampleInventory -FixtureDataRoot $fixtureData -AllowFixtureExecution
+    $fixturePlan = ($fixturePlanOutput -join [Environment]::NewLine) | ConvertFrom-Json
+    if ($fixturePlan.status -ne 'failed' -and @($fixturePlan.errors).Count -eq 0) {
+        Add-Pass 'Uninstall cleanup execution plan builds its AppId manifest from fixture storage'
+    } else {
+        Add-Failure 'Uninstall cleanup execution plan did not build its AppId manifest from fixture storage'
+    }
+
+    $refusalArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'), '-AppId', $fixtureAppId, '-InventoryPath', $sampleInventory, '-FixtureDataRoot', $fixtureData)
+    $refusalStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), (Join-RooIndustriesWindowsArguments $refusalArgs))
+    $refusalStart.UseShellExecute = $false
+    $refusalStart.RedirectStandardOutput = $true
+    $refusalStart.RedirectStandardError = $true
+    $refusalProcess = [Diagnostics.Process]::Start($refusalStart)
+    try {
+        $refusalOutputTask = $refusalProcess.StandardOutput.ReadToEndAsync()
+        $refusalErrorTask = $refusalProcess.StandardError.ReadToEndAsync()
+        if (-not $refusalProcess.WaitForExit(30000)) {
+            $refusalProcess.Kill()
+            throw 'Uninstall cleanup fixture refusal did not finish.'
+        }
+        $refusalOutput = $refusalOutputTask.GetAwaiter().GetResult()
+        $null = $refusalErrorTask.GetAwaiter().GetResult()
+        if ($refusalProcess.ExitCode -ne 0 -and $refusalOutput.Contains('Fixture storage requires AllowFixtureExecution.')) {
+            Add-Pass 'Uninstall cleanup execution plan refuses fixture storage without opt-in'
+        } else {
+            Add-Failure 'Uninstall cleanup execution plan did not refuse fixture storage without opt-in'
+        }
+    } finally {
+        $refusalProcess.Dispose()
+    }
 } catch {
     Add-Failure "Cleanup deletion manifest preview failed: $($_.Exception.Message)"
 } finally {
