@@ -53,12 +53,12 @@ $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 2 }
 $path = Join-Path $PSScriptRoot ('baselines\' + $Slot + '.json')
 [IO.File]::WriteAllText((Join-Path $env:TMP ($Slot + '.waiting')), '')
+while (-not (Test-Path -LiteralPath (Join-Path $env:TMP 'go'))) { Start-Sleep -Milliseconds 50 }
 Write-RooIndustriesOperationJson @{ writer = $Slot } $path
 '@ | Set-Content -LiteralPath $worker -Encoding UTF8
         Import-RooIndustriesTemporaryFile
         [RooIndustries.Storage.Publication]::Record($data, $users)
         $gate = [RooIndustries.Storage.Publication]::Open([RooIndustries.Storage.Publication]::Marker($data))
-        [void]$gate.WaitOne()
         foreach ($slot in 'first','second') {
             $name = 'RooIndustries' + [Guid]::NewGuid().ToString('N').Substring(0, 7)
             $random = [byte[]]::new(32)
@@ -80,6 +80,8 @@ Write-RooIndustriesOperationJson @{ writer = $Slot } $path
         }
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while (-not ((Test-Path -LiteralPath (Join-Path $scratch 'first.waiting')) -and (Test-Path -LiteralPath (Join-Path $scratch 'second.waiting'))) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 100 }
+        [void]$gate.WaitOne()
+        [IO.File]::WriteAllText((Join-Path $scratch 'go'), '')
         Start-Sleep -Seconds 2
         $waiting = (Test-Path -LiteralPath (Join-Path $scratch 'first.waiting')) -and (Test-Path -LiteralPath (Join-Path $scratch 'second.waiting')) -and
             @($writers | Where-Object HasExited).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $data 'first.json')) -and -not (Test-Path -LiteralPath (Join-Path $data 'second.json'))
