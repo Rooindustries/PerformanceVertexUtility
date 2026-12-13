@@ -281,6 +281,7 @@ FileChecks.Run(Check);
 #if GOVERNOR_TEST_HOOKS
 TreeDeleteChecks.Run(Check);
 SealSwapChecks.Run(Check);
+LinkSwapChecks.Run(Check);
 #endif
 FileConflictChecks.Run(Check);
 RefusalChecks.Run(Check);

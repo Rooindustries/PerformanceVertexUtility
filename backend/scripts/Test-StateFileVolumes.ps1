@@ -215,15 +215,27 @@ try {
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Test-SharedPublication
     $recordTarget = Join-Path $root 'record-target'
+    $recordData = Join-Path $recordTarget 'data'
     $recordLink = Join-Path $root ('record-link-' + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path (Join-Path $recordTarget 'data') | Out-Null
+    $folderLink = Join-Path $root ('record-folder-link-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $recordData | Out-Null
     New-Item -ItemType Junction -Path $recordLink -Target $recordTarget | Out-Null
+    New-Item -ItemType Junction -Path $folderLink -Target $recordData | Out-Null
     try {
         Import-RooIndustriesTemporaryFile
-        $recorded = try { [RooIndustries.Storage.Publication]::Record((Join-Path $recordLink 'data'), [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')); 'recorded' } catch { $_.Exception.GetBaseException().Message }
-        $left = @(Get-ChildItem -LiteralPath (Join-Path $recordTarget 'data') -Force | ForEach-Object { $_.Name })
-        Check ($recorded -like '*resolves through a link*' -and $left.Count -eq 0) ('A lock record saved through a linked folder is refused and leaves no record or temporary file there: ' + $recorded + ' ' + ($left -join ','))
-    } finally { [IO.Directory]::Delete($recordLink, $false) }
+        function Set-LinkOwner([string]$Link, [string]$Sid) { $out = @(& icacls.exe $Link /setowner ('*' + $Sid) /L 2>&1); if ($LASTEXITCODE -ne 0) { throw ('The fixture link ' + $Link + ' could not be given to ' + $Sid + ': ' + ($out -join ' ')) } }
+        function Save-Record([string]$Folder) { try { [RooIndustries.Storage.Publication]::Record($Folder, [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')); 'recorded' } catch { $_.Exception.GetBaseException().Message } }
+        function Get-Left { @(Get-ChildItem -LiteralPath $recordData -Force | ForEach-Object { $_.Name }) -join ',' }
+        Set-LinkOwner $recordLink ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        $userOwned = Save-Record (Join-Path $recordLink 'data'); $userLeft = Get-Left
+        Set-LinkOwner $folderLink 'S-1-5-32-544'
+        $atFolder = Save-Record $folderLink; $folderLeft = Get-Left
+        Set-LinkOwner $recordLink 'S-1-5-32-544'
+        $adminOwned = Save-Record (Join-Path $recordLink 'data'); $adminLeft = Get-Left
+        Check ($userOwned -like ('*The link ' + $recordLink + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userLeft -eq '') ('A lock record saved through a link above its folder that this user owns is refused naming the link and leaves no record or temporary file there: ' + $userOwned + ' ' + $userLeft)
+        Check ($atFolder -like ('*The link ' + $folderLink + ' is at or inside the folder it protects*') -and $folderLeft -eq '') ('A lock record saved into a folder that is itself a link Administrators own is refused naming the link and leaves nothing there: ' + $atFolder + ' ' + $folderLeft)
+        Check ($adminOwned -eq 'recorded' -and $adminLeft -eq 'lock-boundary.sid') ('A lock record saved through a link above its folder that Administrators own lands in the linked folder and nowhere else: ' + $adminOwned + ' ' + $adminLeft)
+    } finally { [IO.Directory]::Delete($recordLink, $false); [IO.Directory]::Delete($folderLink, $false) }
     $continueChecks = [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
     [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
     try {
