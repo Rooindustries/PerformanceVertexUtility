@@ -270,9 +270,9 @@ try
         case "policy-secure":
             RequireConfirmation(request);
             var securedRoot = Require(request.PolicyRoot, "policy root");
-            if (request.UserSid is null) DataFolder.EnsureFor(securedRoot);
-            data = new { migrated = PolicyRootSecurity.Secure(securedRoot, request.UserSid), report = PolicyRootSecurity.LastReport };
-            if (request.UserSid is null) ProcessPolicyAdoption.Adopt(securedRoot);
+            DataFolder.EnsureFor(securedRoot);
+            data = new { migrated = PolicyRootSecurity.Secure(securedRoot), report = PolicyRootSecurity.LastReport };
+            ProcessPolicyAdoption.Adopt(securedRoot);
             break;
         case "policy-adopt":
             RequireConfirmation(request);
@@ -551,7 +551,6 @@ sealed record HostRequest
     public string? RuleId { get; init; }
     public double? DurationSeconds { get; init; }
     public bool? Paused { get; init; }
-    public string? UserSid { get; init; }
     public string? QueueJournalPath { get; init; }
     public string? AppId { get; init; }
     public string[]? ItemIds { get; init; }

@@ -57,12 +57,11 @@ public static class PolicyRootSecurity
     public static event Action<MigrationProgress>? Progress;
     public static MigrationReport? LastReport { get; private set; }
 
-    public static bool Secure(string root, string? userSid = null) => Secure(root, ProtectedFolder.Rules, userSid);
+    public static bool Secure(string root) => Secure(root, ProtectedFolder.Rules);
 
-    public static bool Secure(string root, ProtectedFolder kind, string? userSid = null)
-        => Secure(root, kind, userSid, repairMarked: false);
+    public static bool Secure(string root, ProtectedFolder kind) => Secure(root, kind, repairMarked: false);
 
-    internal static void RepairMarkedDataRoot(string root) => Secure(root, DataFolder.Kind, null, repairMarked: true);
+    internal static void RepairMarkedDataRoot(string root) => Secure(root, DataFolder.Kind, repairMarked: true);
 
     private sealed record RootRepair(string Owner, string Root, string? KeptAt, string Phase);
 
@@ -125,7 +124,7 @@ public static class PolicyRootSecurity
         return true;
     }
 
-    private static bool Secure(string root, ProtectedFolder kind, string? userSid, bool repairMarked)
+    private static bool Secure(string root, ProtectedFolder kind, bool repairMarked)
     {
         root = Normalize(root);
 #if GOVERNOR_TEST_HOOKS
@@ -138,19 +137,12 @@ public static class PolicyRootSecurity
         var name = Path.GetFileName(root);
         RequireElevated(kind);
         using var identity = WindowsIdentity.GetCurrent();
-        var user = userSid is null ? identity.User ?? throw new InvalidOperationException("The current Windows user SID is unavailable.") : new SecurityIdentifier(userSid);
+        var user = identity.User ?? throw new InvalidOperationException("The current Windows user SID is unavailable.");
         var marker = MarkerName(root);
         using (var markers = Registry.LocalMachine.OpenSubKey(MarkerKey))
             if (markers?.GetValue(marker) is { } saved && !string.Equals(saved as string, user.Value, StringComparison.Ordinal))
                 throw new UnauthorizedAccessException("The protected folder marker belongs to another Windows user.");
-        if (user != identity.User && Marked(marker))
-        {
-            using var markers = Registry.LocalMachine.OpenSubKey(MarkerKey);
-            if (markers?.GetValue(marker) is not string owner || owner != user.Value || !Directory.Exists(root) || Problem(root, kind) is not null)
-                throw new UnauthorizedAccessException("The protected folder does not belong to that Windows user or is missing or damaged.");
-            return false;
-        }
-        var local = Canonical(user == identity.User ? RuntimeEnvironment.LocalAppData : RuntimeEnvironment.UserFolder(user.Value, ProfilePath(user), false));
+        var local = Canonical(RuntimeEnvironment.LocalAppData);
         if (!Canonical(root).StartsWith(local + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The " + kind.Label + " must be inside the Windows user's local app data.");
         using var mutex = Publication.Open(marker, user);
@@ -961,14 +953,6 @@ public static class PolicyRootSecurity
     public static void RequireConfirmedEarlierVersion(string file, bool confirmed)
     {
         if (!confirmed && SavedBeforeProtection(file)) throw new EarlierVersionException(EarlierVersion.Refusal);
-    }
-
-    private static string ProfilePath(SecurityIdentifier user)
-    {
-        using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + user.Value);
-        var raw = key?.GetValue("ProfileImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-        var path = raw?.Replace("%SystemDrive%", Path.GetPathRoot(Environment.SystemDirectory)!.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-        return path is not null && path.Count(character => character == '%') < 2 && Path.IsPathFullyQualified(path) && Directory.Exists(path) ? path : throw new InvalidDataException("That Windows user has no profile on this PC.");
     }
 
     public static bool Elevated()
