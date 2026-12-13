@@ -51,14 +51,21 @@ if (args is ["--branding"]) { BrandCompatibilityChecks.Run(Check); return; }
 if (args is ["--marked-root-start", var markedParent, var markedHive, .. var markedOptions]) { DataFolderChecks.MarkedRootChild(markedParent, markedHive, markedOptions.Contains("acknowledge")); return; }
 if (args is ["--data-folder", .. var scenarios])
 {
-    using var registryFixture = DataRootHarness.CreateRegistryFixture();
+    using var dataFolderFixture = DataRootHarness.CreateRegistryFixture();
     DataFolderChecks.Run(Check, scenarios);
     return;
 }
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }
 if (args is ["--files"]) { FileChecks.Run(Check); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
 if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.Run(Check); RegistryRefusalChecks.Run(Check); return; }
-if (args is ["--policies"]) { ProcessIdentityChecks.Run(Check); PolicyChecks.Run(Check); PrunedOperationChecks.Run(Check); return; }
+if (args is ["--policies"])
+{
+    using var policyFixture = DataRootHarness.CreateRegistryFixture();
+    ProcessIdentityChecks.Run(Check);
+    PolicyChecks.Run(Check);
+    PrunedOperationChecks.Run(Check);
+    return;
+}
 if (args is ["--alias-ownership-probe", var aliasRoot, var aliasPeer]) { AliasOwnershipChecks.Probe(aliasRoot, aliasPeer); return; }
 if (args is ["--alias-ownership"]) { AliasOwnershipChecks.Run(Check); return; }
 #if GOVERNOR_TEST_HOOKS
@@ -71,13 +78,20 @@ if (args is ["--published-paths", .. var publishedScenarios]) { PublishedPathChe
 if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerChecks.Run(Check); ExclusionChecks.Run(Check); return; }
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
-if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); return; }
+if (args is ["--governor-restore"])
+{
+    using var restoreFixture = DataRootHarness.CreateRegistryFixture();
+    GovernorRestoreChecks.Run(Check);
+    TemporaryRecordChecks.Run(Check);
+    return;
+}
 var processOnly = args is ["--process-controls"];
 if (args.Length != 0 && !processOnly) throw new ArgumentException("Unknown validation area.");
+using var runFixture = processOnly ? null : DataRootHarness.CreateRegistryFixture();
 if (!processOnly)
 {
 BrandCompatibilityChecks.Run(Check);
-using (DataRootHarness.CreateRegistryFixture()) DataFolderChecks.Run(Check, []);
+DataFolderChecks.Run(Check, []);
 using (var self = Process.GetCurrentProcess())
 {
     for (var index = 0; index < 64; index++) OperationOwner.Current();

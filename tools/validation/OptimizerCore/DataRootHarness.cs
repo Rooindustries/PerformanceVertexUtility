@@ -23,21 +23,37 @@ static class DataRootHarness
     private sealed class RegistryFixtureScope : IDisposable
     {
         private const string Variable = "ROO_INDUSTRIES_TEST_REGISTRY_ROOT";
-        private readonly OwnedRegistryKey key;
+        private readonly OwnedRegistryKey machineKey;
+        private readonly OwnedRegistryKey userKey;
         private readonly string? previous;
 
         public RegistryFixtureScope(string root)
         {
             previous = Environment.GetEnvironmentVariable(Variable);
-            key = OwnedRegistryKey.Create(Registry.LocalMachine, root);
-            try { Environment.SetEnvironmentVariable(Variable, root); }
-            catch { key.Dispose(); throw; }
+            machineKey = OwnedRegistryKey.Create(Registry.LocalMachine, root);
+            OwnedRegistryKey? currentUserKey = null;
+            try
+            {
+                currentUserKey = OwnedRegistryKey.Create(Registry.CurrentUser, root);
+                Environment.SetEnvironmentVariable(Variable, root);
+                userKey = currentUserKey;
+            }
+            catch
+            {
+                currentUserKey?.Dispose();
+                machineKey.Dispose();
+                throw;
+            }
         }
 
         public void Dispose()
         {
             try { Environment.SetEnvironmentVariable(Variable, previous); }
-            finally { key.Dispose(); }
+            finally
+            {
+                try { userKey.Dispose(); }
+                finally { machineKey.Dispose(); }
+            }
         }
     }
 #endif
