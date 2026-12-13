@@ -29,7 +29,10 @@ $finish = @'
     guardCreated = $null -ne $guardRun
 }
 } catch {
-    if ($job) { $job.Dispose() }
+    if ($job) {
+        try { $job.Dispose() }
+        finally { $job.Release() }
+    }
     throw
 }
 '@
@@ -148,7 +151,6 @@ public static class DetachedWorker {
 $runOrder = {
     param($repoRoot, $ResultsRoot, $path, $Order, $ready, $release, $reportOnly, $detached, $setup, $runSuite)
     $ErrorActionPreference = 'Stop'
-    Export-ModuleMember -Function @()
     . ([scriptblock]::Create($setup))
     $realSnapshot = (Get-Command Add-BaselineDescendants).ScriptBlock
     $realProcesses = (Get-Command Get-BaselineProcesses).ScriptBlock
@@ -295,7 +297,12 @@ $runOrder = {
     try {
         & ([scriptblock]::Create($runSuite))
     } catch {
-        if ($worker.process) { $worker.process.Dispose() }
+        try {
+            $failure = Stop-RooIndustriesTestProcess $worker.process
+            if ($failure) { throw "$($_.Exception.Message) $failure" }
+        } finally {
+            if ($worker.process) { $worker.process.Dispose() }
+        }
         throw
     }
 }
@@ -306,9 +313,21 @@ function Invoke-Suite([string]$Order, $ready, $release, $received, $reportOnly, 
     [IO.File]::WriteAllText($path, $fixture)
     Assert-RooIndustriesValidationScript $path
     $parameters = $repoRoot, $ResultsRoot, $path, $Order, $ready, $release, $reportOnly, $detached, $setup, $runSuite
-    $run = New-Module -ScriptBlock $runOrder -ArgumentList $parameters -ReturnResult
-    $worker = $run.worker
+    $state = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    $space = [runspacefactory]::CreateRunspace($Host, $state)
+    $call = $null
+    $worker = $null
     try {
+        $space.Open()
+        $call = [powershell]::Create()
+        $call.Runspace = $space
+        [void]$call.AddScript($runOrder.ToString())
+        foreach ($argument in $parameters) { [void]$call.AddArgument($argument) }
+        $output = $call.Invoke()
+        $run = $output[-1]
+        $worker = $run.worker
+        if ($call.HadErrors) { throw $call.Streams.Error[0] }
+        if ($output.Count -ne 1) { throw "$Order returned $($output.Count) suite results." }
         if ($Order -eq 'BeforeSignal') {
             if ($run.harnessVisible -or -not $run.guardCreated -or
                 (Get-Variable guardRun -ErrorAction SilentlyContinue)) {
@@ -359,8 +378,17 @@ function Invoke-Suite([string]$Order, $ready, $release, $received, $reportOnly, 
             $expected = $Order -notin 'Ignore','LateBreakaway','ReusedChild' -and -not ($worker.process -and $role -eq 'nested')
             if ([IO.File]::Exists($folder + '.done') -ne $expected -or [IO.Directory]::Exists($folder) -eq $expected) { throw "$Order failed cleanup for $role." }
         }
+    } catch {
+        $failure = Stop-RooIndustriesTestProcess $worker.process
+        if ($failure) { throw "$($_.Exception.Message) $failure" }
+        throw
     } finally {
-        if ($worker.process) { $worker.process.Dispose() }
+        try {
+            if ($worker.process) { $worker.process.Dispose() }
+        } finally {
+            try { if ($call) { $call.Dispose() } }
+            finally { $space.Dispose() }
+        }
     }
 }
 
