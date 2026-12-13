@@ -105,7 +105,18 @@ Write-RooIndustriesOperationJson @{ writer = $Slot } $path
         $label = 'Two standard accounts and the runner save into one shared baseline folder'
         Check ($reasons.Count -eq 0) ($label + $detail)
     } catch {
-        Check $false ('The shared baseline save check stopped with ' + $_.Exception.GetBaseException().GetType().Name)
+        $failure = $_
+        $baseException = $failure.Exception.GetBaseException()
+        $nativeError = ''
+        if ($baseException -is [System.ComponentModel.Win32Exception]) {
+            $nativeError = ', native error code ' + $baseException.NativeErrorCode
+        }
+        $scriptName = [IO.Path]::GetFileName($failure.InvocationInfo.ScriptName)
+        $scriptLine = $failure.InvocationInfo.ScriptLineNumber
+        $hresult = $baseException.HResult.ToString('X8')
+        Check $false ('The shared baseline save check stopped with ' + $baseException.GetType().Name +
+            ' (HResult 0x' + $hresult + $nativeError + '): ' + $baseException.Message +
+            ' at ' + $scriptName + ':' + $scriptLine)
     } finally {
         if ($gate) { $gate.Dispose() }
         foreach ($process in $writers) {
