@@ -413,15 +413,14 @@ function Assert-RecoveryEqual($Expected,$Actual,[string]$Label) {
     if(-not$difference.Count){return}
     $rows=@($difference|ForEach-Object {
         $row=[string]$_.InputObject
-        $row=[regex]::Replace($row,'(?i)(?<![\p{L}\p{N}_])S-1-(?:\d+-)*\d+(?![\p{L}\p{N}_-])','<sid>')
-        if($env:USERNAME){
-            $pattern='(?i)(?<![\p{L}\p{N}_])'+[regex]::Escape($env:USERNAME)
-            $pattern+='(?![\p{L}\p{N}_])'
+        $row=[regex]::Replace($row,'(?i)(?<![\p{L}\p{N}_])S-1-\d+(?:-\d+)+','<sid>')
+        $row=[regex]::Replace($row,'(?i)(\\+Users\\+)[^\\/"\s]+','${1}<user>')
+        if($env:USERNAME -and $env:USERNAME.Length -ge 3){
+            $pattern='(?i)'+[regex]::Escape($env:USERNAME)
             $row=[regex]::Replace($row,$pattern,'<user>')
         }
-        if($env:COMPUTERNAME){
-            $pattern='(?i)(?<![\p{L}\p{N}_])'+[regex]::Escape($env:COMPUTERNAME)
-            $pattern+='(?![\p{L}\p{N}_])'
+        if($env:COMPUTERNAME -and $env:COMPUTERNAME.Length -ge 3){
+            $pattern='(?i)'+[regex]::Escape($env:COMPUTERNAME)
             $row=[regex]::Replace($row,$pattern,'<machine>')
         }
         $side=if($_.SideIndicator -ceq '<='){'before'}else{'after'}
@@ -722,10 +721,10 @@ function Open-RecoveryEpoch([ValidateSet('validators','installed')][string]$Labe
     $d=Join-Path $backup ('epoch-'+$Label)
     if(Test-Path -LiteralPath $d){throw 'Completed recovery epoch cannot be reused'}
     & $AssertIdle
-    foreach($f in $s.folders){Assert-RecoveryEqual @($f.expected) @(Get-TreeFingerprint (Join-Path $local $f.name)) 'baseline drift between epochs'}
+    foreach($f in $s.folders){Assert-RecoveryEqual @($f.expected) @(Get-TreeFingerprint (Join-Path $local $f.name)) ('baseline drift between '+$Label+' epoch '+$f.name)}
     $current=@(Get-RecoveryRegistry $rooHklm)+@(Get-RecoveryRegistry $stateKey)
-    Assert-RecoveryEqual @($s.registry|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @($current|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) 'registry baseline drift between epochs'
-    Assert-RecoveryEqual @($s.auxiliary|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @(Get-RecoveryAuxiliaryBaseline|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) 'auxiliary baseline drift between epochs'
+    Assert-RecoveryEqual @($s.registry|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @($current|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) ('registry baseline drift before '+$Label+' epoch')
+    Assert-RecoveryEqual @($s.auxiliary|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @(Get-RecoveryAuxiliaryBaseline|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) ('auxiliary baseline drift before '+$Label+' epoch')
     New-SealedDirectory $d
     Save-RecoveryJson (Join-Path $d 'lease.json') @{label=$Label;startUtc=[DateTime]::UtcNow.ToString('o');baselineHash=$s.baselineHash;sid=$s.sid;roots=@($s.folders.name);siblings=@(Get-ChildItem -LiteralPath $local -Force|ForEach-Object Name)}
     $script:epochDir=$d
