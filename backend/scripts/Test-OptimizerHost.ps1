@@ -25,7 +25,7 @@ $kits=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
 $tools=@(Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue|Sort-Object Name -Descending)
 $makeappx=@($tools|ForEach-Object {Join-Path $_.FullName 'x64\makeappx.exe'}|Where-Object {Test-Path $_})[0]
 $hive=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
-function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output ('PASS '+$Message)}
+function Assert([bool]$Condition,[string]$Message,[object]$HostResult){if(-not $Condition){if($HostResult){$Message+=' (exit '+$HostResult.exit+': '+$HostResult.text+')'};throw $Message};Write-Output ('PASS '+$Message)}
 function New-FixturePackage([string]$Name,[string]$Version,[switch]$Framework,[string[]]$Needs=@()){
     $folder=[IO.Directory]::CreateDirectory((Join-Path $root ('store\'+$Name+'-'+$Version))).FullName
     $logo='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
@@ -114,14 +114,17 @@ if($Scenario -eq 'RequestFiles'){
     }
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null
-        $releaseHost=Join-Path $caseRoot 'release-host'
+        $releaseApp=Join-Path $caseRoot 'release-app'
+        $releaseHost=Join-Path $releaseApp 'backend\bin\optimizer'
         $build=Join-Path $caseRoot 'build'
         Publish-RooIndustriesValidationHost $DotNetPath $repoRoot $build $releaseHost @('-p:RooIndustriesRelease=true')
+        $profiles=Join-Path $repoRoot 'backend\profiles\protected-processes.json'
+        [IO.Directory]::CreateDirectory((Join-Path $releaseApp 'backend\profiles'))|Out-Null
+        Copy-Item -LiteralPath $profiles -Destination (Join-Path $releaseApp 'backend\profiles')
         $dll=Join-Path $releaseHost 'Optimizer.Host.dll'
         $applyActions=@('tweak-apply','tweak-restore','tweak-recover','process-apply','process-restore','cleanup-apply','cleanup-restore','cleanup-batch-apply','cleanup-batch-restore','cleanup-exclusions-save','rule-save','policy-stop','tweak-preview','tweak-catalog')
         $bareRepo=Join-Path $caseRoot 'bare-repo'
         [IO.Directory]::CreateDirectory((Join-Path $bareRepo 'backend\profiles'))|Out-Null
-        $profiles=Join-Path $repoRoot 'backend\profiles\protected-processes.json'
         Copy-Item -LiteralPath $profiles -Destination (Join-Path $bareRepo 'backend\profiles')
         $bareFixture=Join-Path $caseRoot 'tweak-fixture.json'
         foreach($name in $applyActions){
@@ -129,9 +132,9 @@ if($Scenario -eq 'RequestFiles'){
             $file=Join-Path $caseRoot ($name+'.json')
             [IO.File]::WriteAllText($file,$body)
             $viaFile=Invoke-HostRaw $dll $name $file ''
-            Assert ($viaFile.exit -ne 0 -and $viaFile.status -eq 'failed' -and $viaFile.message -ceq $stdinOnly) ('A release helper refuses a request file for '+$name)
+            Assert ($viaFile.exit -ne 0 -and $viaFile.status -eq 'failed' -and $viaFile.message -ceq $stdinOnly) ('A release helper refuses a request file for '+$name) $viaFile
             $viaInput=Invoke-HostRaw $dll $name '-' $body
-            Assert ($viaInput.message -cne $stdinOnly) ('A release helper still reads the same request from standard input for '+$name)
+            Assert ($viaInput.message -cne $stdinOnly) ('A release helper still reads the same request from standard input for '+$name) $viaInput
         }
         $echoRoot=Join-Path $caseRoot 'echo-root'
         [IO.Directory]::CreateDirectory((Join-Path $echoRoot 'backend\scripts'))|Out-Null
@@ -150,28 +153,32 @@ if($Scenario -eq 'RequestFiles'){
         $policyFile=Join-Path $caseRoot 'worker-request.json'
         [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
         $policy=Invoke-HostRaw $dll 'policy-run' $policyFile ''
-        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper still reads the scheduled governor request but only from its protected rules folder'
+        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper still reads the scheduled governor request but only from its protected rules folder' $policy
+        $outside=Join-Path $caseRoot 'release-host'
+        Copy-Item -LiteralPath $releaseHost -Destination $outside -Recurse
+        $damaged=Invoke-HostRaw (Join-Path $outside 'Optimizer.Host.dll') 'policy-run' $policyFile ''
+        Assert ($damaged.exit -ne 0 -and $damaged.message -clike '*install is damaged*') 'A release helper outside the app install refuses as a damaged install' $damaged
         $watchFile=Join-Path $caseRoot 'watch-request.json'
         [IO.File]::WriteAllText($watchFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;sessionRoot=$caseRoot;operationId='fixture'}|ConvertTo-Json -Compress))
         $watch=Invoke-HostRaw $dll 'protected-session-watch' $watchFile ''
-        Assert ($watch.exit -ne 0 -and $watch.message -cne $stdinOnly) 'A release helper still reads a session request file but refuses it outside the protected recovery folder'
+        Assert ($watch.exit -ne 0 -and $watch.message -cne $stdinOnly) 'A release helper still reads a session request file but refuses it outside the protected recovery folder' $watch
         $runFile=Join-Path $caseRoot 'run-request.json'
         [IO.File]::WriteAllText($runFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;sessionRoot=$caseRoot}|ConvertTo-Json -Compress))
         $run=Invoke-HostRaw $dll 'protected-session-run' $runFile ''
-        Assert ($run.exit -ne 0 -and $run.message -cne $stdinOnly) 'A release helper still reads a session run file but refuses it outside the protected recovery folder'
+        Assert ($run.exit -ne 0 -and $run.message -cne $stdinOnly) 'A release helper still reads a session run file but refuses it outside the protected recovery folder' $run
         $statusBody=(@{schemaVersion=1;repoRoot=$repoRoot}|ConvertTo-Json -Compress)
         foreach($set in @(@{name='DOTNET_NOLOGO';value='1'},@{name='COMPlus_ROO_INDUSTRIES_UNKNOWN_KNOB';value='1'},@{name='dotnet_gcserver';value='1'},@{name='COREHOST_TRACE';value='1'},@{name='COR_ENABLE_PROFILING';value='1'},@{name='CORECLR_ENABLE_PROFILING';value='1'})){
             [Environment]::SetEnvironmentVariable($set.name,$set.value,'Process')
             try {$refused=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable($set.name,$null,'Process')}
-            Assert ($refused.exit -ne 0 -and $refused.message -like ('*will not run with these .NET settings in its environment: '+$set.name+'.*')) ('A release helper refuses '+$set.name+' even though no list names it')
+            Assert ($refused.exit -ne 0 -and $refused.message -like ('*will not run with these .NET settings in its environment: '+$set.name+'.*')) ('A release helper refuses '+$set.name+' even though no list names it') $refused
             if($set.name -ceq 'COREHOST_TRACE'){Assert ($refused.stderr -match 'Tracing enabled @') 'The trace refusal captures native host diagnostics without emitting PowerShell errors';Write-Output ('Captured COREHOST_TRACE stderr lines: '+@($refused.stderr -split "`n").Count)}
         }
         [Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics','0','Process')
         try {$pinned=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics',$null,'Process')}
-        Assert ($pinned.message -notlike '*will not run with these*') 'A release helper accepts the diagnostics switch the launcher sets to 0'
+        Assert ($pinned.message -notlike '*will not run with these*') 'A release helper accepts the diagnostics switch the launcher sets to 0' $pinned
         [Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics','1','Process')
         try {$onValue=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics',$null,'Process')}
-        Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0'
+        Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0' $onValue
         $hooks=@(Get-HostHooks $releaseHost)
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
     } finally {
