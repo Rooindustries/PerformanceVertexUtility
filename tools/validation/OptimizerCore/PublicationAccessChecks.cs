@@ -19,6 +19,7 @@ static class PublicationAccessChecks
     {
         var type = Assembly.LoadFrom(governor).GetType("RooIndustries.Storage.Publication", true)!;
         using var user = StandardUser();
+        using (var runner = WindowsIdentity.GetCurrent()) Publication.Record(folder, runner.User!);
         Publication.Gate Secure() => Publication.Open(PolicyRootSecurity.MarkerName(folder));
         dynamic Governor()
         {
@@ -75,21 +76,23 @@ static class PublicationAccessChecks
         acl.AddAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
         var root = new DirectoryInfo(Path.Combine(folder, "custom"));
         root.Create(acl);
+        Publication.Record(root.FullName, Publication.Classify(root.FullName));
         var path = Path.Combine(root.FullName, "state.json");
         OperationFiles.WriteBytes(path, "private"u8.ToArray());
         var marker = Publication.Marker(root.FullName);
         IDisposable Open() => Publication.Open(marker);
+        var privateRecord = Publication.Recorded(marker) == owner;
         var privatePair = Contends(Open, Open);
         var shared = root.GetAccessControl();
         shared.AddAccessRule(new(users, FileSystemRights.CreateFiles, AccessControlType.Allow));
-        bool separate;
+        bool kept;
         try
         {
-            separate = !Contends(Open, () =>
+            kept = Contends(Open, () =>
             {
                 root.SetAccessControl(shared);
                 return Open();
-            });
+            }) && Publication.Recorded(marker) == owner && Publication.Classify(root.FullName) == users;
         }
         finally
         {
@@ -98,8 +101,9 @@ static class PublicationAccessChecks
             root.SetAccessControl(restore);
         }
         OperationFiles.WriteBytes(path, "restored"u8.ToArray());
-        check(privatePair && separate && Contends(Open, Open) && File.ReadAllText(path) == "restored",
-            "An owner-only custom folder uses a different save boundary from a shared folder");
+        check(privateRecord && privatePair && File.ReadAllText(path) == "restored",
+            "An owner-only custom folder records its owner as its save boundary");
+        check(kept, "A custom folder opened to Users after its record keeps the recorded save lock");
     }
 
     private static bool Contends(Func<dynamic> first, Func<dynamic> second)
@@ -160,6 +164,7 @@ static class PublicationAccessChecks
                 if (!standard) throw new InvalidOperationException("The disposable account is not a standard user.");
             }
             root = CreatePerUserRoot(folder, ownerSid);
+            Publication.Record(root, ownerSid);
             control = CreateControlFolder(ownerSid, sid!);
             var runtime = CreateRuntimeCopy(control, ownerSid, sid!);
             var marker = Publication.Marker(root);
@@ -170,7 +175,8 @@ static class PublicationAccessChecks
                 throw new InvalidOperationException("The disposable account returned no mutex squat result.");
             check(ready.Standard && ready.DifferentUser, "The squatter process has a distinct standard token");
             check(ready.GlobalHeld, "A second local account holds the legacy global save name");
-            check(!ready.PrivateHeld, "A second local account cannot create or open the private save namespace");
+            check(!ready.PrivateHeld && ready.NamespaceError == 5,
+                "A second local account is denied the private save namespace (error " + ready.NamespaceError + ")");
 
             var link = governor.GetMethod("Link", [typeof(FileStream), typeof(string)])!;
             var writes = new (string Name, Action<string, byte[]> Save)[]
@@ -209,9 +215,12 @@ static class PublicationAccessChecks
                     blocked.Add(write.Name + " (" + (error.InnerException ?? error).GetType().Name + ")");
                 }
             }
+            check(child.Alive, "The second local account held the legacy save name until the last save finished");
             check(blocked.Count == 0, blocked.Count == 0
                 ? "A second local account cannot block the backend, governor or app save"
                 : "A second local account blocked these saves: " + string.Join(", ", blocked));
+            File.WriteAllText(readyPath + ".release", "");
+            check(child.Exited(TimeSpan.FromSeconds(30)) == 0, "The second local account released its squat when told to");
         }
         finally
         {
@@ -261,14 +270,15 @@ static class PublicationAccessChecks
         var standard = identity.Groups?.Contains(users) == true && !principal.IsInRole(admins);
         var differentUser = squatterSid != ownerSid;
         using var global = HoldMutex(OldMutexName(marker), squatterSid);
-        using var privateNamespace = HoldPrivateNamespace(marker, ownerSid, squatterSid, out var privateMutex);
+        using var privateNamespace = HoldPrivateNamespace(marker, ownerSid, squatterSid, out var privateMutex, out var namespaceError);
         using (privateMutex)
         {
-            var result = new SquatReady(standard, differentUser, global != null, privateMutex != null);
+            var result = new SquatReady(standard, differentUser, global != null, privateMutex != null, namespaceError);
             var temporary = readyPath + ".tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(result));
             File.Move(temporary, readyPath);
-            Thread.Sleep(TimeSpan.FromMinutes(1));
+            var clock = Stopwatch.StartNew();
+            while (!File.Exists(readyPath + ".release") && clock.Elapsed < TimeSpan.FromMinutes(10)) Thread.Sleep(100);
         }
     }
 
@@ -476,9 +486,10 @@ static class PublicationAccessChecks
     }
 
     private static SquatNamespaceHandle? HoldPrivateNamespace(
-        string marker, SecurityIdentifier owner, SecurityIdentifier squatter, out SafeWaitHandle? mutex)
+        string marker, SecurityIdentifier owner, SecurityIdentifier squatter, out SafeWaitHandle? mutex, out int error)
     {
         mutex = null;
+        error = 0;
         var alias = PrivateAlias(marker, owner);
         var sidBytes = new byte[owner.BinaryLength];
         owner.GetBinaryForm(sidBytes, 0);
@@ -490,7 +501,6 @@ static class PublicationAccessChecks
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             var descriptor = Descriptor("D:(A;;GA;;;" + squatter.Value + ")");
             SquatNamespaceHandle space;
-            int error;
             try
             {
                 var attributes = new NativeSecurityAttributes
@@ -502,12 +512,15 @@ static class PublicationAccessChecks
                 error = Marshal.GetLastWin32Error();
             }
             finally { LocalFree(descriptor); }
-            if (space.IsInvalid)
+            if (!space.IsInvalid) error = 0;
+            else
             {
                 space.Dispose();
                 if (error != 183) return null;
                 space = OpenPrivateNamespace(boundary, alias);
+                error = Marshal.GetLastWin32Error();
                 if (space.IsInvalid) return DisposeAndReturn(space);
+                error = 0;
             }
             try
             {
@@ -571,7 +584,7 @@ static class PublicationAccessChecks
         return true;
     }
 
-    private sealed record SquatReady(bool Standard, bool DifferentUser, bool GlobalHeld, bool PrivateHeld);
+    private sealed record SquatReady(bool Standard, bool DifferentUser, bool GlobalHeld, bool PrivateHeld, int NamespaceError);
 
     private sealed class SquatProcess(SafeProcessHandle handle) : IDisposable
     {
@@ -589,6 +602,15 @@ static class PublicationAccessChecks
                 if (clock.Elapsed > TimeSpan.FromSeconds(60))
                     throw new InvalidOperationException("The disposable account did not establish the mutex squat.");
             }
+        }
+
+        public bool Alive => WaitForSingleObject(handle.DangerousGetHandle(), 0) == 0x102;
+
+        public uint Exited(TimeSpan timeout)
+        {
+            if (WaitForSingleObject(handle.DangerousGetHandle(), (uint)timeout.TotalMilliseconds) != 0) return uint.MaxValue;
+            GetExitCodeProcess(handle.DangerousGetHandle(), out var code);
+            return code;
         }
 
         public void Stop()
