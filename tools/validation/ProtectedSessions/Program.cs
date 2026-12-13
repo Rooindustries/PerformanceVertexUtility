@@ -160,6 +160,25 @@ try{
   File.WriteAllText(Path.Combine(root,"game-2","stop"),"");CheckGame(game,2);
  }
  worker.Dispose();worker=null;
+ var refusedPreview=Review("refused");var refusedRoot=Path.Combine(root,"session-refused");Directory.CreateDirectory(refusedRoot);activeRoots.Add(refusedRoot);var refusedRequest=Path.Combine(refusedRoot,"request.json");OperationFiles.Write(refusedRequest,new{schemaVersion=1,repoRoot=repo,sessionRoot=refusedRoot,previewPath=refusedPreview,reviewHash=OperationFiles.HashFile(refusedPreview),confirm=true});
+ var refusedTask=ProtectedSessions.StartTaskName(refusedRoot);
+ try{
+  Check(Shell("schtasks.exe",null,"/Create","/TN",refusedTask,"/TR","cmd.exe /d /c exit","/SC","ONCE","/ST","00:00","/F").Exit==0,"The refused session's start task exists before its worker runs");
+  var refusedBefore=(Oracle.Affinity(launcher),Oracle.Io(launcher),Oracle.Memory(launcher));string refusedError;int refusedExit;
+  using(var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,true)!){
+   var markerName=PolicyRootSecurity.MarkerName(fixture.Root);var savedMarker=markers.GetValue(markerName,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!;
+   try{
+    markers.SetValue(markerName,"S-1-5-32-544",RegistryValueKind.String);
+    var info=new ProcessStartInfo(workerExe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};info.ArgumentList.Add("run");info.ArgumentList.Add(refusedRequest);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);
+    using var refusedWorker=Process.Start(info)??throw new Exception("Fixture start failed");ownedProcesses.Add(refusedWorker,FixtureProcess.Started(refusedWorker,evidence));var stderr=refusedWorker.StandardError.ReadToEndAsync();
+    if(!refusedWorker.WaitForExit(60000))throw new TimeoutException("The refused session worker did not exit");refusedExit=refusedWorker.ExitCode;refusedError=stderr.Result;
+   }finally{markers.SetValue(markerName,savedMarker,RegistryValueKind.String);}
+  }
+  Check(refusedExit==2&&refusedError.Contains("must identify a Windows user",StringComparison.Ordinal),"A session worker whose folder's lock record names no Windows user exits with code 2 and names the reason on stderr");
+  Check(Directory.GetFileSystemEntries(refusedRoot).Select(Path.GetFileName).SequenceEqual(["request.json"]),"A refused session worker writes nothing into the refused folder");
+  Check(Shell("schtasks.exe",null,"/Query","/TN",refusedTask).Exit!=0,"A refused session worker still removes its start task");
+  Check((Oracle.Affinity(launcher),Oracle.Io(launcher),Oracle.Memory(launcher))==refusedBefore,"A refused session worker applies nothing to the launcher");
+ }finally{Shell("schtasks.exe",null,"/Delete","/TN",refusedTask,"/F");}
  var crashPreview=Review("crash");var crashRoot=Path.Combine(root,"session2");worker=Run(crashPreview,crashRoot);Until(()=>File.Exists(Path.Combine(crashRoot,"session.json"))&&State(crashRoot).Status=="armed","Crash-test session did not arm");
  using(var game=Launch(3)){
   Until(()=>State(crashRoot).Status=="active","Crash-test controls were not applied");CaughtWithin(crashRoot,game,"A new session catches its game within 50 ms");
