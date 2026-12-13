@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using RooIndustries.Optimizer;
 using RooIndustries.OptimizationSuite.Models;
 
 namespace RooIndustries.OptimizationSuite.Services;
@@ -644,7 +645,7 @@ public sealed partial class LiveDataService
         var generation = _cleanupReviewGeneration;
         var text = await RunBackendScriptResultAsync(
             "New-CleanupDeletionManifest.ps1", ct,
-            [("-AppId", appId), .. OptimizerService.CleanupFixtureArguments(acceptsMarkerKey: false)]);
+            [("-AppId", appId), .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false)]);
         var result = DeserializeResult<CleanupManifest>(text);
         if (result.Value is not null && text.Value is not null && generation == _cleanupReviewGeneration) _cleanupReview = new(appId, text.Value, generation);
         return result;
@@ -654,7 +655,7 @@ public sealed partial class LiveDataService
 
     public Task<LiveDataResult<UninstallCleanupExecutionPlan>> GetUninstallCleanupExecutionPlanResultAsync(string appId, CancellationToken ct = default)
         => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct,
-            [("-AppId", appId), .. OptimizerService.CleanupFixtureArguments(acceptsMarkerKey: false)]);
+            [("-AppId", appId), .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false)]);
     public async Task<UninstallCleanupExecutionPlan?> GetUninstallCleanupExecutionPlanAsync(string appId, CancellationToken ct = default)
         => (await GetUninstallCleanupExecutionPlanResultAsync(appId, ct)).Value;
 
@@ -705,7 +706,8 @@ public sealed partial class LiveDataService
                 ("-RollbackManifestPath", Path.Combine(runRoot, "rollback-manifest.json")),
             };
             if (_operationsRoot is not null) args.Add(("-DataRoot", Path.GetDirectoryName(Path.GetFullPath(_operationsRoot))!));
-            else args.AddRange(OptimizerService.CleanupFixtureArguments(acceptsMarkerKey: false, rootArgumentName: "-DataRoot", includeAllowFixtureExecution: false));
+            else args.AddRange(BrandCompatibility.CleanupLaunchArguments(
+                acceptsMarkerKey: false, rootArgumentName: "-DataRoot", optIn: false));
 
             if (!string.IsNullOrWhiteSpace(officialExecutable))
             {

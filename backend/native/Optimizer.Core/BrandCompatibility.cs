@@ -25,13 +25,26 @@ public static class BrandCompatibility
 #endif
         DefaultDataRoot(RuntimeEnvironment.LocalAppData));
     public static string LocalDataRoot => Local.Value;
-    public static (string? DataRoot, string? MarkerKey) TestStorageRoots(bool includeMarkerKey)
+    public static (string Name, object Value)[] CleanupLaunchArguments(
+        bool acceptsMarkerKey,
+        string? rootArgumentName = null,
+        string? rootSubdirectory = null,
+        bool optIn = true)
     {
 #if GOVERNOR_TEST_HOOKS
-        if (TestDataTree.Value is null) return (null, null);
-        return (LocalDataRoot, includeMarkerKey ? TestStorage.RegistryRoot : null);
+        if (TestDataTree.Value is null) return [];
+        rootArgumentName ??= "-FixtureDataRoot";
+        var root = rootSubdirectory is null ? LocalDataRoot : Path.Combine(LocalDataRoot, rootSubdirectory);
+        var markerKey = acceptsMarkerKey ? TestStorage.RegistryRoot : null;
+        if (markerKey is not null)
+            return optIn
+                ? [(rootArgumentName, root), ("-AllowFixtureExecution", true), ("-FixtureMarkerKey", markerKey)]
+                : [(rootArgumentName, root), ("-FixtureMarkerKey", markerKey)];
+        return optIn
+            ? [(rootArgumentName, root), ("-AllowFixtureExecution", true)]
+            : [(rootArgumentName, root)];
 #else
-        return (null, null);
+        return [];
 #endif
     }
 
