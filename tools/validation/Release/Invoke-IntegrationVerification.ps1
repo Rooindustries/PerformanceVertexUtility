@@ -401,7 +401,25 @@ function Recovery-Lines($Rows,[switch]$DataOnly) {
     @($Rows|ForEach-Object {if($DataOnly){[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256}|ConvertTo-Json -Compress}else{[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256;sddl=$_.sddl;control=$_.control}|ConvertTo-Json -Compress}})
 }
 function Assert-RecoveryEqual($Expected,$Actual,[string]$Label) {
-    if(@(Compare-Object @($Expected) @($Actual) -CaseSensitive).Count){throw ('Recovery fingerprint changed: '+$Label)}
+    $difference=@(Compare-Object @($Expected) @($Actual) -CaseSensitive)
+    if(-not$difference.Count){return}
+    $rows=@($difference|ForEach-Object {
+        $row=[string]$_.InputObject
+        $row=[regex]::Replace($row,'(?i)(?<![\p{L}\p{N}_])S-1-(?:\d+-)*\d+(?![\p{L}\p{N}_-])','<sid>')
+        if($env:USERNAME){
+            $pattern='(?i)(?<![\p{L}\p{N}_])'+[regex]::Escape($env:USERNAME)
+            $pattern+='(?![\p{L}\p{N}_])'
+            $row=[regex]::Replace($row,$pattern,'<user>')
+        }
+        if($env:COMPUTERNAME){
+            $pattern='(?i)(?<![\p{L}\p{N}_])'+[regex]::Escape($env:COMPUTERNAME)
+            $pattern+='(?![\p{L}\p{N}_])'
+            $row=[regex]::Replace($row,$pattern,'<machine>')
+        }
+        $side=if($_.SideIndicator -ceq '<='){'before'}else{'after'}
+        $side+' ['+$Label+'] '+$row
+    })
+    throw ('Recovery fingerprint changed: '+$Label+[Environment]::NewLine+($rows -join [Environment]::NewLine))
 }
 function Get-TreeFingerprint([string]$Path) {
     $Path=ConvertTo-RecoveryNativePath $Path
