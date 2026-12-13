@@ -7,6 +7,10 @@ using RooIndustries.Storage;
 public sealed partial class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
     const int DispositionInfoEx = 21;
+#if GOVERNOR_TEST_HOOKS
+    [DllImport("kernel32.dll", EntryPoint = "SetLastError", SetLastError = true)]
+    static extern void SetTestLastError(uint error);
+#endif
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFileW(
         string name, int access, FileShare share, IntPtr security, FileMode mode, int flags, IntPtr template);
@@ -104,7 +108,7 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
             }
             if (Renamed(22, 3)) { published = true; return; }
             int refused = Marshal.GetLastWin32Error();
-            if (refused != 1 && refused != 50 && refused != 87) Fail();
+            if (!Publication.UnsupportedLinkError(refused)) Fail();
             if (Renamed(3, 1)) { published = true; return; }
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
@@ -141,7 +145,10 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
 #if GOVERNOR_TEST_HOOKS
         if (String.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"),
             target, StringComparison.OrdinalIgnoreCase))
-            return SetFileInformationByHandle(Stream.SafeFileHandle, kind, new byte[0], 0);
+        {
+            SetTestLastError(50);
+            return false;
+        }
 #endif
         byte[] name = Encoding.Unicode.GetBytes(target);
         int offset = IntPtr.Size == 8 ? 20 : 12;
@@ -213,6 +220,11 @@ namespace RooIndustries.Storage
             LockRecordProblem problem;
             return error is InvalidDataException && Enum.TryParse(error.Data[RefusalKey] as string, out problem)
                 ? problem : (LockRecordProblem?)null;
+        }
+
+        internal static bool UnsupportedLinkError(int error)
+        {
+            return error == 1 || error == 50 || error == 87;
         }
 
         public static bool SupportsLinks(string path)
@@ -995,7 +1007,7 @@ namespace RooIndustries.Storage
                         return;
                     }
                     int linkError = RtlNtStatusToDosError(status);
-                    if (linkError == 1 || linkError == 50)
+                    if (UnsupportedLinkError(linkError))
                     {
                         rename();
                         return;

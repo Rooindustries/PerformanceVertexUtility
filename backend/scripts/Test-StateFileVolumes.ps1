@@ -13,6 +13,13 @@ $mapped = $null
 function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { Write-Output "PASS $Message" } else { $script:failures++; Write-Output "FAIL $Message" }
 }
+function Write-TemporaryPaths([string]$Directory, [object[]]$Files) {
+    $base = [IO.Path]::GetFullPath($Directory)
+    if (-not $base.EndsWith([IO.Path]::DirectorySeparatorChar.ToString())) {
+        $base += [IO.Path]::DirectorySeparatorChar
+    }
+    foreach ($file in $Files) { Write-Output $file.FullName.Substring($base.Length) }
+}
 function Security([string]$Path) { [IO.File]::GetAccessControl($Path).GetSecurityDescriptorSddlForm('Owner,Access') }
 function Test-SharedPublication {
     $directory = Join-Path $env:ProgramData ('publication-' + [Guid]::NewGuid().ToString('N'))
@@ -240,10 +247,12 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' cut-writer run exited ' + $LASTEXITCODE)
     }
-    $left = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp').Count
-    Check ($left -eq 0) "${Label}: no temporary file is left behind"
-    $cutLeft = @(Get-ChildItem -LiteralPath $cutDirectory -Recurse -Filter '*.tmp').Count
-    Check ($cutLeft -eq 0) "${Label}: no temporary file is left in the cut fixtures' directory"
+    $leftFiles = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp')
+    Check ($leftFiles.Count -eq 0) "${Label}: no temporary file is left behind"
+    if ($leftFiles.Count -gt 0) { Write-TemporaryPaths $Directory $leftFiles }
+    $cutFiles = @(Get-ChildItem -LiteralPath $cutDirectory -Recurse -Filter '*.tmp')
+    Check ($cutFiles.Count -eq 0) "${Label}: no temporary file is left in the cut fixtures' directory"
+    if ($cutFiles.Count -gt 0) { Write-TemporaryPaths $cutDirectory $cutFiles }
 }
 try {
     New-Item -ItemType Directory -Path $root | Out-Null

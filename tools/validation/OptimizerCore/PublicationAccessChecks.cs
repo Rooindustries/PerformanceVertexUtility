@@ -838,10 +838,16 @@ static class PublicationAccessChecks
     private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other,
         string name, SecureString password)
     {
-        var controls = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
-            "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"))).FullName;
+        var previousTemp = Environment.GetEnvironmentVariable("TEMP", EnvironmentVariableTarget.Process);
+        var previousTmp = Environment.GetEnvironmentVariable("TMP", EnvironmentVariableTarget.Process);
+        var sharedTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+        var controls = Path.Combine(sharedTemp,
+            "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
         try
         {
+            Environment.SetEnvironmentVariable("TEMP", sharedTemp, EnvironmentVariableTarget.Process);
+            Environment.SetEnvironmentVariable("TMP", sharedTemp, EnvironmentVariableTarget.Process);
+            Directory.CreateDirectory(controls);
             var parent = new DirectoryInfo(controls);
             var parentAcl = parent.GetAccessControl();
             var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
@@ -892,7 +898,15 @@ static class PublicationAccessChecks
                 "A download blocker inside another account's recorded folder is refused as nothing written, names that account and changes nothing: "
                 + blocked + (unwritten ? "" : " (not marked nothing written)"));
         }
-        finally { Directory.Delete(controls, true); }
+        finally
+        {
+            try { if (Directory.Exists(controls)) Directory.Delete(controls, true); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("TEMP", previousTemp, EnvironmentVariableTarget.Process);
+                Environment.SetEnvironmentVariable("TMP", previousTmp, EnvironmentVariableTarget.Process);
+            }
+        }
     }
 
     private static string CreatePerUserRoot(string parent, SecurityIdentifier owner)

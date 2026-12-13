@@ -15,6 +15,7 @@ static class WriterCutChecks
     private const uint Continue = 0x00010002, NotHandled = 0x80010001;
     private const int ContextControl = 0x00100003, ContextSize = 0x4D0, FilePosition = 14;
     private static readonly byte[] Planted = Encoding.UTF8.GetBytes("another program's file");
+    private static readonly byte[] SetupMoveSeed = Encoding.UTF8.GetBytes("{\"generation\":2,\"check\":2}");
     private static readonly string[] Calls = ["NtWriteFile", "NtFlushBuffersFile", "NtSetInformationFile"];
 
     public static void Child(string path, bool bytes)
@@ -96,7 +97,11 @@ static class WriterCutChecks
         if (setups)
             kinds.Add(("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
                 + path + ".tmp\" \"" + path + "\"& echo done& set /p end=\""),
-                path => { Seed(path, "{\"generation\":1,\"check\":1}"); File.WriteAllText(path + ".tmp", "{\"generation\":2,\"check\":2}"); }));
+                path =>
+                {
+                    Seed(path, "{\"generation\":1,\"check\":1}");
+                    File.WriteAllBytes(path + ".tmp", SetupMoveSeed);
+                }));
         var named = new List<(string Name, string Outcome)>();
         foreach (var (name, start, _) in writers.Take(3))
         {
@@ -118,6 +123,7 @@ static class WriterCutChecks
             var outcome = Saved(name, path);
             collisions.Add((name, kept && outcome == "new"));
             Console.WriteLine($"Collision {label} {name}: file at the temporary name {(planted is null ? "never planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
+            RemoveFixtureFile(planted, Planted);
         }
         var scores = new List<(string Name, int Lost, int Cuts, bool Published)>();
         foreach (var (name, start, seed) in kinds)
@@ -128,11 +134,18 @@ static class WriterCutChecks
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
                 seed?.Invoke(path);
                 var cut = Cut(start(path), at).Cut;
-                if (cut == "none") { Console.WriteLine($"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end"); break; }
+                if (cut == "none")
+                {
+                    Console.WriteLine(
+                        $"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end");
+                    if (name == "setup fallback move") RemoveFixtureFile(path + ".tmp", SetupMoveSeed);
+                    break;
+                }
                 var outcome = Saved(name, path);
                 (cuts, published) = (cuts + 1, published || cut is "rename" or "link");
                 if (outcome is not ("old" or "new")) lost++;
                 Console.WriteLine($"Cut {label} {name} {at}, before {cut}: {outcome}");
+                if (name == "setup fallback move") RemoveFixtureFile(path + ".tmp", SetupMoveSeed);
             }
             published |= name == "setup fallback";
             var publish = name == "setup fallback" ? "its publish runs in cmd (setup fallback move)" : published ? "the publish was cut" : "the publish was never cut";
@@ -169,6 +182,7 @@ static class WriterCutChecks
                 races.Add((name, order, exercised && held));
                 Console.WriteLine($"Race {label} {name} {order}: {(exercised ? traced.Cut : "not exercised (" + traced.Cut + ")")}, file at the temporary name "
                     + $"{(traced.Planted is null ? "not planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
+                RemoveFixtureFile(traced.Planted, Planted);
             }
         var bare = new List<(string Name, bool Saved)>();
         if (setups && label == "NTFS")
@@ -473,6 +487,12 @@ static class WriterCutChecks
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text);
+    }
+
+    private static void RemoveFixtureFile(string? path, byte[] expected)
+    {
+        if (path is not null && File.Exists(path)
+            && File.ReadAllBytes(path).SequenceEqual(expected)) File.Delete(path);
     }
 
     private static ProcessStartInfo Script(string shell, string setup, string write)
