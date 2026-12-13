@@ -1466,8 +1466,15 @@ public sealed partial class ProcessPolicyHost
             {
                 do
                 {
+#if GOVERNOR_TEST_HOOKS
+                    var outcome = "written";
+                    try { beat(); }
+                    catch (Exception) { outcome = "failed"; }
+                    if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_HEARTBEAT_ACK") is { Length: > 0 } ack) File.AppendAllText(ack, outcome + Environment.NewLine);
+#else
                     try { beat(); }
                     catch (Exception) { }
+#endif
                 }
                 while (!_stop.Wait(3000));
             }) { IsBackground = true, Name = "Governor heartbeat" };
