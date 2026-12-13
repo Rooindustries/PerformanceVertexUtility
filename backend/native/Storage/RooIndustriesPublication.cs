@@ -408,6 +408,16 @@ namespace RooIndustries.Storage
             FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership |
             (FileSystemRights)0x50000000;
 
+        internal static string MovingOwner(object value, string marker)
+        {
+            var parts = value as string[];
+            ulong volume;
+            if (parts == null || parts.Length != 5 || parts[0] != "MOVING" ||
+                !String.Equals(parts[2], marker, StringComparison.OrdinalIgnoreCase) ||
+                !UInt64.TryParse(parts[3], out volume) || parts[4].Length != 32) return null;
+            return parts[1];
+        }
+
         public static SecurityIdentifier Recorded(string marker)
         {
             string root;
@@ -433,7 +443,7 @@ namespace RooIndustries.Storage
                     if (value != null)
                     {
                         SecurityIdentifier owner;
-                        try { owner = new SecurityIdentifier(value as string); }
+                        try { owner = new SecurityIdentifier(MovingOwner(value, name) ?? value as string); }
                         catch (ArgumentException error)
                         {
                             throw Refused(LockRecordProblem.Damaged,

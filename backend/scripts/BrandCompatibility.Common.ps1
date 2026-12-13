@@ -300,6 +300,9 @@ function Get-RooIndustriesLocalDataRoot {
         $roots=@(if($key){$key.GetValueNames()|Where-Object {-not $_.Contains('|') -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_,$null,'DoNotExpandEnvironmentNames') -eq $sid}})
         foreach($leaf in @('RooOptimizationSuite','RooIndustriesOptimizationSuite')){
             $owner=if($key){$key.GetValue((Get-RooIndustriesDataRootMarkerName (Join-Path $LocalData $leaf)),$null,'DoNotExpandEnvironmentNames')}else{$null}
+            if($owner -is [string[]] -and $owner[0] -ceq 'MOVING' -and $owner[1] -ceq $sid){
+                throw 'The data folder move is unfinished. Open the app as an administrator to finish it.'
+            }
             if($null -ne $owner -and $owner -cne $sid){throw 'The protected data folder marker belongs to another Windows user.'}
         }
         $parent=Get-RooIndustriesDataRootMarkerName $LocalData

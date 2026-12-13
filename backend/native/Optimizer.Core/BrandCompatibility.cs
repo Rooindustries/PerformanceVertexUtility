@@ -29,15 +29,24 @@ public static class BrandCompatibility
         using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
         var roots = (key?.GetValueNames() ?? []).Where(name => !name.Contains('|') &&
             (string.Equals(Path.GetFileName(name), LegacyDataFolder, StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(name), "RooIndustriesOptimizationSuite", StringComparison.OrdinalIgnoreCase)) &&
-            key!.GetValue(name, null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) is string sid && sid == identity.User!.Value).ToArray();
+            PolicyRootSecurity.MarkerOwner(key!.GetValue(name, null,
+                Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames), name) == identity.User!.Value)
+            .ToArray();
         foreach (var leaf in new[] { LegacyDataFolder, "RooIndustriesOptimizationSuite" })
-            if (key?.GetValue(PolicyRootSecurity.MarkerName(Path.Combine(localAppData, leaf))) is { } owner && !string.Equals(owner as string, identity.User!.Value, StringComparison.Ordinal))
+        {
+            var marker = PolicyRootSecurity.MarkerName(Path.Combine(localAppData, leaf));
+            if (key?.GetValue(marker) is { } owner &&
+                PolicyRootSecurity.MarkerOwner(owner, marker) != identity.User!.Value)
                 throw new InvalidOperationException("The protected data folder marker belongs to another Windows user.");
+        }
         var parent = PolicyRootSecurity.CanonicalPath(localAppData);
         if (roots.Any(root => !Path.IsPathFullyQualified(root) || !string.Equals(PolicyRootSecurity.CanonicalPath(Path.GetDirectoryName(root)!), parent, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("This Windows user's AppData folder setting changed or names several protected folders. The app kept the existing data. Restore the folder setting before opening the app again.");
         foreach (var root in roots)
-            if (!Directory.Exists(root) || PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is not null || PolicyRootSecurity.HasPendingDataRootRepair(root))
+            if (PolicyRootSecurity.Moving(root)) DataFolder.ResumeInterrupted(root);
+            else if (!Directory.Exists(root) ||
+                PolicyRootSecurity.Problem(root, DataFolder.Kind, deep: false) is not null
+                || PolicyRootSecurity.HasPendingDataRootRepair(root))
                 PolicyRootSecurity.RepairMarkedDataRoot(root);
         return DataRoot(localAppData);
     }

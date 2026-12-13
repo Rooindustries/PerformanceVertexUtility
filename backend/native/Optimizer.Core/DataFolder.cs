@@ -54,7 +54,10 @@ public static class DataFolder
 
     public static bool Holds(string child) => string.Equals(Path.GetDirectoryName(PolicyRootSecurity.Normalize(child)), Root, StringComparison.OrdinalIgnoreCase);
 
-    public static bool Secured(string root) => PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) && PolicyRootSecurity.Problem(root, Kind, deep: false) is null;
+    public static bool Secured(string root) =>
+        PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) &&
+        !PolicyRootSecurity.Moving(PolicyRootSecurity.MarkerName(root)) &&
+        PolicyRootSecurity.Problem(root, Kind, deep: false) is null;
 
     public static string Ensure()
     {
@@ -211,11 +214,12 @@ public static class DataFolder
     public static void ResumeInterrupted(string root)
     {
         var marker = PolicyRootSecurity.MarkerName(root);
+        if (PolicyRootSecurity.Moving(marker)) PolicyRootSecurity.Secure(root, Kind);
         if (Load(marker) is null) return;
         using var mutex = RooIndustries.Storage.Publication.Open(marker, RooIndustries.Storage.Publication.Recorded(marker) ?? throw RooIndustries.Storage.Publication.Refused(RooIndustries.Storage.LockRecordProblem.Missing, "The data folder has a move to finish but no protection record. Open the app as an administrator to protect it again."));
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
-        if (!held) return;
+        if (!held) throw new IOException("The data folder move is still in progress: " + root);
         try { if (Load(marker) is { } record) ResumeFrom(marker, record); }
         finally { mutex.ReleaseMutex(); }
     }

@@ -144,9 +144,7 @@ public static class PolicyRootSecurity
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User ?? throw new InvalidOperationException("The current Windows user SID is unavailable.");
         var marker = MarkerName(root);
-        using (var markers = Registry.LocalMachine.OpenSubKey(MarkerKey))
-            if (markers?.GetValue(marker) is { } saved && !string.Equals(saved as string, user.Value, StringComparison.Ordinal))
-                throw new UnauthorizedAccessException("The protected folder marker belongs to another Windows user.");
+        CheckOwner(marker, user);
         if (!InUserLocalAppData(root))
             throw new UnauthorizedAccessException("The " + kind.Label + " must be inside the Windows user's local app data.");
         using var mutex = Publication.Open(marker, user);
@@ -154,9 +152,13 @@ public static class PolicyRootSecurity
         try
         {
             LastReport = null;
-            if (repairMarked && Marked(marker) && RepairDataRoot(root, marker, user)) return false;
+            var moving = CheckOwner(marker, user);
+            if (!moving && repairMarked && Marked(marker) && RepairDataRoot(root, marker, user)) return false;
             if (Directory.Exists(parent) && Adopt(root, parent, name, kind, user)) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
-            if (Directory.Exists(root) && new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint) && !Marked(marker))
+            if (moving && !Directory.Exists(root))
+                throw new IOException("The interrupted move of " + root + " has no recoverable copy.");
+            if (Directory.Exists(root) && new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint)
+                && !Marked(marker))
                 Directory.Move(root, Path.Combine(parent, name + ".untrusted-" + Guid.NewGuid().ToString("N")));
             if (!Directory.Exists(root))
             {
@@ -168,14 +170,18 @@ public static class PolicyRootSecurity
                 return false;
             }
             if (Problem(root, kind) is null) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
-            if (Marked(marker))
+            if (moving) VerifySource(root, marker);
+            else if (Marked(marker))
                 throw new UnauthorizedAccessException("The " + kind.Label + " was changed without administrator rights after it was protected, so it is not trusted. Delete " + root + " and " + kind.Restart + ".");
             if (!kind.KeepUntrusted) RequireMigratable(root, kind);
             var resume = kind.Quiesce?.Invoke(root);
             try
             {
+                if (!moving) BeginMove(root, marker, user);
+                Pause("moving");
                 Migrate(root, parent, name, user, kind);
                 Mark(marker, user);
+                Pause("marked");
                 Tidy(root, parent, name, kind);
             }
             catch (Exception error)
@@ -911,6 +917,55 @@ public static class PolicyRootSecurity
             throw Publication.Refused(LockRecordProblem.OtherAccount, "The rules folder is recorded for another Windows account (" + recorded.Value + "), so this account cannot run its rules.");
     }
 
+    internal static string? MarkerOwner(object? value, string marker) =>
+        Publication.MovingOwner(value, marker) ?? value as string;
+
+    internal static bool Moving(string marker)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+        return Publication.MovingOwner(key?.GetValue(marker), marker) is not null;
+    }
+
+    private static bool CheckOwner(string marker, SecurityIdentifier user)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+        var value = key?.GetValue(marker);
+        if (value is not null && MarkerOwner(value, marker) != user.Value)
+            throw new UnauthorizedAccessException("The protected folder marker belongs to another Windows user.");
+        return value is string[];
+    }
+
+    private static string[] Source(string root, string marker, string owner)
+    {
+        try
+        {
+            var identity = FileLease.IdentityOf(root);
+            return ["MOVING", owner, marker, identity.Volume.ToString(), identity.Id];
+        }
+        catch (Win32Exception error)
+        {
+            throw new IOException("The folder being moved could not be identified: " + root, error);
+        }
+    }
+
+    private static void VerifySource(string root, string marker)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+        if (key?.GetValue(marker) is not string[] saved || saved.Length != 5 ||
+            !saved.SequenceEqual(Source(root, marker, saved[1])) ||
+            key.GetValue(marker + ProtectedAtSuffix) is not null)
+            throw new UnauthorizedAccessException("The source of the interrupted move changed: " + root);
+    }
+
+    private static void BeginMove(string root, string marker, SecurityIdentifier user)
+    {
+        using var key = Registry.LocalMachine.CreateSubKey(MarkerKey, true);
+        if (key.GetValue(marker) is not null)
+            throw new UnauthorizedAccessException("The folder protection record changed before the move: " + root);
+        key.SetValue(marker, Source(root, marker, user.Value), RegistryValueKind.MultiString);
+        key.Flush();
+    }
+
     public static bool Marked(string marker)
     {
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
@@ -920,15 +975,24 @@ public static class PolicyRootSecurity
     private static void Mark(string marker, SecurityIdentifier user)
     {
         using var key = Registry.LocalMachine.CreateSubKey(MarkerKey, true);
-        if (key.GetValue(marker + ProtectedAtSuffix) is null) key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
-        if (key.GetValue(marker) is null) key.SetValue(marker, user.Value, RegistryValueKind.String);
+        var saved = key.GetValue(marker);
+        if (saved is not null && MarkerOwner(saved, marker) != user.Value)
+            throw new UnauthorizedAccessException("The protection record changed during the move: " + marker);
+        if (key.GetValue(marker + ProtectedAtSuffix) is null)
+            key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
+        if (saved is not string)
+        {
+            key.SetValue(marker, user.Value, RegistryValueKind.String);
+            key.Flush();
+        }
     }
 
     public static void RepairMarker(string root)
     {
         var marker = MarkerName(root);
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey, true);
-        if (key?.GetValue(marker) is not null && key.GetValue(marker + ProtectedAtSuffix) is null) key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
+        if (key?.GetValue(marker) is string && key.GetValue(marker + ProtectedAtSuffix) is null)
+            key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
     }
 
     public const string ProtectedAtSuffix = "|protected-at";
