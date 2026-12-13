@@ -1,7 +1,6 @@
 #nullable enable
 using System.Diagnostics;
 using System.Security.Cryptography;
-using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -77,8 +76,8 @@ public static class DataFolder
         {
             var root = Root;
             if (_lease is { Moved: false }) return root;
-            if (!_resumed) { _resumed = true; ResumeInterrupted(root); }
             if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root))) throw new UnauthorizedAccessException(NotProtected);
+            if (!_resumed) { _resumed = true; ResumeInterrupted(root); }
             PolicyRootSecurity.RepairMarker(root);
             PolicyRootLease lease;
             try { lease = PolicyRootLease.Acquire(root, Kind, deep: false); }
@@ -212,8 +211,7 @@ public static class DataFolder
     {
         var marker = PolicyRootSecurity.MarkerName(root);
         if (Load(marker) is null) return;
-        using var identity = WindowsIdentity.GetCurrent();
-        using var mutex = RooIndustries.Storage.Publication.Open(marker, RooIndustries.Storage.Publication.Recorded(marker) ?? identity.User!);
+        using var mutex = RooIndustries.Storage.Publication.Open(marker, RooIndustries.Storage.Publication.Recorded(marker) ?? throw RooIndustries.Storage.Publication.Refused(RooIndustries.Storage.LockRecordProblem.Missing, "The data folder has a move to finish but no protection record. Open the app as an administrator to protect it again."));
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
         if (!held) return;
