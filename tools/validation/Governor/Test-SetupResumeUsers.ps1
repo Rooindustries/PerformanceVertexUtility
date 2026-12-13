@@ -72,6 +72,11 @@ function Remove-Watchdog { Write-Log 'Removed fixture recovery' }
     try {
         if($null -ne $key.GetValue($marker)){throw 'Resume fixture already has a record'}
         foreach($case in 'missing request','absent','damaged','mismatched','paused','disabled','valid'){
+            $stale=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\whoami.exe')
+            Disable-ScheduledTask -TaskName $record.taskName | Out-Null
+            Set-ScheduledTask -TaskName $record.taskName -Action $stale | Out-Null
+            $before=(Get-ScheduledTask -TaskName $record.taskName).Actions
+            if($before.Count -ne 1 -or $before[0].Execute -ne $stale.Execute){throw "Stale action missing for $case"}
             $record.enabled=$case -ne 'disabled'
             [IO.File]::WriteAllText($state,($record|ConvertTo-Json))
             [IO.File]::WriteAllText((Join-Path $folder 'governor.json'),(@{paused=$case -eq 'paused'}|ConvertTo-Json))
@@ -94,6 +99,7 @@ function Remove-Watchdog { Write-Log 'Removed fixture recovery' }
             $expected=if($problem){2}else{0}
             $enabled=$case -notin 'disabled','paused'
             $ok=$code -eq $expected -and ([string]$task.State -ne 'Disabled') -eq $enabled -and
+                $task.Actions.Count -eq 1 -and $task.Actions[0].Execute -ne $stale.Execute -and
                 $task.Actions[0].Arguments.Contains($exe) -and $task.Actions[0].Arguments.Contains($request) -and
                 ($lines -like "*with $failures failures") -and ($lines -like '*Removed fixture recovery*') -and
                 (!$problem -or ($lines -like "*resume incomplete for Windows user $me*"))

@@ -13,6 +13,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'backend\scripts\FullLanguage.Common.ps1')
 
+$DataRoot = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot))
+if ($DataRoot.Length -gt [IO.Path]::GetPathRoot($DataRoot).Length) {
+    $DataRoot = $DataRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+}
+
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
     $ManifestPath = Join-Path $PSScriptRoot 'modules\tweak_manifest.json'
 }
@@ -45,10 +50,9 @@ function Write-JsonFile {
     param([object]$Value, [string]$Path)
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     $Path = [IO.Path]::GetFullPath($Path)
-    $root = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot))
     $separator = [IO.Path]::DirectorySeparatorChar
-    $prefix = $root.TrimEnd($separator) + $separator
-    if ($Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $root }
+    $prefix = $DataRoot.TrimEnd($separator) + $separator
+    if ($Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $DataRoot }
     $bytes = [Text.Encoding]::UTF8.GetBytes([string][char]0xFEFF + ($Value | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
     $file = New-RooIndustriesTemporaryFile $Path
     try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish() } finally { $file.Dispose() }

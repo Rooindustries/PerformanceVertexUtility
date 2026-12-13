@@ -237,6 +237,17 @@ try
             {
                 using var cancellation = new CancellationTokenSource();
                 Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; cancellation.Cancel(); };
+#if GOVERNOR_TEST_HOOKS
+                var boundary = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_POLICY_REFUSAL_BOUNDARY");
+                if (!string.IsNullOrEmpty(boundary))
+                {
+                    using var ready = System.Threading.EventWaitHandle.OpenExisting(boundary + ".ready");
+                    using var release = System.Threading.EventWaitHandle.OpenExisting(boundary + ".release");
+                    ready.Set();
+                    if (!release.WaitOne(TimeSpan.FromSeconds(30)))
+                        throw new TimeoutException("The refused-start boundary did not release within 30 seconds.");
+                }
+#endif
                 PolicyRootSecurity.RequireRecord(policyRoot);
                 var resident = request.DurationSeconds is null;
                 if (resident && !string.Equals(Path.GetDirectoryName(Path.GetFullPath(args[1])), policyRoot, StringComparison.OrdinalIgnoreCase))

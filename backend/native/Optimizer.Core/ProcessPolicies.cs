@@ -716,12 +716,33 @@ public sealed partial class ProcessPolicyHost
             var failures = 0;
             var host = _state.Host;
             var bootId = BootId();
-            try { Save(); }
+#if GOVERNOR_TEST_HOOKS
+            var faults = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_STARTUP_SAVE_FAILURES")?.Split(',');
+            var attempt = 0;
+#endif
+            void SaveStartup()
+            {
+#if GOVERNOR_TEST_HOOKS
+                if (faults is not null && attempt < faults.Length)
+                    throw faults[attempt++] switch
+                    {
+                        nameof(IOException) => new IOException(),
+                        nameof(UnauthorizedAccessException) => new UnauthorizedAccessException(),
+                        _ => new InvalidOperationException()
+                    };
+#endif
+                Save();
+            }
+            try { SaveStartup(); }
             catch (IOException error)
             {
                 var failed = new GovernorFirstSaveFailed(GovernorFailure.Of(error));
                 GovernorLog.Write(_store.Root, failed, unlessLast: true);
-                Save();
+                try { SaveStartup(); }
+                catch (Exception retryError) when (retryError is IOException or UnauthorizedAccessException)
+                {
+                    GovernorLog.Write(_store.Root, new GovernorFirstSaveFailed(GovernorFailure.Of(retryError)));
+                }
             }
             using var heartbeat = duration is null ? new Heartbeat(() => WriteHeartbeat(
                 new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow,

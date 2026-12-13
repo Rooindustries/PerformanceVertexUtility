@@ -77,13 +77,14 @@ public static class DataFolder
             var root = Root;
             if (_lease is { Moved: false }) return root;
             if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root))) throw new UnauthorizedAccessException(NotProtected);
-            if (!_resumed) { _resumed = true; ResumeInterrupted(root); }
+            if (!_resumed) ResumeInterrupted(root);
             PolicyRootSecurity.RepairMarker(root);
             PolicyRootLease lease;
             try { lease = PolicyRootLease.Acquire(root, Kind, deep: false); }
             catch (Exception error) when (error is UnauthorizedAccessException or IOException) { throw new UnauthorizedAccessException(NotProtected + " (" + error.Message + ")", error); }
             _lease?.Dispose();
             _lease = lease;
+            _resumed = true;
             return root;
         }
     }

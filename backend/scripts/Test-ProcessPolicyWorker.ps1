@@ -84,6 +84,37 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseco
     }
     return $clock.Elapsed.TotalSeconds
 }
+function Start-WorkerProcess([string]$Arguments,$Request,$StartupFailures=$null,$RefusalBoundary=$null){
+    $start=[Diagnostics.ProcessStartInfo]::new($DotNetPath)
+    $start.Arguments=$Arguments;$start.UseShellExecute=$false;$start.CreateNoWindow=$true
+    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    $start.RedirectStandardInput=($null -ne $Request)
+    if($StartupFailures){$start.EnvironmentVariables['ROO_INDUSTRIES_TEST_STARTUP_SAVE_FAILURES']=$StartupFailures}
+    if($RefusalBoundary){$start.EnvironmentVariables['ROO_INDUSTRIES_TEST_POLICY_REFUSAL_BOUNDARY']=$RefusalBoundary}
+    $process=[Diagnostics.Process]::Start($start)
+    if($null -eq $process){throw 'The policy worker process did not start.'}
+    $probes.Add($process)
+    $output=$process.StandardOutput.ReadToEndAsync()
+    $stderr=$process.StandardError.ReadToEndAsync()
+    if($null -ne $Request){$process.StandardInput.WriteLine($Request);$process.StandardInput.Close()}
+    return [pscustomobject]@{Process=$process;Output=$output;Stderr=$stderr}
+}
+function Complete-WorkerProcess($Run,[int]$Seconds){
+    if(-not $Run.Process.WaitForExit($Seconds*1000)){
+        Reap-WorkerProcess $Run
+        throw ('The policy worker process did not exit within '+$Seconds+' seconds.')
+    }
+    if(-not $Run.Output.Wait(5000) -or -not $Run.Stderr.Wait(5000)){
+        throw 'The policy worker output pipes did not close after exit.'
+    }
+    return [pscustomobject]@{exit=$Run.Process.ExitCode;text=$Run.Output.Result;error=$Run.Stderr.Result}
+}
+function Reap-WorkerProcess($Run){
+    if(-not $Run.Process.HasExited){
+        try {$Run.Process.Kill()} catch [InvalidOperationException] {}
+        if(-not $Run.Process.WaitForExit(10000)){throw 'The policy worker child did not exit after termination.'}
+    }
+}
 function Wait-Governor([string]$Missed,[scriptblock]$Condition,[Diagnostics.Process]$Governor){
     $Governor.Refresh();$start=$Governor.TotalProcessorTime;$clock=[Diagnostics.Stopwatch]::StartNew()
     while($true){
@@ -205,15 +236,18 @@ try {
     Assert ($parent.Name -eq 'cmd.exe' -and $parent.CommandLine -like '*/d /e:on /v:off /c set *SystemRoot=*&call *Start-RooIndustriesHelper.cmd*' -and $console.Name -eq 'conhost.exe' -and $console.CommandLine -like '*--headless*') 'The running governor is started by the clean launcher inside a headless console'
     $existingSeconds=Wait-Until {Same (Read-Controls $first) $wanted} 10
     Assert ($null -ne $existingSeconds) 'The governor applies all 8 controls to an already running matching process'
+    $remaining={[Math]::Max(0.0,(10.0-$newProcessClock.Elapsed.TotalSeconds))}
+    $newProcessClock=[Diagnostics.Stopwatch]::StartNew()
     $second=Start-Probe
-    $ready=Wait-Until {$null -ne (Read-Controls $second)} 15
+    $ready=Wait-Until {$null -ne (Read-Controls $second)} (& $remaining)
     if($null -eq $ready){throw 'The new matching probe did not become readable.'}
-    $newSeconds=Wait-Until {Same (Read-Controls $second) $wanted} (10-$ready)
-    if($null -ne $newSeconds){$newSeconds+=$ready}
-    if($newSeconds -gt 10){throw 'The new matching probe took more than ten seconds.'}
+    $applied=Wait-Until {Same (Read-Controls $second) $wanted} (& $remaining)
+    $newSeconds=if($null -ne $applied){$newProcessClock.Elapsed.TotalSeconds}else{$null}
+    if($newProcessClock.Elapsed.TotalSeconds -gt 10){throw 'The new matching probe took more than ten seconds.'}
     Note 'newProcessSecondsToAllEightControls' $newSeconds
     Assert ($null -ne $newSeconds) 'A newly started matching process receives CPU priority, affinity, CPU Sets, I/O, GPU, memory, power mode and boost controls'
-    $null=Wait-Until {($script:newCheck=Get-NewProcessCheck $second).complete} (10-$newSeconds)
+    $checked=Wait-Until {($script:newCheck=Get-NewProcessCheck $second).complete} (& $remaining)
+    Assert ($null -ne $checked -and $newProcessClock.Elapsed.TotalSeconds -le 10) 'New process checked within 10s'
     $governorLog=Core 'governor-log-read'
     Assert ($governorLog.leftOut -eq 0 -and @($governorLog.records).Count -gt 0) 'Every governor log line parses in full as a known record'
     Note 'newProcessCheck' $newCheck
@@ -252,7 +286,26 @@ try {
         [Array]::Clear($random,0,$random.Length)
         Add-Type -TypeDefinition 'using System;using System.ComponentModel;using System.Runtime.InteropServices;using System.Security.Principal;using Microsoft.Win32.SafeHandles;public static class RooIndustriesLinkOwner{[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern SafeFileHandle CreateFileW(string name,uint access,int share,IntPtr security,int mode,int flags,IntPtr template);[DllImport("advapi32.dll")]static extern int GetSecurityInfo(SafeHandle handle,int type,int information,out IntPtr owner,IntPtr group,IntPtr dacl,IntPtr sacl,out IntPtr security);[DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr block);public static string Of(string link){using(var handle=CreateFileW(link,0x20000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)){if(handle.IsInvalid)throw new Win32Exception();IntPtr owner,security;int error=GetSecurityInfo(handle,1,1,out owner,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out security);if(error!=0)throw new Win32Exception(error);try{return new SecurityIdentifier(owner).Value;}finally{LocalFree(security);}}}}'
         function Set-LinkOwner([string]$Link,[string]$Sid){$out=@(& icacls.exe $Link /setowner ('*'+$Sid) /L 2>&1);$owner=[RooIndustriesLinkOwner]::Of($Link);Assert ($LASTEXITCODE -eq 0 -and $owner -eq $Sid) ('The fixture link '+$Link+' itself is owned by '+$Sid+', read back from the link: '+$owner+' '+($out -join ' '))}
-        function Get-TreeState([bool]$WithLogs){@(Get-ChildItem -LiteralPath $policyRoot -Recurse -Force|Where-Object {$WithLogs -or -not $_.FullName.StartsWith((Join-Path $policyRoot 'logs'),[StringComparison]::OrdinalIgnoreCase)}|Sort-Object FullName|ForEach-Object {$_.FullName+'|'+$(if($_.PSIsContainer){'dir'}else{(Get-FileHash -LiteralPath $_.FullName).Hash})}) -join "`n"}
+        function Get-TreeState([bool]$WithLogs){
+            $state=[Collections.Hashtable]::new([StringComparer]::Ordinal)
+            foreach($item in Get-ChildItem -LiteralPath $policyRoot -Recurse -Force){
+                $relative=$item.FullName.Substring($policyRoot.Length).TrimStart('\')
+                if(-not $WithLogs -and $relative -eq 'logs\governor.log'){continue}
+                $state[$relative]=if($item.PSIsContainer){'dir'}else{(Get-FileHash -LiteralPath $item.FullName).Hash}
+            }
+            return ,$state
+        }
+        function Test-TreeUnchanged($Before,$After){
+            $same=$true
+            foreach($path in $Before.Keys){
+                if(-not $After.ContainsKey($path)){Write-Warning ('Removed '+$path);$same=$false}
+                elseif($Before[$path] -cne $After[$path]){Write-Warning ('Changed '+$path);$same=$false}
+            }
+            foreach($path in $After.Keys){
+                if(-not $Before.ContainsKey($path)){Write-Warning ('Added '+$path);$same=$false}
+            }
+            return $same
+        }
         foreach($case in @(@{problem='Missing';reason='has no protection record';logged=1},@{problem='NotUser';reason='must identify a Windows user';logged=1},@{problem='OtherAccount';reason='recorded for another Windows account';logged=0})){
             switch($case.problem){'Missing'{$markers.DeleteValue($markerName)}'NotUser'{$markers.SetValue($markerName,'S-1-5-32-544',[Microsoft.Win32.RegistryValueKind]::String)}'OtherAccount'{$markers.SetValue($markerName,$otherAccount.SID.Value,[Microsoft.Win32.RegistryValueKind]::String)}}
             $identity=Get-WorkerIdentity
@@ -262,14 +315,42 @@ try {
                 throw 'The refusal-check probe did not become readable.'
             }
             $freshBefore=Read-Controls $fresh
-            $treeBefore=Get-TreeState ($case.logged -eq 0)
-            $runs=@(1,2|ForEach-Object {
-                $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')) -join "`n"
-                [pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
-            })
-            $timedText=@((@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policyRoot;confirm=$true;durationSeconds=1}|ConvertTo-Json -Compress)|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
-            $runs+=[pscustomobject]@{exit=$LASTEXITCODE;result=$timedText|ConvertFrom-Json}
-            $treeSame=(Get-TreeState ($case.logged -eq 0)) -eq $treeBefore
+            $workerDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+            $workerArguments='"'+$workerDll+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"'
+            $boundary='Local\RooIndustries.TestPolicyRefusal.'+[Guid]::NewGuid().ToString('N')
+            $readyEvent=$null;$releaseEvent=$null;$held=$null
+            try {
+                $manual=[Threading.EventResetMode]::ManualReset
+                $readyEvent=[Threading.EventWaitHandle]::new($false,$manual,$boundary+'.ready')
+                $releaseEvent=[Threading.EventWaitHandle]::new($false,$manual,$boundary+'.release')
+                $held=Start-WorkerProcess $workerArguments $null $null $boundary
+                if(-not $readyEvent.WaitOne(15000)){throw 'The refused start never reached the fault boundary.'}
+                $treeBefore=Get-TreeState ($case.logged -eq 0)
+                $releaseEvent.Set()
+                $heldResult=Complete-WorkerProcess $held 30
+                $runs=@([pscustomobject]@{exit=$heldResult.exit;result=$heldResult.text|ConvertFrom-Json})
+            } finally {
+                if($releaseEvent){$releaseEvent.Set()}
+                if($held){Reap-WorkerProcess $held}
+                if($readyEvent){$readyEvent.Dispose()}
+                if($releaseEvent){$releaseEvent.Dispose()}
+            }
+            $refused=Start-WorkerProcess $workerArguments $null
+            try {
+                $finished=Complete-WorkerProcess $refused 30
+                $runs+=[pscustomobject]@{exit=$finished.exit;result=$finished.text|ConvertFrom-Json}
+            }
+            finally {Reap-WorkerProcess $refused}
+            $timedRequest=@{
+                schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policyRoot
+                confirm=$true;durationSeconds=1}|ConvertTo-Json -Compress
+            $timed=Start-WorkerProcess ('"'+$workerDll+'" policy-run -') $timedRequest
+            try {
+                $finished=Complete-WorkerProcess $timed 30
+                $runs+=[pscustomobject]@{exit=$finished.exit;result=$finished.text|ConvertFrom-Json}
+            }
+            finally {Reap-WorkerProcess $timed}
+            $treeSame=Test-TreeUnchanged $treeBefore (Get-TreeState ($case.logged -eq 0))
             $log=Join-Path $policyRoot 'logs\governor.log'
             $lines=@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Encoding UTF8|Where-Object {$_ -like ('*lock record was refused: {"problem":"'+$case.problem+'"*')}})
             $status=Core 'policy-status'
@@ -339,7 +420,9 @@ try {
                 Move-Item -LiteralPath $elsewhere -Destination $logs
                 $treeBefore=Get-TreeState $true
                 $text=@($linkedRun|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
-                $linkedRefused=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json;treeUnchanged=((Get-TreeState $true) -eq $treeBefore)}
+                $linkedRefused=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json
+                    treeUnchanged=(Test-TreeUnchanged $treeBefore (Get-TreeState $true))
+                }
             } finally {
                 if(Test-Path -LiteralPath $logs){Move-Item -LiteralPath $logs -Destination $elsewhere}
                 Move-Item -LiteralPath $keptLogs -Destination $logs
@@ -349,7 +432,9 @@ try {
             $markers.SetValue($linkedMarker,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
             $treeBefore=Get-TreeState $true
             $text=@($linkedRun|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
-            $linkedSave=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json;treeUnchanged=((Get-TreeState $true) -eq $treeBefore)}
+            $linkedSave=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json
+                treeUnchanged=(Test-TreeUnchanged $treeBefore (Get-TreeState $true))
+            }
             Note 'linkedParentSave' ([ordered]@{exit=$linkedSave.exit;message=$linkedSave.result.error.message;treeUnchanged=$linkedSave.treeUnchanged})
             Assert ($linkedSave.exit -eq 1 -and $linkedSave.result.error.message -like ('*The link '+$linked+' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $linkedSave.treeUnchanged) 'A recorded governor reached through a link above its rules folder that this user owns refuses its first save naming the link and leaves the rules folder byte for byte'
         } finally {
@@ -644,20 +729,70 @@ public static class RooIndustriesGovernorDenied {
         Assert ($null -ne $active) "An active rule is recorded before the $mode startup failure"
         Stop-Fixture $running
         $attributes=[IO.File]::GetAttributes($stateFile)
+        $failureRun=$null
         try {
             [IO.File]::SetAttributes($stateFile,($attributes -bor [IO.FileAttributes]::ReadOnly))
             if($mode -eq 'timed'){
                 $body=@{schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policyRoot;confirm=$true;durationSeconds=0}
-                $reply=@(($body|ConvertTo-Json -Compress)|& $DotNetPath $workerDll policy-run '-') -join "`n"
+                $failureRun=Start-WorkerProcess ('"'+$workerDll+'" policy-run -') ($body|ConvertTo-Json -Compress)
             } else {
-                $reply=@(& $DotNetPath $workerDll policy-run $requestFile) -join "`n"
+                $failureRun=Start-WorkerProcess $workerArguments $null
             }
-            $code=$LASTEXITCODE
-            $errorType=($reply|ConvertFrom-Json).error.type
-            Assert ($code -eq 1 -and $errorType -eq 'UnauthorizedAccessException' -and
-                (Same (Read-Controls $first) $original)) "Restore on $mode replacement failure, exit $code $errorType"
-        } finally {[IO.File]::SetAttributes($stateFile,$attributes)}
+            $failed=Complete-WorkerProcess $failureRun 30
+            $errorType=($failed.text|ConvertFrom-Json).error.type
+            Assert ($failed.exit -eq 1 -and $errorType -eq 'UnauthorizedAccessException' -and
+                (Same (Read-Controls $first) $original)) "Restore on $mode failure, exit $($failed.exit) $errorType"
+        } finally {
+            try {if($failureRun){Reap-WorkerProcess $failureRun}}
+            finally {[IO.File]::SetAttributes($stateFile,$attributes)}
+        }
     }
+    $startupRequest=@{
+                schemaVersion=1;repoRoot=$repoRoot;policyRoot=$policyRoot
+                confirm=$true;durationSeconds=6}|ConvertTo-Json -Compress
+    $startupArguments='"'+$workerDll+'" policy-run -'
+    $startupLog=Join-Path $policyRoot 'logs\governor.log'
+    foreach($case in @(
+        @{name='IoThenAccess';failures='IOException,UnauthorizedAccessException';second='UnauthorizedAccessException'},
+        @{name='TwoIo';failures='IOException,IOException';second='IOException'}
+    )){
+        $priorLines=@(Get-Content -LiteralPath $startupLog -Encoding UTF8)
+        function Get-StartupFailures {
+            Get-Content -LiteralPath $startupLog -Encoding UTF8 | Select-Object -Skip $priorLines.Count |
+                Where-Object {$_ -like '*The governor could not save its starting state*'}
+        }
+        $run=Start-WorkerProcess $startupArguments $startupRequest $case.failures
+        try {
+            $seen=Wait-Until {
+                -not $run.Process.HasExited -and @(Get-StartupFailures).Count -ge 2
+            } 10
+            $continued=$null -ne $seen -and -not $run.Process.HasExited
+            $completed=Complete-WorkerProcess $run 15
+            $failures=@($completed.text|ConvertFrom-Json)
+            $firstSave=@(Get-StartupFailures)
+            $ordered=$firstSave.Count -eq 2 -and $firstSave[0] -match '"exception":"IOException"' -and
+                $firstSave[1] -match ('"exception":"'+$case.second+'"')
+            $status=Core 'policy-status'
+            $restored=(Same (Read-Controls $first) $original) -and
+                $status.hostRunning -eq $false -and $status.state.status -eq 'stopped'
+            Note ('startupSaveFailure'+$case.name) ([ordered]@{
+                continued=$continued;exit=$completed.exit
+                saveFailures=$firstSave.Count;order=$ordered;restored=$restored
+            })
+            Assert ($continued -and $completed.exit -eq 0 -and $failures[0].status -eq 'completed' -and
+                $ordered -and $restored -and [string]::IsNullOrWhiteSpace($completed.error)) (
+                $case.failures+' keeps the governor running, logs both failures in order and restores on stop')
+        } finally {Reap-WorkerProcess $run}
+    }
+    $run=Start-WorkerProcess $startupArguments $startupRequest 'InvalidOperationException'
+    try {
+        $failed=Complete-WorkerProcess $run 15
+        $failure=$failed.text|ConvertFrom-Json
+        $status=Core 'policy-status'
+        Assert ($failed.exit -eq 1 -and $failure.error.type -eq 'InvalidOperationException' -and
+            (Same (Read-Controls $first) $original) -and $status.hostRunning -eq $false -and
+            $status.state.status -eq 'stopped') 'A non-I/O startup save error still stops and restores the process'
+    } finally {Reap-WorkerProcess $run}
     $failureSignal=Join-Path $root 'resolve-failure.signal'
     $heartbeatAck=Join-Path $root 'heartbeat-ack.log'
     function Get-FailedHeartbeats{if(Test-Path -LiteralPath $heartbeatAck){@(Get-Content -LiteralPath $heartbeatAck|Where-Object {$_ -eq 'failed'}).Count}else{0}}
