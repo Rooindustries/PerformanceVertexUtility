@@ -23,7 +23,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     readonly string target;
     bool link, deleteOnClose;
     string identity;
-    bool held = true, finished, published;
+    bool held = true, replacementStarted, published;
     RooIndustriesTemporaryFile(string name, string path, FileStream stream)
     { Name = name; target = path; Stream = stream; }
     public static RooIndustriesTemporaryFile Create(string name, string path) {
@@ -45,7 +45,6 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     public void Publish() {
         Stream.Flush(true);
-        finished = true;
         using (Windows && !link ? new Publication(target, Stream.SafeFileHandle, false) : null)
             Replace();
     }
@@ -64,6 +63,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
         ReplaceByRename();
     }
     void ReplaceByRename() {
+        replacementStarted = true;
         if (Windows) {
             if (link) {
                 if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx,
@@ -92,7 +92,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
     }
     public void Dispose() {
         try {
-            if (deleteOnClose || published || finished && !File.Exists(target) && !link) return;
+            if (deleteOnClose || published || replacementStarted && !File.Exists(target)) return;
             if (held && Windows) SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1);
             else if (Ours()) File.Delete(Name);
         } finally { Stream.Dispose(); }
