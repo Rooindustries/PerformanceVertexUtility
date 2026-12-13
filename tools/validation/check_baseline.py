@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -278,13 +277,18 @@ def product_name_negative_controls():
 
 
 def fixture_cleanup_negative_controls():
-    check = runpy.run_path(str(Path(__file__).with_name('check_fixture_cleanup.py')))['check']
+    cleanup = runpy.run_path(str(Path(__file__).with_name('check_fixture_cleanup.py')))
+    check = cleanup['check']
+
+    def context(statement, owner='script', sources=()):
+        return cleanup['site_key']({'owner': owner, 'statement': statement, 'sources': sources})
+
     location = 'tools/validation/fixture-cleanup-allowlist.json'
     cs = 'tools/validation/Example/Checks.cs'
     ps = 'backend/scripts/Test-Example.ps1'
     parent = 'hive.DeleteSubKey("Software\\\\RooIndustriesExampleTests", false);'
     entry = {'file': cs, 'target': '"Software\\\\RooIndustriesExampleTests"', 'reason': 'fixture'}
-    entry['contexts'] = ['script#' + hashlib.sha256(parent.encode()).hexdigest()]
+    entry['contexts'] = [context(parent)]
     cases = {
         'fixed registry parent': ([], {cs: parent}, [f'{cs}:1:']),
         'unique registry key': ([], {cs: 'var name = "Software\\\\X\\\\" + Guid.NewGuid().ToString("N");\nhive.DeleteSubKeyTree(name, false);'}, []),
@@ -309,7 +313,7 @@ def fixture_cleanup_negative_controls():
         'stale listed proof': ([entry], {cs: 'owned?.Dispose();'}, [f'{location}: stale']),
     }
     allowed = 'Remove-Item -LiteralPath $work -Recurse -Force'
-    proof = {'file': ps, 'recursive': allowed, 'reason': 'fixture', 'contexts': ['script']}
+    proof = {'file': ps, 'recursive': allowed, 'reason': 'fixture', 'contexts': [context(allowed)]}
     for label, extra in {
         'braced path': 'Remove-Item -LiteralPath "${x}" -Recurse -Force',
         'subexpression path': 'Remove-Item -LiteralPath $(if ($x) { $x } else { $y }) -Recurse -Force',
@@ -333,6 +337,10 @@ def fixture_cleanup_negative_controls():
         'explicit recurse': 'Remove-Item $root -Recurse:$true',
         'grouped pipeline': f'({walk}) | Remove-Item -Force',
         'array pipeline': f'@({walk}) | ForEach-Object {{ $_.Delete() }}',
+        'saved pipeline': f'$children = {walk}\n$children | Remove-Item -Force',
+        'typed command': '[string]$cmd = "Remove-Item"\n& $cmd -LiteralPath $root -Recurse -Force',
+        'typed splat': ("[hashtable]$opts = @{FilePath='cmd.exe'; ArgumentList='/c rd /s /q', $root}\n"
+                        "Start-Process @opts"),
         'variable command': '$cmd="Remove-Item"\n& $cmd $root -Recurse',
         'invoked block': '$cmd={Remove-Item $root}\n$cmd.Invoke()',
         'expression': f"iex '{delete}'",
@@ -350,9 +358,18 @@ def fixture_cleanup_negative_controls():
         line = extra.count('\n') + 1
         cases[label] = ([], {ps: extra}, [f'{ps}:{line}: unsafe recursive'])
     cases['parse error'] = ([], {ps: 'if ($root) {'}, [f'{ps}:1: parse error'])
+    cases['C# parse error'] = ([], {cs: 'class Broken { void Cleanup() {'}, [f'{cs}:1: parse error'] * 2)
+    source = f'$files = @({walk})'
+    removal = '[IO.File]::Delete($file.FullName)'
+    loop = 'foreach ($file in $files) { ' + removal + ' }'
+    key = context(removal, 'script/block:foreach $files', [source])
+    saved = dict(proof, recursive=removal, contexts=[key])
+    cases['walk line movement'] = ([saved], {ps: source + '\n\n' + loop}, [])
+    cases['changed walk source'] = ([saved], {ps: source.replace('$root', '$Scratch') + '\n' + loop},
+                                    [f'{ps}:2: unsafe recursive', f'{location}: stale'])
     moved = 'function Clear-OtherFixture($work) { ' + allowed + ' }'
     appx = 'backend/scripts/Test-AppxScopes.ps1'
-    original = dict(proof, file=appx, contexts=['script/finally'])
+    original = dict(proof, file=appx, contexts=[context(allowed, 'script/finally')])
     cases['moved exception'] = ([original], {appx: moved}, [f'{appx}:1: unsafe recursive', f'{location}: stale'])
     cases['line movement'] = ([original], {appx: 'try {} finally {\n\n' + allowed + '\n}'}, [])
     cases['literal false'] = ([], {cs: 'Directory.Delete(root, recursive: ((false)));'}, [])

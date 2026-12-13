@@ -21,8 +21,9 @@ foreach ($source in (Get-ChildItem -LiteralPath $folders -Filter '*.cs' -File).F
     }
 }
 
-function Write-Site($Line, $Owner, $Statement, $Operation, $Target) {
-    @{file=$file; line=$Line; owner=$Owner; statement=$Statement; operation=$Operation; target=$Target} |
+function Write-Site($Line, $Owner, $Statement, $Operation, $Target, $Sources = @()) {
+    @{file=$file; line=$Line; owner=$Owner; statement=$Statement; operation=$Operation; target=$Target;
+        sources=$Sources} |
         ConvertTo-Json -Compress
 }
 
@@ -32,8 +33,17 @@ function Test-DeleteToken($Text) {
 }
 
 function Get-CSharpRemoval($Text, $Offset, $Context, $Targets) {
-    $Text = $Text -replace '(?m)^[ \t]*#(?:if|else|elif|endif)\b[^\n]*', { ' ' * $_.Length }
-    $tree = [CSharpSyntaxTree]::ParseText($Text)
+    $expanded = $Text -replace '(?m)^[ \t]*#(?:if|else|elif|endif)\b[^\n]*', { ' ' * $_.Length }
+    $variants = if ($expanded -cne $Text) { $Text, $expanded } else { $Text }
+    foreach ($source in $variants) {
+        $tree = [CSharpSyntaxTree]::ParseText($source)
+        $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq 'Error')
+        foreach ($problem in $errors) {
+            $line = $Offset + $problem.Location.GetLineSpan().StartLinePosition.Line + 1
+            @{file=$file; line=$line; error=$problem.GetMessage()} | ConvertTo-Json -Compress
+        }
+        if ($errors) { return }
+    }
     $root = $tree.GetRoot()
     $local = $compilation
     $existing = $declarations[[IO.Path]::GetFullPath($file)]
@@ -41,7 +51,7 @@ function Get-CSharpRemoval($Text, $Offset, $Context, $Targets) {
     $model = $local.AddSyntaxTrees($tree).GetSemanticModel($tree)
     $walks = @{}
     $pattern = '\b(?:Delete|Start|\w*(?:(?:Delete|Remove)\w*Recurs|Recurs\w*(?:Delete|Remove))\w*)\b'
-    foreach ($site in @($Targets) + [regex]::Matches($Text, $pattern, 'IgnoreCase')) {
+    foreach ($site in @($Targets) + [regex]::Matches($expanded, $pattern, 'IgnoreCase')) {
         if (!$site) { continue }
         $token = $root.FindToken($site.index, $false)
         $ancestors = @($token.Parent.AncestorsAndSelf())
@@ -159,6 +169,26 @@ function Get-Owner($Node) {
     $owner + ($blocks -join '')
 }
 
+function Get-Binding($Node) {
+    if (!$Node) { return }
+    foreach ($var in $Node.FindAll({param($n) $n -is [VariableExpressionAst]}, $true)) {
+        $bindings["$(Get-Scope $var)/$($var.VariablePath.UserPath)"]
+    }
+}
+
+function Get-EnumerationSource($Node, $Assigned) {
+    $walk = '(?s)\b(Get-ChildItem|gci|ls|dir)\b.*\s-r'
+    $assignments = @($Assigned)
+    for ($p = $Node.Parent; $p; $p = $p.Parent) {
+        if ($p -isnot [ForEachStatementAst]) { continue }
+        if ($p.Condition.Extent.Text -match $walk) { $p.Condition.Extent.Text }
+        $assignments += @(Get-Binding $p.Condition)
+    }
+    foreach ($assignment in $assignments) {
+        if ($assignment.Right.Extent.Text -match $walk) { $assignment.Extent.Text }
+    }
+}
+
 function Get-Removal($Text, $Offset, $Context, $Targets) {
     $errors = $null
     $tree = [Parser]::ParseInput($Text, [ref]$null, [ref]$errors)
@@ -169,25 +199,28 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         }
         return
     }
+    $bindings = @{}
+    $literals = @{}
+    foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {
+        $left = $a.Left
+        while ($left -is [AttributedExpressionAst]) { $left = $left.Child }
+        if ($left -isnot [VariableExpressionAst]) { continue }
+        $key = "$(Get-Scope $a)/$($left.VariablePath.UserPath)"
+        $bindings[$key] += @($a)
+        if ($a.Right -is [PipelineAst] -and $a.Right.PipelineElements.Count -eq 1) {
+            $value = $a.Right.PipelineElements[0].Expression
+            if ($value.StringConstantType -match 'Quoted$') { $literals[$key] += @($value.Value) }
+        }
+    }
     foreach ($site in $Targets) {
         $node = $tree.FindAll({
             param($n)
             ($n -is [CommandAst] -or $n -is [InvokeMemberExpressionAst] -or $n -is [StringConstantExpressionAst]) -and
                 $n.Extent.StartOffset -le $site.index -and $n.Extent.EndOffset -gt $site.index
         }, $true)[-1]
-        Write-Site $site.line (Get-Owner $node) (Get-Statement $node).Extent.Text '' $site.target
-    }
-    $bindings = @{}
-    $literals = @{}
-    foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {
-        if ($a.Left -is [VariableExpressionAst]) {
-            $key = "$(Get-Scope $a)/$($a.Left.VariablePath.UserPath)"
-            $bindings[$key] += @($a.Right.Extent.Text)
-            if ($a.Right -is [PipelineAst] -and $a.Right.PipelineElements.Count -eq 1) {
-                $value = $a.Right.PipelineElements[0].Expression
-                if ($value.StringConstantType -match 'Quoted$') { $literals[$key] += @($value.Value) }
-            }
-        }
+        $statement = Get-Statement $node
+        $sources = @(Get-EnumerationSource $node (Get-Binding $statement))
+        Write-Site $site.line (Get-Owner $node) $statement.Extent.Text '' $site.target $sources
     }
     $nodes = $tree.FindAll({
         param($n)
@@ -219,9 +252,9 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         $statement = Get-Statement $node
         $operation = $node.Extent.Text -replace 'S-1-[\d-]+', '<group>'
         $owner = Get-Owner $node
-        $evidence = foreach ($var in $node.FindAll({param($n) $n -is [VariableExpressionAst]}, $true)) {
-            $bindings["$(Get-Scope $var)/$($var.VariablePath.UserPath)"]
-        }
+        $assigned = @(Get-Binding $statement)
+        $sources = @(Get-EnumerationSource $node $assigned)
+        $evidence = $assigned.Right.Extent.Text
         if ($dynamic) {
             $textToCheck = $statement.Extent.Text + ' ' + ($evidence -join ' ')
             $payload = $null
@@ -247,28 +280,32 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             if ($operation -match $encoded -or ($evidence -join ' ') -match $encoded) {
                 $argument = ([string]$Matches[1]).Trim('+')
                 if ($argument -match '^\$(\w+)$') {
-                    $argument = ($bindings["$(Get-Scope $node)/$($Matches[1])"] -join ' ').Trim("'`"")
+                    $values = $bindings["$(Get-Scope $node)/$($Matches[1])"]
+                    $argument = ($values.Right.Extent.Text -join ' ').Trim("'`"")
                 }
                 $textToCheck += ' ' + $argument
                 if ($argument -match '^\(?\[Convert\]::ToBase64String\(' -and
                     $textToCheck -match '\[Text\.Encoding\]::Unicode\.GetBytes\(') {
                     if ($textToCheck -match 'Unicode\.GetBytes\(\$(\w+)') {
-                        $textToCheck += ' ' + ($bindings["$(Get-Scope $node)/$($Matches[1])"] -join ' ')
+                        $values = $bindings["$(Get-Scope $node)/$($Matches[1])"]
+                        $textToCheck += ' ' + ($values.Right.Extent.Text -join ' ')
                     }
-                    if (Test-DeleteToken $textToCheck) { Write-Site $line $owner $statement.Extent.Text $operation }
+                    if (Test-DeleteToken $textToCheck) {
+                        Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
+                    }
                     continue
                 }
                 try {
                     $decoded = [Text.UnicodeEncoding]::new($false,$false,$true).GetString(
                         [Convert]::FromBase64String($argument))
                 } catch {
-                    Write-Site $line $owner $statement.Extent.Text $operation
+                    Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
                     continue
                 }
                 $nested = @(Get-Removal $decoded ($line - 1) "$owner/encoded" @())
                 if ($nested.Count) { $nested }
                 elseif (!$decoded -or (Test-DeleteToken $decoded)) {
-                    Write-Site $line $owner $statement.Extent.Text $operation
+                    Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
                 }
                 continue
             }
@@ -279,13 +316,6 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             if (!(Test-DeleteToken ($operation + ' ' + ($evidence -join ' ')))) { continue }
         } else {
             if ($operation -match "^Remove-Item\s+-LiteralPath\s+\('(?:HKCU|HKLM|Registry):") { continue }
-            $walk = for ($p = $node.Parent; $p; $p = $p.Parent) {
-                if ($p -is [ForEachStatementAst]) {
-                    $p.Condition.Extent.Text
-                    $bindings["$(Get-Scope $p)/$($p.Condition.Extent.Text.TrimStart('$'))"]
-                }
-            }
-            $evidence = @($evidence) + @($walk)
             $unsafe = $statement.Find({
                 param($n)
                 ($n -is [CommandParameterAst] -and ('-' + $n.ParameterName) -match $recurse) -or
@@ -294,13 +324,12 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
                     ($n -is [HashtableAst]) -or
                     ($n -is [CommandAst] -and !$n.GetCommandName())
             }, $true)
-            if (!$unsafe -and $operation -notmatch '/s\b' -and
-                !(($evidence -join ' ') -match '\b(Get-ChildItem|gci|ls|dir)\b.*\s-r') -and
+            if (!$unsafe -and !$sources.Count -and $operation -notmatch '/s\b' -and
                 !($node.Arguments.Count -gt [int]$node.Static -and $node.Arguments[-1].Extent.Text -ne '$false')) {
                 continue
             }
         }
-        Write-Site $line $owner $statement.Extent.Text $operation
+        Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
     }
 }
 

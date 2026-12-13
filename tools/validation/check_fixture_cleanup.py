@@ -1,5 +1,6 @@
 """Validation cleanup may remove only what the fixture created: a delete of a fixed name needs a recorded proof of creation."""
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -225,20 +226,15 @@ def cleanup_sites(root, sources, constants):
                             input=json.dumps(files), stdout=subprocess.PIPE, encoding='utf-8', check=True)
     for line in result.stdout.splitlines():
         site = json.loads(line)
-        if site.get('target') or TREE_SCOPE.match(site['file']):
+        if 'error' in site or site.get('target') or TREE_SCOPE.match(site['file']):
             yield site
 
 
 def site_key(site):
-    statement = ' '.join(site['statement'].split())
-    operation = ' '.join(site['operation'].split())
     owner = ' '.join(site['owner'].split())
-    if '/block:' in owner:
-        owner, block = owner.split('/block:', 1)
-        statement = block + ' ' + statement
-    elif statement == operation or statement == operation + ';':
-        return owner
-    digest = hashlib.sha256(statement.encode()).hexdigest()
+    owner, _, block = owner.partition('/block:')
+    chain = [' '.join(text.split()) for text in (block, *site['sources'], site['statement'])]
+    digest = base64.b64encode(hashlib.sha256(json.dumps(chain).encode()).digest()).decode()
     return f'{owner}#{digest}'
 
 

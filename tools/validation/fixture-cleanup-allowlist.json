@@ -2,115 +2,115 @@
   {
     "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
     "recursive": "Directory.Delete(shared, true)",
-    "contexts": ["script/embedded"],
+    "contexts": ["script/embedded#y4rpafmt2uxODu+uS/J+b123fAZ+GgamXl1tY8wF+Mo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Invoke-GovernorSetup.ps1",
     "recursive": "Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally/Invoke-Host#11dba2acb8af9dcd9fa14d3f86373ddc0817cf7947d3d62d887381ed7e9a7c5b"],
+    "contexts": ["script/finally/Invoke-Host#FL6DYXfF17vOQGh4cq4Fo+5K6FBtFv82o179CnMZkYo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-AppxScopes.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
-    "contexts": ["script/finally#5ee0a362bc046d40af48e7940d3aff0f5d31bfd6f8332079ec7c6584a20025ef"],
+    "contexts": ["script/finally#e1bYmtXNpRDBRv2Ta8ddHz45lN7PcVIcpmS6/zm70+M="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-BaselineTimeout.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-BrandCompatibility.ps1",
     "recursive": "Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script"],
+    "contexts": ["script#2g2cFqZ4Xpu2RpbH0t45r3WVFtGiVUhMQeAxcDzlk5w="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-BrandCompatibility.ps1",
     "recursive": "Remove-Item -LiteralPath $aliasParent -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#2g2cFqZ4Xpu2RpbH0t45r3WVFtGiVUhMQeAxcDzlk5w="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CapabilityRouterCleanup.ps1",
     "recursive": "Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop",
-    "contexts": ["script/Remove-TempTree#438253da357f9ded61d317905d25039811db46afc61ab7cf4b64fe371e5f0ba5"],
+    "contexts": ["script/Remove-TempTree#yZnCAa2Gkx/sLIJG2GgZZ5b8EHxa9H8aX/XUQP+t0vE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CapabilityRouterDrivers.ps1",
     "recursive": "Remove-Item -LiteralPath $fixtureRoot -Recurse -Force",
-    "contexts": ["script/finally#3542a27d5ac7d24f1deb598528f5f2d2afd9289ce61d0f6bf51b524e3a1ef40a"],
+    "contexts": ["script/finally#2jkr21cTZ5nI33DuvBOTH0B/6Yf7UN3vaJflg7kSfYU="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CapabilityRouterProcessControls.ps1",
     "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction Stop",
-    "contexts": ["script/finally#e4423404cf28d69b680426505b1076455a938f421f41487339192fe84823fada"],
+    "contexts": ["script/finally#KjXiZoknnJExPY4qCR9JB2IybkAqC2xgETMeAgNi5JQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CapabilityRouterSystemOpt.ps1",
     "recursive": "Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#ea90049ede181675a2d5b78962a95dac5db83db87b6464607cff4c194cf16faa"],
+    "contexts": ["script/finally#rIVtG2NvkTk5MxKHlllbi7YEZ20RrgbNoJIzjO1BCKw="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ChildEnvironment.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#VywHZn1Kp81Dr6HtLOWymZvyOjAGbRxvCO2C6bg6E1w="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CleanupAuthority.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CleanupExclusionPolicy.ps1",
     "recursive": "Remove-Item -LiteralPath $scripts -Recurse -Force",
-    "contexts": ["script/finally#b27cb20fede8221a61ab21820e15f1934a166abd3b0a0573bc6849bdb76da497"],
+    "contexts": ["script/finally#qi724p/8aRmKDfH8IEEb9otDRugJg4XH2/OQ1wBFzdM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CleanupExclusionPolicy.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CleanupExclusions.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#d705e975c644b70bc4bc04d82e7d10a68ab3746fd8536e91687430cbe57639d7"],
+    "contexts": ["script/finally#/G4aSZYX5MWfFG1/EUc/ItLoqaV7hJnQ2GzP+sFyyqU="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-CloseWhileLoadingUi.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
-    "contexts": ["script/finally/finally/finally"],
+    "contexts": ["script/finally/finally/finally#MGQGmRIpzFZSW6fWMLJ++tlsb25igvPDSCKC6InIV7g="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
     "recursive": "Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/Remove-Made#c412e6388a6d3a62e0b5f510ee5e59250d9af00e1a4cfd5f8fec9559dd96aef4"],
+    "contexts": ["script/Remove-Made#DiNisD/vBQKp3hNL1gXC1RbElTNN0vLqlnkkcrbsLOw="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
     "recursive": "Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally/Remove-DataRoot"],
+    "contexts": ["script/finally/Remove-DataRoot#zJeKWQjcQ/yauZuBGYGYSYUI6pwAWbV47XErDqkWlqE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
     "recursive": "Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally/finally#dd102f5def5621c893d1203480a93a5ab4f62124261888059e104bc2f92d6011"],
+    "contexts": ["script/finally/finally#fDwaZNLY1USIE7UQRUB/evpdMAaLxJE34AW0FqzMP3o="],
     "reason": "harness-process-ownership follow-up"
   },
   {
@@ -119,1409 +119,1405 @@
       "Remove-Item -LiteralPath $languageFile,$run,$root,$backups -Recurse -Force -ErrorAction",
       "SilentlyContinue"
     ],
-    "contexts": ["script/finally/finally#e40e70f87a16f0367fc6b3f404705b9a5cdf91d75954b700b56803a3c454403e"],
+    "contexts": ["script/finally/finally#7yOIZAps4invO6D02rCTzLW8oMN0kZH04LFgVsnKiUs="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ConstrainedLanguageUi.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally/finally/finally"],
+    "contexts": ["script/finally/finally/finally#VywHZn1Kp81Dr6HtLOWymZvyOjAGbRxvCO2C6bg6E1w="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-DataFolderGuards.ps1",
     "recursive": "Remove-Item -LiteralPath $frame -Recurse -Force",
-    "contexts": ["script/finally#22fb765fb3b970339b6da4fd2fb55203f866558ba133a3f54eea0f8d68f64551"],
+    "contexts": ["script/finally#ZvNLk7Fcq9qeUQvNZL9oFPbeHO7qqXrqPaJLSxdZ1pI="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-DataRootMarkerPaths.ps1",
     "recursive": "Remove-Item -LiteralPath $long -Recurse -Force",
-    "contexts": ["script/finally#754bd1657d07fe00980a0e05867bff87e8358396aa343c5f8081d322d68b4a79"],
+    "contexts": ["script/finally#eGNkgZlh3WeThomsn6bCKoaeu+6KFbzC2C1fgGyEuE0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-DeadlineReport.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-EarlierVersionGate.ps1",
     "recursive": "Remove-Item -LiteralPath $path -Recurse -Force",
-    "contexts": ["script/finally#841e9fe53a3205e33f4eb7f7233fadc1c34fe2e266912182e8d1c41c7055cbf0"],
+    "contexts": ["script/finally#Fc3aqkNea+EeQXZ+tFSdggYE4zFSI5sSCcOI3RQ2ghE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-EarlierVersionGate.ps1",
     "recursive": "Remove-Item -LiteralPath $leftover.FullName -Recurse -Force",
-    "contexts": ["script/finally#319f48640164a2c27d247e84d0cca8b991be2639be68fd6f647c0a105589ef32"],
+    "contexts": ["script/finally#LUcX2w8girgTtdRNmTkBrcvVL70VQMbcU7GTq6BC+Kk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ElevatedDeleteNoReparse.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script/finally#40cc68ba117a62e8a17ffe13059f59c82d77229eead10290bffeb5c6545d8a02"],
+    "contexts": ["script/finally#doIJzmQPttTth5y08i/wiI95E80NvERovxuUSzbv21E="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-FirmwareWorkflow.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#pwIIxVtbZidW/bgj/j2XOVZJKG1vvNeLxD342fvfCVA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-GameTuneRecovery.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-GameTuneReviewBinding.ps1",
     "recursive": "Remove-Item -LiteralPath $fullRoot -Recurse -Force",
-    "contexts": ["script/finally#979ad1b7bbdffb39d2068e3d68872e3309e0e4385111f9c70745cd26e6479d34"],
+    "contexts": ["script/finally#odZJ+V4+SrcRPIxgcwY8bpAJ7Sf4Utoa4g1XBmfPxXU="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-GameTuneSessionRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $previewRoot -Recurse -Force",
-    "contexts": ["script/finally#3cda0132716466cc62955b9c1c3cec5d4eedda650d59b06e907c8fcde97e4968"],
+    "contexts": ["script/finally#S6PYmYbFygLH349nI0lTYSMDNXSbH0I6+h5n+d8Xfh8="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-GameTuneSessionRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction Stop",
-    "contexts": ["script/finally#e4423404cf28d69b680426505b1076455a938f421f41487339192fe84823fada"],
+    "contexts": ["script/finally#KjXiZoknnJExPY4qCR9JB2IybkAqC2xgETMeAgNi5JQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-GameTuneSessionRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $fullClosedRoot -Recurse -Force -ErrorAction Stop",
-    "contexts": ["script/finally#e228c32ed16baa0b790610639b72ef83fd842144dbffc1c5d127b871771d7f16"],
+    "contexts": ["script/finally#TOvsL3HUrMGp5/jzsvBguPW0e2uRrzN0ZavycwJhVWg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-InstalledAppIdentity.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#d705e975c644b70bc4bc04d82e7d10a68ab3746fd8536e91687430cbe57639d7"],
+    "contexts": ["script/finally#/G4aSZYX5MWfFG1/EUc/ItLoqaV7hJnQ2GzP+sFyyqU="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-LanguageGuard.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#VywHZn1Kp81Dr6HtLOWymZvyOjAGbRxvCO2C6bg6E1w="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-LeftoverSharedOwnership.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script/finally#10cace018ddc6fee2a6f9e9745e94bbea19bd9be924d9ba54d00496578df0e4e"],
+    "contexts": ["script/finally#5OLGSls1vohO+G2vNEOD8NXW6ZvlSNalPwbZb1atUmM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-LegacyModuleRollback.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script/finally#10cace018ddc6fee2a6f9e9745e94bbea19bd9be924d9ba54d00496578df0e4e"],
+    "contexts": ["script/finally#5OLGSls1vohO+G2vNEOD8NXW6ZvlSNalPwbZb1atUmM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-LegacySmokeTest.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#Jp61ry7uiQXDgKlnzF6/Nx0TPRzs9/O1FrQ7BazOHuI="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NativeGovernorRecovery.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NativeGovernorRestoreOwnership.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#d705e975c644b70bc4bc04d82e7d10a68ab3746fd8536e91687430cbe57639d7"],
+    "contexts": ["script/finally#/G4aSZYX5MWfFG1/EUc/ItLoqaV7hJnQ2GzP+sFyyqU="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NativeProcessGovernorRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $full -Recurse -Force",
-    "contexts": ["script/Remove-TempRoot"],
+    "contexts": ["script/Remove-TempRoot#0JAhqQMMDr6De6CelrESalXob34oXUxv7UOUsC4Mmsg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NvidiaNipCapabilityProbe.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#X4s/MRPZRdyl1IP2L8ZYCTzO8GWUVgWo9gc7GJUP+/k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NvidiaNipCapabilityProbe.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#3b8fb74eb649cddb319a5896c541d6c4c7a10ea1966797b4c2d1d677d603f599"],
+    "contexts": ["script/finally#rD28Puub5LqMiVyiTSfDJB0BqVHrhzCtX5f/Q7KJ2wk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NvidiaNipExecutionContract.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#X4s/MRPZRdyl1IP2L8ZYCTzO8GWUVgWo9gc7GJUP+/k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NvidiaNipExecutionContract.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#3b8fb74eb649cddb319a5896c541d6c4c7a10ea1966797b4c2d1d677d603f599"],
+    "contexts": ["script/finally#rD28Puub5LqMiVyiTSfDJB0BqVHrhzCtX5f/Q7KJ2wk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NvidiaNipExecutor.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#X4s/MRPZRdyl1IP2L8ZYCTzO8GWUVgWo9gc7GJUP+/k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-NvidiaNipExecutor.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#3b8fb74eb649cddb319a5896c541d6c4c7a10ea1966797b4c2d1d677d603f599"],
+    "contexts": ["script/finally#rD28Puub5LqMiVyiTSfDJB0BqVHrhzCtX5f/Q7KJ2wk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-OperationStateFiles.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-OptimizerHost.ps1",
     "recursive": "Remove-Item -LiteralPath $caseRoot -Recurse -Force",
-    "contexts": ["script/finally#c0e476bb3266c6ed107491b6c8cea6a88d11c8add35afc126c5d4f8a50abb20a"],
+    "contexts": ["script/finally#BAgzrB01bH1+WStfNOgKgYObU07LrajQuxz3tGOlepk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-OptimizerHost.ps1",
     "recursive": "Remove-Item -LiteralPath $linkedPolicy -Recurse -Force",
-    "contexts": ["script#57e43893a70b12603788210468d95a057863daaa55e42b8666a7c2dd5257540e"],
+    "contexts": ["script#oaUjRHont7QWcmwqzCsVSjMhBT01n6/Jk7waFeWKXDU="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-OptimizerHost.ps1",
     "recursive": "Remove-Item -LiteralPath $catalogRepo -Recurse -Force",
-    "contexts": ["script/finally#b561b678d68e48314e36c25cd37576e2ed3dd4726ec59aef2b473aaf6c3a9b13"],
+    "contexts": ["script/finally#EhHeL34ATFNHJIMiADVhYpKnwKmuighzbTJju4x6YkQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-OptimizerHost.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#c4936ed04a65ed4aa78e5204dfb19f3de261f0b580ac473383b01888bbf450ea"],
+    "contexts": ["script/finally#gNIAq87GTDJair0qFGQi/grV+4N4YbMNf/Uko9sOpuE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessCpuSets.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessGovernorReliability.ps1",
     "recursive": "Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction Stop",
-    "contexts": ["script/Remove-ReliabilityTempRoot"],
+    "contexts": ["script/Remove-ReliabilityTempRoot#k+ZEBTe9bI+kUU7IkmvjdWOeS1QWFamZ3Z3N5BPJmoY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessGovernorRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force",
-    "contexts": ["script#a02e723aed1cb1fbf11811f1531291c7cf162170317ae0cd64704ccbc92598a2"],
+    "contexts": ["script#k78VbzRZo2BPRrANVruUzRLTYJSUx7ZxLoCRUVrgze8="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessGovernorRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#8bede101be1e9db213ee213155c2559a1deadaaa95123423bb795d9ebe59714d"],
+    "contexts": ["script/finally#gssj85kpTpnSb5P2mdimCBz0MFjFdW/nfw8Rp2KThGs="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessPolicyRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force",
-    "contexts": ["script#a02e723aed1cb1fbf11811f1531291c7cf162170317ae0cd64704ccbc92598a2"],
+    "contexts": ["script#k78VbzRZo2BPRrANVruUzRLTYJSUx7ZxLoCRUVrgze8="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessPolicyRuntime.ps1",
     "recursive": "Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#8bede101be1e9db213ee213155c2559a1deadaaa95123423bb795d9ebe59714d"],
+    "contexts": ["script/finally#gssj85kpTpnSb5P2mdimCBz0MFjFdW/nfw8Rp2KThGs="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessProfileBackend.ps1",
     "recursive": "Remove-Item -LiteralPath $strandedRoot -Recurse -Force",
-    "contexts": ["script/finally#55dfc2e94c18ee8c0d32994312daee545a8e67ea605f14af417f54b14b295b38"],
+    "contexts": ["script/finally#giL7GuGna4UJN6xm7LW1DdfojMIycE65plAnfHVcIko="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-ProcessStopCallers.ps1",
     "recursive": "Remove-Item -LiteralPath $base -Recurse -Force",
-    "contexts": ["script/finally#d9cb7b93974c27a692e49c03008651c02cca0ca6130de8dc0ac127885ce68700"],
+    "contexts": ["script/finally#6sofnsNAvCzs0v3At6sP4+ZABY0guMTTZRStsszZWVY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-RecoveryHarnesses.ps1",
     "recursive": "Remove-Item -LiteralPath $native -Recurse -Force",
-    "contexts": ["script/finally#5df69bb485e3a51d457fe5cf7cf4418f51dc6333ced1a1dba4a07b2ff433a48f"],
+    "contexts": ["script/finally#AAAu0lndAIxcyrvoBoz+WlAr/Im9ltscnaI1v4OUEt8="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-RedirectedFolderHarnesses.ps1",
     "recursive": "Remove-Item -LiteralPath $machine -Recurse -Force",
-    "contexts": ["script/finally/finally#82cf07cfbf8de9077c20e0b3ce6b7a1d93de2d28677514a9b1b21787175aec11"],
+    "contexts": ["script/finally/finally#5EHJLDrE0nxF0cvZrwcTIagfPrs54ZeN12hZoV+wgvM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-RedirectedFolderHarnesses.ps1",
     "recursive": "Remove-Item -LiteralPath $scratch -Recurse -Force",
-    "contexts": ["script/finally/finally#4ed054c5de9224c51cf23d6a987f5dd8293f994d928ed99fdde5489e8ce9b861"],
+    "contexts": ["script/finally/finally#roKJq800bhomHpmgyyKaesYKY6TEu/5AD+4mBq7sOO4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-RooIndustriesValidationTempArtifacts.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#X4s/MRPZRdyl1IP2L8ZYCTzO8GWUVgWo9gc7GJUP+/k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-RooIndustriesValidationTempArtifacts.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#3b8fb74eb649cddb319a5896c541d6c4c7a10ea1966797b4c2d1d677d603f599"],
+    "contexts": ["script/finally#rD28Puub5LqMiVyiTSfDJB0BqVHrhzCtX5f/Q7KJ2wk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-SessionRestoreBinding.ps1",
     "recursive": "[IO.Directory]::Delete($tempRoot, $true)",
-    "contexts": ["script/finally#7246185fb8fc1c9201db7920dbbbf743022343a431c0ae19ff1d3e5c3b0fa502"],
+    "contexts": ["script/finally#01RT0n199HO8Ez3YlHfwcKjG46E1ibQtd7GMjz45f5k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StateFileVolumes.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $plainRoot -Recurse -Force",
-    "contexts": ["script/finally#4b33775056fe4d1ff586941468770a79fceec86d891414bd127ce36801349b52"],
+    "contexts": ["script/finally#sgCcaJFnLs71pk+dUUyZa7mhQCLtcfk/PPEAIlcq+oY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $markedCache -Recurse -Force",
-    "contexts": ["script/finally#43bf9df9dc0ce1b8178501794d423d23fdf4deb6062a74f122ef3d879986975f"],
+    "contexts": ["script/finally#Fo6lUxfrR1fZ/443pDSNS6+wG/W1Qsw1WH6hb1Z5ZBg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $outsideBase -Recurse -Force",
-    "contexts": ["script/finally#4ae0096ef5ad4daf93a66d6e3f3344a1c89d0fb31eaf4480638589df3fe3ab15"],
+    "contexts": ["script/finally#VQH2nmO+0282e65xYqiakCjZ1SnvRowqIvYOA89uBD4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#X4s/MRPZRdyl1IP2L8ZYCTzO8GWUVgWo9gc7GJUP+/k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#3b8fb74eb649cddb319a5896c541d6c4c7a10ea1966797b4c2d1d677d603f599"],
+    "contexts": ["script/finally#rD28Puub5LqMiVyiTSfDJB0BqVHrhzCtX5f/Q7KJ2wk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationExecutorContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $shortRoot -Recurse -Force",
-    "contexts": ["script/finally#72d5be2c9aa68075f0b78267d4de9d6a05753059fd7c12e0620f6c57a20d22b0"],
+    "contexts": ["script/finally#VHSP8zBN0Hw1p2qf7K7dk/OTVaHSBVgNSfRSIsLEDno="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationExecutorContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#X4s/MRPZRdyl1IP2L8ZYCTzO8GWUVgWo9gc7GJUP+/k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationExecutorContracts.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#3b8fb74eb649cddb319a5896c541d6c4c7a10ea1966797b4c2d1d677d603f599"],
+    "contexts": ["script/finally#rD28Puub5LqMiVyiTSfDJB0BqVHrhzCtX5f/Q7KJ2wk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationRealExecutors.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#X4s/MRPZRdyl1IP2L8ZYCTzO8GWUVgWo9gc7GJUP+/k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-StutterOptimizationRealExecutors.ps1",
     "recursive": "Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#3b8fb74eb649cddb319a5896c541d6c4c7a10ea1966797b4c2d1d677d603f599"],
+    "contexts": ["script/finally#rD28Puub5LqMiVyiTSfDJB0BqVHrhzCtX5f/Q7KJ2wk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-TweakRoutes.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
-    "contexts": ["script/finally#5ee0a362bc046d40af48e7940d3aff0f5d31bfd6f8332079ec7c6584a20025ef"],
+    "contexts": ["script/finally#e1bYmtXNpRDBRv2Ta8ddHz45lN7PcVIcpmS6/zm70+M="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-TweakRoutes.ps1",
     "recursive": "Remove-Item -LiteralPath $unmarked -Recurse -Force",
-    "contexts": ["script/finally#a666a9c116262567bcadcf56fe09b61fa0acf92004260c03c88e973ce50863f8"],
+    "contexts": ["script/finally#PSjISc9wknD02qflg/XZl/XFcryEe3PdKpJCFgPoKvo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-TweakRoutes.ps1",
     "recursive": "Remove-Item -LiteralPath $linkedFixture -Recurse -Force",
-    "contexts": ["script/finally#f7ed485bf7d4e7934fd41fdbd0a76f858d6294d5e7693c83b1c3a956cbe38ad3"],
+    "contexts": ["script/finally#YTUwJqJOv7lTPuOEcX1l8uycTViUcXt9ZMbSt27G6nE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-TweakRoutes.ps1",
     "recursive": "Remove-Item -LiteralPath $outside -Recurse -Force",
-    "contexts": ["script/finally#540b56c421e82985eeb96074767714b0042b9175dd8402d97f40b40853e4dd54"],
+    "contexts": ["script/finally#37Ple1a+JKesd1Q4EYsQRVBNpOnln6JLl6d8LeSvu8A="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-UninstallClosesApp.ps1",
     "recursive": "Remove-Item -LiteralPath $base -Recurse -Force",
-    "contexts": ["script/finally#d9cb7b93974c27a692e49c03008651c02cca0ca6130de8dc0ac127885ce68700"],
+    "contexts": ["script/finally#6sofnsNAvCzs0v3At6sP4+ZABY0guMTTZRStsszZWVY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-WindowsControlOutput.ps1",
     "recursive": "[IO.Directory]::Delete($fixture,$true)",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#IxQlTzii2mLUSWwbG/GOblYx1zgw5OvKIyCas1QoU44="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-WindowsTweaksNewerBuildUi.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally/finally/finally"],
+    "contexts": ["script/finally/finally/finally#VywHZn1Kp81Dr6HtLOWymZvyOjAGbRxvCO2C6bg6E1w="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-WindowsTweaksPowerShellCheck.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script/finally#bcf87f021cb5b448867ddc0baa6b59ef3927c03826ac36f58b9d5ab983b1f008"],
+    "contexts": ["script/finally#ZbqmRaTzRheno51h68/a3xBeFBtEVWSOIQlYXzQmIcM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-WriteIntentRecovery.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ActionRunner/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["BugReportChecks/OpenFolderAsync/script"],
+    "contexts": ["BugReportChecks/OpenFolderAsync/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["BugReportChecks/RunAsync/script"],
+    "contexts": ["BugReportChecks/RunAsync/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
     "recursive": "Directory.Delete(fixture, true)",
-    "contexts": ["BugReportChecks/LegacyComponentBoundariesAsync/script"],
+    "contexts": ["BugReportChecks/LegacyComponentBoundariesAsync/script#W2SEAZcOd9rbQ3uyrmHapCaKnDD9anM9h839Aoo6W0U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
     "recursive": "Directory.Delete(fixture, true)",
-    "contexts": ["BugReportChecks/AccountFormsAsync/script"],
+    "contexts": ["BugReportChecks/AccountFormsAsync/script#W2SEAZcOd9rbQ3uyrmHapCaKnDD9anM9h839Aoo6W0U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
     "recursive": "Directory.Delete(fixture, true)",
-    "contexts": ["BugReportChecks/AccountFormsViewAsync/script"],
+    "contexts": ["BugReportChecks/AccountFormsViewAsync/script#W2SEAZcOd9rbQ3uyrmHapCaKnDD9anM9h839Aoo6W0U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
     "recursive": "Directory.Delete(fixture, true)",
-    "contexts": ["BugReportChecks/GovernorRecordsAsync/script"],
+    "contexts": ["BugReportChecks/GovernorRecordsAsync/script#W2SEAZcOd9rbQ3uyrmHapCaKnDD9anM9h839Aoo6W0U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/BugReportChecks.cs",
     "recursive": "Directory.Delete(fixture, true)",
-    "contexts": ["BugReportChecks/GovernorRotation/script"],
+    "contexts": ["BugReportChecks/GovernorRotation/script#W2SEAZcOd9rbQ3uyrmHapCaKnDD9anM9h839Aoo6W0U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/CleanupRunChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["CleanupRunChecks/RunAsync/script"],
+    "contexts": ["CleanupRunChecks/RunAsync/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/FirmwarePageChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["FirmwarePageChecks/RunAsync/script"],
+    "contexts": ["FirmwarePageChecks/RunAsync/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/GameSessionPresetChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["GameSessionPresetChecks/RunAsync/script"],
+    "contexts": ["GameSessionPresetChecks/RunAsync/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/GameTuneRestoreChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["GameTuneRestoreChecks/SkipReasonsAsync/script"],
+    "contexts": ["GameTuneRestoreChecks/SkipReasonsAsync/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/GovernorChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["GovernorChecks/RealSnapshot/script"],
+    "contexts": ["GovernorChecks/RealSnapshot/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/GovernorChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["GovernorChecks/RealPathRules/script"],
+    "contexts": ["GovernorChecks/RealPathRules/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/GovernorRecordChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["GovernorChecks/StrandedRecords/script"],
+    "contexts": ["GovernorChecks/StrandedRecords/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Invoke-FirmwarePageUi.ps1",
     "recursive": "Remove-Item -LiteralPath $firmwareRoot -Recurse -Force",
-    "contexts": ["script#80687c3c6b423f1507456e6ce1f99270818c50e0724a1091778c67de0bc98cf1"],
+    "contexts": ["script#05yH5RBVo0FG06IZ0rNjCUo1HFG8P3z9T/yIb1JsQEg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Invoke-FirmwarePageUi.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script#c4974ed5381c1df9d689533c162a93e1260a30095fb005fcfd437ad86570f626"],
+    "contexts": ["script#t2/y0rfi8DO4VcRAlx8WdDjDgMTvD8yZdItYGqq/iCc="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/ProcessUndoChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ProcessUndoChecks/RunAsync/script"],
+    "contexts": ["ProcessUndoChecks/RunAsync/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/ProcessUndoChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ProcessUndoChecks/NativePolicyAsync/script"],
+    "contexts": ["ProcessUndoChecks/NativePolicyAsync/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(fixtures, true)",
-    "contexts": ["script"],
+    "contexts": ["script#jE8kV5ZVvJEGFL6k+UzHJ5AkiU4DWvO6ziOFfz7/ulM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(fixtures, true)",
-    "contexts": ["script"],
+    "contexts": ["script#jE8kV5ZVvJEGFL6k+UzHJ5AkiU4DWvO6ziOFfz7/ulM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(generatedOutput.FullName, true)",
-    "contexts": ["script"],
+    "contexts": ["script#B14SPhyTMCflQGjYtsATTrkrq80s+1eBu757zb7Aino="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(game.Root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#P3ZCall6xyRPII+pGUOXIORSObB0crpHsivTVi8GZ24="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(governor.Root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#Abz/t9g0QBPhKJiIwPwUG2bVv5INTc9aSM1oMm4Dm5A="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(wrongBackup.Root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#3DYO5LwDxwamH6+mN7FwfcO21vli6TETnbxpNtt6gkY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(nvidiaRoot, true)",
-    "contexts": ["script"],
+    "contexts": ["script#qVVUmf38wg2b6GvSVEMmfp3qGs58oo2VOGPe6A4Kieg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(runsRoot, true)",
-    "contexts": ["script"],
+    "contexts": ["script#PaE7/MSSv9N8sbFdPp39vAnKrYOvzJoE1guwJvbigfE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Program.cs",
     "recursive": "Directory.Delete(rollbackRoot, true)",
-    "contexts": ["script"],
+    "contexts": ["script#u+eDehOYI6QFIDlLU9Ef24Q+RGGYpfFuzD0dA08IV54="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/RevisitChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["RevisitChecks/RunAsync/WithToolList/script"],
+    "contexts": ["RevisitChecks/RunAsync/WithToolList/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Test-FirmwarePage.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script"],
+    "contexts": ["script#pwIIxVtbZidW/bgj/j2XOVZJKG1vvNeLxD342fvfCVA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/Test-GovernorTask.ps1",
     "recursive": "Remove-Item -LiteralPath $scratch -Recurse -Force",
-    "contexts": ["script#8ab920f3b344e0dd1368341136569ac80f4bae0e55b13fc7a03c477f615af72b"],
+    "contexts": ["script#c5amFzaAHLTSRTTwC2UHW6Unu2QIz+jl/8CSqQJhtQE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/AppSweepUi/UpdateInstallChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["UpdateInstallChecks/OperationsAsync/script"],
+    "contexts": ["UpdateInstallChecks/OperationsAsync/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Background/Invoke-RestoreKeptUi.ps1",
     "recursive": "Remove-Item -LiteralPath $operation -Recurse -Force",
-    "contexts": [
-      "script/finally/finally/finally/finally/finally#b756056e2c2734f192c1d780c63eb4c2881c9d2329536f9464ba229eb25911f7"
-    ],
+    "contexts": ["script/finally/finally/finally/finally/finally#jPltR2SSjZapA4Q7s85LpkzSh2qzBFtMy8gsUTzfGI0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Background/Test-InterruptedApplyUi.ps1",
     "recursive": "Remove-Item -LiteralPath $created.FullName -Recurse",
-    "contexts": ["script/finally/finally#32db99e51c7b2f2ae7c0d77ac814eb5b18607fda54629ec764155af5aaabc31c"],
+    "contexts": ["script/finally/finally#UcGeH6yc4aIGd41h0I8mWQ/tn9XKf5j76kpBG9SmBRQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Background/Test-RestoreKeepsOtherValue.ps1",
     "recursive": "[IO.Directory]::Delete($damaged,$true)",
-    "contexts": ["script/finally/Invoke-GameScenario#d62db9c58ed123de6a3d325b677536afd4c0a012032826387f9116acce1dc906"],
+    "contexts": ["script/finally/Invoke-GameScenario#bnyWg3WCv/S56vJWD2tHNqRW/0ymRvHBmz2ix0m8m2Q="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Background/Test-RestoreKeepsOtherValue.ps1",
     "recursive": "[IO.Directory]::Delete($damaged,$true)",
-    "contexts": [
-      "script/finally/Invoke-ProfileScenario#d84a9e73dd5c782580de75cf8dfa1e0f2246f5eb4d84aa19c510f0b9c5828d85"
-    ],
+    "contexts": ["script/finally/Invoke-ProfileScenario#Q4hlUiNzZCo1/Et1c7/0EKxNZg1dwW+QQZUfk8i9XqU="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Background/Test-RestoreOwnershipScale.ps1",
     "recursive": "[IO.Directory]::Delete($fixture,$true)",
-    "contexts": ["script/finally#dadc92c70b2cf575cf1bfb89b79574067d5daca2f7c033bb60f319e3c0ea10f5"],
+    "contexts": ["script/finally#VXCgW7gviBzaMgy/5JajV3iUxOn8XR9dna/sUHZcPDg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Background/Test-RestoreSummaryOutput.ps1",
     "recursive": "[IO.Directory]::Delete($identity.path,$true)",
-    "contexts": ["script/finally#bc52dc54969e7518676e4fccba9c32ac22fe1b2d291b08e59cc3236d139c471a"],
+    "contexts": ["script/finally#d6/bujgjN6g5ykDqfc3g9WM3SrFizJ7xsGA3WOCXk0k="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/BackgroundPolling/Invoke-BackgroundPolling.ps1",
     "recursive": "Remove-Item -LiteralPath $operation.FullName -Recurse -Force",
-    "contexts": ["script/finally/finally#68db9ace133ce683eeb665e7cffaf6f6d0a6543b34da68358b6ce71138da6ddc"],
+    "contexts": ["script/finally/finally#JmNIL6+lyk1h5j9GHAX7JtWH28iDkzaeHWy9Ruwl5/Y="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ChildEnvironment/ChildEnv.cs",
     "recursive": "Directory.Delete(Folder, true)",
-    "contexts": ["ChildEnv/Dispose/script"],
+    "contexts": ["ChildEnv/Dispose/script#e4PM/b2qIjIOJYI9S/p6t+RVtPKLZprB7uDEgWeRTSw="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(top, true)",
-    "contexts": ["ChildEnvironmentChecks/Script/script"],
+    "contexts": ["ChildEnvironmentChecks/Script/script#xKY5Lxyub9EP9vWrckyxq9/6zyZP0nDzDDyms70FQKI="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/Constrained/script"],
+    "contexts": ["ChildEnvironmentChecks/Constrained/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/AppHost/script"],
+    "contexts": ["ChildEnvironmentChecks/AppHost/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/GameSessionChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["GameSessionChecks/Run/script"],
+    "contexts": ["GameSessionChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/LaunchPresetChecks.cs",
     "recursive": "folder.Delete(true)",
-    "contexts": ["LaunchPresetChecks/Run/script"],
+    "contexts": ["LaunchPresetChecks/Run/script#UecuSG2SVAzvTuWylqSokZq+f/0do+b6ubLwfKOwrT0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/LaunchProfileChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["LaunchProfileChecks/Run/script#c19419b4b85fe6295972850e4adf68ddcbe790cc591d435c2b04430dacd539ba"],
+    "contexts": ["LaunchProfileChecks/Run/script#+jtEoInbKR4HeG+dMWYXHt0aGzQZeI3RokUxAQRB06Q="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/Program.cs",
     "recursive": "Directory.Delete(recoveryRoot, true)",
-    "contexts": ["script"],
+    "contexts": ["script#4RWfRxRBYiWQj4N6AK0PUqVq93v0zDaTwhyAiFC/TYs="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ClientBoundary/Program.cs",
     "recursive": "Directory.Delete(fixture, true)",
-    "contexts": ["script"],
+    "contexts": ["script#W2SEAZcOd9rbQ3uyrmHapCaKnDD9anM9h839Aoo6W0U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/GameTune/Invoke-GameTuneReviewUi.ps1",
     "recursive": "Remove-Item -LiteralPath (Join-Path $stateRoot 'game-tune-sessions') -Recurse -Force",
-    "contexts": ["script/finally/finally#7ed7041811ed5b772c338781eda4b6c60e4d02981a60b11db37106f26ee110e4"],
+    "contexts": ["script/finally/finally#XpQNukejnM6CTcQx85HC0e+lfI0vqmouAfgWJgHCxjk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/GameTune/Test-GameTuneRecoveryOwnership.ps1",
     "recursive": "Remove-Item -LiteralPath $stateRoot -Recurse -Force",
-    "contexts": ["script#223e9b6403cd19511a066efca79a1d24180836aa767dc6f6b05b972884fb6644"],
+    "contexts": ["script#y3SQwEkzzEHTR7wKIceNGk4LPhyLwRQFqVtt0Tfo+Uk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Governor/Measure-TaskRestart.ps1",
     "recursive": "Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#CzRXyI8oFhKEVaZvNgx3+f2OOCc8BUM7vC5PfYoRBTY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Governor/Test-GovernorFixtureBaseline.ps1",
     "recursive": "Remove-Item -LiteralPath $probeDirectory -Recurse -Force",
-    "contexts": ["script/finally#c9d9996f87ae24ca27243aa915ca044b65ee7165765d950fb5691e2be5f67291"],
+    "contexts": ["script/finally#LUdPVBVXhmS3YiibL+j2VLcPwXv1CJhyAv5eZBFFDbM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUser.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop",
-    "contexts": ["script#f0ac327902c8fefc30df6f589d32b330001b9079ada61ffbefbd9ab1ec081ca2"],
+    "contexts": ["script#dplr7sagJZ2RosduQpieJPKhxJ8X1RysLoy/QD2AfF0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUser.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop",
-    "contexts": ["script#c0df22df2a8ffcc44e028e921baddd2655fb217be6f39c316fdede1bb6281d85"],
+    "contexts": ["script#+59lsTrHYcv0n2rmK+KfD+iVdBSYNba5LFSITtsacwg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUserCleanup.ps1",
     "recursive": "Remove-Item -LiteralPath $root -Recurse -Force",
-    "contexts": ["script/finally#42051a3d8243538e25ae8dc92dbc9294c4e6dc28e3f836d6c321e65836545373"],
+    "contexts": ["script/finally#6wZdbiY/5MrbcJF/AbpbQ8mmxgOZ5EBZPvYtOXCQ4b0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUserInterrupted.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally#9b9ed11092e774c57a5ee4eaf29f44f447262aeb248f35a903114fdb913106dc"],
+    "contexts": ["script/finally#69gqEj/iYzX+PDENYtKCPYQAq29B/mdFvZKnn1ax3Js="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Governor/Test-SetupResumeUsers.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#MGQGmRIpzFZSW6fWMLJ++tlsb25igvPDSCKC6InIV7g="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/MemoryUi/Test-MemoryPage.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue",
-    "contexts": ["script/finally/LimitedRead"],
+    "contexts": ["script/finally/LimitedRead#VywHZn1Kp81Dr6HtLOWymZvyOjAGbRxvCO2C6bg6E1w="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerBench/CpuContention.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["CpuContention/Measure/script"],
+    "contexts": ["CpuContention/Measure/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerBench/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/AliasOwnershipChecks.cs",
     "recursive": "Directory.Delete(parent, true)",
-    "contexts": ["AliasOwnershipChecks/ParentRenameProbe/script"],
+    "contexts": ["AliasOwnershipChecks/ParentRenameProbe/script#Hg3RWp2Cu2Lvt4wlEXPEc92ojd+Nt2JjYkGXKlzSWe4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/AliasOwnershipChecks.cs",
     "recursive": "Directory.Delete(moved, true)",
-    "contexts": ["AliasOwnershipChecks/ParentRenameProbe/script"],
+    "contexts": ["AliasOwnershipChecks/ParentRenameProbe/script#pt/d7GrDOdHpxPMNbGJpdOa+6IczwNN9oUEiqPqAnXg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/AliasOwnershipChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["AliasOwnershipChecks/Run/script"],
+    "contexts": ["AliasOwnershipChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ApplicationCleanupChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ApplicationCleanupChecks/Run/script"],
+    "contexts": ["ApplicationCleanupChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/BrandCompatibilityChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["BrandCompatibilityChecks/Run/script"],
+    "contexts": ["BrandCompatibilityChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(marker, true)",
-    "contexts": ["ChildEnvironmentChecks/DataRootProfile/script"],
+    "contexts": ["ChildEnvironmentChecks/DataRootProfile/script#3kktOduEQEHD/mrwjbMVdotmR0z5N23n+YkNJHwEMHA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(folder, true)",
-    "contexts": ["ChildEnvironmentChecks/LeftoverTemp/script"],
+    "contexts": ["ChildEnvironmentChecks/LeftoverTemp/script#EkDZu7lUzfEbB48aqWbCJee/OYswzdbIxXrLHL26anE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/Restart/script"],
+    "contexts": ["ChildEnvironmentChecks/Restart/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/TestModules/script"],
+    "contexts": ["ChildEnvironmentChecks/TestModules/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/FirmwareProvider/script"],
+    "contexts": ["ChildEnvironmentChecks/FirmwareProvider/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/FirmwareExtractor/script"],
+    "contexts": ["ChildEnvironmentChecks/FirmwareExtractor/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/HostScript/script"],
+    "contexts": ["ChildEnvironmentChecks/HostScript/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ChildEnvironmentChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ChildEnvironmentChecks/Watcher/script"],
+    "contexts": ["ChildEnvironmentChecks/Watcher/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/CleanupBatchChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["CleanupBatchChecks/Run/script"],
+    "contexts": ["CleanupBatchChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/CleanupBatchStateChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["CleanupBatchStateChecks/Run/script"],
+    "contexts": ["CleanupBatchStateChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/CleanupUndoChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["CleanupUndoChecks/Run/script"],
+    "contexts": ["CleanupUndoChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ControlReadFaultChecks.cs",
     "recursive": "folder.Delete(true)",
-    "contexts": ["ControlReadFaultChecks/Run/script"],
+    "contexts": ["ControlReadFaultChecks/Run/script#UecuSG2SVAzvTuWylqSokZq+f/0do+b6ubLwfKOwrT0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/DataRootRulesChecks.cs",
     "recursive": "Directory.Delete(folder, true)",
-    "contexts": ["DataFolderChecks/ExternalPath/script"],
+    "contexts": ["DataFolderChecks/ExternalPath/script#EkDZu7lUzfEbB48aqWbCJee/OYswzdbIxXrLHL26anE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["DiscoveryChecks/Run/script"],
+    "contexts": ["DiscoveryChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["DiscoveryChecks/JunctionAlias/script"],
+    "contexts": ["DiscoveryChecks/JunctionAlias/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
     "recursive": "Directory.Delete(microsoftData, true)",
-    "contexts": ["DiscoveryChecks/ProductBoundaries/script"],
+    "contexts": ["DiscoveryChecks/ProductBoundaries/script#uY9BmLMaAPjl6O7myIO2XPc/r92zgywjqLcZyQISBlo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/DiscoveryChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["DiscoveryChecks/ProductBoundaries/script"],
+    "contexts": ["DiscoveryChecks/ProductBoundaries/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ExclusionChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ExclusionChecks/Run/script"],
+    "contexts": ["ExclusionChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/FileChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["FileChecks/Run/script"],
+    "contexts": ["FileChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/FileConflictChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["FileConflictChecks/Run/script"],
+    "contexts": ["FileConflictChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/FirmwareChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["FirmwareChecks/Run/script"],
+    "contexts": ["FirmwareChecks/Run/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/FirmwareEvidenceAuthorityChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["FirmwareEvidenceAuthorityChecks/Run/script"],
+    "contexts": ["FirmwareEvidenceAuthorityChecks/Run/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/FirmwareProviderChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["FirmwareProviderChecks/Run/script"],
+    "contexts": ["FirmwareProviderChecks/Run/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/FirmwareVerificationChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["FirmwareVerificationChecks/Run/script"],
+    "contexts": ["FirmwareVerificationChecks/Run/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/GovernorRestoreChecks.cs",
     "recursive": "Directory.Delete(parent, true)",
-    "contexts": ["GovernorRestoreChecks/Run/script"],
+    "contexts": ["GovernorRestoreChecks/Run/script#Hg3RWp2Cu2Lvt4wlEXPEc92ojd+Nt2JjYkGXKlzSWe4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/GovernorRestoreChecks.cs",
     "recursive": "Directory.Delete(operations, true)",
-    "contexts": ["GovernorRestoreChecks/Clean/script"],
+    "contexts": ["GovernorRestoreChecks/Clean/script#X8l07c8yTc5r0O/QPEPYPvO6xh4Ek3GC2YTr5O3cTd0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/KilledWriterChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["KilledWriterChecks/Run/script"],
+    "contexts": ["KilledWriterChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/MissingCommandChecks.cs",
     "recursive": "folder.Delete(true)",
-    "contexts": ["MissingCommandChecks/Run/script"],
+    "contexts": ["MissingCommandChecks/Run/script#UecuSG2SVAzvTuWylqSokZq+f/0do+b6ubLwfKOwrT0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/MissingCommandChecks.cs",
     "recursive": "folder.Delete(true)",
-    "contexts": ["MissingCommandChecks/RunReal/script"],
+    "contexts": ["MissingCommandChecks/RunReal/script#UecuSG2SVAzvTuWylqSokZq+f/0do+b6ubLwfKOwrT0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/MitigationCommandChecks.cs",
     "recursive": "folder.Delete(true)",
-    "contexts": ["MitigationCommandChecks/RunReal/script"],
+    "contexts": ["MitigationCommandChecks/RunReal/script#UecuSG2SVAzvTuWylqSokZq+f/0do+b6ubLwfKOwrT0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/OperationFileChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["OperationFileChecks/Run/script"],
+    "contexts": ["OperationFileChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PathSpellingChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["PathSpellingChecks/Run/script"],
+    "contexts": ["PathSpellingChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PolicyChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["PolicyChecks/Run/script"],
+    "contexts": ["PolicyChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PrivilegeChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["PrivilegeChecks/StartupScript/script"],
+    "contexts": ["PrivilegeChecks/StartupScript/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ProcessIdentityChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ProcessIdentityChecks/Run/script"],
+    "contexts": ["ProcessIdentityChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PrunedOperationChecks.cs",
     "recursive": "Directory.Delete(parent, true)",
-    "contexts": ["PrunedOperationChecks/Run/script"],
+    "contexts": ["PrunedOperationChecks/Run/script#Hg3RWp2Cu2Lvt4wlEXPEc92ojd+Nt2JjYkGXKlzSWe4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PrunedOperationChecks.cs",
     "recursive": "Directory.Delete(operation, true)",
-    "contexts": ["PrunedOperationChecks/Walk/script"],
+    "contexts": ["PrunedOperationChecks/Walk/script#VNZu//IuJ9lJO7IaYrcl9rp2bUiALzpI+9QYp38yFnA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PrunedOperationChecks.cs",
     "recursive": "Directory.Delete(operation, true)",
-    "contexts": ["PrunedOperationChecks/Settling/script"],
+    "contexts": ["PrunedOperationChecks/Settling/script#VNZu//IuJ9lJO7IaYrcl9rp2bUiALzpI+9QYp38yFnA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["PublishedPathChecks/Quoted/script"],
+    "contexts": ["PublishedPathChecks/Quoted/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["PublishedPathChecks/RegistrySeparators/script"],
+    "contexts": ["PublishedPathChecks/RegistrySeparators/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["PublishedPathChecks/InvalidPeer/script"],
+    "contexts": ["PublishedPathChecks/InvalidPeer/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/PublishedPathChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["PublishedPathChecks/OddEntry/script"],
+    "contexts": ["PublishedPathChecks/OddEntry/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/RefusalChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["RefusalChecks/Run/script"],
+    "contexts": ["RefusalChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/RegistryChecks.cs",
     "recursive": "Directory.Delete(files, true)",
-    "contexts": ["RegistryChecks/Run/script"],
+    "contexts": ["RegistryChecks/Run/script#62itftWSzMCTo2XSbhXrT4973DGUPxF88ieiSrln3a4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/RegistryConflictChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["RegistryConflictChecks/Run/script#ef03acbe12b06b26bd28229eea46526a112f48a439f485f2edf48605df9b6695"],
+    "contexts": ["RegistryConflictChecks/Run/script#/F0FvxQa0pa1tRRFcFNK5e/4ytWlx4z+UvBI7p9VqY8="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/RegistryRefusalChecks.cs",
     "recursive": "Directory.Delete(files, true)",
-    "contexts": ["RegistryRefusalChecks/Run/script"],
+    "contexts": ["RegistryRefusalChecks/Run/script#62itftWSzMCTo2XSbhXrT4973DGUPxF88ieiSrln3a4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/RelevantOwnerChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["RelevantOwnerChecks/Run/script"],
+    "contexts": ["RelevantOwnerChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/RelevantOwnerChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["RelevantOwnerChecks/ManyApps/script"],
+    "contexts": ["RelevantOwnerChecks/ManyApps/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ReplaceFaultChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ReplaceFaultChecks/Run/script"],
+    "contexts": ["ReplaceFaultChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ReplaceRaceChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ReplaceRaceChecks/Race/script"],
+    "contexts": ["ReplaceRaceChecks/Race/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/RestartChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["RestartChecks/Run/script"],
+    "contexts": ["RestartChecks/Run/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/ScewinSetupChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["ScewinSetupChecks/Run/script"],
+    "contexts": ["ScewinSetupChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/TemporaryRecordChecks.cs",
     "recursive": "Directory.Delete(parent, true)",
-    "contexts": ["TemporaryRecordChecks/Run/script"],
+    "contexts": ["TemporaryRecordChecks/Run/script#Hg3RWp2Cu2Lvt4wlEXPEc92ojd+Nt2JjYkGXKlzSWe4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
     "recursive": "Directory.Delete(policy, true)",
-    "contexts": ["TestStorageExitChecks/Run/script"],
+    "contexts": ["TestStorageExitChecks/Run/script#LKGHB5oGVAZC2+vZGJvhTWlc6laxA1ZWWgTesfdeLgg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
     "recursive": "Directory.Delete(hardPolicy, true)",
-    "contexts": ["TestStorageExitChecks/Run/script"],
+    "contexts": ["TestStorageExitChecks/Run/script#GzS+4f8HdMTGzgbSgzOuu6r3dgYi3whjTaf/uqw3LDA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
     "recursive": "Directory.Delete(elsewhere, true)",
-    "contexts": ["TestStorageExitChecks/Run/script"],
+    "contexts": ["TestStorageExitChecks/Run/script#R1TM3bX4B+llvqJ3b6VBY75jTr4BiCq3NzFh3W/chUM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
     "recursive": "Directory.Delete(marked, true)",
-    "contexts": ["TestStorageExitChecks/Run/script"],
+    "contexts": ["TestStorageExitChecks/Run/script#Evxu/7txbed+sqLOBqL+wh+rc7zrZBO3uc6KRB4jDOc="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
     "recursive": "Directory.Delete(folder, true)",
-    "contexts": ["TestStorageExitChecks/Run/script"],
+    "contexts": ["TestStorageExitChecks/Run/script#EkDZu7lUzfEbB48aqWbCJee/OYswzdbIxXrLHL26anE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/TestStorageExitChecks.cs",
     "recursive": "Directory.Delete(folder, true)",
-    "contexts": ["TestStorageExitChecks/Run/script"],
+    "contexts": ["TestStorageExitChecks/Run/script#EkDZu7lUzfEbB48aqWbCJee/OYswzdbIxXrLHL26anE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/WriterCutChecks.cs",
     "recursive": "Directory.Delete(local, true)",
-    "contexts": ["WriterCutChecks/Run/script"],
+    "contexts": ["WriterCutChecks/Run/script#WyZvx2JZmqHj+pFeCTxka2bhMqdnoe2CgIoHfoKGgPA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerCore/WriterCutChecks.cs",
     "recursive": "Directory.Delete(shortRoot, true)",
-    "contexts": ["WriterCutChecks/Run/script"],
+    "contexts": ["WriterCutChecks/Run/script#8UXK1sTnHdBDbPEo/MyKIr1QghMXyu2NnpSpWryP/Pk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerGpuBench/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["GpuMeasurement/Run/script"],
+    "contexts": ["GpuMeasurement/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/OptimizerIoBench/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["StorageMeasurement/Run/script"],
+    "contexts": ["StorageMeasurement/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ProcessInheritance/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["Fixture/CheckInheritance/script"],
+    "contexts": ["Fixture/CheckInheritance/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ProtectedSessions/Capture-AffinityAppUi.ps1",
     "recursive": "[IO.Directory]::Delete($folder,$true)",
-    "contexts": ["script#b7d164268f85c71c768d5bf34f1954e12d6b76c08fe5d76dca2d5421b41c825d"],
+    "contexts": ["script#gc/TUt03jRF7T376T5PgCb0/LkdrHFZV92elfkp4jQQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ProtectedSessions/Capture-SavedSettingsUi.ps1",
     "recursive": "[IO.Directory]::Delete($folder,$true)",
-    "contexts": ["script#4e5a1d44ee6914736ab32b52c635f87b281fdc71a05b58e0e2fc115cb1160cda"],
+    "contexts": ["script#VC0V0iTaciKDbNyOvOzGYRbpHIF3CQSthRX7ZIH2WYo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ProtectedSessions/FixtureCleanupChecks.cs",
     "recursive": "Directory.Delete(legacy, true)",
-    "contexts": ["FixtureCleanupChecks/Run/script"],
+    "contexts": ["FixtureCleanupChecks/Run/script#KlF35xcOqivXj2OSurqrZfAMM5+6cOByFNsz8EksX3Y="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ProtectedSessions/FixtureOwnership.cs",
     "recursive": "Directory.Delete(Root, true)",
-    "contexts": ["FixtureScope/Cleanup/script"],
+    "contexts": ["FixtureScope/Cleanup/script#boE6C44V7++O8qKmhqASgpjAb22nXh9nKDLNoF8wiAQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ProtectedSessions/Program.cs",
     "recursive": "Directory.Delete(copiedRoot,true)",
-    "contexts": ["script"],
+    "contexts": ["script#EbbhRa/OTH9mCq9QXXvWhiDJwZnKeq41P8VdAIdaFUk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ProtectedSessions/Program.cs",
     "recursive": "Directory.Delete(holderDir,true)",
-    "contexts": ["script"],
+    "contexts": ["script#+CeFDvNrLSo2uNzZBpVdY67/tLVweisSzTORo4EOB+c="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/RedirectedFolders/Clear-DirectPoisonControl.ps1",
     "recursive": "[IO.File]::Delete($file.FullName)",
-    "contexts": ["script#041ad765cbbc12e8787f9de9f9b1ec8466b94bf3067710ac7e353a0289b04b72"],
+    "contexts": ["script#+X4QcX9z5ynfthGPcI5v8w7m3WUwLNgzUjaO10HqHQI="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/RedirectedFolders/Clear-DirectPoisonControl.ps1",
     "recursive": "[IO.Directory]::Delete($directory.FullName,$false)",
-    "contexts": ["script#beb0a7b240be41704c5b80c4670a36ec25f9248309fadbb321608579fdddeb3b"],
+    "contexts": ["script#k4oQRY1l2/NEQtqQYAm3p/2Tjc6JSrGh/vf9AYLUf7M="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-BlackwellInteractiveReadme.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#pwIIxVtbZidW/bgj/j2XOVZJKG1vvNeLxD342fvfCVA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-DataFolderGuardEvidence.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script/finally#6c85daffeea0c0e1163010d981324bd9a4f502aa56c3c8738c0e8bd954a72c46"],
+    "contexts": ["script/finally#DZYvpAThpukg5DjzeHpV1p7kEqu4dq2QrVE4HE0nYY4="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-ProtectedScriptParity.ps1",
     "recursive": "icacls $Path /setowner ('*'+$Sid) /T /C",
-    "contexts": ["script/Set-Owner#c75c03f6000d2c84a844a4d88610b2786cb92f7c4ecd0eaa50a7e512d337bc2d"],
+    "contexts": ["script/Set-Owner#QgqfXJ2OS2CMZ+pKB5DFIAIZmVcMPb752bxYRBWuIo0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-ProtectedScriptParity.ps1",
     "recursive": "Remove-Item -LiteralPath $folder -Recurse -Force",
-    "contexts": ["script/finally#374f901c92ab3a770cf9af4e82da283bb8185e3d1f2b8accda125d004d4b64aa"],
+    "contexts": ["script/finally#E198gsd2vY8s9jaqR6aJvsIVc1DH/BL7JD6NqB/NOwQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-TimerWriteInterruption.ps1",
     "recursive": "Remove-Item -LiteralPath $item.FullName -Recurse -Force",
-    "contexts": ["script/Reset-Timer#08fb23583294d74fcaecd11aabd189b5021cfa1c59950038b8e24b515ad79f21"],
+    "contexts": ["script/Reset-Timer#Kah3Rqp3obl3CsovEku1SxN4Bclskh/V+yvOuLdqxFk="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-TimerWriteInterruption.ps1",
     "recursive": "icacls $install /setowner '*<group>' /T /C",
-    "contexts": ["script#8f66f01a172e545d0e5d067612c00de014572a1c05aed7ff4762d87a0656b081"],
+    "contexts": ["script#Ig8ZGrXuNXnCljxSw3hoBWIYSbnquvuyeNY5N7pAuTo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-TimerWriteInterruption.ps1",
     "recursive": "Remove-Item -LiteralPath $base -Recurse -Force",
-    "contexts": ["script/finally#06101bfbfbb78d153620e23d26815d011ec2f6fde27982dd1f155eef52748005"],
+    "contexts": ["script/finally#2ELk/kELVlrusJVlFnbIyfTEO+XsAXLCVCCQ+VQ/Aoo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
     "recursive": "Remove-Item -LiteralPath $path -Recurse -Force",
-    "contexts": ["script/Clear-Shared#d6e9618eba7cc2dbdc4532a69cb57c320c0f02a25eed40a60ebb19d09d1cf77a"],
+    "contexts": ["script/Clear-Shared#W9zH+OFWFZRSX2wD2peIGp9uy8b7OspMQDHQOvaMviE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
     "recursive": "Remove-Item -LiteralPath $shared -Recurse -Force",
-    "contexts": ["script#16649326e99536fb4291aeb7c3112b7934428b1620ec632c208be56d65ba5ef9"],
+    "contexts": ["script#z6rTT0MYbVk1OR6tQfuT9fLgBY3tHicYJ81P7d75ZhI="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script/finally#bcf87f021cb5b448867ddc0baa6b59ef3927c03826ac36f58b9d5ab983b1f008"],
+    "contexts": ["script/finally#ZbqmRaTzRheno51h68/a3xBeFBtEVWSOIQlYXzQmIcM="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Release/Test-WideDataFolderTemp.ps1",
     "recursive": "Remove-Item -LiteralPath $task -Recurse -Force",
-    "contexts": ["script/finally#72fa2271927fd60668f398acf99d6174cac9b89fcbce4dadd34be6068fcd19b4"],
+    "contexts": ["script/finally#3dKM6MOA0lXSTBOacvtivvcjWJVUkaO5aRAwch+Lf7s="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Shared/Initialize-SetupModuleCache.ps1",
     "recursive": "Remove-Item -LiteralPath $work -Recurse -Force",
-    "contexts": ["script/finally#5ee0a362bc046d40af48e7940d3aff0f5d31bfd6f8332079ec7c6584a20025ef"],
+    "contexts": ["script/finally#e1bYmtXNpRDBRv2Ta8ddHz45lN7PcVIcpmS6/zm70+M="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ThemeSwitch/Invoke-ThemeSwitch.ps1",
     "recursive": "[IO.Directory]::Delete($entry,$true)",
-    "contexts": ["script/CleanOperations#8ac7dba5de4cd0bb5c84dcac13f0bc267c918e246d2ca6bc4db5892e928ff01a"],
+    "contexts": ["script/CleanOperations#dGThDgwRKtrtoUTD9TWVxxRcEnnPk9/d6c7dfg6jmLE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ToolLauncher/Test-BlackwellShellHandoff.ps1",
     "recursive": "Remove-Item -LiteralPath $fixture -Recurse -Force",
-    "contexts": ["script/finally"],
+    "contexts": ["script/finally#pwIIxVtbZidW/bgj/j2XOVZJKG1vvNeLxD342fvfCVA="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
     "recursive": "Directory.Delete(cacheRoot, recursive: true)",
-    "contexts": ["ToolLauncherChecks/Run/script"],
+    "contexts": ["ToolLauncherChecks/Run/script#aHiF9lqa08Cz0rgDYnUZoSc8JVW01DRo+XTOIUVagGw="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["ToolLauncherChecks/Run/script"],
+    "contexts": ["ToolLauncherChecks/Run/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["ToolLauncherChecks/PlainErrors/script"],
+    "contexts": ["ToolLauncherChecks/PlainErrors/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/ToolLauncher/ToolLauncherChecks.cs",
     "recursive": "Directory.Delete(root, recursive: true)",
-    "contexts": ["ToolLauncherChecks/UtilitiesFallback/script"],
+    "contexts": ["ToolLauncherChecks/UtilitiesFallback/script#Xsa8P4AisEejjZscysm9h9iRMxJai2UqzcAv+Nexzfo="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/CatalogMatrixChecks.cs",
     "recursive": "Directory.Delete(directory, true)",
-    "contexts": ["CatalogMatrixChecks/Run/script"],
+    "contexts": ["CatalogMatrixChecks/Run/script#f2OhFTnCm9mMrDpb3vf9KiUcZbqlTENTxG7TvjQja1o="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/CatalogMatrixChecks.cs",
     "recursive": "Directory.Delete(directory, true)",
-    "contexts": ["CatalogMatrixChecks/Presets/script"],
+    "contexts": ["CatalogMatrixChecks/Presets/script#f2OhFTnCm9mMrDpb3vf9KiUcZbqlTENTxG7TvjQja1o="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/DownloadBlockerChecks.cs",
     "recursive": "Directory.Delete(path, true)",
-    "contexts": ["DownloadBlockerChecks/Native/script"],
+    "contexts": ["DownloadBlockerChecks/Native/script#vVRs3g6rj+lF373TVxk69dN4/aFJYMdCD67Wp3i5zJE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/DownloadBlockerChecks.cs",
     "recursive": "Directory.Delete(path, true)",
-    "contexts": ["DownloadBlockerChecks/Native/script"],
+    "contexts": ["DownloadBlockerChecks/Native/script#vVRs3g6rj+lF373TVxk69dN4/aFJYMdCD67Wp3i5zJE="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/DownloadBlockerChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["DownloadBlockerChecks/Native/script"],
+    "contexts": ["DownloadBlockerChecks/Native/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/HostsChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["HostsChecks/Native/script"],
+    "contexts": ["HostsChecks/Native/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/NativeCoverageChecks.cs",
     "recursive": "Directory.Delete(directory, true)",
-    "contexts": ["NativeCoverageChecks/Run/Roundtrip/script"],
+    "contexts": ["NativeCoverageChecks/Run/Roundtrip/script#f2OhFTnCm9mMrDpb3vf9KiUcZbqlTENTxG7TvjQja1o="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/NativeFileControlChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["NativeFileControlChecks/Run/script"],
+    "contexts": ["NativeFileControlChecks/Run/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/PowerPlanChecks.cs",
     "recursive": "Directory.Delete(Path.GetDirectoryName(root)!, true)",
-    "contexts": ["PowerPlanChecks/Native/script"],
+    "contexts": ["PowerPlanChecks/Native/script#osKML7YJ24HOP7+p2yKsY8aA/yoSTKWuacagwR135EQ="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
@@ -1530,340 +1526,328 @@
       "& (Join-Path ([Environment]::SystemDirectory) 'icacls.exe') $build '/grant:r'",
       "('*' + $userSid + ':(OI)(CI)(RX)') '/T' 2>&1"
     ],
-    "contexts": ["script#424fad5f61178463a0293cb75986bd7f151b5f86bec00ab55a8d9c5c3c433e39"],
+    "contexts": ["script#AKXBx58cdA/7ybSAEah0xJ/jRqx0VbPWdRcTtqztZXs="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/Test-TimerStartup.ps1",
     "recursive": "[IO.Directory]::Delete($build, $true)",
-    "contexts": ["script/finally#9290430bc29dbbe0486f6690f05241a6f7bd01c630b8f4dff2c8fbde2e23e965"],
+    "contexts": ["script/finally#jKz4qW+IHPFX9Wublmd9wUYTDaPkGEb2yQ1vMyLA/yI="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/TimerChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["TimerChecks/DetachedStop/script"],
+    "contexts": ["TimerChecks/DetachedStop/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/TimerChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["TimerChecks/Job/script"],
+    "contexts": ["TimerChecks/Job/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/TimerChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["TimerChecks/Native/script"],
+    "contexts": ["TimerChecks/Native/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/TimerStartupChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["TimerStartupChecks/Native/script"],
+    "contexts": ["TimerStartupChecks/Native/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/Tweaks/TimerStartupChecks.cs",
     "recursive": "Directory.Delete(probeRoot, true)",
-    "contexts": ["TimerStartupChecks/ReusedWorkerId/script"],
+    "contexts": ["TimerStartupChecks/ReusedWorkerId/script#JItmDgfyLAasj98tCEPWjlZ9TzHJ8OmyyRwEynKfXQg="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/DeniedReleaseChecks.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["DeniedReleaseChecks/ReplacedBlockerFailure/script"],
+    "contexts": ["DeniedReleaseChecks/ReplacedBlockerFailure/script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Program.cs",
     "recursive": "Directory.Delete(root, true)",
-    "contexts": ["script"],
+    "contexts": ["script#xHV207/miT0mCquss85I8rkfC3Nl82x6I5UfdLmkl9U="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/check_powershell.ps1",
     "recursive": "[IO.Directory]::Delete($temporary, $true)",
-    "contexts": ["script/finally/Test-PowerShellControls"],
+    "contexts": ["script/finally/Test-PowerShellControls#/9VxUpLDSW9kLzBBFUAvM5DO51hGQRU8EMnNszuBWic="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/check_powershell.ps1",
     "recursive": "[IO.Directory]::Delete($temporary, $true)",
-    "contexts": ["script/Test-LanguageGuardControls#80358167372ae727458cf78d8a821e7225aa63e6406387d2c5971c64e5c8e5a0"],
+    "contexts": ["script/Test-LanguageGuardControls#HhYITKa+MIfhNqWzX1CUuKPLc5mwhyHAJMfLNhBAAw0="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/check_powershell.ps1",
     "recursive": "[IO.Directory]::Delete($temporary, $true)",
-    "contexts": [
-      "script/finally/Test-LanguageGuardControls#9098ed2bf08a83a0a76a80e3a595eba035e1595f249bd422cde1fe65eacd74bf"
-    ],
+    "contexts": ["script/finally/Test-LanguageGuardControls#2hZaInPo+sn+io6tu+08kLZ+adHk8dYNxlvHiFgJqWY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/check_powershell.ps1",
     "recursive": "[IO.Directory]::Delete($temporary, $true)",
-    "contexts": [
-      "script/finally/Test-OldReleaseEndControls#9098ed2bf08a83a0a76a80e3a595eba035e1595f249bd422cde1fe65eacd74bf"
-    ],
+    "contexts": ["script/finally/Test-OldReleaseEndControls#2hZaInPo+sn+io6tu+08kLZ+adHk8dYNxlvHiFgJqWY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "tools/validation/check_powershell.ps1",
     "recursive": "[IO.Directory]::Delete($temporary, $true)",
-    "contexts": [
-      "script/finally/Test-GovernorGateFixtureControls#9098ed2bf08a83a0a76a80e3a595eba035e1595f249bd422cde1fe65eacd74bf"
-    ],
+    "contexts": ["script/finally/Test-GovernorGateFixtureControls#2hZaInPo+sn+io6tu+08kLZ+adHk8dYNxlvHiFgJqWY="],
     "reason": "harness-process-ownership follow-up"
   },
   {
     "file": "backend/scripts/Test-GovernorCleanupHarnesses.ps1",
     "target": "$marker",
-    "contexts": ["script/finally#f5cad30c465ce5401bdff572520994f75abc38acf74512adceeb5807f0211f90"],
+    "contexts": ["script/finally#9gawd3gI5zY9g6rdhnRa8GBnFFBdAmTQBb/U074IkY8="],
     "reason": "Only the run that exclusively created the sealed frame enters cleanup and removes its marker."
   },
   {
     "file": "backend/scripts/Test-GovernorCleanupHarnesses.ps1",
     "target": "$frame",
-    "contexts": ["script/finally#f24a5df5708c2a44af3ffa4b930c9a1de522f238a92ec1339270134a141fdcff"],
+    "contexts": ["script/finally#qX1mPGrXWoKCz3pUYp57no+7eQVBcuAbI9WGK4ccmn8="],
     "reason": "Exclusive sealed directory creation must succeed before cleanup is armed. Non-recursive removal fails if anything remains after deleting this run's GUID folder and marker."
   },
   {
     "file": "backend/scripts/GovernorScenarios/Boundaries.ps1",
     "target": "'LOG'",
-    "contexts": ["script/Test-ScenarioGovernorLog#09c65c6788115f6760a6753e0ef2e419cc23a0a92bd6961a521fc46f56aa8d34"],
+    "contexts": ["script/Test-ScenarioGovernorLog#EWCHEKi3aH8oF7r8P6qTeCjWF2SPVR05LjJkh5wypXY="],
     "reason": "Placeholder in a limited-user probe script; it is replaced with this scenario's own log file before the probe runs, and the probe expects the delete to be refused."
   },
   {
     "file": "backend/scripts/GovernorScenarios/Hardening.ps1",
     "target": "'@@RULE@@'",
-    "contexts": [
-      "script/Test-ScenarioWorkerRootLease#1ea1fb9867c51d18842899bf892188337d86a85b8901e8f0f8fde983bc6044f3"
-    ],
+    "contexts": ["script/Test-ScenarioWorkerRootLease#aEbxWIVEQWWdWH4JKIWRCCL4FmXnBnglLLilA7N/kBY="],
     "reason": "Placeholder in a limited-user probe script; it is replaced with this scenario's own rule file before the probe runs, and the probe expects the delete to be refused."
   },
   {
     "file": "backend/scripts/Test-ProcessPolicyWorker.ps1",
     "target": "'RULE'",
-    "contexts": ["script#97006ab8112f204806d688c72ee2de4b170e35ed11dc4de567a440b55bcda3e7"],
+    "contexts": ["script#EmtLLK2+fWfH4+NpbDqU6audUwU7QrhIDqxH525gf2Q="],
     "reason": "Placeholder in a limited-user probe script; it is replaced with this test's own rule file before the probe runs, and the probe expects the delete to be refused."
   },
   {
     "file": "backend/scripts/Test-GovernorSetupLegacyPause.ps1",
     "target": "$watchdog",
-    "contexts": ["script/finally#15750de4cb6c774a87df7dfc55700e3981ac341bcd66ada8213a8d027599d05e"],
+    "contexts": ["script/finally#Q9ItWARV0aGlXXqYK4GgVVJk+H7UFI96G78Kws5MIUQ="],
     "reason": "The test holds the shared watchdog fixture mutex and skips before running setup when the watchdog task already exists, so a watchdog present at cleanup was registered by the setup run this test started."
   },
   {
     "file": "tools/validation/Governor/Test-GovernorSetupFallbacks.ps1",
     "target": "$watchdog",
-    "contexts": ["script/Set-Fixture#ae74c74cebc7db20763484768aeadbbc48af2756a39cb6a64fcb725a87d98bb9"],
+    "contexts": ["script/Set-Fixture#ZDq5tiixw/1DdZOtYKbZLeNG5QmOh9aQvOGwyClG93I="],
     "reason": "The fixture holds the shared watchdog fixture mutex and refuses to start when the watchdog task or any governor task already exists."
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUser.ps1",
     "target": "$account",
-    "contexts": ["script#fd3d09bfe485cfc5facb5a47c7ee24f7ec1308c8040b51acce08381eed9a749f"],
+    "contexts": ["script#hQlhQ/5h/e7rS2mw0VIzwy+QogHEpAlDBP1j9Pig5Y0="],
     "reason": "Setup refuses when the account exists, marks fixture-owner.txt creating before creating it and saves its SID before making it an administrator; cleanup deletes the account only when that SID matches the current one, and keeps both when setup stopped before saving it."
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUser.ps1",
     "target": "$work",
     "contexts": [
-      "script#f0ac327902c8fefc30df6f589d32b330001b9079ada61ffbefbd9ab1ec081ca2",
-      "script#c0df22df2a8ffcc44e028e921baddd2655fb217be6f39c316fdede1bb6281d85"
+      "script#dplr7sagJZ2RosduQpieJPKhxJ8X1RysLoy/QD2AfF0=",
+      "script#+59lsTrHYcv0n2rmK+KfD+iVdBSYNba5LFSITtsacwg="
     ],
     "reason": "Setup refuses when the folder exists and writes fixture-owner.txt into it; cleanup removes nothing without that record and keeps the folder while the test account or its profile remains."
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUserInterrupted.ps1",
     "target": "$account",
-    "contexts": ["script/finally#256efedb0022aafda65c038e501cad979a0551053c1117c4f4a92a0606a4cbd3"],
+    "contexts": ["script/finally#xCUlXrkIh0vXfql1xmd0Y8O59tBmfrtpZTTNlkseBss="],
     "reason": "The test refuses when the account exists, reads the SID after setup started even if the child aborts, and deletes the account only while the current SID still matches it."
   },
   {
     "file": "tools/validation/Governor/Test-GovernorOtherUserInterrupted.ps1",
     "target": "$work",
-    "contexts": ["script/finally#9b9ed11092e774c57a5ee4eaf29f44f447262aeb248f35a903114fdb913106dc"],
+    "contexts": ["script/finally#69gqEj/iYzX+PDENYtKCPYQAq29B/mdFvZKnn1ax3Js="],
     "reason": "The test refuses when the folder exists, so the folder is the one its interrupted setup created; it removes it only after the account is gone."
   },
   {
     "file": "tools/validation/RedirectedFolders/Clear-DirectPoisonControl.ps1",
     "target": "$root",
-    "contexts": ["script#1b1dc49739b6b2f4ba349b94ba6014f59b5c323fd2d97b8489594ebeccdebd4e"],
+    "contexts": ["script#ZZqvHJSObs3MchKcQ7/t0V7CtsXI1mSGbzaa2TmHEec="],
     "reason": "Runs only on the expected machine with the scratch fixture-owner.txt, and only when the live-before snapshot shows the folder was absent before the test."
   },
   {
     "file": "tools/validation/Release/Complete-Historical9070.ps1",
     "target": "$timer",
-    "contexts": ["script#334be0fc6521355a92778c1246d902323595b503a5907ff96f88b4df91feb7d9"],
+    "contexts": ["script#JdPK6C0lkvWV1vXFDlmLnvw8aax9boevB71GoxBW/qU="],
     "reason": "One-off recovery for the named historical test machine; removes the test timer only after Assert-Tasks matches every captured task definition hash."
   },
   {
     "file": "tools/validation/Release/Complete-Historical9070.ps1",
     "target": "'BootMarker'",
-    "contexts": ["script#693687350c91d7bbc4da7c3c532f5bce423990c12e01eb3a0404e1fa3d76f96f"],
+    "contexts": ["script#EaExOKB3o9wHo4M+oYIpJaeG9p+MtwMF7QeSsf67g5g="],
     "reason": "One-off recovery for the named historical test machine; removes the marker only after Assert-BootMarker matches the recorded test Id hash and finds no other values or subkeys."
   },
   {
     "file": "tools/validation/OptimizerCore/MissingCommandChecks.cs",
     "target": "Parent",
     "contexts": [
-      "MissingCommandChecks/Run/script#b6d8037345d7e64e5374b96d0fb874a21df7c789e5d9e715cd7246a70dd58f42",
-      "MissingCommandChecks/RunReal/script#b6d8037345d7e64e5374b96d0fb874a21df7c789e5d9e715cd7246a70dd58f42"
+      "MissingCommandChecks/Run/script#fJg5QsVPhM5GH8EYKytO56qHtEHhCVfXOElyNJNTNUI=",
+      "MissingCommandChecks/RunReal/script#fJg5QsVPhM5GH8EYKytO56qHtEHhCVfXOElyNJNTNUI="
     ],
     "reason": "Removed only when the parent did not exist before the fixture, and DeleteSubKey refuses it while any subkey remains."
   },
   {
     "file": "tools/validation/Tweaks/BootMarkerFixture.Common.ps1",
     "target": "'BootMarker'",
-    "contexts": [
-      "script/Restore-TweakBootMarkerSnapshot#e5e9497046215610754a3a5460e8c1c8f91ff6f214c837ae9367f576a157c6dc"
-    ],
+    "contexts": ["script/Restore-TweakBootMarkerSnapshot#ld9e3snvzukzfRKunY3z2IxiDv8DNktTHQ+Car/z0ak="],
     "reason": "Removed under the BootMarker mutex only when the before-snapshot had no BootMarker and the current one holds just the validator's GUID Id."
   },
   {
     "file": "tools/validation/Tweaks/BootMarkerFixture.Common.ps1",
     "target": "'SOFTWARE\\RooIndustriesOptimizationSuite'",
-    "contexts": [
-      "script/Restore-TweakBootMarkerSnapshot#8b68cfecca450f9f665249ed49db6d81d6b33fbec290ec9b2cea8edadbd66008"
-    ],
+    "contexts": ["script/Restore-TweakBootMarkerSnapshot#5a0ydoh2YPqWGQH9ZcMQvJ80DE/Fo2NyT5DZFIe/DI8="],
     "reason": "Removed only when the before-snapshot had no product parent and it has no other values or subkeys."
   },
   {
     "file": "tools/validation/Tweaks/Test-BootMarkerFixture.ps1",
     "target": "'FixtureChild'",
-    "contexts": ["script/finally#5a95118f87b3695a45bc231d1f2841671fac0eec1c57c39fb250b78ad54d3213"],
+    "contexts": ["script/finally#LHCnukmeiA8AfpBhV9VXFnlQJqjnKIvpl0e5QiOf6zA="],
     "reason": "Created by this test under a BootMarker the test requires to be absent at start; removed only while the snapshot still matches its receipt."
   },
   {
     "file": "tools/validation/Tweaks/Test-BootMarkerFixture.ps1",
     "target": "'BootMarker'",
-    "contexts": ["script/finally#2af294fd01b9efb93ec951cd26fe4348831efaf9582730e27f5b4c29c3208263"],
+    "contexts": ["script/finally#Y9okUyM0vukC1nqL/Cbi/QnH1a0QrucZYr+IGQcEJF0="],
     "reason": "The test requires BootMarker to be absent at start and removes the one it created only while the snapshot still matches its receipt."
   },
   {
     "file": "tools/validation/Tweaks/FeatureRestartChecks.cs",
     "target": "Parent",
-    "contexts": ["FeatureRestartChecks/Run/script#db83d7e49892060142466fd88146a8d9ce609ad5e2d8aa8e1f3bc3b270f546d7"],
+    "contexts": ["FeatureRestartChecks/Run/script#97pSLTvIqQmcYggfDWNYZDyP0eNuZt5iyx18p6baNEI="],
     "reason": "Removed only when the parent did not exist before the fixture and has no subkeys or values left."
   },
   {
     "file": "tools/validation/Tweaks/DeviceWayBackChecks.cs",
     "target": "Parent",
-    "contexts": ["DeviceWayBackChecks/Run/script#db83d7e49892060142466fd88146a8d9ce609ad5e2d8aa8e1f3bc3b270f546d7"],
+    "contexts": ["DeviceWayBackChecks/Run/script#97pSLTvIqQmcYggfDWNYZDyP0eNuZt5iyx18p6baNEI="],
     "reason": "Removed only when the parent did not exist before the fixture and has no subkeys or values left."
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Capture-RestartCheck.ps1",
     "target": "('HKCU:\\'+$parent)",
-    "contexts": ["script#9bfd379cb5949ca08e2e20d45813b3933d84d7244f6335a1c88bb23b84462e7d"],
+    "contexts": ["script#2zXKJspHxpfgFQky8mJJudZQmPLG30yJzJHR6CjPROQ="],
     "reason": "Removed only when the parent did not exist before the capture and has no subkeys or values left."
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Capture-RowApply.ps1",
     "target": "('HKCU:\\'+$parent)",
-    "contexts": ["script/DropJournal#2c5c81ba1761b321fe7a7ff67789c0cb7db9668c366ee9b64c23e5c6fcd8950c"],
+    "contexts": ["script/DropJournal#0bR9CHV/ZBpauo66OZqV7+OyK1ame9KAerVWl6GVt4c="],
     "reason": "Removed only when the parent did not exist before the capture and has no subkeys or values left."
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Capture-RowApply.ps1",
     "target": "('HKCU:\\'+$journal)",
-    "contexts": ["script/DropJournal#ab0535469685a6657aa5f5d0a57fe201f47336112750f8d4ca911eb16471c14f"],
+    "contexts": ["script/DropJournal#oZjjWYEOzH2jWTzjI4Vzv0ckErvgtxKGseJhzJEP0oY="],
     "reason": "Only this capture writes its recovery journal, and removes it only after every value the journal records reads back as its original or was left as another program set it."
   },
   {
     "file": "tools/validation/WindowsTweaksUi/Test-RowApplyRecovery.ps1",
     "target": "('HKCU:\\'+$parent)",
-    "contexts": ["script#eed43c6cb1bd7471c955c5a7899b274762e2b3e09233b5abb21bb6371b155c47"],
+    "contexts": ["script#r2iOYvkn3nlj+MwwaXQHedGpm1cVBmSn8w7+dUmD5/I="],
     "reason": "Removed only when the parent did not exist before the test and has no subkeys or values left."
   },
   {
     "file": "tools/validation/Tweaks/KillApplyChecks.cs",
     "target": "ServiceName",
-    "contexts": ["KillApplyChecks/Run/script#028dc8f4edffb900f63dfde98118042237d2700db81917168ab0bfe81ed19631"],
+    "contexts": ["KillApplyChecks/Run/script#fVNbUWpNuIEH62nkE8E/TJFqE+NFqHOjRoJlOuxYHxk="],
     "reason": "The fixture refuses to start when the service exists and deletes it only after its own creation succeeded."
   },
   {
     "file": "tools/validation/Tweaks/KillApplyChecks.cs",
     "target": "Root",
-    "contexts": ["KillApplyChecks/Run/script#e03e66f04067930a720c1f722e3a79032c6c71f0af41964fdfaa3b38dad8ffef"],
+    "contexts": ["KillApplyChecks/Run/script#QdS9pvIcNyUmxOrwg+VstcNsURhYdTrEKvuhkCPLv7g="],
     "reason": "The fixture refuses to start when its registry root exists."
   },
   {
     "file": "tools/validation/Tweaks/KillApplyChecks.cs",
     "target": "@\"Software\\RooIndustriesTweakTests\"",
-    "contexts": ["KillApplyChecks/Run/script#26c2148a0af62ee4fb8f6cf65f5617da3aef28ac67fc7cba49f0704630debbcc"],
+    "contexts": ["KillApplyChecks/Run/script#rrmaR0SoGa90TubHXGZ1Yw3P3gkcEvYIF9fO/rJ59x4="],
     "reason": "Removed only when the parent did not exist before the fixture and is empty."
   },
   {
     "file": "tools/validation/Tweaks/NativeControlChecks.cs",
     "target": "TaskName",
-    "contexts": ["NativeControlChecks/Run/script#a5e710886e7ff39a4aa1d8c83e170f0fc43d14b1f1c6d82581ad938426209d95"],
+    "contexts": ["NativeControlChecks/Run/script#8l8VJdCh7ANwRsbrm9YNB+FDZiIiWtCzWfeZ3jTMkLU="],
     "reason": "The fixture refuses to start when the task exists and deletes it only after its own registration succeeded."
   },
   {
     "file": "tools/validation/Tweaks/NativeControlChecks.cs",
     "target": "ServiceProbe.Name",
-    "contexts": ["NativeControlChecks/Run/script#b6a30d51f3103cbdad5d3dfb7f9d1cb9f634c5b5ea5f9e367a548eadbf0cc3e3"],
+    "contexts": ["NativeControlChecks/Run/script#r5d2rsOQOu7iHpzibPjAXz+pdLNe/1h3UJmKPR3Kxhw="],
     "reason": "The fixture refuses to start when the service exists and deletes it only after its own creation succeeded."
   },
   {
     "file": "tools/validation/Tweaks/NativeControlChecks.cs",
     "target": "RegistryTweakChecks.Root",
     "contexts": [
-      "NativeControlChecks/RecoverFixture/script#8ad0c5345389760afef90aef2e7fe7258a841a39c9267d6aa0238602a7601749",
-      "NativeControlChecks/RecoveryChecks/script#71b2ed889dceea8218bd240698a6fe12fc7b9bf03c109aa2fdbb87b745aebf75",
-      "NativeControlChecks/Run/script#71b2ed889dceea8218bd240698a6fe12fc7b9bf03c109aa2fdbb87b745aebf75"
+      "NativeControlChecks/RecoverFixture/script#ub1nltls0v2lnJFkyUi1anQC3zKDO3+Be6RbWjxwl8I=",
+      "NativeControlChecks/RecoveryChecks/script#qHhuncIWojfKMyr8ttCgZYt0KlE+nlQH7AhBFYVUt1Q=",
+      "NativeControlChecks/Run/script#qHhuncIWojfKMyr8ttCgZYt0KlE+nlQH7AhBFYVUt1Q="
     ],
     "reason": "Run atomically creates a new root and flushes its FixtureOwner receipt before changing controls; Run and explicit recovery require that exact string receipt before deleting the root. Recovery first restores any Pending record and refuses while profiles, the service or firewall rule remain. RecoveryChecks creates its sentinel root atomically and cleans up only that test-owned root."
   },
@@ -1871,76 +1855,72 @@
     "file": "tools/validation/Tweaks/NativeControlChecks.cs",
     "target": "@\"Software\\RooIndustriesTweakTests\"",
     "contexts": [
-      "NativeControlChecks/RecoveryChecks/script#26c2148a0af62ee4fb8f6cf65f5617da3aef28ac67fc7cba49f0704630debbcc",
-      "NativeControlChecks/Run/script#26c2148a0af62ee4fb8f6cf65f5617da3aef28ac67fc7cba49f0704630debbcc"
+      "NativeControlChecks/RecoveryChecks/script#rrmaR0SoGa90TubHXGZ1Yw3P3gkcEvYIF9fO/rJ59x4=",
+      "NativeControlChecks/Run/script#rrmaR0SoGa90TubHXGZ1Yw3P3gkcEvYIF9fO/rJ59x4="
     ],
     "reason": "Removed only when the parent did not exist before the fixture and is empty."
   },
   {
     "file": "tools/validation/Tweaks/NativeCoverageChecks.cs",
     "target": "RegistryTweakChecks.Root",
-    "contexts": [
-      "NativeCoverageChecks/DnsRegistry/script#8ad0c5345389760afef90aef2e7fe7258a841a39c9267d6aa0238602a7601749"
-    ],
+    "contexts": ["NativeCoverageChecks/DnsRegistry/script#ub1nltls0v2lnJFkyUi1anQC3zKDO3+Be6RbWjxwl8I="],
     "reason": "The fixture refuses to start when its recovery root exists."
   },
   {
     "file": "tools/validation/Tweaks/NativeCoverageChecks.cs",
     "target": "@\"Software\\RooIndustriesTweakTests\"",
-    "contexts": [
-      "NativeCoverageChecks/DnsRegistry/script#2c6e91625bc5785732b77eab9fa66adc702af961b54e4867b62bce7eeacda76b"
-    ],
+    "contexts": ["NativeCoverageChecks/DnsRegistry/script#qJZEmJ2+uqcddNCp91fvIo/rwbJAbW3VMURS1m8DCuA="],
     "reason": "Removed only when the parent did not exist before the fixture and is empty."
   },
   {
     "file": "tools/validation/Tweaks/PowerChecks.cs",
     "target": "RegistryTweakChecks.Root",
-    "contexts": ["PowerChecks/Run/script#8ad0c5345389760afef90aef2e7fe7258a841a39c9267d6aa0238602a7601749"],
+    "contexts": ["PowerChecks/Run/script#ub1nltls0v2lnJFkyUi1anQC3zKDO3+Be6RbWjxwl8I="],
     "reason": "The fixture refuses to start when its recovery root exists."
   },
   {
     "file": "tools/validation/Tweaks/RegistryTweakChecks.cs",
     "target": "Root",
-    "contexts": ["RegistryTweakChecks/Remove/script#e03e66f04067930a720c1f722e3a79032c6c71f0af41964fdfaa3b38dad8ffef"],
+    "contexts": ["RegistryTweakChecks/Remove/script#QdS9pvIcNyUmxOrwg+VstcNsURhYdTrEKvuhkCPLv7g="],
     "reason": "The fixture refuses to start when its registry root exists."
   },
   {
     "file": "tools/validation/Tweaks/RegistryTweakChecks.cs",
     "target": "@\"Software\\RooIndustriesTweakTests\"",
-    "contexts": ["RegistryTweakChecks/Remove/script#26c2148a0af62ee4fb8f6cf65f5617da3aef28ac67fc7cba49f0704630debbcc"],
+    "contexts": ["RegistryTweakChecks/Remove/script#rrmaR0SoGa90TubHXGZ1Yw3P3gkcEvYIF9fO/rJ59x4="],
     "reason": "Removed only when the parent did not exist before the fixture and is empty."
   },
   {
     "file": "tools/validation/ClientBoundary/LaunchProfileChecks.cs",
     "target": "Ifeo",
     "contexts": [
-      "LaunchProfileChecks/Run/Profiles/script#941450c0267997a4fb0ef2d78635c9896a26cc3c38082ae47e97f9a7df5af045",
-      "LaunchProfileChecks/Run/script#941450c0267997a4fb0ef2d78635c9896a26cc3c38082ae47e97f9a7df5af045"
+      "LaunchProfileChecks/Run/Profiles/script#Oy8vaMCJ+ZlqJEq9yGHwyf9d1vWY/H8rl6ZUbdeyTT0=",
+      "LaunchProfileChecks/Run/script#Oy8vaMCJ+ZlqJEq9yGHwyf9d1vWY/H8rl6ZUbdeyTT0="
     ],
     "reason": "Image File Execution Options entry for the test-only RooIndustriesProfileGame.exe; Run refuses to start when it exists (NoLaunchPolicy check before the try), so the entry cleanup removes is the one the scenario created."
   },
   {
     "file": "tools/validation/ProtectedSessions/Capture-HighIoInspect.ps1",
     "target": "$settingsPath",
-    "contexts": ["script#40d79ccd65356eb4bc50b00b272067f7116d71238ccd56f13607343e3a3fcf49"],
+    "contexts": ["script#yha2/vU03g7YeCovOjfL6QHs1RN9ql0A9U+GmL0VZ6g="],
     "reason": "The capture refuses to start when the current user's Process Explorer settings key exists, and removes it only when it was absent before the capture; Process Explorer creates it when started with -accepteula."
   },
   {
     "file": "tools/validation/ProtectedSessions/Capture-HighIoInspect.ps1",
     "target": "$parentPath",
-    "contexts": ["script#b499907d0dd7800c7bf960c40729156c54fcc42d3573c06b64143415d4315bbd"],
+    "contexts": ["script#ogMB02EfYWuZ2aJnm4QSdSwsAWwbQV2wMivsv6/nQ4Y="],
     "reason": "Removed only when the Sysinternals key was absent before the capture and is empty after the Process Explorer settings it created were removed."
   },
   {
     "file": "backend/scripts/Test-RecoveryHarnesses.ps1",
     "target": "$frameRoot",
-    "contexts": ["script/finally#7686600dfcdd3f5cf062c097a655caecda920452d3dba34b93a93267c8c7ca11"],
+    "contexts": ["script/finally#QHkSw1JyJurRZWmKbtEsv98px4SEZXEkmPb52VMHSIs="],
     "reason": "Removed only when this run found it absent and created it, and only when it is empty at cleanup; the non-recursive delete refuses a folder with any entry."
   },
   {
     "file": "tools/validation/OptimizerCore/DataRootHarness.cs",
     "recursive": "entry.Delete()",
-    "contexts": ["DataRootHarness/Remove/script#62480e8665a0be8be9eccad8854c82efb56e00929e74e740ec891aa31e5d42e7"],
+    "contexts": ["DataRootHarness/Remove/script#FsPtWmxel7ltJNctXkCh8/JzBbJJq/J81MkVVYJTA34="],
     "reason": "Linked roots unlinked, reparse points never traversed, no linked fixture ancestor or recursive Delete."
   }
 ]
