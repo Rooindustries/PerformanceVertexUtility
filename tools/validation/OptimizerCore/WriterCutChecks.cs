@@ -19,6 +19,15 @@ static class WriterCutChecks
 
     public static void Child(string path, bool bytes)
     {
+        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_SINGLE_WRITE") == "1")
+        {
+            Console.WriteLine("ready " + GetCurrentThreadId());
+            Console.ReadLine();
+            Write(path, 2, bytes);
+            Console.WriteLine("done");
+            Console.ReadLine();
+            return;
+        }
         Write(path, 1, bytes);
         Console.WriteLine("ready " + GetCurrentThreadId());
         Console.ReadLine();
@@ -215,6 +224,7 @@ static class WriterCutChecks
             check(refusalTrace.Cut == "FileDispositionInfoEx refused" && refusalOutcome == "old" && refusalTemps == 0,
                 $"{label}: FileDispositionInfoEx refusal names the failure, keeps old bytes, and leaves no temp");
         }
+        if (label == "NTFS") DisplacedTargetRows(check, shell, scripts, directory, local, method);
         foreach (var (name, saved) in bare)
             check(saved, $"{label}: {name} saves its record when given a bare file name");
         if (marked is not null)
@@ -293,6 +303,142 @@ static class WriterCutChecks
                     }
                 }
             });
+    }
+
+    private static void DisplacedTargetRows(Action<bool, string> check, string shell, string scripts,
+        string directory, string local, string method)
+    {
+        var hookedGovernor = BuildHookedGovernor(scripts, local);
+        var core = new Func<string, ProcessStartInfo>(path => new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            ArgumentList = { "--cut-writer-child", path },
+        });
+        var native = new Func<string, ProcessStartInfo>(path => GovernorSingleWriter(shell, hookedGovernor, method, path));
+        var coreResults = new[] { 1, 50, 87 }.Select(code => DisplacedFailure(
+            directory, "core", code, core, path => Write(path, 2, false), true)).ToArray();
+        var nativeResults = new[] { 1, 50, 87 }.Select(code => DisplacedFailure(
+            directory, "governor", code, native,
+            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0), false)).ToArray();
+        var coreOk = coreResults.All(result => result);
+        var nativeOk = nativeResults.All(result => result);
+        var coreOld = TargetPresent(directory, "core", core);
+        var nativeOld = TargetPresent(directory, "governor", native);
+        check(coreOk, "NTFS: a displaced target keeps one copy for Core after rename errors 1, 50 and 87, then a later save publishes cleanly");
+        check(nativeOk, "NTFS: a displaced target keeps one copy for the governor after rename errors 1, 50 and 87, then a later save publishes cleanly");
+        check(coreOld, "NTFS: a displaced target that remains keeps its old bytes and Core removes its temporary copy");
+        check(nativeOld, "NTFS: a displaced target that remains keeps its old bytes and the governor removes its temporary copy");
+    }
+
+    private static bool DisplacedFailure(string directory, string writer, int error,
+        Func<string, ProcessStartInfo> start, Action<string> retry, bool retiresTemporary)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(directory,
+            "displaced-" + writer + "-" + error)).FullName;
+        var path = Path.Combine(folder, "state.json");
+        var old = Encoding.UTF8.GetBytes("{\"generation\":1,\"check\":1}");
+        Seed(path, Encoding.UTF8.GetString(old));
+        try
+        {
+            var process = start(path);
+            process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "target-missing";
+            var trace = Cut(process, 0, "displaced " + error);
+            var temporary = Directory.GetFiles(folder, "*.tmp").SingleOrDefault();
+            var preserved = trace.Cut == "both renames refused" && Directory.Exists(path)
+                && !File.Exists(path) && File.Exists(path + ".displaced")
+                && File.ReadAllBytes(path + ".displaced").SequenceEqual(old)
+                && temporary is not null && Outcome(temporary) == "new";
+            if (!preserved) return false;
+            Directory.Delete(path);
+            retry(path);
+            var remaining = Directory.GetFiles(folder, "*.tmp");
+            var clean = Outcome(path) == "new" && (retiresTemporary
+                ? remaining.Length == 0
+                : remaining.All(file => String.Equals(file, temporary, StringComparison.OrdinalIgnoreCase)));
+            if (temporary is not null && File.Exists(temporary)) File.Delete(temporary);
+            return clean;
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    private static bool TargetPresent(string directory, string writer, Func<string, ProcessStartInfo> start)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(directory, "displaced-present-" + writer)).FullName;
+        var path = Path.Combine(folder, "state.json");
+        var old = Encoding.UTF8.GetBytes("{\"generation\":1,\"check\":1}");
+        Seed(path, Encoding.UTF8.GetString(old));
+        try
+        {
+            var process = start(path);
+            process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "target-present";
+            var trace = Cut(process, 0, "displaced 87");
+            return trace.Cut == "both renames refused" && File.Exists(path)
+                && File.ReadAllBytes(path).SequenceEqual(old)
+                && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    private static ProcessStartInfo GovernorSingleWriter(string shell, string governor,
+        string method, string path)
+    {
+        var setup = "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor)
+            + ")." + method;
+        var write = "$null=$w.Invoke($null,@(@{generation=2;check=2},"
+            + RooIndustriesPowerShellText.Literal(path) + "))";
+        return SingleScript(shell, setup, write);
+    }
+
+    private static ProcessStartInfo SingleScript(string shell, string setup, string write)
+    {
+        var text = "$ErrorActionPreference='Stop'\n" + setup
+            + "\n[Console]::Out.WriteLine('ready '+[AppDomain]::GetCurrentThreadId())"
+            + "\n$null=[Console]::In.ReadLine()\n" + write
+            + "\n[Console]::Out.WriteLine('done')\n$null=[Console]::In.ReadLine()";
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(text));
+        return new ProcessStartInfo(shell)
+        {
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded },
+        };
+    }
+
+    private static string BuildHookedGovernor(string scripts, string local)
+    {
+        var root = Path.GetFullPath(Path.Combine(scripts, "..", ".."));
+        var output = Path.Combine(local, "hooked-governor", "RooIndustriesProcessGovernor.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var compiler = Path.Combine(windows, @"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
+        if (!File.Exists(compiler)) compiler = Path.Combine(windows, @"Microsoft.NET\Framework\v4.0.30319\csc.exe");
+        var publication = Path.Combine(root, "backend", "native", "Storage", "RooIndustriesPublication.cs");
+        var testPublication = Path.Combine(local, "hooked-governor", "RooIndustriesPublication.cs");
+        var source = File.ReadAllText(publication);
+        File.WriteAllText(testPublication, "#undef GOVERNOR_TEST_HOOKS" + Environment.NewLine + source,
+            new UTF8Encoding(false));
+        var start = new ProcessStartInfo(compiler)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var argument in new[]
+        {
+            "/nologo", "/optimize+", "/target:exe", "/platform:x64", "/define:GOVERNOR_TEST_HOOKS",
+            "/reference:System.Web.Extensions.dll", "/out:" + output,
+            Path.Combine(root, "backend", "native", "ProcessGovernor", "RooIndustriesProcessGovernor.cs"),
+            Path.Combine(root, "backend", "native", "Optimizer.Core", "ClaimSnapshot.cs"), testPublication,
+        }) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("The governor fixture compiler did not start.");
+        if (!process.WaitForExit(120000))
+        {
+            process.Kill();
+            throw new TimeoutException("The governor fixture compiler did not exit.");
+        }
+        if (process.ExitCode != 0 || !File.Exists(output))
+            throw new InvalidOperationException("The governor fixture did not compile with its test hook.");
+        return output;
     }
 
     private static void Seed(string path, string text)
@@ -393,6 +539,7 @@ static class WriterCutChecks
         var traps = calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
         string? planted = null, temporary = null;
         var (wrote, raced, returning, returnOriginal) = (false, "never raced", 0L, (byte)0);
+        var displacedRenames = 0;
         void Swap()
         {
             if (planted is not null) return;
@@ -499,10 +646,13 @@ static class WriterCutChecks
                                     Poke(child.Handle, returning, 0xCC);
                                 }
                                 var infoClass = InfoClass(child.Handle, stack);
-                                var refusal = mode.StartsWith("extended") && labels[^1] == "rename" &&
-                                    raced == "never raced" && infoClass == 65;
-                                var linkFailure = (mode.StartsWith("link") || mode == "disposition refused") &&
-                                    labels[^1] == "link";
+                                var displaced = mode.StartsWith("displaced ", StringComparison.Ordinal);
+                                var displacedRefusal = displaced && displacedRenames < 2
+                                    && labels[^1] == "rename" && (infoClass == 65 || infoClass == 10);
+                                var refusal = (mode.StartsWith("extended") && labels[^1] == "rename"
+                                    && raced == "never raced" && infoClass == 65) || displacedRefusal;
+                                var linkFailure = (mode.StartsWith("link") || mode == "disposition refused"
+                                    || displaced && displacedRenames == 0) && labels[^1] == "link";
                                 var dispositionFailure = mode == "disposition refused" && infoClass == 64;
                                 if (linkFailure || refusal || dispositionFailure || mode == "without the rename"
                                     && labels[^1] == "rename" && planted is null)
@@ -512,13 +662,19 @@ static class WriterCutChecks
                                     Marshal.WriteInt64(context, 0xF8, BitConverter.ToInt64(back));
                                     Marshal.WriteInt64(context, 0x98, stack + 8);
                                     var rejection = dispositionFailure ? 0xC000000D
-                                        : linkFailure ? (mode.EndsWith(" 50") ? 0xC00000BB : 0xC0000010)
+                                        : linkFailure ? (displaced || mode.EndsWith(" 50") ? 0xC00000BB : 0xC0000010)
                                         : mode.EndsWith(" 50") ? 0xC00000BB
                                         : mode.EndsWith(" 1") ? 0xC0000010 : 0xC000000D;
                                     Marshal.WriteInt64(context, 0x78, rejection);
                                     if (!SetThreadContext(handle, context)) throw new Win32Exception();
                                     refused = !refusal && !linkFailure && !dispositionFailure;
-                                    raced = dispositionFailure ? "FileDispositionInfoEx refused"
+                                    if (displacedRefusal)
+                                    {
+                                        displacedRenames++;
+                                        raced = displacedRenames == 2
+                                            ? "both renames refused" : "extended rename refused";
+                                    }
+                                    else raced = dispositionFailure ? "FileDispositionInfoEx refused"
                                         : linkFailure ? "link refused"
                                         : refusal ? "extended rename refused" : "rename refused";
                                     skip = true;

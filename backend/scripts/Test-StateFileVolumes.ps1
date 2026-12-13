@@ -234,8 +234,8 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
         }
     }
     $cutDirectory = Join-Path (Split-Path $Directory -Parent) 'cut'
-    $arguments = @('--cut-writers', $cutDirectory, $Label, $PSScriptRoot, $governor, $setups)
-    & $DotNetPath run --project $project --configuration Release -- @arguments
+    $arguments = @('-p:GovernorTestHooks=true', '--', '--cut-writers', $cutDirectory, $Label, $PSScriptRoot, $governor, $setups)
+    & $DotNetPath run --project $project --configuration Release @arguments
     if ($LASTEXITCODE) {
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' cut-writer run exited ' + $LASTEXITCODE)
