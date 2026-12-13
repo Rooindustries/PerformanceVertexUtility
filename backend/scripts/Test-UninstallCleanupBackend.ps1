@@ -358,20 +358,12 @@ try {
     $dotNetPath = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
     $fixtureHostBuildRoot = Join-Path $fixtureData 'cleanup-exclusion-host-build'
     $fixtureHostOutput = Join-Path $fixtureData 'cleanup-exclusion-host-output'
-    $fixtureHostBaseOutput = (Join-Path $fixtureHostBuildRoot 'bin\$(MSBuildProjectName)') + '\'
-    $fixtureHostBaseIntermediate = (Join-Path $fixtureHostBuildRoot 'obj\$(MSBuildProjectName)') + '\'
     Publish-RooIndustriesValidationHost `
         -DotNetPath $dotNetPath `
         -RepoRoot $repoRoot `
         -BuildRoot $fixtureHostBuildRoot `
         -Output $fixtureHostOutput `
-        -Properties @(
-            '-p:GovernorTestHooks=true',
-            ('-p:BaseOutputPath=' + $fixtureHostBaseOutput),
-            ('-p:BaseIntermediateOutputPath=' + $fixtureHostBaseIntermediate),
-            ('-p:MSBuildProjectExtensionsPath=' + $fixtureHostBaseIntermediate),
-            ('-p:RestoreOutputPath=' + $fixtureHostBaseIntermediate)
-        )
+        -Properties @('-p:GovernorTestHooks=true')
     $fixtureHostDll = Join-Path $fixtureHostOutput 'Optimizer.Host.dll'
     if (-not (Test-Path -LiteralPath $fixtureHostDll -PathType Leaf)) {
         throw 'The private cleanup exclusion Host build did not produce Optimizer.Host.dll.'
@@ -386,15 +378,11 @@ try {
     )
     $fixtureHostRunner = Join-Path $fixtureData 'invoke-private-cleanup-host.ps1'
     $fixtureHostRunnerScript = @'
-param(
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$HostArguments
-)
 if (
-    $HostArguments.Count -ne 3 -or
-    [IO.Path]::GetFileName($HostArguments[0]) -ne 'Optimizer.Host.dll' -or
-    $HostArguments[1] -ne 'cleanup-exclusions-check' -or
-    $HostArguments[2] -ne '-'
+    $args.Count -ne 3 -or
+    [IO.Path]::GetFileName($args[0]) -ne 'Optimizer.Host.dll' -or
+    $args[1] -ne 'cleanup-exclusions-check' -or
+    $args[2] -ne '-'
 ) {
     throw 'Unexpected cleanup exclusion host invocation.'
 }
@@ -406,8 +394,8 @@ if (
 }
 $privateHostArguments = @(
     $env:ROO_INDUSTRIES_CLEANUP_TEST_HOST,
-    $HostArguments[1],
-    $HostArguments[2]
+    $args[1],
+    $args[2]
 )
 $privateDotNetCommand = Get-Command -Name $env:ROO_INDUSTRIES_CLEANUP_TEST_DOTNET `
     -CommandType Application -ErrorAction Stop
