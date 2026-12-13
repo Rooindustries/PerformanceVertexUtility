@@ -7,6 +7,10 @@ using RooIndustries.Storage;
 public sealed partial class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
     const int DispositionInfoEx = 21;
+#if GOVERNOR_TEST_HOOKS
+    [DllImport("kernel32.dll", EntryPoint = "SetLastError", SetLastError = true)]
+    static extern void SetTestLastError(uint error);
+#endif
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFileW(
         string name, int access, FileShare share, IntPtr security, FileMode mode, int flags, IntPtr template);
@@ -141,7 +145,10 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
 #if GOVERNOR_TEST_HOOKS
         if (String.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"),
             target, StringComparison.OrdinalIgnoreCase))
-            return SetFileInformationByHandle(Stream.SafeFileHandle, kind, new byte[0], 0);
+        {
+            SetTestLastError(50);
+            return false;
+        }
 #endif
         byte[] name = Encoding.Unicode.GetBytes(target);
         int offset = IntPtr.Size == 8 ? 20 : 12;
@@ -621,6 +628,8 @@ namespace RooIndustries.Storage
         {
             string path = Path.Combine(folder, RecordFile);
             if (File.Exists(path)) return;
+            if (FolderSecurity(folder).DiscretionaryAcl == null)
+                boundary = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
             string rights = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)";
             if (!boundary.IsWellKnown(WellKnownSidType.BuiltinUsersSid) &&
                 !boundary.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
@@ -657,16 +666,20 @@ namespace RooIndustries.Storage
             }
         }
 
-        public static SecurityIdentifier Classify(string folder)
+        private static RawSecurityDescriptor FolderSecurity(string folder)
         {
-            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-            RawSecurityDescriptor descriptor;
             using (var handle = CreateFile(folder, 0x20000, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
                 FileMode.Open, 0x02000000, IntPtr.Zero))
             {
                 if (handle.IsInvalid) Fail();
-                descriptor = Security(handle);
+                return Security(handle);
             }
+        }
+
+        public static SecurityIdentifier Classify(string folder)
+        {
+            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            var descriptor = FolderSecurity(folder);
             if (descriptor.DiscretionaryAcl == null) return users;
             var writers = new System.Collections.Generic.HashSet<SecurityIdentifier>();
             if (descriptor.Owner != null) writers.Add(descriptor.Owner);
