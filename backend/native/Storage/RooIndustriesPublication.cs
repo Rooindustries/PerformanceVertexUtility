@@ -450,11 +450,21 @@ namespace RooIndustries.Storage
             RawSecurityDescriptor descriptor;
             try
             {
-                using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-                using (var reader = new StreamReader(stream, Encoding.ASCII))
+                using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1))
                 {
                     descriptor = Security(stream.SafeFileHandle);
-                    text = reader.ReadToEnd().Trim();
+                    const int longestSid = 4 + 14 + 15 * 11;
+                    var bytes = new byte[longestSid + 1];
+                    int count = 0;
+                    while (count < bytes.Length)
+                    {
+                        int read = stream.Read(bytes, count, bytes.Length - count);
+                        if (read == 0) break;
+                        count += read;
+                    }
+                    if (count > longestSid)
+                        throw Refused(LockRecordProblem.Damaged, "The lock record " + file + " is damaged.");
+                    text = Encoding.ASCII.GetString(bytes, 0, count).Trim();
                 }
             }
             catch (FileNotFoundException) { return null; }

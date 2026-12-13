@@ -48,6 +48,7 @@ static class PublicationAccessChecks
         }
         CustomRoot(check, folder);
         RecordRows(check, folder, user);
+        StartupLogRows(check, folder);
         var path = Path.Combine(folder, "timeout.json");
         File.WriteAllText(path, "old");
         using var held = Secure();
@@ -109,10 +110,73 @@ static class PublicationAccessChecks
         check(kept, "A custom folder opened to Users after its record keeps the recorded save lock");
     }
 
+    private static void StartupLogRows(Action<bool, string> check, string folder)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(folder, "startup")).FullName;
+        try
+        {
+            var logs = Directory.CreateDirectory(Path.Combine(root, "logs")).FullName;
+            var path = Path.Combine(logs, "governor.log");
+            string ReadLog()
+            {
+                using var stream = File.OpenRead(path);
+                if (stream.Length > 4096) throw new IOException("Repeated starts grew the fixture log past 4 KiB.");
+                var bytes = new byte[(int)stream.Length];
+                stream.ReadExactly(bytes);
+                return Encoding.UTF8.GetString(bytes);
+            }
+            GovernorRecord[] records =
+            [
+                new GovernorLockRefused(LockRecordProblem.Missing, GovernorFailure.Of(new InvalidDataException())),
+                new GovernorFirstSaveFailed(GovernorFailure.Of(new IOException()))
+            ];
+            foreach (var record in records)
+            {
+                var line = GovernorLog.Line(record, DateTime.UtcNow);
+                foreach (var (name, ending) in new[] { ("LF", "\n"), ("CRLF", "\r\n"), ("CR", "\r"), ("none", "") })
+                {
+                    File.WriteAllText(path, line + ending);
+                    GovernorLog.Write(root, record, unlessLast: true);
+                    GovernorLog.Write(root, record, unlessLast: true);
+                    var expected = ending switch { "" => Environment.NewLine, "\r" => "\r\n", _ => ending };
+                    check(ReadLog() == line + expected,
+                        $"{record.GetType().Name} keeps one collectable entry after two starts with {name}");
+                }
+                var damaged = new string('x', 28) + line[28..];
+                File.WriteAllText(path, damaged);
+                GovernorLog.Write(root, record, unlessLast: true);
+                GovernorLog.Write(root, record, unlessLast: true);
+                var saved = ReadLog();
+                var (kept, leftOut) = GovernorLog.Records(saved);
+                check(saved.StartsWith(damaged + Environment.NewLine, StringComparison.Ordinal)
+                        && leftOut == 1 && GovernorLog.Parse(kept.TrimEnd('\r', '\n')) == record,
+                    $"{record.GetType().Name} preserves malformed content separately and appends once");
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private static void RecordRows(Action<bool, string> check, string folder, SafeAccessTokenHandle user)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var oversized = Directory.CreateDirectory(Path.Combine(folder, "oversized")).FullName;
+        try
+        {
+            var child = Directory.CreateDirectory(Path.Combine(oversized, "child")).FullName;
+            File.WriteAllText(Path.Combine(oversized, Publication.RecordFile), users.Value.PadRight(184));
+            foreach (var root in new[] { oversized, child })
+            {
+                var damaged = false;
+                try { using var gate = new Publication(Path.Combine(root, "output.json")); }
+                catch (InvalidDataException error) when (Publication.Refusal(error) == LockRecordProblem.Damaged)
+                {
+                    damaged = true;
+                }
+                check(damaged, "An oversized lock record refuses saves as damaged at " + Path.GetFileName(root));
+            }
+        }
+        finally { Directory.Delete(oversized, true); }
         var planted = Directory.CreateDirectory(Path.Combine(folder, "planted", "data")).FullName;
         var record = new FileInfo(Path.Combine(folder, "planted", "lock-boundary.sid"));
         File.WriteAllText(record.FullName, identity.User!.Value);

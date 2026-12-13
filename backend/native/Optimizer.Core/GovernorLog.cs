@@ -394,7 +394,7 @@ public static class GovernorLog
                     using var log = NativeFiles.OpenOrCreate(path, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, out var created);
                     if (!NativeFiles.OpenedAt(log, created, expected)) return;
                     if (log.Length > Limit && Rotated(path, expected)) continue;
-                    if (unlessLast && LastEntry(log) == Entry(record)) return;
+                    if (unlessLast && CompleteMatchingEntry(log, Entry(record))) return;
                     var lead = "";
                     if (log.Length > 0)
                     {
@@ -417,15 +417,22 @@ public static class GovernorLog
         catch (UnauthorizedAccessException) { }
     }
 
-    private static string? LastEntry(FileStream log)
+    private static bool CompleteMatchingEntry(FileStream log, string entry)
     {
-        var bytes = new byte[(int)Math.Min(log.Length, 4096)];
+        var bytes = new byte[(int)Math.Min(log.Length, 29 + Encoding.UTF8.GetByteCount(entry) + 3)];
         log.Position = log.Length - bytes.Length;
         log.ReadExactly(bytes);
-        var text = Encoding.UTF8.GetString(bytes).TrimEnd('\r', '\n');
-        var start = text.LastIndexOf('\n') + 1;
-        if (start == 0 && bytes.Length < log.Length) return null;
-        return text.Length - start > 29 ? text[(start + 29)..] : null;
+        var text = Encoding.UTF8.GetString(bytes);
+        var ended = text.EndsWith('\n');
+        var end = text.Length - (ended ? 1 : 0);
+        var cr = end > 0 && text[end - 1] == '\r';
+        if (cr) end--;
+        var start = text[..end].LastIndexOf('\n') + 1;
+        if (start == 0 && bytes.Length < log.Length) return false;
+        var line = text[start..end];
+        if (Parse(line) is null || line[29..] != entry) return false;
+        if (!ended) log.Write(Encoding.UTF8.GetBytes(cr ? "\n" : Environment.NewLine));
+        return true;
     }
 
     private static bool Rotated(string path, string expected)
