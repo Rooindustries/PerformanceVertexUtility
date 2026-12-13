@@ -608,6 +608,39 @@ public static class RooIndustriesGovernorDenied {
     Core 'rule-delete' @{ruleId=$crashRule.ruleId}|Out-Null
     Worker 'Sync'|Out-Null
 
+    Worker 'Pause'|Out-Null
+    Core 'policy-pause' @{paused=$false}|Out-Null
+    $failureSignal=Join-Path $root 'resolve-failure.signal'
+    $env:ROO_INDUSTRIES_TEST_RESOLVE_FAILURE=$failureSignal
+    try {$resilient=Start-Process -FilePath $DotNetPath -ArgumentList ('"'+(Join-Path $hostDirectory 'Optimizer.Host.dll')+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') -WindowStyle Hidden -PassThru}
+    finally {Remove-Item Env:\ROO_INDUSTRIES_TEST_RESOLVE_FAILURE}
+    $null=$resilient.Handle;$probes.Add($resilient)
+    $governorFiles=@('logs\governor.log','host.json','heartbeat.json'|ForEach-Object {Join-Path $policyRoot $_})
+    $governorHashes={@($governorFiles|ForEach-Object {(Get-FileHash -LiteralPath $_).Hash}) -join '|'}
+    $up=Wait-Until {$identity=Get-WorkerIdentity;$null -ne $identity -and $identity.processId -eq $resilient.Id -and (Same (Read-Controls $first) $wanted) -and @($governorFiles|Where-Object {Test-Path -LiteralPath $_}).Count -eq 3} 15
+    Assert ($null -ne $up) 'A governor started with the resolve failure hook applies the rule and writes its log, state and heartbeat'
+    [IO.File]::WriteAllText($failureSignal,'')
+    $armedProbe=Start-Probe
+    $tickPause=Join-Path $policyRoot 'tick-pause.request'
+    foreach($pass in 1..3){
+        [IO.File]::WriteAllText($tickPause,'1')
+        if($null -eq (Wait-Until {$resilient.HasExited -or -not (Test-Path -LiteralPath $tickPause)} 30)){throw ('Check pass '+$pass+' did not start while every resolve failed')}
+        if($pass -eq 1){$before=& $governorHashes;$held=[Diagnostics.Stopwatch]::StartNew()}
+    }
+    $rest=6500-$held.ElapsedMilliseconds
+    if($rest -gt 0){Start-Sleep -Milliseconds $rest}
+    $alive=-not $resilient.HasExited
+    $armedApplied=Same (Read-Controls $armedProbe) $wanted
+    $after=& $governorHashes
+    Remove-Item -LiteralPath $failureSignal
+    Note 'resolveFailureHeld' ([ordered]@{seconds=[Math]::Round($held.Elapsed.TotalSeconds,1);alive=$alive;applied=$armedApplied;unchanged=($after -eq $before)})
+    Assert ($alive -and $armedApplied -and $after -eq $before) 'A running governor applies a rule to a process started while every resolve fails with Windows error 1920, keeps running through two full check passes and two heartbeats, and writes no log, state or heartbeat'
+    Stop-Fixture $armedProbe
+    Core 'policy-stop'|Out-Null
+    $stopped=$resilient.WaitForExit(30000)
+    Assert ($stopped -and $resilient.ExitCode -eq 0) 'Once the resolve failure ends, a stop request ends that governor with exit code 0'
+    Worker 'Sync'|Out-Null
+
     # a running game session owns its fields, so an overlapping rule is refused until the session stops
     $gameDirectory=Join-Path $root 'game'
     [IO.Directory]::CreateDirectory($gameDirectory)|Out-Null

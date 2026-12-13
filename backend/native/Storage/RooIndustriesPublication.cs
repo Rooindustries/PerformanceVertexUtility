@@ -296,6 +296,8 @@ namespace RooIndustries.Storage
         {
 #if GOVERNOR_TEST_HOOKS
             if (Failing != 0) throw Win32(Failing);
+            string failure = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESOLVE_FAILURE");
+            if (!String.IsNullOrEmpty(failure) && File.Exists(failure)) throw Win32(1920);
 #endif
             string full = TrimFolder(Path.GetFullPath(path));
             var pending = new List<string>(Parts(full));
