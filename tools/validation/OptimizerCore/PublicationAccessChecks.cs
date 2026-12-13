@@ -525,6 +525,8 @@ static class PublicationAccessChecks
 #if GOVERNOR_TEST_HOOKS
     private static void DisplacedStorageTargetRows(Action<bool, string> check, string folder)
     {
+        check(StorageRefusedFirstSave(folder),
+            "A refused first save leaves no temporary copy and a same-path retry publishes");
         check(StorageTargetMissing(folder),
             "A displaced target keeps one copy for Storage, then a later save publishes cleanly");
         check(StorageTargetPresent(folder),
@@ -554,10 +556,49 @@ static class PublicationAccessChecks
                 && File.ReadAllBytes(path + ".displaced").SequenceEqual(old)
                 && File.ReadAllBytes(temporary[0]).SequenceEqual(next);
             if (!displaced) return false;
+            var kept = temporary[0];
             Directory.Delete(path);
             SaveStorage(path, next);
-            return File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(next)
+            var remaining = Directory.GetFiles(fixture, "*.tmp");
+            var clean = File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(next)
                 && File.ReadAllBytes(path + ".displaced").SequenceEqual(old)
+                && remaining.Length == 1 && String.Equals(remaining[0], kept, StringComparison.OrdinalIgnoreCase);
+            if (File.Exists(kept)) File.Delete(kept);
+            return clean;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+            if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+        }
+    }
+
+    private static bool StorageRefusedFirstSave(string folder)
+    {
+        var fixture = Path.Combine(folder, "storage-first-save-" + Guid.NewGuid().ToString("N"));
+        var created = false;
+        try
+        {
+            Directory.CreateDirectory(fixture);
+            created = true;
+            var path = Path.Combine(fixture, "state.json");
+            var next = Encoding.UTF8.GetBytes("new-storage-state");
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", path);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", "first-save");
+            Exception? failure = null;
+            try { SaveStorage(path, next); }
+            catch (IOException error) { failure = error; }
+            var refused = failure is IOException && (failure.HResult & 0xffff) == 5
+                && !File.Exists(path) && !File.Exists(path + ".displaced")
+                && Directory.GetFiles(fixture, "*.tmp").Length == 0;
+            if (!refused) return false;
+            SaveStorage(path, next);
+            return File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(next)
                 && Directory.GetFiles(fixture, "*.tmp").Length == 0;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

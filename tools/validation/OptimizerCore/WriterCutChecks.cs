@@ -319,6 +319,9 @@ static class WriterCutChecks
         var nativeResults = new[] { 1, 50, 87 }.Select(code => DisplacedFailure(
             directory, "governor", code, native,
             path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0), false)).ToArray();
+        var coreFirstSave = RefusedFirstSave(directory, "core", core, path => Write(path, 2, false));
+        var nativeFirstSave = RefusedFirstSave(directory, "governor", native,
+            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0));
         var coreOk = coreResults.All(result => result);
         var nativeOk = nativeResults.All(result => result);
         var coreOld = TargetPresent(directory, "core", core);
@@ -327,6 +330,10 @@ static class WriterCutChecks
         check(nativeOk, "NTFS: a displaced target keeps one copy for the governor after rename errors 1, 50 and 87, then a later save publishes cleanly");
         check(coreOld, "NTFS: a displaced target that remains keeps its old bytes and Core removes its temporary copy");
         check(nativeOld, "NTFS: a displaced target that remains keeps its old bytes and the governor removes its temporary copy");
+        check(coreFirstSave,
+            "NTFS: Core: A refused first save leaves no temporary copy and a same-path retry publishes");
+        check(nativeFirstSave,
+            "NTFS: Governor: A refused first save leaves no temporary copy and a same-path retry publishes");
     }
 
     private static bool DisplacedFailure(string directory, string writer, int error,
@@ -378,6 +385,27 @@ static class WriterCutChecks
             return trace.Cut == "both renames refused" && File.Exists(path)
                 && File.ReadAllBytes(path).SequenceEqual(old)
                 && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    private static bool RefusedFirstSave(string directory, string writer,
+        Func<string, ProcessStartInfo> start, Action<string> retry)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(directory, "first-save-" + writer)).FullName;
+        var path = Path.Combine(folder, "state.json");
+        try
+        {
+            var process = start(path);
+            process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "first-save";
+            var trace = Cut(process, 0, "refused first save");
+            var refused = trace.Cut == "both renames refused" && !File.Exists(path)
+                && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
+            if (!refused) return false;
+            retry(path);
+            return Outcome(path) == "new" && !Directory.GetFiles(folder, "*.tmp").Any();
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
@@ -539,7 +567,7 @@ static class WriterCutChecks
         var traps = calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
         string? planted = null, temporary = null;
         var (wrote, raced, returning, returnOriginal) = (false, "never raced", 0L, (byte)0);
-        var displacedRenames = 0;
+        var forcedRenames = 0;
         void Swap()
         {
             if (planted is not null) return;
@@ -647,12 +675,16 @@ static class WriterCutChecks
                                 }
                                 var infoClass = InfoClass(child.Handle, stack);
                                 var displaced = mode.StartsWith("displaced ", StringComparison.Ordinal);
-                                var displacedRefusal = displaced && displacedRenames < 2
+                                var firstSave = mode == "refused first save";
+                                var displacedRefusal = displaced && forcedRenames < 2
+                                    && labels[^1] == "rename" && (infoClass == 65 || infoClass == 10);
+                                var firstSaveRefusal = firstSave && forcedRenames < 2
                                     && labels[^1] == "rename" && (infoClass == 65 || infoClass == 10);
                                 var refusal = (mode.StartsWith("extended") && labels[^1] == "rename"
-                                    && raced == "never raced" && infoClass == 65) || displacedRefusal;
+                                    && raced == "never raced" && infoClass == 65) || displacedRefusal
+                                    || firstSaveRefusal;
                                 var linkFailure = (mode.StartsWith("link") || mode == "disposition refused"
-                                    || displaced && displacedRenames == 0) && labels[^1] == "link";
+                                    || displaced && forcedRenames == 0 || firstSave) && labels[^1] == "link";
                                 var dispositionFailure = mode == "disposition refused" && infoClass == 64;
                                 if (linkFailure || refusal || dispositionFailure || mode == "without the rename"
                                     && labels[^1] == "rename" && planted is null)
@@ -662,16 +694,17 @@ static class WriterCutChecks
                                     Marshal.WriteInt64(context, 0xF8, BitConverter.ToInt64(back));
                                     Marshal.WriteInt64(context, 0x98, stack + 8);
                                     var rejection = dispositionFailure ? 0xC000000D
-                                        : linkFailure ? (displaced || mode.EndsWith(" 50") ? 0xC00000BB : 0xC0000010)
+                                        : linkFailure ? (displaced || firstSave || mode.EndsWith(" 50") ? 0xC00000BB
+                                            : mode.EndsWith(" 87") ? 0xC000000D : 0xC0000010)
                                         : mode.EndsWith(" 50") ? 0xC00000BB
                                         : mode.EndsWith(" 1") ? 0xC0000010 : 0xC000000D;
                                     Marshal.WriteInt64(context, 0x78, rejection);
                                     if (!SetThreadContext(handle, context)) throw new Win32Exception();
                                     refused = !refusal && !linkFailure && !dispositionFailure;
-                                    if (displacedRefusal)
+                                    if (displacedRefusal || firstSaveRefusal)
                                     {
-                                        displacedRenames++;
-                                        raced = displacedRenames == 2
+                                        forcedRenames++;
+                                        raced = forcedRenames == 2
                                             ? "both renames refused" : "extended rename refused";
                                     }
                                     else raced = dispositionFailure ? "FileDispositionInfoEx refused"
