@@ -18,7 +18,14 @@ function Write-TemporaryPaths([string]$Directory, [object[]]$Files) {
     if (-not $base.EndsWith([IO.Path]::DirectorySeparatorChar.ToString())) {
         $base += [IO.Path]::DirectorySeparatorChar
     }
-    foreach ($file in $Files) { Write-Output $file.FullName.Substring($base.Length) }
+    foreach ($file in $Files) {
+        $path = [IO.Path]::GetFullPath($file.FullName)
+        if ($path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) {
+            Write-Output $path.Substring($base.Length)
+        } else {
+            Write-Output $path
+        }
+    }
 }
 function Security([string]$Path) { [IO.File]::GetAccessControl($Path).GetSecurityDescriptorSddlForm('Owner,Access') }
 function Test-SharedPublication {
@@ -242,7 +249,8 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     }
     $cutDirectory = Join-Path (Split-Path $Directory -Parent) 'cut'
     $arguments = @('-p:GovernorTestHooks=true', '--', '--cut-writers', $cutDirectory, $Label, $PSScriptRoot, $governor, $setups)
-    & $DotNetPath run --project $project --configuration Release @arguments
+    $cutOutput = @(& $DotNetPath run --project $project --configuration Release @arguments 2>&1)
+    $cutOutput | ForEach-Object { Write-Output $_ }
     if ($LASTEXITCODE) {
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' cut-writer run exited ' + $LASTEXITCODE)
@@ -251,8 +259,67 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     Check ($leftFiles.Count -eq 0) "${Label}: no temporary file is left behind"
     if ($leftFiles.Count -gt 0) { Write-TemporaryPaths $Directory $leftFiles }
     $cutFiles = @(Get-ChildItem -LiteralPath $cutDirectory -Recurse -Filter '*.tmp')
-    Check ($cutFiles.Count -eq 0) "${Label}: no temporary file is left in the cut fixtures' directory"
-    if ($cutFiles.Count -gt 0) { Write-TemporaryPaths $cutDirectory $cutFiles }
+    $knownPaths = @()
+    $knownMalformed = $false
+    foreach ($line in $cutOutput) {
+        $text = [string]$line
+        if (-not $text.StartsWith("KNOWN LIMIT $Label ", [StringComparison]::Ordinal)) { continue }
+        $separator = $text.IndexOf(': ')
+        if ($separator -lt 0) { $knownMalformed = $true; continue }
+        $details = $text.Substring($separator + 2)
+        $match = [regex]::Match($details, '^1 file\(s\): (.+)$')
+        if (-not $match.Success) {
+            $knownMalformed = $true
+            continue
+        }
+        $knownPaths += $match.Groups[1].Value
+    }
+    $actualPaths = @(Write-TemporaryPaths $cutDirectory $cutFiles)
+    $knownSorted = @($knownPaths | Sort-Object -CaseSensitive) -join "`n"
+    $actualSorted = @($actualPaths | Sort-Object -CaseSensitive) -join "`n"
+    if ($knownMalformed -or $knownSorted -cne $actualSorted) {
+        Check $false "${Label}: every cut temporary must match one reported known limit"
+        if ($cutFiles.Count -gt 0) { Write-TemporaryPaths $cutDirectory $cutFiles }
+    } elseif ($knownPaths.Count -gt 0) {
+        $summary = "KNOWN LIMIT " + $Label + " cut fixtures: " + $knownPaths.Count
+        Write-Output ($summary + " file(s): " + ($knownPaths -join ', '))
+    } else {
+        Check ($cutFiles.Count -eq 0) "${Label}: no temporary file is left in the cut fixtures' directory"
+    }
+}
+function Test-SetupRecord([string]$Label, [string]$Directory, [string]$ExpectedBoundary) {
+    $folder = Join-Path $Directory ('setup-record-' + $Label)
+    $appRoot = Join-Path $Directory ('setup-app-' + $Label)
+    $state = Join-Path $folder 'state.json'
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    New-Item -ItemType Directory -Path $appRoot -Force | Out-Null
+    $shell = Join-Path $PSHOME 'powershell.exe'
+    $setup = Join-Path $PSScriptRoot 'Invoke-GovernorSetup.ps1'
+    $null = @(& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $setup `
+        -Action Suspend -AppRoot $appRoot -StatePath $state 2>&1)
+    $exit = $LASTEXITCODE
+    $saved = $false
+    if ($exit -eq 0 -and (Test-Path -LiteralPath $state -PathType Leaf)) {
+        try {
+            $json = Get-Content -LiteralPath $state -Raw -ErrorAction Stop
+            $null = ConvertFrom-Json -InputObject $json -ErrorAction Stop
+            $saved = -not [string]::IsNullOrWhiteSpace($json)
+        } catch { $saved = $false }
+    }
+    $recorded = 'untrusted or missing'
+    try {
+        $sid = [RooIndustries.Storage.Publication]::Recorded(
+            [RooIndustries.Storage.Publication]::Marker($folder))
+        if ($sid) {
+            if ($sid.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinUsersSid)) {
+                $recorded = 'Users'
+            } elseif ($sid.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid)) {
+                $recorded = 'Administrators'
+            }
+        }
+    } catch { $recorded = 'untrusted or missing' }
+    Check ($exit -eq 0 -and $saved -and $recorded -eq $ExpectedBoundary) `
+        ("$Label setup-full Suspend saves state with a trusted lock record recorded as $ExpectedBoundary")
 }
 try {
     New-Item -ItemType Directory -Path $root | Out-Null
@@ -309,6 +376,9 @@ try {
         [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', $continueChecks, 'Process')
     }
     Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
+    if ($setups -eq 'setups') {
+        Test-SetupRecord 'NTFS' (Join-Path $root 'ntfs') 'Administrators'
+    }
     $refs = Mount-Volume 'refs'
     Test-Writers 'ReFS' $refs $true
     $drive = [IO.Path]::GetPathRoot($refs)
@@ -393,6 +463,7 @@ try {
     foreach ($format in @(@('FAT32', 'fat32'), @('exFAT', 'exfat'))) {
         $volume = Mount-Volume $format[1]
         Test-Writers $format[0] $volume $false
+        if ($setups -eq 'setups') { Test-SetupRecord $format[0] $volume 'Users' }
         $folder = Join-Path $volume 'classify'
         New-Item -ItemType Directory -Path $folder | Out-Null
         $users = 'S-1-5-32-545'

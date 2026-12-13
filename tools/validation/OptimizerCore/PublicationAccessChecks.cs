@@ -840,20 +840,39 @@ static class PublicationAccessChecks
     {
         var previousTemp = Environment.GetEnvironmentVariable("TEMP", EnvironmentVariableTarget.Process);
         var previousTmp = Environment.GetEnvironmentVariable("TMP", EnvironmentVariableTarget.Process);
-        var sharedTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+        var sharedTemp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "RooIndustriesPublicationTemp-" + Guid.NewGuid().ToString("N"));
         var controls = Path.Combine(sharedTemp,
             "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
         try
         {
             Environment.SetEnvironmentVariable("TEMP", sharedTemp, EnvironmentVariableTarget.Process);
             Environment.SetEnvironmentVariable("TMP", sharedTemp, EnvironmentVariableTarget.Process);
-            Directory.CreateDirectory(controls);
-            var parent = new DirectoryInfo(controls);
-            var parentAcl = parent.GetAccessControl();
             var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-            parentAcl.AddAccessRule(new(other, FileSystemRights.Modify, inherit,
-                PropagationFlags.None, AccessControlType.Allow));
-            parent.SetAccessControl(parentAcl);
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                var owner = identity.User ?? throw new InvalidOperationException("The fixture owner is unavailable.");
+                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                var sharedAcl = new DirectorySecurity();
+                sharedAcl.SetAccessRuleProtection(true, false);
+                sharedAcl.SetOwner(owner);
+                foreach (var sid in new[] { owner, admins, system })
+                    sharedAcl.AddAccessRule(new(sid, FileSystemRights.FullControl, inherit,
+                        PropagationFlags.None, AccessControlType.Allow));
+                sharedAcl.AddAccessRule(new(other, FileSystemRights.Traverse | FileSystemRights.ReadAttributes,
+                    InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+                new DirectoryInfo(sharedTemp).Create(sharedAcl);
+                var controlsAcl = new DirectorySecurity();
+                controlsAcl.SetAccessRuleProtection(true, false);
+                controlsAcl.SetOwner(owner);
+                foreach (var sid in new[] { owner, admins, system })
+                    controlsAcl.AddAccessRule(new(sid, FileSystemRights.FullControl, inherit,
+                        PropagationFlags.None, AccessControlType.Allow));
+                controlsAcl.AddAccessRule(new(other, FileSystemRights.Modify, inherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+                new DirectoryInfo(controls).Create(controlsAcl);
+            }
             string root;
             string file;
             using (var token = Logon(name, password))
@@ -900,7 +919,7 @@ static class PublicationAccessChecks
         }
         finally
         {
-            try { if (Directory.Exists(controls)) Directory.Delete(controls, true); }
+            try { if (Directory.Exists(sharedTemp)) Directory.Delete(sharedTemp, true); }
             finally
             {
                 Environment.SetEnvironmentVariable("TEMP", previousTemp, EnvironmentVariableTarget.Process);

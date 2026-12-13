@@ -108,7 +108,7 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
             }
             if (Renamed(22, 3)) { published = true; return; }
             int refused = Marshal.GetLastWin32Error();
-            if (!Publication.UnsupportedLinkError(refused)) Fail();
+            if (refused != 1 && refused != 50 && refused != 87) Fail();
             if (Renamed(3, 1)) { published = true; return; }
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
@@ -220,11 +220,6 @@ namespace RooIndustries.Storage
             LockRecordProblem problem;
             return error is InvalidDataException && Enum.TryParse(error.Data[RefusalKey] as string, out problem)
                 ? problem : (LockRecordProblem?)null;
-        }
-
-        internal static bool UnsupportedLinkError(int error)
-        {
-            return error == 1 || error == 50 || error == 87;
         }
 
         public static bool SupportsLinks(string path)
@@ -633,6 +628,8 @@ namespace RooIndustries.Storage
         {
             string path = Path.Combine(folder, RecordFile);
             if (File.Exists(path)) return;
+            if (FolderSecurity(folder).DiscretionaryAcl == null)
+                boundary = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
             string rights = "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)";
             if (!boundary.IsWellKnown(WellKnownSidType.BuiltinUsersSid) &&
                 !boundary.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
@@ -669,16 +666,20 @@ namespace RooIndustries.Storage
             }
         }
 
-        public static SecurityIdentifier Classify(string folder)
+        private static RawSecurityDescriptor FolderSecurity(string folder)
         {
-            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-            RawSecurityDescriptor descriptor;
             using (var handle = CreateFile(folder, 0x20000, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
                 FileMode.Open, 0x02000000, IntPtr.Zero))
             {
                 if (handle.IsInvalid) Fail();
-                descriptor = Security(handle);
+                return Security(handle);
             }
+        }
+
+        public static SecurityIdentifier Classify(string folder)
+        {
+            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            var descriptor = FolderSecurity(folder);
             if (descriptor.DiscretionaryAcl == null) return users;
             var writers = new System.Collections.Generic.HashSet<SecurityIdentifier>();
             if (descriptor.Owner != null) writers.Add(descriptor.Owner);
@@ -1007,7 +1008,7 @@ namespace RooIndustries.Storage
                         return;
                     }
                     int linkError = RtlNtStatusToDosError(status);
-                    if (UnsupportedLinkError(linkError))
+                    if (linkError == 1 || linkError == 50)
                     {
                         rename();
                         return;

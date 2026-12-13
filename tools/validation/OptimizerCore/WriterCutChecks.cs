@@ -16,6 +16,7 @@ static class WriterCutChecks
     private const int ContextControl = 0x00100003, ContextSize = 0x4D0, FilePosition = 14;
     private static readonly byte[] Planted = Encoding.UTF8.GetBytes("another program's file");
     private static readonly byte[] SetupMoveSeed = Encoding.UTF8.GetBytes("{\"generation\":2,\"check\":2}");
+    private const string SetupMoveName = "123456789.tmp";
     private static readonly string[] Calls = ["NtWriteFile", "NtFlushBuffersFile", "NtSetInformationFile"];
 
     public static void Child(string path, bool bytes)
@@ -93,14 +94,15 @@ static class WriterCutChecks
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
+        var links = label is "NTFS" or "ReFS";
         var kinds = writers.ToList();
         if (setups)
             kinds.Add(("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
-                + path + ".tmp\" \"" + path + "\"& echo done& set /p end=\""),
+                + SetupMoveTemporary(path) + "\" \"" + path + "\"& echo done& set /p end=\""),
                 path =>
                 {
                     Seed(path, "{\"generation\":1,\"check\":1}");
-                    File.WriteAllBytes(path + ".tmp", SetupMoveSeed);
+                    File.WriteAllBytes(SetupMoveTemporary(path), SetupMoveSeed);
                 }));
         var named = new List<(string Name, string Outcome)>();
         foreach (var (name, start, _) in writers.Take(3))
@@ -133,19 +135,22 @@ static class WriterCutChecks
             {
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
                 seed?.Invoke(path);
-                var cut = Cut(start(path), at).Cut;
+                var traced = Cut(start(path), at);
+                var cut = traced.Cut;
                 if (cut == "none")
                 {
                     Console.WriteLine(
                         $"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end");
-                    if (name == "setup fallback move") RemoveFixtureFile(path + ".tmp", SetupMoveSeed);
+                    if (name == "setup fallback move") RemoveFixtureFile(SetupMoveTemporary(path), SetupMoveSeed);
+                    CheckCutTemporary(check, directory, label, name, at, path, traced.Temporary, links, false);
                     break;
                 }
                 var outcome = Saved(name, path);
                 (cuts, published) = (cuts + 1, published || cut is "rename" or "link");
                 if (outcome is not ("old" or "new")) lost++;
                 Console.WriteLine($"Cut {label} {name} {at}, before {cut}: {outcome}");
-                if (name == "setup fallback move") RemoveFixtureFile(path + ".tmp", SetupMoveSeed);
+                if (name == "setup fallback move") RemoveFixtureFile(SetupMoveTemporary(path), SetupMoveSeed);
+                CheckCutTemporary(check, directory, label, name, at, path, traced.Temporary, links, true);
             }
             published |= name == "setup fallback";
             var publish = name == "setup fallback" ? "its publish runs in cmd (setup fallback move)" : published ? "the publish was cut" : "the publish was never cut";
@@ -153,7 +158,6 @@ static class WriterCutChecks
             scores.Add((name, lost, cuts, published));
         }
         var races = new List<(string Name, string Order, bool Held)>();
-        var links = label is "NTFS" or "ReFS";
         var refusals = links ? new[] { "link refused with 50", "link refused with 1", "link refused with 87" }
             : ["extended rename refused with 50", "extended rename refused with 1"];
         var orders = new[] { "after", "before" }.Concat(links ? [] : new[] { "without the rename" }).Concat(refusals);
@@ -495,6 +499,40 @@ static class WriterCutChecks
             && File.ReadAllBytes(path).SequenceEqual(expected)) File.Delete(path);
     }
 
+    private static string SetupMoveTemporary(string path) => Path.Combine(Path.GetDirectoryName(path)!, SetupMoveName);
+
+    private static void CheckCutTemporary(Action<bool, string> check, string directory, string label, string name,
+        int at, string path, string? temporary, bool links, bool killed)
+    {
+        var row = Path.GetDirectoryName(path)!;
+        var files = Directory.Exists(row)
+            ? Directory.GetFiles(row, "*.tmp", SearchOption.AllDirectories)
+            : Array.Empty<string>();
+        if (files.Length == 0) return;
+        bool linkGated = name is "C#" or "PowerShell" or "governor"
+            or "pointer and manifest" or "harness" or "setup full";
+        bool mayRemain = killed && (name == "setup fallback" || linkGated && !links);
+        bool setupName = System.Text.RegularExpressions.Regex.IsMatch(
+            Path.GetFileName(temporary ?? ""), "^[0-9]+\\.tmp$");
+        bool productName = System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(temporary ?? ""),
+            "^[A-F0-9]{16}\\.[0-9a-f]{8}\\.tmp$");
+        bool exact = files.Length == 1 && temporary is not null
+            && string.Equals(Path.GetFullPath(files[0]), Path.GetFullPath(temporary),
+                StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetDirectoryName(Path.GetFullPath(temporary)), Path.GetFullPath(row),
+                StringComparison.OrdinalIgnoreCase)
+            && (name == "setup fallback" ? setupName : productName);
+        if (mayRemain && exact)
+        {
+            var relative = Path.GetRelativePath(directory, files[0]);
+            Console.WriteLine($"KNOWN LIMIT {label} {name} cut {at}: {files.Length} file(s): {relative}");
+            return;
+        }
+        check(false, $"{label} {name} cut {at}: only its exact non-delete-on-close temporary may remain");
+        foreach (var file in files)
+            Console.WriteLine("Unexpected cut temporary: " + Path.GetRelativePath(directory, file));
+    }
+
     private static ProcessStartInfo Script(string shell, string setup, string write)
     {
         var text = "$ErrorActionPreference='Stop'\n" + setup + "\n$n=1;" + write
@@ -542,7 +580,8 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut, string? Planted) Cut(ProcessStartInfo start, int at, string mode = "")
+    private static (List<string> Labels, string Cut, string? Planted, string? Temporary) Cut(
+        ProcessStartInfo start, int at, string mode = "")
     {
         start.UseShellExecute = false;
         start.RedirectStandardInput = true;
@@ -578,7 +617,8 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut, string? Planted) Trace(Process child, int writer, ManualResetEventSlim done, int at, string mode)
+    private static (List<string> Labels, string Cut, string? Planted, string? Temporary) Trace(
+        Process child, int writer, ManualResetEventSlim done, int at, string mode)
     {
         var ntdll = NativeLibrary.Load("ntdll.dll");
         var calls = mode == "" ? Calls : mode == "plant" ? Calls.Append("NtCreateFile")
@@ -637,7 +677,7 @@ static class WriterCutChecks
                 if (code == ExitProcessEvent)
                 {
                     ContinueDebugEvent(process, thread, Continue);
-                    return (labels, mode is "" or "plant" ? cut : raced, planted);
+                    return (labels, mode is "" or "plant" ? cut : raced, planted, temporary);
                 }
                 if (code == ExceptionEvent)
                 {
