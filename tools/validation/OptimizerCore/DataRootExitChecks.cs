@@ -94,12 +94,19 @@ static partial class DataFolderChecks
             EveryOrderPhase(check, owner, otherToken, other, phase, crash: false);
             EveryOrderPhase(check, owner, otherToken, other, phase, crash: true);
         }
-        EveryOrderUnrecordedSave(check, owner, other, "C1 root file", "settings.json");
-        EveryOrderUnrecordedSave(check, owner, other, "C2 child file", Path.Combine("sub", "settings.json"));
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C1 root file (owner)", "settings.json", false);
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C1 root file (other account)", "settings.json", true);
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C2 child file (owner)", Path.Combine("sub", "settings.json"), false);
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C2 child file (other account)", Path.Combine("sub", "settings.json"), true);
     }
 
     private static void EveryOrderUnrecordedSave(Action<bool, string> check, SecurityIdentifier owner,
-        SecurityIdentifier other, string label, string relativePath)
+        SecurityIdentifier other, SafeAccessTokenHandle otherToken, string label, string relativePath,
+        bool otherAccount)
     {
         var id = H.Name("orders");
         var root = Path.Combine(H.Local, id);
@@ -168,7 +175,9 @@ static partial class DataFolderChecks
             {
                 try
                 {
-                    OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(value));
+                    void Write() => OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(value));
+                    if (otherAccount) WindowsIdentity.RunImpersonated(otherToken, Write);
+                    else Write();
                     return null;
                 }
                 catch (Exception error) { return error; }
@@ -237,8 +246,10 @@ static partial class DataFolderChecks
                 saveError.Message.Contains(marker, StringComparison.OrdinalIgnoreCase) &&
                 saveError.Message.Contains("Nothing was saved");
             var saved = saveError is null && finalValue == value;
+            var saveDetails = saveError is null || namedRefusal ? "" :
+                " Save exception: " + saveError.GetType().Name + ": " + saveError.Message;
             check(saved || namedRefusal && finalValue is null,
-                Failure("the final folder has the save or D43 refused without changing it."));
+                Failure("the final folder has the save or D43 refused without changing it." + saveDetails));
             var oldOnly = !saved && H.Aside(root, "legacy").Any(folder =>
             {
                 var oldPath = Path.Combine(folder, relativePath);
