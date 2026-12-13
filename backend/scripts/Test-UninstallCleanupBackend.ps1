@@ -355,6 +355,72 @@ try {
         [Text.UTF8Encoding]::new($false)
     )
 
+    $dotNetPath = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
+    $fixtureHostBuildRoot = Join-Path $fixtureData 'cleanup-exclusion-host-build'
+    $fixtureHostOutput = Join-Path $fixtureData 'cleanup-exclusion-host-output'
+    $fixtureHostBaseOutput = (Join-Path $fixtureHostBuildRoot 'bin\$(MSBuildProjectName)') + '\'
+    $fixtureHostBaseIntermediate = (Join-Path $fixtureHostBuildRoot 'obj\$(MSBuildProjectName)') + '\'
+    Publish-RooIndustriesValidationHost `
+        -DotNetPath $dotNetPath `
+        -RepoRoot $repoRoot `
+        -BuildRoot $fixtureHostBuildRoot `
+        -Output $fixtureHostOutput `
+        -Properties @(
+            '-p:GovernorTestHooks=true',
+            ('-p:BaseOutputPath=' + $fixtureHostBaseOutput),
+            ('-p:BaseIntermediateOutputPath=' + $fixtureHostBaseIntermediate),
+            ('-p:MSBuildProjectExtensionsPath=' + $fixtureHostBaseIntermediate),
+            ('-p:RestoreOutputPath=' + $fixtureHostBaseIntermediate)
+        )
+    $fixtureHostDll = Join-Path $fixtureHostOutput 'Optimizer.Host.dll'
+    if (-not (Test-Path -LiteralPath $fixtureHostDll -PathType Leaf)) {
+        throw 'The private cleanup exclusion Host build did not produce Optimizer.Host.dll.'
+    }
+
+    $savedHostEnvironment = Save-RooIndustriesEnvironment @(
+        'ROO_INDUSTRIES_DOTNET_EXE',
+        'ROO_INDUSTRIES_TEST_DATA_ROOT',
+        'ROO_INDUSTRIES_CLEANUP_TEST_DOTNET',
+        'ROO_INDUSTRIES_CLEANUP_TEST_HOST',
+        'ROO_INDUSTRIES_CLEANUP_TEST_DATA_ROOT'
+    )
+    $fixtureHostRunner = Join-Path $fixtureData 'invoke-private-cleanup-host.ps1'
+    $fixtureHostRunnerScript = @'
+param(
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$HostArguments
+)
+if (
+    $HostArguments.Count -ne 3 -or
+    [IO.Path]::GetFileName($HostArguments[0]) -ne 'Optimizer.Host.dll' -or
+    $HostArguments[1] -ne 'cleanup-exclusions-check' -or
+    $HostArguments[2] -ne '-'
+) {
+    throw 'Unexpected cleanup exclusion host invocation.'
+}
+if (
+    [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_TEST_DATA_ROOT', 'Process') -ne
+    [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_CLEANUP_TEST_DATA_ROOT', 'Process')
+) {
+    throw 'The planner did not forward the fixture data root to the cleanup host.'
+}
+$privateHostArguments = @(
+    $env:ROO_INDUSTRIES_CLEANUP_TEST_HOST,
+    $HostArguments[1],
+    $HostArguments[2]
+)
+$privateDotNetCommand = Get-Command -Name $env:ROO_INDUSTRIES_CLEANUP_TEST_DOTNET `
+    -CommandType Application -ErrorAction Stop
+$privateDotNet = $privateDotNetCommand.Source
+$previousDotNetRoot = [Environment]::GetEnvironmentVariable('DOTNET_ROOT', 'Process')
+try {
+    [Environment]::SetEnvironmentVariable('DOTNET_ROOT', (Split-Path $privateDotNet -Parent), 'Process')
+    $input | & $privateDotNet @privateHostArguments
+} finally {
+    [Environment]::SetEnvironmentVariable('DOTNET_ROOT', $previousDotNetRoot, 'Process')
+}
+'@
+    [IO.File]::WriteAllText($fixtureHostRunner, $fixtureHostRunnerScript, [Text.UTF8Encoding]::new($false))
     $fixturePlanScript = Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'
     $fixturePlanArguments = @{
         AppId = $fixtureAppId
@@ -362,17 +428,29 @@ try {
         FixtureDataRoot = $fixtureData
         AllowFixtureExecution = $true
     }
-    $fixturePlanOutput = & $fixturePlanScript @fixturePlanArguments
-    $fixturePlan = ($fixturePlanOutput -join [Environment]::NewLine) | ConvertFrom-Json
+    try {
+        $env:ROO_INDUSTRIES_CLEANUP_TEST_DOTNET = $dotNetPath
+        $env:ROO_INDUSTRIES_CLEANUP_TEST_HOST = $fixtureHostDll
+        $env:ROO_INDUSTRIES_CLEANUP_TEST_DATA_ROOT = $fixtureData
+        $env:ROO_INDUSTRIES_TEST_DATA_ROOT = ''
+        $env:ROO_INDUSTRIES_DOTNET_EXE = $fixtureHostRunner
+        $fixturePlanOutput = & $fixturePlanScript @fixturePlanArguments
+        $fixturePlan = ($fixturePlanOutput -join [Environment]::NewLine) | ConvertFrom-Json
+    } finally {
+        Restore-RooIndustriesEnvironment $savedHostEnvironment
+    }
+    $fixtureExclusionReason = 'Excluded path: ' + $fixtureTarget
     $fixtureExclusionErrors = @(
         $fixturePlan.errors | Where-Object {
-            ([string]$_.message).Contains($fixtureTarget)
+            $_.code -eq 'CLEANUP_MANIFEST_PREVIEW_FAILED' -and
+            [string]$_.details.exceptionMessage -eq $fixtureExclusionReason -and
+            [string]$_.details.step -eq 'Check cleanup exclusions'
         }
     )
-    if ($fixtureExclusionErrors.Count -gt 0) {
-        Add-Pass 'Uninstall cleanup execution plan reports the fixture-only exclusion'
+    if ($fixturePlan.status -eq 'blocked' -and $fixtureExclusionErrors.Count -eq 1) {
+        Add-Pass 'Uninstall cleanup execution plan reports the exact fixture-only exclusion and step'
     } else {
-        Add-Failure 'Uninstall cleanup execution plan did not report the fixture-only exclusion'
+        Add-Failure 'Uninstall cleanup execution plan did not report the exact fixture-only exclusion and step'
     }
 
     $refusalArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'), '-AppId', $fixtureAppId, '-InventoryPath', $sampleInventory, '-FixtureDataRoot', $fixtureData)
@@ -390,7 +468,14 @@ try {
         }
         $refusalOutput = $refusalOutputTask.GetAwaiter().GetResult()
         $null = $refusalErrorTask.GetAwaiter().GetResult()
-        if ($refusalProcess.ExitCode -ne 0 -and $refusalOutput.Contains('Fixture storage requires AllowFixtureExecution.')) {
+        $refusalPlan = $refusalOutput | ConvertFrom-Json
+        $refusalErrors = @(
+            $refusalPlan.errors | Where-Object {
+                $_.code -eq 'CLEANUP_MANIFEST_PREVIEW_FAILED' -and
+                [string]$_.details.exceptionMessage -eq 'Fixture storage requires AllowFixtureExecution.'
+            }
+        )
+        if ($refusalPlan.status -eq 'blocked' -and $refusalErrors.Count -eq 1) {
             Add-Pass 'Uninstall cleanup execution plan refuses fixture storage without opt-in'
         } else {
             Add-Failure 'Uninstall cleanup execution plan did not refuse fixture storage without opt-in'
