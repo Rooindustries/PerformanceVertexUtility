@@ -315,8 +315,11 @@ static class PublicationAccessChecks
         var cleanupFailures = new List<string>();
         try
         {
-            using var owner = WindowsIdentity.GetCurrent();
-            var ownerSid = owner.User ?? throw new InvalidOperationException("The fixture owner has no user SID.");
+            var ownerSid = WindowsIdentity.RunImpersonated(ownerToken, () =>
+            {
+                using var owner = WindowsIdentity.GetCurrent();
+                return owner.User ?? throw new InvalidOperationException("The fixture owner has no user SID.");
+            });
             CreateAccount(name, password);
             accountCreated = true;
             using (var token = Logon(name, password))
@@ -342,10 +345,22 @@ static class PublicationAccessChecks
                 check(standard, "The squatter is a separate standard local account");
                 if (!standard) throw new InvalidOperationException("The disposable account is not a standard user.");
             }
-            root = CreatePerUserRoot(folder, ownerSid);
+            var controlPath = CreateControlFolder(ownerSid, sid!);
+            control = controlPath;
+            var fixture = WindowsIdentity.RunImpersonated(ownerToken, () =>
+            {
+                var path = CreatePerUserRoot(controlPath, ownerSid);
+                var actualOwner = new DirectoryInfo(path).GetAccessControl()
+                    .GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
+                    ?? throw new InvalidOperationException("The per-user save root has no owner.");
+                return (Path: path, Owner: actualOwner);
+            });
+            root = fixture.Path;
+            check(fixture.Owner == ownerSid, "The per-user save root is owned by its fixture owner");
+            if (fixture.Owner != ownerSid)
+                throw new InvalidOperationException("The per-user save root is not owned by its fixture owner.");
             Publication.Record(root, ownerSid);
-            control = CreateControlFolder(ownerSid, sid!);
-            var runtime = CreateRuntimeCopy(control, ownerSid, sid!);
+            var runtime = CreateRuntimeCopy(controlPath, ownerSid, sid!);
             var marker = Publication.Marker(root);
             var readyPath = Path.Combine(control, "ready.json");
             child = StartSquatter(name, password, marker, ownerSid.Value, readyPath, runtime);
