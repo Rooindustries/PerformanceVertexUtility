@@ -269,6 +269,46 @@ try {
     $refs = Mount-Volume 'refs'
     Test-Writers 'ReFS' $refs $true
     $drive = [IO.Path]::GetPathRoot($refs)
+    $ast = [Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $repo 'LeanClientOptimizer.ps1'), [ref]$null, [ref]$null)
+    $functions = $ast.FindAll({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -in 'Register-DataRoot','Write-JsonFile'
+    }, $true)
+    . ([scriptblock]::Create(($functions.Extent.Text -join [Environment]::NewLine)))
+    $fixture = Join-Path $drive 'writer'
+    $name = 'Writer' + [Guid]::NewGuid().ToString('N')
+    $boundary = [RooIndustries.Storage.Publication]::RecordFile
+    $driveMarker = Join-Path $drive $boundary
+    $driveOutput = Join-Path $drive 'harness.json'
+    New-Item -ItemType Directory -Path $fixture | Out-Null
+    Push-Location $fixture
+    try {
+        New-PSDrive -Name $name -PSProvider FileSystem -Root $fixture | Out-Null
+        try {
+            foreach ($folder in 'Data','Data2','Mapped') {
+                New-Item -ItemType Directory -Path $folder | Out-Null
+            }
+            $DataRoot = 'Data'
+            Write-JsonFile @{number=1} 'Data2\saved.json'
+            Check ((Test-Path 'Data2\saved.json') -and !(Test-Path "Data\$boundary")) 'A neighbor stays outside'
+            Write-JsonFile @{number=2} 'Data\saved.json'
+            Check ((Test-Path 'Data\saved.json') -and (Test-Path "Data\$boundary")) 'A relative root is recorded'
+            $DataRoot = "${name}:\Mapped"
+            Write-JsonFile @{number=3} "$DataRoot\saved.json"
+            Check ((Test-Path 'Mapped\saved.json') -and (Test-Path "Mapped\$boundary")) 'A PSDrive root is recorded'
+            Set-Location $repo
+            $DataRoot = $drive
+            Write-JsonFile @{number=4} $driveOutput
+            Check ((Test-Path $driveOutput) -and (Test-Path $driveMarker)) 'A drive root keeps its separator'
+        } finally { Remove-PSDrive -Name $name }
+    } finally {
+        Pop-Location
+        foreach ($item in $fixture,$driveOutput,$driveMarker) {
+            if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item -Force -Recurse }
+        }
+    }
     $driveFile = Join-Path $drive 'root-state.json'
     Write-RooIndustriesOperationJson @{ number = 1 } $driveFile
     Write-RooIndustriesOperationJson @{ number = 2 } $driveFile

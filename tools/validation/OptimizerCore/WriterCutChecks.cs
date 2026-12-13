@@ -47,8 +47,11 @@ static class WriterCutChecks
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var common = RooIndustriesPowerShellText.Literal(Path.Combine(scripts, "OperationState.Common.ps1"));
         var harness = RooIndustriesPowerShellText.Literal(Path.GetFullPath(Path.Combine(scripts, "..", "..", "LeanClientOptimizer.ps1")));
-        var extract = "[Management.Automation.Language.Parser]::ParseFile(" + harness + ",[ref]$null,[ref]$null).Find({param($a) "
-            + "$a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Write-JsonFile'},$true).Extent.Text";
+        var extract = ". " + common + "; $ast=[Management.Automation.Language.Parser]::ParseFile("
+            + harness + ",[ref]$null,[ref]$null); $functions=$ast.FindAll({param($a) "
+            + "$a -is [Management.Automation.Language.FunctionDefinitionAst] -and "
+            + "$a.Name -in 'Register-DataRoot','Write-JsonFile'},$true); "
+            + ". ([scriptblock]::Create(($functions.Extent.Text -join [Environment]::NewLine))); ";
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')";
         var alone = Path.Combine(local, "alone", "Invoke-GovernorSetup.ps1");
         var full = Path.Combine(local, "full", "Invoke-GovernorSetup.ps1");
@@ -74,7 +77,8 @@ static class WriterCutChecks
             ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
                 "$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))"), null),
             ("pointer and manifest", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path, "bytes" } }, parent),
-            ("harness", path => Script(shell, ". " + common + "; . ([scriptblock]::Create(" + extract + "))",
+            ("harness", path => Script(shell, extract
+                + "$DataRoot=" + RooIndustriesPowerShellText.Literal(Path.GetDirectoryName(path)!),
                 "Write-JsonFile @{generation=$n;check=$n} " + RooIndustriesPowerShellText.Literal(path)), parent),
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
