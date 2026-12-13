@@ -24,7 +24,7 @@ static class PublicationAccessChecks
         dynamic Governor()
         {
             var key = type.GetMethod("Marker")!.Invoke(null, [folder]);
-            return type.GetMethod("Open")!.Invoke(null, [key])!;
+            return type.GetMethod("Open", [typeof(string)])!.Invoke(null, [key])!;
         }
         Publication.Gate App() => WindowsIdentity.RunImpersonated(user, () =>
         {
@@ -32,6 +32,7 @@ static class PublicationAccessChecks
             return Publication.Open(Publication.Marker(folder));
         });
 
+        NamespaceOrders(check, folder, type);
         foreach (var (name, open) in new (string, Func<dynamic>)[]
             { ("backend", Secure), ("governor", Governor), ("app", App) })
         {
@@ -161,21 +162,79 @@ static class PublicationAccessChecks
         catch (Exception error) { return (error.InnerException ?? error).Message; }
     }
 
-    private static bool Contends(Func<dynamic> first, Func<dynamic> second)
+    private static void NamespaceOrders(Action<bool, string> check, string folder, Type governor)
     {
-        using var held = first();
+        var other = Path.Combine(folder, "second-boundary");
+        Directory.CreateDirectory(other);
+        using (var runner = WindowsIdentity.GetCurrent()) Publication.Record(other, runner.User!);
+        var marker = governor.GetMethod("Marker")!;
+        var open = governor.GetMethod("Open", [typeof(string)])!;
+        var openers = new (string, Func<string, dynamic>)[]
+        {
+            ("backend", path => Publication.Open(Publication.Marker(path))),
+            ("governor", path => open.Invoke(null, [marker.Invoke(null, [path])])!),
+        };
+        foreach (var (boundary, second) in new[] { ("the same folder", folder), ("two folders", other) })
+            foreach (var (order, firstClosed) in new[] { ("first", true), ("second", false) })
+            {
+                var failed = new List<string>();
+                foreach (var (nameA, openA) in openers)
+                    foreach (var (nameB, openB) in openers)
+                    {
+                        var pair = nameA + "+" + nameB;
+                        try { if (!Orders(openA, folder, openB, second, firstClosed)) failed.Add(pair); }
+                        catch (Exception error) { failed.Add(pair + ": " + (error.InnerException ?? error).Message); }
+                    }
+                if (failed.Count > 0) Console.WriteLine("MEASURE namespace " + string.Join("; ", failed));
+                check(failed.Count == 0,
+                    $"Two save locks on {boundary} in one process open, contend and close with the {order} one closed first");
+            }
+    }
+
+    private static bool Orders(
+        Func<string, dynamic> openA, string a, Func<string, dynamic> openB, string b, bool firstClosed)
+    {
+        var opened = new List<dynamic>();
+        dynamic Take(Func<string, dynamic> open, string path)
+        {
+            var gate = open(path);
+            opened.Add(gate);
+            return gate;
+        }
+        try
+        {
+            var first = Take(openA, a);
+            var second = Take(openB, b);
+            var ok = Blocks(first, second) == (a == b);
+            (firstClosed ? first : second).Dispose();
+            var (remaining, path) = firstClosed ? (second, b) : (first, a);
+            ok &= Blocks(remaining, Take(openA, path));
+            foreach (var gate in opened) gate.Dispose();
+            return ok && Blocks(Take(openA, a), Take(openB, a));
+        }
+        finally { foreach (var gate in opened) gate.Dispose(); }
+    }
+
+    private static bool Blocks(dynamic held, dynamic other)
+    {
         held.WaitOne();
         try
         {
             return Task.Factory.StartNew(() =>
             {
-                using var other = second();
                 if (!other.WaitOne(0)) return true;
                 other.ReleaseMutex();
                 return false;
             }, TaskCreationOptions.LongRunning).GetAwaiter().GetResult();
         }
         finally { held.ReleaseMutex(); }
+    }
+
+    private static bool Contends(Func<dynamic> first, Func<dynamic> second)
+    {
+        using var held = first();
+        using var other = second();
+        return Blocks(held, other);
     }
 
     private static void SecondAccountSquat(

@@ -38,9 +38,7 @@ static partial class DataFolderChecks
     {
         using var isolated = new DataRootPrivateHive(hive);
         var method = typeof(BrandCompatibility).GetMethod("DefaultDataRoot", BindingFlags.Static | BindingFlags.NonPublic)!;
-        string root;
-        try { root = (string)method.Invoke(null, [parent])!; }
-        catch (TargetInvocationException error) { throw error.InnerException!; }
+        var root = (string)method.Invoke(null, BindingFlags.DoNotWrapExceptions, null, [parent], null)!;
         PolicyRootSecurity.Secure(root, DataFolder.Kind);
         var notice = Path.Combine(root, "data-root-recovery.json");
         var text = File.Exists(notice) ? File.ReadAllText(notice) : null;

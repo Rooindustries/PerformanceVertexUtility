@@ -117,6 +117,7 @@ public sealed class RooIndustriesTemporaryFile : IDisposable {
 namespace RooIndustries.Storage
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Runtime.InteropServices;
     using System.Security.AccessControl;
@@ -334,15 +335,15 @@ namespace RooIndustries.Storage
         public sealed class Gate : IDisposable
         {
             readonly Mutex mutex;
-            readonly SafeHandle space;
+            string space;
 
-            internal Gate(Mutex mutex, SafeHandle space) { this.mutex = mutex; this.space = space; }
+            internal Gate(Mutex mutex, string space) { this.mutex = mutex; this.space = space; }
             public bool WaitOne(int milliseconds = Timeout.Infinite) { return mutex.WaitOne(milliseconds); }
             public void ReleaseMutex() { mutex.ReleaseMutex(); }
             public void Dispose()
             {
                 try { mutex.Dispose(); }
-                finally { space.Dispose(); }
+                finally { Release(Interlocked.Exchange(ref space, null)); }
             }
         }
 
@@ -350,6 +351,49 @@ namespace RooIndustries.Storage
         {
             public NamespaceHandle() : base(true) { }
             protected override bool ReleaseHandle() { return ClosePrivateNamespace(handle, 0); }
+        }
+
+        static readonly Dictionary<string, KeyValuePair<SafeHandle, int>> Leases = SharedLeases();
+
+        static Dictionary<string, KeyValuePair<SafeHandle, int>> SharedLeases()
+        {
+            const string key = "RooIndustries.Storage.Publication.Leases";
+            var domain = AppDomain.CurrentDomain;
+            lock (domain)
+            {
+                var leases = domain.GetData(key) as Dictionary<string, KeyValuePair<SafeHandle, int>>;
+                if (leases == null)
+                    domain.SetData(key,
+                        leases = new Dictionary<string, KeyValuePair<SafeHandle, int>>(StringComparer.Ordinal));
+                return leases;
+            }
+        }
+
+        static string Acquire(SecurityIdentifier sid, string alias)
+        {
+            lock (Leases)
+            {
+                KeyValuePair<SafeHandle, int> lease;
+                SafeHandle space = Leases.TryGetValue(alias, out lease) ? lease.Key : OpenNamespace(sid, alias);
+                Leases[alias] = new KeyValuePair<SafeHandle, int>(space, lease.Value + 1);
+                return alias;
+            }
+        }
+
+        static void Release(string alias)
+        {
+            if (alias == null) return;
+            lock (Leases)
+            {
+                var lease = Leases[alias];
+                if (lease.Value > 1)
+                {
+                    Leases[alias] = new KeyValuePair<SafeHandle, int>(lease.Key, lease.Value - 1);
+                    return;
+                }
+                Leases.Remove(alias);
+                lease.Key.Dispose();
+            }
         }
 
         static SecurityAttributes Permissions(SecurityIdentifier sid, uint access)
@@ -378,11 +422,11 @@ namespace RooIndustries.Storage
                 alias = "RooIndustriesPublication-" + BitConverter.ToString(
                     sha.ComputeHash(Encoding.UTF8.GetBytes(marker + "|" + sid.Value)), 0, 16).Replace("-", "");
             var attributes = Permissions(sid, SynchronizeAndModify);
-            NamespaceHandle space = null;
+            string space = null;
             Mutex result = null;
             try
             {
-                try { space = OpenNamespace(sid, alias); }
+                try { space = Acquire(sid, alias); }
                 catch (System.ComponentModel.Win32Exception error)
                 {
                     using (var identity = WindowsIdentity.GetCurrent())
@@ -400,7 +444,7 @@ namespace RooIndustries.Storage
             catch
             {
                 if (result != null) result.Dispose();
-                if (space != null) space.Dispose();
+                Release(space);
                 throw;
             }
             finally { LocalFree(attributes.Descriptor); }
