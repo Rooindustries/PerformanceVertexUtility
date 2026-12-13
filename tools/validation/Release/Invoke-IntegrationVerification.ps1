@@ -39,6 +39,12 @@ $knownSkips=@{
     'optimizer-core'=@('SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner')
     'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
 }
+$captureSkipSuffix=' (this Windows build has no native launch capture)'
+$captureEnvironmentPattern=@(
+    '^ENVIRONMENT native launch capture unavailable: class 252 returned '
+    '(STATUS_INVALID_INFO_CLASS \(0xC0000003\)|'
+    'STATUS_NOT_IMPLEMENTED \(0xC0000002\)) on Windows 10\.0\.\d+\.\d+$'
+)-join ''
 $requiredChecks=@{
     'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','tweak-routes exit 0','appx-scopes exit 0','windows-control-output exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
     'setup-fallbacks'=@('setup-fallbacks exit 0')
@@ -66,6 +72,23 @@ function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add
 $script:Failures=0
 function Check([bool]$Ok,[string]$Name,[string]$Detail=''){if(-not $Ok){$script:Failures++};Log ($(if($Ok){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail)}
 function Skip([string]$Name,[string]$Detail){Log ('SKIP '+$Name+' :: '+$Detail)}
+function Resolve-SkipRules([string]$Name,[string[]]$Skips,[string[]]$EnvironmentLines){
+    $captureSkips=@($Skips|Where-Object {
+        $_.EndsWith($captureSkipSuffix,[StringComparison]::Ordinal)
+    })
+    $environmentAccepted=$Name -ceq 'protected-sessions' -and
+        $captureSkips.Count -gt 0 -and $EnvironmentLines.Count -eq 1 -and
+        $EnvironmentLines[0] -cmatch $captureEnvironmentPattern
+    $recognized=[Collections.Generic.List[string]]::new()
+    foreach($skip in $Skips){
+        if($knownSkips[$Name] -ccontains $skip){$recognized.Add($skip);continue}
+        if($Name -ceq 'protected-sessions' -and $environmentAccepted -and
+            $skip.EndsWith($captureSkipSuffix,[StringComparison]::Ordinal)){
+            $recognized.Add($skip)
+        }
+    }
+    [pscustomobject]@{Rows=@($recognized);EnvironmentAccepted=$environmentAccepted}
+}
 function Invoke-Native([string]$File,[string[]]$Arguments,[string[]]$Stdin=@()){
     $previous=$ErrorActionPreference;$ErrorActionPreference='Continue'
     try {
@@ -120,6 +143,10 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $passes=@($output|Where-Object {$_ -cmatch '^PASS '}).Count
     $fails=@($output|Where-Object {$_ -cmatch '^FAIL '}).Count
     $skips=@($output|Where-Object {$_ -cmatch '^SKIP'})
+    $environmentLines=@($output|Where-Object {$_ -cmatch '^ENVIRONMENT '})
+    $skipRules=Resolve-SkipRules $Name $skips $environmentLines
+    $unexpectedEnvironment=$environmentLines.Count -gt 0 -and
+        -not $skipRules.EnvironmentAccepted
     $last=@($output|Where-Object {$_.Trim()}|Select-Object -Last 1)
     if($GuardData){
         $dataAfter=Get-DataFolderState
@@ -136,15 +163,24 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
         Check $same ($Name+' left the real data folders and the protection markers as it found them') $guardDetail
     }
     $summary=$Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))
-    $unknownSkips=@($skips|Where-Object {$knownSkips[$Name] -cnotcontains $_})
-    if($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -and -not$unknownSkips.Count){foreach($skip in $skips){Skip $summary $skip}}
+    $unknownSkips=@($skips|Where-Object {$skipRules.Rows -cnotcontains $_})
+    $skipEligible=$ran -and $code -eq 0 -and $errors -eq 0 -and
+        $fails -eq 0 -and $skips.Count -gt 0 -and
+        $unknownSkips.Count -eq 0 -and -not $unexpectedEnvironment
+    if($skipEligible){
+        foreach($skip in $skips){Skip $summary $skip}
+        if($skipRules.EnvironmentAccepted){Skip $Name ('environment: '+$environmentLines[0])}
+    }
     else{
         $detail=@($output|Where-Object {$_ -match 'FAIL|error|Exception'}|Select-Object -First 3)
         $detail+=@($unknownSkips|ForEach-Object {'unrecognized skip: '+$_})
+        if($unexpectedEnvironment){$detail+=@($environmentLines|ForEach-Object {'unrecognized environment: '+$_})}
         if(-not$detail.Count){
             $detail=@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3)
         }
-        $valid=$ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0
+        $valid=$ran -and $code -eq 0 -and $errors -eq 0 -and
+            $fails -eq 0 -and $skips.Count -eq 0 -and
+            -not $unexpectedEnvironment
         Check $valid $summary ($detail -join ' / ')
     }
 }
@@ -1386,9 +1422,37 @@ switch($Phase){
             $failed=@($lines|Where-Object {$_ -cmatch '^\S+ (FAIL|FATAL|ERROR) '}).Count
             $skipped=@($lines|Where-Object {$_ -cmatch '^\S+ (SKIPPED|NOT RUN) '}).Count
             $skipLines=@($lines|Where-Object {$_ -cmatch '^\S+ SKIP '}|ForEach-Object {($_ -creplace '^\S+ SKIP ','')})
-            $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
+            $rowPattern='^(\S+) exit 0 in .* :: (SKIP .*)$'
+            $environmentPattern='^(\S+) :: environment: (ENVIRONMENT .*)$'
+            $rowRecords=@($skipLines|Where-Object {$_ -cmatch $rowPattern})
+            $suiteNames=@($rowRecords|ForEach-Object {
+                [regex]::Match($_,$rowPattern).Groups[1].Value
+            }|Select-Object -Unique)
+            $known=[Collections.Generic.List[string]]::new()
+            foreach($suiteName in $suiteNames){
+                $suiteRecords=@($rowRecords|Where-Object {
+                    [regex]::Match($_,$rowPattern).Groups[1].Value -ceq $suiteName
+                })
+                $suiteSkips=@($suiteRecords|ForEach-Object {
+                    [regex]::Match($_,$rowPattern).Groups[2].Value
+                })
+                $environmentRecords=@($skipLines|Where-Object {
+                    $match=[regex]::Match($_,$environmentPattern)
+                    $match.Success -and $match.Groups[1].Value -ceq $suiteName
+                })
+                $environmentLines=@($environmentRecords|ForEach-Object {
+                    [regex]::Match($_,$environmentPattern).Groups[2].Value
+                })
+                $skipRules=Resolve-SkipRules $suiteName $suiteSkips $environmentLines
+                for($i=0;$i -lt $suiteRecords.Count;$i++){
+                    if($skipRules.Rows -ccontains $suiteSkips[$i]){$known.Add($suiteRecords[$i])}
+                }
+                if($skipRules.EnvironmentAccepted -and $environmentRecords.Count -eq 1){
+                    $known.Add($environmentRecords[0])
+                }
+            }
             Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
-            foreach($line in $known){Skip ('phase '+$name) $line}
+            foreach($line in $known){if($line -notmatch ' :: environment: ENVIRONMENT '){Skip ('phase '+$name) $line}}
             foreach($needle in @($requiredChecks[$name]|Where-Object {$_})){
                 $found=@($passLines|Where-Object {$_ -like ('*'+$needle+'*')}).Count
                 $skippedFor=@($known|Where-Object {$_ -like ('*'+$needle+'*')})
