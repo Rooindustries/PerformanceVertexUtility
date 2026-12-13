@@ -12,7 +12,7 @@ $operations=Join-Path $root 'operations'
 $registrationRoot='Software\RooIndustriesHostUninstallFixture-'+$caseId
 $dataRoot='Software\RooIndustriesHostFixture-'+$caseId
 $unmarked=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-host-unmarked-'+$caseId)
-$apps=@();$reviews=@();$reviewPaths=@();$policyMarkerName=$null
+$apps=@();$reviews=@();$reviewPaths=@();$policyMarkerName=$null;$policyMarkers=$null
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $PSScriptRoot 'AppxInventory.Common.ps1')
@@ -152,21 +152,27 @@ if($Scenario -eq 'RequestFiles'){
         $missingPolicyRoot=Join-Path $caseRoot 'unrecorded-policy'
         [IO.Directory]::CreateDirectory($missingPolicyRoot)|Out-Null
         $missingPolicyFile=Join-Path $missingPolicyRoot 'worker-request.json'
-        [IO.File]::WriteAllText($missingPolicyFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$missingPolicyRoot}|ConvertTo-Json -Compress))
+        $missingBody=@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$missingPolicyRoot}
+        [IO.File]::WriteAllText($missingPolicyFile,($missingBody|ConvertTo-Json -Compress))
         $missingPolicy=Invoke-HostRaw $dll 'policy-run' $missingPolicyFile ''
-        Assert ($missingPolicy.exit -eq 2 -and $missingPolicy.message -clike '*has no protection record*') 'A request under a rules folder without a record exits 2 with the named refusal' $missingPolicy
+        $reason='The rules folder has no protection record. Open the app as an administrator to protect it again.'
+        Assert ($missingPolicy.exit -eq 2 -and $missingPolicy.message -ceq $reason) `
+            'A missing policy record exits 2 with the named refusal' $missingPolicy
         $policyRoot=Join-Path $caseRoot 'policy'
         [IO.Directory]::CreateDirectory($policyRoot)|Out-Null
-        $policyMarkerName=Get-RooIndustriesDataRootMarkerName $policyRoot
-        $policySid=[Security.Principal.WindowsIdentity]::GetCurrent().User
         Import-RooIndustriesTemporaryFile
-        [RooIndustries.Storage.Publication]::Record($policyRoot,$policySid)
-        $policyMarkers=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
-        try {$policyMarkers.SetValue($policyMarkerName,$policySid.Value,[Microsoft.Win32.RegistryValueKind]::String);$policyMarkers.SetValue($policyMarkerName+'|protected-at',[DateTime]::UtcNow.ToFileTimeUtc(),[Microsoft.Win32.RegistryValueKind]::QWord)} finally {$policyMarkers.Dispose()}
+        $marker=[RooIndustries.Storage.Publication]::Marker($policyRoot)
+        $policySid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+        $keyPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+        $policyMarkers=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($keyPath,$true)
+        if($null -ne $policyMarkers.GetValue($marker)){throw 'The disposable policy marker already exists.'}
+        $policyMarkers.SetValue($marker,$policySid.Value,[Microsoft.Win32.RegistryValueKind]::String)
+        $policyMarkerName=$marker
         $policyFile=Join-Path $caseRoot 'worker-request.json'
         [IO.File]::WriteAllText($policyFile,(@{schemaVersion=1;repoRoot=$repoRoot;confirm=$true;policyRoot=$policyRoot}|ConvertTo-Json -Compress))
         $policy=Invoke-HostRaw $dll 'policy-run' $policyFile ''
-        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') 'A release helper refuses a scheduled governor request outside its owned, recorded rules folder' $policy
+        Assert ($policy.exit -ne 0 -and $policy.message -clike '*protected rules folder*') `
+            'A release helper refuses a request outside its recorded rules folder' $policy
         $outside=Join-Path $caseRoot 'release-host'
         Copy-Item -LiteralPath $releaseHost -Destination $outside -Recurse
         $damaged=Invoke-HostRaw (Join-Path $outside 'Optimizer.Host.dll') 'policy-run' $policyFile ''
@@ -196,7 +202,12 @@ if($Scenario -eq 'RequestFiles'){
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
     } finally {
         foreach($item in $netNames){[Environment]::SetEnvironmentVariable($item.name,$item.value,'Process')}
-        if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
+        try {
+            if($policyMarkerName){$policyMarkers.DeleteValue($policyMarkerName,$false)}
+        } finally {
+            if($policyMarkers){$policyMarkers.Dispose()}
+            if(Test-Path -LiteralPath $caseRoot){Remove-Item -LiteralPath $caseRoot -Recurse -Force}
+        }
     }
     Assert (-not(Test-Path -LiteralPath $caseRoot)) 'The request file scenario removes its folder'
     return
@@ -605,7 +616,6 @@ public class RooIndustriesHostRemover {
         {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($dataRoot,$false)},
         {$hive.DeleteSubKeyTree($registrationRoot,$false)},
         {$hive.DeleteSubKeyTree($dataRoot,$false);$hive.Dispose()},
-        {if($policyMarkerName){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true);if($key){try{$key.DeleteValue($policyMarkerName,$false);$key.DeleteValue($policyMarkerName+'|protected-at',$false)}finally{$key.Dispose()}}}},
         {$script:removed=@($maps|Where-Object {Test-Path -LiteralPath $_});foreach($map in $removed){Remove-Item -LiteralPath $map}},
         {if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}}
     )

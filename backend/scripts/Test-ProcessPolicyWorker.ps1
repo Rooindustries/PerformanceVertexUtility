@@ -14,7 +14,8 @@ $policyParent=Join-Path $root 'rules parent'
 $policyRoot=Join-Path $policyParent 'process-rules'
 $limitedOutput=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-limited-'+[Guid]::NewGuid().ToString('N')+'.json')
 $probes=New-Object System.Collections.Generic.List[Diagnostics.Process]
-$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$watchReady=$null;$decoy=$null;$resilienceRuleId=$null
+$taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutput=$null;$watchReady=$null;$decoy=$null
+$resilienceRuleId=$null
 $limitedLaunches=New-Object System.Collections.Generic.List[object]
 $cleanupProblems=New-Object System.Collections.Generic.List[string]
 $legacyRoot=Join-Path $root 'legacy rules\process-rules'
@@ -205,7 +206,11 @@ try {
     $existingSeconds=Wait-Until {Same (Read-Controls $first) $wanted} 10
     Assert ($null -ne $existingSeconds) 'The governor applies all 8 controls to an already running matching process'
     $second=Start-Probe
-    $newSeconds=Wait-Until {Same (Read-Controls $second) $wanted} 10
+    $ready=Wait-Until {$null -ne (Read-Controls $second)} 15
+    if($null -eq $ready){throw 'The new matching probe did not become readable.'}
+    $newSeconds=Wait-Until {Same (Read-Controls $second) $wanted} (10-$ready)
+    if($null -ne $newSeconds){$newSeconds+=$ready}
+    if($newSeconds -gt 10){throw 'The new matching probe took more than ten seconds.'}
     Note 'newProcessSecondsToAllEightControls' $newSeconds
     Assert ($null -ne $newSeconds) 'A newly started matching process receives CPU priority, affinity, CPU Sets, I/O, GPU, memory, power mode and boost controls'
     $null=Wait-Until {($script:newCheck=Get-NewProcessCheck $second).complete} (10-$newSeconds)
@@ -253,7 +258,9 @@ try {
             $identity=Get-WorkerIdentity
             if($identity){$process=Get-Process -Id $identity.processId;Stop-Process -Id $identity.processId -Force;Stop-Fixture $process}
             $fresh=Start-Probe
-            if($null -eq (Wait-Until {$null -ne (Read-Controls $fresh)} 15)){throw 'The refusal-check probe did not become readable.'}
+            if($null -eq (Wait-Until {$null -ne (Read-Controls $fresh)} 15)){
+                throw 'The refusal-check probe did not become readable.'
+            }
             $freshBefore=Read-Controls $fresh
             $treeBefore=Get-TreeState ($case.logged -eq 0)
             $runs=@(1,2|ForEach-Object {
@@ -275,7 +282,9 @@ try {
         if($identity){$process=Get-Process -Id $identity.processId;Stop-Process -Id $identity.processId -Force;Stop-Fixture $process}
         $logs=Join-Path $policyRoot 'logs';$keptLogs=Join-Path $policyRoot 'logs.kept';$elsewhere=Join-Path $root 'elsewhere logs'
         [void](New-Item -ItemType Directory -Path $elsewhere)
-        $full=[byte[]]::new(300KB);for($index=0;$index -lt $full.Length;$index++){$full[$index]=[byte]65};[IO.File]::WriteAllBytes((Join-Path $elsewhere 'governor.log'),$full)
+        $full=[byte[]]::new(300KB)
+        for($index=0;$index -lt $full.Length;$index++){$full[$index]=[byte]65}
+        [IO.File]::WriteAllBytes((Join-Path $elsewhere 'governor.log'),$full)
         [IO.File]::WriteAllText((Join-Path $elsewhere 'governor.log.1'),'previous archive')
         $elsewhereBefore=@(Get-ChildItem -LiteralPath $elsewhere -Force|Sort-Object Name|ForEach-Object {$_.Name+'|'+(Get-FileHash -LiteralPath $_.FullName).Hash}) -join "`n"
         Move-Item -LiteralPath $logs -Destination $keptLogs
@@ -445,7 +454,9 @@ $child=[Diagnostics.Process]::Start((Join-Path $env:SystemRoot 'System32\PING.EX
     $afterMemory=@($after|Where-Object {$_.field -eq 'memoryPriority'})
     Assert ($null -ne $reconciled -and $after.Count -eq 8 -and $afterMemory.Count -eq 1 -and $afterMemory[0].journalPath -eq $firstInstance[0].journalPath -and $afterMemory[0].status -eq 'active' -and (Read-RooIndustriesOperationJson $afterMemory[0].journalPath).data.status -eq 'applied') 'The restarted governor reconciles the crashed journal, finishes the interrupted write and keeps the same recovery record'
     $third=Start-Probe
-    if($null -eq (Wait-Until {$null -ne (Read-Controls $third)} 15)){throw 'The restarted-worker probe did not become readable.'}
+    if($null -eq (Wait-Until {$null -ne (Read-Controls $third)} 15)){
+        throw 'The restarted-worker probe did not become readable.'
+    }
     Assert ($null -ne (Wait-Until {Same (Read-Controls $third) $wanted} 10)) 'A process started after the restart gets its rules'
 
     # (c) pause restores and stays paused
@@ -638,7 +649,9 @@ public static class RooIndustriesGovernorDenied {
     $before=& $governorHashes;$listedBefore=@(Get-ChildItem -LiteralPath $policyRoot -Recurse -Force -Name)
     $failedAtProbe=Get-FailedHeartbeats
     $armedProbe=Start-Probe
-    if($null -eq (Wait-Until {$null -ne (Read-Controls $armedProbe)} 15)){throw 'The resolve-failure probe did not become readable.'}
+    if($null -eq (Wait-Until {$null -ne (Read-Controls $armedProbe)} 15)){
+        throw 'The resolve-failure probe did not become readable.'
+    }
     foreach($pass in 1..3){
         [IO.File]::WriteAllText($tickPause,'1')
         if($null -eq (Wait-Until {$resilient.HasExited -or -not (Test-Path -LiteralPath $tickPause)} 30)){throw ('Check pass '+$pass+' did not start while every resolve failed')}
@@ -823,7 +836,14 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}
     if($moved -and (Test-Path -LiteralPath $moved)){if(Test-Path -LiteralPath $policyRoot){Remove-Item -LiteralPath $policyRoot -Recurse -Force};[IO.Directory]::Move($moved,$policyRoot)}
     if(Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll')){
-        if($resilienceRuleId){try {Core 'rule-delete' @{ruleId=$resilienceRuleId}|Out-Null;$resilienceRuleId=$null} catch {$problem='Cleanup: the dedicated resolve-failure rule could not be removed: '+$_.Exception.Message;$cleanupProblems.Add($problem);Write-Output $problem}}
+        if($resilienceRuleId){
+            try {Core 'rule-delete' @{ruleId=$resilienceRuleId}|Out-Null}
+            catch {
+                $problem='FAIL dedicated rule cleanup: '+$_.Exception.ToString()+' '+$_.ScriptStackTrace
+                $cleanupProblems.Add($problem)
+                Write-Output $problem
+            }
+        }
         try {Worker 'Remove'|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}
         if(Test-Path -LiteralPath $legacyRoot){try {Worker 'Remove' $legacyRoot|Out-Null} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}}
     }

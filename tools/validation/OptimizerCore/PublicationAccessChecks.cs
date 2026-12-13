@@ -43,7 +43,8 @@ static class PublicationAccessChecks
         try { SecondAccountSquat(check, folder, type, user); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
-            check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message + Environment.NewLine + error.StackTrace);
+            check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
+                + Environment.NewLine + error.StackTrace);
         }
         CustomRoot(check, folder);
         RecordRows(check, folder, user);
@@ -514,7 +515,8 @@ static class PublicationAccessChecks
         finally { Directory.Delete(selected, true); }
     }
 
-    private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other, string name, SecureString password)
+    private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other,
+        string name, SecureString password)
     {
         var controls = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
             "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"))).FullName;
@@ -533,13 +535,15 @@ static class PublicationAccessChecks
                 var fixture = WindowsIdentity.RunImpersonated(token, () =>
                 {
                     var path = CreatePerUserRoot(controls, other);
-                    var owner = new DirectoryInfo(path).GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
+                    var owner = new DirectoryInfo(path).GetAccessControl()
+                        .GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
                         ?? throw new InvalidOperationException("The disposable account fixture has no owner.");
                     return (Path: path, Owner: owner);
                 });
                 root = fixture.Path;
                 check(fixture.Owner == other, "The per-user rules fixture is owned by its disposable account");
-                if (fixture.Owner != other) throw new InvalidOperationException("The disposable account does not own its rules fixture.");
+                if (fixture.Owner != other)
+                    throw new InvalidOperationException("The disposable account does not own its rules fixture.");
                 file = Path.Combine(root, "game.cfg");
                 WindowsIdentity.RunImpersonated(token, () =>
                 {

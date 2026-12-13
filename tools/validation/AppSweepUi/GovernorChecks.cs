@@ -932,8 +932,10 @@ static partial class GovernorChecks
                     && snapshot.Exited!.SetEquals([GovernorProbe.Key(ended)]) && snapshot.Unapplied!.SetEquals([applying.JournalPath]) && snapshot.ScheduledTask is null,
                 "Real snapshot: reads rules, state and journals, marks only the exited process, flags the applying record without a journal, and skips the task while paused");
             var (view, _) = await Show(snapshot);
+            const string missing = "Detail: The rules folder has no protection record. "
+                + "Open the app as an administrator to protect it again.";
             Expect(check, view, "Real snapshot paused with one live active setting shows Pausing for exactly 1 app",
-                "State: pausing", "Detail: The rules folder has no protection record. Open the app as an administrator to protect it again.",
+                "State: pausing", missing,
                 "Rule Real rule: Now: Not applied right now because the governor is paused. | cmd.exe (" + alive.Id + ") · CPU priority still set by this rule");
 
             File.WriteAllText(store.StatePath, "{ not json");
@@ -950,8 +952,8 @@ static partial class GovernorChecks
             snapshot = GovernorProbe.Read(root);
             (view, _) = await Show(snapshot);
             check(snapshot.Worker.HostRunning == false && snapshot.ScheduledTask is { Registered: false } && snapshot.Summary.Secured == false
-                    && view.Contains("Detail: The rules folder has no protection record. Open the app as an administrator to protect it again."),
-                "Real snapshot: a stopped worker reads the task, and an unmarked rules folder shows the exact missing-record refusal");
+                    && view.Contains(missing),
+                "Real snapshot: a stopped worker reads the task and shows the missing-record refusal");
 
             File.WriteAllText(Path.Combine(store.RulesDirectory, Guid.NewGuid().ToString("N") + ".json"), "{ not json");
             snapshot = GovernorProbe.Read(root);
