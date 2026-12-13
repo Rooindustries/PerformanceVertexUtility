@@ -107,28 +107,62 @@ static partial class DataFolderChecks
         var marker = PolicyRootSecurity.MarkerName(root);
         var signal = "Local\\RooIndustries.Order." + Guid.NewGuid().ToString("N");
         var value = label + "-" + Guid.NewGuid().ToString("N");
-        using var saveLocked = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".save");
-        using var saveRelease = new ManualResetEventSlim();
-        using var draining = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".draining");
-        using var drainingRelease = new EventWaitHandle(false, EventResetMode.ManualReset,
-            signal + ".draining-continue");
-        using var migrated = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".migrated");
-        using var migratedRelease = new EventWaitHandle(false, EventResetMode.ManualReset,
-            signal + ".migrated-continue");
-        using var drainingWon = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".draining-won");
+        EventWaitHandle? saveLocked = null;
+        ManualResetEventSlim? saveRelease = null;
+        EventWaitHandle? movingReady = null;
+        EventWaitHandle? movingRelease = null;
         Task<Exception?>? save = null;
         RooIndustriesJobChild? move = null;
+
+        string Failure(string message)
+        {
+            var details = "";
+            try
+            {
+                if (move is not null && move.HasExited)
+                {
+                    var drain = "";
+                    try
+                    {
+                        if (!move.TryFinish(1000)) drain = "; output drain timed out";
+                    }
+                    catch (Exception error) { drain = "; output drain failed: " + error.Message; }
+                    details = " Mover exit code " + move.ExitCode + "; stdout tail: " + Tail(move.Output) +
+                        "; stderr tail: " + Tail(move.Error) + drain;
+                }
+            }
+            catch (Exception error) { details = " Mover diagnostics failed: " + error.Message; }
+            return label + ": " + message + details;
+        }
+
+        static string Tail(string text) => text.Length <= 1000 ? text.Trim() : text[^1000..].Trim();
+
+        void Clean(string message, Action cleanup)
+        {
+            try { cleanup(); }
+            catch (Exception error) { check(false, Failure(message + ": " + error.Message)); }
+        }
+
         try
         {
+            var saveReady = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".save");
+            saveLocked = saveReady;
+            var releaseSave = new ManualResetEventSlim();
+            saveRelease = releaseSave;
+            var moveReady = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".moving");
+            movingReady = moveReady;
+            var releaseMove = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".moving-continue");
+            movingRelease = releaseMove;
             H.Forget(root);
             H.WritableRoot(root, owner, other);
-            check(!PolicyRootSecurity.Marked(marker), label + ": the data root starts without a record.");
-            check(!File.Exists(path), label + ": the setting is absent before its first save.");
+            check(!PolicyRootSecurity.Marked(marker), Failure("the data root starts without a record."));
+            check(!File.Exists(path), Failure("the setting is absent before its first save."));
             Publication.Step = step =>
             {
                 if (step != "locked") return;
-                saveLocked.Set();
-                if (!saveRelease.Wait(60000)) throw new TimeoutException(label + ": the held save was not released.");
+                saveReady.Set();
+                if (!releaseSave.Wait(60000))
+                    throw new TimeoutException(label + ": the held save was not released.");
             };
             var pendingSave = Task.Run<Exception?>(() =>
             {
@@ -137,81 +171,111 @@ static partial class DataFolderChecks
                     OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(value));
                     return null;
                 }
-                catch (InvalidDataException error) { return error; }
+                catch (Exception error) { return error; }
             });
             save = pendingSave;
-            if (!saveLocked.WaitOne(10000))
-                throw new TimeoutException(label + ": the save did not reach Publication Step locked.");
+            if (!saveReady.WaitOne(10000))
+            {
+                check(false, Failure("the save did not reach Publication Step locked."));
+                return;
+            }
 
             var env = new Dictionary<string, string>
             {
                 ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000",
-                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "draining",
-                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal + ".draining",
-                ["ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE"] = signal + ".draining-continue"
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "moving",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal + ".moving",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE"] = signal + ".moving-continue"
             };
-            var mover = H.Job(["--child-secure-data-orders", root, signal + ".draining-won",
-                signal + ".migrated", signal + ".migrated-continue"], env);
+            var mover = H.Job(["--child-secure-data", root], env);
             move = mover;
-            var phase = WaitHandle.WaitAny([draining, migrated], 40000);
-            if (phase == WaitHandle.WaitTimeout)
-                throw new TimeoutException(label + ": mover did not reach draining or migrated.");
-            check(PolicyRootSecurity.Moving(marker) && !pendingSave.IsCompleted,
-                label + ": MOVING is visible while the save remains held.");
-            if (phase == 0)
+            var movingClock = System.Diagnostics.Stopwatch.StartNew();
+            var movingSeen = false;
+            while (movingClock.ElapsedMilliseconds < 40000)
             {
-                drainingWon.Set();
-                drainingRelease.Set();
-                saveRelease.Set();
+                movingSeen = PolicyRootSecurity.Moving(marker);
+                if (movingSeen || mover.HasExited) break;
+                Thread.Sleep(50);
             }
-            else
+            if (!movingSeen)
             {
-                saveRelease.Set();
-                migratedRelease.Set();
+                check(false, Failure(mover.HasExited
+                    ? "the mover exited before MOVING became visible."
+                    : "MOVING did not become visible before the timeout."));
+                return;
             }
-            if (!pendingSave.Wait(15000)) throw new TimeoutException(label + ": the save did not finish.");
-            mover.Finish(40000, label);
-            check(mover.ExitCode == 0, label + ": the move finishes.");
 
-            var error = pendingSave.Result;
+            releaseSave.Set();
+            var saveFinished = pendingSave.Wait(15000);
+            if (!saveFinished) check(false, Failure("the save did not finish after MOVING."));
+
+            var readyClock = System.Diagnostics.Stopwatch.StartNew();
+            var ready = false;
+            while (readyClock.ElapsedMilliseconds < 40000)
+            {
+                ready = moveReady.WaitOne(0);
+                if (ready || mover.HasExited) break;
+                Thread.Sleep(50);
+            }
+            if (!ready)
+                check(false, Failure(mover.HasExited
+                    ? "the mover exited before READY at moving."
+                    : "the mover did not reach READY at moving before the timeout."));
+            releaseMove.Set();
+
+            var moveFinished = false;
+            try { moveFinished = mover.TryFinish(40000); }
+            catch (Exception error) { check(false, Failure("the mover failed while exiting: " + error.Message)); }
+            if (!moveFinished) check(false, Failure("the mover did not exit after CONTINUE."));
+            else if (mover.ExitCode != 0) check(false, Failure("the mover exited unsuccessfully."));
+            if (!saveFinished || !moveFinished) return;
+
+            var saveError = pendingSave.Result;
             var finalValue = File.Exists(path) ? OperationFiles.ReadAllText(path) : null;
-            var namedRefusal = error is InvalidDataException &&
-                Publication.Refusal(error) == LockRecordProblem.Moving &&
-                error.Message.Contains(marker, StringComparison.OrdinalIgnoreCase) &&
-                error.Message.Contains("Nothing was saved");
-            var saved = error is null && finalValue == value;
+            var namedRefusal = saveError is InvalidDataException &&
+                Publication.Refusal(saveError) == LockRecordProblem.Moving &&
+                saveError.Message.Contains(marker, StringComparison.OrdinalIgnoreCase) &&
+                saveError.Message.Contains("Nothing was saved");
+            var saved = saveError is null && finalValue == value;
             check(saved || namedRefusal && finalValue is null,
-                label + ": the final folder has the save or D43 refused without changing it.");
+                Failure("the final folder has the save or D43 refused without changing it."));
             var oldOnly = !saved && H.Aside(root, "legacy").Any(folder =>
             {
                 var oldPath = Path.Combine(folder, relativePath);
                 return File.Exists(oldPath) && OperationFiles.ReadAllText(oldPath) == value;
             });
-            check(!oldOnly, label + ": no post-MOVING value remains only in the old tree.");
+            check(!oldOnly, Failure("no post-MOVING value remains only in the old tree."));
         }
+        catch (Exception error) { check(false, Failure("the race setup failed: " + error.Message)); }
         finally
         {
-            saveRelease.Set();
-            drainingWon.Set();
-            drainingRelease.Set();
-            migratedRelease.Set();
+            saveRelease?.Set();
+            movingRelease?.Set();
             Publication.Step = null;
-            try
-            {
-                if (save is not null && Task.WaitAny([save], 70000) < 0)
-                    throw new TimeoutException(label + ": the save did not stop during cleanup.");
-            }
-            finally
-            {
-                if (move is not null)
+            var saveToClean = save;
+            if (saveToClean is not null)
+                Clean("the save did not stop during cleanup", () =>
                 {
-                    move.Kill();
-                    move.Dispose();
-                }
-                H.Forget(root);
-                H.Delete(root);
-                H.Sweep(id);
+                    if (!saveToClean.Wait(70000)) check(false, Failure("the save did not stop during cleanup."));
+                });
+            var moverToClean = move;
+            if (moverToClean is not null)
+            {
+                Clean("the mover did not stop during cleanup", () =>
+                {
+                    if (!moverToClean.TryFinish(10000)) moverToClean.Kill();
+                    if (!moverToClean.TryFinish(10000))
+                        check(false, Failure("the mover remained active after cleanup."));
+                });
+                Clean("the mover could not be disposed", moverToClean.Dispose);
             }
+            Clean("the save event could not be disposed", () => saveLocked?.Dispose());
+            Clean("the save release could not be disposed", () => saveRelease?.Dispose());
+            Clean("the moving event could not be disposed", () => movingReady?.Dispose());
+            Clean("the moving release could not be disposed", () => movingRelease?.Dispose());
+            Clean("the data root could not be forgotten", () => H.Forget(root));
+            Clean("the data root fixture could not be deleted", () => H.Delete(root));
+            Clean("the fixture sweep failed", () => H.Sweep(id));
         }
     }
 
