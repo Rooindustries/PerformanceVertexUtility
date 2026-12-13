@@ -83,14 +83,14 @@ function Get-CSharpRemoval($Text, $Offset, $Context, $Targets) {
                     $launch += ' ' + $reference.GetSyntax([Threading.CancellationToken]::None)
                 }
             }
-            if ($launch -match '-EncodedCommand\s+([^"\s]+)') {
-                try {
-                    $launch += ' ' + [Text.UnicodeEncoding]::new($false,$false,$true).GetString(
-                        [Convert]::FromBase64String($Matches[1]))
-                } catch {
+            $tail = Get-CommandTail -Text $launch -Encoded
+            if ($tail) {
+                $decoded = Get-EncodedBody $tail.Value
+                if (!$decoded) {
                     Write-Site $line $owner "$statement" "$call"
                     continue
                 }
+                $launch += ' ' + $decoded + ' ' + $tail.Evidence
             }
             if (!(Test-DeleteToken $launch) -and $launch -notmatch '\brobocopy\b') { continue }
         } elseif ($site.Value -eq 'Delete') {
@@ -185,7 +185,7 @@ function Get-Binding($Node) {
 }
 
 function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
-    $AsText = $false, $ArrayIndex = $null, $Splat = $false) {
+    $AsText = $false, $ArrayIndex = $null, $Splat = $false, $Items = $null) {
     while ($Node) {
         if ($Node -is [AttributedExpressionAst]) {
             if ($Node -is [ConvertExpressionAst] -and
@@ -233,9 +233,9 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
             $Node = $statement.PipelineElements[0].Expression
         }
     }
-    $array = $Node -is [ArrayExpressionAst] -or $Node -is [ArrayLiteralAst]
+    $array = $null -ne $Items -or $Node -is [ArrayExpressionAst] -or $Node -is [ArrayLiteralAst]
     if ($array) {
-        $items = $Node.Elements
+        if ($Node -is [ArrayLiteralAst]) { $items = $Node.Elements }
         if ($Node -is [ArrayExpressionAst]) { $items = $Node.SubExpression.Statements }
         if ($null -ne $ArrayIndex -and $ArrayIndex -ge -$items.Count -and $ArrayIndex -lt $items.Count) {
             Resolve-Value $items[$ArrayIndex] $Seen $Source $CanBeBlock $AsText
@@ -303,42 +303,82 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true,
     }
 }
 
-function Get-EncodedArgument($Node) {
-    foreach ($flag in $Node.FindAll({
+function Get-CommandTail($Flag, $Text, [switch]$Encoded) {
+    $items = @()
+    if ($Flag) {
+        $elements = $Flag.Parent.CommandElements
+        if ($Flag.Parent -is [ArrayLiteralAst]) { $elements = $Flag.Parent.Elements }
+        if ($Flag.Argument) { $items += $Flag.Argument }
+        if ($elements) {
+            $start = $elements.IndexOf($Flag) + 1
+            if ($start -lt $elements.Count) { $items += $elements[$start..($elements.Count - 1)] }
+        }
+        if ($Flag.ParameterName -in 'ArgumentList','Args') {
+            Resolve-Value $items[0] -AsText $true
+            return
+        }
+        if (!$Encoded) {
+            if ($items.Count) { Resolve-Value $Flag.Parent -AsText $true -Items $items }
+            return
+        }
+        $Text = $Flag.Value
+    }
+    if (!$Encoded) {
+        if ($Text -match '(?s)(?:^|\s)-(Command|c)\s+(.+)$') {
+            [pscustomobject]@{ Value = $Matches[2] }
+        }
+        return
+    }
+    $value = $null
+    $evidence = ''
+    if ($Text -match '(?s)--?EncodedCommand\s+([^\s"]+)(.*)$') {
+        $value = $Matches[1]
+        $evidence = $Matches[2]
+        if ($Flag -is [ExpandableStringExpressionAst]) {
+            $argument = $Flag.NestedExpressions.Where({ $_.Extent.Text -eq $value }, 'First')
+            if ($argument.Count) { $value = $argument[0] }
+            $evidence += ' ' + ((Resolve-Value $Flag).Evidence -join ' ')
+        }
+    } elseif (!$Flag) {
+        return
+    } elseif ($Text -match '--?EncodedCommand\s*$') {
+        $part = $Flag
+        while ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus' -and
+            $part.Parent.Right -eq $part) {
+            $part = $part.Parent
+        }
+        if ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus') {
+            $value = $part.Parent.Right
+        }
+    }
+    if (!$value -and $items.Count) {
+        $value = $items[0]
+        $items = @($items | Select-Object -Skip 1)
+    }
+    foreach ($item in $items) {
+        $options = @(Resolve-Value $item -AsText $true)
+        $evidence += ' ' + ($options.Evidence -join ' ')
+    }
+    foreach ($match in [regex]::Matches($evidence, '(?i)-EncodedArguments[''"]?\s+[''"]?([a-z0-9+/=]+)')) {
+        $evidence += ' ' + (Get-EncodedBody $match.Groups[1].Value)
+    }
+    if (!$value) { $value = $Flag }
+    if ($value -is [Ast]) {
+        foreach ($option in (Resolve-Value $value)) {
+            [pscustomobject]@{ Value = $option.Value; Evidence = $evidence }
+        }
+    } else {
+        [pscustomobject]@{ Value = $value; Evidence = $evidence }
+    }
+}
+
+function Get-EncodedFlag($Node) {
+    $Node.FindAll({
         param($n)
         ($n -is [CommandParameterAst] -and $n.ParameterName -match '^-?EncodedCommand$') -or
             (($n -is [StringConstantExpressionAst] -or $n -is [ExpandableStringExpressionAst]) -and
                 $n.Value -match '(?:^|\s)--?EncodedCommand\b')
-    }, $false)) {
-        if ($flag.Argument) { $flag.Argument; continue }
-        if ($flag.Value -match '--?EncodedCommand\s+(\S+)') {
-            $token = $Matches[1]
-            if ($flag -is [ExpandableStringExpressionAst]) {
-                $argument = $flag.NestedExpressions.Where({ $_.Extent.Text -eq $token }, 'First')
-                if ($argument.Count) { $argument; continue }
-            }
-            [StringConstantExpressionAst]::new($flag.Extent, $token, [StringConstantType]::BareWord)
-            continue
-        }
-        if ($flag.Value -match '--?EncodedCommand\s*$') {
-            $part = $flag
-            while ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus' -and
-                $part.Parent.Right -eq $part) {
-                $part = $part.Parent
-            }
-            if ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus') {
-                $part.Parent.Right
-                continue
-            }
-        }
-        $items = $flag.Parent.CommandElements
-        if ($flag.Parent -is [ArrayLiteralAst]) { $items = $flag.Parent.Elements }
-        if ($items -and $flag.Extent.Text.Trim("'`"") -match '^--?EncodedCommand$') {
-            $next = $items.IndexOf($flag) + 1
-            if ($next -lt $items.Count) { $items[$next]; continue }
-        }
-        $flag
-    }
+    }, $false)
 }
 
 function Get-ProcessArgument($Elements) {
@@ -350,9 +390,8 @@ function Get-ProcessArgument($Elements) {
         } elseif ($element -is [CommandParameterAst]) {
             if ($element.ParameterName -in 'Wait','PassThru','NoNewWindow','LoadUserProfile','UseNewEnvironment',
                 'WhatIf','Confirm','Verbose','Debug') { continue }
-            $argument = $element.Argument
-            if (!$argument) { $argument = $Elements[++$i] }
-            if ($element.ParameterName -in 'ArgumentList','Args') { Resolve-Value $argument -AsText $true }
+            if ($element.ParameterName -in 'ArgumentList','Args') { Get-CommandTail -Flag $element }
+            if (!$element.Argument) { $i++ }
         } elseif (!$hasPath) {
             $hasPath = $true
         } else {
@@ -362,9 +401,10 @@ function Get-ProcessArgument($Elements) {
 }
 
 function Get-EncodedBody($Value) {
-    if ($Value -is [StringConstantExpressionAst]) {
+    if ($Value -is [StringConstantExpressionAst]) { $Value = $Value.Value }
+    if ($Value -is [string]) {
         try {
-            [Text.UnicodeEncoding]::new($false,$false,$true).GetString([Convert]::FromBase64String($Value.Value))
+            [Text.UnicodeEncoding]::new($false,$false,$true).GetString([Convert]::FromBase64String($Value))
         } catch { '' }
         return
     }
@@ -474,51 +514,43 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         $evidence = $assigned.Evidence
         if ($dynamic) {
             $textToCheck = $statement.Extent.Text + ' ' + ($evidence -join ' ')
-            $payloadNodes = @()
+            $payloads = @()
             $unresolved = $false
-            if ($name -in 'iex','Invoke-Expression') {
-                $payloadNodes += $node.CommandElements[-1]
-            } elseif ($name -in 'Start-Process','saps','start') {
+            if ($name -in 'Start-Process','saps','start') {
                 foreach ($argument in (Get-ProcessArgument $node.CommandElements)) {
-                    $commandLine = $argument.Value
-                    if ($commandLine -isnot [StringConstantExpressionAst]) {
+                    if ($argument.Value -is [StringConstantExpressionAst]) {
+                        $payloads += @(Get-CommandTail -Text $argument.Value.Value)
+                    } else {
                         $unresolved = $true
                         $textToCheck += ' ' + $argument.Evidence
-                    } elseif ($commandLine.Value -match '(?s)(?:^|\s)-(Command|c)\s+(.+)$') {
-                        $body = $Matches[2].Trim()
-                        if ($body -match '(?s)^"(.*)"$') { $body = $Matches[1] }
-                        $payloadNodes += [StringConstantExpressionAst]::new(
-                            $commandLine.Extent, $body, [StringConstantType]::DoubleQuoted)
                     }
                 }
             } elseif ($node -is [CommandAst]) {
-                $elements = $node.CommandElements
-                for ($i = 1; $i -lt $elements.Count; $i++) {
-                    if ($elements[$i].Extent.Text -match '^-(Command|c)$') { $payloadNodes += $elements[$i+1] }
-                }
+                $flag = $node.CommandElements.Where({ $_.Extent.Text -match '^-(Command|c)$' }, 'First')
+                if ($name -in 'iex','Invoke-Expression' -and !$flag.Count) { $flag = @($node.CommandElements[0]) }
+                if ($flag.Count) { $payloads = @(Get-CommandTail -Flag $flag[0]) }
             }
             $nested = @()
-            foreach ($payloadNode in $payloadNodes) {
-                foreach ($resolved in (Resolve-Value $payloadNode)) {
-                    $value = $resolved.Value
-                    if ($value -isnot [StringConstantExpressionAst] -or
-                        $value.StringConstantType -eq [StringConstantType]::BareWord) {
-                        $unresolved = $true
-                        $textToCheck += ' ' + $resolved.Evidence
-                        continue
-                    }
-                    $nested += @(Get-Removal $value.Value ($line - 1) "$owner/command" @())
+            foreach ($payload in $payloads) {
+                $body = $payload.Value
+                if ($body -is [StringConstantExpressionAst]) { $body = $body.Value }
+                if ($body -isnot [string]) {
+                    $unresolved = $true
+                    $textToCheck += ' ' + $payload.Evidence
+                    continue
                 }
+                $body = $body.Trim()
+                if ($body -match '(?s)^"(.*)"$') { $body = $Matches[1] }
+                $nested += @(Get-Removal $body ($line - 1) "$owner/command" @())
             }
             if ($nested.Count) { $nested; continue }
-            $arguments = @(Get-EncodedArgument $node)
-            foreach ($assignment in $assigned) {
-                $arguments += @(Get-EncodedArgument $assignment.Value)
-            }
             $unsafe = $false
-            foreach ($argument in $arguments) {
-                foreach ($resolved in (Resolve-Value $argument)) {
-                    foreach ($decoded in (Get-EncodedBody $resolved.Value)) {
+            $flags = @(Get-EncodedFlag $node)
+            foreach ($assignment in $assigned) { $flags += @(Get-EncodedFlag $assignment.Value) }
+            foreach ($flag in $flags) {
+                foreach ($tail in (Get-CommandTail -Flag $flag -Encoded)) {
+                    if (Test-DeleteToken $tail.Evidence) { $unsafe = $true }
+                    foreach ($decoded in (Get-EncodedBody $tail.Value)) {
                         if ($decoded -is [pscustomobject]) {
                             $unresolved = $true
                             $textToCheck += ' ' + $decoded.Evidence
@@ -532,7 +564,7 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
             }
             if ($nested.Count) { $nested; continue }
             if (!$unsafe) {
-                if (!$unresolved -and ($arguments.Count -or $payloadNodes.Count)) { continue }
+                if (!$unresolved -and ($flags.Count -or $payloads.Count)) { continue }
                 if (!(Test-DeleteToken $textToCheck)) { continue }
             }
         } elseif ($name -match '^icacls(\.exe)?$') {

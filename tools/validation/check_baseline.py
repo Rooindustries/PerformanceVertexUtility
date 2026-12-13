@@ -290,10 +290,26 @@ def fixture_cleanup_binding_violations(source):
             'foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {',
         ):
             continue
-        if function == 'get-encodedargument' and 326 <= number <= 330:
-            line = line.replace('$part.Parent.Right', '')
+        if function == 'get-commandtail' and line.strip() in (
+            '$part.Parent.Right -eq $part) {', '$value = $part.Parent.Right',
+        ):
+            continue
         if (re.search(r'\bGet-Variable\b.*\bbindings\b', line, re.I) or
                 re.search(r'\$\{?bindings\b|\bAssignmentStatementAst\b|\.\s*Right\b', line, re.I)):
+            yield number
+
+
+def fixture_cleanup_tail_violations(source):
+    function = ''
+    for number, line in enumerate(source.splitlines(), 1):
+        match = re.match(r'function\s+([\w-]+)', line, re.I)
+        if match:
+            function = match[1].lower()
+        if function == 'get-commandtail':
+            continue
+        if (re.search(r'\$(items|elements|args|arguments)\s*\[\s*(\$\w+\s*\+\s*1|\+\+\$\w+|\$next|-1)\s*\]', line, re.I)
+                or re.search(r'\$flag\.Argument\b|\.CommandElements\s*\[(?!0\])', line, re.I)
+                or re.search(r'(?:EncodedCommand|EncodedArguments|Command\|c).*?\\s[+*]', line, re.I)):
             yield number
 
 
@@ -508,6 +524,55 @@ def fixture_cleanup_negative_controls():
                 "'-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))")
     cases['process argument governor'] = ([], {ps: governor}, [])
 
+    trailing = "@('-Command','Write-Output ok;',$p)"
+    for label, call in {
+        'last': "pwsh -Command 'Write-Output ok;' $p",
+        'first': "pwsh -c $p '; Write-Output ok'",
+        'unknown': "pwsh -Command 'Write-Output ok;' $p $unknown",
+        'short': "powershell -c 'Write-Output ok;' $p",
+        'iex': "iex 'Write-Output ok;' $p",
+        'expression': "Invoke-Expression -Command 'Write-Output ok;' $p",
+        'string': 'Start-Process pwsh -ArgumentList "-Command Write-Output ok; $p"',
+        'array': f'Start-Process pwsh -ArgumentList {trailing}',
+        'copy': f'$args1 = {trailing}\n$copy = $args1\nsaps pwsh $copy',
+        'splat': f'$opts = @{{ArgumentList = {trailing}}}\nstart pwsh @opts',
+        'encoded': f'pwsh -EncodedCommand {safe_encoded} $p',
+        'encoded args': f'pwsh -EncodedCommand {safe_encoded} -Args $p',
+        'command args': "pwsh -Command 'Write-Output ok' -args $p",
+        'encoded arguments': f'pwsh -EncodedCommand {safe_encoded} -EncodedArguments $p',
+        'encoded string': f'Start-Process pwsh -ArgumentList "-EncodedCommand {safe_encoded} $p"',
+        'encoded copy': f"$copy = @('-EncodedCommand','{safe_encoded}',$p)\nStart-Process pwsh $copy",
+        'encoded splat': f"$opts = @{{ArgumentList = @('-EncodedCommand','{safe_encoded}',$p)}}\n"
+                         'Start-Process pwsh @opts',
+    }.items():
+        path = f'backend/scripts/Test-CommandParts-{label.replace(" ", "-")}'
+        source = f'$p = {payload}\n{call}'
+        safe = source.replace('Remove-Item', 'Get-ChildItem')
+        cases[f'command parts / {label}'] = (
+            [], {path + '.ps1': source, path + '-safe.ps1': safe},
+            [f'{path}.ps1:{len(source.splitlines())}: unsafe recursive cleanup'])
+
+    native = f'Process.Start("pwsh", "-EncodedCommand {safe_encoded} Remove-Item fixture -Recurse");'
+    cases['command parts / native encoded'] = (
+        [], {cs: native, cs.replace('Checks.cs', 'Safe.cs'): native.replace('Remove-Item', 'Get-Item')},
+        [f'{cs}:1: unsafe recursive cleanup'])
+
+    def encoded_arguments(value, inline):
+        xml = ('<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+               '<Obj RefId="0"><TN RefId="0"><T>System.Collections.ArrayList</T><T>System.Object</T></TN>'
+               f'<LST><S>{value}</S></LST></Obj></Objs>')
+        data = base64.b64encode(xml.encode('utf-16le')).decode()
+        if inline:
+            return (f"$data = '{data}'\n"
+                    f'Start-Process pwsh -ArgumentList "-EncodedCommand {safe_encoded} -EncodedArguments $data"')
+        return f'pwsh -EncodedCommand {safe_encoded} -EncodedArguments {data}'
+
+    for label, inline in (('serialized arguments', False), ('inline arguments', True)):
+        source = encoded_arguments(delete, inline)
+        cases[f'command parts / {label}'] = (
+            [], {ps: source, ps.replace('Example', 'Safe'): encoded_arguments('Get-Item', inline)},
+            [f'{ps}:{len(source.splitlines())}: unsafe recursive cleanup'])
+
     quoted = """'-Command','"Remove-Item -LiteralPath C:\\fixture -Recurse -Force"'"""
     split = r"'-Command','& {', 'Remove-Item -LiteralPath C:\fixture -Recurse -Force', '}'"
     for label, source in {
@@ -670,6 +735,12 @@ def fixture_cleanup_negative_controls():
     results['binding resolver self-check'] = (
         not any(fixture_cleanup_binding_violations(scanner)) and any(fixture_cleanup_binding_violations(mutation)))
     marker = 'function Get-Removal($Text, $Offset, $Context, $Targets) {'
+    reads = ('$elements[$i+1]', '$elements[++$i]', '$items[$next]', '$node.CommandElements[-1]', '$flag.Argument',
+             r"if ($line -match '-EncodedCommand\s+(\S+)') { $Matches[1] }")
+    results['command tail self-check'] = (
+        not any(fixture_cleanup_tail_violations(scanner)) and
+        all(any(fixture_cleanup_tail_violations(scanner.replace(marker, marker + '\n    ' + read, 1)))
+            for read in reads))
     mutations = {
         'addition read outside allowance': '$part.Parent.Right',
         'Get-Variable bindings': (
