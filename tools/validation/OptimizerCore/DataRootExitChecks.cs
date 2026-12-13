@@ -94,6 +94,125 @@ static partial class DataFolderChecks
             EveryOrderPhase(check, owner, otherToken, other, phase, crash: false);
             EveryOrderPhase(check, owner, otherToken, other, phase, crash: true);
         }
+        EveryOrderUnrecordedSave(check, owner, other, "C1 root file", "settings.json");
+        EveryOrderUnrecordedSave(check, owner, other, "C2 child file", Path.Combine("sub", "settings.json"));
+    }
+
+    private static void EveryOrderUnrecordedSave(Action<bool, string> check, SecurityIdentifier owner,
+        SecurityIdentifier other, string label, string relativePath)
+    {
+        var id = H.Name("orders");
+        var root = Path.Combine(H.Local, id);
+        var path = Path.Combine(root, relativePath);
+        var marker = PolicyRootSecurity.MarkerName(root);
+        var signal = "Local\\RooIndustries.Order." + Guid.NewGuid().ToString("N");
+        var value = label + "-" + Guid.NewGuid().ToString("N");
+        using var saveLocked = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".save");
+        using var saveRelease = new ManualResetEventSlim();
+        using var draining = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".draining");
+        using var drainingRelease = new EventWaitHandle(false, EventResetMode.ManualReset,
+            signal + ".draining-continue");
+        using var migrated = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".migrated");
+        using var migratedRelease = new EventWaitHandle(false, EventResetMode.ManualReset,
+            signal + ".migrated-continue");
+        using var drainingWon = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".draining-won");
+        Task<Exception?>? save = null;
+        RooIndustriesJobChild? move = null;
+        try
+        {
+            H.Forget(root);
+            H.WritableRoot(root, owner, other);
+            check(!PolicyRootSecurity.Marked(marker), label + ": the data root starts without a record.");
+            check(!File.Exists(path), label + ": the setting is absent before its first save.");
+            Publication.Step = step =>
+            {
+                if (step != "locked") return;
+                saveLocked.Set();
+                if (!saveRelease.Wait(60000)) throw new TimeoutException(label + ": the held save was not released.");
+            };
+            var pendingSave = Task.Run<Exception?>(() =>
+            {
+                try
+                {
+                    OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(value));
+                    return null;
+                }
+                catch (InvalidDataException error) { return error; }
+            });
+            save = pendingSave;
+            if (!saveLocked.WaitOne(10000))
+                throw new TimeoutException(label + ": the save did not reach Publication Step locked.");
+
+            var env = new Dictionary<string, string>
+            {
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "draining",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal + ".draining",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE"] = signal + ".draining-continue"
+            };
+            var mover = H.Job(["--child-secure-data-orders", root, signal + ".draining-won",
+                signal + ".migrated", signal + ".migrated-continue"], env);
+            move = mover;
+            var phase = WaitHandle.WaitAny([draining, migrated], 40000);
+            if (phase == WaitHandle.WaitTimeout)
+                throw new TimeoutException(label + ": mover did not reach draining or migrated.");
+            check(PolicyRootSecurity.Moving(marker) && !pendingSave.IsCompleted,
+                label + ": MOVING is visible while the save remains held.");
+            if (phase == 0)
+            {
+                drainingWon.Set();
+                drainingRelease.Set();
+                saveRelease.Set();
+            }
+            else
+            {
+                saveRelease.Set();
+                migratedRelease.Set();
+            }
+            if (!pendingSave.Wait(15000)) throw new TimeoutException(label + ": the save did not finish.");
+            mover.Finish(40000, label);
+            check(mover.ExitCode == 0, label + ": the move finishes.");
+
+            var error = pendingSave.Result;
+            var finalValue = File.Exists(path) ? OperationFiles.ReadAllText(path) : null;
+            var namedRefusal = error is InvalidDataException &&
+                Publication.Refusal(error) == LockRecordProblem.Moving &&
+                error.Message.Contains(marker, StringComparison.OrdinalIgnoreCase) &&
+                error.Message.Contains("Nothing was saved");
+            var saved = error is null && finalValue == value;
+            check(saved || namedRefusal && finalValue is null,
+                label + ": the final folder has the save or D43 refused without changing it.");
+            var oldOnly = !saved && H.Aside(root, "legacy").Any(folder =>
+            {
+                var oldPath = Path.Combine(folder, relativePath);
+                return File.Exists(oldPath) && OperationFiles.ReadAllText(oldPath) == value;
+            });
+            check(!oldOnly, label + ": no post-MOVING value remains only in the old tree.");
+        }
+        finally
+        {
+            saveRelease.Set();
+            drainingWon.Set();
+            drainingRelease.Set();
+            migratedRelease.Set();
+            Publication.Step = null;
+            try
+            {
+                if (save is not null && Task.WaitAny([save], 70000) < 0)
+                    throw new TimeoutException(label + ": the save did not stop during cleanup.");
+            }
+            finally
+            {
+                if (move is not null)
+                {
+                    move.Kill();
+                    move.Dispose();
+                }
+                H.Forget(root);
+                H.Delete(root);
+                H.Sweep(id);
+            }
+        }
     }
 
     private static void EveryOrderPhase(Action<bool, string> check, SecurityIdentifier owner,

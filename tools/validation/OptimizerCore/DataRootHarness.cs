@@ -235,6 +235,27 @@ static class DataRootChild
                     DataFolder.ResumeInterrupted(args[1]);
                     Console.WriteLine("RESUMED " + args[1]);
                     return;
+#if GOVERNOR_TEST_HOOKS
+                case "--child-secure-data-orders":
+                {
+                    using var drainingWon = EventWaitHandle.OpenExisting(args[2]);
+                    Action<MigrationProgress> fallback = progress =>
+                    {
+                        if (progress.Phase != "switching" || drainingWon.WaitOne(0)) return;
+                        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT", "migrated");
+                        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY", args[3]);
+                        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE", args[4]);
+                    };
+                    PolicyRootSecurity.Progress += fallback;
+                    try
+                    {
+                        var completed = PolicyRootSecurity.Secure(args[1], DataFolder.Kind);
+                        Console.WriteLine("SECURED migrated=" + completed);
+                    }
+                    finally { PolicyRootSecurity.Progress -= fallback; }
+                    return;
+                }
+#endif
                 case "--child-secure-data":
                     var migrated = PolicyRootSecurity.Secure(args[1], DataFolder.Kind);
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);
