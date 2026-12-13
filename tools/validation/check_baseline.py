@@ -522,6 +522,33 @@ def fixture_cleanup_negative_controls():
                 mixed_findings.append(f'{path}.ps1:{len(source.splitlines())}: unsafe recursive')
     cases['mixed encoded and plain alternatives'] = ([], mixed, mixed_findings)
 
+    splat_shapes = {
+        'direct': (
+            "$copy = @{ArgumentList=@('-Command',$payload)}\n"
+            'Start-Process pwsh @copy'),
+        'cast': (
+            "$copy = @{ArgumentList=@('-Command',[string]$payload)}\n"
+            'Start-Process pwsh @copy'),
+        'array copy': (
+            "$plain = @('-Command',$payload)\n$copy = @{ArgumentList=$plain}\n"
+            'Start-Process pwsh @copy'),
+        'hashtable copy': (
+            "$copy = @{ArgumentList=@('-Command',$payload)}\n$h2 = $copy\n"
+            'Start-Process pwsh @h2'),
+        'reassigned': (
+            "$copy = @{ArgumentList=@('-Command',$payload)}\n"
+            "$copy = @{ArgumentList=@('-Command','Get-Item -LiteralPath C:\\fixture')}\n"
+            'Start-Process pwsh @copy'),
+        'FilePath': '$copy = @{FilePath=$payload}\nStart-Process @copy',
+    }
+    for form, body in splat_shapes.items():
+        path = f'backend/scripts/Test-splat-hashtable-{form.replace(" ", "-")}'
+        unsafe = f'$payload = {payload}\n{body}'
+        safe = f'$payload = {safe_payload}\n{body}'
+        cases[f'splat hashtable value / {form}'] = (
+            [], {path + '.ps1': unsafe, path + '-safe.ps1': safe},
+            [f'{path}.ps1:{len(unsafe.splitlines())}: unsafe recursive'])
+
     task = "Unregister-ScheduledTask -TaskName 'Fixture'"
     original_walk = f'$copy = {walk}'
     loop = 'foreach ($file in $copy) { ' + task + ' }'

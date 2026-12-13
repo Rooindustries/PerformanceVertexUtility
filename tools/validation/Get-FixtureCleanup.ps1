@@ -210,15 +210,15 @@ function Resolve-Value($Node, $Seen = @(), $Source = $null, $CanBeBlock = $true)
         }
     }
     if ($Node -is [ArrayExpressionAst] -or $Node -is [ArrayLiteralAst]) {
-        $items = $Node.Elements
-        if ($Node -is [ArrayExpressionAst]) { $items = $Node.SubExpression.Statements }
-        foreach ($item in $items) { Resolve-Value $item $Seen $Source $CanBeBlock }
-        if ($items.Count) { return }
+        $items = $Node.Elements; if ($Node -is [ArrayExpressionAst]) { $items = $Node.SubExpression.Statements }
+        foreach ($item in $items) { Resolve-Value $item $Seen $Source $CanBeBlock }; if ($items.Count) { return }
+    }
+    if ($Node -is [HashtableAst]) {
+        foreach ($pair in $Node.KeyValuePairs) { Resolve-Value $pair.Item2 $Seen $Source $CanBeBlock }
+        if ($Node.KeyValuePairs.Count) { return }
     }
     [pscustomobject]@{
-        Value = $Node
-        Source = $Source
-        Key = $Seen[0]
+        Value = $Node; Source = $Source; Key = $Seen[0]
         Block = $CanBeBlock -and $Node -is [ScriptBlockExpressionAst]
     }
 }
