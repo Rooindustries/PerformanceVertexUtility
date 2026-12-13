@@ -16,12 +16,24 @@ public static class BrandCompatibility
     public const string LegacyGameTaskPrefix = "Roo Protected Session ";
     public const string LegacyEnvironmentPrefix = "ROO_";
 
+#if GOVERNOR_TEST_HOOKS
+    private static readonly Lazy<string?> TestDataTree = new(() => TestStorage.DataTree);
+#endif
     private static readonly Lazy<string> Local = new(() =>
 #if GOVERNOR_TEST_HOOKS
-        TestStorage.DataTree ??
+        TestDataTree.Value ??
 #endif
         DefaultDataRoot(RuntimeEnvironment.LocalAppData));
     public static string LocalDataRoot => Local.Value;
+    public static (string? DataRoot, string? MarkerKey) TestStorageRoots(bool includeMarkerKey)
+    {
+#if GOVERNOR_TEST_HOOKS
+        if (TestDataTree.Value is null) return (null, null);
+        return (LocalDataRoot, includeMarkerKey ? TestStorage.RegistryRoot : null);
+#else
+        return (null, null);
+#endif
+    }
 
     private static string DefaultDataRoot(string localAppData)
     {

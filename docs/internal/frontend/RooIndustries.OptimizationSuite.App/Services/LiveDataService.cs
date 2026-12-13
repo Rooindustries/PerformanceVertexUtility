@@ -642,7 +642,9 @@ public sealed partial class LiveDataService
     public async Task<LiveDataResult<CleanupManifest>> GetCleanupManifestResultAsync(string appId, CancellationToken ct = default)
     {
         var generation = _cleanupReviewGeneration;
-        var text = await RunBackendScriptResultAsync("New-CleanupDeletionManifest.ps1", ct, [("-AppId", appId)]);
+        var text = await RunBackendScriptResultAsync(
+            "New-CleanupDeletionManifest.ps1", ct,
+            [("-AppId", appId), .. OptimizerService.CleanupFixtureArguments(acceptsMarkerKey: false)]);
         var result = DeserializeResult<CleanupManifest>(text);
         if (result.Value is not null && text.Value is not null && generation == _cleanupReviewGeneration) _cleanupReview = new(appId, text.Value, generation);
         return result;

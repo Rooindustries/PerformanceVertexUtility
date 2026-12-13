@@ -137,14 +137,22 @@ public sealed partial class OptimizerService
     }
 
     public Task<OptimizerResult<LeftoverScan>> ScanRemovedAppAsync(string journal, string appId)
-        => RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1", [("-Action", "Scan"), ("-QueueJournalPath", journal), ("-AppId", appId)]);
+        => RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1",
+            [
+                ("-Action", "Scan"), ("-QueueJournalPath", journal), ("-AppId", appId),
+                .. CleanupFixtureArguments(acceptsMarkerKey: true)
+            ]);
 
     public async Task<RemovalCleanupReview> PreviewRemovedFilesAsync(string journal, string appId, string[] itemIds)
     {
         await EarlierVersionConsent.RequireAsync(journal);
         var path = Path.Combine(await NewScriptOperationDirectoryAsync("files"), "review.json");
         var result = await RunAsync<RemovalCleanupPlan>("Invoke-RemovalLeftovers.ps1",
-            [("-Action", "Preview"), ("-QueueJournalPath", journal), ("-AppId", appId), ("-ItemId", itemIds), ("-OutputPath", path)]);
+            [
+                ("-Action", "Preview"), ("-QueueJournalPath", journal), ("-AppId", appId),
+                ("-ItemId", itemIds), ("-OutputPath", path),
+                .. CleanupFixtureArguments(acceptsMarkerKey: true)
+            ]);
         return new RemovalCleanupReview(RequireData(result), path, Hash(path), journal);
     }
 
@@ -170,9 +178,25 @@ public sealed partial class OptimizerService
         return OperationFiles.WriteStarted<JsonElement>(path) ? ReadJournalAsync<RemovalCleanupReview>(path) : Task.FromResult<RemovalCleanupReview?>(null);
     }
 
+    internal static (string Name, object Value)[] CleanupFixtureArguments(bool acceptsMarkerKey)
+    {
+        var (dataRoot, markerKey) = BrandCompatibility.TestStorageRoots(acceptsMarkerKey);
+        if (dataRoot is null) return [];
+        if (markerKey is not null)
+            return [
+                ("-FixtureDataRoot", dataRoot), ("-AllowFixtureExecution", true),
+                ("-FixtureMarkerKey", markerKey)
+            ];
+        return [("-FixtureDataRoot", dataRoot), ("-AllowFixtureExecution", true)];
+    }
+
     private static (string, object)[] CleanupArguments(string action, RemovalCleanupReview review)
-        => [("-Action", action), ("-QueueJournalPath", review.QueueJournalPath), ("-AppId", review.Plan.AppId),
-            ("-ReviewPath", review.Path), ("-ReviewSha256", review.Hash), ("-ConfirmApply", true)];
+        => [
+            ("-Action", action), ("-QueueJournalPath", review.QueueJournalPath),
+            ("-AppId", review.Plan.AppId), ("-ReviewPath", review.Path),
+            ("-ReviewSha256", review.Hash), ("-ConfirmApply", true),
+            .. CleanupFixtureArguments(acceptsMarkerKey: true)
+        ];
 
     public string? FindLastJournal(string kind)
     {
