@@ -127,22 +127,30 @@ static class DataRootHarness
 
     public static (bool MarkerKeyExistedAtStart, bool SuspendKeyExistedAtStart) CaptureRunKeyState()
     {
-        using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-        using var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey);
+        using var markers = string.Equals(PolicyRootSecurity.MarkerKey, MarkerCleanupKey, StringComparison.OrdinalIgnoreCase)
+            ? Registry.LocalMachine.OpenSubKey(MarkerCleanupKey)
+            : null;
+        using var suspended = string.Equals(DataFolder.SuspendKey, SuspendCleanupKey, StringComparison.OrdinalIgnoreCase)
+            ? Registry.LocalMachine.OpenSubKey(SuspendCleanupKey)
+            : null;
         return (markers is not null, suspended is not null);
     }
 
     public static void CleanupRunKeys(bool markerKeyExistedAtStart, bool suspendKeyExistedAtStart)
     {
-        if (!markerKeyExistedAtStart && IsEmpty(PolicyRootSecurity.MarkerKey))
+        if (!markerKeyExistedAtStart
+            && string.Equals(PolicyRootSecurity.MarkerKey, MarkerCleanupKey, StringComparison.OrdinalIgnoreCase)
+            && IsEmpty(MarkerCleanupKey))
             Registry.LocalMachine.DeleteSubKey(MarkerCleanupKey, false);
-        if (!suspendKeyExistedAtStart && IsEmpty(DataFolder.SuspendKey))
+        if (!suspendKeyExistedAtStart
+            && string.Equals(DataFolder.SuspendKey, SuspendCleanupKey, StringComparison.OrdinalIgnoreCase)
+            && IsEmpty(SuspendCleanupKey))
             Registry.LocalMachine.DeleteSubKey(SuspendCleanupKey, false);
     }
 
     private static bool IsEmpty(string keyName)
     {
-        using var key = Registry.LocalMachine.OpenSubKey(keyName, true);
+        using var key = Registry.LocalMachine.OpenSubKey(keyName);
         return key is not null && key.ValueCount == 0 && key.SubKeyCount == 0;
     }
 
