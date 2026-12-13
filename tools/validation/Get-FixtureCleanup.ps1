@@ -124,7 +124,12 @@ function Get-CSharpRemoval($Text, $Offset, $Context, $Targets) {
     }
 }
 
-function Get-VariableKey($Node, $Name = $Node.VariablePath.UserPath) {
+function Get-VariableKey($Node) {
+    $Name = $Node.VariablePath.UserPath
+    while (($Node.Parent -is [IndexExpressionAst] -and $Node.Parent.Target -eq $Node) -or
+        ($Node.Parent -is [MemberExpressionAst] -and $Node.Parent.Expression -eq $Node)) {
+        $Node = $Node.Parent
+    }
     if ($Node.Parent -is [UsingExpressionAst]) { $Name = "using:$Name" }
     if ($Name -match '^script:') { $Node = $tree }
     $Name = $Name -replace '^(local|private|script):', ''
@@ -180,6 +185,75 @@ function Get-Binding($Node) {
     }
 }
 
+function Resolve-Value($Node, $Seen = @()) {
+    while ($Node) {
+        if ($Node -is [AttributedExpressionAst]) { $Node = $Node.Child }
+        elseif ($Node -is [ParenExpressionAst]) { $Node = $Node.Pipeline }
+        elseif ($Node -is [PipelineAst] -and $Node.PipelineElements.Count -eq 1) {
+            $Node = $Node.PipelineElements[0]
+        } elseif ($Node -is [CommandExpressionAst]) { $Node = $Node.Expression }
+        else { break }
+    }
+    if ($Node -is [VariableExpressionAst]) {
+        $key = Get-VariableKey $Node
+        if ($key -notin $Seen -and $bindings.ContainsKey($key)) {
+            foreach ($assignment in $bindings[$key]) {
+                Resolve-Value $assignment.Right ($Seen + $key)
+            }
+            return
+        }
+    }
+    $Node
+}
+
+function Get-EncodedArgument($Node) {
+    foreach ($flag in $Node.FindAll({
+        param($n)
+        ($n -is [CommandParameterAst] -and $n.ParameterName -match '^-?EncodedCommand$') -or
+            (($n -is [StringConstantExpressionAst] -or $n -is [ExpandableStringExpressionAst]) -and
+                $n.Value -match '(?:^|\s)--?EncodedCommand\b')
+    }, $false)) {
+        if ($flag.Argument) { $flag.Argument; continue }
+        if ($flag.Value -match '--?EncodedCommand\s*$') {
+            $part = $flag
+            while ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus' -and
+                $part.Parent.Right -eq $part) {
+                $part = $part.Parent
+            }
+            if ($part.Parent -is [BinaryExpressionAst] -and $part.Parent.Operator -eq 'Plus') {
+                $part.Parent.Right
+                continue
+            }
+        }
+        $items = $flag.Parent.CommandElements
+        if ($flag.Parent -is [ArrayLiteralAst]) { $items = $flag.Parent.Elements }
+        if ($items -and $flag.Extent.Text.Trim("'`"") -match '^--?EncodedCommand$') {
+            $next = $items.IndexOf($flag) + 1
+            if ($next -lt $items.Count) { $items[$next]; continue }
+        }
+        $flag
+    }
+}
+
+function Get-EncodedBody($Value) {
+    if ($Value -is [StringConstantExpressionAst]) {
+        try {
+            [Text.UnicodeEncoding]::new($false,$false,$true).GetString([Convert]::FromBase64String($Value.Value))
+        } catch { '' }
+        return
+    }
+    if ($Value -isnot [InvokeMemberExpressionAst] -or $Value.Member.Value -ne 'ToBase64String' -or
+        $Value.Arguments.Count -ne 1) { return '' }
+    foreach ($bytes in (Resolve-Value $Value.Arguments[0])) {
+        if ($bytes -isnot [InvokeMemberExpressionAst] -or $bytes.Member.Value -ne 'GetBytes' -or
+            $bytes.Arguments.Count -ne 1) { ''; continue }
+        foreach ($body in (Resolve-Value $bytes.Arguments[0])) {
+            if ($body -is [StringConstantExpressionAst]) { $body.Value }
+            else { $body }
+        }
+    }
+}
+
 function Get-EnumerationSource($Node, $Assigned) {
     $walk = '(?s)\b(Get-ChildItem|gci|ls|dir)\b.*\s-r'
     $assignments = @($Assigned)
@@ -204,11 +278,17 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         return
     }
     $bindings = @{}
-    $literals = @{}
     $scriptBlocks = @{}
     foreach ($a in $tree.FindAll({param($n) $n -is [AssignmentStatementAst]}, $true)) {
         $left = $a.Left
-        while ($left -is [AttributedExpressionAst]) { $left = $left.Child }
+        $canBeBlock = $true
+        while ($left -is [AttributedExpressionAst]) {
+            if ($left -is [ConvertExpressionAst] -and
+                $left.Type.TypeName.FullName -notin 'scriptblock','System.Management.Automation.ScriptBlock') {
+                $canBeBlock = $false
+            }
+            $left = $left.Child
+        }
         if ($left -isnot [VariableExpressionAst]) { continue }
         $key = Get-VariableKey $left
         $bindings[$key] += @($a)
@@ -218,8 +298,7 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
         }
         if ($right -isnot [CommandExpressionAst]) { continue }
         $value = $right.Expression
-        if ($value -is [ScriptBlockExpressionAst]) { $scriptBlocks[$a] = $true }
-        if ($value.StringConstantType -match 'Quoted$') { $literals[$key] += @($value.Value) }
+        if ($canBeBlock -and $value -is [ScriptBlockExpressionAst]) { $scriptBlocks[$a] = $true }
     }
     foreach ($site in $Targets) {
         $node = $tree.FindAll({
@@ -283,47 +362,34 @@ function Get-Removal($Text, $Offset, $Context, $Targets) {
                 }
             }
             $nested = @()
-            if ($payload -is [VariableExpressionAst]) {
-                $key = Get-VariableKey $payload
-                foreach ($literal in $literals[$key]) {
-                    $nested += @(Get-Removal $literal ($line - 1) "$owner/command" @())
+            foreach ($value in (Resolve-Value $payload)) {
+                if ($value.StringConstantType -match 'Quoted$') {
+                    $nested += @(Get-Removal $value.Value ($line - 1) "$owner/command" @())
                 }
-            } elseif ($payload.StringConstantType -match 'Quoted$') {
-                $nested = @(Get-Removal $payload.Value ($line - 1) "$owner/command" @())
             }
             if ($nested.Count) { $nested; continue }
-            $encoded = '(?i)(?:^|[\s"''])--?EncodedCommand\b["'']?[\s,]*["'']?([^\s,"'')]+)?'
-            if ($operation -match $encoded -or ($evidence -join ' ') -match $encoded) {
-                $argument = ([string]$Matches[1]).Trim('+')
-                $variable = '\$(?:\{(?<name>[^}]+)\}|(?<name>[\w:]+))'
-                if ($argument -match ('^' + $variable + '$')) {
-                    $values = $bindings[(Get-VariableKey $node $Matches.name)]
-                    $argument = ($values.Right.Extent.Text -join ' ').Trim("'`"")
-                }
-                $textToCheck += ' ' + $argument
-                if ($argument -match '^\(?\[Convert\]::ToBase64String\(' -and
-                    $textToCheck -match '\[Text\.Encoding\]::Unicode\.GetBytes\(') {
-                    if ($textToCheck -match ('Unicode\.GetBytes\(' + $variable)) {
-                        $values = $bindings[(Get-VariableKey $node $Matches.name)]
-                        $textToCheck += ' ' + ($values.Right.Extent.Text -join ' ')
+            $arguments = @(Get-EncodedArgument $node)
+            foreach ($assignment in $assigned) {
+                $arguments += @(Get-EncodedArgument $assignment.Right)
+            }
+            if ($arguments.Count) {
+                $unsafe = $false
+                foreach ($argument in $arguments) {
+                    foreach ($value in (Resolve-Value $argument)) {
+                        foreach ($decoded in (Get-EncodedBody $value)) {
+                            if ($decoded -is [Ast]) {
+                                $textToCheck += ' ' + $value.Extent.Text + ' ' + $decoded.Extent.Text
+                                if (Test-DeleteToken $textToCheck) { $unsafe = $true }
+                                continue
+                            }
+                            if (!$decoded) { $unsafe = $true; continue }
+                            $nested += @(Get-Removal $decoded ($line - 1) "$owner/encoded" @())
+                            if (Test-DeleteToken $decoded) { $unsafe = $true }
+                        }
                     }
-                    if (Test-DeleteToken $textToCheck) {
-                        Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
-                    }
-                    continue
                 }
-                try {
-                    $decoded = [Text.UnicodeEncoding]::new($false,$false,$true).GetString(
-                        [Convert]::FromBase64String($argument))
-                } catch {
-                    Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
-                    continue
-                }
-                $nested = @(Get-Removal $decoded ($line - 1) "$owner/encoded" @())
                 if ($nested.Count) { $nested }
-                elseif (!$decoded -or (Test-DeleteToken $decoded)) {
-                    Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources
-                }
+                elseif ($unsafe) { Write-Site $line $owner $statement.Extent.Text $operation -Sources $sources }
                 continue
             }
             if (!(Test-DeleteToken $textToCheck)) { continue }

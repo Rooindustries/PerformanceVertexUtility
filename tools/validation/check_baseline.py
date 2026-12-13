@@ -376,6 +376,25 @@ def fixture_cleanup_negative_controls():
     cases['mixed command'] = ([], {ps: mixed}, [f'{ps}:3: unsafe recursive'])
     recursive = '$c={param($p)\nRemove-Item -LiteralPath $p -Recurse -Force\n}\n& $c $root'
     cases['recursive block body'] = ([], {ps: recursive}, [f'{ps}:2: unsafe recursive'])
+    payload = r"'Remove-Item -LiteralPath C:\fixture -Recurse -Force'"
+    for label, source, argument, write, read, unsafe in (
+        ('encoded cast', f'$payload = {payload}', '[string]$payload', '$local:encoded', '$encoded', True),
+        ('encoded spaces', f'$payload = {payload}', ' $payload ', '$local:encoded', '$encoded', True),
+        ('encoded scoped read', f'$payload = {payload}', '[string]$payload', '$encoded', '$local:encoded', True),
+        ('encoded safe', "$payload = 'Get-Item $root'", '[string]$payload', '$local:encoded', '$encoded', False),
+        ('runtime delete', '$payload = "Remove-Item $root"', '[string]$payload', '$local:encoded', '$encoded', True),
+        ('runtime safe', '$payload = "Get-Item $root"', '[string]$payload', '$local:encoded', '$encoded', False),
+    ):
+        body = (f'{source}\n{write} = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes({argument}))\n'
+                f'pwsh -EncodedCommand {read}')
+        cases[label] = ([], {ps: body}, [f'{ps}:3: unsafe recursive'] if unsafe else [])
+    typed = '[string]$cmd = {Remove-Item}\n& $cmd -LiteralPath $root -Recurse -Force'
+    cases['string block'] = ([], {ps: typed}, [f'{ps}:2: unsafe recursive'])
+    cases['typed block'] = ([], {ps: '[scriptblock]$cmd = {Get-Item}\n& $cmd $root'}, [])
+    cases['typed file block'] = ([], {ps: '[scriptblock]' + block + '\n& $c $root'}, [])
+    for suffix in ('', '[0]', '.FullName'):
+        job = f"$files = @('x')\nStart-Job {{\n$files = {walk}\n$using:files{suffix} | Remove-Item -Force\n}}"
+        cases[f'using files{suffix}'] = ([], {ps: job}, [])
     script = f'$children = {walk}\nfunction Clear-Fixture {{ $script:children | Remove-Item -Force }}'
     cases['script read'] = ([], {ps: script}, [f'{ps}:2: unsafe recursive'])
     control = 'tools/validation/RedirectedFolders/Clear-DirectPoisonControl.ps1'
