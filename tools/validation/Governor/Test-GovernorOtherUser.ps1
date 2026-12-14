@@ -146,21 +146,20 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         Start-Sleep -Seconds 3
         try {
             if($sid){
-                $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
-                try {
-                    $markers=$base.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
-                    if($markers){try{foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $sid})){$markers.DeleteValue(($name + '|protected-at'),$false);$markers.DeleteValue($name,$false)}}finally{$markers.Dispose()}}
-                } finally {$base.Dispose()}
+                Remove-RooIndustriesGovernorRootMarkersForSid $sid
                 for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
             }
         } finally {
-            try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {Check $false ('Cleanup removes only recorded empty GovernorRoots levels: '+$_.Exception.Message)}
+            $levelCleanupFailed=$false
+            try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {$levelCleanupFailed=$true;Check $false ('Cleanup removes only recorded empty GovernorRoots levels: '+$_.Exception.Message)}
         }
         if($currentUser.Count){& net.exe user $account /delete 2>&1|Out-Null}
         $accountLeft=@(Get-LocalUser -ErrorAction Stop|Where-Object Name -EQ $account).Count -gt 0
-        if(-not $accountLeft -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -eq 0){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop}
+        $profileLeft=@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0
+        if(-not $accountLeft -and -not $profileLeft -and -not $levelCleanupFailed){Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop}
         $out.left=[ordered]@{account=$accountLeft;work=(Test-Path -LiteralPath $work);profile=if($sid){@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count}else{0};profileFolder=(Test-Path -LiteralPath ('C:\Users\'+$account));tasksKept=$keptTasks}
-        Check (-not $out.left.account -and -not $out.left.work -and $out.left.profile -eq 0) 'The second administrator account, its profile and the test folder are removed'
+        $workState=if($levelCleanupFailed){$out.left.work -and (Test-Path -LiteralPath $statePath) -and (Test-Path -LiteralPath $ownerPath)}else{-not $out.left.work}
+        Check (-not $out.left.account -and $out.left.profile -eq 0 -and $workState) 'Cleanup removes the account and profile, retaining the setup record when level cleanup fails'
         Check ($keptTasks.Count -eq 0) ('Cleanup removed only the test tasks that run as the test account'+$(if($keptTasks.Count){'; kept tasks it did not create: '+($keptTasks -join ', ')}else{''}))
     }
 }

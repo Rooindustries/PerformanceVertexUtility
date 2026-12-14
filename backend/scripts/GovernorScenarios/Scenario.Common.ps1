@@ -233,11 +233,15 @@ function Exit-Scenario {
         finally {if($owned){$owned.Dispose()}}
     }
     Start-Sleep -Milliseconds 500
+    $markers=$null
     try {
         $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
         if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     } catch {$problems.Add('Governor marker cleanup: '+$_.Exception.Message)}
-    finally {try {Remove-RooIndustriesGovernorRootsCreatedLevels $script:createdGovernorRoots} catch {$problems.Add('Governor roots key cleanup: '+$_.Exception.Message)}}
+    finally {
+        try {if($markers){$markers.Dispose()}} catch {$problems.Add('Governor marker handle cleanup: '+$_.Exception.Message)}
+        try {Remove-RooIndustriesGovernorRootsCreatedLevels $script:createdGovernorRoots} catch {$problems.Add('Governor roots key cleanup: '+$_.Exception.Message)}
+    }
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
         try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}
     }

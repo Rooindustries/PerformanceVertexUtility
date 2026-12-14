@@ -452,15 +452,42 @@ function Protect-RecoveryText([string]$Text) {
         [pscustomobject]@{Value=$env:COMPUTERNAME;Mask='<machine>'}
     )){
         if([string]::IsNullOrEmpty([string]$identity.Value)){continue}
-        $variants=@([string]$identity.Value)
-        $escaped=$identity.Value.Replace('\','\\')
-        if($escaped -cne $identity.Value){$variants+= $escaped}
-        foreach($variant in $variants){
-            $pattern='(?i)(?<![\p{L}\p{N}])'+[regex]::Escape($variant)+'(?![\p{L}\p{N}])'
-            $Text=[regex]::Replace($Text,$pattern,$identity.Mask)
+        $characters=[Collections.Generic.List[string]]::new()
+        foreach($character in ([string]$identity.Value).ToCharArray()){
+            $forms=[Collections.Generic.List[string]]::new()
+            $forms.Add([regex]::Escape([string]$character))
+            $codes=[Collections.Generic.List[int]]::new()
+            foreach($variant in @([int]$character,[int][char]::ToUpperInvariant($character),[int][char]::ToLowerInvariant($character))){if(-not $codes.Contains($variant)){$codes.Add($variant)}}
+            foreach($code in $codes){$forms.Add([regex]::Escape(('\u'+$code.ToString('x4'))))}
+            switch([int]$character){
+                8 {$forms.Add([regex]::Escape('\b'))}
+                9 {$forms.Add([regex]::Escape('\t'))}
+                10 {$forms.Add([regex]::Escape('\n'))}
+                12 {$forms.Add([regex]::Escape('\f'))}
+                13 {$forms.Add([regex]::Escape('\r'))}
+                34 {$forms.Add([regex]::Escape('\"'))}
+                47 {$forms.Add([regex]::Escape('\/'))}
+                92 {$forms.Add([regex]::Escape('\\'))}
+            }
+            $characters.Add('(?:'+($forms -join '|')+')')
         }
+        $pattern='(?i)(?<![\p{L}\p{N}])'+($characters -join '')+'(?![\p{L}\p{N}])'
+        $Text=[regex]::Replace($Text,$pattern,$identity.Mask)
     }
-    $Text=[regex]::Replace($Text,'(?i)(\\+Users\\+)[^\\/"]+','${1}<user>')
+    $usersCharacters=[Collections.Generic.List[string]]::new()
+    foreach($character in 'Users'.ToCharArray()){
+        $forms=[Collections.Generic.List[string]]::new()
+        $forms.Add([regex]::Escape([string]$character))
+        $codes=[Collections.Generic.List[int]]::new()
+        foreach($variant in @([int]$character,[int][char]::ToUpperInvariant($character),[int][char]::ToLowerInvariant($character))){if(-not $codes.Contains($variant)){$codes.Add($variant)}}
+        foreach($code in $codes){$forms.Add([regex]::Escape(('\u'+$code.ToString('x4'))))}
+        $usersCharacters.Add('(?:'+($forms -join '|')+')')
+    }
+    $separator='(?:\\u005c|\\u002f|\\/|\\+(?!u[0-9a-f]{4})|/)'
+    $jsonQuote=[regex]::Escape('\"')
+    $unicodeQuote=[regex]::Escape('\u0022')
+    $segment='(?:(?!'+$separator+'|'+$jsonQuote+'|'+$unicodeQuote+'|")(?:(?:\\u[0-9a-f]{4})|[^\\/"]))+'
+    $Text=[regex]::Replace($Text,'(?i)('+ $separator +($usersCharacters -join '')+$separator+')'+$segment,'${1}<user>')
     [regex]::Replace($Text,'(?i)S-1-\d+(?:-\d+)+','<sid>')
 }
 function Assert-RecoveryEqual($Expected,$Actual,[string]$Label) {

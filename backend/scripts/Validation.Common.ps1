@@ -150,6 +150,24 @@ function Remove-RooIndustriesGovernorRootsCreatedLevels([string[]]$Levels) {
     }
 }
 
+function Remove-RooIndustriesGovernorRootMarkersForSid([string]$Sid) {
+    if(-not $Sid){return}
+    $base=$null
+    $markers=$null
+    try {
+        $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
+        try {
+            $markers=$base.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
+            if($markers){
+                foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $Sid})){
+                    $markers.DeleteValue(($name + '|protected-at'),$false)
+                    $markers.DeleteValue($name,$false)
+                }
+            }
+        } finally {if($markers){$markers.Dispose()}}
+    } finally {if($base){$base.Dispose()}}
+}
+
 function Wait-RooIndustriesValidationProcess {
     param([System.Diagnostics.Process]$Process, [int]$TimeoutSeconds = 5)
     if ($null -eq $Process) { return }

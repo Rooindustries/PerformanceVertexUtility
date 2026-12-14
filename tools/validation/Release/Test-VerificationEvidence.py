@@ -42,6 +42,29 @@ suite_cases = {
     'suite-known-skip-other-suite': ('tweaks', f"'PASS a';'{share_skip}'", 'FAIL', False),
     'suite-known-skip-guard-data-change': ('optimizer-core', f"[IO.Directory]::CreateDirectory((Join-Path $local 'RooIndustriesOptimizationSuite'))|Out-Null;[IO.File]::WriteAllText((Join-Path $local 'RooIndustriesOptimizationSuite\\guard-fixture.txt'),'fixture');'PASS a';'{core_skip}'", 'FAIL', True),
 }
+
+def powershell_literal(value):
+    return "'" + value.replace("'", "''") + "'"
+
+def recovery_redaction_body(profile, user, machine, text, expected):
+    return "\n".join((
+        f"$env:USERPROFILE={powershell_literal(profile)}",
+        f"$env:USERNAME={powershell_literal(user)}",
+        f"$env:COMPUTERNAME={powershell_literal(machine)}",
+        f"$actual=Protect-RecoveryText {powershell_literal(text)}",
+        f"if($actual -cne {powershell_literal(expected)}){{throw 'Recovery text differs from the expected redaction'}}",
+        "'PASS recovery text redaction'",
+    ))
+
+for name, profile, user, machine, text, expected in (
+    ('suite-redaction-apostrophe-powershell-51', '', "privacyzebra'quokka", '', r'identity=privacyzebra\u0027quokka; unrelated=keep', 'identity=<user>; unrelated=keep'),
+    ('suite-redaction-apostrophe-powershell-7', '', "privacyotter'lynx", '', "identity=privacyotter'lynx; unrelated=keep", 'identity=<user>; unrelated=keep'),
+    ('suite-redaction-profile-json-path', r"C:\Users\Client\privacyfox'badger", '', '', r'path=C:\\Users\\Client\\privacyfox\u0027badger\\Documents\\note.txt; unrelated=keep', r'path=<profile>\\Documents\\note.txt; unrelated=keep'),
+    ('suite-redaction-escaped-users-segment', r'C:\Users\Client\privacycurrent', 'privacycurrent', 'privacy-machine', r'path=C:\\\u0055sers\\privacyotter\u0027lynx\\Documents; unrelated=keep', r'path=C:\\\u0055sers\\<user>\\Documents; unrelated=keep'),
+    ('suite-redaction-unrelated-content', r'C:\Users\Client\privacycurrent', 'privacycurrent', 'privacy-machine', 'unrelated evidence remains byte-for-byte', 'unrelated evidence remains byte-for-byte'),
+):
+    suite_cases[name] = ('recovery-redaction', recovery_redaction_body(profile, user, machine, text, expected), 'PASS', False)
+
 failures = []
 with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch:
     env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'ProgramFiles')}
@@ -69,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
             failures.append(name)
     loader = "\n".join((
         "$ast=[Management.Automation.Language.Parser]::ParseFile($env:RUNNER,[ref]$null,[ref]$null)",
-        "$names=@('Log','Check','Skip','Resolve-SkipRules','Get-DataFolderState','Run')",
+        "$names=@('Log','Check','Skip','Resolve-SkipRules','Get-DataFolderState','Run','Protect-RecoveryText')",
         "$functions=@($ast.FindAll({",
         "    param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and",
         "        $x.Name -in $names",
@@ -96,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr + log)
         lines = [line.split(' ', 1)[1] for line in log.splitlines() if ' ' in line]
         expected_failures = int(expected == 'FAIL') + int(guard_data)
-        outcome = 'SKIP' if lines and all(line.startswith(f'SKIP {suite} exit 0 ') for line in lines) and 'failures=0' in result.stdout else 'FAIL' if any(line.startswith(f'FAIL {suite} exit ') for line in lines) and f'failures={expected_failures}' in result.stdout else 'other'
+        outcome = 'PASS' if lines and all(line.startswith(f'PASS {suite} exit 0 ') for line in lines) and 'failures=0' in result.stdout else 'SKIP' if lines and all(line.startswith(f'SKIP {suite} exit 0 ') for line in lines) and 'failures=0' in result.stdout else 'FAIL' if any(line.startswith(f'FAIL {suite} exit ') for line in lines) and f'failures={expected_failures}' in result.stdout else 'other'
         suite_output = (evidence / ('validators-' + suite + '.txt')).read_text(encoding='utf-8-sig') if (evidence / ('validators-' + suite + '.txt')).exists() else ''
         guard_counted = not guard_data or ('PASS lines 1, FAIL lines 1, SKIP lines 1' in log and 'FAIL ' not in suite_output and not any(line.startswith(f'SKIP {suite} exit 0 ') for line in lines))
         passed = result.returncode == 0 and outcome == expected and guard_counted and (expected != 'SKIP' or all(line.endswith(' :: ' + core_skip) for line in lines))

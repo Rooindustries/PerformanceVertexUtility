@@ -45,7 +45,7 @@ try {
     }
     $manifest|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $source 'source-verification.json') -Encoding UTF8
     foreach($run in @(
-        @{name='Test-GovernorOtherUserCleanup.ps1';passes=18;arguments=@('-OutDir',(Join-Path $fixture 'other-user'))},
+        @{name='Test-GovernorOtherUserCleanup.ps1';passes=20;arguments=@('-OutDir',(Join-Path $fixture 'other-user'))},
         @{name='Test-GovernorOtherUserInterrupted.ps1';passes=3;arguments=@()},
         @{name='Test-GovernorEnvironmentCleanup.ps1';passes=6;arguments=@('-Script',(Join-Path $PSScriptRoot 'GovernorScenarios\Launcher.ps1'),'-OutDir',(Join-Path $fixture 'environment'))},
         @{name='Test-GovernorFixtureCleanup.ps1';passes=3;arguments=@('-Script',(Join-Path $governor 'Test-GovernorSetupFallbacks.ps1'),'-OutDir',(Join-Path $fixture 'identity'))},
