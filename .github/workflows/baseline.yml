@@ -143,68 +143,97 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: tools/validation/requirements.txt
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-single-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-single-
-            nuget-${{ runner.os }}-
-      - run: python -m pip install -r tools/validation/requirements.txt
-      - name: Protect the app data folder as the app does on first start
+      - name: Runner token probe
         shell: powershell
-        run: .\tools\scripts\Initialize-CiDataFolder.ps1
-      - name: Backend regression suite
-        shell: powershell
-        env:
-          SHARD_NAME: ${{ inputs.shard }}
-          TEST_NAME: ${{ inputs.test_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          @'
-          import os, re, subprocess, sys
-          from pathlib import Path
-          import yaml
-
-          shard = os.environ.get('SHARD_NAME', '').strip()
-          test_name = os.environ.get('TEST_NAME', '').strip()
-          if shard and test_name:
-              sys.exit('Pass either shard or test_name, not both.')
-          if test_name:
-              if not re.fullmatch(r'Test-[A-Za-z0-9._-]+\.ps1', test_name):
-                  sys.exit(f'Invalid test_name: {test_name!r}')
-              if not (Path('backend/scripts') / test_name).is_file():
-                  sys.exit(f'Unknown test_name: {test_name!r}')
-              args = ['-TestName', test_name]
-          else:
-              wf = yaml.safe_load(Path('.github/workflows/baseline.yml').read_text(encoding='utf-8'))
-              by_shard = {
-                  row['shard']: row['arguments'].split()
-                  for row in wf['jobs']['windows']['strategy']['matrix']['include']
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Security.Principal;
+          public static class RunnerToken
+          {
+              [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+              [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+              [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+              [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int needed);
+              public static IntPtr Own()
+              {
+                  IntPtr token;
+                  if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out token)) throw new System.ComponentModel.Win32Exception();
+                  return token;
               }
-              if shard not in by_shard:
-                  sys.exit(f'Unknown shard: {shard!r}. Expected one of: {", ".join(by_shard)}')
-              args = by_shard[shard]
-          rc = subprocess.call([
-              'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-              '-File', 'tools/scripts/Test-Baseline.ps1', *args,
-          ])
-          sys.exit(rc)
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-validation-single
-          path: artifacts/validation/
+              static int Read(IntPtr token, int infoClass, IntPtr buffer)
+              {
+                  int needed;
+                  return GetTokenInformation(token, infoClass, buffer, 1024, out needed) ? 0 : Marshal.GetLastWin32Error();
+              }
+              public static string User(IntPtr token)
+              {
+                  IntPtr buffer = Marshal.AllocHGlobal(1024);
+                  try { int error = Read(token, 1, buffer); return error == 0 ? new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value : "error " + error; }
+                  finally { Marshal.FreeHGlobal(buffer); }
+              }
+              public static IntPtr Linked(IntPtr token, out int error)
+              {
+                  IntPtr buffer = Marshal.AllocHGlobal(1024);
+                  try { error = Read(token, 19, buffer); return error == 0 ? Marshal.ReadIntPtr(buffer) : IntPtr.Zero; }
+                  finally { Marshal.FreeHGlobal(buffer); }
+              }
+              public static string Describe(IntPtr token, string label)
+              {
+                  IntPtr buffer = Marshal.AllocHGlobal(1024);
+                  try
+                  {
+                      var text = new System.Text.StringBuilder();
+                      int error = Read(token, 18, buffer);
+                      text.AppendLine(label + " ElevationType: " + (error == 0 ? Marshal.ReadInt32(buffer) + " (1 Default, 2 Full, 3 Limited)" : "error " + error));
+                      error = Read(token, 20, buffer);
+                      text.AppendLine(label + " IsElevated: " + (error == 0 ? (Marshal.ReadInt32(buffer) != 0).ToString() : "error " + error));
+                      error = Read(token, 25, buffer);
+                      text.AppendLine(label + " Integrity: " + (error == 0 ? new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value : "error " + error));
+                      error = Read(token, 10, buffer);
+                      text.AppendLine(label + (error == 0
+                          ? " TokenType: " + Marshal.ReadInt32(buffer, 24) + " (1 Primary, 2 Impersonation) ImpersonationLevel: " + Marshal.ReadInt32(buffer, 28)
+                            + " (1 Identification, 2 Impersonation) LogonLuid: " + Marshal.ReadInt64(buffer, 8).ToString("x")
+                          : " Statistics: error " + error));
+                      return text.ToString();
+                  }
+                  finally { Marshal.FreeHGlobal(buffer); }
+              }
+          }
+          '@
+          $policy = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          foreach ($name in 'EnableLUA', 'ConsentPromptBehaviorAdmin', 'FilterAdministratorToken', 'LocalAccountTokenFilterPolicy') { "$name = $($policy.$name)" }
+          $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          "OS: $($os.ProductName) $($os.DisplayVersion) build $($os.CurrentBuild).$($os.UBR)"
+          $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+          "Runner user is LocalSystem: $($user.IsWellKnown('LocalSystemSid'))"
+          "Runner user is LocalService or NetworkService: $($user.IsWellKnown('LocalServiceSid') -or $user.IsWellKnown('NetworkServiceSid'))"
+          "Runner user RID: $($user.Value.Split('-')[-1])"
+          "Runner session id: $((Get-Process -Id $PID).SessionId)"
+          $chain = @(); $process = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
+          while ($process -and $chain.Count -lt 8) { $chain += $process.Name; $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ParentProcessId)" }
+          "Process chain: $($chain -join ' <- ')"
+          '--- whoami /groups (account-specific group names masked)'
+          whoami /groups /fo csv | ConvertFrom-Csv | ForEach-Object {
+            $name = if ($_.SID -like 'S-1-5-21-*') { '<account-specific group>' } else { $_.'Group Name' }
+            '{0} | {1} | {2}' -f $name, $_.Type, $_.Attributes
+          }
+          '--- whoami /priv'
+          whoami /priv /fo csv | ConvertFrom-Csv | ForEach-Object { '{0} | {1}' -f $_.'Privilege Name', $_.State }
+          '--- tokens'
+          $own = [RunnerToken]::Own()
+          [RunnerToken]::Describe($own, 'Runner')
+          $code = 0
+          $linked = [RunnerToken]::Linked($own, [ref]$code)
+          if ($linked -eq [IntPtr]::Zero) { "TokenLinkedToken: absent (Win32 $code)" } else {
+            'TokenLinkedToken: present'
+            [RunnerToken]::Describe($linked, 'Linked')
+            "Linked user SID equals runner user SID: $([RunnerToken]::User($linked) -eq [RunnerToken]::User($own))"
+            [void][RunnerToken]::CloseHandle($linked)
+          }
+          [void][RunnerToken]::CloseHandle($own)
   verify-shards:
     needs: windows
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
