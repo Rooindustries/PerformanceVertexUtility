@@ -321,13 +321,20 @@ internal sealed class PublicationAppLaunch : IDisposable
             directory = Path.Combine(Path.GetTempPath(), "RooIndustriesValidation-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             var resultPath = Path.Combine(directory, "desktop-probe.result");
+            var appSaveDirectory = Path.Combine(directory, "x1a");
+            Directory.CreateDirectory(appSaveDirectory);
+            File.WriteAllText(Path.Combine(appSaveDirectory, "state.json"), "old");
+            File.WriteAllBytes(Path.Combine(appSaveDirectory, "app-save.bytes"), Encoding.UTF8.GetBytes("app-new"));
+            File.WriteAllText(Path.Combine(appSaveDirectory, "runner-facts.json"),
+                JsonSerializer.Serialize(ReadCurrentTokenFacts()));
             launcher = new PublicationAppLaunch(runtime, resultPath);
             launcher.Start();
             lines.AddRange(launcher.WaitForProbe(TimeSpan.FromMinutes(8))
                 .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
+            Directory.Delete(appSaveDirectory, true);
             failed = lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase) ||
                 line.StartsWith("BLOCKED:", StringComparison.OrdinalIgnoreCase));
-            var expectedRows = new[] { "a", "P", "T", "S5", "S5g", "X1", "X1U", "HEAP" };
+            var expectedRows = new[] { "a", "P", "T", "X1", "X1U", "X1A", "S4S", "NS" };
             var missingRows = expectedRows.Where(row => !lines.Any(line => row == "T"
                 ? line.StartsWith("T ", StringComparison.OrdinalIgnoreCase)
                 : line.StartsWith(row + ":", StringComparison.OrdinalIgnoreCase))).ToArray();
@@ -392,7 +399,6 @@ internal sealed class PublicationAppLaunch : IDisposable
                 throw new ProbeAbortException("The runner and S4U token account do not match.");
             AppendTokenFacts("S4U filtered", token, lines, domain, user, runnerSidValue);
             AppendLauncherJobFacts(lines);
-            AppendDesktopProbeHeap(logonSid, lines, domain, user, runnerSidValue);
             var rows = new[]
             {
                 new DesktopProbeRow("a", DesktopProbeToken.FilteredS4u, false, false),
@@ -414,9 +420,10 @@ internal sealed class PublicationAppLaunch : IDisposable
                     lines.Add(row.Name + ": " + FormatProbeException(error, domain, user, runnerSidValue));
                 }
             }
-            RunDesktopProbeServiceLogonRows(domain, user, runtime, runnerSidValue, lines,
+            var sessions = RunDesktopProbeInteractiveSessionRows(token, runtime, resultPath, lines,
                 domain, user, runnerSidValue);
-            RunDesktopProbeInteractiveSessionRows(token, runtime, lines, domain, user, runnerSidValue);
+            RunDesktopProbeServiceGroupRow(domain, user, runtime, lines, domain, user, runnerSidValue);
+            RunDesktopProbeNoActiveSessionRow(sessions, lines);
         }
         catch (Exception error)
         {
@@ -867,62 +874,63 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
     }
 
-    private static void RunDesktopProbeInteractiveSessionRows(SafeAccessTokenHandle filteredToken,
-        string runtime, List<string> lines, params string[] sensitive)
+    private static IReadOnlyList<WtsSessionState> RunDesktopProbeInteractiveSessionRows(
+        SafeAccessTokenHandle filteredToken, string runtime, string probeResultPath, List<string> lines,
+        params string[] sensitive)
     {
+        IReadOnlyList<WtsSessionState> sessions;
+        try
+        {
+            sessions = ReadWtsSessions();
+            lines.Add("X1 sessions: " + string.Join(", ", sessions.Select(session =>
+                session.SessionId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" +
+                session.State.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        }
+        catch (Exception error)
+        {
+            lines.Add("X1 sessions: " + FormatProbeException(error, sensitive));
+            sessions = Array.Empty<WtsSessionState>();
+        }
+
+        var console = WTSGetActiveConsoleSessionId();
+        lines.Add("X1 target session: " +
+            console.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        int targetSession;
+        try { targetSession = SelectInteractiveSession(console, sessions); }
+        catch (NoActiveInteractiveSessionException error)
+        {
+            AppendInteractiveSessionFailures(lines, error.Message);
+            return sessions;
+        }
+
         SafeAccessTokenHandle? tokenX = null;
         try
         {
-            try
-            {
-                lines.Add("X1 sessions: " + ReadWtsSessionStates());
-            }
+            try { tokenX = DuplicateProbePrimaryToken(filteredToken, "S4U token", 0x0000018B); }
             catch (Exception error)
             {
                 var detail = FormatProbeException(error, sensitive);
-                lines.Add("X1 sessions: " + detail);
-                lines.Add("X1: SKIP " + detail);
-                lines.Add("X1U: SKIP " + detail);
-                return;
+                lines.Add("X1: " + detail);
+                lines.Add("X1U: " + detail);
+                lines.Add("X1A: " + detail);
+                lines.Add("X1U station own LUID: false");
+                return sessions;
             }
 
-            var targetSession = WTSGetActiveConsoleSessionId();
-            lines.Add("X1 target session: " +
-                targetSession.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (targetSession == uint.MaxValue || targetSession == 0)
-            {
-                lines.Add("X1: SKIP no interactive console session");
-                lines.Add("X1U: SKIP no interactive console session");
-                return;
-            }
-
-            try { tokenX = DuplicatePrimaryToken(filteredToken, "S4U token"); }
-            catch (Exception error)
-            {
-                var detail = FormatProbeException(error, sensitive);
-                lines.Add("X1: SKIP " + detail);
-                lines.Add("X1U: SKIP " + detail);
-                return;
-            }
-
-            string? setSessionError = null;
             try
             {
-                var sessionId = unchecked((int)targetSession);
                 using (new PrivilegeScope("Set validation token session", "SeTcbPrivilege"))
                 {
-                    if (!SetTokenInformation(tokenX, 12, ref sessionId, sizeof(int)))
-                        setSessionError = "Win32 0x" +
-                            Marshal.GetLastWin32Error().ToString("X8");
+                    if (!SetTokenInformation(tokenX, 12, ref targetSession, 4))
+                        throw Failure("SetTokenInformation(TokenSessionId)", Marshal.GetLastWin32Error());
                 }
             }
-            catch (Exception error) { setSessionError = FormatProbeException(error, sensitive); }
-            if (setSessionError is not null)
+            catch (Exception error)
             {
-                lines.Add("X1 SetTokenInformation(TokenSessionId): " + setSessionError);
-                lines.Add("X1: SKIP " + setSessionError);
-                lines.Add("X1U: SKIP " + setSessionError);
-                return;
+                var detail = FormatProbeException(error, sensitive);
+                lines.Add("X1 SetTokenInformation(TokenSessionId): " + detail);
+                AppendInteractiveSessionFailures(lines, detail);
+                return sessions;
             }
             lines.Add("X1 SetTokenInformation(TokenSessionId): ok");
 
@@ -930,26 +938,61 @@ internal sealed class PublicationAppLaunch : IDisposable
                 NoPrivateStation: true);
             try
             {
-                RunDesktopProbeRow(row, tokenX, runtime, GetLogonSid(tokenX), ReadTokenUserSid(tokenX),
+                RunDesktopProbeRow(row, tokenX!, runtime, GetLogonSid(tokenX!), ReadTokenUserSid(tokenX!),
                     lines, sensitive);
             }
-            catch (ProbeAbortException) { throw; }
             catch (Exception error) { lines.Add("X1: " + FormatProbeException(error, sensitive)); }
 
+            var user32Start = lines.Count;
             var user32Row = new DesktopProbeRow("X1U", DesktopProbeToken.FilteredS4u, false, false,
                 NoPrivateStation: true, CreationFlags: 0x0000000E, CommandPrompt: true);
             try
             {
-                RunDesktopProbeRow(user32Row, tokenX, runtime, GetLogonSid(tokenX), ReadTokenUserSid(tokenX),
+                RunDesktopProbeRow(user32Row, tokenX!, runtime, GetLogonSid(tokenX!), ReadTokenUserSid(tokenX!),
                     lines, sensitive);
             }
-            catch (ProbeAbortException) { throw; }
             catch (Exception error) { lines.Add("X1U: " + FormatProbeException(error, sensitive)); }
+            var stationOwnLuid = false;
+            try
+            {
+                const string stationPrefix = "X1U station: ";
+                var stationLine = lines.Skip(user32Start).LastOrDefault(line =>
+                    line.StartsWith(stationPrefix, StringComparison.Ordinal));
+                var stationName = stationLine is null ? null : stationLine[stationPrefix.Length..].Trim();
+                stationOwnLuid = string.Equals(stationName, GetProbeLogonSessionStationName(tokenX!),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception error)
+            {
+                lines.Add("X1U station own LUID check: " + FormatProbeException(error, sensitive));
+            }
+            lines.Add("X1U station own LUID: " + stationOwnLuid.ToString().ToLowerInvariant());
+
+            try { RunDesktopProbeAppSaveChild(tokenX!, runtime, probeResultPath, lines, sensitive); }
+            catch (Exception error) { lines.Add("X1A: " + FormatProbeException(error, sensitive)); }
+            return sessions;
         }
         finally { tokenX?.Dispose(); }
     }
 
-    private static string ReadWtsSessionStates()
+    private static void AppendInteractiveSessionFailures(List<string> lines, string detail)
+    {
+        foreach (var row in new[] { "X1", "X1U", "X1A" })
+            lines.Add(row + ": FAIL " + detail);
+        lines.Add("X1U station own LUID: false");
+    }
+
+    private static int SelectInteractiveSession(uint console, IReadOnlyList<WtsSessionState> sessions)
+    {
+        var selected = sessions.FirstOrDefault(session => session.SessionId == console);
+        var state = selected is null ? "missing" :
+            selected.State.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (console == uint.MaxValue || console == 0 || selected is null || selected.State != 0)
+            throw new NoActiveInteractiveSessionException(console, state);
+        return checked((int)console);
+    }
+
+    private static IReadOnlyList<WtsSessionState> ReadWtsSessions()
     {
         IntPtr sessions = IntPtr.Zero;
         try
@@ -958,21 +1001,288 @@ internal sealed class PublicationAppLaunch : IDisposable
                 throw Failure("WTSEnumerateSessionsW", Marshal.GetLastWin32Error());
             if (count < 0 || count > 65536)
                 throw new InvalidOperationException("WTSEnumerateSessionsW returned an invalid count.");
-            var rows = new List<string>(count);
+            var rows = new List<WtsSessionState>(count);
             var size = Marshal.SizeOf<WtsSessionInfo>();
             for (var index = 0; index < count; index++)
             {
                 var session = Marshal.PtrToStructure<WtsSessionInfo>(IntPtr.Add(sessions, checked(index * size)));
-                rows.Add(session.SessionId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" +
-                    session.State.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                rows.Add(new WtsSessionState(session.SessionId, session.State));
             }
-            return string.Join(", ", rows);
+            return rows;
         }
         finally
         {
             if (sessions != IntPtr.Zero) WTSFreeMemory(sessions);
         }
     }
+
+    private static void RunDesktopProbeServiceGroupRow(string domain, string user, string runtime,
+        List<string> lines, params string[] sensitive)
+    {
+        SafeAccessTokenHandle? source = null;
+        SafeAccessTokenHandle? token = null;
+        try
+        {
+            try
+            {
+                source = CreateS4UToken(domain, user, addServiceGroup: true);
+                lines.Add("S4S LsaLogonUser: ok");
+            }
+            catch (Exception error)
+            {
+                var detail = FormatProbeException(error, sensitive);
+                lines.Add("S4S LsaLogonUser: " + detail);
+                lines.Add("S4S SERVICE group: unavailable");
+                lines.Add("S4S: " + detail);
+                return;
+            }
+
+            try { token = PublicationAccessChecks.StandardUser(source, true); }
+            catch (Exception error)
+            {
+                var detail = FormatProbeException(error, sensitive);
+                lines.Add("S4S SERVICE group: unavailable");
+                lines.Add("S4S: " + detail);
+                return;
+            }
+
+            try
+            {
+                var attributes = ReadTokenGroupAttributes(token,
+                    new SecurityIdentifier(WellKnownSidType.ServiceSid, null));
+                lines.Add("S4S SERVICE group: present 0x" + attributes.ToString("X8"));
+            }
+            catch (InvalidOperationException error) when
+                (error.Message == "A requested token group was not present.")
+            {
+                lines.Add("S4S SERVICE group: absent");
+            }
+            catch (Exception error)
+            {
+                lines.Add("S4S SERVICE group: " + FormatProbeException(error, sensitive));
+            }
+
+            try
+            {
+                var row = new DesktopProbeRow("S4S", DesktopProbeToken.FilteredS4u, false, false);
+                RunDesktopProbeRow(row, token!, runtime, GetLogonSid(token!), ReadTokenUserSid(token!), lines,
+                    sensitive);
+            }
+            catch (Exception error) { lines.Add("S4S: " + FormatProbeException(error, sensitive)); }
+        }
+        finally
+        {
+            Exception? cleanupError = null;
+            cleanupError = DisposeOwned(cleanupError, token);
+            cleanupError = DisposeOwned(cleanupError, source);
+            if (cleanupError is not null)
+                lines.Add("cleanup failed: S4S " + FormatProbeException(cleanupError, sensitive));
+        }
+    }
+
+    private static void RunDesktopProbeNoActiveSessionRow(IReadOnlyList<WtsSessionState> sessions,
+        List<string> lines)
+    {
+        try
+        {
+            var selected = SelectInteractiveSession(uint.MaxValue, sessions);
+            lines.Add("NS: BUG returned " + selected.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (NoActiveInteractiveSessionException error) { lines.Add("NS: " + error.Message); }
+        catch (Exception error) { lines.Add("NS: " + FormatProbeException(error)); }
+    }
+
+    private static void RunDesktopProbeAppSaveChild(SafeAccessTokenHandle token, string runtime,
+        string probeResultPath, List<string> lines, params string[] sensitive)
+    {
+        var probeDirectory = Path.GetDirectoryName(probeResultPath) ??
+            throw new InvalidOperationException("The desktop probe result directory is unknown.");
+        var appSaveDirectory = Path.Combine(probeDirectory, "x1a");
+        var inputPath = Path.Combine(appSaveDirectory, "app-save.bytes");
+        var statePath = Path.Combine(appSaveDirectory, "state.json");
+        var readyPath = Path.Combine(appSaveDirectory, "app-save.ready");
+        var goPath = Path.Combine(appSaveDirectory, "app-save.go");
+        var errorPath = Path.Combine(appSaveDirectory, "app-save.error");
+        var runnerFactsPath = Path.Combine(appSaveDirectory, "runner-facts.json");
+        var runnerFacts = JsonSerializer.Deserialize<PublicationTokenFacts>(File.ReadAllText(runnerFactsPath)) ??
+            throw new InvalidOperationException("The runner returned no app-save token facts.");
+        var command = PublicationAccessChecks.ValidationCommand(runtime, "--publication-app-save-child",
+            inputPath, statePath, readyPath, goPath, errorPath);
+        var commandLine = new StringBuilder(command.CommandLine);
+        var desktopPath = Marshal.StringToHGlobalUni(string.Empty);
+        SafeProcessHandle? process = null;
+        SafeWaitHandle? thread = null;
+        IDisposable? job = null;
+        Exception? cleanupError = null;
+        uint? childExitCode = null;
+        var stateMatches = false;
+        try
+        {
+            var startup = new PublicationAccessChecks.StartupInfo
+            {
+                Size = (uint)Marshal.SizeOf<PublicationAccessChecks.StartupInfo>(),
+                Desktop = desktopPath
+            };
+            PublicationAccessChecks.ProcessInformation info;
+            using (new PrivilegeScope("Create a validation app child",
+                "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege"))
+            {
+                if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero, IntPtr.Zero,
+                    false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
+                    throw Failure("CreateProcessAsUserW", Marshal.GetLastWin32Error());
+                process = new SafeProcessHandle(info.Process, true);
+                thread = new SafeWaitHandle(info.Thread, true);
+                job = OwnJob(process);
+            }
+
+            if (process is null || thread is null)
+                throw new InvalidOperationException("CreateProcessAsUserW returned incomplete app save handles.");
+            AppendChildJobFacts("X1A", process, lines);
+            AppendChildTokenFacts("X1A", process, info.ProcessId, lines, sensitive);
+            if (ResumeThread(thread) == uint.MaxValue)
+                throw Failure("ResumeThread", Marshal.GetLastWin32Error());
+
+            PublicationTokenFacts childFacts;
+            try
+            {
+                childFacts = WaitForDesktopProbeAppReady(process, readyPath, errorPath,
+                    TimeSpan.FromSeconds(120));
+            }
+            catch (ProbeAppReadyException error)
+            {
+                lines.Add("X1A: FAIL ready " + error.Reason);
+                if (!string.IsNullOrWhiteSpace(error.ErrorText))
+                    lines.Add("X1A ready error: " + MaskProbeText(error.ErrorText, sensitive));
+                return;
+            }
+
+            var userMatches = childFacts.UserSid == runnerFacts.UserSid;
+            var separateLogon = childFacts.LogonHigh != runnerFacts.LogonHigh ||
+                childFacts.LogonLow != runnerFacts.LogonLow;
+            lines.Add("X1A ready: user==runner " + userMatches.ToString().ToLowerInvariant() +
+                "; elevated " + childFacts.IsElevated.ToString().ToLowerInvariant() +
+                "; integrity 0x" + childFacts.IntegrityRid.ToString("X8") +
+                "; separate logon " + separateLogon.ToString().ToLowerInvariant());
+
+            Exception? saveError = null;
+            try
+            {
+                File.WriteAllText(goPath, "go");
+                var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 5000);
+                if (wait == 0x102)
+                {
+                    if (PublicationAccessChecks.GetExitCodeProcess(process.DangerousGetHandle(), out var activeCode))
+                        childExitCode = activeCode;
+                    throw new TimeoutException("The app save child did not exit within 5 seconds.");
+                }
+                if (wait != 0)
+                    throw Failure("WaitForSingleObject(app save child)", Marshal.GetLastWin32Error());
+                if (!PublicationAccessChecks.GetExitCodeProcess(process.DangerousGetHandle(), out var exitCode))
+                    throw Failure("GetExitCodeProcess(app save child)", Marshal.GetLastWin32Error());
+                childExitCode = exitCode;
+                stateMatches = File.ReadAllBytes(statePath).SequenceEqual(File.ReadAllBytes(inputPath));
+            }
+            catch (Exception error) { saveError = error; }
+
+            if (!childExitCode.HasValue &&
+                PublicationAccessChecks.GetExitCodeProcess(process.DangerousGetHandle(), out var currentCode))
+                childExitCode = currentCode;
+            var reportedExitCode = childExitCode.GetValueOrDefault(uint.MaxValue);
+            lines.Add("X1A save: state bytes match " + stateMatches.ToString().ToLowerInvariant() +
+                "; child exit 0x" + reportedExitCode.ToString("X8"));
+            if (saveError is not null)
+                lines.Add("X1A save failure: " + FormatProbeException(saveError, sensitive));
+            if (saveError is not null || !stateMatches || reportedExitCode != 0)
+            {
+                try
+                {
+                    if (File.Exists(errorPath))
+                        lines.Add("X1A save error: " + MaskProbeText(File.ReadAllText(errorPath), sensitive));
+                }
+                catch (Exception error)
+                {
+                    lines.Add("X1A save error: " + FormatProbeException(error, sensitive));
+                }
+            }
+            lines.Add("X1A: CreateProcessAsUserW ok; app save " +
+                (saveError is null && stateMatches && reportedExitCode == 0 ? "ok" : "failed") +
+                "; child exit 0x" + reportedExitCode.ToString("X8"));
+        }
+        catch (Exception error)
+        {
+            lines.Add("X1A: " + FormatProbeException(error, sensitive));
+        }
+        finally
+        {
+            if (process is not null)
+            {
+                try
+                {
+                    var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0);
+                    if (wait == 0x102)
+                    {
+                        if (!PublicationAccessChecks.TerminateProcess(process.DangerousGetHandle(), 1))
+                            throw Failure("TerminateProcess(app save child cleanup)", Marshal.GetLastWin32Error());
+                        wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 10000);
+                        if (wait == 0x102)
+                            throw Failure("WaitForSingleObject(app save child cleanup)", 258);
+                    }
+                    if (wait != 0)
+                        throw Failure("WaitForSingleObject(app save child cleanup)", Marshal.GetLastWin32Error());
+                }
+                catch (Exception error) { cleanupError = CombineFailure(cleanupError, error); }
+            }
+            cleanupError = DisposeOwned(cleanupError, job);
+            cleanupError = DisposeOwned(cleanupError, thread);
+            cleanupError = DisposeOwned(cleanupError, process);
+            Marshal.FreeHGlobal(desktopPath);
+            if (cleanupError is not null)
+                lines.Add("cleanup failed: X1A " + FormatProbeException(cleanupError, sensitive));
+        }
+    }
+
+    private static PublicationTokenFacts WaitForDesktopProbeAppReady(SafeProcessHandle process,
+        string readyPath, string errorPath, TimeSpan timeout)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            if (File.Exists(readyPath))
+            {
+                try
+                {
+                    var facts = JsonSerializer.Deserialize<PublicationTokenFacts>(File.ReadAllText(readyPath)) ??
+                        throw new InvalidOperationException("The app save child returned no token facts.");
+                    var readyWait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0);
+                    if (readyWait == 0)
+                        throw new ProbeAppReadyException("ChildExitedAfterReady", ReadProbeAppSaveError(errorPath));
+                    if (readyWait != 0x102)
+                        throw Failure("WaitForSingleObject(app save child after ready)", Marshal.GetLastWin32Error());
+                    return facts;
+                }
+                catch (ProbeAppReadyException) { throw; }
+                catch (Exception error)
+                {
+                    throw new ProbeAppReadyException("InvalidReadyFacts",
+                        ReadProbeAppSaveError(errorPath) ?? error.Message);
+                }
+            }
+            var errorText = ReadProbeAppSaveError(errorPath);
+            if (errorText is not null)
+                throw new ProbeAppReadyException("ChildReportedError", errorText);
+            var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0);
+            if (wait == 0)
+                throw new ProbeAppReadyException("ChildExitedBeforeReady", null);
+            if (wait != 0x102)
+                throw Failure("WaitForSingleObject(app save child before ready)", Marshal.GetLastWin32Error());
+            if (clock.Elapsed >= timeout)
+                throw new ProbeAppReadyException("Timeout", ReadProbeAppSaveError(errorPath));
+            Thread.Sleep(50);
+        }
+    }
+
+    private static string? ReadProbeAppSaveError(string errorPath) =>
+        File.Exists(errorPath) ? File.ReadAllText(errorPath) : null;
 
     private static IntPtr OpenLocalLsaPolicy()
     {
@@ -1338,8 +1648,8 @@ internal sealed class PublicationAppLaunch : IDisposable
             }
             if (process is null || thread is null)
                 throw new InvalidOperationException("CreateProcessAsUserW returned incomplete process handles.");
-            if (row is "a" or "P" or "S5" or "X1") AppendChildJobFacts(row, process, lines);
-            if (row is "a" or "P" or "S5" or "X1")
+            if (row is "a" or "P" or "S5" or "X1" or "S4S") AppendChildJobFacts(row, process, lines);
+            if (row is "a" or "P" or "S5" or "X1" or "S4S")
                 AppendChildTokenFacts(row, process, info.ProcessId, lines, sensitive);
             if (ResumeThread(thread) == uint.MaxValue)
                 throw Failure("ResumeThread", Marshal.GetLastWin32Error());
@@ -1737,35 +2047,38 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static void AppendProbeDebugOutput(ProbeDebugSession session, List<string> lines)
     {
-        lines.AddRange(session.Lines);
+        lines.AddRange(session.Lines.Select(line => MaskProbeText(line, session.Sensitive)));
         foreach (var debuggee in session.Processes)
         {
             foreach (var loaderLine in debuggee.Capture.LoaderLines)
-                lines.Add(session.Row is "LSg" or "S5g"
+                lines.Add(MaskProbeText(session.Row is "LSg" or "S5g"
                     ? session.Row + " ldr: " + loaderLine
-                    : session.Row + " ldr " + debuggee.ImageName + ": " + loaderLine);
+                    : session.Row + " ldr " + debuggee.ImageName + ": " + loaderLine, session.Sensitive));
             foreach (var exceptionLine in debuggee.Capture.ExceptionLines)
-                lines.Add(session.Row is "LSg" or "S5g"
+                lines.Add(MaskProbeText(session.Row is "LSg" or "S5g"
                     ? session.Row + " exception: " + exceptionLine
-                    : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine);
+                    : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine, session.Sensitive));
             foreach (var exceptionLine in debuggee.Capture.HostExceptionLines)
-                lines.Add(session.Row is "LSg" or "S5g"
+                lines.Add(MaskProbeText(session.Row is "LSg" or "S5g"
                     ? session.Row + " exception: " + exceptionLine
-                    : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine);
+                    : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine, session.Sensitive));
         }
         if (session.Row is "LSg" or "S5g")
         {
-            lines.Add(session.Row + " debug strings: " + session.DebugStringCount.ToString(
+            lines.Add(MaskProbeText(session.Row + " debug strings: " + session.DebugStringCount.ToString(
                 System.Globalization.CultureInfo.InvariantCulture) + "; ldr lines kept: " +
                 session.LoaderLineCount.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                "; dll loads: " + session.DllLoadCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            lines.Add(session.Row + " last dlls: " + string.Join(", ", session.DllNames));
+                "; dll loads: " + session.DllLoadCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                session.Sensitive));
+            lines.Add(MaskProbeText(session.Row + " last dlls: " + string.Join(", ", session.DllNames),
+                session.Sensitive));
         }
         else
         {
-            lines.Add(session.Row + " processes: " + string.Join(", ", session.Processes.Select(item =>
-                item.ImageName)));
-            lines.Add(session.Row + " last dlls: " + string.Join(", ", session.DllNames));
+            lines.Add(MaskProbeText(session.Row + " processes: " + string.Join(", ",
+                session.Processes.Select(item => item.ImageName)), session.Sensitive));
+            lines.Add(MaskProbeText(session.Row + " last dlls: " + string.Join(", ", session.DllNames),
+                session.Sensitive));
         }
     }
 
@@ -2064,9 +2377,10 @@ internal sealed class PublicationAppLaunch : IDisposable
         if (session is not null)
         {
             AppendRemoteProbeDebugOutput(session, lines);
-            lines.Add(row + " dll loads after remote: " + string.Join(", ", session.DllNames));
+            lines.Add(MaskProbeText(row + " dll loads after remote: " +
+                string.Join(", ", session.DllNames), sensitive));
         }
-        else lines.Add(row + " dll loads after remote: ");
+        else lines.Add(MaskProbeText(row + " dll loads after remote: ", sensitive));
         if (cleanupError is not null)
         {
             lines.Add("cleanup failed: " + row + " " + FormatProbeException(cleanupError, sensitive));
@@ -2273,15 +2587,15 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static void AppendRemoteProbeDebugOutput(ProbeDebugSession session, List<string> lines)
     {
-        lines.AddRange(session.Lines);
+        lines.AddRange(session.Lines.Select(line => MaskProbeText(line, session.Sensitive)));
         foreach (var debuggee in session.Processes)
         {
             foreach (var loaderLine in debuggee.Capture.LoaderLines)
-                lines.Add(session.Row + " ldr: " + loaderLine);
+                lines.Add(MaskProbeText(session.Row + " ldr: " + loaderLine, session.Sensitive));
             foreach (var exceptionLine in debuggee.Capture.ExceptionLines)
-                lines.Add(session.Row + " exception: " + exceptionLine);
+                lines.Add(MaskProbeText(session.Row + " exception: " + exceptionLine, session.Sensitive));
             foreach (var exceptionLine in debuggee.Capture.HostExceptionLines)
-                lines.Add(session.Row + " exception: " + exceptionLine);
+                lines.Add(MaskProbeText(session.Row + " exception: " + exceptionLine, session.Sensitive));
         }
     }
 
@@ -3037,8 +3351,12 @@ internal sealed class PublicationAppLaunch : IDisposable
         message = System.Text.RegularExpressions.Regex.Replace(message,
             @"(?i)S-\d-\d+(?:-\d+)+", "<masked>");
         if (maskUserPath)
+        {
             message = System.Text.RegularExpressions.Regex.Replace(message,
-                @"(?i)([A-Z]:\\Users\\)[^\\]+", "$1<masked>");
+                @"(?i)[A-Z]:\\Users\\[^""'\r\n]+", "<masked>");
+            message = System.Text.RegularExpressions.Regex.Replace(message,
+                @"(?i)(?:/home/|/Users/)[^""'\r\n]+", "<masked>");
+        }
         return message;
     }
 
@@ -3048,7 +3366,9 @@ internal sealed class PublicationAppLaunch : IDisposable
         message = System.Text.RegularExpressions.Regex.Replace(message,
             @"(?i)\b[A-Z0-9._-]+\\[A-Z0-9._$-]+\b", "<masked>");
         message = System.Text.RegularExpressions.Regex.Replace(message,
-            @"(?i)([A-Z]:\\Users\\)[^\\]+", "$1<masked>");
+            @"(?i)[A-Z]:\\Users\\[^""'\r\n]+", "<masked>");
+        message = System.Text.RegularExpressions.Regex.Replace(message,
+            @"(?i)(?:/home/|/Users/)[^""'\r\n]+", "<masked>");
         var (call, code, codeName) = error switch
         {
             Win32Exception native => (Convert.ToString(native.Data["ProbeCall"],
@@ -3091,9 +3411,32 @@ internal sealed class PublicationAppLaunch : IDisposable
         bool ImpersonateCreator = false, bool UserEnvironment = false, bool RunnerDefaultDesktop = false,
         bool LogonSessionStation = false, uint CreationFlags = 0x08000004, bool CommandPrompt = false);
 
+    private sealed record WtsSessionState(uint SessionId, int State);
+
     private sealed class ProbeAbortException : Exception
     {
         internal ProbeAbortException(string message) : base(message) { }
+    }
+
+    private sealed class NoActiveInteractiveSessionException : Exception
+    {
+        internal NoActiveInteractiveSessionException(uint console, string? state)
+            : base("NoActiveInteractiveSession (console " +
+                console.ToString(System.Globalization.CultureInfo.InvariantCulture) + ", state " +
+                (state ?? "missing") + ")") { }
+    }
+
+    private sealed class ProbeAppReadyException : Exception
+    {
+        internal ProbeAppReadyException(string reason, string? errorText)
+            : base(reason)
+        {
+            Reason = reason;
+            ErrorText = errorText;
+        }
+
+        internal string Reason { get; }
+        internal string? ErrorText { get; }
     }
 
     private sealed class ProbeNtStatusException : Exception
@@ -3111,7 +3454,8 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private sealed record RunnerTokenSource(SafeAccessTokenHandle Token, string ImageName);
 
-    private static SafeAccessTokenHandle CreateS4UToken(string domain, string user, int logonType = 4)
+    private static SafeAccessTokenHandle CreateS4UToken(string domain, string user, int logonType = 4,
+        bool addServiceGroup = false)
     {
         using var origin = new NativeLsaString("RooIndustriesValidation");
         using var packageName = new NativeLsaString("MICROSOFT_AUTHENTICATION_PACKAGE_V1_0");
@@ -3135,6 +3479,8 @@ internal sealed class PublicationAppLaunch : IDisposable
             var structureLength = Marshal.SizeOf<S4ULogon>();
             var informationLength = checked(structureLength + userBytes.Length + domainBytes.Length);
             var information = Marshal.AllocHGlobal(informationLength);
+            IntPtr localGroups = IntPtr.Zero;
+            IntPtr serviceSid = IntPtr.Zero;
             try
             {
                 var userBuffer = IntPtr.Add(information, structureLength);
@@ -3157,6 +3503,21 @@ internal sealed class PublicationAppLaunch : IDisposable
                         Buffer = domainBuffer
                     }
                 };
+                if (addServiceGroup)
+                {
+                    serviceSid = AllocateSidBuffer(
+                        new SecurityIdentifier(WellKnownSidType.ServiceSid, null));
+                    localGroups = Marshal.AllocHGlobal(Marshal.SizeOf<TokenGroupsHeader>());
+                    Marshal.StructureToPtr(new TokenGroupsHeader
+                    {
+                        Count = 1,
+                        First = new PublicationAccessChecks.GroupInfo
+                        {
+                            Sid = serviceSid,
+                            Attributes = 0x00000007
+                        }
+                    }, localGroups, false);
+                }
                 Marshal.StructureToPtr(logon, information, false);
                 var source = new TokenSource { SourceName = new byte[8] };
                 Array.Copy(Encoding.ASCII.GetBytes("PVUVal"), source.SourceName, 6);
@@ -3166,7 +3527,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                     High = Environment.TickCount
                 };
                 status = LsaLogonUser(lsa, ref origin.Value, logonType, package, information,
-                    (uint)informationLength, IntPtr.Zero, ref source, out profile,
+                    (uint)informationLength, localGroups, ref source, out profile,
                     out _, out _, out token, out _, out var subStatus);
                 if (profile != IntPtr.Zero)
                 {
@@ -3184,7 +3545,12 @@ internal sealed class PublicationAppLaunch : IDisposable
                 result = token;
                 token = null;
             }
-            finally { Marshal.FreeHGlobal(information); }
+            finally
+            {
+                if (localGroups != IntPtr.Zero) Marshal.FreeHGlobal(localGroups);
+                if (serviceSid != IntPtr.Zero) Marshal.FreeHGlobal(serviceSid);
+                Marshal.FreeHGlobal(information);
+            }
         }
         catch (Exception error) { failure = error; }
         finally
