@@ -21,8 +21,6 @@ static class PublicationAccessChecks
     {
         var assembly = Assembly.LoadFrom(governor);
         var type = assembly.GetType("RooIndustries.Storage.Publication", true)!;
-        var writer = assembly.GetType("RooIndustriesProcessGovernor", true)!
-            .GetMethod("WriteJsonFile", BindingFlags.NonPublic | BindingFlags.Static)!;
         if (folder.StartsWith(@"\\", StringComparison.Ordinal))
         {
             RefusedSaveRetry(check, folder);
@@ -50,7 +48,7 @@ static class PublicationAccessChecks
             check(Contends(open, Secure), $"The folder copy opens the mutex created by the {name}");
         }
 
-        try { SecondAccountSquat(check, folder, type, user, moves, writer); }
+        try { SecondAccountSquat(check, folder, governor, moves); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
             check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
@@ -315,24 +313,47 @@ static class PublicationAccessChecks
         return Blocks(held, other);
     }
 
-    private static void SecondAccountSquat(Action<bool, string> check, string folder, Type governor,
-        SafeAccessTokenHandle ownerToken, MoveCheck? moves, MethodInfo writer)
+    private static void SecondAccountSquat(Action<bool, string> check, string folder, string governor,
+        MoveCheck? moves)
     {
+        var ownerName = "FixtureOwner" + Guid.NewGuid().ToString("N")[..7];
+        using var ownerPassword = RandomPassword();
         var name = "RooIndustries" + Guid.NewGuid().ToString("N")[..7];
         using var password = RandomPassword();
+        SecurityIdentifier? ownerSid = null;
         SecurityIdentifier? sid = null;
         string? root = null;
         string? control = null;
         SquatProcess? child = null;
+        var ownerAccountCreated = false;
         var accountCreated = false;
         var cleanupFailures = new List<string>();
         try
         {
-            var ownerSid = WindowsIdentity.RunImpersonated(ownerToken, () =>
+            CreateAccount(ownerName, ownerPassword);
+            ownerAccountCreated = true;
+            using (var token = Logon(ownerName, ownerPassword))
+                ownerSid = WindowsIdentity.RunImpersonated(token, () =>
+                {
+                    using var identity = WindowsIdentity.GetCurrent();
+                    return identity.User ?? throw new InvalidOperationException(
+                        "The fixture owner account has no user SID.");
+                });
+            AddToUsers(ownerSid!);
+            using (var token = Logon(ownerName, ownerPassword))
             {
-                using var owner = WindowsIdentity.GetCurrent();
-                return owner.User ?? throw new InvalidOperationException("The fixture owner has no user SID.");
-            });
+                var facts = WindowsIdentity.RunImpersonated(token, () =>
+                {
+                    using var identity = WindowsIdentity.GetCurrent();
+                    var principal = new WindowsPrincipal(identity);
+                    var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                    var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                    return (identity.User, IsUser: identity.Groups?.Contains(users) == true,
+                        IsAdmin: principal.IsInRole(admins));
+                });
+                if (!facts.IsUser || facts.IsAdmin || facts.User != ownerSid)
+                    throw new InvalidOperationException("The fixture owner account is not a standard user.");
+            }
             CreateAccount(name, password);
             accountCreated = true;
             using (var token = Logon(name, password))
@@ -358,9 +379,9 @@ static class PublicationAccessChecks
                 check(standard, "The squatter is a separate standard local account");
                 if (!standard) throw new InvalidOperationException("The disposable account is not a standard user.");
             }
-            var controlPath = CreateControlFolder(ownerSid, sid!);
+            var controlPath = CreateControlFolder(ownerSid!, sid!);
             control = controlPath;
-            var fixture = CreatePerUserRoot(controlPath, ownerSid);
+            var fixture = CreatePerUserRoot(controlPath, ownerSid!);
             var fixtureOwner = new DirectoryInfo(fixture).GetAccessControl()
                 .GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
                 ?? throw new InvalidOperationException("The per-user save root has no owner.");
@@ -368,11 +389,11 @@ static class PublicationAccessChecks
             check(fixtureOwner == ownerSid, "The per-user save root is owned by its fixture owner");
             if (fixtureOwner != ownerSid)
                 throw new InvalidOperationException("The per-user save root is not owned by its fixture owner.");
-            Publication.Record(root, ownerSid);
-            var runtime = CreateRuntimeCopy(controlPath, ownerSid, sid!);
+            Publication.Record(root, ownerSid!);
+            var runtime = CreateRuntimeCopy(controlPath, ownerSid!, sid!);
             var marker = Publication.Marker(root);
             var readyPath = Path.Combine(control, "ready.json");
-            child = StartSquatter(name, password, marker, ownerSid.Value, readyPath, runtime);
+            child = StartSquatter(name, password, marker, ownerSid!.Value, readyPath, runtime);
             child.WaitFor(readyPath);
             var ready = JsonSerializer.Deserialize<SquatReady>(File.ReadAllText(readyPath)) ??
                 throw new InvalidOperationException("The disposable account returned no mutex squat result.");
@@ -380,31 +401,26 @@ static class PublicationAccessChecks
             check(ready.GlobalHeld, "A second local account holds the legacy global save name");
             check(!ready.PrivateHeld && ready.NamespaceError == 5,
                 "A second local account is denied the private save namespace (error " + ready.NamespaceError + ")");
-            AdminOwnedRoot(check, folder, ownerSid, name, password);
+            AdminOwnedRoot(check, folder, ownerSid!, name, password);
             SelectedFileRead(check, folder, sid!);
             OtherAccountRoot(check, sid!, name, password);
-            SecondIdentityOrders(check, folder, ownerSid, name, password);
-            OtherAccountSaves(check, controlPath, ownerSid, name, password, writer);
+            SecondIdentityOrders(check, folder, ownerSid!, name, password);
+            OtherAccountSaves(check, controlPath, ownerSid!, name, password);
             if (moves is not null)
             {
                 using var other = Logon(name, password);
-                moves(check, ownerSid, other);
+                moves(check, ownerSid!, other);
             }
 
             var writes = new (string Name, Action<string, byte[]> Save, Func<string, byte[], bool> Saved)[]
             {
                 ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes),
                     (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes)),
-                ("governor", (path, bytes) =>
-                {
-                    writer.Invoke(null, [Encoding.UTF8.GetString(bytes), path]);
-                }, (path, bytes) => JsonSerializer.Deserialize<string>(File.ReadAllText(path)) ==
+                ("governor", (path, bytes) => SaveGovernor(governor, path, bytes),
+                    (path, bytes) => JsonSerializer.Deserialize<string>(File.ReadAllText(path)) ==
                     Encoding.UTF8.GetString(bytes)),
-                ("app", (path, bytes) => WindowsIdentity.RunImpersonated(ownerToken, () =>
-                {
-                    OperationFiles.WriteBytes(path, bytes);
-                    return true;
-                }), (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes))
+                ("app", (path, bytes) => SaveAsOwner(ownerName, ownerPassword, runtime, controlPath, path, bytes),
+                    (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes))
             };
             var path = Path.Combine(root, "state.json");
             File.WriteAllText(path, "old");
@@ -434,37 +450,109 @@ static class PublicationAccessChecks
         finally
         {
             try { child?.Dispose(); } catch { cleanupFailures.Add("process"); }
-            if (sid != null)
-            {
-                try
-                {
-                    var profile = ProfilePath(sid);
-                    if (profile != null)
-                    {
-                        var unloading = Stopwatch.StartNew();
-                        while (ProfileLoaded(sid) && unloading.Elapsed < TimeSpan.FromSeconds(90)) Thread.Sleep(500);
-                        if (!DeleteProfile(sid.Value, profile, null))
-                            cleanupFailures.Add("profile (error " + Marshal.GetLastWin32Error() + ")");
-                    }
-                    if (ProfilePath(sid) != null || profile != null && Directory.Exists(profile))
-                        cleanupFailures.Add("profile");
-                }
-                catch { cleanupFailures.Add("profile"); }
-            }
-            if (accountCreated)
-            {
-                try
-                {
-                    var status = NetUserDel(null, name);
-                    if (status != 0 && status != 2221 || UserExists(name)) cleanupFailures.Add("account");
-                }
-                catch { cleanupFailures.Add("account"); }
-            }
+            CleanupAccount(ownerName, ownerSid, ownerAccountCreated, cleanupFailures);
+            CleanupAccount(name, sid, accountCreated, cleanupFailures);
             if (root != null) RemoveFixture(root, cleanupFailures, "fixture");
             if (control != null) RemoveFixture(control, cleanupFailures, "control");
             check(cleanupFailures.Count == 0, cleanupFailures.Count == 0
                 ? "The disposable local account and its profile are deleted"
                 : "The disposable account cleanup left: " + string.Join(", ", cleanupFailures.Distinct()));
+        }
+    }
+
+    private static void CleanupAccount(string name, SecurityIdentifier? sid, bool accountCreated,
+        List<string> cleanupFailures)
+    {
+        if (sid != null)
+        {
+            try
+            {
+                var profile = ProfilePath(sid);
+                if (profile != null)
+                {
+                    var unloading = Stopwatch.StartNew();
+                    while (ProfileLoaded(sid) && unloading.Elapsed < TimeSpan.FromSeconds(90)) Thread.Sleep(500);
+                    if (!DeleteProfile(sid.Value, profile, null))
+                        cleanupFailures.Add("profile (error " + Marshal.GetLastWin32Error() + ")");
+                }
+                if (ProfilePath(sid) != null || profile != null && Directory.Exists(profile))
+                    cleanupFailures.Add("profile");
+            }
+            catch { cleanupFailures.Add("profile"); }
+        }
+        if (accountCreated)
+        {
+            try
+            {
+                var status = NetUserDel(null, name);
+                if (status != 0 && status != 2221 || UserExists(name)) cleanupFailures.Add("account");
+            }
+            catch { cleanupFailures.Add("account"); }
+        }
+    }
+
+    private static void SaveGovernor(string governor, string path, byte[] bytes)
+    {
+        var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',"
+            + "[Reflection.BindingFlags]'NonPublic,Static')";
+        var script = "$ErrorActionPreference='Stop';try{$assembly=[Reflection.Assembly]::LoadFrom("
+            + RooIndustriesPowerShellText.Literal(governor) + ");$writer=$assembly." + method
+            + ";$null=$writer.Invoke($null,@(" + RooIndustriesPowerShellText.Literal(Encoding.UTF8.GetString(bytes))
+            + "," + RooIndustriesPowerShellText.Literal(path)
+            + "))}catch{[Console]::Error.WriteLine($_.Exception.GetBaseException().ToString());exit 1}";
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        var start = new ProcessStartInfo(shell)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded })
+            start.ArgumentList.Add(argument);
+        using var process = RooIndustriesJobChild.Start(start);
+        process.Finish(5000, "Governor save");
+        var error = process.Error.Trim();
+        if (process.ExitCode != 0 || error.Length != 0)
+        {
+            var detail = (error + Environment.NewLine + process.Output.Trim()).Trim();
+            throw new InvalidOperationException(detail.Length == 0
+                ? "Windows PowerShell 5.1 governor save failed." : detail);
+        }
+    }
+
+    private static void SaveAsOwner(string name, SecureString password, string runtime, string control,
+        string path, byte[] bytes)
+    {
+        var input = Path.Combine(control, "app-save.bytes");
+        var result = Path.Combine(control, "app-save.error");
+        File.WriteAllBytes(input, bytes);
+        if (File.Exists(result)) File.Delete(result);
+        using var child = StartCredentialedChild(name, password, runtime,
+            "--publication-app-save-child", input, path, result);
+        var exit = child.Exited(TimeSpan.FromSeconds(5));
+        if (exit == uint.MaxValue)
+            throw new TimeoutException("The fixture owner app save child did not exit within 5 seconds.");
+        if (exit != 0)
+        {
+            var detail = File.Exists(result) ? File.ReadAllText(result)
+                : "The fixture owner app save child exited with code " + exit + ".";
+            throw new InvalidOperationException(detail);
+        }
+    }
+
+    public static int OwnerSaveChild(string input, string path, string result)
+    {
+        try
+        {
+            OperationFiles.WriteBytes(path, File.ReadAllBytes(input));
+            return 0;
+        }
+        catch (Exception error)
+        {
+            File.WriteAllText(result, error.ToString());
+            return 1;
         }
     }
 
@@ -770,7 +858,7 @@ static class PublicationAccessChecks
     }
 
     private static void OtherAccountSaves(Action<bool, string> check, string parent, SecurityIdentifier owner,
-        string name, SecureString password, MethodInfo writer)
+        string name, SecureString password)
     {
         using var token = Logon(name, password);
         var root = Directory.CreateDirectory(Path.Combine(parent, "move")).FullName;
@@ -1065,6 +1153,13 @@ static class PublicationAccessChecks
     private static SquatProcess StartSquatter(
         string name, SecureString password, string marker, string ownerSid, string readyPath, string runtime)
     {
+        return StartCredentialedChild(name, password, runtime,
+            "--publication-squat-child", marker, ownerSid, readyPath);
+    }
+
+    private static SquatProcess StartCredentialedChild(string name, SecureString password, string runtime,
+        params string[] childArguments)
+    {
         var host = Environment.ProcessPath ??
             throw new InvalidOperationException("The validation executable is unknown.");
         var dotnetHost = Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
@@ -1072,10 +1167,7 @@ static class PublicationAccessChecks
         var arguments = new List<string>();
         if (dotnetHost)
             arguments.Add(Path.Combine(runtime, Path.GetFileName(Assembly.GetEntryAssembly()!.Location)));
-        arguments.Add("--publication-squat-child");
-        arguments.Add(marker);
-        arguments.Add(ownerSid);
-        arguments.Add(readyPath);
+        arguments.AddRange(childArguments);
         var command = new StringBuilder(string.Join(" ", new[] { executable }.Concat(arguments).Select(Quote)));
         if (command.Length >= 1024)
             throw new InvalidOperationException("The credentialed validation command exceeds its process limit.");
