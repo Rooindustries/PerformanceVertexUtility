@@ -28,7 +28,6 @@ internal sealed class PublicationAppLaunch : IDisposable
     private object? scheduler;
     private object? folder;
     private object? registeredTask;
-    private object? runningTask;
     private Process? process;
     private Stopwatch? started;
     private bool registered;
@@ -90,7 +89,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         registered = true;
         started = Stopwatch.StartNew();
         runRequested = true;
-        runningTask = Own(RooIndustriesTaskSchedulerTypeInfo.Call(registeredTask, "Run", new object?[] { null }) ??
+        Own(RooIndustriesTaskSchedulerTypeInfo.Call(registeredTask, "Run", new object?[] { null }) ??
             throw new InvalidOperationException("Task Scheduler returned no running task."));
     }
 
@@ -623,9 +622,14 @@ internal sealed class PublicationAppLaunch : IDisposable
                     }
                 }
                 catch (Exception error) { errors.Add(error); }
-                finally { process.Dispose(); process = null; }
+                finally
+                {
+                    try { process.Dispose(); }
+                    catch (Exception error) { errors.Add(error); }
+                    finally { process = null; }
+                }
             }
-            var task = runningTask ?? registeredTask;
+            var task = registeredTask;
             if (task is not null && runRequested)
             {
                 try
@@ -654,9 +658,12 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
         finally
         {
-            foreach (var part in parts.AsEnumerable().Reverse()) Marshal.FinalReleaseComObject(part);
+            foreach (var part in parts.AsEnumerable().Reverse())
+            {
+                try { Marshal.FinalReleaseComObject(part); }
+                catch (Exception error) { errors.Add(error); }
+            }
             parts.Clear();
-            runningTask = null;
             registeredTask = null;
             folder = null;
             scheduler = null;
@@ -796,7 +803,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         ref PublicationAccessChecks.StartupInfo startup,
         out PublicationAccessChecks.ProcessInformation process);
 
-    [DllImport("advapi32.dll", EntryPoint = "CreateWindowStationW", CharSet = CharSet.Unicode,
+    [DllImport("user32.dll", EntryPoint = "CreateWindowStationW", CharSet = CharSet.Unicode,
         SetLastError = true)]
     private static extern SafeWindowStationHandle CreateWindowStationNative(string name, uint flags,
         uint desiredAccess, ref PublicationAccessChecks.NativeSecurityAttributes attributes);

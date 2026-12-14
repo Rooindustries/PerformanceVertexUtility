@@ -306,6 +306,16 @@ static class PublicationAccessChecks
         finally { held.ReleaseMutex(); }
     }
 
+    private static string FormatCleanupFailure(string name, Exception error) =>
+        name + " (" + FormatCleanupException(error) + ")";
+
+    private static string FormatCleanupException(Exception error) =>
+        error is AggregateException aggregate
+            ? "AggregateException: " + (aggregate.InnerExceptions.Count == 0
+                ? aggregate.Message
+                : string.Join("; ", aggregate.InnerExceptions.Select(FormatCleanupException)))
+            : error.GetType().Name + ": " + error.Message;
+
     private static bool Contends(Func<dynamic> first, Func<dynamic> second)
     {
         using var held = first();
@@ -449,9 +459,12 @@ static class PublicationAccessChecks
         }
         finally
         {
-            try { appLaunch?.Dispose(); } catch { cleanupFailures.Add("launcher"); }
-            try { governorSaveChild?.Dispose(); } catch { cleanupFailures.Add("process"); }
-            try { child?.Dispose(); } catch { cleanupFailures.Add("process"); }
+            try { appLaunch?.Dispose(); }
+            catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("launcher", error)); }
+            try { governorSaveChild?.Dispose(); }
+            catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("process", error)); }
+            try { child?.Dispose(); }
+            catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("process", error)); }
             if (sid != null)
             {
                 try
@@ -467,7 +480,7 @@ static class PublicationAccessChecks
                     if (ProfilePath(sid) != null || profile != null && Directory.Exists(profile))
                         cleanupFailures.Add("profile");
                 }
-                catch { cleanupFailures.Add("profile"); }
+                catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("profile", error)); }
             }
             if (accountCreated)
             {
@@ -476,7 +489,7 @@ static class PublicationAccessChecks
                     var status = NetUserDel(null, name);
                     if (status != 0 && status != 2221 || UserExists(name)) cleanupFailures.Add("account");
                 }
-                catch { cleanupFailures.Add("account"); }
+                catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("account", error)); }
             }
             if (root != null) RemoveFixture(root, cleanupFailures, "fixture");
             if (control != null) RemoveFixture(control, cleanupFailures, "control");
